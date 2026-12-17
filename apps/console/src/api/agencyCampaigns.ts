@@ -1,4 +1,5 @@
 import { API_BASE } from '../config';
+import type { CampaignCallerIdStandingResponse } from '@magick-agency/contracts/api/agency/phone-numbers';
 import { apiFetch, ApiError, signalTenantAccess } from './client';
 import { buildAuthHeaders } from './authHeaders';
 import { captureApiError } from './error-analytics';
@@ -347,6 +348,20 @@ export async function getAgencyCampaign(
   accountId?: string,
 ): Promise<AgencyCampaign> {
   return apiFetch<AgencyCampaign>(`${AGENCY_BASE}/campaigns/${id}`, {}, tenantId, accountId);
+}
+
+/**
+ * `GET /proxy/agency/campaigns/:id/caller-id-standing` (AN6, AN7): which of the campaign's stored
+ * caller IDs it may not dial, and why. Sent with the campaign's account, as its other reads are.
+ */
+export async function getCampaignCallerIdStanding(
+  id: string,
+  tenantId?: string,
+  accountId?: string,
+): Promise<CampaignCallerIdStandingResponse> {
+  return apiFetch<CampaignCallerIdStandingResponse>(
+    `${AGENCY_BASE}/campaigns/${encodeURIComponent(id)}/caller-id-standing`, {}, tenantId, accountId,
+  );
 }
 
 /**

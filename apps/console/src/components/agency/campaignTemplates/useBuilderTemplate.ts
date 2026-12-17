@@ -205,6 +205,13 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
    */
   const filledNumbersRef = useRef<Numbers>(NO_NUMBERS);
   const pickedNumbers = useCallback(() => !sameNumbers(inputRef.current, filledNumbersRef.current), []);
+  /**
+   * The page put the account's default number on Basics (AN8): a starting point, not a pick, so a
+   * template that sets numbers replaces it without asking, and one that leaves them keeps nothing.
+   */
+  const presetNumbers = useCallback((callerIds: readonly string[]) => {
+    filledNumbersRef.current = { callerIds: [...callerIds], chosenCarrier: null };
+  }, []);
 
   /**
    * Fill the form from `effective`, as if it had been typed: every section New campaign edits,
@@ -290,10 +297,11 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     const typed = campaignFieldsOfForm(typedForm(filled, now));
     fill(read.initial, {
       keep: TYPED_SECTIONS.filter((key) => !sameSection(key, opening, typed)),
-      keepNumbers: now.callerIds.length > 0 || now.chosenCarrier !== null,
+      // Numbers the operator picked are kept; none, or only the account's default (`presetNumbers`), are not.
+      keepNumbers: pickedNumbers(),
       preselected: true,
     });
-  }, [read.status, read.initial, fill]);
+  }, [read.status, read.initial, fill, pickedNumbers]);
 
   const changedRef = useRef<AgencyCampaignTemplateSectionKey[]>([]);
   changedRef.current = changedSections;
@@ -475,6 +483,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     /** The script does not fit (the card's keys, or its own checks): the saves wait for its fix on Purpose & buttons. */
     scriptBlocked: Object.keys(scriptErrs).length > 0,
     draft,
+    presetNumbers,
   };
 }
 

@@ -308,3 +308,66 @@ describe('the cards layout (campaign setup, step 1)', () => {
     expect(shown()).toEqual([expect.stringContaining('+912200000001')]);
   });
 });
+
+describe('a stored number the campaign may not dial (caller-ID standing, AN6, AN7)', () => {
+  it('says why, offers Remove, and never shows it as a number to pick, even when the list still has it', () => {
+    const onChange = vi.fn();
+    render(
+      <CallerIdPicker
+        layout="cards"
+        selected={['+912200000001', '+912200000077']}
+        onChange={onChange}
+        carrier={SERVICE_CARRIER}
+        standing={new Map([['+912200000001', 'retired'], ['+912200000077', 'other_accounts']])}
+      />,
+    );
+    // The listed number is not a card any more: nothing to tick.
+    expect(screen.queryByRole('checkbox', { name: '+91 22000 00001' })).toBeNull();
+    const rows = screen.getAllByTestId('caller-id-unavailable').map((r) => r.textContent);
+    expect(rows).toEqual([
+      expect.stringContaining('This number has been retired. It’s skipped when dialling.'),
+      expect.stringContaining('No longer allowed for this account. It’s skipped when dialling.'),
+    ]);
+    // Each carries its own reason, so the generic sentence is not said as well.
+    expect(screen.queryByText(/no longer available\s+to this account/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove +912200000077' }));
+    expect(onChange).toHaveBeenCalledWith(['+912200000001']);
+  });
+
+  it('words a number no longer in the organisation’s inventory', () => {
+    render(
+      <CallerIdPicker
+        selected={['+912200000088']}
+        onChange={vi.fn()}
+        carrier={SERVICE_CARRIER}
+        standing={new Map([['+912200000088', 'not_in_inventory']])}
+      />,
+    );
+    expect(screen.getByTestId('caller-id-standing').textContent).toBe('No longer one of your organisation’s numbers. It’s skipped when dialling.');
+  });
+
+  it('without a standing, keeps the generic "No longer available" for a number the account does not list', () => {
+    render(<CallerIdPicker selected={['+912200000099']} onChange={vi.fn()} carrier={SERVICE_CARRIER} standing={new Map()} />);
+    expect(screen.getByTestId('caller-id-unavailable').textContent).toContain('No longer available');
+    expect(screen.queryByTestId('caller-id-standing')).toBeNull();
+  });
+});
+
+describe('the default mark (AN8)', () => {
+  it('marks the account’s own default when the server sends it, not the organisation’s', () => {
+    const service = numbers[0] as Record<string, unknown>;
+    const own = numbers[5] as Record<string, unknown>;
+    service.account_default = false;
+    own.account_default = true;
+    try {
+      const { unmount } = render(<CallerIdPicker layout="cards" selected={[]} onChange={vi.fn()} carrier={SERVICE_CARRIER} />);
+      expect(screen.getByRole('checkbox', { name: '+91 22000 00001' }).closest('label')?.textContent).not.toContain('Default');
+      unmount();
+      render(<CallerIdPicker layout="cards" selected={[]} onChange={vi.fn()} carrier={TENANT_VL} />);
+      expect(screen.getByRole('checkbox', { name: '+91 22000 00006' }).closest('label')?.textContent).toContain('Default');
+    } finally {
+      delete service.account_default;
+      delete own.account_default;
+    }
+  });
+});

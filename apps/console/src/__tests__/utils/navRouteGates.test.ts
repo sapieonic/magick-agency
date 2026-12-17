@@ -77,9 +77,12 @@ function subsets<T>(items: readonly T[]): T[][] {
 }
 
 /** The seats a reader is swept with: both only where the seat can change what is offered. */
-function organisationSeatsFor(role: Role | undefined, flags: readonly string[]): boolean[] {
+function organisationSeatsFor(role: Role | undefined, caps: readonly string[]): boolean[] {
   const tenantRole = role === 'tenant_admin' || role === 'tenant_owner';
-  return tenantRole && flags.includes('agency_campaign_templates_enabled') ? [true, false] : [false];
+  // The gates that read the seat, the organisation's campaign templates (CT3) and Settings › Phone
+  // numbers (AN3), read no capability beyond `agency`, so the seat is varied only with every
+  // capability on: each flag subset still meets both seats, and the sweep stays inside its budget.
+  return tenantRole && CAPABILITIES.every((c) => caps.includes(c)) ? [true, false] : [false];
 }
 
 /**
@@ -112,9 +115,9 @@ const READERS: Reader[] = ROLES.flatMap((role) =>
         const flags = [...swept, ...(team ? [TEAM_FLAG] : []), ...(style ? [STYLE_FLAG] : []), AUTOMATIONS_FLAG];
         return [true, false].flatMap((missed) =>
           // Whether the seat is organisation-wide matters only from tenant admin up, and only to the
-          // organisation's campaign templates (CT3), the one gate that reads it: varied only there,
-          // so the sweep does not do every other tenant reader's work twice.
-          organisationSeatsFor(role, flags).map((organisationWide) => ({
+          // organisation's campaign templates (CT3) and Settings › Phone numbers (AN3), the gates that
+          // read it: varied only there, so the sweep does not do every other tenant reader's work twice.
+          organisationSeatsFor(role, caps).map((organisationWide) => ({
             role, flags: new Set(flags), caps: new Set(caps), missed, organisationWide,
           })),
         );
@@ -185,6 +188,9 @@ const ROUTES: RouteRule[] = [
   [/^\/settings\/campaign-templates$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_campaign_templates_enabled') && can(r, 'agency.campaign_templates.manage')],
   [/^\/settings\/organisation-campaign-templates$/, (r) => keptInShell(r) && r.caps.has('agency') && r.flags.has('agency_campaign_templates_enabled')
     && can(r, 'agency.campaign_templates.manage') && r.organisationWide && (r.role === 'tenant_admin' || r.role === 'tenant_owner')],
+  // `PhoneNumbersSettingsPage` checks `agency.phone_numbers.manage` on an organisation-wide seat (AN3).
+  [/^\/settings\/phone-numbers$/, (r) => keptInShell(r) && r.caps.has('agency') && can(r, 'agency.phone_numbers.manage')
+    && r.organisationWide && (r.role === 'tenant_admin' || r.role === 'tenant_owner')],
   [/^\/settings\/call-summaries$/, (r) => keptInShell(r) && r.caps.has('agency.analytics') && r.flags.has('agency_call_analysis') && can(r, 'agency.analysis_profiles.read')],
 ];
 
@@ -276,10 +282,11 @@ describe('every offer passes the gate of the route it opens', () => {
     30_000,
   );
 
-  it('varies the seat only where a gate can read it: behind the campaign templates flag', () => {
-    // The sweep sweeps an organisation-wide seat only for readers with that flag (organisationSeatsFor).
-    // A gate that asks for the seat without the flag would be checked for one seat only: say so here.
-    const seated: Array<{ organisationSeat?: unknown; flags?: readonly string[] }> = [];
+  it('varies the seat only where a gate can read it: with every capability on', () => {
+    // The sweep sweeps an organisation-wide seat only for readers with every capability
+    // (organisationSeatsFor). A gate that asks for the seat and a capability the sweep does not
+    // vary would be checked for one seat only: say so here.
+    const seated: Array<{ organisationSeat?: unknown; flags?: readonly string[]; capabilities?: readonly string[] }> = [];
     const walk = (value: unknown) => {
       if (Array.isArray(value)) value.forEach(walk);
       else if (value !== null && typeof value === 'object') {
@@ -289,7 +296,9 @@ describe('every offer passes the gate of the route it opens', () => {
     };
     walk([SETTINGS_ENTRIES, CONSOLE_SECTIONS]);
     expect(seated.length).toBeGreaterThan(0);
-    for (const gate of seated) expect(gate.flags ?? []).toContain('agency_campaign_templates_enabled');
+    for (const gate of seated) {
+      for (const cap of gate.capabilities ?? []) expect(CAPABILITIES as readonly string[], JSON.stringify(gate)).toContain(cap);
+    }
   });
 
   it('varies the Team performance flag everywhere a gate reading it can pass', () => {
@@ -333,7 +342,7 @@ describe('every offer passes the gate of the route it opens', () => {
       '/agency/campaigns/c-1/attempts', '/agency/campaigns/c-1/automations', '/agency/campaigns/c-1/activity', '/agency/campaigns/c-1/attempts?type=soft_phone',
       '/agency/campaigns/c-1/settings', '/agency/live', '/agency/listening-history', '/agency/campaigns/c-1/calls/live', '/settings', '/settings/profile', '/settings/softphone', '/settings/inbound',
       '/settings/call-summaries', '/settings/listening', '/settings/team', '/settings/accounts',
-      '/settings/campaign-templates', '/settings/organisation-campaign-templates', '/settings/integrations',
+      '/settings/campaign-templates', '/settings/organisation-campaign-templates', '/settings/integrations', '/settings/phone-numbers',
       '/agency/coaching', '/settings/talking-style',
     ]) {
       expect(targets, path).toContain(path);

@@ -523,6 +523,21 @@ describe('the Settings hub', () => {
     expect(settingsIds(input('account_admin', { capsOff: ['agency.analytics'] }))).toContain('team');
   });
 
+  describe('phone numbers (AN3)', () => {
+    const seated = (role: Role, organisationRole?: Role): GateInput => ({ ...input(role), ...(organisationRole ? { organisationRole } : {}) });
+
+    it('offers Phone numbers to a tenant admin or owner on an organisation-wide seat only, under the organisation', () => {
+      expect(settingsIds(seated('tenant_admin', 'tenant_admin'))).toContain('phone-numbers');
+      expect(settingsIds(seated('tenant_owner', 'tenant_owner'))).toContain('phone-numbers');
+      // The role on a seat that covers one account: the server refuses it, so it is not offered.
+      expect(settingsIds(seated('tenant_admin'))).not.toContain('phone-numbers');
+      for (const role of ['account_admin', 'operator', 'viewer'] as const) {
+        expect(settingsIds(seated(role, role)), role).not.toContain('phone-numbers');
+      }
+      expect(settingsEntry('phone-numbers')).toMatchObject({ scope: 'tenant', path: '/settings/phone-numbers' });
+    });
+  });
+
   describe('campaign templates (CT3, CT17)', () => {
     const TEMPLATES = 'agency_campaign_templates_enabled';
     const withTemplates = (role: Role | undefined, organisationRole?: Role, flagOn = true): GateInput => {

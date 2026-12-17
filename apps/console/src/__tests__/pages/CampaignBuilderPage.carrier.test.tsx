@@ -302,3 +302,40 @@ describe('the builder’s carrier choice with one carrier on both account modes 
     });
   });
 });
+
+describe('the account’s default number (AN8)', () => {
+  const withDefault = (phone: string) => ALL_NUMBERS.map((n) => ({ ...n, account_default: n.phone_number === phone }));
+
+  it('is ticked for a new campaign, and sent on the create', async () => {
+    mocks.phoneNumbers = withDefault('+912200000001');
+    await renderPage();
+    await waitFor(() => expect(numberBox(/\+912200000001/)!.checked).toBe(true));
+    save();
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls[0]![0]).toMatchObject({ caller_ids: ['+912200000001'] });
+  });
+
+  it('stays unticked once the operator unticks it', async () => {
+    mocks.phoneNumbers = withDefault('+912200000001');
+    await renderPage();
+    await waitFor(() => expect(numberBox(/\+912200000001/)!.checked).toBe(true));
+    fireEvent.click(numberBox(/\+912200000001/)!);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(numberBox(/\+912200000001/)!.checked).toBe(false);
+  });
+
+  it('is not filled in when it is on another carrier account than the campaign’s', async () => {
+    mocks.phoneNumbers = withDefault('+14155550102');
+    await renderPage();
+    expect(carrierSelect()!.value).toBe('voicelink:');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(numberBox(/\+912200000001/)!.checked).toBe(false);
+  });
+
+  it('leaves the numbers empty, as before, when the account has no default (the organisation’s does not count)', async () => {
+    mocks.phoneNumbers = ALL_NUMBERS.map((n) => ({ ...n, account_default: false }));
+    await renderPage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(numberBox(/\+912200000001/)!.checked).toBe(false);
+  });
+});

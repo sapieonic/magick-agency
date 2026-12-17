@@ -29,6 +29,7 @@ import { PhoneNumberEditModal } from './phone-numbers/PhoneNumberEditModal';
 import { usePhoneNumberBulk } from './phone-numbers/usePhoneNumberBulk';
 import { PhoneNumberInboundPanel } from './phone-numbers/PhoneNumberInboundPanel';
 import { PhoneNumberPinDialog } from './phone-numbers/PhoneNumberPinDialog';
+import { UsedByCell } from './phone-numbers/UsedByCell';
 import styles from './SAPhoneNumbersPage.module.css';
 
 interface PhoneNumberAssignment {
@@ -394,6 +395,7 @@ export default function SAPhoneNumbersPage() {
               <th>Concurrency</th>
               <th>Status</th>
               <th>Tenants</th>
+              <th>Used by</th>
             </tr>
           </thead>
           <tbody>
@@ -462,10 +464,13 @@ export default function SAPhoneNumbersPage() {
                       {pn.assignment_count ?? 0}
                     </span>
                   </td>
+                  <td>
+                    <UsedByCell usedBy={pn.used_by} />
+                  </td>
                 </tr>
                 {expandedId === pn.id && (
                   <tr>
-                    <td colSpan={10} className={styles.detailCell}>
+                    <td colSpan={11} className={styles.detailCell}>
                       <div className={styles.detailGrid}>
                         <div className={styles.detailItem}>
                           <dt>ID</dt>
@@ -557,7 +562,7 @@ export default function SAPhoneNumbersPage() {
             ))}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={10}>
+                <td colSpan={11}>
                   <EmptyState
                     title="No phone numbers"
                     description={

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { CallerIdStandingReason } from '@magick-agency/contracts/api/agency/phone-numbers';
 import { CampaignCarrierField } from '../../../../components/agency/CampaignCarrierField';
 import { CallerIdPicker } from '../../../agency/CallerIdPicker';
 import { carrierName, sameCarrier, type CarrierChoice, type CarrierOption } from '../../../../utils/agencyCarriers';
@@ -31,6 +32,8 @@ export interface CallerNumbersBlockProps {
   numbersId?: string;
   /** At the head of the numbers block: where they came from (a template's chip and Reset, CS18). */
   source?: ReactNode;
+  /** Stored numbers the campaign may not dial, and why (campaign Settings, AN6, AN7). */
+  callerIdStanding?: ReadonlyMap<string, CallerIdStandingReason>;
 }
 
 /**
@@ -53,6 +56,7 @@ export function CallerNumbersBlock({
   readOnly = false,
   numbersId,
   source,
+  callerIdStanding,
 }: CallerNumbersBlockProps) {
   return (
     <>
@@ -88,6 +92,7 @@ export function CallerNumbersBlock({
           carrierLabel={carrierLabel}
           carrierActive={carrierActive}
           disabled={readOnly}
+          standing={callerIdStanding}
         />
         {callerIdsError ? (
           // `data-field-error`: the picker marks no control invalid, so this is what "Show me" finds.

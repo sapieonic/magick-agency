@@ -333,6 +333,13 @@ export const SETTINGS_SEARCH: Record<string, SettingsSearchTerms> = {
     keywords: ['account', 'accounts', 'new account', 'create account'],
     settings: [],
   },
+  'phone-numbers': {
+    keywords: ['phone numbers', 'numbers', 'caller ids', 'caller id', 'did', 'dids', 'cli'],
+    settings: [
+      { label: 'Which accounts use each number', keywords: ['dedicated', 'shared', 'all accounts', 'only these accounts', 'number access'] },
+      { label: 'Default number for each account', keywords: ['default number', 'account default', 'default caller id'] },
+    ],
+  },
 };
 
 export interface SettingsMatch {

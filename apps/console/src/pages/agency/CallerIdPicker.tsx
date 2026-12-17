@@ -4,6 +4,8 @@ import { formatSearchNumber } from '@magick-agency/domain/customer-search-number
 import { ChoiceCardGroup, type ChoiceCardOption } from '../../components/campaign-setup';
 import { usePhoneNumbers } from '../../hooks/usePhoneNumbers';
 import { carrierKey, carrierName, numberOnCarrier, type CarrierChoice } from '../../utils/agencyCarriers';
+import type { CallerIdStandingReason } from '@magick-agency/contracts/api/agency/phone-numbers';
+import type { TenantPhoneAssignment } from '../../types/phone-number';
 import styles from './CallerIdPicker.module.css';
 
 export interface CallerIdPickerProps {
@@ -31,6 +33,26 @@ export interface CallerIdPickerProps {
   layout?: 'list' | 'cards';
   /** The cards' group name (a visible legend). Cards only. */
   legend?: ReactNode;
+  /**
+   * The stored caller IDs the campaign may not dial, and why (`GET …/caller-id-standing`, AN6,
+   * AN7). Each is shown apart with its reason and a Remove button, never as a number to pick.
+   */
+  standing?: ReadonlyMap<string, CallerIdStandingReason>;
+}
+
+/** Why a stored number is skipped, in words (AN6, AN7). */
+export const CALLER_ID_STANDING_WORDS: Record<CallerIdStandingReason, string> = {
+  other_accounts: 'No longer allowed for this account. It’s skipped when dialling.',
+  not_in_inventory: 'No longer one of your organisation’s numbers. It’s skipped when dialling.',
+  retired: 'This number has been retired. It’s skipped when dialling.',
+};
+
+/**
+ * Whether a number is the account's default: the account's own default (AN8) when the server
+ * sends it, else the organisation's (an older server).
+ */
+export function isDefaultNumber(pn: Pick<TenantPhoneAssignment, 'account_default' | 'is_default'>): boolean {
+  return pn.account_default ?? pn.is_default;
 }
 
 /**
@@ -65,6 +87,7 @@ export function CallerIdPicker({
   disabled = false,
   layout = 'list',
   legend = 'Numbers to call from',
+  standing,
 }: CallerIdPickerProps) {
   const { phoneNumbers, loading, error } = usePhoneNumbers();
   const key = carrierKey(carrier);
@@ -80,6 +103,12 @@ export function CallerIdPicker({
     const phones = new Set(fit.map((pn) => pn.phone_number));
     return { onCarrier: fit, otherCount: all.length - fit.length, isOnCarrier: (phone: string) => phones.has(phone) };
   }, [phoneNumbers, provider, credentialId]);
+  // A number the campaign may not dial is never offered as one to pick, even if the list has it.
+  const offered = useMemo(
+    () => (standing && standing.size > 0 ? onCarrier.filter((pn) => !standing.has(pn.phone_number)) : onCarrier),
+    [onCarrier, standing],
+  );
+  const isOffered = (phone: string) => isOnCarrier(phone) && !standing?.has(phone);
 
   // The carrier the selection was last checked against. Seeded with the first one, so a
   // campaign's stored pool is never pruned on load, only on a change of carrier.
@@ -93,7 +122,9 @@ export function CallerIdPicker({
 
   // Selected numbers not offered on this carrier account any more. Only meaningful once
   // the numbers are known (the loading and error branches return first).
-  const unavailable = selected.filter((phone) => !isOnCarrier(phone));
+  const unavailable = selected.filter((phone) => !isOffered(phone));
+  /** Those with no reason from the standing read: said together under the list. */
+  const unexplained = unavailable.filter((phone) => !standing?.has(phone));
 
   const toggle = (phone: string) => {
     onChange(
@@ -109,7 +140,9 @@ export function CallerIdPicker({
           {unavailable.map((phone) => (
             <li key={phone} className={styles.row} data-testid="caller-id-unavailable">
               <span className={styles.number}>{phone}</span>
-              <span className={styles.unavailable}>No longer available</span>
+              {standing?.has(phone)
+                ? <span className={styles.unavailable} data-testid="caller-id-standing">{CALLER_ID_STANDING_WORDS[standing.get(phone)!]}</span>
+                : <span className={styles.unavailable}>No longer available</span>}
               <button
                 type="button"
                 className={styles.remove}
@@ -122,11 +155,13 @@ export function CallerIdPicker({
             </li>
           ))}
         </ul>
-        <p className={styles.hint}>
-          {unavailable.length === 1 ? 'This number is' : 'These numbers are'} no longer available
-          to this account on {name}, so calls skip {unavailable.length === 1 ? 'it' : 'them'}.
-          Remove {unavailable.length === 1 ? 'it' : 'them'} to tidy the list.
-        </p>
+        {unexplained.length > 0 && (
+          <p className={styles.hint}>
+            {unexplained.length === 1 ? 'This number is' : 'These numbers are'} no longer available
+            to this account on {name}, so calls skip {unexplained.length === 1 ? 'it' : 'them'}.
+            Remove {unexplained.length === 1 ? 'it' : 'them'} to tidy the list.
+          </p>
+        )}
       </>
     )
   );
@@ -145,7 +180,7 @@ export function CallerIdPicker({
   if (loading) return titled(<p className={styles.status}>Loading your numbers…</p>);
   if (error) return titled(<p className={styles.error}>{error}</p>);
 
-  if (onCarrier.length === 0 && !carrierActive) {
+  if (offered.length === 0 && !carrierActive) {
     // PL4: an account that is not active offers no numbers, so the fix is the account.
     return titled(withUnavailable(
       <div className={styles.empty}>
@@ -164,7 +199,7 @@ export function CallerIdPicker({
     ));
   }
 
-  if (onCarrier.length === 0) {
+  if (offered.length === 0) {
     return titled(withUnavailable(
       <div className={styles.empty}>
         <p className={styles.emptyTitle}>No numbers on {name} are assigned to this account.</p>
@@ -196,16 +231,16 @@ export function CallerIdPicker({
   ) : null;
 
   if (layout === 'cards') {
-    const options: ChoiceCardOption[] = onCarrier.map((pn) => ({
+    const options: ChoiceCardOption[] = offered.map((pn) => ({
       value: pn.phone_number,
       title: formatSearchNumber(pn.phone_number),
       description: pn.label ?? undefined,
-      aside: pn.is_default ? 'Default' : undefined,
+      aside: isDefaultNumber(pn) ? 'Default' : undefined,
     }));
     // The cards hold only this carrier's numbers. A selection change is one number in or out;
     // applying it through `toggle` keeps the pool's order and any no-longer-available number
     // (listed under the cards) that the group cannot see.
-    const shownSelected = selected.filter(isOnCarrier);
+    const shownSelected = selected.filter(isOffered);
     return withUnavailable(
       <div className={styles.picker}>
         <ChoiceCardGroup
@@ -237,7 +272,7 @@ export function CallerIdPicker({
   return withUnavailable(
     <div className={styles.picker}>
       <ul className={styles.list}>
-        {onCarrier.map((pn) => {
+        {offered.map((pn) => {
           const checked = selected.includes(pn.phone_number);
           return (
             <li key={pn.phone_number_id ?? pn.phone_number}>
@@ -250,7 +285,7 @@ export function CallerIdPicker({
                 />
                 <span className={styles.number}>{pn.phone_number}</span>
                 {pn.label && <span className={styles.label}>{pn.label}</span>}
-                {pn.is_default && <span className={styles.default}>Default</span>}
+                {isDefaultNumber(pn) && <span className={styles.default}>Default</span>}
               </label>
             </li>
           );

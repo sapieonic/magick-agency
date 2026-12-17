@@ -907,3 +907,47 @@ describe('SAPhoneNumbersPage — a carrier with a service account and synced ten
     expect(mocks.getPhoneNumberInbound).not.toHaveBeenCalled();
   });
 });
+
+describe('SAPhoneNumbersPage — Used by (AN13)', () => {
+  it('names, per tenant, all accounts or the dedicated accounts with the default marked', async () => {
+    mocks.listPhoneNumbers.mockResolvedValue([
+      makePhone({
+        id: 'pn-shared',
+        phone_number: '+910000000011',
+        used_by: [{ tenant_id: 't-acme', tenant_name: 'Acme', used_by: 'all', accounts: [] }],
+      }),
+      makePhone({
+        id: 'pn-dedicated',
+        phone_number: '+910000000012',
+        used_by: [{
+          tenant_id: 't-zen',
+          tenant_name: 'Zen',
+          used_by: 'accounts',
+          accounts: [
+            { account_id: 'a-1', account_name: 'Sales West', is_default: true },
+            { account_id: 'a-2', account_name: 'Collections', is_default: false },
+          ],
+        }],
+      }),
+    ]);
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => screen.getByText('+910000000011'));
+    expect(screen.getByRole('columnheader', { name: 'Used by' })).toBeTruthy();
+    expect(screen.getByTestId('used-by-t-acme').textContent).toBe('Acme: All accounts');
+    expect(screen.getByTestId('used-by-t-zen').textContent).toBe('Zen: Sales West (default), Collections');
+  });
+
+  it('shows — for a number on no tenant, and for an older server that sends no used_by', async () => {
+    mocks.listPhoneNumbers.mockResolvedValue([
+      makePhone({ id: 'pn-free', phone_number: '+910000000021', used_by: [] }),
+      makePhone({ id: 'pn-old', phone_number: '+910000000022' }),
+    ]);
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => screen.getByText('+910000000021'));
+    for (const phone of ['+910000000021', '+910000000022']) {
+      const row = screen.getByText(phone).closest('tr')!;
+      const cells = within(row).getAllByRole('cell');
+      expect(cells[cells.length - 1]!.textContent, phone).toBe('—');
+    }
+  });
+});

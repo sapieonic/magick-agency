@@ -110,6 +110,7 @@ import {
 import { CampaignTabs } from '../../components/agency/CampaignTabs';
 import { SetupCard, StepCards } from '../../components/campaign-setup';
 import { NameNumberStep } from '../campaigns/agency/setup/NameNumberStep';
+import { useCallerIdStanding } from '../../hooks/useCallerIdStanding';
 import { PurposeButtonsStep } from '../campaigns/agency/setup/PurposeButtonsStep';
 import {
   AutomationEditorContext,
@@ -213,6 +214,8 @@ export function AgencyCampaignSettingsPage() {
   const campaignRef = useRef<AgencyCampaign | null>(campaign);
   campaignRef.current = campaign;
   const [config, setConfig] = useState<CampaignConfigState | null>(null);
+  /** Stored caller IDs the campaign may not dial, and why (AN6, AN7): shown with Remove, never as ones to pick. */
+  const callerIdStanding = useCallerIdStanding(campaign?.id, campaign?.caller_ids);
   const [name, setName] = useState('');
   const [callerIds, setCallerIds] = useState<string[]>([]);
   /** The carrier account the form holds; seeded from the campaign on load and save. */
@@ -1069,6 +1072,7 @@ export function AgencyCampaignSettingsPage() {
               callerIdsError={callerIdsError ?? null}
               readOnly={!canEdit}
               anchors={{ card: 'general', numbers: 'caller-ids' }}
+              callerIdStanding={callerIdStanding}
             />
           </div>
 
