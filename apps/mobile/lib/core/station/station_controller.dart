@@ -209,6 +209,11 @@ class StationController extends Notifier<StationView?>
   /// process, bounded.
   final Set<String> _chimed = {};
 
+  /// Campaign attempts already told by the get-ready tone ([_getReadyFor]), or seen first in a
+  /// `ready` (a resync is not a new call): the console's `readied`. Kept across sessions in this
+  /// process, bounded.
+  final Set<String> _readied = {};
+
   /// Why the last inbound call left without the agent's outcome, for [inboundNoticeDuration].
   String? _inboundNotice;
   Timer? _inboundNoticeTimer;
@@ -811,6 +816,8 @@ class StationController extends Notifier<StationView?>
         // store, after a restart) is the redial's.
         final active = frame.activeAttempt;
         if (active != null) _carryNotes(active);
+        // A resync restating a call is not a call arriving: never a tone for it, now or later.
+        if (active != null) _markReadied(active.attemptId);
         final first = !_readySeen;
         _readySeen = true;
         _readyCount++;
@@ -877,6 +884,8 @@ class StationController extends Notifier<StationView?>
         _carryNotes(attempt);
         _calls.campaignReserved(attempt);
         _dispatch(ReservedAction(attempt));
+        // After the dispatch, which has started the call's audio: the tone is queued behind it.
+        _getReadyFor(attempt.attemptId);
       case CountdownFrame(:final attemptId, :final secondsRemaining):
         if (_station.live?.attemptId == attemptId) {
           _countdown = (attemptId: attemptId, seconds: secondsRemaining);
@@ -3322,6 +3331,33 @@ class StationController extends Notifier<StationView?>
     }
     // A call answered from a ring (Mode B) has rung already, as a phone call.
     if (sounds && !call.isPushOffer) s.audio.chime();
+  }
+
+  /// Remembers [attemptId] as told ([_readied]); false when it already was.
+  bool _markReadied(String attemptId) {
+    if (!_readied.add(attemptId)) return false;
+    if (_readied.length > 64) _readied.remove(_readied.first);
+    return true;
+  }
+
+  /// The get-ready tone for a campaign call: once per attempt, on its `reserved` frame, so the
+  /// agent hears a call coming while looking anywhere in the app. Never on a resync (`ready`
+  /// restating the attempt marks it told) nor on a restated `reserved`. One tone per call: the
+  /// connect (`on_call`) plays none, so a `bridged` right behind `reserved` (predictive, late
+  /// binding) cannot overlap it. The engine's chime, mixed into the playout after the jitter
+  /// buffer, so the customer never hears it. The Sounds setting can silence it; the vibration is
+  /// the station screen's and stays.
+  void _getReadyFor(String attemptId) {
+    final s = _s;
+    if (s == null || _station.live?.attemptId != attemptId) return;
+    if (!_markReadied(attemptId)) return;
+    var sounds = true;
+    try {
+      sounds = ref.read(stationSoundsProvider)();
+    } catch (e) {
+      _log.warn('sounds preference unreadable', {'error': e.runtimeType.toString()});
+    }
+    if (sounds) s.audio.chime();
   }
 
   /// The catalog the outcome is saved against: the call's own, or the one rebuilt from a

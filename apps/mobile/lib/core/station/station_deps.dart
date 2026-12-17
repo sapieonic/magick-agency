@@ -80,8 +80,9 @@ final stationTenantAccessSinkProvider = Provider<void Function(TenantAccessView?
   (ref) => (access) => ref.read(tenantAccessSyncProvider).applyStationFrame(access),
 );
 
-/// Whether the agent wants sounds on this phone (Me → Sounds: "Ring and call tones on this
-/// phone"), read when the inbound chime is due. Injectable so tests need no stored preferences.
+/// Whether the agent wants sounds on this phone (Me → Sounds: "A tone when a call is coming to
+/// you"), read when a campaign call's get-ready tone or the inbound chime is due. Injectable so
+/// tests need no stored preferences.
 final stationSoundsProvider = Provider<bool Function()>((ref) => () => ref.read(localPreferencesProvider).sounds);
 
 /// Whether the agent wants the phone to vibrate (Me → Vibration, also ⋮ More → Sound), read when a

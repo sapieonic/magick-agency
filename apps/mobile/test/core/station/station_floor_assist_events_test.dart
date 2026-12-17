@@ -665,6 +665,8 @@ void main() {
       fakeAsync((async) {
         final app = App(async)..start();
         app.onCall('a1');
+        // The call's own get-ready tone, on its `reserved`: not a message's.
+        final callTones = app.engine.chimes;
         app.frame(message('m1'));
         async.elapse(const Duration(seconds: 5));
         app.frame(message('m2'));
@@ -673,7 +675,7 @@ void main() {
         expect(app.container.read(supervisorMessagesProvider).single.id, 'm2');
         app.container.read(dismissSupervisorMessageProvider)('m2');
         expect(app.vibrations, 2);
-        expect(app.engine.chimes, 0, reason: 'no tone');
+        expect(app.engine.chimes, callTones, reason: 'no tone');
         app.dispose();
       });
     });

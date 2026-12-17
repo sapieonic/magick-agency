@@ -12,7 +12,7 @@ import 'session_store.dart';
 class LocalPreferences {
   const LocalPreferences({this.sounds = true, this.haptics = true, this.darkTheme});
 
-  /// Ring and call tones (incoming call, connected, call ended).
+  /// A tone when a call is coming to the agent: a campaign call's `reserved`, an inbound offer.
   final bool sounds;
 
   /// A buzz when a call arrives, when it connects and when a supervisor's message arrives (LF39).

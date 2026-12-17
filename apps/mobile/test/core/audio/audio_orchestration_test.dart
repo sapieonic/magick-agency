@@ -433,7 +433,8 @@ void main() {
         expect(app.engine.notification!.call, isNotNull);
         app.releasedFrame('att-1');
         app.agentStateFrame('wrapup');
-        expect(app.engine.lifecycle, ['fgs.start', 'prepare', 'startCall', 'arm', 'uplink', 'connected', 'endCall', 'stop']);
+        // The get-ready tone rides `reserved`, queued behind the call's start and arm.
+        expect(app.engine.lifecycle, ['fgs.start', 'prepare', 'startCall', 'arm', 'chime', 'uplink', 'connected', 'endCall', 'stop']);
         expect(app.engine.startedCalls.single.displayName, 'Asha Rao');
         expect(app.engine.endedCalls.single.reason, audio.CallEndReason.remoteEnded);
         expect(app.engine.notification!.text, 'Wrapping up');
@@ -478,7 +479,7 @@ void main() {
         app.socket.serverClose(4409);
         async.flushMicrotasks();
         // The call ends here, then the session and the on-duty service go at once.
-        expect(app.engine.lifecycle.skip(6), ['endCall', 'stop', 'release', 'fgs.stop']);
+        expect(app.engine.lifecycle.skip(7), ['endCall', 'stop', 'release', 'fgs.stop'], reason: 'after the call\'s start, arm, get-ready tone, uplink and connect');
         app.dispose();
       });
     });
