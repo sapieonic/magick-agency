@@ -569,6 +569,7 @@ StationView station({
   HelpView help = const HelpView(),
   ScriptView? script,
   bool maskPhone = false,
+  bool callTonesOff = false,
   int readyCount = 1,
 }) => StationView(
   campaignId: campaignId,
@@ -605,6 +606,7 @@ StationView station({
   help: help,
   script: script,
   maskPhone: maskPhone,
+  callTonesOff: callTonesOff,
   readyCount: readyCount,
 );
 

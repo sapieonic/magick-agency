@@ -513,6 +513,7 @@ final class SessionBootstrap {
     this.script,
     this.phoneDisplay = PhoneDisplay.full,
     String? phoneDisplayRaw,
+    this.callTones = true,
   }) : stateRaw = stateRaw ?? state.wire,
        campaignStatusRaw = campaignStatusRaw ?? campaignStatus.wire,
        assignmentModeRaw = assignmentModeRaw ?? assignmentMode.wire,
@@ -555,6 +556,8 @@ final class SessionBootstrap {
       script: AgentScript.tryFromJson(j['script']),
       phoneDisplay: _phoneDisplay(phoneDisplay),
       phoneDisplayRaw: phoneDisplay ?? PhoneDisplay.full.wire,
+      // Absent (an older server) or unreadable: the default, `AGENCY_CALL_TONES_DEFAULT`.
+      callTones: j['call_tones'] is bool ? j['call_tones']! as bool : true,
     );
   }
 
@@ -636,6 +639,11 @@ final class SessionBootstrap {
   /// Whether the station masks the number (`98••• ••321`).
   bool get masksPhone => phoneDisplay == PhoneDisplay.masked;
 
+  /// Whether this campaign's calls play their call tones (AS24): false silences the app's
+  /// get-ready tone whatever Me › Sounds says; true leaves it to the agent. Absent (an older
+  /// server) reads as true. Not the inbound chime. As it stood at join.
+  final bool callTones;
+
   /// The catalog entry for [code], or null for a code this catalog lacks
   /// (a parent campaign's code on a prior attempt).
   Disposition? dispositionFor(String code) {
@@ -670,7 +678,8 @@ final class SessionBootstrap {
       other.intervals == intervals &&
       other.retryContext == retryContext &&
       other.script == script &&
-      other.phoneDisplayRaw == phoneDisplayRaw;
+      other.phoneDisplayRaw == phoneDisplayRaw &&
+      other.callTones == callTones;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -697,6 +706,7 @@ final class SessionBootstrap {
     retryContext,
     script,
     phoneDisplayRaw,
+    callTones,
   ]);
 }
 

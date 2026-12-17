@@ -343,6 +343,9 @@ Future<void> showSoundSheet(BuildContext context) {
       builder: (context, ref, _) {
         final prefs = ref.watch(localPreferencesProvider);
         final notifier = ref.read(localPreferencesProvider.notifier);
+        // AS24: the campaign's supervisor turned call tones off; the switch still holds the
+        // agent's own choice (it is this phone's, for every campaign).
+        final tonesOff = ref.watch(stationViewProvider.select((v) => v?.callTonesOff ?? false));
         final text = Theme.of(context).textTheme;
         return SingleChildScrollView(
           key: const Key('sound-sheet'),
@@ -358,7 +361,10 @@ Future<void> showSoundSheet(BuildContext context) {
                 value: prefs.sounds,
                 onChanged: notifier.setSounds,
                 title: const Text(StationCopy.soundCalls),
-                subtitle: const Text(StationCopy.soundCallsDetail),
+                subtitle: Text(
+                  tonesOff ? StationCopy.soundCallsOffBySupervisor : StationCopy.soundCallsDetail,
+                  key: const Key('sound-sounds-detail'),
+                ),
               ),
               SwitchListTile(
                 key: const Key('sound-vibration'),

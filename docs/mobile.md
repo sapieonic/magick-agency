@@ -1032,7 +1032,10 @@ agent's Missed calls (above).
   call's start and arm; never on a resync (`ready` restating the attempt), nothing on connect, Me →
   Sounds off silences it, and the vibration on `reserved` stays. On a predictive campaign
   (`reserved` and `bridged` back to back) it sounds as the customer starts speaking, heard only on
-  the phone. The push-offer ring (Mode B) is the phone's own ringtone and is not under Sounds.
+  the phone. The push-offer ring (Mode B) is the phone's own ringtone and is not under Sounds. A
+  campaign whose supervisor turned call tones off (`call_tones: false` on the join, AS24) plays no
+  get-ready tone whatever Sounds says, and ⋮ More › Sound says so; the inbound chime and the
+  vibration stay, and a change reaches the agent on their next join.
 - **The screens** (`lib/features/station/parts/inbound_views.dart`, reading only
   `StationView.inbound`): the offer (the caller's name, else number, else "Number withheld"; "Your
   customer" and why, or whose customer they usually are; Recording; the DNC badge and why they are

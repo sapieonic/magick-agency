@@ -3351,11 +3351,14 @@ class StationController extends Notifier<StationView?>
   /// the chime over their first words (the console plays connect alone then: AS23, pending
   /// Manas). The engine's chime (the inbound one, so the two are not told apart by ear on the
   /// app), mixed into the playout after the jitter buffer, so the customer never hears it. The Sounds setting can silence it; the vibration is
-  /// the station screen's and stays.
+  /// the station screen's and stays. A campaign whose supervisor turned call tones off
+  /// (`call_tones: false` at join, AS24) plays none, whatever Sounds says; the inbound chime is not
+  /// a call tone and stays.
   void _getReadyFor(String attemptId) {
     final s = _s;
     if (s == null || _station.live?.attemptId != attemptId) return;
     if (!_markReadied(attemptId)) return;
+    if (s.hosted.bootstrap?.callTones == false) return;
     var sounds = true;
     try {
       sounds = ref.read(stationSoundsProvider)();
