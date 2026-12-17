@@ -103,7 +103,8 @@ campaign, then Settings.
   brings forward the tab holding the field. All four panels stay mounted, so every section id is
   on the page; `utils/campaignSettingsSections.ts` names each section's tab (and whether it sits
   under Advanced), and `…/settings#<id>` opens that tab, opens Advanced when needed and scrolls to
-  it (CS16). Customers holds the card editor and Lifecycle and uploads; Purpose & buttons holds the
+  it (CS16). Customers holds the card editor, What agents can see (`#agent-visibility`, settings
+  only, not in New campaign or the templates: docs/decisions.md AV) and Lifecycle and uploads; Purpose & buttons holds the
   Script under the buttons; Agents & timing stages the ticked agents with the save bar and applies
   them after the PATCH, a failed tick staying unsaved (CS10).
 - **The template editor** (CS21): built; its tabs and section editors are in `docs/campaign-templates.md` §7.
