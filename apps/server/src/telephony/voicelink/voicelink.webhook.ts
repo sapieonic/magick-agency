@@ -56,7 +56,9 @@ export function normalizeVoicelinkWebhook(body: VoicelinkWebhookBody): Normalize
     // Same coercion as `sipStatus`: the clean-teardown branch regex-tests this
     // field directly, and the declared `string` type is unvalidated wire data.
     hangupCause: String(first<string | number>(call.hangupCause, body.hangupCause) ?? '') || '',
-    hangupReason: first<string>(call.hangupReason, body.hangupReason) || '',
+    // Coerced like `hangupCause`: the unreachable check and the status log line call string
+    // methods on it, and a carrier that sends a number here must not throw on the terminal.
+    hangupReason: String(first<string | number>(call.hangupReason, body.hangupReason) ?? '') || '',
     // `String(...)` because every `sipStatus` consumer compares against a string
     // literal (`sip === '486'`, `'200'`, …). The field is TYPED `string?`, but
     // nothing validates the wire payload — a carrier that JSON-encodes it as the
@@ -132,8 +134,10 @@ export interface VoicelinkOutcome {
 /**
  * Q.850 cause 20 (subscriber absent: the phone is switched off, in flight mode or out of
  * coverage) as the leading code of a cause field, the way {@link classifyVoicelinkOutcome}'s
- * cause-16 check is anchored (`"20 - Subscriber absent"`), or inside brackets (`"(20)"`,
- * `"No answer (20 - Subscriber absent)"`, `"[cause 20]"`). `\b` keeps `200` and `2001` out.
+ * cause-16 check is anchored (`"20 - Subscriber absent"`), or as the whole of a bracket
+ * (`"(20)"`, `"No answer (20 - Subscriber absent)"`, `"[cause 20]"`): the code, optionally
+ * `- words`, then the bracket closes. So `"Ring timeout (20 s)"`, `"(20 retries)"` and a
+ * `"[20:15:03]"` timestamp are not it. `\b` keeps `200` and `2001` out.
  *
  * The leading form is the one VoiceLink already uses for other causes (`"16 - Normal Clearing"`,
  * `"19 - User alerting, no answer"`, seen on staging). The bracketed form is NOT confirmed by a
@@ -142,15 +146,24 @@ export interface VoicelinkOutcome {
  * that way; pin the real spelling from a capture when one exists (docs/carriers.md, "Outcome
  * mapping").
  */
-const CAUSE_20 = /^\s*20\b|[([]\s*(?:q\.?\s*850\s*)?(?:cause\s*)?[:#-]?\s*20\b[^)\]]*[)\]]/i;
+const CAUSE_20 = /^\s*20\b(?![:.]\d)|[([]\s*(?:q\.?\s*850\s*)?(?:cause\s*)?[:#-]?\s*20\s*(?:-\s*[a-z][a-z ,]*)?[)\]]/i;
 
 /**
  * The plain words for the same fact. Unconfirmed spellings as well (see {@link CAUSE_20}): the
  * ones Q.850 and Indian operators use ("subscriber absent", "switched off", "not reachable",
  * "unreachable", "out of coverage"). Separators collapsed, so `SUBSCRIBER_ABSENT` and
- * `switched-off` match too.
+ * `switched-off` match too. "unreachable" after "network", "destination", "host" or "route" is
+ * a fault or a bad number, not an off phone, and is left out.
  */
-const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|unreachable|out of coverage/;
+const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|(?<!network |destination |host |route )unreachable|out of coverage/;
+
+/**
+ * The carrier's words for a number that does not exist. They win over the unreachable words: the
+ * attempt classifier suppresses such a number (`invalid`, never redialled) by reading the same
+ * words off the `failed` row, and an `unreachable` verdict would redial a dead number instead.
+ * The same list as `outcome-classifier.ts`'s `isInvalidNumber`.
+ */
+const INVALID_NUMBER_WORDS = /invalid|unallocated|not in service|no route|unobtainable/;
 
 /**
  * Whether a VoiceLink terminal names the phone as switched off or not reachable (SO1). The code
@@ -160,8 +173,10 @@ const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|unreacha
 export function voicelinkSaysUnreachable(n: Pick<NormalizedVoicelinkWebhook, 'callStatus' | 'hangupCause' | 'hangupReason'>): boolean {
   // `?? ''`: the fields are typed strings, but a hand-built input may omit one.
   const fields = [n.callStatus, n.hangupCause, n.hangupReason].map((f) => String(f ?? ''));
+  const words = fields.map((field) => field.toLowerCase().replace(/[\s_-]+/g, ' '));
+  if (words.some((w) => INVALID_NUMBER_WORDS.test(w))) return false;
   if (CAUSE_20.test(fields[1]!) || CAUSE_20.test(fields[2]!)) return true;
-  return fields.some((field) => UNREACHABLE_WORDS.test(field.toLowerCase().replace(/[\s_-]+/g, ' ')));
+  return words.some((w) => UNREACHABLE_WORDS.test(w));
 }
 
 /**

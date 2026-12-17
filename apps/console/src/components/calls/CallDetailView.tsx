@@ -229,7 +229,7 @@ const STATUS_COLOR_MAP: Record<string, string> = {
   initiating: '#14b8a6',
   no_answer: '#e8a63f',
   busy: '#f97316',
-  unreachable: '#ef6b6b',
+  unreachable: '#e8a63f',
   canceled: '#6b6b84',
 };
 

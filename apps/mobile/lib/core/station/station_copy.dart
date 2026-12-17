@@ -29,7 +29,7 @@ const Map<ReleaseReason, ReleaseCopy> _releaseCopy = {
   ReleaseReason.noAnswer: ReleaseCopy('No answer', 'Nobody picked up. We will try again later.', ReleaseTone.neutral),
   ReleaseReason.busy: ReleaseCopy('Line busy', 'The line was busy. We will try again later.', ReleaseTone.neutral),
   ReleaseReason.unreachable: ReleaseCopy(
-    'Phone off',
+    'Phone off or not reachable',
     'The phone is switched off or not reachable. We will try again later.',
     ReleaseTone.neutral,
   ),

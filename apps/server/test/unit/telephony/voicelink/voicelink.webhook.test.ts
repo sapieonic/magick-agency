@@ -496,13 +496,13 @@ describe('classifyVoicelinkOutcome — real VoiceLink captures (labelled by hand
     expect(o.outcome).toBe('not_reached');
   });
 
-  it('SWITCHED OFF → busy (same disposition; no field separates it from DECLINED)', () => {
+  it('SWITCHED OFF captured with cause 16 + SIP 200 → busy (no field separates it from DECLINED; not `unreachable`, which needs the cause named)', () => {
     const o = classifyVoicelinkOutcome(norm(SWITCHED_OFF_CAPTURE, 'call.ended'));
     expect(o.status).toBe('busy');
     expect(o.outcome).toBe('not_reached');
   });
 
-  it('UNREACHABLE (no network) → no_answer, via SIP 480 / cause 19', () => {
+  it('UNREACHABLE (no network) captured with cause 19 + SIP 480 → no_answer (the cause names no off phone, so not `unreachable`)', () => {
     // Call c3abdfb8, 2026-08-08. Arrives as call.failed, not call.ended.
     const o = classifyVoicelinkOutcome(norm({
       status: 'failed', callStatus: 'NO ANSWER',
@@ -942,7 +942,7 @@ describe('parseVoicelinkWebhook — the four labelled captures, end to end', () 
     expect(ev.metadata.wasAnswered).toBe(false);
   });
 
-  it('SWITCHED OFF → error + dispositionStatus=busy (same disposition as DECLINED)', () => {
+  it('SWITCHED OFF captured with cause 16 + SIP 200 → error + dispositionStatus=busy (same disposition as DECLINED)', () => {
     const ev = parseVoicelinkWebhook({ event: 'call.ended', call: { id: 'v3', ...SWITCHED_OFF } } as never, 'c3')!;
     expect(ev.eventType).toBe('error');
     expect(ev.metadata.dispositionStatus).toBe('busy');
@@ -1079,6 +1079,7 @@ describe('classifyVoicelinkOutcome — switched off or not reachable (SO1)', () 
   });
 
   it('wins over SIP 408 and "timeout"', () => {
+    // A made-up shape (no capture shows a 408 with cause 20): the precedence is what is pinned.
     expect(cls({ hangupReason: 'Recovery on timer expiry (20)', sipStatus: '408' }).status).toBe('unreachable');
   });
 
@@ -1096,8 +1097,30 @@ describe('classifyVoicelinkOutcome — switched off or not reachable (SO1)', () 
     ['20 inside the text, not leading or bracketed', { hangupReason: 'cause=20;x' }],
     ['cause 120', { hangupCause: '120' }],
     ['a bracketed 200', { hangupReason: 'Failed (200)' }],
+    ['seconds in brackets', { hangupReason: 'Ring timeout (20 s)' }],
+    ['a count in brackets', { hangupReason: 'Request terminated (20 retries)' }],
+    ['a bracketed timestamp', { hangupReason: '[20:15:03] Network failure', hangupCause: '38' }],
+    ['a leading timestamp', { hangupReason: '20:15:03 Network failure' }],
   ])('%s is not cause 20', (_label, fields) => {
     expect(cls({ sipStatus: '503', ...fields }).status).not.toBe('unreachable');
+  });
+
+  it.each([
+    ['a network fault', { hangupReason: 'Network unreachable', sipStatus: '503' }, 'failed'],
+    ['a destination fault', { hangupReason: 'Destination unreachable', sipStatus: '503' }, 'failed'],
+    // The attempt classifier reads "unallocated" off the failed row and suppresses the number:
+    // an `unreachable` verdict would hide it and redial a dead number.
+    ['an unallocated number', { hangupCause: '1 - Unallocated number', hangupReason: 'Destination unreachable', sipStatus: '404' }, 'failed'],
+    ['an unallocated number with cause 20 words', { hangupCause: '1 - Unallocated number', hangupReason: 'not reachable' }, 'failed'],
+  ])('%s is not a switched-off phone', (_label, fields, status) => {
+    const o = cls(fields);
+    expect(o.status).toBe(status);
+    expect(o.status).not.toBe('unreachable');
+  });
+
+  it('a hangupReason that is not a string is read as text, never thrown on', () => {
+    expect(cls({ hangupReason: 20, sipStatus: '480' }).status).toBe('unreachable');
+    expect(normalizeVoicelinkWebhook({ event: 'call.failed', call: { hangupReason: 42 } } as never).hangupReason).toBe('42');
   });
 
   it('leaves the cause-16 + SIP 200 rule alone: a declined call and an off phone still read busy', () => {

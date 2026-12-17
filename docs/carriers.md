@@ -140,11 +140,12 @@ Each carrier's classifier (`classifyVoicelinkOutcome`, `classifyPlivoOutcome`,
 `classifyTwilioOutcome`) turns the terminal callback into the call's status (`agency_calls.status`),
 and `classifyAttemptOutcome` (`agency/outcome-classifier.ts`) turns that into the attempt's
 outcome. Whatever the status, the carrier's own words and SIP code are kept on the call
-(`carrier_hangup_cause`, `carrier_sip_code`, 0102, decisions SO3) and in the status log line.
+(`carrier_hangup_cause`, `carrier_sip_code`, 0102, decisions SO3), and the status log line carries
+what that carrier sends (Plivo has no SIP code, Twilio no cause).
 
 | Carrier | Switched off or not reachable (`unreachable`, SO1) | Busy | No answer |
 |---|---|---|---|
-| VoiceLink | Q.850 cause 20 in `hangupCause` or `hangupReason`, as the leading code (`"20 - Subscriber absent"`) or in brackets (`"(20)"`), or the words "subscriber absent", "switched off", "not reachable", "unreachable", "out of coverage" (in those or `callStatus`). Read before the 480 rule | "busy" or SIP 486; and Q.850 16 + SIP 200 on an unanswered call (a declined call and an off phone are identical there) | "no answer", "timeout", SIP 480 or 408 |
+| VoiceLink | Q.850 cause 20 in `hangupCause` or `hangupReason`, as the leading code (`"20 - Subscriber absent"`) or as the whole of a bracket (`"(20)"`, `"(20 - Subscriber absent)"`), or the words "subscriber absent", "switched off", "not reachable", "unreachable" (not after "network", "destination", "host" or "route"), "out of coverage" (in those or `callStatus`). Read before the 480 rule; an invalid-number cause ("unallocated", "invalid", "no route", ...) wins over it, so a dead number stays suppressed | "busy" or SIP 486; and Q.850 16 + SIP 200 on an unanswered call (a declined call and an off phone are identical there) | "no answer", "timeout", SIP 480 or 408 |
 | Plivo | Never: nothing in this repo (its fixture, its docs) shows what Plivo sends for an off phone | `CallStatus=busy` | `no-answer`, `timeout` |
 | Twilio | Never: its status callback carries no hang-up cause, and a SIP code alone cannot tell an off phone from one that rang out | `CallStatus=busy` | `no-answer` |
 

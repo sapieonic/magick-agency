@@ -33,7 +33,9 @@
 -- meanwhile is first rewritten to `no_answer`, what the same call was classified as before this
 -- migration (a bare 480 is no answer), and an attempt's automatic outcome on it is kept, since
 -- `no_answer` may carry one. Without the rewrite a NOT VALID CHECK would still refuse every later
--- UPDATE of such a row. Those UPDATEs scan the tables; Down is not run on a live server.
+-- UPDATE of such a row. A contact's `last_outcome` (no CHECK) is rewritten the same way, so the
+-- older code's default retry selection (no answer, busy) still picks it up. Those UPDATEs scan the
+-- tables; Down is not run on a live server.
 --
 -- Runs as one node-pg-migrate SQL migration in one transaction; split on the up/down marker
 -- comments (see 0001_baseline.sql's header for the regex).
@@ -84,6 +86,7 @@ UPDATE agency_calls SET status = 'no_answer' WHERE status = 'unreachable';
 UPDATE agency_call_attempts SET outcome = 'no_answer' WHERE outcome = 'unreachable';
 UPDATE agency_manual_calls SET outcome = 'no_answer' WHERE outcome = 'unreachable';
 UPDATE agency_manual_calls SET end_reason = 'no_answer' WHERE end_reason = 'unreachable';
+UPDATE agency_contacts SET last_outcome = 'no_answer' WHERE last_outcome = 'unreachable';
 
 ALTER TABLE agency_manual_calls
   DROP CONSTRAINT IF EXISTS ck_agency_manual_call_outcome,

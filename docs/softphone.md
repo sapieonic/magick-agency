@@ -344,7 +344,7 @@ customer straight back:
 | never placed (`dialed_at` NULL: refused before the carrier, or by it) | the claim released to its prior state; nothing charged |
 | placed, ended by our side before it bridged (`canceled`: the agent hung up the ring; `agent_disconnected`) | `our_fault_attempts` + 1 and `resolveOurFaultRedial`: `pending` after the our-fault delay, `exhausted` at the bound; the customer's allowance untouched |
 | placed, `orphaned` before it bridged (a restart, a dead media worker) | the same ledger and bound, and the reaper's rule for an attempt (`dialOutcomeUnknownNotBefore`): dialled and never answered, the carrier may still place it, so `pending` no earlier than 15 min after `dialed_at`; answered, or dialled longer ago than that, `pending` at once |
-| any other placed call (`no_answer`, `busy`, `failed`, `invalid`; a lapsed bridged call) | `attempt_count` + 1 and the tag's `retry_policy` (`resolveRetryDecision`): `pending` after the outcome's delay, `exhausted` past its max, `completed` when never retried (a lapsed `connected` call under the defaults), `suppressed` for `invalid`; `last_disposition` is `no_disposition` for a lapse |
+| any other placed call (`no_answer`, `busy`, `unreachable`, `failed`, `invalid`; a lapsed bridged call) | `attempt_count` + 1 and the tag's `retry_policy` (`resolveRetryDecision`): `pending` after the outcome's delay, `exhausted` past its max, `completed` when never retried (a lapsed `connected` call under the defaults), `suppressed` for `invalid`; `last_disposition` is `no_disposition` for a lapse |
 
 A retry's `next_attempt_at` is not moved into the calling window, as a campaign retry's is not:
 pacing's pre-dial gate defers a contact it claims while the window is closed. Only a callback is

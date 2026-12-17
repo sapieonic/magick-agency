@@ -132,8 +132,8 @@ export function twilioRecordingUrlFromCallback(n: NormalizedTwilioCallback, acco
  *
  * No `unreachable` here (SO1), deliberately: Twilio's status callback carries no hang-up cause,
  * only `CallStatus` (which has no such value) and `SipResponseCode`, and a SIP code alone cannot
- * tell an off phone from one that rang out (480 is sent for both on the carriers we have seen;
- * docs/carriers.md, "Outcome mapping"). Nothing in this repo shows Twilio separating them, so
+ * tell an off phone from one that rang out (VoiceLink told us it sends 480 for both; nothing shows
+ * what Twilio sends; docs/carriers.md, "Outcome mapping"). Nothing in this repo shows Twilio separating them, so
  * such a call keeps whatever its `CallStatus` says, and its SIP code is stored (0102).
  */
 export function classifyTwilioOutcome(n: NormalizedTwilioCallback): CarrierTerminalOutcome {

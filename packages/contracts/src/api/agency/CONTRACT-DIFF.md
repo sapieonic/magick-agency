@@ -27,7 +27,7 @@ against.
 |---|---|---|---|
 | `AgencySessionBootstrap` | `station_token_expires_at: string` | `station_token_expires_at?: string` | The server always sends it |
 | `AgencyStationIntervals` | `deferred_hangup_ms: number` (required) | `deferred_hangup_ms?: number` | The console reads the reconnect window |
-| `AgencyStationBridgeStatusFrame` | `status` is a 10-member literal union | `status: string` | The console's diagnostic frame is deliberately wide |
+| `AgencyStationBridgeStatusFrame` | `status` is an 11-member literal union (`unreachable` since 0102) | `status: string` | The console's diagnostic frame is deliberately wide |
 | `AgencyDispositionResponse` | `extends AgencyCampaignScoped` (`campaign_id`); `contact_state: AgencyContactState`; `callback_requested_at?: string \| null` | no `campaign_id`; `contact_state: string`; `callback_requested_at?: string \| null` | The console shows the requested callback time beside the window-adjusted `next_attempt_at` |
 | `AgencyDncResponse` | `extends AgencyCampaignScoped`; `contact_state: AgencyContactState` | no `campaign_id`; `contact_state: string` | Additive on the console side |
 | `AgencySessionStateResponse` | `campaign_id: string \| null` (NULL for a soft-phone session); `kind: AgencySessionKind`; `pending_state?: AgencyAgentState`; `break_reason?: string` | no `campaign_id`; `kind` inherited; both `\| null` | The server never sends `null` for the two optional fields |

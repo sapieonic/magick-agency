@@ -74,7 +74,7 @@ describe('0102 — switched off or not reachable, and the carrier\'s cause on ev
     const session = await insertSoftphoneSession();
     const manual = await insertManualCall(session.id, { ...settled(), outcome: 'unreachable', end_reason: 'unreachable' });
     const campaign = await insertCampaign();
-    const contact = await insertContact(campaign.id);
+    const contact = await insertContact(campaign.id, { last_outcome: 'unreachable' });
     const attempt = await insertAttempt(campaign.id, contact.id, {
       state: 'ended', outcome: 'unreachable', auto_disposition_code: 'retry_later',
     });
@@ -90,6 +90,8 @@ describe('0102 — switched off or not reachable, and the carrier\'s cause on ev
       expect(m.rows[0]).toEqual({ outcome: 'no_answer', end_reason: 'no_answer' });
       const a = await pool().query('SELECT outcome, auto_disposition_code FROM agency_call_attempts WHERE id = $1', [attempt['id']]);
       expect(a.rows[0]).toEqual({ outcome: 'no_answer', auto_disposition_code: 'retry_later' });
+      const c = await pool().query('SELECT last_outcome FROM agency_contacts WHERE id = $1', [contact['id']]);
+      expect(c.rows[0]).toEqual({ last_outcome: 'no_answer' });
       // The rewritten rows still take an UPDATE under the narrowed NOT VALID CHECKs.
       await pool().query(`UPDATE agency_calls SET outcome = 'x' WHERE id = $1`, [call['id']]);
       await expect(insertCall({ status: 'unreachable' })).rejects.toMatchObject({ code: '23514', constraint: 'ck_webrtc_status' });

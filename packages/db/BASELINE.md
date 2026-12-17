@@ -2414,7 +2414,7 @@ carrier-reported terminal. `unreachable` is added, NOT VALID (widening, no scan)
 `ck_webrtc_status`, `ck_agency_attempt_auto_disposition` (0098's six plus it), and
 `agency_manual_calls`' `ck_agency_manual_call_outcome` and `ck_agency_manual_call_end_reason`;
 `agency_campaigns.outcome_dispositions`' column comment names it. `lock_timeout` 10 s. **Down**
-rewrites `unreachable` rows to `no_answer` (what a bare 480 is classified as), puts the old lists
+rewrites `unreachable` rows (and a contact's `last_outcome`) to `no_answer` (what a bare 480 is classified as), puts the old lists
 back NOT VALID and drops the two columns. Pinned by
 `test/integration/db/unreachable-outcome-migration.test.ts`.
 ## Tests
