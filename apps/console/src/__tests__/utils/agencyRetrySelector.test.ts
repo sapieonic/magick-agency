@@ -135,7 +135,7 @@ describe('the query encoding', () => {
 
   it('encodes the default selection as the contract writes it', () => {
     const params = selectorQueryParams(DEFAULT_RETRY_SELECTOR);
-    expect(params.getAll('last_outcome')).toEqual(['no_answer', 'busy', '__none__']);
+    expect(params.getAll('last_outcome')).toEqual(['no_answer', 'busy', 'unreachable', '__none__']);
     // `never_attempted` is NOT sent: it is expressed as the `__none__` member of
     // the outcome dimension, because as a separate key it would AND rather than
     // OR and the cohort would be empty.
@@ -151,7 +151,7 @@ describe('the default selection offered from the campaign header', () => {
     // outcome, so the header's Retry button matched nothing on every campaign.
     // Proven against Postgres in the API's `agency-retry-seeding` integration test.
     expect(DEFAULT_RETRY_SELECTOR).toEqual({
-      last_outcome: ['no_answer', 'busy', '__none__'],
+      last_outcome: ['no_answer', 'busy', 'unreachable', '__none__'],
     });
     // The dimensions must not be split apart again.
     expect(DEFAULT_RETRY_SELECTOR.never_attempted).toBeUndefined();

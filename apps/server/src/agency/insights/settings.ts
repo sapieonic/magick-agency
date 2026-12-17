@@ -39,7 +39,7 @@ export function callingHoursDefault(campaign: Pick<AgencyCampaignRecord, 'callin
  * page is the most dials any of them allows, each resolved per key against
  * `DEFAULT_RETRY_POLICY` as the retry engine does (`resolveRetryDecision`).
  */
-const CUSTOMER_RETRY_OUTCOMES = ['no_answer', 'busy', 'failed', 'abandoned'] as const;
+const CUSTOMER_RETRY_OUTCOMES = ['no_answer', 'busy', 'unreachable', 'failed', 'abandoned'] as const;
 
 export function maxAttempts(policy: AgencyCampaignRecord['retry_policy'] | null | undefined): number {
   let most = 0;

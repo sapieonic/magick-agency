@@ -205,6 +205,7 @@ export function withCampaignConfigDefaults(body: unknown): unknown {
 export const RETRY_POLICY_OUTCOMES = [
   'no_answer',
   'busy',
+  'unreachable',
   'failed',
   'abandoned',
   'connected',

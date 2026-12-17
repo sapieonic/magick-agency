@@ -28,6 +28,11 @@ const Map<ReleaseReason, ReleaseCopy> _releaseCopy = {
   ReleaseReason.remoteHangup: ReleaseCopy('What happened?', 'The customer hung up.', ReleaseTone.neutral),
   ReleaseReason.noAnswer: ReleaseCopy('No answer', 'Nobody picked up. We will try again later.', ReleaseTone.neutral),
   ReleaseReason.busy: ReleaseCopy('Line busy', 'The line was busy. We will try again later.', ReleaseTone.neutral),
+  ReleaseReason.unreachable: ReleaseCopy(
+    'Phone off or not reachable',
+    'The phone is switched off or not reachable. We will try again later.',
+    ReleaseTone.neutral,
+  ),
   ReleaseReason.failed: ReleaseCopy('Did not connect', 'The call did not go through. We will try again later.', ReleaseTone.neutral),
   ReleaseReason.invalid: ReleaseCopy('Wrong number', 'This number cannot be called. We will not call it again.', ReleaseTone.neutral),
   ReleaseReason.abandoned: ReleaseCopy(
@@ -74,6 +79,7 @@ String missedReleaseCopy(ReleaseReason reason) => switch (reason) {
       ReleaseReason.agentDisconnected => 'While your internet was down, the call was cut.',
       ReleaseReason.noAnswer ||
       ReleaseReason.busy ||
+      ReleaseReason.unreachable ||
       ReleaseReason.failed ||
       ReleaseReason.invalid ||
       ReleaseReason.abandoned ||

@@ -58,7 +58,7 @@ export const ATTEMPT_STATES = vocabulary<AgencyAttemptState>({
 });
 
 export const ATTEMPT_OUTCOMES = vocabulary<AgencyAttemptOutcome>({
-  connected: true, no_answer: true, busy: true, failed: true, machine: true, invalid: true,
+  connected: true, no_answer: true, busy: true, unreachable: true, failed: true, machine: true, invalid: true,
   abandoned: true, agent_disconnected: true, orphaned: true,
   // Added in the same change as the union member, which the `Record` above is
   // what forces — and this is the vocabulary whose omission would matter most:

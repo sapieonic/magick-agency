@@ -22,12 +22,13 @@ import type { AgencyRetryPolicy } from '../../../types/agency-campaign';
 const same = (max: number, delay: number): AgencyRetryPolicy => ({
   no_answer: { max_attempts: max, delay_minutes: delay },
   busy: { max_attempts: max, delay_minutes: delay },
+  unreachable: { max_attempts: max, delay_minutes: delay },
   failed: { max_attempts: max, delay_minutes: delay },
 });
 
 describe('the unanswered results', () => {
-  it('are no answer, busy (a switched-off phone too) and failed: the customer side, nothing of ours', () => {
-    expect([...UNANSWERED_OUTCOMES]).toEqual(['no_answer', 'busy', 'failed']);
+  it('are no answer, busy, switched off or not reachable (SO1) and failed: the customer side, nothing of ours', () => {
+    expect([...UNANSWERED_OUTCOMES]).toEqual(['no_answer', 'busy', 'unreachable', 'failed']);
     for (const outcome of UNANSWERED_OUTCOMES) {
       expect(RETRY_OUTCOMES).toContain(outcome);
       expect(OUR_FAULT_RETRY_OUTCOMES).not.toContain(outcome);
@@ -38,7 +39,7 @@ describe('the unanswered results', () => {
 });
 
 describe('unansweredRuleOf', () => {
-  it('is one rule when the three share it', () => {
+  it('is one rule when the four share it', () => {
     expect(unansweredRuleOf(same(3, 120))).toEqual({ kind: 'same', maxAttempts: 3, delayMinutes: 120 });
   });
 
@@ -46,6 +47,7 @@ describe('unansweredRuleOf', () => {
     const policy: AgencyRetryPolicy = {
       no_answer: { max_attempts: 2 },
       busy: { max_attempts: 2, delay_minutes: 0 },
+      unreachable: { max_attempts: 2 },
       failed: { max_attempts: 2 },
     };
     expect(unansweredRuleOf(policy)).toEqual({ kind: 'same', maxAttempts: 2, delayMinutes: 0 });
@@ -64,35 +66,47 @@ describe('unansweredRuleOf', () => {
     const rule = unansweredRuleOf({});
     expect(rule.kind).toBe('mixed');
     if (rule.kind !== 'mixed') return;
-    expect(rule.summary).toBe('Different rules for no answer, busy and calls that can’t connect');
+    // Switched off or not reachable and can't connect share a default (2 calls, 2 hours apart, SO2).
+    expect(rule.summary).toBe('Different rules for no answer, busy, phones that are off or not reachable and calls that can’t connect');
     expect(rule.details).toEqual([
       'No answer: up to 3 calls in all, 1 hour apart (default)',
-      'Busy or switched off: up to 4 calls in all, 15 minutes apart (default)',
+      'Busy: up to 4 calls in all, 15 minutes apart (default)',
+      'Switched off or not reachable: up to 2 calls in all, 2 hours apart (default)',
       'Can’t connect: up to 2 calls in all, 2 hours apart (default)',
     ]);
   });
 
-  it('names the odd one out when two of the three agree', () => {
+  it('names the odd one out when the others agree', () => {
     const rule = unansweredRuleOf({ ...same(3, 120), busy: { max_attempts: 5, delay_minutes: 15 } });
     expect(rule.kind).toBe('mixed');
     if (rule.kind !== 'mixed') return;
-    expect(rule.summary).toBe('Busy has a different rule from no answer and calls that can’t connect');
-    expect(rule.details[1]).toBe('Busy or switched off: up to 5 calls in all, 15 minutes apart');
+    expect(rule.summary).toBe('Busy has a different rule from no answer, phones that are off or not reachable and calls that can’t connect');
+    expect(rule.details[1]).toBe('Busy: up to 5 calls in all, 15 minutes apart');
   });
 
   it('says a rule of one call or fewer is not called again', () => {
     const rule = unansweredRuleOf({ ...same(3, 60), failed: { max_attempts: 0 } });
-    expect(rule.kind === 'mixed' && rule.details[2]).toBe('Can’t connect: not called again');
+    expect(rule.kind === 'mixed' && rule.details[3]).toBe('Can’t connect: not called again');
+  });
+
+  it('keeps a campaign saved with one rule for its three rows as one rule (SO2, PR #171 review)', () => {
+    // Saved before `unreachable` existed: no row for it, which follows busy / no answer's rule.
+    const stored: AgencyRetryPolicy = {
+      no_answer: { max_attempts: 3, delay_minutes: 120 },
+      busy: { max_attempts: 3, delay_minutes: 120 },
+      failed: { max_attempts: 3, delay_minutes: 120 },
+    };
+    expect(unansweredRuleOf(stored)).toEqual({ kind: 'same', maxAttempts: 3, delayMinutes: 120 });
   });
 
   it('treats an explicit rule equal to the default as the same rule', () => {
-    const policy: AgencyRetryPolicy = { no_answer: { ...SERVER_DEFAULT_UNANSWERED_RULES.no_answer }, busy: { max_attempts: 3, delay_minutes: 60 }, failed: { max_attempts: 3, delay_minutes: 60 } };
+    const policy: AgencyRetryPolicy = { no_answer: { ...SERVER_DEFAULT_UNANSWERED_RULES.no_answer }, busy: { max_attempts: 3, delay_minutes: 60 }, unreachable: { max_attempts: 3, delay_minutes: 60 }, failed: { max_attempts: 3, delay_minutes: 60 } };
     expect(unansweredRuleOf(policy)).toEqual({ kind: 'same', maxAttempts: 3, delayMinutes: 60 });
   });
 });
 
 describe('withUnansweredRule', () => {
-  it('writes one rule to no answer, busy and failed, and leaves every other row as it was', () => {
+  it('writes one rule to no answer, busy, switched off or not reachable and failed, and leaves every other row as it was', () => {
     const before: AgencyRetryPolicy = {
       no_answer: { max_attempts: 1, delay_minutes: 5 },
       abandoned: { max_attempts: 2, delay_minutes: 5 },
@@ -116,7 +130,7 @@ describe('withUnansweredRule', () => {
 
   it('adds no our-fault or fixed-zero row a campaign did not have', () => {
     const after = withUnansweredRule({}, { maxAttempts: 2, delayMinutes: 30 });
-    expect(Object.keys(after).sort()).toEqual(['busy', 'failed', 'no_answer']);
+    expect(Object.keys(after).sort()).toEqual(['busy', 'failed', 'no_answer', 'unreachable']);
   });
 
   it('starts a mixed campaign from no answer’s own rule', () => {

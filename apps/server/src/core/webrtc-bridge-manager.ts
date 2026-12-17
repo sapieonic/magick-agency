@@ -37,7 +37,7 @@ import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from 
 import { findCarrierModule } from '../telephony/carrier-modules.js';
 import { carrierDetectsMachines, carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
-import type { CarrierEventFacts } from '../telephony/carrier-module.js';
+import type { CarrierEventFacts, CarrierTerminalOutcome } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
 import type { CallEvent, ProviderCallStatus, TelephonyProvider } from '../telephony/types.js';
 import type { WebRtcCallRecord, WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
@@ -175,7 +175,7 @@ function webrtcEndedBy(opts: { status: WebRtcCallStatus; outcome?: string; error
     case 'remote_hangup':
       return 'remote';
   }
-  if (opts.status === 'no_answer' || opts.status === 'busy') return 'remote';
+  if (opts.status === 'no_answer' || opts.status === 'busy' || opts.status === 'unreachable') return 'remote';
   if (opts.status === 'failed') return 'error';
   return 'remote';
 }
@@ -351,6 +351,37 @@ function warnIfCancelledCallWasAnswered(
   );
 }
 
+/** How a call settles: what {@link WebRtcBridgeManager.endCall}'s write takes beyond its own options. */
+interface CallSettlement {
+  status: WebRtcCallStatus;
+  outcome?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  /** The carrier's words for the end ({@link carrierEvidence}); absent on an end we decided. */
+  carrierCause?: string;
+  carrierSipCode?: string;
+}
+
+/**
+ * The carrier's evidence for a terminal, as the terminal write stores it (0102): its own words
+ * (`carrier_hangup_cause`, the classifier's `rawCause`) and its SIP code (`carrier_sip_code`),
+ * each bounded (the wire is unvalidated) and '' read as none. Causes only: `rawCause` is built
+ * from status, cause and reason fields, never from a number.
+ */
+function carrierEvidence(verdict: Pick<CarrierTerminalOutcome, 'rawCause' | 'sipCode'>): {
+  carrierCause: string;
+  carrierSipCode: string;
+} {
+  return {
+    carrierCause: (verdict.rawCause ?? '').slice(0, CARRIER_CAUSE_MAX),
+    carrierSipCode: (verdict.sipCode ?? '').slice(0, CARRIER_SIP_CODE_MAX),
+  };
+}
+
+/** Bounds for {@link carrierEvidence}: the SIP code's column is VARCHAR(10). */
+const CARRIER_CAUSE_MAX = 500;
+const CARRIER_SIP_CODE_MAX = 10;
+
 /**
  * How the ring deadline settles a call the carrier says has ended, or undefined when it does not
  * say so. A carrier whose lifecycle classifies its own states gets the verdict its terminal
@@ -360,7 +391,7 @@ function warnIfCancelledCallWasAnswered(
 function ringDeadlineSettlement(
   provider: string,
   state: ProviderCallStatus,
-): { status: WebRtcCallStatus; outcome: string; errorCode?: string; errorMessage?: string } | undefined {
+): (CallSettlement & { outcome: string }) | undefined {
   const classifyEndedState = findCarrierModule(provider)?.lifecycle?.classifyEndedState;
   if (classifyEndedState) {
     const verdict = classifyEndedState(state);
@@ -368,6 +399,7 @@ function ringDeadlineSettlement(
     return {
       status: verdict.status,
       outcome: verdict.outcome,
+      ...carrierEvidence(verdict),
       ...(verdict.status === 'failed' ? { errorCode: 'TELEPHONY_ERROR', ...(verdict.rawCause ? { errorMessage: verdict.rawCause } : {}) } : {}),
     };
   }
@@ -2851,7 +2883,8 @@ export class WebRtcBridgeManager {
         // classifies as `completed`, not `failed`. `session.answeredAt` is the
         // authoritative first-write-wins anchor.
         const answered = facts.wasAnswered || session.answeredAt != null;
-        const { status, outcome, rawCause } = facts.classify(answered);
+        const verdict = facts.classify(answered);
+        const { status, outcome, rawCause } = verdict;
         const recordingUrl = this.recordingUrlFor(session, facts.recordingUrl, 'terminal');
         if (recordingUrl) session.recordingUrl = recordingUrl;
         await this.endCall(callId, {
@@ -2860,6 +2893,10 @@ export class WebRtcBridgeManager {
           ...(status === 'failed' && !answered
             ? { errorCode: 'TELEPHONY_ERROR', errorMessage: rawCause || undefined }
             : {}),
+          // Every terminal the carrier reports keeps its own words and SIP code (0102), answered
+          // or not: before, only an unanswered `failed` did, so a Busy or No answer row could not
+          // say what the carrier sent.
+          ...carrierEvidence(verdict),
           recordingUrl,
           hangupProvider: false,
         });
@@ -3048,7 +3085,7 @@ export class WebRtcBridgeManager {
   private async persistLateCarrierData(
     callId: string,
     provider: string,
-    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered'>>,
+    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered' | 'classify'>>,
     what: 'terminal' | 'recording',
   ): Promise<'written' | 'unchanged' | 'failed'> {
     let patch: Record<string, unknown>;
@@ -3072,6 +3109,13 @@ export class WebRtcBridgeManager {
       if (recordingUrl && !existing.recording_url) patch.recording_url = recordingUrl;
       if (facts.carrierCallId && facts.carrierCallId !== existing.provider_call_id) {
         patch.provider_call_id = facts.carrierCallId;
+      }
+      // A late terminal fills the carrier's words on a row whose end did not have them (we ended
+      // it first, or the first terminal said nothing); one already there is kept (0102).
+      if (what === 'terminal' && facts.classify && existing.carrier_hangup_cause == null) {
+        const { carrierCause, carrierSipCode } = carrierEvidence(facts.classify(facts.wasAnswered === true));
+        if (carrierCause) patch.carrier_hangup_cause = carrierCause;
+        if (carrierSipCode && existing.carrier_sip_code == null) patch.carrier_sip_code = carrierSipCode;
       }
       if (Object.keys(patch).length > 0) {
         await webrtcCallRepository.update(callId, patch);
@@ -3448,6 +3492,9 @@ export class WebRtcBridgeManager {
     if (recordingUrl) session.recordingUrl = recordingUrl;
     await this.endCall(callId, {
       ...intent,
+      // The carrier's confirmation names how it saw the call end (the cause does not depend on
+      // the answer, so the answered fold is moot here). None on a confirmation timeout.
+      ...(facts ? carrierEvidence(facts.classify(true)) : {}),
       recordingUrl: recordingUrl ?? session.recordingUrl ?? undefined,
       // WS already closed in localHangup; nothing more to hang up.
       hangupProvider: false,
@@ -3667,11 +3714,7 @@ export class WebRtcBridgeManager {
    */
   private async endCall(
     callId: string,
-    opts: {
-      status: WebRtcCallStatus;
-      outcome?: string;
-      errorCode?: string;
-      errorMessage?: string;
+    opts: CallSettlement & {
       recordingUrl?: string;
       hangupProvider: boolean;
       announce?: boolean;
@@ -3709,6 +3752,9 @@ export class WebRtcBridgeManager {
         outcome: opts.outcome ?? null,
         error_code: opts.errorCode ?? null,
         error_message: opts.errorMessage ?? null,
+        ...(opts.carrierCause !== undefined
+          ? { carrier_hangup_cause: opts.carrierCause || null, carrier_sip_code: opts.carrierSipCode || null }
+          : {}),
         ended_at: new Date(),
         duration_seconds: duration,
         talk_time_seconds: talkTime,

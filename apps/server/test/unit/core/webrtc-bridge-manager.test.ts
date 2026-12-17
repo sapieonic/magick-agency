@@ -1447,8 +1447,9 @@ describe('WebRtcBridgeManager.persistLateVoicelinkTerminal — edge branches', (
 
   it('empty patch (no new recording, provider id already matches) → no update call', async () => {
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
-    mockRepo.findById.mockResolvedValueOnce({ id: 'call-1', recording_url: null, provider_call_id: 'carrier-9' });
-    // No recordingUrl in the body and providerCallId equals the existing one → nothing to patch.
+    mockRepo.findById.mockResolvedValueOnce({ id: 'call-1', recording_url: null, provider_call_id: 'carrier-9', carrier_hangup_cause: 'ended|16' });
+    // No recordingUrl in the body, providerCallId equals the existing one, and the row already
+    // holds the carrier's cause → nothing to patch.
     await mgr.handleVoicelinkStatus('call-1', {
       providerCallId: 'carrier-9', callId: 'call-1', eventType: 'hangup', timestamp: new Date(),
       metadata: { event: 'call.ended', call: { id: 'carrier-9', status: 'ended', hangupCause: '16' } },

@@ -27,7 +27,7 @@ import type { WebRtcCallStatus } from '@magick-agency/db/models/agency-call.mode
 
 /** Every status the bridge can hand the classifier, terminal or not. */
 const EVERY_STATUS = [
-  'initiating', 'ringing', 'in_progress', 'completed', 'failed', 'no_answer', 'busy', 'canceled',
+  'initiating', 'ringing', 'in_progress', 'completed', 'failed', 'no_answer', 'busy', 'unreachable', 'canceled',
 ] as const satisfies readonly WebRtcCallStatus[];
 
 // ===========================================================================
@@ -103,6 +103,11 @@ const TRUTH_TABLE: Array<{
     what: 'busy — the carrier said so',
     input: { status: 'busy', outcome: 'busy', answered: false, bridged: false },
     expected: 'busy',
+  },
+  {
+    what: 'unreachable — the carrier said the phone is switched off or not reachable (SO1)',
+    input: { status: 'unreachable', outcome: 'unreachable', answered: false, bridged: false },
+    expected: 'unreachable',
   },
   {
     what: 'failed — the carrier rejected the call',
@@ -419,9 +424,15 @@ describe('a service-initiated teardown is `orphaned`, not `failed`', () => {
 
 describe('releaseReasonFor / requiresDisposition', () => {
   const outcomes: AgencyAttemptOutcome[] = [
-    'connected', 'no_answer', 'busy', 'failed', 'machine',
+    'connected', 'no_answer', 'busy', 'unreachable', 'failed', 'machine',
     'invalid', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled',
   ];
+
+  it('a switched-off phone releases the agent with its own reason and copy, and owes no disposition', () => {
+    expect(releaseReasonFor('unreachable')).toBe('unreachable');
+    expect(releaseMessageFor('unreachable')).toBe('The phone is switched off or not reachable.');
+    expect(requiresDisposition('unreachable')).toBe(false);
+  });
 
   it('maps every outcome, and null, to a reason', () => {
     for (const o of outcomes) expect(releaseReasonFor(o)).toBeTruthy();
@@ -474,7 +485,7 @@ describe('releaseReasonFor / requiresDisposition', () => {
 describe('console copy', () => {
   it('has non-empty copy for every release reason', () => {
     const reasons: AgencyReleaseReason[] = [
-      'completed', 'no_answer', 'busy', 'failed', 'invalid', 'abandoned',
+      'completed', 'no_answer', 'busy', 'unreachable', 'failed', 'invalid', 'abandoned',
       'agent_disconnected', 'reservation_expired', 'agent_hangup', 'remote_hangup',
       'campaign_paused', 'campaign_stopped', 'supervisor_released', 'orphaned',
     ];

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * A campaign's call tones (AS24, `call_tones`, 0102) as a supervisor sets them and an agent is sent
+ * A campaign's call tones (AS24, `call_tones`, 0103) as a supervisor sets them and an agent is sent
  * them, through the REAL app (`buildApp` with a real context: the agency runtime, Redis, Postgres;
  * Firebase's token check is the one stub): the public `/proxy/agency/campaigns` routes, the retry
  * route and the session bootstrap (`POST /proxy/agency/sessions`), `callCore`, the internal

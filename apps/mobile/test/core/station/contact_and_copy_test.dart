@@ -231,7 +231,7 @@ void main() {
     });
 
     test('says "we" in every retry promise and never promises this agent will call back', () {
-      for (final r in [wire.ReleaseReason.noAnswer, wire.ReleaseReason.busy, wire.ReleaseReason.failed]) {
+      for (final r in [wire.ReleaseReason.noAnswer, wire.ReleaseReason.busy, wire.ReleaseReason.unreachable, wire.ReleaseReason.failed]) {
         final text = releaseCopy(r).subtext;
         expect(text, contains('We will'));
         expect(text.toLowerCase(), isNot(contains("i'll")));

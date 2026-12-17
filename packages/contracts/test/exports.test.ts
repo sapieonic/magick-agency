@@ -236,6 +236,7 @@ describe('package surface', () => {
     expect(AGENCY_UNANSWERED_RETRY_DEFAULTS).toEqual({
       no_answer: { delay_minutes: 60, max_attempts: 3 },
       busy: { delay_minutes: 15, max_attempts: 4 },
+      unreachable: { delay_minutes: 120, max_attempts: 2 },
       failed: { delay_minutes: 120, max_attempts: 2 },
     });
     expect(Object.isFrozen(AGENCY_UNANSWERED_RETRY_DEFAULTS)).toBe(true);
@@ -276,10 +277,10 @@ describe('package surface', () => {
     expect([...AGENCY_SESSION_KINDS]).toEqual(['campaign', 'softphone']);
     expect([...AGENCY_MANUAL_CALL_STATES]).toEqual(['queued', 'dialing', 'ringing', 'answered', 'bridged', 'ended']);
     expect([...AGENCY_MANUAL_CALL_OUTCOMES]).toEqual([
-      'connected', 'no_answer', 'busy', 'failed', 'machine', 'invalid', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled',
+      'connected', 'no_answer', 'busy', 'unreachable', 'failed', 'machine', 'invalid', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled',
     ]);
     expect([...AGENCY_MANUAL_CALL_END_REASONS]).toEqual([
-      'completed', 'no_answer', 'busy', 'failed', 'invalid', 'agent_disconnected',
+      'completed', 'no_answer', 'busy', 'unreachable', 'failed', 'invalid', 'agent_disconnected',
       'agent_hangup', 'remote_hangup', 'supervisor_released', 'orphaned',
     ]);
     expect([...AGENCY_MANUAL_CALL_DISPOSITION_SOURCES]).toEqual(['campaign', 'softphone']);

@@ -471,7 +471,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
           // Automation rules (0079, MV33): the merged config's (the parent's, or the override, checked
           // against the catalog the child gets). Outside the shared column list, as the station's are.
           JSON.stringify(input.config.automation_rules ?? []),
-          // Agent station (0102, AS24): the parent's call tones, copied as the station's other
+          // Agent station (0103, AS24): the parent's call tones, copied as the station's other
           // settings are (not a `config_overrides` key; edited on the child afterwards).
           input.parent.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
         ],

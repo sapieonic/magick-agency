@@ -134,6 +134,31 @@ minutes apart, 3 calls in all, `DEFAULT_RETRY_POLICY`), and it may carry an auto
 amended; `0098_machine_auto_disposition.sql`). The agent who watched a power dial ring is told "No answer."
 (`releaseReasonFor`).
 
+### 2.2b Outcome mapping: what each carrier's terminal becomes
+
+Each carrier's classifier (`classifyVoicelinkOutcome`, `classifyPlivoOutcome`,
+`classifyTwilioOutcome`) turns the terminal callback into the call's status (`agency_calls.status`),
+and `classifyAttemptOutcome` (`agency/outcome-classifier.ts`) turns that into the attempt's
+outcome. Whatever the status, the carrier's own words and SIP code are kept on the call
+(`carrier_hangup_cause`, `carrier_sip_code`, 0102, decisions SO3), and the status log line carries
+what that carrier sends (Plivo has no SIP code, Twilio no cause).
+
+| Carrier | Switched off or not reachable (`unreachable`, SO1) | Busy | No answer |
+|---|---|---|---|
+| VoiceLink | Q.850 cause 20 in `hangupCause` or `hangupReason`, as the leading code (`"20 - Subscriber absent"`) or as the whole of a bracket (`"(20)"`, `"(20 - Subscriber absent)"`), or the words "subscriber absent", "switched off", "not reachable", "unreachable", "out of coverage" (in those or `callStatus`; not in a field that names a network, destination, host or route). The leading code is the code alone or `20 - words`, never `20 s`, `20 retries` or a date. Read before the 480 rule; an invalid-number cause ("unallocated", "invalid", "no route", ...) wins over it, so a dead number stays suppressed | "busy" or SIP 486; and Q.850 16 + SIP 200 on an unanswered call (a declined call and an off phone are identical there) | "no answer", "timeout", SIP 480 or 408 |
+| Plivo | Never: nothing in this repo (its fixture, its docs) shows what Plivo sends for an off phone | `CallStatus=busy` | `no-answer`, `timeout` |
+| Twilio | Never: its status callback carries no hang-up cause, and a SIP code alone cannot tell an off phone from one that rang out | `CallStatus=busy` | `no-answer` |
+
+What is confirmed and what is not. VoiceLink's leading `"NN - Text"` form is from staging
+captures (16, 19) and its support (17 in the e2e simulator's scripts). VoiceLink's support said
+on 30 Sep 2026 that an operator IVR for a phone switched off, in flight mode or unreachable is
+sent as SIP 480, and that a plain unanswered call is 480 too, so 480 alone stays No answer.
+Cause 20 itself, the bracketed form and the words are not from any capture: VoiceLink said in
+Dec 2026 that it now sends some statuses in brackets, without saying how. Pin the real spelling
+here and in `voicelink.webhook.ts` once a capture shows it (SO4). For Plivo, its `HangupCause`
+values in the fixture are FreeSWITCH names (`USER_BUSY`, `NO_ANSWER`, `CALL_REJECTED`); its
+value for an off phone is a candidate to check on a live call, and is not guessed.
+
 ### 2.3 The heavier per-mode pieces
 
 Each lives next to what it serves, keyed by name. One conformance test holds every list equal to

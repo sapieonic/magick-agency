@@ -1,4 +1,5 @@
 import type { AgencyRetryPolicy } from '../db/models/agency.model.js';
+import { ownUnreachableRule } from '@magick-agency/domain/unreachable-retry';
 import {
   AGENCY_DEFAULT_OUR_FAULT_REDIAL_DELAY_MINUTES,
   AGENCY_OUR_FAULT_REDIAL_BOUND,
@@ -59,6 +60,9 @@ export const DEFAULT_RETRY_POLICY: AgencyRetryPolicy = {
   // The customer's own "did not pick up" rows: the contract's, which New campaign says as the default.
   no_answer: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.no_answer },
   busy: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.busy },
+  // Switched off or not reachable (docs/decisions.md SO2, default pending Manas): gentler than `busy`.
+  // Only for a campaign that sets none of unreachable, busy and no answer: `ownUnreachableRule`.
+  unreachable: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.unreachable },
   failed: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.failed },
   abandoned: { delay_minutes: 5, max_attempts: 2 },
   // A machine answered (answering-machine detection, docs/predictive.md stage 8): the customer's
@@ -240,7 +244,11 @@ export function resolveRetryDecision(
     };
   }
 
-  const rule = (outcome ? policy?.[outcome] : undefined) ?? (outcome ? DEFAULT_RETRY_POLICY[outcome] : undefined);
+  // The campaign's own rule first. An unset `unreachable` takes the campaign's own busy / no-answer
+  // rule before the built-in default (`ownUnreachableRule`, SO2): a campaign saved before the
+  // outcome existed keeps what its supervisor set for the calls that used to land there.
+  const own = outcome === 'unreachable' ? ownUnreachableRule(policy) : (outcome ? policy?.[outcome] : undefined);
+  const rule = own ?? (outcome ? DEFAULT_RETRY_POLICY[outcome] : undefined);
 
   // An outcome the policy does not model, or none at all. `completed` rather than
   // `pending`: a contact left `pending` with no scheduled retry is claimable

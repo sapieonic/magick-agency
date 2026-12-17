@@ -32,6 +32,7 @@ import {
   isBuiltInCode,
   isUsableTimezone,
   retryPreview,
+  effectiveUnreachableRule,
   validateConfig,
   type CampaignConfigState,
 } from '../../utils/agencyCampaignConfigForm';
@@ -1008,3 +1009,32 @@ describe('inbound calls: put callers through to their agent (P2)', () => {
     expect(buildConfigPayload(state).inbound_sticky_enabled).toBe(false);
   });
 });
+
+describe('an unset `unreachable` row says the rule the server applies (SO2, PR #171 review)', () => {
+  it('follows the campaign`s own busy or no-answer rule, the stricter one', () => {
+    const policy = { no_answer: { max_attempts: 5, delay_minutes: 30 }, busy: { max_attempts: 3, delay_minutes: 15 } };
+    expect(effectiveUnreachableRule(policy)).toEqual({ rule: policy.busy, source: 'busy' });
+    expect(retryPreview('unreachable', undefined, policy))
+      .toBe('Switched off or not reachable: retried every 15 minutes, up to 3 times (as for Busy).');
+  });
+
+  it('is never retried when the campaign never retries busy or no answer', () => {
+    const policy = { no_answer: { max_attempts: 0 }, busy: { max_attempts: 0 } };
+    expect(retryPreview('unreachable', undefined, policy))
+      .toBe('Switched off or not reachable: not retried (as for Busy).');
+  });
+
+  it('falls to the platform default only when the campaign sets none of the three', () => {
+    expect(effectiveUnreachableRule({})).toEqual({ rule: { delay_minutes: 120, max_attempts: 2 }, source: 'default' });
+    expect(retryPreview('unreachable', undefined, {}))
+      .toBe('Switched off or not reachable: retried every 2 hours, up to 2 times (platform default).');
+  });
+
+  it('its own row is previewed as any other row', () => {
+    const policy = { unreachable: { max_attempts: 3, delay_minutes: 60 }, busy: { max_attempts: 0 } };
+    expect(effectiveUnreachableRule(policy).source).toBe('own');
+    expect(retryPreview('unreachable', policy.unreachable, policy))
+      .toBe('Switched off or not reachable: retried every 1 hour, up to 3 times.');
+  });
+});
+

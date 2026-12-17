@@ -189,29 +189,31 @@ describe('If the customer doesn’t pick up', () => {
   const SAME = {
     no_answer: { max_attempts: 3, delay_minutes: 120 },
     busy: { max_attempts: 3, delay_minutes: 120 },
+    unreachable: { max_attempts: 3, delay_minutes: 120 },
     failed: { max_attempts: 3, delay_minutes: 120 },
     agent_disconnected: { max_attempts: 2, delay_minutes: 5 },
   };
 
-  it('is one sentence while the three results share a rule', () => {
+  it('is one sentence while the four results share a rule', () => {
     renderStep({ config: { retryPolicy: SAME } });
     expect(sentence('unanswered-sentence')).toBe('Make up to 3 calls in all, 2 hours apart.');
   });
 
-  it('writes a choice to no answer, busy and failed only', () => {
+  it('writes a choice to no answer, busy, switched off or not reachable and failed only', () => {
     const seen = renderStep({ config: { retryPolicy: SAME } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Calls in all to a customer who doesn’t pick up' }), { target: { value: '5' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Time between calls' }), { target: { value: '240' } });
     expect(seen.config.retryPolicy).toEqual({
       no_answer: { max_attempts: 5, delay_minutes: 240 },
       busy: { max_attempts: 5, delay_minutes: 240 },
+      unreachable: { max_attempts: 5, delay_minutes: 240 },
       failed: { max_attempts: 5, delay_minutes: 240 },
       agent_disconnected: { max_attempts: 2, delay_minutes: 5 },
     });
   });
 
   it('leaves the time between calls out when there is no second call', () => {
-    renderStep({ config: { retryPolicy: { no_answer: { max_attempts: 1 }, busy: { max_attempts: 1 }, failed: { max_attempts: 1 } } } });
+    renderStep({ config: { retryPolicy: { no_answer: { max_attempts: 1 }, busy: { max_attempts: 1 }, unreachable: { max_attempts: 1 }, failed: { max_attempts: 1 } } } });
     expect(sentence('unanswered-sentence')).toBe('Make up to 1 call in all.');
     expect(screen.queryByRole('combobox', { name: 'Time between calls' })).toBeNull();
   });
@@ -219,8 +221,9 @@ describe('If the customer doesn’t pick up', () => {
   it('says when the results differ (a new campaign’s defaults do), links to Advanced and offers one rule', () => {
     const seen = renderStep();
     const mixed = screen.getByTestId('unanswered-mixed');
-    expect(within(mixed).getByText('Different rules for no answer, busy and calls that can’t connect.')).toBeTruthy();
-    expect(within(mixed).getByText('Busy or switched off: up to 4 calls in all, 15 minutes apart (default)')).toBeTruthy();
+    expect(within(mixed).getByText('Different rules for no answer, busy, phones that are off or not reachable and calls that can’t connect.')).toBeTruthy();
+    expect(within(mixed).getByText('Busy: up to 4 calls in all, 15 minutes apart (default)')).toBeTruthy();
+    expect(within(mixed).getByText('Switched off or not reachable: up to 2 calls in all, 2 hours apart (default)')).toBeTruthy();
     expect(fold().open).toBe(false);
     fireEvent.click(within(mixed).getByRole('button', { name: 'See them in Advanced settings' }));
     expect(fold().open).toBe(true);
@@ -428,7 +431,7 @@ describe('Advanced settings', () => {
 
 describe('read only', () => {
   it('locks the ticks, the hours, the rule and the switches', () => {
-    renderStep({ config: { retryPolicy: { no_answer: { max_attempts: 2 }, busy: { max_attempts: 2 }, failed: { max_attempts: 2 } } }, props: { readOnly: true } });
+    renderStep({ config: { retryPolicy: { no_answer: { max_attempts: 2 }, busy: { max_attempts: 2 }, unreachable: { max_attempts: 2 }, failed: { max_attempts: 2 } } }, props: { readOnly: true } });
     expect((screen.getByRole('checkbox', { name: 'Asha Rao' }) as HTMLInputElement).closest('fieldset')?.disabled).toBe(true);
     expect((screen.getByTestId('hours-presets') as HTMLFieldSetElement).disabled).toBe(true);
     expect((screen.getByRole('combobox', { name: 'Calls in all to a customer who doesn’t pick up' }) as HTMLSelectElement).disabled).toBe(true);

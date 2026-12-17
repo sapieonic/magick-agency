@@ -10,6 +10,7 @@ const attemptOutcomeLabels = <AttemptOutcome, String>{
   AttemptOutcome.connected: 'Connected',
   AttemptOutcome.noAnswer: 'No answer',
   AttemptOutcome.busy: 'Busy',
+  AttemptOutcome.unreachable: 'Switched off or not reachable',
   AttemptOutcome.failed: 'Failed',
   AttemptOutcome.machine: 'Answering machine',
   AttemptOutcome.invalid: 'Invalid number',

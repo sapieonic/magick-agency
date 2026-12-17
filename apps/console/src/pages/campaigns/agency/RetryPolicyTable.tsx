@@ -8,6 +8,7 @@ import {
   OUTCOME_LABELS,
   RETRY_OUTCOMES,
   VOICEMAIL_RETRY_COPY,
+  effectiveUnreachableRule,
   retryPreview,
 } from '../../../utils/agencyCampaignConfigForm';
 import type { AgencyRetryOutcome, AgencyRetryPolicy } from '../../../types/agency-campaign';
@@ -46,9 +47,13 @@ export function RetryPolicyTable({ retryPolicy, onChange, errors }: RetryPolicyT
       the API's own default keeps an untouched field at the API's behaviour, which is
       what an operator editing the other field is entitled to assume.
     */
+    // An unset `unreachable` row already has a rule the server applies (the campaign's busy or
+    // no-answer rule, else the default, SO2): typing one field keeps the other at it.
     const seed = OUR_FAULT_RETRY_OUTCOMES.includes(outcome)
       ? OUR_FAULT_RETRY_DEFAULT
-      : { max_attempts: 0 };
+      : outcome === 'unreachable'
+        ? effectiveUnreachableRule(retryPolicy).rule
+        : { max_attempts: 0 };
     const existing = retryPolicy[outcome] ?? seed;
     const next = {
       ...existing,
@@ -74,6 +79,8 @@ export function RetryPolicyTable({ retryPolicy, onChange, errors }: RetryPolicyT
             const fixed = FIXED_ZERO_OUTCOMES.includes(outcome);
             const ourFault = OUR_FAULT_RETRY_OUTCOMES.includes(outcome);
             const rule = retryPolicy[outcome];
+            // An unset `unreachable` row shows the rule the server will apply, as placeholders.
+            const shown = outcome === 'unreachable' && !rule ? effectiveUnreachableRule(retryPolicy).rule : undefined;
             return (
               <tr key={outcome} data-our-fault={ourFault || undefined}>
                 <th scope="row">{OUTCOME_LABELS[outcome]}</th>
@@ -90,6 +97,7 @@ export function RetryPolicyTable({ retryPolicy, onChange, errors }: RetryPolicyT
                         aria-label={`${OUTCOME_LABELS[outcome]} delay in minutes`}
                         aria-describedby={errors.describedBy(`retry_policy.${outcome}.delay_minutes`)}
                         value={rule?.delay_minutes ?? ''}
+                        placeholder={shown ? String(shown.delay_minutes ?? 0) : undefined}
                         onChange={(event) =>
                           setRetry(outcome, { delay: Number(event.target.value) })
                         }
@@ -103,6 +111,7 @@ export function RetryPolicyTable({ retryPolicy, onChange, errors }: RetryPolicyT
                         aria-label={`${OUTCOME_LABELS[outcome]} max attempts`}
                         aria-describedby={errors.describedBy(`retry_policy.${outcome}.max_attempts`)}
                         value={rule?.max_attempts ?? ''}
+                        placeholder={shown ? String(shown.max_attempts) : undefined}
                         onChange={(event) => setRetry(outcome, { max: Number(event.target.value) })}
                       />
                       {errors.render(`retry_policy.${outcome}.max_attempts`)}
@@ -130,7 +139,7 @@ export function RetryPolicyTable({ retryPolicy, onChange, errors }: RetryPolicyT
       <ul className={styles.previews} data-testid="retry-previews">
         {RETRY_OUTCOMES.filter((outcome) => !FIXED_ZERO_OUTCOMES.includes(outcome)).map(
           (outcome) => (
-            <li key={outcome}>{retryPreview(outcome, retryPolicy[outcome])}</li>
+            <li key={outcome}>{retryPreview(outcome, retryPolicy[outcome], retryPolicy)}</li>
           ),
         )}
       </ul>

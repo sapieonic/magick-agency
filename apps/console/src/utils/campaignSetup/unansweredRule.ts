@@ -1,4 +1,5 @@
 import { AGENCY_UNANSWERED_RETRY_DEFAULTS } from '@magick-agency/contracts/agency';
+import { ownUnreachableRule } from '@magick-agency/domain/unreachable-retry';
 import type { AgencyRetryPolicy, AgencyRetryRule } from '../../types/agency-campaign';
 import { joinAnd } from '../agencyCampaignConfigForm';
 import { plural } from '../format/number';
@@ -13,8 +14,9 @@ import { delayLabel, optionsOf, type RuleOption } from './ruleOptions';
   Of `RETRY_OUTCOMES`, the ones the customer's side produces without a conversation, as the
   server's outcome classifier assigns them:
    - `no_answer`: it rang out, or the customer declined (a far-end reject arrives as no answer);
-   - `busy`: the line was busy, and a switched-off phone, which the carrier reports as busy
-     (`OUTCOME_DISPOSITIONS_SWITCHED_OFF_NOTE`);
+   - `busy`: the line was busy (and a switched-off phone the carrier could not tell from a declined
+     call, `OUTCOME_DISPOSITIONS_SWITCHED_OFF_NOTE`);
+   - `unreachable`: the carrier said the phone is switched off or not reachable (SO1);
    - `failed`: the call could not be put through (not reachable, a network failure), anything
      the carrier did not call an invalid number.
   Not included: `abandoned` (the customer answered and no agent was free: ours), `invalid` and
@@ -31,21 +33,22 @@ import { delayLabel, optionsOf, type RuleOption } from './ruleOptions';
   ── An unset row is the server's default, not "never" ────────────────────────
   The server falls back per key to its built-in policy (`DEFAULT_RETRY_POLICY` in the server's
   `agency/retry-policy.ts`) when a campaign leaves an outcome unset, which every new campaign
-  does. {@link SERVER_DEFAULT_UNANSWERED_RULES} is that table's three rows: the contract's
+  does. {@link SERVER_DEFAULT_UNANSWERED_RULES} is that table's four rows: the contract's
   `AGENCY_UNANSWERED_RETRY_DEFAULTS`, which the server's table is built from.
 */
 
-export const UNANSWERED_OUTCOMES = ['no_answer', 'busy', 'failed'] as const;
+export const UNANSWERED_OUTCOMES = ['no_answer', 'busy', 'unreachable', 'failed'] as const;
 export type UnansweredOutcome = (typeof UNANSWERED_OUTCOMES)[number];
 
-/** What the server uses for each of the three when the campaign leaves it unset. */
+/** What the server uses for each of the four when the campaign leaves it unset. */
 export const SERVER_DEFAULT_UNANSWERED_RULES: Readonly<Record<UnansweredOutcome, Required<AgencyRetryRule>>> =
   AGENCY_UNANSWERED_RETRY_DEFAULTS;
 
 /** How the step names each result in its own copy. */
 export const UNANSWERED_LABELS: Readonly<Record<UnansweredOutcome, string>> = {
   no_answer: 'No answer',
-  busy: 'Busy or switched off',
+  busy: 'Busy',
+  unreachable: 'Switched off or not reachable',
   failed: 'Can’t connect',
 };
 
@@ -53,6 +56,7 @@ export const UNANSWERED_LABELS: Readonly<Record<UnansweredOutcome, string>> = {
 const SUMMARY_NAMES: Readonly<Record<UnansweredOutcome, string>> = {
   no_answer: 'no answer',
   busy: 'busy',
+  unreachable: 'phones that are off or not reachable',
   failed: 'calls that can’t connect',
 };
 
@@ -79,7 +83,9 @@ interface Effective extends OneUnansweredRule {
 }
 
 function effectiveRule(policy: AgencyRetryPolicy, outcome: UnansweredOutcome): Effective {
-  const own = policy[outcome];
+  // An unset `unreachable` follows the campaign's own busy or no-answer rule as the server does
+  // (`ownUnreachableRule`, SO2), so a campaign saved with one rule for all still reads as one.
+  const own = outcome === 'unreachable' ? ownUnreachableRule(policy) : policy[outcome];
   const rule = own ?? SERVER_DEFAULT_UNANSWERED_RULES[outcome];
   return {
     maxAttempts: rule.max_attempts,
@@ -91,7 +97,7 @@ function effectiveRule(policy: AgencyRetryPolicy, outcome: UnansweredOutcome): E
 const sameRule = (a: OneUnansweredRule, b: OneUnansweredRule) =>
   a.maxAttempts === b.maxAttempts && a.delayMinutes === b.delayMinutes;
 
-/** The three results' rule, when they share one; otherwise how they differ. */
+/** The four results' rule, when they share one; otherwise how they differ. */
 export function unansweredRuleOf(policy: AgencyRetryPolicy): UnansweredRule {
   const rules = UNANSWERED_OUTCOMES.map((outcome) => ({ outcome, rule: effectiveRule(policy, outcome) }));
   const first = rules[0]!.rule;
@@ -128,7 +134,7 @@ export function ruleSentence(rule: OneUnansweredRule): string {
 }
 
 /**
- * The policy with one rule on the three unanswered results. Every other key, and anything else
+ * The policy with one rule on the four unanswered results. Every other key, and anything else
  * on those rows, is kept: the our-fault rows (`agent_disconnected`, `canceled`), `abandoned`,
  * and the fixed-zero `connected` (and any `invalid` a campaign was loaded with) are untouched.
  */

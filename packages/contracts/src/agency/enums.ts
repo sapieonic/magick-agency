@@ -90,11 +90,19 @@ export type AgencyContactState =
  * `RETRY_OUTCOMES` and `OUTCOME_LABELS`), `ATTEMPT_OUTCOME_LABELS` (and the mobile app's copy of
  * it) and the console's `src/types/agency.ts`. Adding a member means updating every one of those
  * pins.
+ *
+ * `unreachable` (docs/decisions.md SO1, default pending Manas): the carrier said the phone is
+ * switched off or not reachable (Q.850 cause 20, "subscriber absent", and its kin), kept apart
+ * from `busy` (the line was engaged) and `no_answer` (it rang out). Produced only when the
+ * carrier names that cause (`classifyVoicelinkOutcome` and its Plivo and Twilio twins); a bare
+ * SIP 480 stays `no_answer`, and VoiceLink's "16 - Normal Clearing" on an unanswered call (a
+ * declined call and an off phone look the same there) stays `busy`.
  */
 export type AgencyAttemptOutcome =
   | 'connected'
   | 'no_answer'
   | 'busy'
+  | 'unreachable'
   | 'failed'
   | 'machine'
   | 'invalid'

@@ -197,6 +197,7 @@ const Map<wire.AttemptOutcome, String> _outcomeLabels = {
   wire.AttemptOutcome.connected: 'Connected',
   wire.AttemptOutcome.noAnswer: 'No answer',
   wire.AttemptOutcome.busy: 'Line busy',
+  wire.AttemptOutcome.unreachable: 'Phone off or not reachable',
   wire.AttemptOutcome.failed: "Couldn't connect",
   wire.AttemptOutcome.machine: 'Answering machine',
   wire.AttemptOutcome.invalid: 'Number not usable',

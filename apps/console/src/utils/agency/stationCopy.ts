@@ -399,6 +399,7 @@ export const ATTEMPT_OUTCOME_WORDS: Record<AgencyAttemptOutcome, string> = {
   connected: 'Spoke',
   no_answer: 'No answer',
   busy: 'Busy',
+  unreachable: 'Phone off or not reachable',
   failed: 'Did not connect',
   machine: 'Machine answered',
   invalid: 'Wrong number',
@@ -478,6 +479,7 @@ export function missedReleaseLine(reason: string): string {
       return 'While your internet was down, the call was cut.';
     case 'no_answer':
     case 'busy':
+    case 'unreachable':
     case 'failed':
     case 'invalid':
     case 'abandoned':

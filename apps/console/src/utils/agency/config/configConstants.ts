@@ -146,6 +146,7 @@ export const SUPPRESS_BEATS_TERMINAL_NOTE =
 export const RETRY_OUTCOMES = [
   'no_answer',
   'busy',
+  'unreachable',
   'failed',
   'abandoned',
   'invalid',
@@ -251,6 +252,7 @@ export const OUR_FAULT_REDIAL_BOUND = AGENCY_OUR_FAULT_REDIAL_BOUND;
 export const OUTCOME_LABELS: Record<AgencyRetryOutcome, string> = {
   no_answer: 'No answer',
   busy: 'Busy',
+  unreachable: 'Switched off or not reachable',
   failed: 'Failed',
   abandoned: 'Abandoned (nobody free)',
   invalid: 'Invalid number',
@@ -489,15 +491,17 @@ export const OUTCOME_DISPOSITIONS_LEAD =
   'when the contact is dialled again — the outcome’s own retry or callback time is not used.';
 
 /**
- * How the carrier's reports land on the rows. A switched-off handset arrives as
- * `busy`, so "switched off" can only be mapped through Busy. A call the customer
- * declines is NOT always busy: it arrives as `busy` or `no_answer` depending on what
- * the carrier reports (a rejection the carrier signals as SIP 487 is classified
- * `no_answer`), so the note names both rather than promising one.
+ * How the carrier's reports land on the rows (docs/decisions.md SO1). A phone the carrier says is
+ * switched off or not reachable has its own row. The carrier does not always say so: on some
+ * calls a switched-off phone and a declined call look the same to it, and both arrive as Busy.
+ * A call the customer declines is NOT always busy either: it arrives as `busy` or `no_answer`
+ * depending on what the carrier reports (a rejection the carrier signals as SIP 487 is
+ * classified `no_answer`), so the note names both rather than promising one.
  */
 export const OUTCOME_DISPOSITIONS_SWITCHED_OFF_NOTE =
-  'A phone that is switched off is reported by the carrier as “Busy”. A declined call arrives ' +
-  'as “Busy” or “No answer”, depending on what the carrier reports.';
+  'A phone the carrier reports as switched off or not reachable has its own row. Some carriers ' +
+  'cannot tell a switched-off phone from a declined call, and report both as “Busy”. A declined ' +
+  'call arrives as “Busy” or “No answer”, depending on what the carrier reports.';
 
 /** Shown instead of the selects while the campaign has no outcomes to pick from. */
 export const OUTCOME_DISPOSITIONS_EMPTY_CATALOG =

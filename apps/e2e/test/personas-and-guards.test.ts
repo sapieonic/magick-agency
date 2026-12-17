@@ -20,6 +20,12 @@ describe('personas', () => {
     expect(personaFor('9876500199', none).name).toBe('answer');
   });
 
+  it('name 10 a switched-off phone, which the carrier reports as such', () => {
+    const none = new Map<string, Persona>();
+    expect(personaFor('9876500110', none).name).toBe('switched_off');
+    expect(planFor({ name: 'switched_off' }, '9876500110', 1)).toMatchObject({ outcome: 'switched_off', talkMs: null });
+  });
+
   it('name the predictive personas 07 random, 08 long ring and 09 on cue', () => {
     const none = new Map<string, Persona>();
     expect(personaFor('9876500107', none).name).toBe('random');

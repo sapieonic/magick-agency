@@ -2012,7 +2012,7 @@ describe('Retry contacts, from the campaign header', () => {
         'camp-1',
         // One dimension carrying `__none__`, not two ANDed keys — see
         // `DEFAULT_RETRY_SELECTOR`. The pair matched no contact on any campaign.
-        { last_outcome: ['no_answer', 'busy', '__none__'] },
+        { last_outcome: ['no_answer', 'busy', 'unreachable', '__none__'] },
         'tenant-1',
         'account-1',
       ),

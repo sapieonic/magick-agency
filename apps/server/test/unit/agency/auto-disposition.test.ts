@@ -22,15 +22,15 @@ const CATALOG = [
 ];
 
 const ALL_OUTCOMES: AgencyAttemptOutcome[] = [
-  'connected', 'no_answer', 'busy', 'failed', 'machine', 'invalid', 'abandoned',
+  'connected', 'no_answer', 'busy', 'unreachable', 'failed', 'machine', 'invalid', 'abandoned',
   'agent_disconnected', 'orphaned', 'canceled',
 ];
 
-describe('isAutoDispositionOutcome — the five unanswered outcomes, nothing else (OD2)', () => {
+describe('isAutoDispositionOutcome — the unanswered outcomes, nothing else (OD2)', () => {
   it('accepts exactly AGENCY_AUTO_DISPOSITION_OUTCOMES', () => {
     // `machine` since answering-machine detection produces it (OD2 amended, stage 8; 0098).
-    expect(ALL_OUTCOMES.filter(isAutoDispositionOutcome)).toEqual(['no_answer', 'busy', 'failed', 'machine', 'invalid', 'abandoned']);
-    expect([...AGENCY_AUTO_DISPOSITION_OUTCOMES]).toEqual(['no_answer', 'busy', 'failed', 'invalid', 'abandoned', 'machine']);
+    expect(ALL_OUTCOMES.filter(isAutoDispositionOutcome)).toEqual(['no_answer', 'busy', 'unreachable', 'failed', 'machine', 'invalid', 'abandoned']);
+    expect([...AGENCY_AUTO_DISPOSITION_OUTCOMES]).toEqual(['no_answer', 'busy', 'unreachable', 'failed', 'invalid', 'abandoned', 'machine']);
   });
 });
 
@@ -96,7 +96,7 @@ describe('validateOutcomeDispositions — the internal handler (body over the st
     expect(out['outcome_dispositions.connected']).toMatch(/agent spoke to the customer/);
     expect(out['outcome_dispositions.canceled']).toMatch(/dial we stopped ourselves/);
     expect(out['outcome_dispositions.ringing']).toBe(
-      "'ringing' is not an unanswered-call outcome. Valid keys: no_answer, busy, failed, invalid, abandoned, machine.");
+      "'ringing' is not an unanswered-call outcome. Valid keys: no_answer, busy, unreachable, failed, invalid, abandoned, machine.");
   });
 
   it('maps `machine` like the other unanswered outcomes (OD2 amended)', () => {

@@ -467,6 +467,7 @@ export type AgencyRetryRule = NonNullable<AgencyDisposition['retry']>;
 export type AgencyRetryOutcome =
   | 'no_answer'
   | 'busy'
+  | 'unreachable'
   | 'failed'
   | 'abandoned'
   | 'invalid'

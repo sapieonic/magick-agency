@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0102_campaign_call_tones.sql (docs/agent-station.md AS24).
+// Real Postgres: migrations/0103_campaign_call_tones.sql (docs/agent-station.md AS24).
 // globalSetup has applied every migration. Pins the column (type, nullability, default, comment),
 // the Up's and Down's lock timeout, and down then up with rows in place: a campaign that had
 // turned its tones off reads `true` again after a down and up (the choice goes with the column).
@@ -20,7 +20,7 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0102_campaign_call_tones.sql';
+const FILE = '0103_campaign_call_tones.sql';
 
 function stepsDownTo(file: string): number {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -43,7 +43,7 @@ function section(file: string, which: 'up' | 'down'): string[] {
   return part.replace(/--.*$/gm, '').split(';').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
-describe('0102 — a campaign\'s call tones', () => {
+describe('0103 — a campaign\'s call tones', () => {
   it('Up and Down each start with a lock timeout', () => {
     expect(section(FILE, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(section(FILE, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");

@@ -1318,6 +1318,8 @@ domain, contracts and console.
   visible with its error, and follows a mapped code through every edit of its catalog row.
 - VoiceLink reports a switched-off handset as Busy; a declined call arrives as Busy or No
   answer, depending on what the carrier reports (OD2). The console says so beside the editor.
+  (Since 0102, a phone the carrier names as switched off or not reachable is its own outcome,
+  `unreachable`; decisions SO1.)
 - Reviewed with fresh context and by a four-angle clean-up pass; every finding fixed or
   recorded (§5 open questions: where else the label shows, the mobile app, the label on an
   exhausting or `invalid` attempt).

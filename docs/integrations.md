@@ -298,7 +298,7 @@ A rule is `trigger` + `conditions` (all must hold) → `action`:
 
 **Triggers** (MV22): `call.dispositioned` with outcome codes (a code of the campaign's
 `disposition_catalog`, or `no_disposition`); `call.unanswered` with outcomes from the unanswered set
-(`AGENCY_AUTO_DISPOSITION_OUTCOMES`: `no_answer`, `busy`, `failed`, `invalid`, `abandoned`, `machine`,
+(`AGENCY_AUTO_DISPOSITION_OUTCOMES`: `no_answer`, `busy`, `unreachable` (decisions SO1), `failed`, `invalid`, `abandoned`, `machine`,
 MV159); and
 `campaign.paused`, `campaign.stopped`, `campaign.completed`.
 

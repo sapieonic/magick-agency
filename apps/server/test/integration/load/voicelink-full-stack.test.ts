@@ -63,11 +63,11 @@ const rng = createRng(LOAD_SEED);
 
 /** Never retried: each contact gets exactly one attempt, so the campaign can finish. */
 const NO_RETRY = Object.fromEntries(
-  ['no_answer', 'busy', 'failed', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled'].map((o) => [o, { max_attempts: 0 }]),
+  ['no_answer', 'busy', 'unreachable', 'failed', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled'].map((o) => [o, { max_attempts: 0 }]),
 );
 
 const ATTEMPT_OUTCOME: Record<carrierScripts.ExpectedStatus, string> = {
-  completed: 'connected', no_answer: 'no_answer', busy: 'busy', failed: 'failed', canceled: 'canceled',
+  completed: 'connected', no_answer: 'no_answer', busy: 'busy', unreachable: 'unreachable', failed: 'failed', canceled: 'canceled',
 };
 
 interface Agent {

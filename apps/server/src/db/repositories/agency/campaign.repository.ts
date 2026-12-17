@@ -141,7 +141,7 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
   // Agent station (AS9, 0056): how the station shows the customer's number; an operator setting
   // patchable at any status, read by a session at join (the bootstrap).
   'phone_display',
-  // Agent station (AS24, 0102): whether the campaign's call tones play; an operator setting
+  // Agent station (AS24, 0103): whether the campaign's call tones play; an operator setting
   // patchable at any status, read by a session at join (the bootstrap).
   'call_tones',
   // Predictive dialling (0096, docs/predictive.md §5): operator settings. `dialling_mode` changes
@@ -253,7 +253,7 @@ export class AgencyCampaignRepository {
     daily_target_calls?: number | null;
     /** Agent station (0056, AS9). Omitted ⇒ `'full'`, the column DEFAULT. */
     phone_display?: AgencyPhoneDisplay;
-    /** Agent station (0102, AS24). Omitted ⇒ `true`, the column DEFAULT (`AGENCY_CALL_TONES_DEFAULT`). */
+    /** Agent station (0103, AS24). Omitted ⇒ `true`, the column DEFAULT (`AGENCY_CALL_TONES_DEFAULT`). */
     call_tones?: boolean;
     /** Agent station (0056, BE-8), already normalised (`normalizeAgentScript`). Omitted ⇒ `{}`, no script. */
     agent_script?: unknown;
@@ -368,7 +368,7 @@ export class AgencyCampaignRepository {
         // Automation rules (0079, MV33): outside the shared column list like the station's settings.
         // Omitted ⇒ `[]`, the column DEFAULT: no rules.
         input.automation_rules !== undefined ? JSON.stringify(input.automation_rules) : null,
-        // Agent station (0102, AS24): outside the shared column list like the station's other
+        // Agent station (0103, AS24): outside the shared column list like the station's other
         // settings. Omitted ⇒ `true`, the column DEFAULT, from the contract's one constant.
         input.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
       ],

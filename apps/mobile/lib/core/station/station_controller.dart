@@ -1594,6 +1594,7 @@ class StationController extends Notifier<StationView?>
         ReleaseReason.agentHangup => audio.CallEndReason.local,
         ReleaseReason.noAnswer => audio.CallEndReason.unanswered,
         ReleaseReason.busy ||
+        ReleaseReason.unreachable ||
         ReleaseReason.failed ||
         ReleaseReason.invalid ||
         ReleaseReason.abandoned ||
@@ -1606,6 +1607,7 @@ class StationController extends Notifier<StationView?>
         ManualCallEndReason.agentHangup => audio.CallEndReason.local,
         ManualCallEndReason.noAnswer => audio.CallEndReason.unanswered,
         ManualCallEndReason.busy ||
+        ManualCallEndReason.unreachable ||
         ManualCallEndReason.failed ||
         ManualCallEndReason.invalid ||
         ManualCallEndReason.agentDisconnected ||

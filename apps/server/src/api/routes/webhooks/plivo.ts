@@ -165,7 +165,15 @@ export async function handlePlivoCallback(
       }
       case 'status': {
         const event = plivoCallEvent(n, callId);
-        log.info({ callId, callStatus: n.callStatus, eventType: event?.eventType }, 'Plivo status callback received');
+        // The carrier's cause, for what Plivo sent on a Busy or No answer call (causes only, no numbers).
+        log.info(
+          {
+            callId, callStatus: n.callStatus, eventType: event?.eventType,
+            hangupCause: n.hangupCause.slice(0, 200), hangupCauseCode: n.hangupCauseCode.slice(0, 20),
+            hangupSource: n.hangupSource.slice(0, 50),
+          },
+          'Plivo status callback received',
+        );
         if (event) await bridge.handleCarrierStatus(callId, event, PROVIDER);
         return OK;
       }

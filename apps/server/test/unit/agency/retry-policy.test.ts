@@ -39,6 +39,8 @@ describe('the built-in default policy', () => {
     expect(DEFAULT_RETRY_POLICY).toEqual({
       no_answer: { delay_minutes: 60, max_attempts: 3 },
       busy: { delay_minutes: 15, max_attempts: 4 },
+      // SO2, default pending Manas: a switched-off phone, tried gently.
+      unreachable: { delay_minutes: 120, max_attempts: 2 },
       failed: { delay_minutes: 120, max_attempts: 2 },
       abandoned: { delay_minutes: 5, max_attempts: 2 },
       invalid: { max_attempts: 0 },
@@ -390,5 +392,44 @@ describe('the our-fault defaults are the contract’s, which the console preview
     // The console seeds a fresh our-fault row with AGENCY_OUR_FAULT_RETRY_DEFAULT and
     // says it is what the server uses for an unset row; this is the server half of that claim.
     expect(DEFAULT_RETRY_POLICY.agent_disconnected).toEqual(AGENCY_OUR_FAULT_RETRY_DEFAULT);
+  });
+});
+
+describe('`unreachable` keeps a campaign`s own busy / no-answer rule (SO2, PR #171 review)', () => {
+  it('a campaign that never retries busy or no answer does not redial a switched-off phone', () => {
+    // The review's example: stored before `unreachable` existed, every unanswered row at 0.
+    const policy = { no_answer: { max_attempts: 0 }, busy: { max_attempts: 0 }, failed: { max_attempts: 0 } };
+    const decision = resolveRetryDecision(policy, 'unreachable', NOW, 1);
+    // Exactly what the same call got as `busy` before the outcome existed: never retried.
+    expect(decision).toEqual(resolveRetryDecision(policy, 'busy', NOW, 1));
+    expect(decision.contactState).not.toBe('pending');
+    expect(decision.nextAttemptAt).toBeNull();
+  });
+
+  it('takes the stricter of the two when both are set: fewer calls in all, then the longer wait', () => {
+    const policy = { no_answer: { max_attempts: 5, delay_minutes: 30 }, busy: { max_attempts: 3, delay_minutes: 10 } };
+    // busy's 3 calls in all: the 2nd call is retried, the 3rd retires the contact.
+    expect(resolveRetryDecision(policy, 'unreachable', NOW, 2).nextAttemptAt)
+      .toEqual(new Date(NOW.getTime() + 10 * 60_000));
+    expect(resolveRetryDecision(policy, 'unreachable', NOW, 3).contactState).toBe('exhausted');
+    const tie = { no_answer: { max_attempts: 3, delay_minutes: 90 }, busy: { max_attempts: 3, delay_minutes: 10 } };
+    expect(resolveRetryDecision(tie, 'unreachable', NOW, 1).nextAttemptAt)
+      .toEqual(new Date(NOW.getTime() + 90 * 60_000));
+  });
+
+  it('uses one of the two when only it is set', () => {
+    const policy = { no_answer: { max_attempts: 5, delay_minutes: 30 } };
+    expect(resolveRetryDecision(policy, 'unreachable', NOW, 4).nextAttemptAt)
+      .toEqual(new Date(NOW.getTime() + 30 * 60_000));
+  });
+
+  it('its own row wins, and a campaign that sets none of the three gets the built-in default', () => {
+    const own = { unreachable: { max_attempts: 4, delay_minutes: 45 }, busy: { max_attempts: 0 } };
+    expect(resolveRetryDecision(own, 'unreachable', NOW, 1).nextAttemptAt)
+      .toEqual(new Date(NOW.getTime() + 45 * 60_000));
+    const none = { failed: { max_attempts: 0 } };
+    expect(resolveRetryDecision(none, 'unreachable', NOW, 1).nextAttemptAt)
+      .toEqual(new Date(NOW.getTime() + 120 * 60_000));
+    expect(resolveRetryDecision(none, 'unreachable', NOW, 2).contactState).toBe('exhausted');
   });
 });

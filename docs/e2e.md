@@ -92,6 +92,7 @@ knows every outcome from the CSV it loads:
 | `07` | `random` | answers with probability 0.5 after a ring of 1–6 s, else no answer after the same; drawn from the run's seed and the number (below) |
 | `08` | `long_ring` | rings 20 s, then answers |
 | `09` | `on_cue` | rings until the spec answers it (`sim.answer(number)`); no answer after 40 s, or when the test ends |
+| `10` | `switched_off` | the phone is off: VoiceLink sends SIP 480 with cause `20 - Subscriber absent` (the server's Switched off or not reachable, SO1); Plivo, a no answer (its value for an off phone is unknown) |
 
 The personas are the same on both simulated carriers (`src/sim/personas.ts`, VoiceLink and
 Plivo). `phoneWithPersona('01')` (fixtures) makes a unique number with that ending. A spec can also

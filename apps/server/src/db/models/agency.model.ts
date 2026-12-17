@@ -157,7 +157,7 @@ export interface AgencyCampaignRecord {
    */
   phone_display: AgencyPhoneDisplay;
   /**
-   * Agent station (AS24, 0102): whether the campaign's call tones play, `true` (the column default:
+   * Agent station (AS24, 0103): whether the campaign's call tones play, `true` (the column default:
    * each agent's own sound setting decides) or `false` (silent for every agent on it). Written by
    * the create and the PATCH (`src/agency/station-tiles.ts` checks it); served on the bootstrap as
    * `call_tones`.

@@ -127,20 +127,29 @@ export function twilioRecordingUrlFromCallback(n: NormalizedTwilioCallback, acco
  * nobody was seen to answer are `failed`, the outcome the raw cause, as Plivo's are: in Twilio's
  * terms `completed` means the callee answered, so such a call was picked up and never put through
  * here (its answer callback refused or lost), not one nobody reached. `rawCause` is `CallStatus`
- * with `SipResponseCode` when sent (`busy|486`): diagnostics only.
+ * with `SipResponseCode` when sent (`busy|486`): diagnostics only, with the code itself as
+ * `sipCode`.
+ *
+ * No `unreachable` here (SO1), deliberately: Twilio's status callback carries no hang-up cause,
+ * only `CallStatus` (which has no such value) and `SipResponseCode`, and a SIP code alone cannot
+ * tell an off phone from one that rang out (VoiceLink told us it sends 480 for both; nothing shows
+ * what Twilio sends; docs/carriers.md, "Outcome mapping"). Nothing in this repo shows Twilio separating them, so
+ * such a call keeps whatever its `CallStatus` says, and its SIP code is stored (0102).
  */
 export function classifyTwilioOutcome(n: NormalizedTwilioCallback): CarrierTerminalOutcome {
   const rawCause = [n.callStatus, n.sipResponseCode].filter(Boolean).join('|');
-  if (n.wasAnswered) return { status: 'completed', outcome: 'remote_hangup', rawCause };
+  const out = (status: CarrierTerminalOutcome['status'], outcome: string): CarrierTerminalOutcome =>
+    ({ status, outcome, rawCause, sipCode: n.sipResponseCode });
+  if (n.wasAnswered) return out('completed', 'remote_hangup');
   switch (n.callStatus) {
     case 'no-answer':
-      return { status: 'no_answer', outcome: 'no_answer', rawCause };
+      return out('no_answer', 'no_answer');
     case 'busy':
-      return { status: 'busy', outcome: 'busy', rawCause };
+      return out('busy', 'busy');
     case 'canceled':
-      return { status: 'canceled', outcome: 'canceled', rawCause };
+      return out('canceled', 'canceled');
     default:
-      return { status: 'failed', outcome: rawCause || 'telephony_error', rawCause };
+      return out('failed', rawCause || 'telephony_error');
   }
 }
 

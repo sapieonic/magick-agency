@@ -66,12 +66,15 @@ export interface CarrierMediaProtocol {
 /**
  * A terminal call classified in the bridge's one vocabulary, whichever carrier reported
  * it: `status` is what the row settles as, `outcome` its label, `rawCause` the carrier's
- * own wording (diagnostics only, never a status).
+ * own wording and `sipCode` its SIP response code ('' when it sent none). The last two are
+ * diagnostics only, never a status: the bridge stores them on the call
+ * (`carrier_hangup_cause`, `carrier_sip_code`, 0102).
  */
 export interface CarrierTerminalOutcome {
-  status: 'completed' | 'no_answer' | 'busy' | 'canceled' | 'failed';
+  status: 'completed' | 'no_answer' | 'busy' | 'unreachable' | 'canceled' | 'failed';
   outcome: string;
   rawCause: string;
+  sipCode: string;
 }
 
 /** What the bridge reads off one of a carrier's lifecycle events. */

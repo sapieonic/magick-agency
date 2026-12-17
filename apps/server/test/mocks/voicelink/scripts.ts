@@ -11,7 +11,7 @@
 import type { Rng } from '../../helpers/load-scale.js';
 import type { CallScript, CallStep, WebhookSpec } from './carrier-call.js';
 
-export type ExpectedStatus = 'completed' | 'no_answer' | 'busy' | 'canceled' | 'failed';
+export type ExpectedStatus = 'completed' | 'no_answer' | 'busy' | 'unreachable' | 'canceled' | 'failed';
 
 export interface ScriptedOutcome {
   script: CallScript;
@@ -51,6 +51,18 @@ export const webhooks = {
   busy: (): WebhookSpec => ({
     event: 'call.ended',
     call: { status: 'ended', hangupCause: '17 - User busy', hangupReason: 'User busy', sipStatus: '486' },
+  }),
+  /**
+   * A switched-off phone the carrier NAMES (Q.850 cause 20, docs/decisions.md SO1), with the SIP
+   * 480 VoiceLink sends for an off phone. The leading "NN - Text" cause form is VoiceLink's own
+   * (16, 19, 17 above); cause 20 itself is not from a capture yet.
+   */
+  switchedOff: (): WebhookSpec => ({
+    event: 'call.failed',
+    call: {
+      status: 'failed', callStatus: 'NO ANSWER', hangupCause: '20 - Subscriber absent',
+      hangupReason: '480 Temporarily unavailable', sipStatus: '480', answeredAt: null,
+    },
   }),
   failed: (): WebhookSpec => ({
     event: 'call.failed',
@@ -124,6 +136,15 @@ export function noAnswer(): ScriptedOutcome {
     expected: 'no_answer',
     answered: false,
     script: { name: 'no_answer', steps: [{ do: 'webhook', spec: webhooks.ringing() }, { do: 'webhook', spec: webhooks.noAnswer() }] },
+  };
+}
+
+/** The phone is switched off, and the carrier says so (cause 20 with SIP 480). */
+export function switchedOff(): ScriptedOutcome {
+  return {
+    expected: 'unreachable',
+    answered: false,
+    script: { name: 'switched_off', steps: [{ do: 'webhook', spec: webhooks.ringing() }, { do: 'webhook', spec: webhooks.switchedOff() }] },
   };
 }
 

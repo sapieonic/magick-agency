@@ -606,8 +606,8 @@ every account the caller belongs to (CH2) where every internal handler is single
   replay of an old attempt's disposition therefore answers the same 200 and leaves a contact a
   later call settled, or pacing or the soft phone re-claimed, as it is.
 - **Automatic outcomes for unanswered calls** (`auto-disposition.ts`, decisions OD1–OD8). A
-  campaign's `outcome_dispositions` maps `no_answer`, `busy`, `failed`, `invalid` and `abandoned`
-  to a code of its catalog. `settleContact`, on the path that charges the customer's allowance,
+  campaign's `outcome_dispositions` maps `no_answer`, `busy`, `unreachable` (SO1), `failed`, `invalid`,
+  `abandoned` and `machine` to a code of its catalog. `settleContact`, on the path that charges the customer's allowance,
   stamps the mapped code on the attempt (`auto_disposition_code`, one guarded statement:
   ended, same outcome, none stamped yet), beside the contact's charge. A label only: the retry
   policy routes the contact exactly as without a mapping, and `disposition_code` and the

@@ -62,7 +62,7 @@ export const CALLER_ID = `+${PLIVO_NUMBER}`;
 export const SUBACCOUNT_NUMBER = '14155550102';
 
 export const NO_RETRY = Object.fromEntries(
-  ['no_answer', 'busy', 'failed', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled'].map((o) => [o, { max_attempts: 0 }]),
+  ['no_answer', 'busy', 'unreachable', 'failed', 'abandoned', 'agent_disconnected', 'orphaned', 'canceled'].map((o) => [o, { max_attempts: 0 }]),
 );
 
 export interface PlivoRig {

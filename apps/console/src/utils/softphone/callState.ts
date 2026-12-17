@@ -86,6 +86,7 @@ export const MANUAL_END_REASON_COPY: Record<AgencyManualCallEndReason, string> =
   completed: 'The call ended.',
   no_answer: 'No answer.',
   busy: 'The line was busy.',
+  unreachable: 'The phone is switched off or not reachable.',
   failed: 'The call did not go through.',
   invalid: 'This number cannot be called.',
   agent_disconnected: 'Your internet dropped and the call ended.',
