@@ -274,3 +274,17 @@ describe('InviteModal — several accounts at once (AC10)', () => {
     expect(options).not.toContain(SEVERAL_ACCOUNTS);
   });
 });
+
+describe('InviteModal — seats that could not be added (AC10)', () => {
+  it('says which accounts were not added, by name', async () => {
+    mocks.inviteUser.mockResolvedValue({ invite_email: { sent: true }, accounts_not_added: ['acct-2'] });
+    setup();
+    fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
+    fireEvent.click(screen.getByLabelText('Default'));
+    fireEvent.click(screen.getByLabelText('Renewals'));
+    fireEvent.click(submitButton());
+
+    expect((await screen.findByTestId('invite-accounts-not-added')).textContent)
+      .toBe('We couldn’t add them to Renewals. Add those from Account access once they’ve joined.');
+  });
+});

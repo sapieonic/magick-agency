@@ -13,7 +13,7 @@ import { AccountSeatsPicker } from './AccountSeatsPicker';
 import {
   ACCESS_REFUSAL_WORDS,
   accountsLost,
-  actsOrganisationWide,
+  accessActingSeat,
   assignableAccessRoles,
   bodyFrom,
   draftChanged,
@@ -49,9 +49,10 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
   const { memberships } = useAuth();
   const { tenantId, accountId: currentAccountId, accounts: myAccounts } = useTenant();
   const { accounts: tenantAccounts, loading: accountsLoading } = useAccounts();
-  const orgWide = actsOrganisationWide(memberships, tenantId);
+  const acting = accessActingSeat(memberships, tenantId, currentAccountId);
+  const orgWide = acting.orgWide;
   const headerAccount = orgWide ? null : currentAccountId;
-  const roles = assignableAccessRoles(currentRole);
+  const roles = assignableAccessRoles(acting.role ?? currentRole);
   const fallbackRole: AccessRole = roles.includes('viewer') ? 'viewer' : roles[roles.length - 1] ?? 'agent';
   const name = memberName(member);
 

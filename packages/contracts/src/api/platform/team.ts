@@ -133,6 +133,11 @@ export interface InviteUserResult {
    * works with no `CONSOLE_BASE_URL` at all.
    */
   sign_in_url?: string | null;
+  /**
+   * An invitation to several accounts (AC10): the accounts whose seat could not be written
+   * (the address changed hands while it was being written). Absent when every seat was.
+   */
+  accounts_not_added?: string[];
 }
 
 /**

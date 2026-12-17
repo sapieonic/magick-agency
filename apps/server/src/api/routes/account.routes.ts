@@ -4,6 +4,8 @@ import { tenantContextMiddleware } from '../middleware/tenant-context.middleware
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
+import type { MembershipRole } from '@magick-agency/db/models/membership.model';
+import { hasPermission } from '@magick-agency/contracts/rbac';
 import type { CreateAccountErrorCode, RenameAccountErrorCode } from '@magick-agency/contracts/api/platform/auth';
 import { createAccountSchema, renameAccountSchema } from '../validators/account.validator.js';
 import { isUuid } from '../../utils/uuid.js';
@@ -116,7 +118,9 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', {
     preHandler: [requirePermission('account.read')],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const accounts = await accountsOfCaller(request);
+    // Only the accounts where the caller's seat may read accounts: an agent seat elsewhere is
+    // named by `/accounts/mine` (id and name), never handed a full account row here.
+    const accounts = await accountsOfCaller(request, (role) => hasPermission(role, 'account.read'));
     return reply.send({ accounts });
   });
 
@@ -237,8 +241,8 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
 }
 
 /**
- * The live accounts the caller holds a seat in: every account of the tenant for a
- * tenant-wide seat, else the accounts their seats point at (AC11). Read from the
+ * The live accounts the caller holds a seat in (those `seatCounts` keeps): every account of the
+ * tenant for a tenant-wide seat, else the accounts their seats point at (AC11). Read from the
  * caller's own memberships, never from the one seat the request selected.
  *
  * `request.tenantId` is proven the caller's by `tenantContextMiddleware`, and
@@ -246,9 +250,10 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
  * `account_id` from pointing at another tenant's account, so the membership scoping
  * and the account scoping are two separate locks, not one.
  */
-async function accountsOfCaller(request: FastifyRequest) {
+async function accountsOfCaller(request: FastifyRequest, seatCounts: (role: MembershipRole) => boolean = () => true) {
   if (!request.user) return [];
-  const memberships = await membershipRepository.findByUserAndTenant(request.user.id, request.tenantId!);
+  const memberships = (await membershipRepository.findByUserAndTenant(request.user.id, request.tenantId!))
+    .filter((m) => seatCounts(m.role));
   if (memberships.some((m) => m.account_id === null)) {
     return accountRepository.findByTenantId(request.tenantId!);
   }

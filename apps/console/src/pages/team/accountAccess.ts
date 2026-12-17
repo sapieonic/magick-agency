@@ -1,4 +1,4 @@
-import { canManageRole } from '@magick-agency/contracts/rbac';
+import { canManageRole, hasPermission } from '@magick-agency/contracts/rbac';
 import type {
   AccessRole,
   MemberAccessErrorCode,
@@ -35,15 +35,24 @@ export function assignableAccessRoles(callerRole: Role | undefined): AccessRole[
 }
 
 /**
- * Whether the caller acts with their organisation-wide seat. The access routes are sent
- * without `X-Account-Id` then, so the server judges that seat and not a lower seat the
- * same person may hold in the account in view; otherwise with the account in view.
+ * The seat the access routes are judged on, and whether to send the account in view.
+ *
+ * An organisation-wide seat that may manage access (`user.manage_access`) is sent without
+ * `X-Account-Id`, so the server judges it rather than a seat the same person holds in the
+ * account in view. Otherwise the account in view is sent and its seat judged (the server picks
+ * that account's seat, else the organisation-wide one). The roles offered in the panel are that
+ * same seat's, so it never offers what the server will refuse.
  */
-export function actsOrganisationWide(
-  memberships: ReadonlyArray<Pick<Membership, 'tenant_id' | 'account_id' | 'status'>>,
+export function accessActingSeat(
+  memberships: ReadonlyArray<Pick<Membership, 'tenant_id' | 'account_id' | 'status' | 'role'>>,
   tenantId: string | null,
-): boolean {
-  return memberships.some((m) => m.tenant_id === tenantId && m.account_id === null && m.status === 'active');
+  accountId: string | null,
+): { orgWide: boolean; role: Role | undefined } {
+  const mine = memberships.filter((m) => m.tenant_id === tenantId && m.status === 'active');
+  const wide = mine.find((m) => m.account_id === null);
+  if (wide && hasPermission(wide.role, 'user.manage_access')) return { orgWide: true, role: wide.role };
+  const here = mine.find((m) => m.account_id === accountId) ?? wide;
+  return { orgWide: false, role: here?.role };
 }
 
 /** The form as the server's access reads now. */

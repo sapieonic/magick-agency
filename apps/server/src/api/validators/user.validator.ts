@@ -6,6 +6,9 @@ import { z } from 'zod';
 // un-assignable through the customer surface (it is set at signup only).
 const inviteRole = z.enum(['account_admin', 'operator', 'viewer', 'agent']);
 
+/** An account id, lower-cased: the duplicate checks and the stored rows compare it as text. */
+const accountIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
+
 /** The most accounts one access save or one invite may name. */
 export const MAX_ACCESS_ACCOUNTS = 200;
 
@@ -16,8 +19,8 @@ export const MAX_ACCESS_ACCOUNTS = 200;
 export const inviteUserSchema = z.object({
   email: z.string().email(),
   role: inviteRole,
-  account_id: z.string().uuid().optional(),
-  accounts: z.array(z.object({ account_id: z.string().uuid(), role: inviteRole }))
+  account_id: accountIdSchema.optional(),
+  accounts: z.array(z.object({ account_id: accountIdSchema, role: inviteRole }))
     .min(1)
     .max(MAX_ACCESS_ACCOUNTS)
     .optional(),
@@ -42,7 +45,7 @@ export const updateAccessSchema = z.discriminatedUnion('scope', [
   z.object({ scope: z.literal('all'), role: accessRole }),
   z.object({
     scope: z.literal('accounts'),
-    accounts: z.array(z.object({ account_id: z.string().uuid(), role: accessRole }))
+    accounts: z.array(z.object({ account_id: accountIdSchema, role: accessRole }))
       .max(MAX_ACCESS_ACCOUNTS)
       .refine((list) => new Set(list.map((a) => a.account_id)).size === list.length, {
         message: 'An account may be listed once',

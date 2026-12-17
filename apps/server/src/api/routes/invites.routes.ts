@@ -4,7 +4,7 @@ import { verifyIdToken } from '../../auth/firebase.js';
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
-import { canManageRole, inviteRequiresMatchingAddress } from '@magick-agency/contracts/rbac';
+import { canManageRole, inviteRequiresMatchingAddress, ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
 import type { InviteClaimRefusalStatus } from '@magick-agency/contracts/api/platform/invite';
 import { buildSessionPayload } from '../../auth/session-payload.js';
 import {
@@ -244,6 +244,26 @@ const BOUND_ADDRESS_CONFLICT = {
   status: 'identity_already_bound',
 } as const;
 
+/**
+ * Whether claiming this invitation needs the invited address (B25), judged on the STRONGEST
+ * active role the invited person holds in the tenant, not only the invitation's own seat.
+ *
+ * Claiming binds the PERSON, and with it every seat they hold. An invitation to several
+ * accounts (AC10) is issued on one seat, and an admin may add seats to someone who has not
+ * claimed yet (AC4): judged on the token's seat alone, an agent seat's flexible claim would
+ * hand an `account_admin` seat elsewhere to whoever holds a forwarded link.
+ */
+async function claimNeedsInvitedAddress(
+  membership: { user_id: string; tenant_id: string; role: MembershipRole },
+): Promise<boolean> {
+  const seats = await membershipRepository.findByUserAndTenant(membership.user_id, membership.tenant_id);
+  const strongest = [membership, ...seats].reduce<MembershipRole>(
+    (best, seat) => ((ROLE_HIERARCHY[seat.role] ?? 0) > (ROLE_HIERARCHY[best] ?? 0) ? seat.role : best),
+    membership.role,
+  );
+  return inviteRequiresMatchingAddress(strongest);
+}
+
 export async function inviteRoutes(app: FastifyInstance): Promise<void> {
   /**
    * GET /invites/:token — what is this invitation? (PUBLIC)
@@ -371,7 +391,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
          * new disclosure: it is a function of a role the caller can already see
          * one field up, give or take that change.
          */
-        requires_matching_address: inviteRequiresMatchingAddress(membership.role),
+        requires_matching_address: await claimNeedsInvitedAddress(membership),
       },
     });
   });
@@ -589,8 +609,8 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
      * has no refusal action): the warn and `invite_claims_total` are the record.
      */
     if (
-      inviteRequiresMatchingAddress(membership.role)
-      && !addressMatches(decoded.email, invite.email)
+      !addressMatches(decoded.email, invite.email)
+      && await claimNeedsInvitedAddress(membership)
     ) {
       log.warn(
         { tenantId: invite.tenant_id, inviteId: invite.id, role: membership.role },

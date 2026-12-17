@@ -394,6 +394,33 @@ export class AgencyCampaignAgentRepository {
    * rows, then close them one by one — leaves an interrupted offboarding with some
    * rows closed and no way to tell which, and it is N round trips for one fact.
    */
+  /**
+   * Close the user's staffing on every campaign whose ACCOUNT is one of `accountIds` (an access
+   * change that took those accounts away, AC9). Keyed on the campaign's account, not the staffing
+   * row's own `account_id`, which is the context the row was made in and NULL when an
+   * organisation-wide member made it.
+   */
+  async closeForUserOnAccountsCampaigns(
+    tenantId: string,
+    userId: string,
+    accountIds: readonly string[],
+  ): Promise<Array<{ id: string; campaign_id: string; account_id: string | null }>> {
+    if (accountIds.length === 0) return [];
+    const result = await getPool().query<{ id: string; campaign_id: string; account_id: string | null }>(
+      `UPDATE agency_campaign_agents ca
+          SET unassigned_at = NOW()
+         FROM agency_campaigns c
+        WHERE ca.campaign_id = c.id
+          AND ca.tenant_id = $1
+          AND ca.user_id = $2
+          AND c.account_id = ANY($3::uuid[])
+          AND ca.unassigned_at IS NULL
+      RETURNING ca.id, ca.campaign_id, c.account_id`,
+      [tenantId, userId, [...accountIds]],
+    );
+    return result.rows;
+  }
+
   async closeAllForUser(
     tenantId: string,
     userId: string,

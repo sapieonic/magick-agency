@@ -782,4 +782,23 @@ describe('(h) the public routes disclose nothing beyond status, except for a pen
     // Nothing spent, nothing bound.
     expect((await inviteRows(membership.id))[0]).toMatchObject({ id: invite.id, claimed_at: null, revoked_at: null });
   });
+
+  it('an agent seat\'s invitation still needs the invited address when the same person holds a supervisor seat elsewhere (B25 with several seats, AC10)', async () => {
+    // Claiming binds the PERSON, so every seat opens: an invitation issued on an agent seat
+    // must not let whoever holds a forwarded link walk into an `account_admin` seat in another
+    // account (added by a multi-account invite, or by Account access before the claim).
+    const ws = await workspace('h-b25-seats');
+    const { token, email, membership, invite, stub } = await stubInvite(ws, { role: 'agent' });
+    await insertMembership({ user_id: stub.id, tenant_id: ws.tenant.id, account_id: ws.accountB.id, role: 'account_admin' });
+    identity('tok-h-b25-seats', { uid: 'fb-h-b25-seats', email: 'forwarded@gmail.test', email_verified: true });
+
+    const page = await app.inject({ method: 'GET', url: `/invites/${encodeURIComponent(token)}` });
+    expect(page.json().invite.requires_matching_address).toBe(true);
+
+    const res = await claim(token, 'tok-h-b25-seats');
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ status: 'address_required', email });
+    expect((await inviteRows(membership.id))[0]).toMatchObject({ id: invite.id, claimed_at: null, revoked_at: null });
+  });
 });

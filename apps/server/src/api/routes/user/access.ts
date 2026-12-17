@@ -19,6 +19,7 @@ import { parseOr400 } from '../helpers/parse-or-400.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { closeAgencyStaffing } from '../helpers/close-agency-staffing.js';
 import { isUuid } from '../../../utils/uuid.js';
+import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import { createChildLogger } from '@magick-agency/observability';
 
 const log = createChildLogger({ component: 'user-access-routes' });
@@ -106,6 +107,12 @@ function auditAccessChange(
     ...before.filter((s) => !afterKeys.has(key(s))).map((s) => s.account_id),
     ...after.filter((s) => !beforeKeys.has(key(s))).map((s) => s.account_id),
   ]);
+  // A row filed under one account names that account's seat and the organisation-wide seat
+  // only, so an account's own trail never lists the member's other accounts (AC8, AC9); the row
+  // with no account (an organisation-wide change) names every seat.
+  const forAccount = (seats: ReturnType<typeof describe>, accountId: string | null) => (accountId === null
+    ? seats
+    : seats.filter((s) => s.account_id === null || s.account_id === accountId));
   for (const accountId of affected) {
     platformAuditLogger.log({
       tenant_id: request.tenantId!,
@@ -114,7 +121,7 @@ function auditAccessChange(
       action: 'user.access_changed',
       resource_type: 'membership',
       resource_id: userId,
-      details: { user_id: userId, from, to },
+      details: { user_id: userId, from: forAccount(from, accountId), to: forAccount(to, accountId) },
       ip_address: request.ip,
     });
   }
@@ -174,13 +181,21 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     });
     if (!judged.ok) return refuse(reply, judged.status, judged.code);
 
-    const result = await membershipRepository.replaceAccess(
-      tenantId,
-      userId,
-      judged.seats,
-      accessFingerprint(rows),
-      request.user!.id,
-    );
+    let result;
+    try {
+      result = await membershipRepository.replaceAccess(
+        tenantId,
+        userId,
+        judged.seats,
+        accessFingerprint(rows),
+        request.user!.id,
+      );
+    } catch (err) {
+      // A seat written for this person meanwhile by a path that does not take the user's lock:
+      // the same answer as any other change in flight.
+      if (isUniqueViolation(err)) return refuse(reply, 409, 'access_changed');
+      throw err;
+    }
     if (!result.ok) {
       if (result.reason === 'owner') return refuse(reply, 403, 'owner_access_fixed');
       if (result.reason === 'not_member') return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
@@ -194,7 +209,13 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     // An agent who lost an account is unstaffed from its campaigns (AC9): the accounts
     // they reached before and do not reach now (an organisation-wide seat reaches every
     // account).
-    if (result.before.some((m) => m.role === 'agent')) {
+    // Staffing (AC9), as Remove and Change role tidy it: no agent seat left at all closes every
+    // staffing row of theirs in the organisation (whatever account it was made in, NULL
+    // included); otherwise the rows on campaigns of the accounts they no longer reach close.
+    const stillAgent = result.after.some((m) => m.role === 'agent');
+    if (result.before.some((m) => m.role === 'agent') && !stillAgent) {
+      await closeAgencyStaffing(request, userId, 'role_changed_from_agent', null);
+    } else {
       const reachOf = (seats: readonly MembershipRecord[]): Set<string> =>
         seats.some((m) => m.account_id === null)
           ? new Set(accounts.map((a) => a.id))

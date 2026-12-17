@@ -747,6 +747,10 @@ export class MembershipRepository {
     invitedBy?: string,
   ): Promise<ReplaceAccessResult> {
     return withTransaction(async (client, tx) => {
+      // The user's row first: an invite writing a seat for this person locks it too
+      // (`create` / `reactivateWithRole` with `requireProvenEmail`), so the two queue rather than
+      // an invite's new seat surviving this replace or colliding with it (23505).
+      await client.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId]);
       const locked = await client.query<MembershipRecord>(
         `SELECT * FROM memberships
           WHERE tenant_id = $1 AND user_id = $2

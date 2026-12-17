@@ -42,10 +42,11 @@ export async function closeAgencyStaffing(
   targetUserId: string,
   reason: 'membership_removed' | 'role_changed_from_agent',
   /**
-   * Close only these accounts' staffing (an access change that revoked these seats,
-   * AC9). Absent: the caller's reach, as below.
+   * An access change (AC9): the campaigns of these accounts (by the CAMPAIGN's account, so a
+   * row made by an organisation-wide member, NULL account, is closed too), or `null` for every
+   * campaign in the organisation. Absent: the caller's reach, as below.
    */
-  accountIds?: readonly string[],
+  accountIds?: readonly string[] | null,
 ): Promise<void> {
   try {
     /**
@@ -61,9 +62,10 @@ export async function closeAgencyStaffing(
      * before this fix.
      */
     const callerAccountId = request.membership?.account_id ?? null;
-    const closed = accountIds !== undefined
-      ? (await Promise.all(accountIds.map((accountId) =>
-        agencyCampaignAgentRepository.closeAllForUser(request.tenantId!, targetUserId, accountId)))).flat()
+    const closed = accountIds === null
+      ? await agencyCampaignAgentRepository.closeAllForUser(request.tenantId!, targetUserId)
+      : accountIds !== undefined
+      ? await agencyCampaignAgentRepository.closeForUserOnAccountsCampaigns(request.tenantId!, targetUserId, accountIds)
       : callerAccountId !== null
         ? await agencyCampaignAgentRepository.closeAllForUser(
           request.tenantId!,

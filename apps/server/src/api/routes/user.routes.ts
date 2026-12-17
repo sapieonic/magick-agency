@@ -311,6 +311,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * invitation below still covers them.
      */
     const extraSeats = [];
+    const seatsNotAdded: Array<string | null> = [];
     for (const seat of seats.slice(1)) {
       const more = await inviteMember({
         tenantId: request.tenantId!,
@@ -321,7 +322,13 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         resolved: { status: 'found', user },
       });
       if (more.status === 'invited') extraSeats.push(more.membership);
-      else if (more.status !== 'already_member') break;
+      else if (more.status !== 'already_member') seatsNotAdded.push(seat.account_id);
+    }
+    if (seatsNotAdded.length > 0) {
+      log.warn(
+        { tenantId: request.tenantId, missing: seatsNotAdded.length },
+        'Invite to several accounts: some seats were not written (the address changed hands meanwhile)',
+      );
     }
 
     // A new account-scoped seat for someone already in the tenant (a tenant-wide admin invited as
@@ -427,6 +434,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       membership,
       /** Every seat written, the first included (AC10). */
       memberships: [membership, ...extraSeats],
+      /** Accounts asked for whose seat could not be written; absent when every seat was. */
+      ...(seatsNotAdded.length > 0 ? { accounts_not_added: seatsNotAdded } : {}),
       user: { id: user.id, email: user.email },
       /**
        * Whether the invitee was actually told. This is the field the customer UI

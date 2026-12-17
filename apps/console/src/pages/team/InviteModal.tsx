@@ -112,6 +112,13 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
     return (
       /* Overlay click, Escape and the close button all finish the hand-off. */
       <Modal open size="sm" onClose={onInvited} title={inviteHandoffTitle(created)}>
+        {(created.result.accounts_not_added?.length ?? 0) > 0 && (
+          <p className={styles.accessWarning} role="status" data-testid="invite-accounts-not-added">
+            We couldn’t add them to {created.result.accounts_not_added!
+              .map((id) => accounts.find((a) => a.id === id)?.name ?? 'one account')
+              .join(', ')}. Add those from Account access once they’ve joined.
+          </p>
+        )}
         <InviteHandoff created={created} />
         <div className={styles.modalFooter}>
           <button type="button" className="btn-primary" onClick={onInvited} data-autofocus="true">

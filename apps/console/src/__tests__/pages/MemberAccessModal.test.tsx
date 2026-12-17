@@ -24,7 +24,7 @@ vi.mock('../../api/users', () => ({
 }));
 
 import { MemberAccessModal } from '../../pages/team/MemberAccessModal';
-import { accountsLost, assignableAccessRoles, bodyFrom, draftFrom, namesInWords } from '../../pages/team/accountAccess';
+import { accessActingSeat, accountsLost, assignableAccessRoles, bodyFrom, draftFrom, namesInWords } from '../../pages/team/accountAccess';
 import { ApiError } from '../../api/client';
 import type { MemberAccessResponse, TenantMember } from '../../types/team';
 import type { Role } from '../../types/auth';
@@ -219,5 +219,21 @@ describe('accountAccess helpers', () => {
     expect(namesInWords(['A'])).toBe('A');
     expect(namesInWords(['A', 'B'])).toBe('A and B');
     expect(namesInWords(['A', 'B', 'C'])).toBe('A, B and C');
+  });
+});
+
+describe('accessActingSeat — the seat the access routes are judged on', () => {
+  const seat = (account_id: string | null, role: string) => ({ tenant_id: TENANT, account_id, role, status: 'active' }) as never;
+
+  it('an organisation-wide admin seat is judged organisation-wide, with its own roles', () => {
+    expect(accessActingSeat([seat(null, 'tenant_admin'), seat('north', 'agent')], TENANT, 'north')).toEqual({ orgWide: true, role: 'tenant_admin' });
+  });
+
+  it('an organisation-wide VIEWER seat beside a supervisor seat is not: the account in view is sent and its seat judged', () => {
+    expect(accessActingSeat([seat(null, 'viewer'), seat('north', 'account_admin')], TENANT, 'north')).toEqual({ orgWide: false, role: 'account_admin' });
+  });
+
+  it('an organisation-wide supervisor seat beside an admin seat in the account is judged as itself', () => {
+    expect(accessActingSeat([seat(null, 'account_admin'), seat('north', 'tenant_admin')], TENANT, 'north')).toEqual({ orgWide: true, role: 'account_admin' });
   });
 });

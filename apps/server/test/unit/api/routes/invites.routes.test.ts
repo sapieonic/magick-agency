@@ -61,7 +61,9 @@ const mocks = vi.hoisted(() => ({
     claimWithIdentity: vi.fn(),
     createSupersedingOutstanding: vi.fn(),
   },
-  membershipRepository: { findByIdInTenant: vi.fn() },
+  // `findByUserAndTenant`: the person's other seats, for the address rule on several seats
+  // (B25, AC10); none by default, so the invitation's own seat decides.
+  membershipRepository: { findByIdInTenant: vi.fn(), findByUserAndTenant: vi.fn(async () => []) },
   tenantRepository: { findById: vi.fn(), listByUserId: vi.fn() },
   userRepository: { findById: vi.fn() },
   membershipListRepository: { findAllByUserId: vi.fn() },
@@ -113,6 +115,7 @@ vi.mock('../../../../src/db/repositories/membership-invite.repository.js', async
 vi.mock('@magick-agency/db/repositories/membership.repository', () => ({
   membershipRepository: {
     findByIdInTenant: mocks.membershipRepository.findByIdInTenant,
+    findByUserAndTenant: mocks.membershipRepository.findByUserAndTenant,
     findAllByUserId: mocks.membershipListRepository.findAllByUserId,
   },
 }));

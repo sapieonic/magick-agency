@@ -132,6 +132,19 @@ describe('account rename and member access through the real middleware (integrat
       expect(res.json().accounts.map((a: { id: string }) => a.id)).toEqual([north.id, south.id]);
     });
 
+    it('leaves out an account where the caller\'s seat is an agent\'s (it has no account.read): /accounts/mine names it', async () => {
+      const mixed = await person([
+        { role: 'viewer', account_id: north.id },
+        { role: 'agent', account_id: south.id },
+      ]);
+
+      const res = await as(mixed, 'GET', '/accounts', undefined, north.id);
+
+      expect(res.json().accounts.map((a: { id: string }) => a.id)).toEqual([north.id]);
+      const mine = await as(mixed, 'GET', '/accounts/mine', undefined, north.id);
+      expect(mine.json().accounts.map((a: { id: string }) => a.id).sort()).toEqual([north.id, south.id].sort());
+    });
+
     it('still keeps a one-account viewer to their own account', async () => {
       const viewer = await person([{ role: 'viewer', account_id: west.id }]);
 
@@ -287,10 +300,17 @@ describe('account rename and member access through the real middleware (integrat
       await vi.waitFor(async () => {
         const rows = await auditRows('user.access_changed');
         expect(rows.map((r) => r.account_id).sort()).toEqual([north.id, west.id].sort());
-        expect(rows[0]!.resource_id).toBe(ravi.id);
-        expect(rows[0]!.details).toEqual({
+        expect(rows.every((r) => r.resource_id === ravi.id)).toBe(true);
+        // Each account's row names only that account's seat (AC8, AC9): West's trail does not
+        // learn that Ravi went to North, and the reverse.
+        expect(rows.find((r) => r.account_id === west.id)!.details).toEqual({
           user_id: ravi.id,
           from: [{ account_id: west.id, account_name: 'Sales West', role: 'viewer' }],
+          to: [],
+        });
+        expect(rows.find((r) => r.account_id === north.id)!.details).toEqual({
+          user_id: ravi.id,
+          from: [],
           to: [{ account_id: north.id, account_name: 'Collections North', role: 'viewer' }],
         });
       });
@@ -374,6 +394,44 @@ describe('account rename and member access through the real middleware (integrat
       const imran = await person([{ role: 'agent', account_id: north.id }]);
 
       expect((await as(viewer, 'GET', `/users/${imran.id}/access`)).statusCode).toBe(403);
+    });
+
+    it('closes an agent\'s staffing on the campaigns of an account they lose, a row made organisation-wide included', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const imran = await person([{ role: 'agent', account_id: null }]);
+      const { rows: [campaign] } = await getPool().query<{ id: string }>(
+        `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids) VALUES ($1, $2, 'North EMI', ARRAY['+910000000001']) RETURNING id`,
+        [tenant.id, north.id]);
+      // Staffed by an organisation-wide supervisor: the row's own account is NULL.
+      await getPool().query(
+        `INSERT INTO agency_campaign_agents (tenant_id, account_id, campaign_id, user_id) VALUES ($1, NULL, $2, $3)`,
+        [tenant.id, campaign!.id, imran.id]);
+
+      const res = await as(admin, 'PUT', `/users/${imran.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: south.id, role: 'agent' }],
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      const { rows } = await getPool().query(
+        `SELECT 1 FROM agency_campaign_agents WHERE user_id = $1 AND unassigned_at IS NULL`, [imran.id]);
+      expect(rows).toEqual([]);
+    });
+
+    it('treats an account id sent in capitals as the same account (no duplicate seat, no 500)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: west.id }]);
+
+      const dup = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'viewer' }, { account_id: north.id.toUpperCase(), role: 'operator' }],
+      });
+      expect(dup.statusCode).toBe(400);
+
+      const upper = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: west.id.toUpperCase(), role: 'operator' }],
+      });
+      expect(upper.statusCode, upper.body).toBe(200);
+      expect(await seatsOf(ravi.id)).toEqual([{ account_id: west.id, role: 'operator' }]);
     });
 
     it('the repository refuses a save judged against seats that changed meanwhile (access_changed)', async () => {

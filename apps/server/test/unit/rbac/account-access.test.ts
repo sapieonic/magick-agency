@@ -63,6 +63,13 @@ describe('judgeAccessChange — organisation admins', () => {
     expect(result).toEqual({ ok: false, status: 403, code: 'role_not_manageable' });
   });
 
+  it('refuses touching a member who holds a seat at the caller\'s rank, even to change a lower seat (role_not_manageable)', () => {
+    const current: Seat[] = [{ account_id: A, role: 'viewer' }, { account_id: B, role: 'tenant_admin' }];
+    const result = judge(admin, current, { scope: 'accounts', accounts: [{ account_id: A, role: 'operator' }, { account_id: B, role: 'tenant_admin' }] });
+    expect(result).toEqual({ ok: false, status: 403, code: 'role_not_manageable' });
+    expect(accessEditRefusal(admin, TARGET, current)).toBe('role_not_manageable');
+  });
+
   it('lets an owner change an organisation admin', () => {
     const result = judge(owner, [{ account_id: null, role: 'tenant_admin' }], { scope: 'accounts', accounts: [{ account_id: A, role: 'account_admin' }] });
     expect(result.ok).toBe(true);
@@ -105,9 +112,15 @@ describe('judgeAccessChange — a supervisor (AC5)', () => {
     expect(result).toEqual({ ok: false, status: 403, code: 'agents_only' });
   });
 
-  it('refuses a member who is more than an agent anywhere (agents_only)', () => {
-    const result = judge(supervisorOfA, [{ account_id: A, role: 'agent' }, { account_id: B, role: 'viewer' }], { scope: 'accounts', accounts: [] });
+  it('refuses a member who is more than an agent in their account (agents_only)', () => {
+    const result = judge(supervisorOfA, [{ account_id: A, role: 'viewer' }], { scope: 'accounts', accounts: [] });
     expect(result).toEqual({ ok: false, status: 403, code: 'agents_only' });
+  });
+
+  it('judges only the seats the supervisor can see: an agent here who is an admin elsewhere may be removed from here, and nothing says what they hold there (AC8)', () => {
+    const current: Seat[] = [{ account_id: A, role: 'agent' }, { account_id: B, role: 'tenant_admin' }];
+    expect(judge(supervisorOfA, current, { scope: 'accounts', accounts: [] })).toEqual({ ok: true, seats: [{ account_id: B, role: 'tenant_admin' }] });
+    expect(accessEditRefusal(supervisorOfA, TARGET, current)).toBeNull();
   });
 
   it('refuses removing an agent whose only account is theirs: that is Remove (no_accounts)', () => {
