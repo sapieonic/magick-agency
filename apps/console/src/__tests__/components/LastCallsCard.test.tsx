@@ -25,9 +25,9 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('LastCallsCard', () => {
-  it('says so when there is no earlier call (history off, or a first call)', () => {
+  it('says so when there is no earlier call to show (history off, or a first call: the same words for both)', () => {
     render(<LastCallsCard rows={[]} />);
-    expect(screen.getByTestId('last-calls').textContent).toContain('First call to this customer.');
+    expect(screen.getByTestId('last-calls').textContent).toContain('No earlier calls to show.');
   });
 
   it('shows the newest three, then every row the server sent on "Show all"', () => {
