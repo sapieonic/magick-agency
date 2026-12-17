@@ -206,7 +206,7 @@ describe('VoiceLink records anyway: the call did not ask', () => {
 
   it('late: a completion after teardown for a row that did not ask stores nothing and wakes no analysis', async () => {
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
-    mockRepo.findById.mockResolvedValueOnce({ id: 'call-1', provider: 'voicelink', recording_requested: false, recording_url: null, provider_call_id: null });
+    mockRepo.findById.mockResolvedValueOnce({ id: 'call-1', provider: 'voicelink', recording_requested: false, recording_url: null, provider_call_id: null, carrier_hangup_cause: 'kept' });
     await mgr.handleVoicelinkStatus('call-1', completed());
     // The carrier id is still filled; the recording is not.
     const patches = mockRepo.update.mock.calls.map((c: any[]) => c[1]);

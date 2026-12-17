@@ -271,6 +271,7 @@ export function buildCampaign(spec: CampaignSpec, options: { attemptsCap?: numbe
     connected: connected - 9,
     no_answer: sumOf(all, 'noAnswer'),
     busy: sumOf(all, 'busy'),
+    unreachable: 0,
     failed: sumOf(all, 'failed'),
     machine: sumOf(all, 'machine'),
     invalid: 0,

@@ -46,6 +46,7 @@ const { env } = vi.hoisted(() => {
   return { env: e };
 });
 
+import { WEBRTC_NON_TERMINAL_STATUSES, type WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { auditLogger } from '../../../src/audit/audit-logger.js';
 import { campaignCredentialStartRefusal } from '../../../src/agency/campaign-carrier.js';
@@ -61,7 +62,8 @@ import {
   type VoicelinkTenantRig,
 } from './voicelink-tenant-rig.js';
 
-const TERMINAL = new Set(['completed', 'no_answer', 'busy', 'canceled', 'failed']);
+/** Settled: any status but the live ones (`WEBRTC_NON_TERMINAL_STATUSES`), so a new terminal status is covered. */
+const isTerminal = (status: string): boolean => !WEBRTC_NON_TERMINAL_STATUSES.includes(status as WebRtcCallStatus);
 const REC_URL = 'https://recording.app.voicelink.co.in/client_77/2026-11-25/tenant-call.mp3';
 
 let rig: VoicelinkTenantRig | null = null;
@@ -85,7 +87,7 @@ afterAll(closeVoicelinkTenantDb);
 async function terminalRow(callId: string, extra: (row: NonNullable<Awaited<ReturnType<typeof callRow>>>) => boolean = () => true) {
   return waitFor(`call ${callId} terminal`, async () => {
     const row = await callRow(callId);
-    return row && TERMINAL.has(row.status) && row.ended_at && extra(row) ? row : null;
+    return row && isTerminal(row.status) && row.ended_at && extra(row) ? row : null;
   }, 20_000, async () => JSON.stringify(await callRow(callId)));
 }
 

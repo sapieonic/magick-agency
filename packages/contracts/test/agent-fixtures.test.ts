@@ -898,7 +898,7 @@ describe('fixtures/agent/labels.json', () => {
 
   it('reads each map whole, in British English', () => {
     expect(buildLabels()['attempt_state_labels']).toMatchObject({ labels: { dialing: 'Dialling', bridged: 'On the call' } });
-    expect(Object.keys((buildLabels()['attempt_outcome_labels'] as LabelMap).labels)).toHaveLength(10);
+    expect(Object.keys((buildLabels()['attempt_outcome_labels'] as LabelMap).labels)).toHaveLength(11);
   });
 });
 

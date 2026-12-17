@@ -231,7 +231,7 @@ describe('parseAgentAttemptFilters: the vocabulary is imported, not forked', () 
     const message = parsed.issues.find((i) => i.param === 'outcome')?.message ?? '';
     expect(message).toContain('unknown outcome: sold');
     // The whole set, from `ATTEMPT_OUTCOMES` — one definition, two routes.
-    expect(message).toContain('connected, no_answer, busy, failed, machine, invalid, abandoned');
+    expect(message).toContain('connected, no_answer, busy, unreachable, failed, machine, invalid, abandoned');
   });
 
   it('carries campaign_id through, and refuses a malformed one', () => {

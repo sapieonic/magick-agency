@@ -160,6 +160,7 @@ export const AGENCY_MANUAL_CALL_OUTCOMES = [
   'connected',
   'no_answer',
   'busy',
+  'unreachable',
   'failed',
   'machine',
   'invalid',
@@ -184,6 +185,7 @@ export type AgencyManualCallEndReason = Extract<
   | 'completed'
   | 'no_answer'
   | 'busy'
+  | 'unreachable'
   | 'failed'
   | 'invalid'
   | 'agent_disconnected'
@@ -197,6 +199,7 @@ export const AGENCY_MANUAL_CALL_END_REASONS = [
   'completed',
   'no_answer',
   'busy',
+  'unreachable',
   'failed',
   'invalid',
   'agent_disconnected',

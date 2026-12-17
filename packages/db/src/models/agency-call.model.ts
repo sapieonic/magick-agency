@@ -20,6 +20,8 @@ export type WebRtcCallStatus =
   | 'failed'
   | 'no_answer'
   | 'busy'
+  /** The carrier said the phone is switched off or not reachable (0102, docs/decisions.md SO1). */
+  | 'unreachable'
   | 'canceled';
 
 /**
@@ -109,6 +111,15 @@ export interface WebRtcCallRecord {
   outcome: string | null;
   error_code: string | null;
   error_message: string | null;
+  /**
+   * The carrier's own words for why a terminal call ended (0102): the classifier's `rawCause`
+   * (status, hang-up cause and reason as the carrier sent them, lower-cased). Written on every
+   * carrier-reported terminal, answered or not, so a Busy or No answer row says what the carrier
+   * sent. Causes only, never a number. Null before 0102, and on a call we ended ourselves.
+   */
+  carrier_hangup_cause: string | null;
+  /** The carrier's SIP response code on that terminal (`480`, `486`, ...), when it sent one (0102). */
+  carrier_sip_code: string | null;
   initiated_by: string | null;
   metadata: Record<string, unknown>;
   /** Whether recording was requested at dial time (the per-call `record` opt-in). */
@@ -217,6 +228,8 @@ export interface UpdateWebRtcCallInput {
   outcome?: string | null;
   error_code?: string | null;
   error_message?: string | null;
+  carrier_hangup_cause?: string | null;
+  carrier_sip_code?: string | null;
   recording_url?: string | null;
   recording_duration_seconds?: number | null;
   answered_at?: Date | null;

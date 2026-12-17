@@ -30,7 +30,8 @@ import type { CallAnalysisResult } from './shared';
  *
  * Sourced from the CHECK constraint `ck_webrtc_status` in the dialer runtime migration
  * `047_webrtc_calls.sql`:
- *   initiating | ringing | in_progress | completed | failed | no_answer | busy | canceled
+ *   initiating | ringing | in_progress | completed | failed | no_answer | busy | canceled,
+ * and `unreachable` since 0102 (the carrier said the phone is switched off or not reachable).
  *
  * The trailing `(string & {})` keeps the literal autocomplete while tolerating
  * any future status the dialer runtime may add without a type break.
@@ -43,6 +44,7 @@ export type WebRtcCallRecordStatus =
   | 'failed'
   | 'no_answer'
   | 'busy'
+  | 'unreachable'
   | 'canceled'
   // eslint-disable-next-line @typescript-eslint/ban-types
   | (string & {});

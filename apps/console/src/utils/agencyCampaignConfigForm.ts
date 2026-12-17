@@ -5,10 +5,12 @@ import {
   type AgencyDispositionEntry,
   type AgencyOutcomeDispositions,
   type AgencyRetryOutcome,
+  type AgencyRetryPolicy,
   type AgencyRetryRule,
 } from '../types/agency-campaign';
 import { hhmm } from './format/weekdays';
-import { AGENCY_NEW_CAMPAIGN_TIMEZONE, type AgencyAutomationRule, type AgencyDispositionOverride } from '@magick-agency/contracts/agency';
+import { ownUnreachableRule } from '@magick-agency/domain/unreachable-retry';
+import { AGENCY_NEW_CAMPAIGN_TIMEZONE, AGENCY_UNANSWERED_RETRY_DEFAULTS, type AgencyAutomationRule, type AgencyDispositionOverride } from '@magick-agency/contracts/agency';
 import { ASSIGNMENT_MODE_COPY } from './agencyAssignmentCopy';
 import { DEFAULT_DIALLING_CONFIG, diallingFromCampaign, diallingPayload, type DiallingPayloadScope } from './agency/dialling';
 import { DEFAULT_ABANDONMENT_CEILING_PCT } from './agency/abandonmentCeiling';
@@ -636,8 +638,29 @@ function trimSeconds(value: string | null | undefined): string | null {
   return value ? hhmm(value) : null;
 }
 
-/** Plain-English preview of one retry rule. */
-export function retryPreview(outcome: AgencyRetryOutcome, rule: AgencyRetryRule | undefined): string {
+/**
+ * The rule the server applies to `unreachable` (switched off or not reachable, SO2) and where it
+ * comes from: the campaign's own row; else, unset, the campaign's own busy or no-answer rule (the
+ * stricter, `ownUnreachableRule`, the rule the server's `resolveRetryDecision` reads); else the
+ * platform default. A campaign saved before the outcome existed has no row, so the table and the
+ * "doesn't pick up" sentence say what the server will really do with such a call.
+ */
+export function effectiveUnreachableRule(policy: AgencyRetryPolicy): {
+  rule: AgencyRetryRule;
+  source: 'own' | 'busy' | 'no_answer' | 'default';
+} {
+  const rule = ownUnreachableRule(policy);
+  if (!rule) return { rule: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.unreachable }, source: 'default' };
+  if (rule === policy.unreachable) return { rule, source: 'own' };
+  return { rule, source: rule === policy.busy ? 'busy' : 'no_answer' };
+}
+
+/** Plain-English preview of one retry rule. `policy` gives an unset `unreachable` row its real rule. */
+export function retryPreview(
+  outcome: AgencyRetryOutcome,
+  rule: AgencyRetryRule | undefined,
+  policy: AgencyRetryPolicy = {},
+): string {
   /*
     An UNSET our-fault row is not "not retried" — the server falls back to its own
     default for it, and the callout two elements below this preview says so.
@@ -652,6 +675,17 @@ export function retryPreview(outcome: AgencyRetryOutcome, rule: AgencyRetryRule 
   if (!rule && OUR_FAULT_RETRY_OUTCOMES.includes(outcome)) {
     const { max_attempts: max, delay_minutes: delay } = OUR_FAULT_RETRY_DEFAULT;
     return `${OUTCOME_LABELS[outcome]}: retried every ${delay} minutes, up to ${max} times (platform default).`;
+  }
+  // An unset `unreachable` row is not "not retried" either: the server applies the campaign's own
+  // busy or no-answer rule, or its default (`effectiveUnreachableRule`), and the preview says which.
+  if (!rule && outcome === 'unreachable') {
+    const effective = effectiveUnreachableRule({ ...policy, unreachable: undefined });
+    const from = effective.source === 'default'
+      ? '(platform default)'
+      : `(as for ${OUTCOME_LABELS[effective.source as 'busy' | 'no_answer']})`;
+    if (effective.rule.max_attempts === 0) return `${OUTCOME_LABELS[outcome]}: not retried ${from}.`;
+    const every = retryCadence(effective.rule.delay_minutes ?? 0);
+    return `${OUTCOME_LABELS[outcome]}: retried ${every}, up to ${effective.rule.max_attempts} times ${from}.`;
   }
   if (!rule || rule.max_attempts === 0) {
     return `${OUTCOME_LABELS[outcome]}: not retried.`;

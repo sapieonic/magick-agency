@@ -42,6 +42,7 @@ const OUTCOME_COPY: Record<AgencyAttemptOutcome, string> = {
   connected: 'Connected',
   no_answer: 'No answer',
   busy: 'Busy',
+  unreachable: 'Switched off or not reachable',
   failed: 'Failed',
   machine: 'Answering machine',
   invalid: 'Invalid number',

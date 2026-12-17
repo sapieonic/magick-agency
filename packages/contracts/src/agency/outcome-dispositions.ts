@@ -2,7 +2,8 @@
  * Automatic outcomes for unanswered calls (decisions OD1–OD8, `docs/decisions.md`).
  *
  * A campaign may map each outcome a call ends with when nobody spoke to the customer
- * (no answer, busy, failed, invalid number, abandoned, answering machine) to one code of its own
+ * (no answer, busy, switched off or not reachable, failed, invalid number, abandoned, answering
+ * machine) to one code of its own
  * disposition catalog. When an attempt ends with a mapped outcome, the dialer stamps
  * that code on the attempt as its automatic outcome
  * (`agency_call_attempts.auto_disposition_code`), so whoever reads the call later
@@ -32,13 +33,17 @@
  * OD2, amended): a machine answered and the call was hung up before any agent was joined, so
  * nobody spoke to the customer. `0098_machine_auto_disposition.sql` widened the attempts CHECK to match.
  *
- * VoiceLink reports a switched-off handset as `busy` (`classifyVoicelinkOutcome`), so
- * "switched off" is mapped through `busy`. A declined call arrives as `busy` or as
- * `no_answer` (a rejection, `outcome-classifier.ts`), depending on what the carrier reports.
+ * `unreachable` (SO1) is a phone the carrier said is switched off or not reachable. VoiceLink
+ * names that cause only sometimes: when it sends "16 - Normal Clearing" on an unanswered call, a
+ * declined call and a switched-off phone look the same, and both arrive as `busy`
+ * (`classifyVoicelinkOutcome`). A declined call otherwise arrives as `busy` or as `no_answer`
+ * (a rejection, `outcome-classifier.ts`), depending on what the carrier reports.
+ * `0102_unreachable_outcome.sql` widened the attempts CHECK to match.
  */
 export const AGENCY_AUTO_DISPOSITION_OUTCOMES = [
   'no_answer',
   'busy',
+  'unreachable',
   'failed',
   'invalid',
   'abandoned',

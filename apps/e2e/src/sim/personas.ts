@@ -24,10 +24,12 @@ export type PersonaName =
   | 'silent'
   | 'random'
   | 'long_ring'
-  | 'on_cue';
+  | 'on_cue'
+  | 'switched_off';
 
 export const PERSONA_NAMES: readonly PersonaName[] = [
   'answer', 'busy', 'no_answer', 'failed', 'answer_then_hangup', 'silent', 'random', 'long_ring', 'on_cue',
+  'switched_off',
 ];
 
 export interface Persona {
@@ -53,6 +55,7 @@ export const PERSONA_BY_SUFFIX: Record<string, PersonaName> = {
   '07': 'random',
   '08': 'long_ring',
   '09': 'on_cue',
+  '10': 'switched_off',
 };
 
 export const DEFAULT_RING_MS = 800;
@@ -68,7 +71,7 @@ export const ON_CUE_MAX_RING_MS = 40_000;
 
 /** What one call's customer does. `cue`: rings until the spec answers it (`POST /_sim/calls/:number/answer`). */
 export interface CallPlan {
-  outcome: 'answer' | 'busy' | 'no_answer' | 'failed' | 'cue';
+  outcome: 'answer' | 'busy' | 'no_answer' | 'failed' | 'switched_off' | 'cue';
   ringMs: number;
   /** Once answered: hangs up after this long (null: talks until someone else ends the call). */
   talkMs: number | null;
@@ -126,6 +129,7 @@ export function planFor(persona: Persona, number: string, seed: number): CallPla
     case 'busy': return { outcome: 'busy', ringMs: ring, talkMs: null, loud: true };
     case 'no_answer': return { outcome: 'no_answer', ringMs: ring, talkMs: null, loud: true };
     case 'failed': return { outcome: 'failed', ringMs: ring, talkMs: null, loud: true };
+    case 'switched_off': return { outcome: 'switched_off', ringMs: ring, talkMs: null, loud: true };
     case 'answer_then_hangup': return { outcome: 'answer', ringMs: ring, talkMs: persona.talkMs ?? DEFAULT_TALK_MS, loud: true };
     case 'silent': return { outcome: 'answer', ringMs: ring, talkMs: null, loud: false };
     case 'long_ring': return { outcome: 'answer', ringMs: persona.ringMs ?? LONG_RING_MS, talkMs: null, loud: true };

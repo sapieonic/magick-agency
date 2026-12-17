@@ -67,6 +67,7 @@ const Map<ManualCallEndReason, String> manualEndReasonCopy = {
   ManualCallEndReason.completed: 'The call ended.',
   ManualCallEndReason.noAnswer: 'No answer.',
   ManualCallEndReason.busy: 'The line was busy.',
+  ManualCallEndReason.unreachable: 'The phone is switched off or not reachable.',
   ManualCallEndReason.failed: 'The call didn’t go through.',
   ManualCallEndReason.invalid: 'That number can’t be called.',
   ManualCallEndReason.agentDisconnected: 'Your connection dropped and the call ended.',

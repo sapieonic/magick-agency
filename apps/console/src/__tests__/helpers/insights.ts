@@ -260,6 +260,7 @@ export function activity(over: Partial<AgencyInsightsActivity> = {}): AgencyInsi
         connected: 400,
         no_answer: 500,
         busy: 120,
+        unreachable: 0,
         failed: 60,
         machine: 0,
         invalid: 20,

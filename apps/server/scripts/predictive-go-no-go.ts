@@ -326,7 +326,7 @@ export interface HistogramFile {
 }
 
 /** The outcomes of a dial that was not answered, as the hold histogram labels them. */
-const UNANSWERED = ['no_answer', 'busy', 'failed'] as const;
+const UNANSWERED = ['no_answer', 'busy', 'unreachable', 'failed'] as const;
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const isNumbers = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => typeof n === 'number' && Number.isFinite(n));

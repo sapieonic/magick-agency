@@ -188,7 +188,8 @@ export async function handleTwilioCallback(
     if (kind === 'status') {
       const event = twilioCallEvent(n, callId);
       log.info(
-        { callId, callStatus: n.callStatus, eventType: event?.eventType, sequenceNumber: n.sequenceNumber },
+        // `sipResponseCode` (digits only when read): what Twilio sent on a Busy or No answer call.
+        { callId, callStatus: n.callStatus, eventType: event?.eventType, sequenceNumber: n.sequenceNumber, sipResponseCode: n.sipResponseCode },
         'Twilio status callback received',
       );
       if (event) await bridge.handleCarrierStatus(callId, event, PROVIDER);

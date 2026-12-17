@@ -58,6 +58,7 @@ import type {
 /** Columns the generic `update()` may write — allow-list guards against unexpected keys. */
 const WEBRTC_UPDATABLE_COLUMNS: ReadonlySet<string> = new Set([
   'provider_call_id', 'provider_request_id', 'status', 'outcome', 'error_code', 'error_message',
+  'carrier_hangup_cause', 'carrier_sip_code',
   'recording_url', 'recording_duration_seconds',
   'answered_at', 'ended_at', 'duration_seconds', 'talk_time_seconds',
   // Mutable analysis columns (the runner writes these). analysis_profile_id /
@@ -106,6 +107,7 @@ function honoured(row: WebRtcCallRecord | undefined): WebRtcCallRecord | null {
 const WEBRTC_LIST_COLUMNS = `
   id, tenant_id, account_id, caller_id, destination_phone,
   provider, provider_call_id, status, outcome, error_code, error_message,
+  carrier_hangup_cause, carrier_sip_code,
   initiated_by, metadata,
   recording_requested, recording_url, recording_duration_seconds,
   campaign_id, origin, manual_call_id, inbound_call_id,

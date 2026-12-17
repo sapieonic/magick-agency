@@ -161,6 +161,9 @@ export const AGENCY_OUR_FAULT_RETRY_DEFAULT = Object.freeze({
 export const AGENCY_UNANSWERED_RETRY_DEFAULTS = Object.freeze({
   no_answer: Object.freeze({ delay_minutes: 60, max_attempts: 3 }),
   busy: Object.freeze({ delay_minutes: 15, max_attempts: 4 }),
+  // SO2, default pending Manas: an off phone is rarely back on within minutes, so it is
+  // tried gently, unlike `busy`'s 15-minute redials.
+  unreachable: Object.freeze({ delay_minutes: 120, max_attempts: 2 }),
   failed: Object.freeze({ delay_minutes: 120, max_attempts: 2 }),
 } as const);
 

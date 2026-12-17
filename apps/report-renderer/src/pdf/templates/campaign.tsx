@@ -172,9 +172,10 @@ function OverviewPage({ d }: { d: CampaignReportDataset }) {
           <dd>
             {count(calls.agent_retries.reopened_dials)} reopened ({count(calls.agent_retries.reopened_connected)} connected), {count(calls.agent_retries.manual_dials)} manual ({count(calls.agent_retries.manual_connected)} connected)
           </dd>
+          {/* `?? 0`: a dataset built before 0102 (stored, then rendered by a newer renderer) has no `unreachable` count. */}
           <dt>Not answered</dt>
           <dd>
-            {count(calls.by_outcome.no_answer)} no answer · {count(calls.by_outcome.busy)} busy · {count(calls.by_outcome.machine)} answering machine · {count(calls.by_outcome.failed)} failed
+            {count(calls.by_outcome.no_answer)} no answer · {count(calls.by_outcome.busy)} busy · {count(calls.by_outcome.unreachable ?? 0)} switched off or not reachable · {count(calls.by_outcome.machine)} answering machine · {count(calls.by_outcome.failed)} failed
           </dd>
           <dt>Talk and wrap-up</dt>
           <dd>

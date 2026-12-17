@@ -179,6 +179,7 @@ describe('which outcomes may be mapped', () => {
     expect(AGENCY_AUTO_DISPOSITION_OUTCOMES.map((outcome) => OUTCOME_LABELS[outcome])).toEqual([
       'No answer',
       'Busy',
+      'Switched off or not reachable',
       'Failed',
       'Invalid number',
       'Abandoned (nobody free)',

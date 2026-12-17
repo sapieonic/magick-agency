@@ -27,7 +27,7 @@
  *  - **draft**: `ready` from the readiness checks.
  *
  * `retry_matched` is what the console's `DEFAULT_RETRY_SELECTOR`
- * (`{ last_outcome: ['no_answer', 'busy', '__none__'] }`) would pick up: the retry preview's
+ * (`{ last_outcome: ['no_answer', 'busy', 'unreachable', '__none__'] }`) would pick up: the retry preview's
  * selection counted without its fingerprint DISTINCT (`retryMatchCount`, 0.3 s against the
  * preview's 5.0 s on a 1M-contact campaign; the two differ only for legacy rows with no stored
  * fingerprint that duplicate one another). Read only for a stopped or completed campaign, which
@@ -57,7 +57,7 @@ import { actorOf, iso, userIdOf } from './shared.js';
 import { campaignTransitions } from './transitions.js';
 
 /** The console's `DEFAULT_RETRY_SELECTOR` (`apps/console/src/utils/agencyRetrySelector.ts`). */
-export const DEFAULT_RETRY_SELECTOR: AgencyRetrySelector = { last_outcome: ['no_answer', 'busy', RETRY_NO_OUTCOME] };
+export const DEFAULT_RETRY_SELECTOR: AgencyRetrySelector = { last_outcome: ['no_answer', 'busy', 'unreachable', RETRY_NO_OUTCOME] };
 
 /** What the summary reads through the route layer (the internal handler hop). */
 export interface SummaryDeps {

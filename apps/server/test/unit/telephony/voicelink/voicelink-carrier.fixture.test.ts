@@ -36,7 +36,7 @@ interface FixtureEntry {
     dispositionCause: string | null;
   } | null;
   normalized: Record<string, unknown>;
-  classification: { status: string; outcome: string; rawCause: string } | null;
+  classification: { status: string; outcome: string; rawCause: string; sipCode: string } | null;
 }
 
 const SRC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../src/telephony/voicelink');

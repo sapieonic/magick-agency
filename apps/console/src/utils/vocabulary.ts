@@ -50,6 +50,7 @@ const BASE_STATUS: Record<string, HumanStatus> = {
   'failed': { label: "Didn't connect", tooltip: "This call couldn't be completed.", tone: 'negative' },
   'no answer': { label: 'No answer', tooltip: 'Nobody picked up.', tone: 'warning' },
   'busy': { label: 'Line busy', tooltip: 'The line was busy.', tone: 'warning' },
+  'unreachable': { label: 'Switched off or not reachable', tooltip: 'The phone was switched off or not reachable.', tone: 'warning' },
   'switched off': { label: 'Phone was off', tooltip: 'The phone was switched off or out of range.', tone: 'negative' },
   'timeout': { label: 'Took too long', tooltip: 'The call took too long to connect and was dropped.', tone: 'warning' },
   'cancelled': { label: 'Stopped', tooltip: 'This call was stopped before it started.', tone: 'neutral' },

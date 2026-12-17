@@ -47,7 +47,7 @@ interface FixtureEntry {
     /** null = the metadata key is absent. */
     dispositionCause: string | null;
   } | null;
-  classification: { status: string; outcome: string; rawCause: string } | null;
+  classification: { status: string; outcome: string; rawCause: string; sipCode: string } | null;
 }
 
 interface CdrEntry {
