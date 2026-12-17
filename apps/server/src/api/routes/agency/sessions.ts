@@ -43,7 +43,7 @@ import { ownerModeOf, readAgentQueueState } from '../../../agency/pacing/agent-q
 import { publishCacheInvalidation } from '../../../cache/cache-invalidation.js';
 import { CAMPAIGN_STATS_CACHE } from '../../../agency/campaign-stats-reads.js';
 import { agentScriptForBootstrap } from '../../../agency/agent-script.js';
-import { dispositionsWithKnownIcons, phoneDisplayOf } from '../../../agency/station-tiles.js';
+import { callTonesOf, dispositionsWithKnownIcons, phoneDisplayOf } from '../../../agency/station-tiles.js';
 
 /**
  * `/available`, force-available and `/leave` while a wrap-up redial is in flight
@@ -370,6 +370,9 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
       ...(script ? { script } : {}),
       // Agent station (AS9): how the station shows the customer's number; the number is still sent.
       phone_display: phoneDisplayOf(campaign.phone_display),
+      // Agent station (AS24): whether the campaign's call tones play; always a boolean, so a
+      // client never has to guess. `false` silences them whatever the agent's own setting.
+      call_tones: callTonesOf(campaign.call_tones),
     };
     return reply.code(201).send(bootstrap);
   });

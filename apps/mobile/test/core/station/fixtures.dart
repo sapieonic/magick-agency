@@ -89,6 +89,8 @@ Map<String, Object?> bootstrapJson({
   Map<String, Object?>? contextDisplay,
   List<Map<String, Object?>>? dispositions,
   List<Map<String, Object?>>? breakReasons,
+  // AS24: the campaign's call tones; null sends none (an older server).
+  bool? callTones,
 }) =>
     {
       'session_id': sessionId,
@@ -122,6 +124,7 @@ Map<String, Object?> bootstrapJson({
         'countdown_ms': 3000,
         'deferred_hangup_ms': 8000,
       },
+      'call_tones': ?callTones,
     };
 
 SessionBootstrap bootstrap() => SessionBootstrap.fromJson(bootstrapJson());

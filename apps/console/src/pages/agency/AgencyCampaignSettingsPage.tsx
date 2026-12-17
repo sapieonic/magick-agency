@@ -1232,6 +1232,7 @@ export function AgencyCampaignSettingsPage() {
                 agentScreen={{
                   dailyTarget: station.dailyTarget,
                   phoneDisplay: station.phoneDisplay,
+                  callTones: station.callTones,
                   onChange: (patch) => setStation((current) => (current ? { ...current, ...patch } : current)),
                 }}
                 breakLimits={breakReasons ? (

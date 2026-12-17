@@ -17,6 +17,7 @@ import {
 import {
   AGENCY_CAMPAIGN_COLUMN_DEFAULTS,
   AGENCY_CONTACT_ASSIGNMENT_DEFAULTS,
+  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
 } from '@magick-agency/contracts/agency';
@@ -140,6 +141,9 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
   // Agent station (AS9, 0056): how the station shows the customer's number; an operator setting
   // patchable at any status, read by a session at join (the bootstrap).
   'phone_display',
+  // Agent station (AS24, 0103): whether the campaign's call tones play; an operator setting
+  // patchable at any status, read by a session at join (the bootstrap).
+  'call_tones',
   // Predictive dialling (0096, docs/predictive.md §5): operator settings. `dialling_mode` changes
   // only while draft or paused, and the conditions a predictive campaign needs are checked, by the
   // PATCH route (`predictive/conditions.ts`), not this allow-list; the others are patchable at any
@@ -249,6 +253,8 @@ export class AgencyCampaignRepository {
     daily_target_calls?: number | null;
     /** Agent station (0056, AS9). Omitted ⇒ `'full'`, the column DEFAULT. */
     phone_display?: AgencyPhoneDisplay;
+    /** Agent station (0103, AS24). Omitted ⇒ `true`, the column DEFAULT (`AGENCY_CALL_TONES_DEFAULT`). */
+    call_tones?: boolean;
     /** Agent station (0056, BE-8), already normalised (`normalizeAgentScript`). Omitted ⇒ `{}`, no script. */
     agent_script?: unknown;
     /** Campaign templates (0067, CT9): the template it was made from. Omitted or null ⇒ NULL, made without one. */
@@ -289,7 +295,7 @@ export class AgencyCampaignRepository {
     const { rows } = await (opts.client ?? getPool()).query<AgencyCampaignRecord>(
       `INSERT INTO agency_campaigns
          (${CAMPAIGN_INSERT_COLUMNS_SQL}, daily_target_calls, phone_display, agent_script, template_source,
-          automation_rules)
+          automation_rules, call_tones)
        VALUES ($1,$2,$3,$4,$5::varchar,
                $6::time,$7::time,$8::smallint[],$9::varchar,
                $10::integer,$11::boolean,COALESCE($12,'{}')::jsonb,COALESCE($13,'[]')::jsonb,
@@ -301,7 +307,7 @@ export class AgencyCampaignRepository {
                $33::varchar,$34::double precision,$35::double precision,$36::integer,
                $37::varchar,$38::boolean,
                $39::integer,$40::varchar,COALESCE($41::jsonb,'{}'::jsonb),$42::jsonb,
-               COALESCE($43::jsonb,'[]'::jsonb))
+               COALESCE($43::jsonb,'[]'::jsonb),$44::boolean)
        RETURNING *`,
       [
         input.tenant_id, input.account_id, input.name, input.caller_ids,
@@ -362,6 +368,9 @@ export class AgencyCampaignRepository {
         // Automation rules (0079, MV33): outside the shared column list like the station's settings.
         // Omitted ⇒ `[]`, the column DEFAULT: no rules.
         input.automation_rules !== undefined ? JSON.stringify(input.automation_rules) : null,
+        // Agent station (0103, AS24): outside the shared column list like the station's other
+        // settings. Omitted ⇒ `true`, the column DEFAULT, from the contract's one constant.
+        input.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
       ],
     );
     return rows[0]!;

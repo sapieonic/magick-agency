@@ -340,6 +340,8 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       // script (BE-8, stored with its texts trimmed as the PATCH stores it; omitted ⇒ none).
       daily_target_calls: body?.daily_target_calls as number | null | undefined,
       phone_display: body?.phone_display as AgencyPhoneDisplay | undefined,
+      // AS24: whether the campaign's call tones play; omitted ⇒ `true`, the column DEFAULT.
+      call_tones: body?.call_tones as boolean | undefined,
       agent_script: body?.agent_script !== undefined ? normalizeAgentScript(body.agent_script) : undefined,
       context_display: body?.context_display,
       // The break catalog (LF6), stored as the PATCH stores it and checked by the same rule

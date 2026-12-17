@@ -930,6 +930,10 @@ describe('the editor’s step tabs (CS21)', () => {
     const full = within(agentScreen).getByRole('switch', { name: 'Show full phone number to agents' });
     const wasFull = full.getAttribute('aria-checked') === 'true';
     fireEvent.click(full);
+    // The call tones (AS24): on as built in, turned off here.
+    const tones = within(agentScreen).getByRole('switch', { name: 'Call tones' });
+    expect(tones.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(tones);
     expect(within(agentScreen).getByRole('region', { name: 'Script' })).toBeTruthy();
 
     // Agents & timing: the hour presets and day pills, and the one "doesn't pick up" sentence above the table.
@@ -955,6 +959,7 @@ describe('the editor’s step tabs (CS21)', () => {
     expect(sections.numbers.caller_ids).toEqual(['+914048501001']);
     expect(sections.outcomes.disposition_catalog.map((d: { label: string }) => d.label)).toEqual(salesLabels);
     expect(sections.agent_screen.phone_display).toBe(wasFull ? 'masked' : 'full');
+    expect(sections.agent_screen.call_tones).toBe(false);
     expect(sections.hours.calling_window_start).toMatch(/^09:00/);
     expect(sections.hours.calling_window_end).toMatch(/^18:00/);
     expect(sections.hours.calling_days).toEqual([1, 2, 3, 4, 5, 6, 7]);

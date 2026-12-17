@@ -808,6 +808,14 @@ export interface AgencyCampaign {
    * (`phone_display`). A display choice: the number is still on the wire.
    */
   phone_display?: AgencyPhoneDisplay;
+  /**
+   * Agent station (AS24): whether the campaign's calls play their call tones for its agents
+   * (`agency_campaigns.call_tones`, `NOT NULL DEFAULT true`). `false` silences them on both
+   * clients whatever the agent's own setting; `true` leaves it to the agent. Settable on create and
+   * by PATCH at any status. Served on the session bootstrap (`call_tones`), so an edit reaches an
+   * agent on their next join.
+   */
+  call_tones?: boolean;
   record_calls?: boolean;
   /**
    * Which of a contact's uploaded CSV columns are rendered, and in what order

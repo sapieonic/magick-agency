@@ -142,6 +142,7 @@ const ALL_MIGRATIONS = [
   '0100_analysis_retry_index',
   '0101_tenant_access',
   '0102_unreachable_outcome',
+  '0103_campaign_call_tones',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

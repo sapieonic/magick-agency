@@ -26,7 +26,7 @@ import {
 import type { AgencyAssignmentMode } from '@magick-agency/contracts/agency';
 import { CallingHoursBlock } from './CallingHoursBlock';
 import { UnansweredRuleBlock } from './UnansweredRuleBlock';
-import { AgentScreenRows, RecordingRows, WrapupRow, type RecordingControls } from './AgentScreenRows';
+import { AgentScreenRows, RecordingRows, WrapupRow, type AgentScreenPatch, type RecordingControls } from './AgentScreenRows';
 import type { SetupSectionSources } from './sectionSources';
 import { FieldError } from '../../../../components/common/FieldError';
 import { automationEditorShown, useAutomationEditorContext } from '../../../../components/agency/automations/AutomationEditorContext';
@@ -70,13 +70,14 @@ export interface AgentsTimingStepProps {
   /** The recording state and the account's gates (`RecordingRows`). */
   recording: RecordingControls;
   /**
-   * The daily target and how the customer's number is shown (`AgentScreenRows`, from the page's
-   * station form). Left out, neither row shows.
+   * The daily target, how the customer's number is shown and the call tones (`AgentScreenRows`,
+   * from the page's station form). Left out, none of these rows shows.
    */
   agentScreen?: {
     dailyTarget: string;
     phoneDisplay: AgencyPhoneDisplay;
-    onChange: (patch: { dailyTarget?: string; phoneDisplay?: AgencyPhoneDisplay }) => void;
+    callTones: boolean;
+    onChange: (patch: AgentScreenPatch) => void;
   };
   /** The break limits editor (`BreakLimitsEditor`), rendered last in Advanced when given. */
   breakLimits?: ReactNode;
@@ -333,6 +334,7 @@ export function AgentsTimingStep({
                 <AgentScreenRows
                   dailyTarget={agentScreen.dailyTarget}
                   phoneDisplay={agentScreen.phoneDisplay}
+                  callTones={agentScreen.callTones}
                   onChange={agentScreen.onChange}
                   errors={errors}
                   readOnly={readOnly}

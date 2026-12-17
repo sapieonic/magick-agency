@@ -38,7 +38,7 @@ describe('the form round trip', () => {
       hours: { calling_window_start: '10:00:00', calling_window_end: '19:30:00', calling_days: [6, 1, 2], default_timezone: 'Asia/Kolkata' },
       wrapup: { wrapup_seconds: 0, wrapup_auto_return: false, allow_wrapup_redial: true },
       breaks: { break_reasons: [{ code: 'tea', label: 'Tea', limit_minutes: 15 }] },
-      agent_screen: { daily_target_calls: 120, phone_display: 'masked' as const, agent_script: { opening: 'Namaste' } },
+      agent_screen: { daily_target_calls: 120, phone_display: 'masked' as const, call_tones: false, agent_script: { opening: 'Namaste' } },
     };
     const form = formOfConfig(filledConfig('account', sections, null));
     const back = sectionsOfForm(form, 'account', ['hours', 'wrapup', 'breaks', 'agent_screen']);
@@ -65,7 +65,7 @@ describe('the form round trip', () => {
       wrapup: { wrapup_seconds: 75, wrapup_auto_return: false, allow_wrapup_redial: true },
       breaks: { break_reasons: [{ code: 'lunch', label: 'Lunch', limit_minutes: 40 }, { code: 'tea', label: 'Tea' }] },
       recording: { record_calls: true, analysis_profile_id: 'profile-7' },
-      agent_screen: { agent_script: { opening: 'Hello {name}', steps: [{ text: 'Ask about {amount_due}' }] }, phone_display: 'masked' as const, daily_target_calls: null },
+      agent_screen: { agent_script: { opening: 'Hello {name}', steps: [{ text: 'Ask about {amount_due}' }] }, phone_display: 'masked' as const, call_tones: false, daily_target_calls: null },
       // A ceiling the form shows rounded keeps its stored value (`abandonmentCeilingStoredPct`).
       safety: { abandonment_ceiling_pct: 7.25 },
       assignment: {
@@ -171,6 +171,7 @@ describe('the words', () => {
     }, null);
     expect(sectionSummary('hours', config)).toBe('10:00 AM–8:00 PM · Mon to Sat · India time (IST)');
     expect(sectionSummary('agent_screen', config)).toBe('Full number · Target 80 calls a day · Script with 2 steps');
+    expect(sectionSummary('agent_screen', { ...config, call_tones: false })).toBe('Full number · Target 80 calls a day · Script with 2 steps · Call tones off');
     expect(sectionSummary('retries', config)).toBe('The built-in retry rules');
     expect(sectionSummary('breaks', config)).toBe('The built-in break reasons, no limits');
     expect(sectionSummary('recording', config)).toBe('Off');

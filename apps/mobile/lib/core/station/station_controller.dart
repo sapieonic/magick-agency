@@ -209,6 +209,11 @@ class StationController extends Notifier<StationView?>
   /// process, bounded.
   final Set<String> _chimed = {};
 
+  /// Campaign attempts already told by the get-ready tone ([_getReadyFor]), or seen first in a
+  /// `ready` (a resync is not a new call): the console's `readied`. Kept across sessions in this
+  /// process, bounded.
+  final Set<String> _readied = {};
+
   /// Why the last inbound call left without the agent's outcome, for [inboundNoticeDuration].
   String? _inboundNotice;
   Timer? _inboundNoticeTimer;
@@ -811,6 +816,10 @@ class StationController extends Notifier<StationView?>
         // store, after a restart) is the redial's.
         final active = frame.activeAttempt;
         if (active != null) _carryNotes(active);
+        // A resync restating a call is not a call arriving: never a tone for it, now or later.
+        // Defensive: the server sends `reserved` once per attempt and restates a call only in
+        // `ready.active_attempt`, so no `reserved` follows this for the same attempt today.
+        if (active != null) _rememberBounded(_readied, active.attemptId);
         final first = !_readySeen;
         _readySeen = true;
         _readyCount++;
@@ -877,6 +886,8 @@ class StationController extends Notifier<StationView?>
         _carryNotes(attempt);
         _calls.campaignReserved(attempt);
         _dispatch(ReservedAction(attempt));
+        // After the dispatch, which has started the call's audio: the tone is queued behind it.
+        _getReadyFor(attempt.attemptId);
       case CountdownFrame(:final attemptId, :final secondsRemaining):
         if (_station.live?.attemptId == attemptId) {
           _countdown = (attemptId: attemptId, seconds: secondsRemaining);
@@ -3313,17 +3324,41 @@ class StationController extends Notifier<StationView?>
     // settled or connected, is not news.
     if (held == null || inboundOfferKey(held) != inboundOfferKey(call) || inboundPhase(held) != InboundPhase.offered) return;
     final key = inboundOfferKey(call);
-    if (!_chimed.add(key)) return;
-    if (_chimed.length > 64) _chimed.remove(_chimed.first);
+    if (!_rememberBounded(_chimed, key)) return;
     _calls.inboundOffered(call);
-    var sounds = true;
+    // A call answered from a ring (Mode B) has rung already, as a phone call.
+    if (_soundsOn() && !call.isPushOffer) s.audio.chime();
+  }
+
+  /// How many offers ([_chimed]) and attempts ([_readied]) are remembered, oldest dropped first.
+  static const _toldLimit = 64;
+
+  /// Adds [key] to [told], dropping the oldest past [_toldLimit]; false when it was already there.
+  static bool _rememberBounded(Set<String> told, String key) {
+    if (!told.add(key)) return false;
+    if (told.length > _toldLimit) told.remove(told.first);
+    return true;
+  }
+
+  /// Me → Sounds, read when a tone is due; an unreadable preference plays the tone.
+  bool _soundsOn() {
     try {
-      sounds = ref.read(stationSoundsProvider)();
+      return ref.read(stationSoundsProvider)();
     } catch (e) {
       _log.warn('sounds preference unreadable', {'error': e.runtimeType.toString()});
+      return true;
     }
-    // A call answered from a ring (Mode B) has rung already, as a phone call.
-    if (sounds && !call.isPushOffer) s.audio.chime();
+  }
+
+  /// A campaign call's get-ready tone (AS23): the engine's chime, once per attempt on `reserved`,
+  /// never on a resync, under Me → Sounds, and none when the campaign's tones are off (AS24). The
+  /// connect plays no tone, so a back-to-back `bridged` cannot overlap it.
+  void _getReadyFor(String attemptId) {
+    final s = _s;
+    if (s == null || _station.live?.attemptId != attemptId) return;
+    if (!_rememberBounded(_readied, attemptId)) return;
+    if (s.hosted.bootstrap?.callTones == false) return;
+    if (_soundsOn()) s.audio.chime();
   }
 
   /// The catalog the outcome is saved against: the call's own, or the one rebuilt from a

@@ -106,7 +106,8 @@ package root.
   above unchanged. The campaign wire type's `context_display` is the same `AgencyContextDisplay`,
   so it carries `facts` with no second edit. More details (AS20): `AGENCY_MORE_DETAILS_MAX`;
   `AgencyCustomerFacts.more` and `AgencyContextDisplay.more_hidden` ride on the shapes above
-  unchanged. The console's `AgencySessionBootstrap` (§1) inherits `script` and `phone_display` from
+  unchanged. The console's `AgencySessionBootstrap` (§1) inherits `script`, `phone_display` and
+  `call_tones` (AS24) from
   the dialer type with no second edit, pinned by `console-wire-derived.test.ts`.
 - `agency-campaign.ts`: `AgencyCampaignStatus` (the same binding again), `AgencyAgentLiveState`,
   `AgencyAgentsByState`, `AgencyStallCode` / `AgencyStall`, `AgencyRetryPreview`,
@@ -333,7 +334,8 @@ no dialer twin. The campaign object (`AgencyCampaign`, served by the internal ha
 `formatAgencyCampaignResponse`, which spreads the row) gains `daily_target_calls?: number | null`
 (BE-2, `AGENCY_DAILY_TARGET_CALLS_MIN` / `_MAX`), `agent_script?: AgencyAgentScript` (BE-8) and
 `phone_display?: AgencyPhoneDisplay` (AS9), columns of 0056; the last two reach the station on the
-dialer's bootstrap, the target only through My day. My day (`my-day.ts`,
+dialer's bootstrap, the target only through My day. `call_tones?: boolean` (AS24, column of 0103,
+default `true`) also reaches the station on the bootstrap. My day (`my-day.ts`,
 `GET /proxy/agency/my-day`, BE-1 to BE-3: `AgencyMyDay`, `AgencyMyDayTarget`, `AgencyMyCallLater`,
 `AgencyMyCallLaterRow`, `AGENCY_MY_DAY_QUERY_ERROR_CODE`, `AGENCY_MY_CALL_LATER_ROWS_MAX`,
 `AGENCY_MY_DAY_TARGET_METRICS`, `AGENCY_MY_CALL_LATER_LEFT_GOES_TO`) is assembled by the public API

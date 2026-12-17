@@ -214,6 +214,8 @@ describe('campaign Settings’ template line', () => {
     const FACTS_CAMPAIGN = {
       ...CAMPAIGN,
       phone_display: 'masked',
+      // The call tones ride in the same section (AS24).
+      call_tones: false,
       daily_target_calls: 90,
       agent_script: { opening: 'Namaste {name}, your EMI {emi} is due.', steps: [{ text: 'Ask for {branch}' }] },
       context_display: { facts: [{ key: 'emi', column: 'EMI', label: 'EMI' }, { key: 'branch', column: 'Branch', label: 'Branch' }] },
@@ -228,7 +230,7 @@ describe('campaign Settings’ template line', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Save template' }));
       await act(async () => {});
       const [body] = mocks.createCampaignTemplate.mock.calls[0]!;
-      expect(body.sections.agent_screen).toEqual({ phone_display: 'masked', daily_target_calls: 90 });
+      expect(body.sections.agent_screen).toEqual({ phone_display: 'masked', call_tones: false, daily_target_calls: 90 });
       expect(body.sections.hours.calling_window_start).toBe('11:00:00');
     });
 
@@ -243,7 +245,7 @@ describe('campaign Settings’ template line', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Replace its settings' }));
       await act(async () => {});
       const [, , body] = mocks.replaceCampaignTemplate.mock.calls[0]!;
-      expect(body.sections.agent_screen).toEqual({ phone_display: 'masked', daily_target_calls: 90 });
+      expect(body.sections.agent_screen).toEqual({ phone_display: 'masked', call_tones: false, daily_target_calls: 90 });
     });
 
     it('keeps a script that uses only the keys a template may hold, and says nothing', async () => {

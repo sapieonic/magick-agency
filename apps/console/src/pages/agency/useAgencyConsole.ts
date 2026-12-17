@@ -78,6 +78,8 @@ export interface AgencyConsoleState {
   /** The agent's cue settings, and the setter behind the Sound & flash popover. */
   cuePrefs: CuePrefs;
   setCuePrefs: (next: CuePrefs) => void;
+  /** The campaign's `call_tones` (AS24): false when its supervisor turned the call tones off. */
+  campaignTones: boolean;
 
   /** Live catalog — bootstrap's, or an `allowed_codes` rebuild. */
   catalog: AgencyDisposition[];
@@ -205,7 +207,9 @@ export function useAgencyConsole(
   const diagnosticsRef = useRef<DiagnosticsLog | null>(null);
   if (diagnosticsRef.current === null) diagnosticsRef.current = new DiagnosticsLog();
   const diagnostics = diagnosticsRef.current;
-  const cues = useAgencyCues(diagnostics);
+  // The campaign's call tones (AS24): `false` silences the station's own cues. Absent reads as on.
+  const campaignTones = bootstrap?.call_tones !== false;
+  const cues = useAgencyCues(diagnostics, campaignTones);
 
   const station = useAgencyStation(bootstrap, {
     tenantId,
@@ -501,6 +505,7 @@ export function useAgencyConsole(
     connectFlashAttemptId: cues.connectFlashAttemptId,
     cuePrefs: cues.prefs,
     setCuePrefs: cues.setPrefs,
+    campaignTones,
     catalog: disposition.catalog,
     breakReasons: breaks.breakReasons,
     breakReasonLabel: labelFor(station.breakReasonCode),

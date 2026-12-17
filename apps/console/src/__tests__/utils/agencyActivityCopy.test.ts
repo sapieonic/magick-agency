@@ -270,6 +270,8 @@ describe('activityDetailSummary', () => {
       .toBe('Changed customer’s number on screen (Full number → Hidden number).');
     expect(changed(['phone_display'], { phone_display: { from: 'masked', to: 'full' } }))
       .toBe('Changed customer’s number on screen (Hidden number → Full number).');
+    expect(changed(['call_tones'], { call_tones: { from: true, to: false } }))
+      .toBe('Changed call tones (on → off).');
     // The script and the facts are JSON: named only. `context_display` holds the facts too now.
     expect(changed(['agent_script', 'context_display'])).toBe('Changed script and contact details and customer facts.');
     // A display this console does not know yet is spelled out, never dropped.

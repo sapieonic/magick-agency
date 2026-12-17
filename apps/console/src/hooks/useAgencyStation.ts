@@ -823,7 +823,8 @@ export function useAgencyStation(
         }
 
         case 'reserved': {
-          // Three even pips, in-task. The agent has ~4s to read the panel.
+          // Three even pips, held GET_READY_HOLD_MS so a `bridged` right behind can cancel
+          // them (AS23); told in-task. The agent has ~4s to read the panel.
           cues?.onReserved(frame.attempt.attempt_id);
           // The context push. Panel renders fully populated, in a connecting
           // state, with zero HTTP — there is no request that could lose the
@@ -1108,7 +1109,7 @@ export function useAgencyStation(
            * **An inbound call's every change** (P2, `docs/inbound.md` §6), and its restatement
            * right after `ready`. The whole row; the reducer keeps it unless it is older than the
            * copy held. The chime is scheduled here, inside the handler and before React commits,
-           * as `reserved`'s get-ready is; the panel renders from the same dispatch, and the
+           * as `bridged`'s connect is (`reserved`'s get-ready alone is held, AS23); the panel renders from the same dispatch, and the
            * caller's audio binds only at `connects_at`, so the panel is up before the audio.
            *
            * Guarded like `manual_call`: a malformed frame must cost one frame.

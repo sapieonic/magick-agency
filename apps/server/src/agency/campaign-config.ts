@@ -878,7 +878,8 @@ export function validateAgencyCampaignConfig(
   // its keys against the campaign's resulting facts, both ways (`base` is the stored row: a
   // PATCH's campaign, or a retry's parent, whose script the child copies).
   issues.push(...agentScriptIssues(record, base));
-  // Agent station (BE-13, AS9): the outcomes' and break reasons' icons, and `phone_display`.
+  // Agent station (BE-13, AS9, AS24): the outcomes' and break reasons' icons, `phone_display` and
+  // `call_tones`.
   issues.push(...stationTileIssues(record));
   // Predictive dialling (0096): the six settings' bounds, and the target under the pause limit on
   // the campaign as it will be (`base`). The conditions a predictive campaign needs beyond its own

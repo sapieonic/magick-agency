@@ -339,6 +339,20 @@ describe('the flag on: filled in from a template (CT8, CT9)', () => {
     expect(rows[0].n).toBe(1);
   });
 
+  it('call tones (AS24): a template\'s agent screen that turns them off fills a create in with false; one that leaves them out, true; a non-boolean is refused at save', async () => {
+    const off = await template('account', { agent_screen: { phone_display: 'masked', call_tones: false } });
+    const id = await create({ ...BASE, template_id: off.id });
+    expect(await settings(id)).toMatchObject({ phone_display: 'masked', call_tones: false });
+    expect(((await settings(id)).template_source as AgencyCampaignTemplateSource).sections.agent_screen).toBe('account');
+    expect((await sup('GET', `/campaign-templates/${off.id}`)).json().sections.agent_screen).toMatchObject({ call_tones: false });
+
+    const silent = await template('account', { agent_screen: { phone_display: 'masked' } });
+    expect(await settings(await create({ ...BASE, template_id: silent.id }))).toMatchObject({ call_tones: true });
+
+    const bad = await sup('POST', '/campaign-templates', { scope: 'account', name: 'Bad tones', sections: { agent_screen: { call_tones: 'off' } } });
+    expect(bad.statusCode, bad.body).toBe(400);
+  });
+
   it('CT7: a retry campaign copies its parent\'s settings, never a template', async () => {
     const tpl = await template('account', { wrapup: WRAPUP }, { make_default: true });
     const parent = await create(BASE);

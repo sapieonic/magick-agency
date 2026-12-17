@@ -21,6 +21,10 @@
  * is why states the budget as a **measurement** rather than an
  * instruction: the lag is written to the diagnostics buffer on every connect, so
  * a regression shows up as data instead of as an argument.
+ *
+ * **The one deliberate exception is `get_ready`** ({@link GET_READY_HOLD_MS}): it is
+ * held 300 ms so that a `bridged` right behind it (predictive, late binding) is heard
+ * as connect alone. Connect itself is never held.
  */
 
 /**
@@ -187,7 +191,10 @@ export function visualCueSignature(cue: VisualCueName): string {
  * tests rather than audio captures ( "What QA can assert").
  */
 export interface CueSink {
-  /** Schedule the cue now. Called synchronously, from the frame handler. */
+  /**
+   * Schedule the cue now. Called synchronously from the frame handler, except `get_ready`,
+   * which is called from its hold's timer ({@link GET_READY_HOLD_MS}).
+   */
   play: (cue: CueName, peakScale: number) => void;
   /**
    * Whether sound can be produced **right now** — the `AudioContext` is running.
@@ -215,8 +222,18 @@ export interface CueDispatcherOptions {
   sink: CueSink;
   /** 0–100. **0 is a permitted setting**, not an error. */
   volume: () => number;
-  /** Whether the visual escalation applies — see `escalatedVisualActive`. */
-  escalated: () => boolean;
+  /**
+   * Whether the visual escalation applies — see `escalatedVisualActive`. Given the cue's
+   * effective volume: the agent's, or 0 when the campaign has turned its tones off.
+   */
+  escalated: (volume: number) => boolean;
+  /**
+   * The campaign's `call_tones` (AS24), read at fire time. `false`: a campaign call's cues play
+   * at volume 0, whatever the agent's own, so they make no sound and the flash on *auto* carries
+   * them. An inbound call's cues are not the campaign's. Absent reads as `true`. Read through a
+   * function so the dispatcher keeps one identity (`useAgencyCues`).
+   */
+  campaignTones?: () => boolean;
   /** `performance.now()`, injected so the lag assertion is deterministic. */
   now: () => number;
   /** Writes to the diagnostics ring buffer. */
@@ -227,7 +244,36 @@ export interface CueDispatcherOptions {
    * `fireEscalatedVisual`.
    */
   onEscalatedVisual?: (signal: EscalatedVisual) => void;
+  /** The hold's timer ({@link GET_READY_HOLD_MS}). Defaults to `setTimeout`. */
+  timer?: CueTimer;
 }
+
+/**
+ * How long `get_ready` is held before it sounds, so a `bridged` right behind it can cancel it.
+ *
+ * On a predictive campaign, and on a power campaign with late binding (`agency_late_binding`),
+ * the customer has already answered when the agent is picked: `reserved` and `bridged` arrive
+ * 2–9 ms apart. Played as they came, the three get-ready knocks (~0.4 s) and the rising connect
+ * pair sounded on top of each other. Held for this window, a `bridged` that lands inside it
+ * cancels the knocks and the agent hears connect alone, which is the true cue: the customer is
+ * already on the line (AS22, "Greet them now"). On early binding (the default) `reserved` comes
+ * seconds before `bridged`, so the knocks still play, this much later. Not covered: a `bridged`
+ * 300–400 ms after `reserved` still overlaps the knocks' tail; and a socket that drops inside the
+ * hold, whose new `ready` restates the call as bridged, cancels the knocks with no connect after
+ * them (a rehydrate is silent), so that agent hears nothing (AS23).
+ */
+export const GET_READY_HOLD_MS = 300;
+
+/** The timer the hold runs on. Injectable so tests drive it with fake timers or by hand. */
+export interface CueTimer {
+  set: (fn: () => void, ms: number) => unknown;
+  clear: (handle: unknown) => void;
+}
+
+const DEFAULT_TIMER: CueTimer = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
 
 /**
  * Bounded so an eight-hour shift cannot grow the dedupe sets without limit.
@@ -250,6 +296,8 @@ function remember(set: Set<string>, key: string): void {
  * Deliberately a class with mutable sets rather than React state: the decision
  * has to be made **synchronously inside the frame handler**, and state read
  * through a closure would be the value from the render that built the handler.
+ * The one deliberate deferral is `get_ready`'s hold ({@link GET_READY_HOLD_MS}): the
+ * decision to hold is made in the handler, and only the sound waits.
  */
 export class CueDispatcher {
   private readonly opts: CueDispatcherOptions;
@@ -260,16 +308,45 @@ export class CueDispatcher {
   private readonly rung = new Set<string>();
   /** Inbound calls seen `offered` in this tab: only those may sound connect. */
   private readonly inboundOffered = new Set<string>();
+  /** `get_ready` cues held for {@link GET_READY_HOLD_MS}, by attempt. */
+  private readonly pendingReady = new Map<string, unknown>();
+  private readonly timer: CueTimer;
 
   constructor(options: CueDispatcherOptions) {
     this.opts = options;
+    this.timer = options.timer ?? DEFAULT_TIMER;
   }
 
-  /** `reserved` — three even pips. The agent has ~4s to read the panel. */
+  /**
+   * `reserved` — three even pips. The agent has ~4s to read the panel.
+   *
+   * Held for {@link GET_READY_HOLD_MS} first: a `bridged` for the same attempt inside that window
+   * cancels it, so back-to-back frames (predictive, late binding) sound connect alone. The visual
+   * flash rides the same `fire`, so it follows the same rule. Still once per attempt: the attempt
+   * is marked readied now, so a restated `reserved` holds nothing new.
+   */
   onReserved(attemptId: string): void {
     if (this.readied.has(attemptId)) return;
     remember(this.readied, attemptId);
-    this.fire('get_ready', attemptId, null);
+    const handle = this.timer.set(() => {
+      if (!this.pendingReady.delete(attemptId)) return;
+      this.fire('get_ready', attemptId, null, true);
+    }, GET_READY_HOLD_MS);
+    this.pendingReady.set(attemptId, handle);
+  }
+
+  /** Drop a held `get_ready`, if one is held. */
+  private cancelReady(attemptId: string): void {
+    const handle = this.pendingReady.get(attemptId);
+    if (handle === undefined) return;
+    this.timer.clear(handle);
+    this.pendingReady.delete(attemptId);
+  }
+
+  /** Drop every held cue. Call when the dispatcher's owner goes away (the page unmounts). */
+  dispose(): void {
+    for (const handle of this.pendingReady.values()) this.timer.clear(handle);
+    this.pendingReady.clear();
   }
 
   /**
@@ -280,6 +357,18 @@ export class CueDispatcher {
    *   read back off the clock it is supposed to be checking.
    */
   onBridged(attemptId: string, frameReceivedAt: number): void {
+    this.bridge(attemptId, frameReceivedAt, true);
+  }
+
+  /** `released` — falling pair, **only if this attempt actually bridged**. */
+  onReleased(attemptId: string): void {
+    this.release(attemptId, true);
+  }
+
+  /** `campaign`: a campaign call's cue, which the campaign's tones setting governs (AS24). */
+  private bridge(attemptId: string, frameReceivedAt: number, campaign: boolean): void {
+    // The customer is already on the line: the knocks still held would only overlap connect.
+    this.cancelReady(attemptId);
     /**
      * **One cue per attempt, ever.** A socket reconnect can re-deliver state, and
      * a "customer connected" cue four minutes into a call is worse than silence:
@@ -287,15 +376,16 @@ export class CueDispatcher {
      */
     if (this.connected.has(attemptId)) return;
     remember(this.connected, attemptId);
-    this.fire('connect', attemptId, frameReceivedAt);
+    this.fire('connect', attemptId, frameReceivedAt, campaign);
   }
 
-  /** `released` — falling pair, **only if this attempt actually bridged**. */
-  onReleased(attemptId: string): void {
+  private release(attemptId: string, campaign: boolean): void {
+    // Released inside the hold (cancelled before the customer was put through): nothing to ready for.
+    this.cancelReady(attemptId);
     if (!this.connected.has(attemptId)) return;
     if (this.disconnected.has(attemptId)) return;
     remember(this.disconnected, attemptId);
-    this.fire('disconnect', attemptId, null);
+    this.fire('disconnect', attemptId, null, campaign);
   }
 
   /**
@@ -307,7 +397,10 @@ export class CueDispatcher {
    * nothing — and a `released` for this attempt must still be able to fall.
    */
   onRehydrated(attemptId: string, bridged: boolean): void {
-    if (bridged) remember(this.connected, attemptId);
+    if (bridged) {
+      this.cancelReady(attemptId);
+      remember(this.connected, attemptId);
+    }
     remember(this.readied, attemptId);
   }
 
@@ -327,28 +420,32 @@ export class CueDispatcher {
     call: { id: string; state: string; offered_at: string; bridged_at: string | null },
     frameReceivedAt: number,
   ): void {
+    // An inbound call's cues are the agent's own, never the campaign's tones setting (AS24).
     if (call.state === 'offered') {
       const key = `${call.id}@${call.offered_at}`;
       remember(this.inboundOffered, call.id);
       if (this.rung.has(key)) return;
       remember(this.rung, key);
-      this.fire('inbound_ring', call.id, null);
+      this.fire('inbound_ring', call.id, null, false);
       return;
     }
     if (call.state === 'connected') {
-      if (this.inboundOffered.has(call.id)) this.onBridged(call.id, frameReceivedAt);
+      if (this.inboundOffered.has(call.id)) this.bridge(call.id, frameReceivedAt, false);
       else this.onRehydrated(call.id, true);
       return;
     }
     if (call.state === 'ended') {
       if (call.bridged_at !== null && !this.inboundOffered.has(call.id)) this.onRehydrated(call.id, true);
-      this.onReleased(call.id);
+      this.release(call.id, false);
     }
   }
 
-  private fire(cue: CueName, attemptId: string, frameReceivedAt: number | null): void {
-    const volume = this.opts.volume();
-    const escalated = this.opts.escalated();
+  private fire(cue: CueName, attemptId: string, frameReceivedAt: number | null, campaign: boolean): void {
+    // A campaign that turned its tones off (AS24) plays its cues at volume 0: decided here, at
+    // fire time, so once per attempt, the rehydrate and the get-ready hold are untouched.
+    const silenced = campaign && this.opts.campaignTones?.() === false;
+    const volume = silenced ? 0 : this.opts.volume();
+    const escalated = this.opts.escalated(volume);
 
     /**
      * The visual channel fires **before** the audio, for **all three cues**: for an
@@ -382,9 +479,10 @@ export class CueDispatcher {
      * cue was audible — "muted" is itself the answer to that question.
      */
     const lag = frameReceivedAt === null ? 0 : Math.max(0, this.opts.now() - frameReceivedAt);
+    const outcome = playable ? 'played' : escalated ? 'escalated-visual' : 'silent';
     this.opts.log(
       'cue:connect',
-      `attempt=${attemptId} lag=${Math.round(lag)}ms ${playable ? 'played' : escalated ? 'escalated-visual' : 'silent'}`,
+      `attempt=${attemptId} lag=${Math.round(lag)}ms ${outcome}${silenced ? ' campaign-tones-off' : ''}`,
     );
   }
 }

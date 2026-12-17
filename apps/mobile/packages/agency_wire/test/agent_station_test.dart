@@ -78,6 +78,16 @@ void main() {
       expect(b.masksPhone, isFalse);
     });
 
+    test('call tones (AS24): the agent station sample turns them off; absent reads as on', () {
+      expect(SessionBootstrap.fromJson(fixture('session.json', 'bootstrap_agent_station')).callTones, isFalse);
+      expect(SessionBootstrap.fromJson(fixture('session.json', 'bootstrap_first_join')).callTones, isTrue,
+          reason: 'an older server sends none');
+      final on = copy(fixture('session.json', 'bootstrap_agent_station'))..['call_tones'] = true;
+      expect(SessionBootstrap.fromJson(on).callTones, isTrue);
+      final odd = copy(fixture('session.json', 'bootstrap_agent_station'))..['call_tones'] = 'off';
+      expect(SessionBootstrap.fromJson(odd).callTones, isTrue, reason: 'an unreadable value is the default, never a failed join');
+    });
+
     test('an empty or unreadable script is no script; an unreadable step is skipped', () {
       expect(AgentScript.tryFromJson(<String, Object?>{}), isNull);
       expect(AgentScript.tryFromJson({'opening': '  ', 'steps': <Object?>[]}), isNull);

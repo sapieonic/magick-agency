@@ -84,7 +84,8 @@ campaign, then Settings.
   saved and says why, in words (`lifecycleRefusalMessage`), with a link to the campaign; started,
   the campaign's page opens (CS15). Start is held, with its reason, until customers have been
   added in this visit, since the server refuses a campaign with nothing to dial. The daily target,
-  the number display and the break limits are set on step 4 and go in the same PATCH Settings uses.
+  the number display, call tones (AS24) and the break limits are set on step 4 and go in the same
+  PATCH Settings uses.
 - **Campaign templates in New campaign** (CS17–CS20, `docs/campaign-templates.md` §7): built. With
   the flag on, "Start from" (`StartFromPanel`) is a slim `SetupCard` above the step cards, locked
   once the draft exists; `useBuilderTemplate` fills every step, the agent screen and break limits

@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api/agency', () => mocks);
 
 import { useAgencyConsole } from '../../pages/agency/useAgencyConsole';
+import { GET_READY_HOLD_MS } from '../../utils/agencyCues';
 import type { AgencyReservedAttempt, AgencySessionBootstrap } from '../../types/agency';
+import { inboundCall } from '../helpers/inbound';
 
 /**
  * **The connect cue reaching a real speaker.**
@@ -204,13 +206,21 @@ async function opened() {
 }
 
 /** The shift's one reliable user gesture, which is where the context unlocks. */
-async function goAvailable(view: Awaited<ReturnType<typeof opened>>) {
+async function goAvailable(view: Pick<Awaited<ReturnType<typeof opened>>, 'result'>) {
   await act(async () => {
     view.result.current.goAvailable();
   });
 }
 
-const cueEntries = (view: Awaited<ReturnType<typeof opened>>) =>
+/**
+ * Let the get-ready hold pass on the real clock, as it does between `reserved` and `bridged`
+ * on early binding (the customer is rung after the reservation, seconds later).
+ */
+async function pastGetReadyHold() {
+  await act(() => new Promise<void>((r) => setTimeout(r, GET_READY_HOLD_MS + 20)));
+}
+
+const cueEntries = (view: Pick<Awaited<ReturnType<typeof opened>>, 'result'>) =>
   view.result.current.station.diagnostics.filter((d) => d.event === 'cue:connect');
 
 describe('the connect cue is wired to the console, not just to a test', () => {
@@ -219,6 +229,7 @@ describe('the connect cue is wired to the console, not just to a test', () => {
     await goAvailable(view);
 
     act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    await pastGetReadyHold();
     const ctx = FakeAudioContext.cueContexts()[0]!;
     // Three even knocks at ONE pitch — get-ready is a rhythm, not a melody, so it
     // cannot be confused with the rising connect.
@@ -237,6 +248,19 @@ describe('the connect cue is wired to the console, not just to a test', () => {
     // and from disconnect, and it is the whole reason the table is a rhythm/contour
     // table rather than three pitches.
     expect(ctx.oscillators.slice(3).map((o) => o.hz)).toEqual([660, 990]);
+  });
+
+  it('a get-ready still held when the console unmounts never sounds', async () => {
+    // The outcome, not the mechanism: the hook lets go of its context on unmount, so a
+    // held cue has nothing to play into, and it also drops the held cue (`dispose`,
+    // belt and braces; removing it alone leaves this green).
+    const view = await opened();
+    await goAvailable(view);
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    view.unmount();
+    await pastGetReadyHold();
+    expect(ctx.oscillators).toEqual([]);
   });
 
   it('records the connect lag, which is what a supervisor is answered with', async () => {
@@ -296,8 +320,9 @@ describe('the connect cue is wired to the console, not just to a test', () => {
 
     // A reservation that never bridged, released: a cue for the end of a call that
     // never happened is a report of something that did not happen.
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    await pastGetReadyHold();
     act(() => {
-      latest().emit({ event: 'reserved', attempt: ATTEMPT });
       latest().emit({
         event: 'released',
         attempt_id: 'att-1',
@@ -445,8 +470,9 @@ describe('the connect cue is wired to the console, not just to a test', () => {
       };
       await goAvailable(view);
 
+      act(() => latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } }));
+      await pastGetReadyHold();
       act(() => {
-        latest().emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
         latest().emit({
           event: 'bridged',
           attempt_id: 'att-2',
@@ -511,5 +537,88 @@ describe('the connect cue is wired to the console, not just to a test', () => {
 
     expect(FakeSocket.instances).toHaveLength(1);
     expect(mocks.mintStationToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('a campaign with its call tones off (AS24), through real frames', () => {
+  const TONES_OFF: AgencySessionBootstrap = { ...BOOTSTRAP, call_tones: false };
+
+  async function openedWith(bootstrap: AgencySessionBootstrap) {
+    const view = renderHook(({ b }) => useAgencyConsole(b, 'tenant-1', 'account-1'), { initialProps: { b: bootstrap } });
+    await act(async () => {});
+    act(() => latest().open());
+    return view;
+  }
+
+  /** Reserved, the hold, bridged, then released: the three station cues of one call. */
+  async function wholeCall(view: Awaited<ReturnType<typeof openedWith>>, onBridged?: () => void) {
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    await pastGetReadyHold();
+    act(() => latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04.000Z' }));
+    onBridged?.();
+    act(() =>
+      latest().emit({
+        event: 'released',
+        attempt_id: 'att-1',
+        reason: 'remote_hangup',
+        requires_disposition: true,
+        message: 'Call ended.',
+      }),
+    );
+    return view;
+  }
+
+  it('plays no get-ready, connect or hang-up, flashes instead on auto, and logs it silent', async () => {
+    const view = await openedWith(TONES_OFF);
+    await goAvailable(view);
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    // The agent's own volume is up: the campaign's setting wins over it.
+    expect(view.result.current.cuePrefs.volume).toBeGreaterThan(0);
+    expect(view.result.current.campaignTones).toBe(false);
+
+    let flashAtConnect: string | null = null;
+    await wholeCall(view, () => {
+      flashAtConnect = view.result.current.connectFlashAttemptId;
+    });
+
+    expect(ctx.oscillators).toEqual([]);
+    // The agent still sees the call come: the flash on its auto setting, as at 0%.
+    expect(flashAtConnect).toBe('att-1');
+    expect(cueEntries(view)[0]!.detail).toContain('escalated-visual campaign-tones-off');
+  });
+
+  it('still chimes an inbound offer', async () => {
+    const view = await openedWith(TONES_OFF);
+    await goAvailable(view);
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    act(() => latest().emit({ event: 'inbound_call', call: inboundCall() }));
+    expect(ctx.oscillators.length).toBeGreaterThan(0);
+  });
+
+  it('with call_tones true, sounds all three as before and does not flash', async () => {
+    const view = await openedWith({ ...BOOTSTRAP, call_tones: true });
+    await goAvailable(view);
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    let flashAtConnect: string | null = 'unset';
+    await wholeCall(view, () => {
+      flashAtConnect = view.result.current.connectFlashAttemptId;
+    });
+    // Three knocks, the rising pair, the falling pair.
+    expect(ctx.oscillators.map((o) => o.hz)).toEqual([523, 523, 523, 660, 990, 660, 440]);
+    expect(flashAtConnect).toBeNull();
+    expect(view.result.current.campaignTones).toBe(true);
+  });
+
+  it('reads the value of the bootstrap the agent joined with, on the same dispatcher and context', async () => {
+    // A supervisor's edit reaches an agent on their next join, which brings a new bootstrap.
+    const view = await openedWith(BOOTSTRAP);
+    await goAvailable(view);
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    act(() => view.rerender({ b: TONES_OFF }));
+    await act(async () => {});
+    act(() => latest().open());
+    await wholeCall(view);
+    expect(ctx.oscillators).toEqual([]);
+    expect(FakeAudioContext.cueContexts()).toHaveLength(1);
   });
 });

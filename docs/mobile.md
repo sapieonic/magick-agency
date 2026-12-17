@@ -1027,6 +1027,15 @@ agent's Missed calls (above).
   restatement after a reconnect is silent, a re-offer after a requeue rings again, and a call
   already connected (or a held copy already past its offer) never chimes. Me → Sounds off silences it (the screen and the haptic still
   say a call arrived).
+- **The same chime is a campaign call's get-ready tone** (AS23, `docs/agent-station.md`): once per
+  attempt, on its `reserved` frame, from the controller (so anywhere in the app), queued behind the
+  call's start and arm; never on a resync (`ready` restating the attempt), nothing on connect, Me →
+  Sounds off silences it, and the vibration on `reserved` stays. On a predictive campaign
+  (`reserved` and `bridged` back to back) it sounds as the customer starts speaking, heard only on
+  the phone. The push-offer ring (Mode B) is the phone's own ringtone and is not under Sounds. A
+  campaign whose supervisor turned call tones off (`call_tones: false` on the join, AS24) plays no
+  get-ready tone whatever Sounds says, and ⋮ More › Sound says so; the inbound chime and the
+  vibration stay, and a change reaches the agent on their next join.
 - **The screens** (`lib/features/station/parts/inbound_views.dart`, reading only
   `StationView.inbound`): the offer (the caller's name, else number, else "Number withheld"; "Your
   customer" and why, or whose customer they usually are; Recording; the DNC badge and why they are
@@ -1717,7 +1726,7 @@ lib/
               (the Missed list, opened from My calls' To follow up), settings
 packages/
   agency_wire/  hand-written Dart types for the API and station frames
-  agent_audio/  the native voice engine (Kotlin, Swift), the soft phone's ringback, the inbound chime
+  agent_audio/  the native voice engine (Kotlin, Swift), the soft phone's ringback, the chime (inbound, get-ready)
 ```
 
 - **The station seam.** `lib/core/station/station_view.dart` is the only thing the station
@@ -1797,7 +1806,7 @@ packages/
     (`packages/agent_audio/README.md`, "Ringback").
   - The inbound chime is made the same way (`AgentAudio.playChime`, the console's `inbound_ring`
     cue), once per offer ("Inbound calls" above; `packages/agent_audio/README.md`, "Inbound
-    chime").
+    chime"), and once per campaign attempt on `reserved` as its get-ready tone (AS23).
 - **Pre-flight**:
   - Checks the microphone permission, a loopback sound check ("Say hello"), the audio route, the network (round trip and measured upload), the battery and Android battery optimisation.
   - Only the microphone and the network block "Go on duty"; the rest is advice.
@@ -1949,6 +1958,9 @@ from the browser or file manager it was opened from.
   channel (`VIBRATE` is already in the manifest). Neither is made: there is no Android SDK here to
   compile the Kotlin, and iOS does not build.
 - **No real device or carrier.** Nothing has run on a real phone, a real carrier call, or a real Firebase or Google sign-in. Without a carrier a soft-phone dial ends `failed` and unplaced, which tests only that path; ringing, the answer and A-law media need the VoiceLink sandbox.
+- **The get-ready tone (2026-12-17, AS23) has run only against the fakes.** `flutter test` drives the
+  controller and a fake engine; the tone has not been heard on a phone, and it inherits the
+  chime's own caveats (the Swift copy never compiled, `ChimeTest.kt` not run in CI).
 - **Inbound calls (2026-11-10) have run only against the fixtures.** The app's flow is tested
   with the contract's sample frames and answers, played in the server's own frame order, not
   against a running server offering a real call to a station that declares `caps=inbound` (the

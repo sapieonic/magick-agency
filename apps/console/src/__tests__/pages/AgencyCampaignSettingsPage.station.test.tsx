@@ -160,7 +160,7 @@ describe('Settings › Agents & timing: the daily target (AS6)', () => {
     await screen.findByTestId('daily-target');
     saveSettings();
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
-    for (const key of ['daily_target_calls', 'phone_display', 'agent_script', 'context_display']) {
+    for (const key of ['daily_target_calls', 'phone_display', 'call_tones', 'agent_script', 'context_display']) {
       expect(sentBody()).not.toHaveProperty(key);
     }
     cleanup();
@@ -231,6 +231,38 @@ describe('Settings › Agents & timing: the customer’s number (AS9)', () => {
     save();
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sentBody()).toMatchObject({ phone_display: 'masked' });
+  });
+});
+
+describe('Settings › Agents & timing: the call tones (AS24)', () => {
+  it('turns them off, saying agents still see the flash, and sends call_tones: false', async () => {
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('agents');
+    const tones = screen.getByRole('switch', { name: 'Call tones' });
+    expect(tones.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(tones);
+    expect(tones.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('call-tones-row').textContent).toContain('Agents still see the call on screen');
+    // One unsaved change, counted by the bar.
+    expect((await screen.findAllByText(/^1 unsaved change$/)).length).toBeGreaterThan(0);
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sentBody()).toMatchObject({ call_tones: false });
+    expect(sentBody()).not.toHaveProperty('phone_display');
+  });
+
+  it('opens a campaign stored with them off as off, and turning them back on sends true', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ call_tones: false }));
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('agents');
+    const tones = screen.getByRole('switch', { name: 'Call tones' });
+    expect(tones.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(tones);
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sentBody()).toMatchObject({ call_tones: true });
   });
 });
 

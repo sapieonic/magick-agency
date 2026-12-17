@@ -185,6 +185,8 @@ export const CONFIG_FIELD_LABEL: Readonly<Record<string, string>> = {
   // Agent station (AS6, AS9, BE-8): campaign Settings › What agents see, and Script.
   daily_target_calls: 'daily target',
   phone_display: 'customer’s number on screen',
+  // AS24: "Call tones", in campaign Settings › What agents see (New campaign: Agents & timing).
+  call_tones: 'call tones',
   agent_script: 'script',
   // Predictive dialling (docs/predictive.md §5), as §5 names them.
   dialling_mode: 'dialling mode',

@@ -619,7 +619,19 @@ describe('the agent screen and break limits (Agents & timing)', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sent()).not.toHaveProperty('daily_target_calls');
     expect(sent()).not.toHaveProperty('phone_display');
+    expect(sent()).not.toHaveProperty('call_tones');
     expect(sent()).not.toHaveProperty('break_reasons');
+  });
+
+  it('sends call_tones: false once the call tones are turned off (AS24), and nothing more once saved', async () => {
+    await openAgents();
+    const tones = within(screen.getByTestId('call-tones-row')).getByRole('switch', { name: 'Call tones' });
+    expect(tones.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(tones);
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sent().call_tones).toBe(false);
+    expect(sent()).not.toHaveProperty('phone_display');
   });
 
   it('sends a daily target, the number hidden and a break limit once set', async () => {

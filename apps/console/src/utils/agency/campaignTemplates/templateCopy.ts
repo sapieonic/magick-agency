@@ -118,7 +118,7 @@ export function sectionSummary(
       const scriptWords = steps > 0 ? `Script with ${plural(steps, 'step')}` : script?.opening ? 'Script with an opening line' : 'No script';
       return `${PHONE_DISPLAY_LABELS[(values.phone_display as 'full' | 'masked') ?? 'full']} · ${
         typeof target === 'number' ? `Target ${target} calls a day` : 'No daily target'
-      } · ${scriptWords}`;
+      } · ${scriptWords}${values.call_tones === false ? ' · Call tones off' : ''}`;
     }
     case 'safety':
       return `${ceilingSummary(Number(values.abandonment_ceiling_pct))} · ${graceSummary(Number(values.abandonment_grace_ms))}`;

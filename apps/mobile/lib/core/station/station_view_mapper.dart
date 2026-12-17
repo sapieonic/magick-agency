@@ -185,6 +185,7 @@ class StationViewMapper {
       help: help,
       script: _scriptFor(bootstrap?.script, bootstrap?.contextDisplay),
       maskPhone: bootstrap?.masksPhone ?? false,
+      callTonesOff: bootstrap?.callTones == false,
       readyCount: readyCount,
     );
   }

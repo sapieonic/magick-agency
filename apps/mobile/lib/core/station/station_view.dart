@@ -1051,6 +1051,7 @@ class StationView {
     this.help = const HelpView(),
     this.script,
     this.maskPhone = false,
+    this.callTonesOff = false,
     this.readyCount = 0,
   });
 
@@ -1154,6 +1155,11 @@ class StationView {
   /// on every station screen. The number is still in [CallView.phoneE164] for the call itself.
   final bool maskPhone;
 
+  /// The campaign's supervisor turned call tones off (AS24, `call_tones: false` at join): no
+  /// get-ready tone on this campaign's calls, whatever Me › Sounds says. False when absent (an
+  /// older server). A change reaches the agent on their next join.
+  final bool callTonesOff;
+
   /// How many `ready` frames this session has had (the first, and one after each reconnect). The
   /// station reads My day again on each (the my-day contract's "on every `ready` frame").
   final int readyCount;
@@ -1208,6 +1214,7 @@ class StationView {
       other.help == help &&
       other.script == script &&
       other.maskPhone == maskPhone &&
+      other.callTonesOff == callTonesOff &&
       other.readyCount == readyCount;
 
   @override

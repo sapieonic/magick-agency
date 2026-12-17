@@ -56,6 +56,7 @@ final class AudioTarget {
 /// | `released`                | CallKit `endCall`, then `stop` (kept warm)     |
 /// | soft-phone call ringing   | `setRingback(true)` unless the ring is muted   |
 /// | inbound call offered      | as `reserved`, then `playChime` once ([chime])  |
+/// | campaign `reserved`       | the get-ready tone: `playChime` once ([chime])  |
 /// | leave                     | `release`, stop the on-duty service            |
 ///
 /// Lifecycle calls run strictly in order on one queue; [sync] records the
@@ -260,7 +261,8 @@ class AudioOrchestrator {
     if (_bridged) _enqueue('connected', () => _engine.reportConnected(id));
   }
 
-  /// The inbound chime, once, for the call the audio holds (an inbound offer): queued behind
+  /// The chime, once, for the call the audio holds (an inbound offer, or a campaign call's
+  /// `reserved` as its get-ready tone; the station decides when and whether): queued behind
   /// the call's own start and arm, so it plays once the engine runs (the native side keeps a
   /// request made before it does), and a later `stop` drops it.
   void chime() {

@@ -378,7 +378,8 @@
         }
       ]
     },
-    "phone_display": "masked"
+    "phone_display": "masked",
+    "call_tones": false
   },
   "bootstrap_facts_chosen": {
     "session_id": "9b2d4e6f-1a3c-4e5f-8a7b-0c1d2e3f4a5b",

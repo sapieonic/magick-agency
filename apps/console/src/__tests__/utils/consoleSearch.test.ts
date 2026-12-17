@@ -477,6 +477,15 @@ describe('the campaign Settings sections search links to', () => {
     expect(keys('diwali customer card')).toEqual(['campaign-section:c-1:agent-screen']);
     expect(keys('diwali wrap-up')).toEqual(['campaign-section:c-1:recording']);
   });
+
+  it('finds the call tones (AS24) by tone and by sound, on the agent screen', () => {
+    const keys = (query: string) => searchConsole({
+      query, gate: ALL_ON('account_admin'), accountId: 'a-1', defaultCallingCode: '+91', campaigns: [{ id: 'c-1', name: 'Diwali renewals' }],
+    }).groups.flatMap((g) => g.results).map((r) => r.key).filter((key) => key.startsWith('campaign-section:'));
+    for (const words of ['diwali tone', 'diwali call tones', 'diwali sound', 'diwali beep']) {
+      expect(keys(words), words).toEqual(['campaign-section:c-1:recording']);
+    }
+  });
 });
 
 describe('everything together', () => {

@@ -315,7 +315,7 @@ class _LocalPrefsCard extends ConsumerWidget {
             value: prefs.sounds,
             onChanged: notifier.setSounds,
             title: const Text('Sounds'),
-            subtitle: Text('Ring and call tones on this phone', style: text.bodySmall),
+            subtitle: Text('A tone when a call is coming to you', style: text.bodySmall),
           ),
           const Divider(),
           SwitchListTile(
