@@ -239,7 +239,8 @@ describe('the agent\'s own contacts', () => {
       const masked = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${A()}&limit=3`, agent(0), floor);
       expect(masked.statusCode, masked.body).toBe(200);
       expect(masked.json().rows.length).toBeGreaterThan(0);
-      for (const r of masked.json().rows) expect(r).toMatchObject({ phone_display: 'masked', phone_e164: expect.stringMatching(/^\+/) });
+      // What agents can see AV3: the number itself is sent masked, never in full.
+      for (const r of masked.json().rows) expect(r).toMatchObject({ phone_display: 'masked', phone_e164: expect.stringMatching(/^\d\d••• ••\d{3}$/) });
     } finally {
       await getTestPool().query(`UPDATE agency_campaigns SET phone_display = 'full' WHERE id = $1`, [A()]);
     }
