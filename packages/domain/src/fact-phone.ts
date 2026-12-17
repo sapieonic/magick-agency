@@ -14,11 +14,15 @@
  *  - Masked ({@link maskFactPhone}): the first two and the last three digits (of the ten for an
  *    Indian mobile, else of all of them) with `•••` and `••` between (`98••• ••210`,
  *    `14••• ••123`); fewer than {@link PHONE_MASK_MIN_DIGITS} digits show none (`•••`), as the
- *    customer's own number does (`phoneForDisplay`).
+ *    customer's own number does (`phoneForDisplay`). A value that is already masked (it holds `•`,
+ *    as the server sends a number its campaign masks, AV3) is kept as it is.
  */
 
 /** The fewest digits a masked number shows any of; fewer show `•••` alone. */
 export const PHONE_MASK_MIN_DIGITS = 7;
+
+/** The character a masked number hides its digits with. */
+export const PHONE_MASK_DOT = '•';
 
 /** What a masked number too short to mask shows. */
 export const PHONE_MASK_NONE = '•••';
@@ -51,6 +55,9 @@ export function formatFactPhone(value: string): string {
  * @param value the parsed value, or a raw value the parse refused (masked on its digits)
  */
 export function maskFactPhone(value: string): string {
+  // AV3: the server sends a number its campaign masks already masked; masking it again would hide
+  // the digits it shows (`98321` is too short). A value holding the mask's dot is kept as it is.
+  if (String(value).includes(PHONE_MASK_DOT)) return String(value).trim();
   const bare = String(value).replace(/\D/g, '');
   const shown = indianMobileDigits(bare) ?? bare;
   if (shown.length < PHONE_MASK_MIN_DIGITS) return PHONE_MASK_NONE;

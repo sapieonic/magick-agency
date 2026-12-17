@@ -498,8 +498,9 @@ export interface AgencyMyContact {
   /**
    * Agent station AS9: how this contact's campaign shows a customer's number on the agent's screens
    * (the campaign's `phone_display`, read as the session bootstrap reads it). My customers masks from
-   * it wherever it is opened. Absent from an older server: show it in full. `phone_e164` is still
-   * sent in full.
+   * it wherever it is opened. Absent from an older server: show it in full. Since AV3 a masking
+   * campaign's `phone_e164` arrives masked (`98••• ••210`), never in full; `hero` follows the
+   * campaign's customer details (AV2: with "Name only", the name alone).
    */
   phone_display?: AgencyPhoneDisplay;
 }
@@ -534,12 +535,35 @@ export interface AgencyMyContactsSummary {
     /** Contacts the caller can retry now ("Retry not reached (N)"). */
     eligible: number;
   };
+  /**
+   * What agents can see AV8: the outcomes the caller may filter their customers by, with how many
+   * of their customers' latest outcome is each, in the campaign's catalog order. Null when the
+   * campaign does not offer the filter (the default); absent from an older server.
+   */
+  outcome_filter?: AgencyMyOutcomeFilter | null;
+}
+
+/** My customers' outcome filter (AV8): the outcomes offered and each one's count. */
+export interface AgencyMyOutcomeFilter {
+  outcomes: Array<{
+    /** A `disposition_catalog[].code` of the campaign; `last_disposition=` on `GET /my-contacts`. */
+    code: string;
+    /** Its label in the campaign's catalog. */
+    label: string;
+    /** The caller's contacts on the campaign whose latest outcome is this one. */
+    count: number;
+  }>;
 }
 
 /** `GET /my-contacts` query. `campaign_id` is required. */
 export interface AgencyMyContactsQuery {
   campaign_id: string;
   bucket?: AgencyMyContactBucket[];
+  /**
+   * AV8: the contacts whose latest outcome is one of these codes. Only where the campaign offers
+   * the filter, and only its codes: anything else is refused 400 (`last_disposition`).
+   */
+  last_disposition?: string[];
   /** Digits anywhere in the number, as the roster's phone search. */
   phone?: string;
   /** Text in any hero column. */

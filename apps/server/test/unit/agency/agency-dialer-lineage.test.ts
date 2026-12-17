@@ -196,16 +196,18 @@ describe('the panel reads the CHAIN, not the contact row', () => {
 
     const priors = ws.sent.find((f) => f.event === 'reserved')!.attempt.prior_attempts;
     // The automatic outcome (OD1–OD8) rides beside the recorded code, null when there is none.
+    // What agents can see (AV4): each also says its type and who took it (none here: no session).
+    const who = { call_type: 'dialler', agent_name: null, by_me: false, can_play: false };
     expect(priors).toEqual([
       {
         attempt_number: 1, outcome: 'no_answer', disposition_code: null, auto_disposition_code: 'call_later', notes: null,
         ended_at: '2026-08-20T10:00:00.000Z', dialed_at: '2026-08-20T09:59:00.000Z',
-        campaign_id: 'camp-parent', campaign_name: 'Q3 Winback',
+        campaign_id: 'camp-parent', campaign_name: 'Q3 Winback', ...who,
       },
       {
         attempt_number: 2, outcome: null, disposition_code: 'voicemail', auto_disposition_code: null, notes: 'left message',
         ended_at: null, dialed_at: null,
-        campaign_id: 'camp-parent', campaign_name: 'Q3 Winback',
+        campaign_id: 'camp-parent', campaign_name: 'Q3 Winback', ...who,
       },
     ]);
   });

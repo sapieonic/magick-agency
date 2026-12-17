@@ -57,7 +57,16 @@ import { callbackCodes, isOverrideUnspent, UUID_MAX, UUID_NIL } from '../../db/r
 import { dncEntryScope } from '../dnc-registry.js';
 import { userIdOf } from '../insights/shared.js';
 import { compareTimeline, encodeTimelineCursor, toWireInstant, type TimelinePosition } from './cursor.js';
-import { canOpenCallPage, canSeeCallNotes, canSeeDncDetail, type CustomerHistoryViewer } from './visibility.js';
+import {
+  agentPolicyFor,
+  campaignHiddenFrom,
+  canOpenCallPage,
+  canSeeCallNotes,
+  canSeeDncDetail,
+  type CustomerHistoryViewer,
+} from './visibility.js';
+import { mayPlayRecording, maySeeOutcomeOf, type AgentVisibilityPolicy } from '../visibility/policy.js';
+import { customerNameColumn } from '@magick-agency/domain/customer-name';
 
 /** A callback is kept when the next call is placed by its time plus this (inclusive; insights IN4). */
 const CALLBACK_ON_TIME_MS = AGENCY_INSIGHTS_CALLBACK_ON_TIME_MINUTES * 60_000;
@@ -158,6 +167,22 @@ export function contactFields(
     if (value !== null && value.trim().length > 0) out.push({ column, value });
   }
   return out;
+}
+
+/**
+ * The contact's fields as an agent may see them (AV2): with "Name only" the customer's name alone;
+ * otherwise the fields as {@link contactFields} chose them (the card's columns already). A caller
+ * not judged by a policy (`null`) gets them as they are.
+ */
+export function agentContactFields(
+  fields: CustomerHistoryField[],
+  context: Record<string, unknown> | null,
+  campaign: CustomerHistoryCampaignRow | null,
+  policy: Pick<AgentVisibilityPolicy, 'customerDetails'> | null,
+): CustomerHistoryField[] {
+  if (!policy || policy.customerDetails !== 'name_only') return fields;
+  const name = customerNameColumn(context ?? {}, campaign?.context_display ?? null);
+  return name === undefined ? [] : fields.filter((f) => f.column === name);
 }
 
 /** The campaign's real import whose run covers `at` (CH12 b), else null. */
@@ -322,6 +347,32 @@ export function pageCampaignIds(rows: TimelineSourceRows): string[] {
   return [...ids];
 }
 
+/**
+ * What agents can see (AV) of one call, by the policy of the campaign it belongs to: whether
+ * "Search a number" hides it (`hidden`), whether its outcome, notes and promise are shown
+ * (`outcomes`; the caller's own call always), and whether the caller may play its recording
+ * through the agent's recording route (`play`). A caller not judged by a policy (a supervisor, a
+ * viewer) or a call with no campaign: shown as before, `play` false (they open the call page).
+ */
+export function agentCallView(
+  viewer: CustomerHistoryViewer,
+  accountId: string,
+  campaign: CustomerHistoryCampaignRow | null | undefined,
+  agentUserId: string | null,
+  recording: CustomerRecordingState,
+): { judged: boolean; hidden: boolean; outcomes: boolean; play: boolean } {
+  const policy = agentPolicyFor(viewer, accountId, campaign);
+  if (!policy || !campaign) return { judged: false, hidden: false, outcomes: true, play: false };
+  const byMe = agentUserId !== null && agentUserId === viewer.userId;
+  const staffed = viewer.staffedCampaignIds?.has(campaign.id) ?? false;
+  return {
+    judged: true,
+    hidden: campaignHiddenFrom(viewer, campaign),
+    outcomes: maySeeOutcomeOf(policy, byMe),
+    play: recording === 'available' && mayPlayRecording(policy, { byMe, staffed }),
+  };
+}
+
 /** The page's entries, in the timeline's order (`at DESC, key DESC`). */
 export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
   const { viewer, names, campaigns } = data;
@@ -331,7 +382,10 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
   for (const a of data.attempts) {
     const campaign = campaigns.get(a.campaign_id);
     if (!campaign) continue;
-    const showNotes = canSeeCallNotes(viewer, a.account_id, a.agent_user_id);
+    const recording = recordingState(a.webrtc_call_id, data.mediaLegs, a.record_calls);
+    const av = agentCallView(viewer, a.account_id, campaign, a.agent_user_id, recording);
+    if (av.hidden) continue;
+    const showNotes = av.outcomes && canSeeCallNotes(viewer, a.account_id, a.agent_user_id);
     const hadNotes = (a.notes !== null && a.notes.length > 0) || (a.override_note !== null && a.override_note.length > 0);
     const key = keyOf('campaign_call', a.id);
     items.push({
@@ -344,32 +398,39 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
         attempt_number: a.attempt_number,
         agent: userOf(a.agent_user_id, names),
         outcome: a.outcome as AgencyAttemptOutcome | null,
-        disposition_code: a.disposition_code,
+        // AV5: another agent's outcome, notes and promise only where the campaign shows them.
+        disposition_code: av.outcomes ? a.disposition_code : null,
         // Not gated like the notes: a catalog code the campaign chose, as `disposition_code` is.
-        auto_disposition_code: a.auto_disposition_code,
+        auto_disposition_code: av.outcomes ? a.auto_disposition_code : null,
         talk_seconds: a.talk_seconds,
         notes: showNotes ? a.notes : null,
         notes_hidden: !showNotes && hadNotes,
-        callback_at: iso(a.callback_at),
+        callback_at: av.outcomes ? iso(a.callback_at) : null,
         // Not gated like the notes: the outcome's own fields, as `disposition_code` is (PT1).
-        promise_date: a.promise_date ?? null,
-        promise_amount: a.promise_amount ?? null,
+        promise_date: av.outcomes ? a.promise_date ?? null : null,
+        promise_amount: av.outcomes ? a.promise_amount ?? null : null,
         redial_of_attempt_id: a.redial_of_attempt_id,
         chain_attempt_id: a.chain_attempt_id,
         redial_number: a.redial_number,
         override_applied: a.override_applied as AgencyOverrideKind[],
         override_note: showNotes ? a.override_note : null,
-        recording: recordingState(a.webrtc_call_id, data.mediaLegs, a.record_calls),
+        recording,
         call_page: canOpenCallPage(viewer, a.account_id)
           ? { account_id: a.account_id, campaign_id: a.campaign_id, attempt_id: a.id }
           : null,
+        // AV6: the agent may play it through `/proxy/agency/my-recordings/dialler/:attempt_id`
+        // (sent to a caller judged as an agent only, so a supervisor's answer is as before).
+        ...(av.judged ? { agent_play: av.play } : {}),
       },
     });
   }
 
   for (const m of data.manualCalls) {
     const campaign = m.campaign_id ? campaigns.get(m.campaign_id) ?? null : null;
-    const showNotes = canSeeCallNotes(viewer, m.account_id, m.agent_user_id);
+    const recording = recordingState(m.webrtc_call_id, data.mediaLegs, m.recording_requested);
+    const av = agentCallView(viewer, m.account_id, campaign, m.agent_user_id, recording);
+    if (av.hidden) continue;
+    const showNotes = av.outcomes && canSeeCallNotes(viewer, m.account_id, m.agent_user_id);
     const fields = m.fields && typeof m.fields === 'object' && !Array.isArray(m.fields) ? m.fields : {};
     const hadNotes = (m.notes !== null && m.notes.length > 0) || Object.keys(fields).length > 0
       || m.dnc_override_note !== null || m.hours_override_note !== null;
@@ -383,18 +444,19 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
         contact_id: m.contact_id,
         agent: userOf(m.agent_user_id, names),
         outcome: m.outcome as AgencyAttemptOutcome | null,
-        disposition_code: m.disposition_code,
+        disposition_code: av.outcomes ? m.disposition_code : null,
         talk_seconds: m.talk_seconds,
         notes: showNotes ? m.notes : null,
         notes_hidden: !showNotes && hadNotes,
         fields: showNotes ? (fields as Record<string, string | number | boolean | null>) : null,
         dnc_override_note: showNotes ? m.dnc_override_note : null,
         hours_override_note: showNotes ? m.hours_override_note : null,
-        callback_at: iso(m.callback_at),
-        promise_date: m.promise_date ?? null,
-        promise_amount: m.promise_amount ?? null,
-        recording: recordingState(m.webrtc_call_id, data.mediaLegs, m.recording_requested),
+        callback_at: av.outcomes ? iso(m.callback_at) : null,
+        promise_date: av.outcomes ? m.promise_date ?? null : null,
+        promise_amount: av.outcomes ? m.promise_amount ?? null : null,
+        recording,
         call_page: canOpenCallPage(viewer, m.account_id) ? { account_id: m.account_id, manual_call_id: m.id } : null,
+        ...(av.judged ? { agent_play: av.play } : {}),
       },
     });
   }
@@ -402,8 +464,11 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
   for (const i of data.inboundCalls) {
     // A campaign the read did not return (another account's, gone) is no campaign here, and no page.
     const campaign = i.campaign_id ? campaigns.get(i.campaign_id) ?? null : null;
+    const recording = recordingState(i.webrtc_call_id, data.mediaLegs, i.recording_requested);
+    const av = agentCallView(viewer, i.account_id, campaign, i.agent_user_id, recording);
+    if (av.hidden) continue;
     // The caller's own call is one they answered (CH8).
-    const showNotes = canSeeCallNotes(viewer, i.account_id, i.agent_user_id);
+    const showNotes = av.outcomes && canSeeCallNotes(viewer, i.account_id, i.agent_user_id);
     const hadNotes = i.notes !== null && i.notes.length > 0;
     const facts = i.inbound;
     const key = keyOf('inbound_call', i.id);
@@ -419,14 +484,14 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
         route_name: facts.route_name,
         agent: userOf(i.agent_user_id, names),
         outcome: i.outcome,
-        disposition_code: i.disposition_code,
+        disposition_code: av.outcomes ? i.disposition_code : null,
         talk_seconds: i.talk_seconds,
         notes: showNotes ? i.notes : null,
         notes_hidden: !showNotes && hadNotes,
-        callback_at: i.callback_at,
+        callback_at: av.outcomes ? i.callback_at : null,
         // Not gated like the notes: the outcome's own fields, as `disposition_code` is (PT1).
-        promise_date: i.promise_date ?? null,
-        promise_amount: i.promise_amount ?? null,
+        promise_date: av.outcomes ? i.promise_date ?? null : null,
+        promise_amount: av.outcomes ? i.promise_amount ?? null : null,
         wait_seconds: facts.wait_seconds,
         queued: facts.queued,
         via_sticky_agent: facts.via_sticky_agent,
@@ -442,7 +507,8 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
           }
           : null,
         called_back_at: facts.called_back?.at ?? null,
-        recording: recordingState(i.webrtc_call_id, data.mediaLegs, i.recording_requested),
+        recording,
+        ...(av.judged ? { agent_play: av.play } : {}),
         // The inbound Call page is a campaign's (`/campaigns/:id/call-log/inbound/:callId`): a call
         // filed under none has no page.
         call_page: campaign && canOpenCallPage(viewer, i.account_id)
@@ -454,6 +520,7 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
 
   for (const c of data.callbacks) {
     const campaign = c.campaign_id ? campaigns.get(c.campaign_id) ?? null : null;
+    if (campaignHiddenFrom(viewer, campaign)) continue;
     const next = data.callbackNext.get(c.id) ?? null;
     const key = keyOf('callback', c.id);
     items.push({
@@ -471,6 +538,7 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
   }
 
   for (const d of data.dnc) {
+    if (d.campaign_id && campaignHiddenFrom(viewer, campaigns.get(d.campaign_id))) continue;
     const key = keyOf('dnc_mark', d.id);
     items.push({
       at: d.at, key,
@@ -480,7 +548,7 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
 
   for (const c of data.contacts) {
     const campaign = campaigns.get(c.campaign_id);
-    if (!campaign) continue;
+    if (!campaign || campaignHiddenFrom(viewer, campaign)) continue;
     const key = keyOf('roster_entry', c.id);
     items.push({
       at: c.at, key,
@@ -593,7 +661,12 @@ function chainContacts(sorted: readonly CustomerHistorySummaryContactRow[], data
       state: newest.state as AgencyContactState,
       suppressed_reason: newest.suppressed_reason,
       attempt_count: rows.reduce((n, r) => n + r.placed, 0),
-      fields: contactFields(newest.context, campaign, columnOrderFor(campaign, data.uploads)),
+      fields: agentContactFields(
+        contactFields(newest.context, campaign, columnOrderFor(campaign, data.uploads)),
+        newest.context,
+        campaign,
+        agentPolicyFor(viewer, newest.account_id, campaign),
+      ),
       assigned_to: userOf(newest.assigned_user_id, names),
       entered_at: oldest.created_at.toISOString(),
       upload_file_name: uploadFileName(oldest.campaign_id, oldest.created_at, data.uploads, data.now),

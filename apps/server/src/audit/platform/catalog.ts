@@ -248,6 +248,12 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // and how many are left. Ids and counts only.
   'agency_call.analysis_retried',
   'agency_call.analysis_retried_bulk',
+  // What agents can see (docs/decisions.md AV6): an agent played a call's recording through
+  // `GET /proxy/agency/my-recordings/:callType/:callId`, filed under the media leg
+  // (`agency_calls.id`) with the call's campaign; `details` the call type and spine id, the
+  // campaign's recordings setting and whether the agent took the call. One row per play (each
+  // request for the bytes, a seek's range request included). Ids only, never a number or audio.
+  'agency_call.recording_played_by_agent',
   // A coaching plan created, reviewed (kept going, or its focus changed), completed or cancelled
   // (TS28), filed under the plan (`agency_coaching_plans.id`); `details` the campaign, the agent's
   // user id, the focus facets, the review date, the decision. Never the note. None of these carries

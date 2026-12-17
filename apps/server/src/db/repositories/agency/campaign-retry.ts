@@ -403,7 +403,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
               parent_campaign_id, root_campaign_id, retry_generation, retry_selector,
               retry_idempotency_key,
               daily_target_calls, phone_display, agent_script,
-              automation_rules, call_tones)
+              automation_rules, call_tones, agent_visibility)
            VALUES ($1,$2,$3,$4,$5,
                    $6,$7,$8,$9,
                    $10,$11,$12::jsonb,$13::jsonb,
@@ -414,7 +414,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
                    $39,$40,$41,$42::jsonb,
                    $43,
                    $44,$45,$46::jsonb,
-                   $47::jsonb, $48::boolean)
+                   $47::jsonb, $48::boolean, $49::jsonb)
            RETURNING *`,
         [
           input.parent.tenant_id, input.parent.account_id, input.name,
@@ -474,6 +474,9 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
           // Agent station (0103, AS24): the parent's call tones, copied as the station's other
           // settings are (not a `config_overrides` key; edited on the child afterwards).
           input.parent.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
+          // What agents can see (0105, AV): the parent's, copied as the station's other settings
+          // are (not a `config_overrides` key; edited on the child afterwards).
+          JSON.stringify(input.parent.agent_visibility ?? {}),
         ],
       );
       const campaign = created.rows[0]!;

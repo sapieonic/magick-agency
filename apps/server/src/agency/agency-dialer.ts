@@ -18,7 +18,8 @@ import { withTimeoutOr } from '../utils/with-timeout.js';
 import type { DialCommand, DialOptions } from './dial-dispatcher.js';
 // The pure row → wire projection, imported from its leaf rather than the barrel: the
 // dialer's unit tests replace the barrel wholesale, and the panel's shape is not a mock's to make.
-import { projectPriorAttempt } from '../db/repositories/agency/projections.js';
+import { resolveAgentVisibility } from './visibility/policy.js';
+import { agentPriorAttempts, agentReservedAttempt } from './visibility/strip.js';
 import { agencyIngestJobRepository } from './agency-ingest-job.repository.js';
 import {
   buildPanel, isPooledUnbound, isUnannounced, UNBOUND_POOLED_SESSION, type LiveAttempt,
@@ -1117,13 +1118,18 @@ export class AgencyDialer implements PooledDialer {
    */
   private async panelFor(cmd: DialCommand): Promise<{ priors: AgencyPriorAttempt[]; panel: ReturnType<typeof buildPanel> }> {
     const columnOrder = this.columnOrderOf(cmd.campaign);
+    // What agents can see (AV): the campaign's policy, read now, so an edit reaches the agent from
+    // their next call; a panel already sent keeps what it showed (the resume replays it).
+    const policy = resolveAgentVisibility(cmd.campaign);
     let priors: AgencyPriorAttempt[] = [];
     try {
       const rows = await agencyAttemptRepository.findPriorForContactLineage(
         cmd.contact.root_contact_id ?? cmd.contactId,
         cmd.attemptId,
       );
-      priors = rows.map(projectPriorAttempt);
+      // AV4–AV6: as many as the campaign shows, each with who took it; another agent's outcome and
+      // notes only when the campaign shows them. A pooled dial has no agent yet: none is "theirs".
+      priors = agentPriorAttempts(rows, policy, isPooledUnbound(cmd) ? null : cmd.agentUserId ?? null);
     } catch (err) {
       // History is nice-to-have; its absence must not cost the call. The panel
       // renders without it rather than the customer never being dialed.
@@ -1134,7 +1140,9 @@ export class AgencyDialer implements PooledDialer {
       // either way and the agent simply sees no prior attempts.
       log.warn({ err, attemptId: cmd.attemptId }, 'Could not load prior attempts — sending panel without history');
     }
-    return { priors, panel: buildPanel(cmd, priors, await columnOrder) };
+    // AV2, AV3: the customer's details and number as the campaign lets its agents see them.
+    const panel = agentReservedAttempt(buildPanel(cmd, priors, await columnOrder), cmd.campaign.context_display, policy);
+    return { priors, panel };
   }
 
   /**

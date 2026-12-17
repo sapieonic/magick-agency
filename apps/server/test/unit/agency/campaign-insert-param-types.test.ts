@@ -189,7 +189,7 @@ describe('AgencyCampaignRepository.create — parameter typing inside COALESCE',
     // deliberately hard-coded and deliberately annoying to change: it is the only
     // thing standing between a silently-stale parser and a whole file of
     // assertions that pass over an empty set.
-    expect(pairs).toHaveLength(44);
+    expect(pairs).toHaveLength(45);
     expect(types['calling_window_start']).toBe('time');
     expect(types['calling_window_end']).toBe('time');
     expect(types['calling_days']).toBe('smallint[]');
@@ -212,6 +212,8 @@ describe('AgencyCampaignRepository.create — parameter typing inside COALESCE',
     expect(types['template_source']).toBe('jsonb');
     // From 0103: the campaign's call tones (AS24), beside an explicit `::boolean` in the INSERT.
     expect(types['call_tones']).toBe('boolean');
+    // From 0105: what agents can see (AV), beside an explicit `::jsonb` in the INSERT.
+    expect(types['agent_visibility']).toBe('jsonb');
     for (const { column } of pairs) {
       expect(types[column], `no declared type found for ${column}`).toBeTruthy();
     }

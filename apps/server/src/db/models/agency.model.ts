@@ -20,6 +20,7 @@ import type {
   AgencyContextDisplay,
   AgencyAgentScript,
   AgencyPhoneDisplay,
+  AgencyAgentVisibility,
   AgencyDisposition,
   AgencyManualCallDispositionSource,
   AgencyManualCallEndReason,
@@ -163,6 +164,12 @@ export interface AgencyCampaignRecord {
    * `call_tones`.
    */
   call_tones: boolean;
+  /**
+   * What agents can see (docs/decisions.md AV, 0105): an object of optional keys, each read as its
+   * default when absent (`src/agency/visibility/policy.ts` resolves it, the one reader). Written by
+   * the create and the PATCH (`agentVisibilityIssues` checks it); `{}` on every older campaign.
+   */
+  agent_visibility: AgencyAgentVisibility;
   record_calls: boolean;
   analysis_profile_id: string | null;
   status: AgencyCampaignStatus;

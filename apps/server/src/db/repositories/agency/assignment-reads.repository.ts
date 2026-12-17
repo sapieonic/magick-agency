@@ -269,6 +269,8 @@ export class AgencyAssignmentReadRepository {
     buckets?: AgencyMyContactBucket[];
     phone?: PhoneFilter;
     q?: string;
+    /** AV8: the contacts whose latest outcome is one of these codes (the route keeps it to the campaign's allowed ones). */
+    lastDispositions?: string[];
     after?: AgencyKeysetPosition;
     limit: number;
   }): Promise<AgencyKeysetPage<AgencyMyContact>> {
@@ -288,6 +290,9 @@ export class AgencyAssignmentReadRepository {
     ];
     if (input.buckets?.length) conditions.push(`${bucket} = ANY(${bind.add(input.buckets)}::text[])`);
     if (input.phone) conditions.push(phoneCondition(input.phone, 'c', bind));
+    if (input.lastDispositions?.length) {
+      conditions.push(`c.last_disposition = ANY(${bind.add(input.lastDispositions)}::varchar[])`);
+    }
     if (input.q) {
       conditions.push(`EXISTS (SELECT 1 FROM unnest(${hero}::text[]) AS hq(name)
                         WHERE strpos(lower(c.context ->> hq.name), lower(${bind.add(input.q)}::text)) > 0)`);
@@ -318,6 +323,24 @@ export class AgencyAssignmentReadRepository {
       bind.values,
     );
     return toKeysetPage(rows, input.limit, (r) => projectMyContact({ ...r, hero: ownContactHero(r.hero, campaign) }));
+  }
+
+  /**
+   * AV8: how many of the agent's contacts on the campaign have each of `codes` as their latest
+   * outcome (`last_disposition`), under the same owner predicate as {@link myContacts}. A code no
+   * contact has is absent from the map.
+   */
+  async myOutcomeCounts(campaign: Pick<AgencyCampaignRecord, 'id'>, userId: string, codes: readonly string[]): Promise<Map<string, number>> {
+    if (codes.length === 0) return new Map();
+    const { rows } = await getPool().query<{ code: string; n: number }>(
+      `SELECT c.last_disposition AS code, count(*)::int AS n
+         FROM agency_contacts c
+        WHERE c.campaign_id = $1::uuid AND c.assigned_user_id = $2::uuid
+          AND c.last_disposition = ANY($3::varchar[])
+        GROUP BY c.last_disposition`,
+      [campaign.id, userId, [...codes]],
+    );
+    return new Map(rows.map((r) => [r.code, r.n]));
   }
 }
 

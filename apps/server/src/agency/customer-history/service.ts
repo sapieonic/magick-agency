@@ -6,15 +6,20 @@
  */
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
+import { agencyCampaignAgentRepository } from '@magick-agency/db/repositories/agency-campaign-agent.repository';
 import type { CustomerHistorySummary, CustomerTimelineKind, CustomerTimelinePage } from '@magick-agency/contracts/api/agency/customer-history';
 import {
   agencyCustomerHistoryRepository,
   CUSTOMER_HISTORY_MAX_CONTACT_ROWS,
   type CustomerHistoryPageQuery,
+  type CustomerHistoryCallStatsRow,
+  type CustomerHistoryCampaignRow,
+  type CustomerHistoryLastPlacedRow,
   type CustomerHistoryScope,
 } from '../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../agency-agent-identity.js';
-import { buildViewer, isTenantWide, membershipAccountIds, type CustomerHistoryViewer } from './visibility.js';
+import { agentPolicyFor, buildViewer, campaignHiddenFrom, isTenantWide, membershipAccountIds, type CustomerHistoryViewer } from './visibility.js';
+import { maySeeOutcomeOf } from '../visibility/policy.js';
 import {
   buildSummary,
   buildTimeline,
@@ -35,15 +40,22 @@ const repo = agencyCustomerHistoryRepository;
 
 /** The caller's visible accounts and role in each, from their active memberships in the tenant. */
 export async function resolveViewer(userId: string, tenantId: string): Promise<CustomerHistoryViewer> {
-  const memberships = await membershipRepository.findByUserAndTenant(userId, tenantId);
+  const [memberships, staffing] = await Promise.all([
+    membershipRepository.findByUserAndTenant(userId, tenantId),
+    // AV7, AV9: the campaigns the caller is staffed on now.
+    agencyCampaignAgentRepository.listActiveForUser(tenantId, userId),
+  ]);
   const accounts = isTenantWide(memberships)
     ? await accountRepository.findByTenantId(tenantId)
     : await accountRepository.findByIds(membershipAccountIds(memberships), tenantId);
-  return buildViewer(
-    userId,
-    memberships.map((m) => ({ account_id: m.account_id, role: m.role, status: m.status })),
-    accounts.map((a) => ({ id: a.id, name: a.name ?? null })),
-  );
+  return {
+    ...buildViewer(
+      userId,
+      memberships.map((m) => ({ account_id: m.account_id, role: m.role, status: m.status })),
+      accounts.map((a) => ({ id: a.id, name: a.name ?? null })),
+    ),
+    staffedCampaignIds: new Set(staffing.map((s) => s.campaign_id)),
+  };
 }
 
 const scopeOf = (viewer: CustomerHistoryViewer, tenantId: string): CustomerHistoryScope =>
@@ -68,11 +80,15 @@ export async function loadCustomerSummary(
     repo.dncForNumber(scope, phone),
   ]);
   const contactsTruncated = contactRows.length > CUSTOMER_HISTORY_MAX_CONTACT_ROWS;
-  const contacts = contactsTruncated ? contactRows.slice(0, CUSTOMER_HISTORY_MAX_CONTACT_ROWS) : contactRows;
+  const firstContacts = contactsTruncated ? contactRows.slice(0, CUSTOMER_HISTORY_MAX_CONTACT_ROWS) : contactRows;
 
   // Each campaign with its chain root (CH7: the filter names roots).
-  const campaignRows = await repo.campaignsWithRoots(scope, summaryCampaignIds({ contacts, stats, liveCalls, dnc }));
+  const campaignRows = await repo.campaignsWithRoots(scope, summaryCampaignIds({ contacts: firstContacts, stats, liveCalls, dnc }));
   const campaigns = new Map(campaignRows.map((g) => [g.id, g]));
+  // What agents can see (AV9): an agent is not shown what a campaign's "Search a number" keeps
+  // from them. AV5: the last call's outcome only where its campaign shows it.
+  const shown = agentSummaryRows(viewer, campaigns, { contacts: firstContacts, stats, lastPlaced, liveCalls, dnc });
+  const contacts = shown.contacts;
   const awaiting = contactsAwaitingCallback(contacts, campaigns).map((c) => c.id);
   const uploadCampaigns = new Set<string>();
   for (const c of contacts) {
@@ -80,7 +96,7 @@ export async function loadCustomerSummary(
     const root = campaigns.get(c.campaign_id)?.root_id;
     if (root) uploadCampaigns.add(root);
   }
-  const userIds = summaryUserIds({ contacts, stats, lastPlaced, liveCalls, dnc });
+  const userIds = summaryUserIds({ contacts, stats: shown.stats, lastPlaced: shown.lastPlaced, liveCalls: shown.liveCalls, dnc: shown.dnc });
   const [bookingRows, uploads, names] = await Promise.all([
     repo.latestBookings(scope, phone, awaiting),
     repo.uploads(scope, [...uploadCampaigns]),
@@ -93,7 +109,8 @@ export async function loadCustomerSummary(
   }
 
   const summary = buildSummary({
-    now, viewer, contacts, contactsTruncated, campaigns, stats, lastPlaced, liveCalls, bookings, dnc, uploads, names,
+    now, viewer, contacts, contactsTruncated, campaigns,
+    stats: shown.stats, lastPlaced: shown.lastPlaced, liveCalls: shown.liveCalls, bookings, dnc: shown.dnc, uploads, names,
   });
   return { summary, resultCount: entryCount(stats, dnc.length) };
 }
@@ -170,4 +187,35 @@ export async function loadTimelinePage(
     callbackNext,
   });
   return timelinePage(entries, cut);
+}
+
+/**
+ * The summary's rows an agent may be shown (AV): the roster rows, live calls and DNC marks of a
+ * campaign whose "Search a number" keeps them from the caller are left out, and so is that
+ * campaign from the filter's campaigns; the last call is left out when its campaign is hidden, and
+ * keeps its outcome code only where its campaign shows another agent's outcomes (AV5). A caller not
+ * judged by a policy gets the rows as read. The call counts (`totals`) are the SQL aggregate's and
+ * still count a hidden campaign's calls (AV9, a known gap, docs/decisions.md).
+ */
+export function agentSummaryRows<C extends { campaign_id: string }, L extends { campaign_id: string | null }, D extends { campaign_id: string | null }>(
+  viewer: CustomerHistoryViewer,
+  campaigns: ReadonlyMap<string, CustomerHistoryCampaignRow>,
+  rows: { contacts: readonly C[]; stats: CustomerHistoryCallStatsRow; lastPlaced: CustomerHistoryLastPlacedRow | null; liveCalls: readonly L[]; dnc: readonly D[] },
+): { contacts: C[]; stats: CustomerHistoryCallStatsRow; lastPlaced: CustomerHistoryLastPlacedRow | null; liveCalls: L[]; dnc: D[] } {
+  const hidden = (id: string | null | undefined): boolean => (id ? campaignHiddenFrom(viewer, campaigns.get(id)) : false);
+  let lastPlaced = rows.lastPlaced;
+  if (lastPlaced && hidden(lastPlaced.campaign_id)) lastPlaced = null;
+  if (lastPlaced && lastPlaced.campaign_id && lastPlaced.account_id) {
+    const campaign = campaigns.get(lastPlaced.campaign_id);
+    const policy = agentPolicyFor(viewer, lastPlaced.account_id, campaign);
+    const byMe = lastPlaced.agent_user_id !== null && lastPlaced.agent_user_id === viewer.userId;
+    if (policy && !maySeeOutcomeOf(policy, byMe)) lastPlaced = { ...lastPlaced, disposition_code: null };
+  }
+  return {
+    contacts: rows.contacts.filter((c) => !hidden(c.campaign_id)),
+    stats: { ...rows.stats, campaign_ids: rows.stats.campaign_ids.filter((id) => !hidden(id)) },
+    lastPlaced,
+    liveCalls: rows.liveCalls.filter((l) => !hidden(l.campaign_id)),
+    dnc: rows.dnc.filter((d) => !hidden(d.campaign_id)),
+  };
 }

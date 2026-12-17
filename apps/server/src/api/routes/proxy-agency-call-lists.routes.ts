@@ -15,6 +15,10 @@
  *    own index), then `callbacks_due`: the callbacks they booked that are due today or late,
  *    My day's call-later read on each campaign they are on.
  *
+ *  - `GET /proxy/agency/my-recordings/:callType/:callId` (`agency.station.connect`): an agent
+ *    plays a call's recording where its campaign allows it (docs/decisions.md AV6; its own file,
+ *    `proxy-agency-call-lists/my-recordings.ts`, with every gate).
+ *
  * Both read the repositories here, as My day does (`proxy-agency-my-day.routes.ts`): nothing in
  * either touches per-session runtime state. Both sit behind the dialer's flag and neither behind
  * the soft phone's or inbound's (a list keeps the calls it holds when a flag goes off, SR5).
@@ -72,6 +76,7 @@ import { noStoreHook } from './helpers/no-store.js';
 import { replyValidationFailed } from './helpers/parse-or-400.js';
 import { readKeysetCursor } from './helpers/read-cursor.js';
 import { resolveMyAgentId } from './proxy-agency-staffing.routes.js';
+import { registerMyRecordingRoute } from './proxy-agency-call-lists/my-recordings.js';
 
 const log = createChildLogger({ component: 'proxy-agency-call-lists' });
 
@@ -153,6 +158,8 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
   app.addHook('preHandler', tenantContextMiddleware);
   // Lists of customers' numbers and what was said to them: never cached by a browser or a proxy.
   app.addHook('onRequest', noStoreHook);
+  // An agent plays a recording the campaign lets them play (docs/decisions.md AV6, its own file).
+  await registerMyRecordingRoute(app);
 
   /**
    * GET /proxy/agency/calls — the account's All calls: `{ rows, next_cursor, limit, counts?, rule }`.

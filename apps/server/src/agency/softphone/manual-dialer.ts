@@ -42,7 +42,6 @@ import type {
   AgencyManualCall,
   AgencyManualCallEndReason,
   AgencyManualCallOutcome,
-  AgencyPriorAttempt,
 } from '@magick-agency/contracts/agency';
 import { WebRtcCallError } from '../../core/webrtc-bridge-manager.js';
 import { DIAL_OUTCOME_UNKNOWN_ERROR_CODE, isDialOutcomeUnknown } from '../../telephony/carrier-errors.js';
@@ -50,11 +49,14 @@ import { classifyDialRefusal } from '../../core/bridge/dial-refusals.js';
 import type { WebRtcBridgeManager, WebRtcLifecycleEvent } from '../../core/webrtc-bridge-manager.js';
 import {
   agencyAttemptRepository,
+  agencyCampaignRepository,
   agencyContactRepository,
   agencyManualCallRepository,
 } from '../../db/repositories/agency.repository.js';
 // The pure row → wire projection the station panel's history uses too (from its leaf, as there).
 import { projectPriorAttempt } from '../../db/repositories/agency/projections.js';
+import { resolveAgentVisibility } from '../visibility/policy.js';
+import { agentPriorAttempts, agentSoftphoneContact, type PriorAttemptRow } from '../visibility/strip.js';
 import type { AgencyManualCallRecord } from '../../db/models/agency.model.js';
 import { DEFERRED_HANGUP_MS } from '@magick-agency/domain/timers';
 import type { StationRegistry } from '../station-registry.js';
@@ -141,7 +143,8 @@ interface LiveManualCall {
   tenantId: string;
   accountId: string;
   /** Filled at the dial; the frames carry them. */
-  priors: AgencyPriorAttempt[];
+  /** The contact's earlier dials as read (`wireFor` shows them per the campaign's policy, AV). */
+  priors: PriorAttemptRow[];
   /** Set by a hang-up that arrived before the bridge held the call. */
   endRequestedBy: EndRequester | null;
   /** True while `createBridgedCall` is in flight (the carrier's `add_lead` among it). */
@@ -242,30 +245,51 @@ export class ManualDialer {
 
   // ─── Frames ───────────────────────────────────────────────────────────────
 
-  /** The wire row of a call, with the contact's context and prior attempts (the live view). */
+  /**
+   * The wire row of a call, with the contact's context and prior attempts (the live view). For its
+   * agent (`forAgent`, the default: the frame, the call routes' answers, bootstrap, an agent's
+   * detail) the contact is shown as the tagged campaign lets its agents see it
+   * (docs/decisions.md AV): its `context` reduced and masked, its earlier calls as many as the
+   * campaign shows, named, another agent's outcome and notes only when shown. A supervisor's detail
+   * (`forAgent: false`) has it whole, as before. The number dialled (`destination_e164`) is not
+   * masked: the agent typed it or chose the contact, and the soft phone's redial reads it (AV10).
+   */
   async wireFor(
     call: Pick<AgencyManualCallRecord, 'id' | 'tenant_id' | 'account_id' | 'contact_id'>,
-    priors?: AgencyPriorAttempt[],
+    priors?: readonly PriorAttemptRow[],
+    opts: { forAgent?: boolean } = {},
   ): Promise<AgencyManualCall | null> {
     const wire = await agencyManualCallRepository.findWireById(
       call.id, { tenantId: call.tenant_id, accountId: call.account_id }, { withContext: true },
     );
     if (!wire || !wire.contact) return wire;
-    const prior = priors ?? await this.priorsFor(call.contact_id, call.id);
-    return { ...wire, contact: { ...wire.contact, prior_attempts: prior } };
+    const rows = priors ?? await this.priorsFor(call.contact_id, call.id);
+    if (opts.forAgent === false) {
+      return { ...wire, contact: { ...wire.contact, prior_attempts: rows.map(projectPriorAttempt) } };
+    }
+    const campaign = wire.tag
+      ? await agencyCampaignRepository.findById(wire.tag.campaign_id).catch((err: unknown) => {
+        // Fail closed: with no campaign row read, the contact's details are left out.
+        log.warn({ err, manualCallId: call.id }, 'Could not read the soft-phone call\'s campaign for what agents can see');
+        return undefined;
+      })
+      : null;
+    if (campaign === undefined) return { ...wire, contact: { ...wire.contact, context: {}, prior_attempts: [] } };
+    const policy = resolveAgentVisibility(campaign);
+    const contact = agentSoftphoneContact(wire.contact, campaign?.context_display, policy);
+    return { ...wire, contact: { ...contact, prior_attempts: agentPriorAttempts(rows, policy, wire.agent_user_id) } };
   }
 
-  /** The matched contact's earlier dials, lineage-scoped as the station panel's. Never throws. */
-  async priorsFor(contactId: string | null, manualCallId: string): Promise<AgencyPriorAttempt[]> {
+  /** The matched contact's earlier dials, lineage-scoped as the station panel's, as read. Never throws. */
+  async priorsFor(contactId: string | null, manualCallId: string): Promise<PriorAttemptRow[]> {
     if (!contactId) return [];
     try {
       const contact = await agencyContactRepository.findById(contactId);
       if (!contact) return [];
-      const rows = await agencyAttemptRepository.findPriorForContactLineage(
+      return await agencyAttemptRepository.findPriorForContactLineage(
         contact.root_contact_id ?? contact.id,
         manualCallId, // an attempt id it can never be: excludes nothing
       );
-      return rows.map(projectPriorAttempt);
     } catch (err) {
       log.warn({ err, contactId }, 'Could not load prior attempts for a soft-phone call');
       return [];

@@ -4,6 +4,7 @@
  * whitelist and live in this one file, so a change to the shape of the answer cannot land on
  * one half and miss the other (see `proxy-agency-performance.routes.ts`).
  */
+import { maskFactPhone } from '@magick-agency/domain/fact-phone';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
@@ -136,8 +137,9 @@ async function assertAgentInTenant(
 /**
  * Agent station AS9: `phone_display` on each row of an attempts page, its campaign's stored setting
  * read as the session bootstrap reads it (`phoneDisplayOf`: anything unexpected is `full`), one read
- * for the page's campaigns. A body that is not a page passes through; a failed read serves the rows
- * without the field (the console then shows the number in full, as it did before), never a 500.
+ * for the page's campaigns. Since AV3 the server enforces it: a row whose campaign masks the number
+ * is sent with `phone_e164` masked (`98••• ••210`), never in full. A body that is not a page passes
+ * through; a failed read masks every row (fail closed, never a 500).
  */
 export async function withPhoneDisplays(
   body: unknown,
@@ -151,15 +153,23 @@ export async function withPhoneDisplays(
   const rows = (body as { rows: Array<Record<string, unknown>> }).rows;
   const ids = [...new Set(rows.map((r) => r['campaign_id']).filter((id): id is string => typeof id === 'string'))];
   let stored: Map<string, string>;
+  const masked = (r: Record<string, unknown>) => ({
+    ...r,
+    ...(typeof r['phone_e164'] === 'string' ? { phone_e164: maskFactPhone(r['phone_e164']) } : {}),
+    phone_display: 'masked',
+  });
   try {
     stored = await read(tenantId, accountId, ids);
   } catch (err) {
     onError(err);
-    return body;
+    return { ...(body as Record<string, unknown>), rows: rows.map(masked) };
   }
   return {
     ...(body as Record<string, unknown>),
-    rows: rows.map((r) => ({ ...r, phone_display: phoneDisplayOf(stored.get(r['campaign_id'] as string)) })),
+    rows: rows.map((r) => {
+      const display = phoneDisplayOf(stored.get(r['campaign_id'] as string));
+      return display === 'masked' ? masked(r) : { ...r, phone_display: display };
+    }),
   };
 }
 

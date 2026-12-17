@@ -11,6 +11,7 @@ import type { AgencyStationCustomerWaitingFrame, AgencyStationInboundCallFrame }
 import type { AgencyStationManualCallFrame } from './softphone';
 import type { AgencyContactPromise } from './promise';
 import type { AgencyCustomerFacts } from './customer-facts';
+import type { AgencyPriorCallType } from './agent-visibility';
 import type {
   AgencySessionHelp,
   AgencyStationHelpAnsweredFrame,
@@ -593,6 +594,23 @@ export interface AgencyPriorAttempt {
   campaign_name: string;
   /** ISO-8601, or null if the attempt never dialled (refused a pre-dial gate, reaped). */
   dialed_at: string | null;
+  /** AV4: the attempt's id (the recording route's key). Absent from an older server. */
+  attempt_id?: string;
+  /** AV4: the call's type; `dialler` on every row today. Absent from an older server: a dialler call. */
+  call_type?: AgencyPriorCallType;
+  /**
+   * AV4: who took the call, by display name; null when it reached no agent or the name is unknown.
+   * Absent from an older server.
+   */
+  agent_name?: string | null;
+  /** AV4: the agent this panel is for took the call (shown as "You"). Absent: false. */
+  by_me?: boolean;
+  /**
+   * AV6: the campaign lets this agent play the call's recording, through
+   * `GET /proxy/agency/my-recordings/dialler/:attempt_id` (which judges again, and may still refuse:
+   * a recording purged, or the account's recording turned off since). Absent: false.
+   */
+  can_play?: boolean;
 }
 
 /** The 3-2-1 auto-connect countdown. Emitted once per remaining second. */

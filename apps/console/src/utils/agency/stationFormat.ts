@@ -154,6 +154,8 @@ export function sameDay(a: Date | number, b: Date | number): boolean {
  * other number), and a number too short to mask shows no digit at all.
  */
 export function phoneForDisplay(phoneE164: string, display: 'full' | 'masked' = 'full'): string {
+  // AV3: a number the server already masked (its campaign hides numbers) is shown as it came.
+  if (phoneE164.includes('•')) return phoneE164.trim();
   if (display === 'full') return formatPhone(phoneE164);
   const indian = /^\+91(\d{10})$/.exec(phoneE164.trim());
   const digits = indian?.[1] ?? phoneE164.replace(/\D/g, '');

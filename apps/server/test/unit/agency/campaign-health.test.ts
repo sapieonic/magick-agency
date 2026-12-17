@@ -53,7 +53,7 @@ function campaign(patch: Partial<AgencyCampaignRecord> = {}): AgencyCampaignReco
     retry_policy: {} as never, disposition_catalog: [], outcome_dispositions: {}, break_reasons: [],
     context_display: {} as never, record_calls: false, analysis_profile_id: null,
     agent_script: {},
-    phone_display: 'full', call_tones: true,
+    phone_display: 'full', call_tones: true, agent_visibility: {},
     status: 'running',
     abandonment_ceiling_pct: 3, abandonment_grace_ms: 3000, pause_reason: null, paused_at: null,
     dialling_mode: 'power', predictive_ceiling: 2, predictive_target_abandoned_pct: 2, predictive_min_agents: 10,

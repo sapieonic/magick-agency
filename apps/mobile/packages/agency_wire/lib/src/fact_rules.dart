@@ -333,6 +333,8 @@ String formatFactPhone(String value) {
 /// for an Indian mobile), `98••• ••210`; [phoneMaskNone] when it has fewer
 /// than [phoneMaskMinDigits]. The domain's `maskFactPhone`.
 String maskFactPhone(String value) {
+  // AV3: a number the server already masked is kept as it is (masking it again hides it all).
+  if (value.contains('•')) return value.trim();
   final bare = value.replaceAll(_nonDigits, '');
   final shown = indianMobileDigits(bare) ?? bare;
   if (shown.length < phoneMaskMinDigits) return phoneMaskNone;

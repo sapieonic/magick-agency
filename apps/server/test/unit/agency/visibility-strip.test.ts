@@ -1,0 +1,159 @@
+// What agents can see (docs/decisions.md AV): every strip. Hidden means NOT SENT, and every key an
+// old app build requires (AS18) is still there.
+import { describe, expect, it } from 'vitest';
+import type { AgencyContextDisplay, AgencyReservedAttempt } from '@magick-agency/contracts/agency';
+import { customerFacts } from '../../../src/agency/customer-facts.js';
+import { resolveAgentVisibility, type AgentVisibilityPolicy } from '../../../src/agency/visibility/policy.js';
+import {
+  agentCustomerView,
+  agentInboundMatch,
+  agentMyContact,
+  agentPhone,
+  agentPriorAttempts,
+  agentReservedAttempt,
+  agentSoftphoneContact,
+  type PriorAttemptRow,
+} from '../../../src/agency/visibility/strip.js';
+
+const ME = '00000000-0000-4000-8000-0000000000a1';
+const OTHER = '00000000-0000-4000-8000-0000000000a2';
+
+const policy = (agent_visibility: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): AgentVisibilityPolicy =>
+  resolveAgentVisibility({ agent_visibility, phone_display: 'full', record_calls: true, ...extra });
+
+const CONTEXT = { name: 'Asha Rao', city: 'Pune', loan_no: 'LN-42', amount: '12500', alt_mobile: '9811122233', remark: 'Prefers evenings' };
+const DISPLAY: AgencyContextDisplay = {
+  roles: { name: 'name', place: 'city' },
+  facts: [{ column: 'loan_no', label: 'Loan', key: 'loan_no' }, { column: 'amount', label: 'Due', key: 'amount_due' }],
+  types: { amount: 'money', alt_mobile: 'phone' },
+};
+
+function panel(): AgencyReservedAttempt {
+  return {
+    attempt_id: 'att', campaign_id: 'camp', campaign_name: 'C', contact_id: 'con',
+    phone_e164: '+919876543210', caller_id: '+911', attempt_number: 1,
+    context: { ...CONTEXT },
+    facts: customerFacts(CONTEXT, DISPLAY),
+    prior_attempts: [],
+    promise: { date: '2026-12-20', amount: '500.00' } as never,
+  };
+}
+
+function row(i: number, agent: string | null, patch: Partial<PriorAttemptRow> = {}): PriorAttemptRow {
+  return {
+    id: `a${i}`, attempt_number: i, outcome: 'connected', disposition_code: 'PTP', auto_disposition_code: null,
+    notes: `note ${i}`, ended_at: new Date(Date.UTC(2026, 11, 20 - i)), dialed_at: new Date(Date.UTC(2026, 11, 20 - i)),
+    promise_date: '2026-12-25', promise_amount: '100.00', campaign_id: 'camp', campaign_name: 'C',
+    webrtc_call_id: `call-${i}`, agent_user_id: agent, agent_name: agent === ME ? 'Me' : agent ? 'Ravi' : null,
+    ...patch,
+  } as PriorAttemptRow;
+}
+
+describe('agentPhone', () => {
+  it('sends the number in full or masked by the one phone rule', () => {
+    expect(agentPhone('+919876543210', { phone: 'full' })).toBe('+919876543210');
+    expect(agentPhone('+919876543210', { phone: 'masked' })).toBe('98••• ••210');
+  });
+});
+
+describe('agentReservedAttempt (the station panel)', () => {
+  it('with the defaults sends the panel as built (today\'s behaviour)', () => {
+    const p = panel();
+    expect(agentReservedAttempt(p, DISPLAY, policy())).toEqual(p);
+  });
+
+  it('masked: the number, a phone column of context and a phone tile in More details, never in full', () => {
+    const out = agentReservedAttempt(panel(), DISPLAY, policy({}, { phone_display: 'masked' }));
+    expect(out.phone_e164).toBe('98••• ••210');
+    expect(out.context['alt_mobile']).toBe('98••• ••233');
+    expect(JSON.stringify(out)).not.toContain('9876543210');
+    expect(JSON.stringify(out)).not.toContain('9811122233');
+    const more = out.facts!.more!.find((t) => t.column === 'alt_mobile')!;
+    expect(more).toMatchObject({ raw: '98••• ••233', value: null, type: 'phone' });
+  });
+
+  it('card facts only: the name, the place and the facts\' columns; no More details', () => {
+    const out = agentReservedAttempt(panel(), DISPLAY, policy({ customer_details: 'card_facts' }));
+    expect(Object.keys(out.context).sort()).toEqual(['amount', 'city', 'loan_no', 'name']);
+    expect(out.facts!.more).toEqual([]);
+    expect(out.facts!.tiles.map((t) => t.column)).toEqual(['loan_no', 'amount']);
+    expect(out.facts).toMatchObject({ name: 'Asha Rao', place: 'Pune' });
+    expect(JSON.stringify(out)).not.toContain('Prefers evenings');
+  });
+
+  it('name only: the name and nothing else, every required key still sent', () => {
+    const out = agentReservedAttempt(panel(), DISPLAY, policy({ customer_details: 'name_only' }));
+    expect(out.context).toEqual({ name: 'Asha Rao' });
+    expect(out.facts).toEqual({ name: 'Asha Rao', tiles: [], more: [] });
+    for (const key of ['phone_e164', 'context', 'prior_attempts'] as const) expect(out).toHaveProperty(key);
+  });
+
+  it('past outcomes off drops the contact\'s latest promise (it may be another agent\'s)', () => {
+    expect(agentReservedAttempt(panel(), DISPLAY, policy({ past_outcomes: false }))).not.toHaveProperty('promise');
+    expect(agentReservedAttempt(panel(), DISPLAY, policy())).toHaveProperty('promise');
+  });
+});
+
+describe('agentPriorAttempts (call history, past outcomes, recordings)', () => {
+  const rows = [row(1, OTHER), row(2, ME), row(3, null), row(4, OTHER), row(5, ME)];
+
+  it('off sends none; last 3 the newest three; full every row read', () => {
+    expect(agentPriorAttempts(rows, policy({ call_history: 'off' }), ME)).toEqual([]);
+    expect(agentPriorAttempts(rows, policy({ call_history: 'last_3' }), ME).map((p) => p.attempt_id)).toEqual(['a1', 'a2', 'a3']);
+    expect(agentPriorAttempts(rows, policy(), ME)).toHaveLength(5);
+  });
+
+  it('each row says who took it, "by me" for the agent, its id and type', () => {
+    const out = agentPriorAttempts(rows, policy(), ME);
+    expect(out[0]).toMatchObject({ attempt_id: 'a1', call_type: 'dialler', agent_name: 'Ravi', by_me: false });
+    expect(out[1]).toMatchObject({ attempt_id: 'a2', agent_name: 'Me', by_me: true });
+    expect(out[2]).toMatchObject({ agent_name: null, by_me: false });
+  });
+
+  it('past outcomes off: another agent\'s outcome code, notes and promise go; the agent\'s own stay', () => {
+    const out = agentPriorAttempts(rows, policy({ past_outcomes: false }), ME);
+    expect(out[0]).toMatchObject({ disposition_code: null, notes: null, outcome: 'connected' });
+    expect(out[0]).not.toHaveProperty('promise_date');
+    expect(out[1]).toMatchObject({ disposition_code: 'PTP', notes: 'note 2', promise_date: '2026-12-25' });
+  });
+
+  it('with no agent known (a pooled dial) no call is the agent\'s own', () => {
+    expect(agentPriorAttempts(rows, policy({ past_outcomes: false }), null).every((p) => p.by_me === false && p.notes === null)).toBe(true);
+  });
+
+  it('can_play: off none; own the agent\'s; all every call with a media leg; none where the campaign does not record', () => {
+    expect(agentPriorAttempts(rows, policy(), ME).some((p) => p.can_play)).toBe(false);
+    expect(agentPriorAttempts(rows, policy({ recordings: 'own' }), ME).map((p) => p.can_play)).toEqual([false, true, false, false, true]);
+    expect(agentPriorAttempts(rows, policy({ recordings: 'all' }), ME).every((p) => p.can_play)).toBe(true);
+    expect(agentPriorAttempts([row(1, ME, { webrtc_call_id: null })], policy({ recordings: 'all' }), ME)[0]!.can_play).toBe(false);
+    expect(agentPriorAttempts(rows, policy({ recordings: 'all' }, { record_calls: false }), ME).some((p) => p.can_play)).toBe(false);
+  });
+});
+
+describe('the inbound match, the soft phone\'s contact and My customers', () => {
+  it('inbound: context reduced and masked; context and prior_attempts always present', () => {
+    const match = { contact_id: 'c', campaign_id: 'camp', campaign_name: 'C', contact_state: 'pending' as const, context: { ...CONTEXT }, context_display: DISPLAY, prior_attempts: [] };
+    const out = agentInboundMatch(match, policy({ customer_details: 'name_only' }, { phone_display: 'masked' }));
+    expect(out.context).toEqual({ name: 'Asha Rao' });
+    expect(out.prior_attempts).toEqual([]);
+    expect(agentInboundMatch(match, policy({}, { phone_display: 'masked' })).context['alt_mobile']).toBe('98••• ••233');
+  });
+
+  it('soft phone: the contact\'s context reduced; a list row without context untouched', () => {
+    const contact = { contact_id: 'c', state: 'pending' as const, claimed: true, context: { ...CONTEXT } };
+    expect(agentSoftphoneContact(contact, DISPLAY, policy({ customer_details: 'card_facts' })).context).toEqual({ name: 'Asha Rao', city: 'Pune', loan_no: 'LN-42', amount: '12500' });
+    const bare = { contact_id: 'c', state: 'pending' as const, claimed: true };
+    expect(agentSoftphoneContact(bare, DISPLAY, policy({ customer_details: 'name_only' }))).toBe(bare);
+  });
+
+  it('My customers: the number masked (always sent), the hero cut to the name under name only', () => {
+    const r = { phone_e164: '+919876543210', hero: [{ name: 'name', value: 'Asha Rao' }, { name: 'loan_no', value: 'LN-42' }] };
+    expect(agentMyContact(r, DISPLAY, policy({}, { phone_display: 'masked' }))).toEqual({ ...r, phone_e164: '98••• ••210' });
+    expect(agentMyContact(r, DISPLAY, policy({ customer_details: 'name_only' }))).toEqual({ phone_e164: '+919876543210', hero: [{ name: 'name', value: 'Asha Rao' }] });
+    expect(agentMyContact(r, DISPLAY, policy({ customer_details: 'card_facts' }))).toEqual(r);
+  });
+
+  it('agentCustomerView with all and full is the row as it came', () => {
+    expect(agentCustomerView(CONTEXT, DISPLAY, null, policy()).context).toEqual(CONTEXT);
+  });
+});

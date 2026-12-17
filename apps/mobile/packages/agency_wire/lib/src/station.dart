@@ -1567,6 +1567,11 @@ final class PriorAttempt {
     this.dialedAt,
     this.promiseDate,
     this.promiseAmount,
+    this.attemptId,
+    this.callType,
+    this.agentName,
+    this.byMe = false,
+    this.canPlay = false,
   }) : outcomeRaw = outcomeRaw ?? outcome?.wire;
 
   factory PriorAttempt.fromJson(Map<String, Object?> j) {
@@ -1583,6 +1588,12 @@ final class PriorAttempt {
       dialedAt: j.timeOrNull('dialed_at'),
       promiseDate: j.strOrNull('promise_date'),
       promiseAmount: j.strOrNull('promise_amount'),
+      // What agents can see (AV4, AV6): all optional, absent from an older server.
+      attemptId: j.strOrNull('attempt_id'),
+      callType: j.strOrNull('call_type'),
+      agentName: j.strOrNull('agent_name'),
+      byMe: j.boolOrNull('by_me') ?? false,
+      canPlay: j.boolOrNull('can_play') ?? false,
     );
   }
 
@@ -1601,9 +1612,27 @@ final class PriorAttempt {
   final String? promiseDate;
   final String? promiseAmount;
 
+  /// What agents can see (AV4): the attempt's id, the call's type (`dialler`
+  /// today), who took it and whether that was this agent ("You"). Null or
+  /// false from an older server.
+  final String? attemptId;
+  final String? callType;
+  final String? agentName;
+  final bool byMe;
+
+  /// AV6: the campaign lets this agent play the recording
+  /// (`GET /proxy/agency/my-recordings/dialler/:attempt_id`). The app does
+  /// not play it yet.
+  final bool canPlay;
+
   @override
   bool operator ==(Object other) =>
       other is PriorAttempt &&
+      other.attemptId == attemptId &&
+      other.callType == callType &&
+      other.agentName == agentName &&
+      other.byMe == byMe &&
+      other.canPlay == canPlay &&
       other.attemptNumber == attemptNumber &&
       other.outcomeRaw == outcomeRaw &&
       other.dispositionCode == dispositionCode &&
@@ -1627,6 +1656,10 @@ final class PriorAttempt {
     dialedAt,
     promiseDate,
     promiseAmount,
+    attemptId,
+    agentName,
+    byMe,
+    canPlay,
   );
 }
 

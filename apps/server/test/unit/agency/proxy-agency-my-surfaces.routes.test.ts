@@ -1343,12 +1343,13 @@ describe('withPhoneDisplays (agent station AS9): each my-attempts row\'s campaig
   it('reads the page\'s campaigns once, marks each row, and reads anything unexpected as full', async () => {
     const { withPhoneDisplays } = await import('../../../src/api/routes/proxy-agency-performance/per-agent.js');
     const read = vi.fn(async () => new Map([['c-1', 'masked'], ['c-2', 'blurred']]));
-    const body = { rows: [{ id: 'a1', campaign_id: 'c-1' }, { id: 'a2', campaign_id: 'c-2' }, { id: 'a3', campaign_id: 'c-1' }, { id: 'a4', campaign_id: 'c-9' }], next_cursor: null };
+    const body = { rows: [{ id: 'a1', campaign_id: 'c-1', phone_e164: '+919876543210' }, { id: 'a2', campaign_id: 'c-2' }, { id: 'a3', campaign_id: 'c-1' }, { id: 'a4', campaign_id: 'c-9' }], next_cursor: null };
     const out = await withPhoneDisplays(body, TENANT, 'acct', vi.fn(), read);
     expect(read).toHaveBeenCalledWith(TENANT, 'acct', ['c-1', 'c-2', 'c-9']);
     expect(out).toEqual({
       rows: [
-        { id: 'a1', campaign_id: 'c-1', phone_display: 'masked' },
+        // AV3: a masking campaign's number is sent masked, never in full.
+        { id: 'a1', campaign_id: 'c-1', phone_e164: '98••• ••210', phone_display: 'masked' },
         { id: 'a2', campaign_id: 'c-2', phone_display: 'full' },
         { id: 'a3', campaign_id: 'c-1', phone_display: 'masked' },
         { id: 'a4', campaign_id: 'c-9', phone_display: 'full' },
@@ -1357,11 +1358,13 @@ describe('withPhoneDisplays (agent station AS9): each my-attempts row\'s campaig
     });
   });
 
-  it('a failed read serves the rows as they came (never a 500), and a body that is not a page passes through', async () => {
+  it('a failed read masks every row (AV3, fail closed; never a 500), and a body that is not a page passes through', async () => {
     const { withPhoneDisplays } = await import('../../../src/api/routes/proxy-agency-performance/per-agent.js');
     const onError = vi.fn();
-    const body = { rows: [{ id: 'a1', campaign_id: 'c-1' }] };
-    expect(await withPhoneDisplays(body, TENANT, 'acct', onError, async () => { throw new Error('db down'); })).toBe(body);
+    const body = { rows: [{ id: 'a1', campaign_id: 'c-1', phone_e164: '+919876543210' }] };
+    expect(await withPhoneDisplays(body, TENANT, 'acct', onError, async () => { throw new Error('db down'); })).toEqual({
+      rows: [{ id: 'a1', campaign_id: 'c-1', phone_e164: '98••• ••210', phone_display: 'masked' }],
+    });
     expect(onError).toHaveBeenCalledOnce();
     const odd = { error: 'Bad Request' };
     expect(await withPhoneDisplays(odd, TENANT, 'acct', onError, vi.fn())).toBe(odd);
