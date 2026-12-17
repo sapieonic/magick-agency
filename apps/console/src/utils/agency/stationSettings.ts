@@ -1,5 +1,4 @@
 import {
-  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_CONTEXT_FIELD_TYPES,
   AGENCY_FACT_FIELDS_MAX,
   AGENCY_FACT_KEY_MAX_CHARS,
@@ -221,7 +220,7 @@ export function stationSettingsOf(campaign: AgencyCampaign, columns: readonly st
   return {
     dailyTarget: typeof target === 'number' ? String(target) : '',
     phoneDisplay: campaign.phone_display === 'masked' ? 'masked' : AGENCY_PHONE_DISPLAY_DEFAULT,
-    callTones: campaign.call_tones === false ? false : AGENCY_CALL_TONES_DEFAULT,
+    callTones: campaign.call_tones !== false,
     script: {
       opening: typeof script.opening === 'string' ? script.opening : '',
       steps: steps.map((step) => (isRecord(step) && typeof step.text === 'string' ? step.text : '')),

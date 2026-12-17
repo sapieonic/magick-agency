@@ -37,8 +37,7 @@ void main() {
   group('the get-ready tone on a campaign call', () {
     test('early binding: one tone on reserved, none on the bridge, none on the release', () {
       fakeAsync((async) {
-        final app = App(async)..start();
-        app.readyFrame('available');
+        final app = _joined(async);
         app.reserved('att-1');
         expect(app.engine.chimes, 1);
         expect(app.engine.lifecycle, containsAllInOrder(['startCall', 'arm', 'chime']),
@@ -53,8 +52,7 @@ void main() {
 
     test('back to back (predictive, late binding): bridged right behind reserved, one tone only', () {
       fakeAsync((async) {
-        final app = App(async)..start();
-        app.readyFrame('available');
+        final app = _joined(async);
         app.reserved('att-1');
         async.elapse(const Duration(milliseconds: 9));
         app.bridged('att-1');
@@ -66,8 +64,7 @@ void main() {
 
     test('once per attempt: one tone a call, and the next call rings again', () {
       fakeAsync((async) {
-        final app = App(async)..start();
-        app.readyFrame('available');
+        final app = _joined(async);
         app.reserved('att-1');
         expect(app.engine.chimes, 1);
         app.bridged('att-1');
@@ -80,8 +77,7 @@ void main() {
 
     test('a reconnect onto a call already under way plays nothing', () {
       fakeAsync((async) {
-        final app = App(async)..start();
-        app.readyFrame('available');
+        final app = _joined(async);
         _reconnect(app, state: 'on_call', active: {
           ...app.attemptJson('att-1'),
           'bridged_at': '2026-11-01T09:00:10.000Z',
@@ -95,8 +91,7 @@ void main() {
 
     test('a reconnect during the ring, then the bridge: nothing more', () {
       fakeAsync((async) {
-        final app = App(async)..start();
-        app.readyFrame('available');
+        final app = _joined(async);
         app.reserved('att-1');
         expect(app.engine.chimes, 1);
         _reconnect(app, state: 'available', active: {

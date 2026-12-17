@@ -223,16 +223,15 @@ export interface CueDispatcherOptions {
   /** 0–100. **0 is a permitted setting**, not an error. */
   volume: () => number;
   /**
-   * Whether the visual escalation applies — see `escalatedVisualActive`. Told whether the
-   * campaign has silenced this cue ({@link campaignTones}), which reads as a volume of 0.
+   * Whether the visual escalation applies — see `escalatedVisualActive`. Given the cue's
+   * effective volume: the agent's, or 0 when the campaign has turned its tones off.
    */
-  escalated: (context: { campaignSilenced: boolean }) => boolean;
+  escalated: (volume: number) => boolean;
   /**
-   * The campaign's `call_tones` (AS24), read at fire time. `false`: the station's own cues
-   * (`get_ready`, `connect`, `disconnect` on a campaign call) make no sound, whatever the agent's
-   * volume, and the flash on *auto* treats them as silent. An inbound call's cues are not the
-   * campaign's: the chime and its connect and hang-up follow the agent's own setting. Absent reads
-   * as `true`. Read through a function so the dispatcher keeps one identity (`useAgencyCues`).
+   * The campaign's `call_tones` (AS24), read at fire time. `false`: a campaign call's cues play
+   * at volume 0, whatever the agent's own, so they make no sound and the flash on *auto* carries
+   * them. An inbound call's cues are not the campaign's. Absent reads as `true`. Read through a
+   * function so the dispatcher keeps one identity (`useAgencyCues`).
    */
   campaignTones?: () => boolean;
   /** `performance.now()`, injected so the lag assertion is deterministic. */
@@ -309,8 +308,6 @@ export class CueDispatcher {
   private readonly rung = new Set<string>();
   /** Inbound calls seen `offered` in this tab: only those may sound connect. */
   private readonly inboundOffered = new Set<string>();
-  /** Every inbound call id seen in this tab: its cues are not the campaign's (AS24). */
-  private readonly inboundIds = new Set<string>();
   /** `get_ready` cues held for {@link GET_READY_HOLD_MS}, by attempt. */
   private readonly pendingReady = new Map<string, unknown>();
   private readonly timer: CueTimer;
@@ -333,21 +330,23 @@ export class CueDispatcher {
     remember(this.readied, attemptId);
     const handle = this.timer.set(() => {
       if (!this.pendingReady.delete(attemptId)) return;
-      this.fire('get_ready', attemptId, null);
+      this.fire('get_ready', attemptId, null, true);
     }, GET_READY_HOLD_MS);
     this.pendingReady.set(attemptId, handle);
   }
 
   /** Drop a held `get_ready`, if one is held. */
   private cancelReady(attemptId: string): void {
-    if (!this.pendingReady.has(attemptId)) return;
-    this.timer.clear(this.pendingReady.get(attemptId));
+    const handle = this.pendingReady.get(attemptId);
+    if (handle === undefined) return;
+    this.timer.clear(handle);
     this.pendingReady.delete(attemptId);
   }
 
   /** Drop every held cue. Call when the dispatcher's owner goes away (the page unmounts). */
   dispose(): void {
-    for (const id of [...this.pendingReady.keys()]) this.cancelReady(id);
+    for (const handle of this.pendingReady.values()) this.timer.clear(handle);
+    this.pendingReady.clear();
   }
 
   /**
@@ -358,6 +357,16 @@ export class CueDispatcher {
    *   read back off the clock it is supposed to be checking.
    */
   onBridged(attemptId: string, frameReceivedAt: number): void {
+    this.bridge(attemptId, frameReceivedAt, true);
+  }
+
+  /** `released` — falling pair, **only if this attempt actually bridged**. */
+  onReleased(attemptId: string): void {
+    this.release(attemptId, true);
+  }
+
+  /** `campaign`: a campaign call's cue, which the campaign's tones setting governs (AS24). */
+  private bridge(attemptId: string, frameReceivedAt: number, campaign: boolean): void {
     // The customer is already on the line: the knocks still held would only overlap connect.
     this.cancelReady(attemptId);
     /**
@@ -367,17 +376,16 @@ export class CueDispatcher {
      */
     if (this.connected.has(attemptId)) return;
     remember(this.connected, attemptId);
-    this.fire('connect', attemptId, frameReceivedAt);
+    this.fire('connect', attemptId, frameReceivedAt, campaign);
   }
 
-  /** `released` — falling pair, **only if this attempt actually bridged**. */
-  onReleased(attemptId: string): void {
+  private release(attemptId: string, campaign: boolean): void {
     // Released inside the hold (cancelled before the customer was put through): nothing to ready for.
     this.cancelReady(attemptId);
     if (!this.connected.has(attemptId)) return;
     if (this.disconnected.has(attemptId)) return;
     remember(this.disconnected, attemptId);
-    this.fire('disconnect', attemptId, null);
+    this.fire('disconnect', attemptId, null, campaign);
   }
 
   /**
@@ -389,8 +397,10 @@ export class CueDispatcher {
    * nothing — and a `released` for this attempt must still be able to fall.
    */
   onRehydrated(attemptId: string, bridged: boolean): void {
-    if (bridged) this.cancelReady(attemptId);
-    if (bridged) remember(this.connected, attemptId);
+    if (bridged) {
+      this.cancelReady(attemptId);
+      remember(this.connected, attemptId);
+    }
     remember(this.readied, attemptId);
   }
 
@@ -410,36 +420,32 @@ export class CueDispatcher {
     call: { id: string; state: string; offered_at: string; bridged_at: string | null },
     frameReceivedAt: number,
   ): void {
-    remember(this.inboundIds, call.id);
+    // An inbound call's cues are the agent's own, never the campaign's tones setting (AS24).
     if (call.state === 'offered') {
       const key = `${call.id}@${call.offered_at}`;
       remember(this.inboundOffered, call.id);
       if (this.rung.has(key)) return;
       remember(this.rung, key);
-      this.fire('inbound_ring', call.id, null);
+      this.fire('inbound_ring', call.id, null, false);
       return;
     }
     if (call.state === 'connected') {
-      if (this.inboundOffered.has(call.id)) this.onBridged(call.id, frameReceivedAt);
+      if (this.inboundOffered.has(call.id)) this.bridge(call.id, frameReceivedAt, false);
       else this.onRehydrated(call.id, true);
       return;
     }
     if (call.state === 'ended') {
       if (call.bridged_at !== null && !this.inboundOffered.has(call.id)) this.onRehydrated(call.id, true);
-      this.onReleased(call.id);
+      this.release(call.id, false);
     }
   }
 
-  private fire(cue: CueName, attemptId: string, frameReceivedAt: number | null): void {
-    const volume = this.opts.volume();
-    /**
-     * The campaign has turned its call tones off (AS24): this cue makes no sound, and it is
-     * decided here, at fire time, so once per attempt, the rehydrate and the get-ready hold stay
-     * exactly as they are. Never an inbound call's cue: the chime is not the campaign's.
-     */
-    const campaignSilenced =
-      cue !== 'inbound_ring' && !this.inboundIds.has(attemptId) && this.opts.campaignTones?.() === false;
-    const escalated = this.opts.escalated({ campaignSilenced });
+  private fire(cue: CueName, attemptId: string, frameReceivedAt: number | null, campaign: boolean): void {
+    // A campaign that turned its tones off (AS24) plays its cues at volume 0: decided here, at
+    // fire time, so once per attempt, the rehydrate and the get-ready hold are untouched.
+    const silenced = campaign && this.opts.campaignTones?.() === false;
+    const volume = silenced ? 0 : this.opts.volume();
+    const escalated = this.opts.escalated(volume);
 
     /**
      * The visual channel fires **before** the audio, for **all three cues**: for an
@@ -462,7 +468,7 @@ export class CueDispatcher {
     // 0% is a permitted setting and switches the escalation on permanently. An
     // agent is allowed to work in silence; the console's job is to make that safe
     // rather than to argue with them.
-    const playable = !campaignSilenced && volume > 0 && this.opts.sink.audible();
+    const playable = volume > 0 && this.opts.sink.audible();
     if (playable) this.opts.sink.play(cue, volume / 100);
 
     if (cue !== 'connect') return;
@@ -473,17 +479,10 @@ export class CueDispatcher {
      * cue was audible — "muted" is itself the answer to that question.
      */
     const lag = frameReceivedAt === null ? 0 : Math.max(0, this.opts.now() - frameReceivedAt);
-    // Tones off by the campaign (AS24) says so, and whether the flash carried it instead.
-    const outcome = campaignSilenced
-      ? `silent campaign-tones-off${escalated ? ' escalated-visual' : ''}`
-      : playable
-        ? 'played'
-        : escalated
-          ? 'escalated-visual'
-          : 'silent';
+    const outcome = playable ? 'played' : escalated ? 'escalated-visual' : 'silent';
     this.opts.log(
       'cue:connect',
-      `attempt=${attemptId} lag=${Math.round(lag)}ms ${outcome}`,
+      `attempt=${attemptId} lag=${Math.round(lag)}ms ${outcome}${silenced ? ' campaign-tones-off' : ''}`,
     );
   }
 }
@@ -503,12 +502,10 @@ export function escalatedVisualActive(input: {
   setting: ConnectFlashSetting;
   volume: number;
   audible: boolean;
-  /** The campaign turned its call tones off (AS24): on *auto* that is a volume of 0. */
-  campaignSilenced?: boolean;
 }): boolean {
   if (input.setting === 'always') return true;
   if (input.setting === 'never') return false;
-  return input.volume === 0 || !input.audible || input.campaignSilenced === true;
+  return input.volume === 0 || !input.audible;
 }
 
 /**

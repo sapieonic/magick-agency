@@ -584,7 +584,7 @@ describe('a campaign with its call tones off (AS24), through real frames', () =>
     expect(ctx.oscillators).toEqual([]);
     // The agent still sees the call come: the flash on its auto setting, as at 0%.
     expect(flashAtConnect).toBe('att-1');
-    expect(cueEntries(view)[0]!.detail).toContain('silent campaign-tones-off');
+    expect(cueEntries(view)[0]!.detail).toContain('escalated-visual campaign-tones-off');
   });
 
   it('still chimes an inbound offer', async () => {

@@ -2929,7 +2929,7 @@ Campaign setup's rules (CS, `docs/campaign-setup.md`), pure, in `campaignSetup/`
 | `apps/console/src/__tests__/utils/agencyCompareTray.test.ts` | 23 |
 | `apps/console/src/__tests__/utils/agencyContext.test.ts` (the contact panel's reading of `context_display`; with AS19's facts the name and all four facts pinned (R2)) | 16 |
 | `apps/console/src/__tests__/utils/agencyCuePrefs.test.ts` | 6 |
-| `apps/console/src/__tests__/utils/agencyCues.test.ts` (with the inbound chime, and the get-ready hold of AS23) | 44 |
+| `apps/console/src/__tests__/utils/agencyCues.test.ts` (with the inbound chime, and the get-ready hold of AS23) | 43 |
 | `apps/console/src/__tests__/utils/agencyDiagnostics.test.ts` | 4 |
 | `apps/console/src/__tests__/utils/agencyDispositionForm.test.ts` | 26 |
 | `apps/console/src/__tests__/utils/agencyDispositionSubmit.test.ts` | 36 |

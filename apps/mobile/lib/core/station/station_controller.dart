@@ -819,7 +819,7 @@ class StationController extends Notifier<StationView?>
         // A resync restating a call is not a call arriving: never a tone for it, now or later.
         // Defensive: the server sends `reserved` once per attempt and restates a call only in
         // `ready.active_attempt`, so no `reserved` follows this for the same attempt today.
-        if (active != null) _markReadied(active.attemptId);
+        if (active != null) _rememberBounded(_readied, active.attemptId);
         final first = !_readySeen;
         _readySeen = true;
         _readyCount++;
@@ -3324,50 +3324,41 @@ class StationController extends Notifier<StationView?>
     // settled or connected, is not news.
     if (held == null || inboundOfferKey(held) != inboundOfferKey(call) || inboundPhase(held) != InboundPhase.offered) return;
     final key = inboundOfferKey(call);
-    if (!_chimed.add(key)) return;
-    if (_chimed.length > 64) _chimed.remove(_chimed.first);
+    if (!_rememberBounded(_chimed, key)) return;
     _calls.inboundOffered(call);
-    var sounds = true;
-    try {
-      sounds = ref.read(stationSoundsProvider)();
-    } catch (e) {
-      _log.warn('sounds preference unreadable', {'error': e.runtimeType.toString()});
-    }
     // A call answered from a ring (Mode B) has rung already, as a phone call.
-    if (sounds && !call.isPushOffer) s.audio.chime();
+    if (_soundsOn() && !call.isPushOffer) s.audio.chime();
   }
 
-  /// Remembers [attemptId] as told ([_readied]); false when it already was.
-  bool _markReadied(String attemptId) {
-    if (!_readied.add(attemptId)) return false;
-    if (_readied.length > 64) _readied.remove(_readied.first);
+  /// How many offers ([_chimed]) and attempts ([_readied]) are remembered, oldest dropped first.
+  static const _toldLimit = 64;
+
+  /// Adds [key] to [told], dropping the oldest past [_toldLimit]; false when it was already there.
+  static bool _rememberBounded(Set<String> told, String key) {
+    if (!told.add(key)) return false;
+    if (told.length > _toldLimit) told.remove(told.first);
     return true;
   }
 
-  /// The get-ready tone for a campaign call: once per attempt, on its `reserved` frame, so the
-  /// agent hears a call coming while looking anywhere in the app. Never on a resync (`ready`
-  /// restating the attempt marks it told) nor on a restated `reserved` (both defensive: the server
-  /// sends `reserved` once per attempt and never after a `ready` for it). One tone per call: the
-  /// connect (`on_call`) plays none, so a `bridged` right behind `reserved` (predictive, late
-  /// binding) cannot overlap it; there the customer is already on the line and the agent hears
-  /// the chime over their first words (the console plays connect alone then: AS23, pending
-  /// Manas). The engine's chime (the inbound one, so the two are not told apart by ear on the
-  /// app), mixed into the playout after the jitter buffer, so the customer never hears it. The Sounds setting can silence it; the vibration is
-  /// the station screen's and stays. A campaign whose supervisor turned call tones off
-  /// (`call_tones: false` at join, AS24) plays none, whatever Sounds says; the inbound chime is not
-  /// a call tone and stays.
+  /// Me → Sounds, read when a tone is due; an unreadable preference plays the tone.
+  bool _soundsOn() {
+    try {
+      return ref.read(stationSoundsProvider)();
+    } catch (e) {
+      _log.warn('sounds preference unreadable', {'error': e.runtimeType.toString()});
+      return true;
+    }
+  }
+
+  /// A campaign call's get-ready tone (AS23): the engine's chime, once per attempt on `reserved`,
+  /// never on a resync, under Me → Sounds, and none when the campaign's tones are off (AS24). The
+  /// connect plays no tone, so a back-to-back `bridged` cannot overlap it.
   void _getReadyFor(String attemptId) {
     final s = _s;
     if (s == null || _station.live?.attemptId != attemptId) return;
-    if (!_markReadied(attemptId)) return;
+    if (!_rememberBounded(_readied, attemptId)) return;
     if (s.hosted.bootstrap?.callTones == false) return;
-    var sounds = true;
-    try {
-      sounds = ref.read(stationSoundsProvider)();
-    } catch (e) {
-      _log.warn('sounds preference unreadable', {'error': e.runtimeType.toString()});
-    }
-    if (sounds) s.audio.chime();
+    if (_soundsOn()) s.audio.chime();
   }
 
   /// The catalog the outcome is saved against: the call's own, or the one rebuilt from a

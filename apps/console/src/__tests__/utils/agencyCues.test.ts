@@ -179,8 +179,8 @@ function buildDispatcher(
     timer,
     sink: { play: (cue, peakScale) => played.push({ cue, peakScale }), audible: () => audible },
     volume: () => volume,
-    escalated: ({ campaignSilenced }) =>
-      escalatedVisualActive({ setting: overrides.setting ?? 'auto', volume, audible, campaignSilenced }),
+    escalated: (effectiveVolume) =>
+      escalatedVisualActive({ setting: overrides.setting ?? 'auto', volume: effectiveVolume, audible }),
     ...(overrides.campaignTones ? { campaignTones: () => overrides.campaignTones!.on } : {}),
     /**
      * **The real clock, deliberately.** An earlier version injected a fake that
@@ -560,7 +560,7 @@ describe('a campaign with its call tones off (AS24)', () => {
     expect(h.played).toEqual([]);
     expect(h.escalations.map((e) => e.cue)).toEqual(['get_ready', 'connect', 'disconnect']);
     // The connect line says it was silent, and why.
-    expect(h.logs.find((l) => l.event === 'cue:connect')!.detail).toMatch(/ silent campaign-tones-off escalated-visual$/);
+    expect(h.logs.find((l) => l.event === 'cue:connect')!.detail).toMatch(/ escalated-visual campaign-tones-off$/);
   });
 
   it('keeps Never as never: no sound and no flash, and the log says silent', async () => {
@@ -823,11 +823,6 @@ describe('escalatedVisualActive', () => {
     expect(escalatedVisualActive({ setting: 'never', volume: 0, audible: false })).toBe(false);
   });
 
-  it('reads a cue the campaign silenced (AS24) as a volume of 0, and Never still as never', () => {
-    expect(escalatedVisualActive({ setting: 'auto', volume: 70, audible: true, campaignSilenced: true })).toBe(true);
-    expect(escalatedVisualActive({ setting: 'auto', volume: 70, audible: true, campaignSilenced: false })).toBe(false);
-    expect(escalatedVisualActive({ setting: 'never', volume: 70, audible: true, campaignSilenced: true })).toBe(false);
-  });
 });
 
 describe('WebAudioCueSink — the half that touches the hardware', () => {
