@@ -1,4 +1,5 @@
 import {
+  AGENCY_CALL_TONES_DEFAULT,
   AGENCY_CONTEXT_FIELD_TYPES,
   AGENCY_FACT_FIELDS_MAX,
   AGENCY_FACT_KEY_MAX_CHARS,
@@ -50,7 +51,7 @@ import { factDisplay } from './stationCustomer';
  * typed, and holds Save, as the break limits do. The server still has the last word, and its
  * refusal is shown on the field it names (`agent_script.opening`, `agent_script.steps[<i>].text`,
  * `context_display.roles.<role>`, `context_display.facts.<i>.<part>`,
- * `context_display.types.<column>`, `daily_target_calls`, `phone_display`).
+ * `context_display.types.<column>`, `daily_target_calls`, `phone_display`, `call_tones`).
  *
  * ── The card's facts (AS19) ──────────────────────────────────────────────────
  * The form always holds a list of facts. A campaign saved with `facts` opens with them; one saved
@@ -75,6 +76,8 @@ export interface StationSettingsForm {
   /** The daily target as typed: `''` for none. */
   dailyTarget: string;
   phoneDisplay: AgencyPhoneDisplay;
+  /** AS24: whether the campaign's calls play their call tones for its agents (absent: on). */
+  callTones: boolean;
   script: ScriptForm;
   facts: FactsForm;
 }
@@ -218,6 +221,7 @@ export function stationSettingsOf(campaign: AgencyCampaign, columns: readonly st
   return {
     dailyTarget: typeof target === 'number' ? String(target) : '',
     phoneDisplay: campaign.phone_display === 'masked' ? 'masked' : AGENCY_PHONE_DISPLAY_DEFAULT,
+    callTones: campaign.call_tones === false ? false : AGENCY_CALL_TONES_DEFAULT,
     script: {
       opening: typeof script.opening === 'string' ? script.opening : '',
       steps: steps.map((step) => (isRecord(step) && typeof step.text === 'string' ? step.text : '')),
@@ -972,6 +976,7 @@ export function stationChanges(saved: StationSettingsForm, now: StationSettingsF
   const changed: string[] = [];
   if (saved.dailyTarget.trim() !== now.dailyTarget.trim()) changed.push('dailyTarget');
   if (saved.phoneDisplay !== now.phoneDisplay) changed.push('phoneDisplay');
+  if (saved.callTones !== now.callTones) changed.push('callTones');
   if (!same(scriptPayload(saved.script), scriptPayload(now.script))) changed.push('script');
   if (factsChanged(saved.facts, now.facts)) changed.push('customerFacts');
   return changed;
@@ -1048,6 +1053,7 @@ export function stationPayload(
   return {
     ...(changed.has('dailyTarget') ? { daily_target_calls: dailyTargetPayload(now.dailyTarget) } : {}),
     ...(changed.has('phoneDisplay') ? { phone_display: now.phoneDisplay } : {}),
+    ...(changed.has('callTones') ? { call_tones: now.callTones } : {}),
     ...(plan.scriptSent ? { agent_script: scriptPayload(now.script) } : {}),
     ...(plan.displaySent
       ? {

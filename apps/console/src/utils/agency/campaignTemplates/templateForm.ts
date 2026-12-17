@@ -70,8 +70,11 @@ export interface TemplateForm {
   config: CampaignConfigState;
   recording: CampaignRecordingState;
   breakReasons: BreakReasonsForm;
-  /** The agent screen section: the target, the number display and the script (no card: a template holds none). */
-  station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; script: ScriptForm };
+  /**
+   * The agent screen section: the target, the number display, the call tones (AS24) and the script
+   * (no card: a template holds none).
+   */
+  station: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; callTones: boolean; script: ScriptForm };
   callerIds: string[];
   carrier: CarrierChoice;
 }
@@ -140,6 +143,7 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   analysis_profile_id: 'the call summary',
   agent_script: 'the script',
   phone_display: 'how the number is shown',
+  call_tones: 'the call tones',
   daily_target_calls: 'the daily target',
   abandonment_ceiling_pct: 'the abandonment limit',
   abandonment_grace_ms: 'the time for the audio to connect',
@@ -229,7 +233,12 @@ export function formOfConfig(config: AgencyCampaignTemplateConfig | Partial<Agen
     config: configFromCampaign(campaign),
     recording: recordingStateFromCampaign(campaign),
     breakReasons: breakReasonsFormOf(campaign.break_reasons),
-    station: { dailyTarget: station.dailyTarget, phoneDisplay: station.phoneDisplay, script: station.script },
+    station: {
+      dailyTarget: station.dailyTarget,
+      phoneDisplay: station.phoneDisplay,
+      callTones: station.callTones,
+      script: station.script,
+    },
     callerIds: [...(campaign.caller_ids ?? [])],
     carrier: carrierOfCampaign(campaign),
   };
@@ -272,6 +281,7 @@ export function campaignFieldsOfForm(form: TemplateForm): Partial<AgencyCampaign
     break_reasons: breakReasonsValue(form.breakReasons),
     agent_script: scriptPayload(form.station.script),
     phone_display: form.station.phoneDisplay,
+    call_tones: form.station.callTones,
     daily_target_calls: dailyTargetPayload(form.station.dailyTarget),
     caller_ids: [...form.callerIds],
     telephony_provider: form.carrier.telephony_provider,

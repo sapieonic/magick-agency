@@ -1364,7 +1364,7 @@ function StationScreen({
         onNo={() => setStopAsk(null)}
       />
       <StationDialog open={soundOpen} onClose={() => setSoundOpen(false)} title={STATION_COPY.soundTitle} small testId="station-sound">
-        <CueSettingsFields prefs={cons.cuePrefs} onChange={cons.setCuePrefs} />
+        <CueSettingsFields prefs={cons.cuePrefs} onChange={cons.setCuePrefs} campaignTonesOff={!cons.campaignTones} />
         <div className={stationStyles.dialogFoot}>
           <button type="button" className={`${stationStyles.btn} ${stationStyles.btnBig} ${stationStyles.btnGo}`} onClick={() => setSoundOpen(false)}>
             {STATION_COPY.messageOk}

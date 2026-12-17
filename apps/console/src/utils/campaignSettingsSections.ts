@@ -93,7 +93,8 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
   },
   {
     // The agent screen's switches (CS14): wrap-up time, recording, the call summary, the number
-    // display (AS9) and the daily target (AS6). Wrap-up's auto return is under Advanced.
+    // display (AS9), the call tones (AS24) and the daily target (AS6). Wrap-up's auto return is
+    // under Advanced.
     id: 'recording',
     label: 'Agent screen and recording',
     tab: 'agents',
@@ -101,6 +102,7 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
       'record', 'recording', 'call recording', 'call summary', 'summary', 'summary profile', 'analysis profile', 'transcript',
       'wrap-up', 'wrapup', 'after-call work', 'auto return', 'daily target', 'target', 'calls a day', 'goal', 'phone number',
       'full number', 'hidden number', 'mask', 'masked', 'hide number',
+      'call tones', 'tone', 'tones', 'sound', 'sounds', 'beep', 'chime', 'silent', 'mute',
     ],
   },
   {

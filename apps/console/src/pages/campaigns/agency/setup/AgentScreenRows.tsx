@@ -201,17 +201,32 @@ export function RecordingRows({
   );
 }
 
+/** A change to the agent screen's rows. */
+export interface AgentScreenPatch {
+  dailyTarget?: string;
+  phoneDisplay?: AgencyPhoneDisplay;
+  callTones?: boolean;
+}
+
+/** "Call tones" (AS24): what agents get with the campaign's call tones on, and with them off. */
+export const CALL_TONES_ON_HINT =
+  'Agents hear a tone when a call is coming to them. Each agent can still turn tones down for themselves.';
+export const CALL_TONES_OFF_HINT =
+  'No tones for this campaign’s calls, whatever each agent’s own setting. Agents still see the call on screen, and inbound calls still ring.';
+
 export interface AgentScreenRowsProps {
   dailyTarget: string;
   phoneDisplay: AgencyPhoneDisplay;
-  onChange: (patch: { dailyTarget?: string; phoneDisplay?: AgencyPhoneDisplay }) => void;
+  /** AS24: whether the campaign's calls play their call tones for its agents. */
+  callTones: boolean;
+  onChange: (patch: AgentScreenPatch) => void;
   errors: ConfigFieldErrors;
   readOnly?: boolean;
   badge?: ReactNode;
 }
 
-/** "Show full phone number to agents" and "Daily target for each agent". */
-export function AgentScreenRows({ dailyTarget, phoneDisplay, onChange, errors, readOnly = false, badge }: AgentScreenRowsProps) {
+/** "Show full phone number to agents", "Call tones" and "Daily target for each agent". */
+export function AgentScreenRows({ dailyTarget, phoneDisplay, callTones, onChange, errors, readOnly = false, badge }: AgentScreenRowsProps) {
   return (
     <>
       <SwitchRow
@@ -226,6 +241,17 @@ export function AgentScreenRows({ dailyTarget, phoneDisplay, onChange, errors, r
         badge={badge}
       />
       {errors.render('phone_display')}
+
+      <SwitchRow
+        label="Call tones"
+        hint={callTones ? CALL_TONES_ON_HINT : CALL_TONES_OFF_HINT}
+        checked={callTones}
+        onChange={(on) => onChange({ callTones: on })}
+        disabled={readOnly}
+        testId="call-tones-row"
+        badge={badge}
+      />
+      {errors.render('call_tones')}
 
       <SwitchRow
         label="Daily target for each agent"

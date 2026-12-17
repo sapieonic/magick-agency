@@ -164,6 +164,8 @@ function buildDispatcher(
      * the vibrate moved back outside the branch, which is the whole defect.
      */
     nav?: Pick<Navigator, 'vibrate'>;
+    /** The campaign's `call_tones` (AS24), read at fire time; left out, the option is not passed. */
+    campaignTones?: { on: boolean };
   } = {},
 ): { dispatcher: CueDispatcher; h: Harness } {
   const played: Array<{ cue: CueName; peakScale: number }> = [];
@@ -177,8 +179,9 @@ function buildDispatcher(
     timer,
     sink: { play: (cue, peakScale) => played.push({ cue, peakScale }), audible: () => audible },
     volume: () => volume,
-    escalated: () =>
-      escalatedVisualActive({ setting: overrides.setting ?? 'auto', volume, audible }),
+    escalated: ({ campaignSilenced }) =>
+      escalatedVisualActive({ setting: overrides.setting ?? 'auto', volume, audible, campaignSilenced }),
+    ...(overrides.campaignTones ? { campaignTones: () => overrides.campaignTones!.on } : {}),
     /**
      * **The real clock, deliberately.** An earlier version injected a fake that
      * advanced 12ms per read, which made the lag a comparison between a fake clock
@@ -531,6 +534,95 @@ describe('get-ready is held, so a bridge right behind it is heard as connect alo
   });
 });
 
+describe('a campaign with its call tones off (AS24)', () => {
+  const RELEASED = {
+    event: 'released',
+    attempt_id: 'att-1',
+    reason: 'remote_hangup',
+    requires_disposition: true,
+    message: 'Call ended.',
+  };
+  /** Reserved, the hold, bridged, released: a whole early-bound call. */
+  function wholeCall(h: Harness) {
+    act(() => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      h.elapse(GET_READY_HOLD_MS);
+      latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
+      latest().emit(RELEASED);
+    });
+  }
+
+  it('plays none of the three, whatever the agent’s volume, and flashes each on auto as at 0%', async () => {
+    const { dispatcher, h } = buildDispatcher({ volume: 100, campaignTones: { on: false } });
+    await station(dispatcher);
+    wholeCall(h);
+
+    expect(h.played).toEqual([]);
+    expect(h.escalations.map((e) => e.cue)).toEqual(['get_ready', 'connect', 'disconnect']);
+    // The connect line says it was silent, and why.
+    expect(h.logs.find((l) => l.event === 'cue:connect')!.detail).toMatch(/ silent campaign-tones-off escalated-visual$/);
+  });
+
+  it('keeps Never as never: no sound and no flash, and the log says silent', async () => {
+    const { dispatcher, h } = buildDispatcher({ setting: 'never', campaignTones: { on: false } });
+    await station(dispatcher);
+    wholeCall(h);
+
+    expect(h.played).toEqual([]);
+    expect(h.escalations).toEqual([]);
+    expect(h.logs.find((l) => l.event === 'cue:connect')!.detail).toMatch(/ silent campaign-tones-off$/);
+  });
+
+  it('keeps the hold and once per attempt: back to back is one connect flash, a restated bridge none', async () => {
+    const { dispatcher, h } = buildDispatcher({ campaignTones: { on: false } });
+    await station(dispatcher);
+    act(() => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      h.elapse(9);
+      latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
+      latest().emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-08-11T10:00:04Z' });
+    });
+    h.elapse(GET_READY_HOLD_MS * 10);
+
+    expect(h.played).toEqual([]);
+    expect(h.escalations.map((e) => e.cue)).toEqual(['connect']);
+  });
+
+  it('still chimes an inbound offer, and sounds that call’s connect and disconnect', async () => {
+    const { dispatcher, h } = buildDispatcher({ campaignTones: { on: false } });
+    await station(dispatcher);
+    act(() => {
+      latest().emit({ event: 'inbound_call', call: inboundCall() });
+      latest().emit({ event: 'inbound_call', call: connected() });
+      latest().emit({ event: 'inbound_call', call: owing() });
+    });
+    expect(h.played.map((p) => p.cue)).toEqual(['inbound_ring', 'connect', 'disconnect']);
+    expect(h.logs.find((l) => l.event === 'cue:connect')!.detail).toMatch(/ played$/);
+  });
+
+  it('is read when the cue fires: tones turned on again sound the next call', async () => {
+    const tones = { on: false };
+    const { dispatcher, h } = buildDispatcher({ campaignTones: tones });
+    await station(dispatcher);
+    act(() => latest().emit({ event: 'reserved', attempt: ATTEMPT }));
+    // The hold reads it at the end of the window, not at the frame.
+    tones.on = true;
+    h.elapse(GET_READY_HOLD_MS);
+    expect(h.played.map((p) => p.cue)).toEqual(['get_ready']);
+  });
+
+  it('with the tones on, or the option left out, plays all three as before', async () => {
+    for (const campaignTones of [{ on: true }, undefined]) {
+      const { dispatcher, h } = buildDispatcher({ campaignTones });
+      await station(dispatcher);
+      wholeCall(h);
+      expect(h.played.map((p) => p.cue)).toEqual(['get_ready', 'connect', 'disconnect']);
+      expect(h.escalations).toEqual([]);
+      expect(h.logs.find((l) => l.event === 'cue:connect')!.detail).toMatch(/ played$/);
+    }
+  });
+});
+
 describe('the disconnect cue only reports something that happened', () => {
   it('falls after a call that bridged', async () => {
     const { dispatcher, h } = buildDispatcher();
@@ -729,6 +821,12 @@ describe('escalatedVisualActive', () => {
     // `Never` with no audio at all, which is a choice they are allowed to make.
     expect(escalatedVisualActive({ setting: 'always', volume: 70, audible: true })).toBe(true);
     expect(escalatedVisualActive({ setting: 'never', volume: 0, audible: false })).toBe(false);
+  });
+
+  it('reads a cue the campaign silenced (AS24) as a volume of 0, and Never still as never', () => {
+    expect(escalatedVisualActive({ setting: 'auto', volume: 70, audible: true, campaignSilenced: true })).toBe(true);
+    expect(escalatedVisualActive({ setting: 'auto', volume: 70, audible: true, campaignSilenced: false })).toBe(false);
+    expect(escalatedVisualActive({ setting: 'never', volume: 70, audible: true, campaignSilenced: true })).toBe(false);
   });
 });
 

@@ -26,6 +26,7 @@ describe('setupStepOfField', () => {
     ['break_reasons[1].icon', 'agents'],
     ['daily_target_calls', 'agents'],
     ['phone_display', 'agents'],
+    ['call_tones', 'agents'],
     ['telephony_provider', 'basics'],
     ['disposition_catalog', 'purpose'],
     ['agent_script.opening', 'purpose'],

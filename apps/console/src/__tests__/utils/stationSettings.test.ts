@@ -60,7 +60,7 @@ const facts = (over: Partial<FactsForm> = {}): FactsForm => ({ name: '', place: 
 const ctx = (over: { hidden?: string[]; uploaded?: string[] } = {}) => ({ hidden: [], uploaded: [], ...over });
 
 function form(over: Partial<StationSettingsForm> = {}): StationSettingsForm {
-  return { dailyTarget: '', phoneDisplay: 'full', script: { opening: '', steps: [] }, facts: facts(), ...over };
+  return { dailyTarget: '', phoneDisplay: 'full', callTones: true, script: { opening: '', steps: [] }, facts: facts(), ...over };
 }
 
 describe('stationSettingsOf', () => {
@@ -81,6 +81,13 @@ describe('stationSettingsOf', () => {
       script: { opening: 'Hello {name}', steps: ['Ask', 'Close'] },
       facts: { name: 'Borrower', place: 'City', list, types: { Due: 'money', Ph: 'phone', Ok: 'yes_no', N: 'number' }, moreHidden: [] },
     }));
+  });
+
+  it('reads the call tones as stored, and anything but false as on (AS24)', () => {
+    expect(stationSettingsOf(campaign({ call_tones: false })).callTones).toBe(false);
+    expect(stationSettingsOf(campaign({ call_tones: true })).callTones).toBe(true);
+    expect(stationSettingsOf(campaign()).callTones).toBe(true);
+    expect(stationSettingsOf(campaign({ call_tones: 'no' as never })).callTones).toBe(true);
   });
 
   it('reads anything malformed as unset, never failing the page', () => {
@@ -529,15 +536,18 @@ describe('what a save sends, and what holds it', () => {
     expect(stationChanges(saved, form({
       dailyTarget: '',
       phoneDisplay: 'masked',
+      callTones: false,
       script: { opening: 'Hi', steps: ['a'] },
       facts: { ...card, types: { Due: 'date' } },
-    }))).toEqual(['dailyTarget', 'phoneDisplay', 'script', 'customerFacts']);
+    }))).toEqual(['dailyTarget', 'phoneDisplay', 'callTones', 'script', 'customerFacts']);
   });
 
   it('sends only what changed: null clears the target', () => {
     expect(stationPayload(saved, saved, storedNew)).toEqual({});
     expect(stationPayload(saved, { ...saved, dailyTarget: '' }, storedNew)).toEqual({ daily_target_calls: null });
     expect(stationPayload(saved, { ...saved, phoneDisplay: 'masked' }, storedNew)).toEqual({ phone_display: 'masked' });
+    expect(stationPayload(saved, { ...saved, callTones: false }, storedNew)).toEqual({ call_tones: false });
+    expect(stationPayload({ ...saved, callTones: false }, saved, storedNew)).toEqual({ call_tones: true });
     expect(stationPayload(saved, { ...saved, script: { opening: '', steps: [] } }, storedNew)).toEqual({ agent_script: {} });
   });
 

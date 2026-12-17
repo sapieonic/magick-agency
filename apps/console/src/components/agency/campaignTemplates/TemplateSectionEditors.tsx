@@ -171,6 +171,7 @@ export function TemplateSectionEditors({
             <AgentScreenRows
               dailyTarget={form.station.dailyTarget}
               phoneDisplay={form.station.phoneDisplay}
+              callTones={form.station.callTones}
               onChange={(patch) => onChange({ ...form, station: { ...form.station, ...patch } })}
               errors={errors}
             />

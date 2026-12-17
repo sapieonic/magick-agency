@@ -73,6 +73,9 @@ const FLASH_OPTIONS: ReadonlyArray<{
   },
 ];
 
+/** The Sound dialog's line when the campaign's call tones are off (AS24). */
+export const CAMPAIGN_TONES_OFF_LINE = 'Your supervisor has turned call tones off for these calls.';
+
 export function CueSettings({ prefs, onChange }: CueSettingsProps) {
   const [open, setOpen] = useState(false);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
@@ -200,9 +203,22 @@ export function CueSettingsFields({
   prefs,
   onChange,
   firstFieldRef,
-}: CueSettingsProps & { firstFieldRef?: RefObject<HTMLInputElement> }) {
+  campaignTonesOff = false,
+}: CueSettingsProps & {
+  firstFieldRef?: RefObject<HTMLInputElement>;
+  /**
+   * The campaign's supervisor turned its call tones off (AS24). Said in one line; the controls
+   * stay, since the volume still sets the inbound chime and the flash still shows.
+   */
+  campaignTonesOff?: boolean;
+}) {
   return (
     <>
+      {campaignTonesOff ? (
+        <p className={styles.campaignNote} data-testid="cue-campaign-tones-off">
+          {CAMPAIGN_TONES_OFF_LINE}
+        </p>
+      ) : null}
       {/*
         A real `fieldset`/`legend` and real radios. The group is one tab stop
         with arrow keys inside it and announces as "Flash on call events, 1 of

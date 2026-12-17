@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRulesRefusal } from '../../../hooks/useRulesRefusal';
 import { Link, useNavigate } from 'react-router-dom';
-import { AGENCY_PHONE_DISPLAY_DEFAULT, type AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
+import { AGENCY_CALL_TONES_DEFAULT, AGENCY_PHONE_DISPLAY_DEFAULT, type AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import { getErrorMessage, splitRequestId } from '@magick-agency/web-ui/errors';
 import { RequestId } from '@magick-agency/web-ui/components/RequestId';
 import { useTenant } from '../../../contexts/TenantContext';
@@ -132,16 +132,24 @@ import styles from './CampaignBuilderPage.module.css';
  */
 type BuilderForm = Omit<CampaignSettingsForm, 'carrier'> & { carrier: CarrierChoice | null };
 
-/** The agent screen's two settings step 4 offers (AS6, AS9): the daily target and the number display. */
+/**
+ * The agent screen's settings step 4 offers (AS6, AS9, AS24): the daily target, the number display
+ * and the call tones.
+ */
 interface AgentScreenForm {
   dailyTarget: string;
   phoneDisplay: AgencyPhoneDisplay;
+  callTones: boolean;
 }
 
 /** A new campaign records nothing and has no call summary until the operator picks them. */
 const NEW_CAMPAIGN_RECORDING: CampaignRecordingState = { record: false, profileId: NO_ANALYSIS_PROFILE };
-/** A new campaign has no daily target and shows the whole number, as the server's defaults. */
-const NEW_AGENT_SCREEN: AgentScreenForm = { dailyTarget: '', phoneDisplay: AGENCY_PHONE_DISPLAY_DEFAULT };
+/** A new campaign has no daily target, shows the whole number and plays its call tones, as the server's defaults. */
+const NEW_AGENT_SCREEN: AgentScreenForm = {
+  dailyTarget: '',
+  phoneDisplay: AGENCY_PHONE_DISPLAY_DEFAULT,
+  callTones: AGENCY_CALL_TONES_DEFAULT,
+};
 /** The built-in break reasons a new campaign is offered (LF20): sent only once a limit changes. */
 const NEW_BREAK_REASONS: BreakReasonsForm = breakReasonsFormOf(undefined);
 
@@ -615,6 +623,7 @@ export default function CampaignBuilderPage() {
       const heldBreaks = createdWithRef.current?.breakReasons ?? savedForm.breakReasons;
       const sendTarget = agentScreen.dailyTarget.trim() !== heldScreen.dailyTarget.trim();
       const sendDisplay = agentScreen.phoneDisplay !== heldScreen.phoneDisplay;
+      const sendTones = agentScreen.callTones !== heldScreen.callTones;
       const sendBreaks = heldBreaks !== undefined && !sameBreakLimits(heldBreaks, breakReasons);
       // A template's script changed (or fixed for the card) since the draft got it (CTC10).
       const scriptFields = template.draft.saveFields();
@@ -638,6 +647,7 @@ export default function CampaignBuilderPage() {
               : {}),
             ...(sendTarget ? { daily_target_calls: dailyTargetPayload(agentScreen.dailyTarget) } : {}),
             ...(sendDisplay ? { phone_display: agentScreen.phoneDisplay } : {}),
+            ...(sendTones ? { call_tones: agentScreen.callTones } : {}),
             ...(sendBreaks ? { break_reasons: breakReasonsPayload(breakReasons) } : {}),
             ...scriptFields,
           },
@@ -915,7 +925,8 @@ export default function CampaignBuilderPage() {
     agent screen, the ticks, or a roster upload not yet imported.
   */
   const agentScreenChanged = agentScreen.dailyTarget.trim() !== savedAgentScreen.dailyTarget.trim()
-    || agentScreen.phoneDisplay !== savedAgentScreen.phoneDisplay;
+    || agentScreen.phoneDisplay !== savedAgentScreen.phoneDisplay
+    || agentScreen.callTones !== savedAgentScreen.callTones;
   const settingsChanged = changedSettings(
     { ...savedForm, carrier: savedForm.carrier ?? carrier },
     { name, callerIds, carrier, recording, config, breakReasons },
@@ -1105,6 +1116,7 @@ export default function CampaignBuilderPage() {
               agentScreen={{
                 dailyTarget: agentScreen.dailyTarget,
                 phoneDisplay: agentScreen.phoneDisplay,
+                callTones: agentScreen.callTones,
                 onChange: (patch) => {
                   setAgentScreen((current) => ({ ...current, ...patch }));
                   markDirty();

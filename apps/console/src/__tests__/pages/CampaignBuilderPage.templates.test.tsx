@@ -415,6 +415,16 @@ describe('New campaign starts from a template (CS17)', () => {
     expect(lastPatch()).not.toHaveProperty('phone_display');
   });
 
+  it('carries the call tones turned off on the template’s create, and not again on the save after (AS24)', async () => {
+    await renderPage();
+    typeName();
+    goToStep('Agents & timing');
+    fireEvent.click(within(screen.getByTestId('call-tones-row')).getByRole('switch', { name: 'Call tones' }));
+    await save();
+    expect(createBody()).toMatchObject({ template_id: 'acc-1', call_tones: false });
+    expect(lastPatch()).not.toHaveProperty('call_tones');
+  });
+
   it('puts the agent screen back with its Reset', async () => {
     await renderPage();
     typeName();

@@ -55,16 +55,18 @@ export interface BuilderTemplateValues {
   /** The break limits (Agents & timing, under Advanced): the template's breaks section. */
   breakReasons: BreakReasonsForm;
   /**
-   * The daily target and the number display (Agents & timing's agent screen): with the script,
+   * The daily target, the number display and the call tones (Agents & timing's agent screen): with the script,
    * which this hook holds, the template's agent screen section.
    */
   agentScreen: BuilderAgentScreen;
 }
 
-/** The two agent screen settings New campaign's own step edits. */
+/** The agent screen settings New campaign's own step edits. */
 export interface BuilderAgentScreen {
   dailyTarget: string;
   phoneDisplay: AgencyPhoneDisplay;
+  /** AS24: the campaign's call tones. */
+  callTones: boolean;
 }
 
 export interface BuilderTemplateInput extends BuilderTemplateValues {
@@ -189,6 +191,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       break_reasons: builderFields.break_reasons,
       agent_script: builderFields.agent_script,
       phone_display: builderFields.phone_display,
+      call_tones: builderFields.call_tones,
       daily_target_calls: builderFields.daily_target_calls,
     };
   }, [
@@ -509,7 +512,12 @@ function typedForm(
     config: now.config,
     recording: now.recording,
     breakReasons: now.breakReasons,
-    station: { ...filled.station, dailyTarget: now.agentScreen.dailyTarget, phoneDisplay: now.agentScreen.phoneDisplay },
+    station: {
+      ...filled.station,
+      dailyTarget: now.agentScreen.dailyTarget,
+      phoneDisplay: now.agentScreen.phoneDisplay,
+      callTones: now.agentScreen.callTones,
+    },
     callerIds: now.callerIds,
     carrier: now.carrier,
   };
@@ -517,7 +525,7 @@ function typedForm(
 
 /** The agent screen settings the page holds, out of a form. */
 function agentScreenOf(form: TemplateForm): BuilderAgentScreen {
-  return { dailyTarget: form.station.dailyTarget, phoneDisplay: form.station.phoneDisplay };
+  return { dailyTarget: form.station.dailyTarget, phoneDisplay: form.station.phoneDisplay, callTones: form.station.callTones };
 }
 
 /** A card with no facts: the script editor's `facts` before the import saves one. */

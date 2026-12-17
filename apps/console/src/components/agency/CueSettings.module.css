@@ -118,3 +118,11 @@
   color: var(--text-muted);
   line-height: 1.35;
 }
+
+/* The campaign's call tones are off (AS24): one plain line above the controls. */
+.campaignNote {
+  margin: 0 0 var(--space-3, 12px);
+  font-size: var(--text-sm, 14px);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}

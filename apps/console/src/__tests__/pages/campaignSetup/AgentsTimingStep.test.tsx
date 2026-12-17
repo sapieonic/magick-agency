@@ -12,6 +12,7 @@ import { emptyCampaignConfig, type CampaignConfigState } from '../../../utils/ag
 import { NO_ANALYSIS_PROFILE, type CampaignRecordingState } from '../../../utils/agencyCampaignRecording';
 import type { StaffingAgent } from '../../../hooks/useCampaignStaffing';
 import type { CallAnalysisProfile } from '../../../types/call-analysis-profile';
+import { CALL_TONES_OFF_HINT, CALL_TONES_ON_HINT } from '../../../pages/campaigns/agency/setup/AgentScreenRows';
 
 /**
  * Step 4, Agents & timing (CS10–CS14), as a supervisor meets it: controlled, so each test drives
@@ -51,7 +52,7 @@ interface Seen {
   config: CampaignConfigState;
   selected: string[];
   recording: CampaignRecordingState;
-  screen: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay };
+  screen: { dailyTarget: string; phoneDisplay: AgencyPhoneDisplay; callTones: boolean };
 }
 
 function renderStep(options: HarnessOptions = {}) {
@@ -60,7 +61,7 @@ function renderStep(options: HarnessOptions = {}) {
     const [config, setConfig] = useState<CampaignConfigState>({ ...emptyCampaignConfig(), ...options.config });
     const [selected, setSelected] = useState<string[]>(options.selected ?? ['u-asha', 'u-ravi']);
     const [rec, setRec] = useState<CampaignRecordingState>(options.recordingState ?? { record: false, profileId: NO_ANALYSIS_PROFILE });
-    const [station, setStation] = useState<Seen['screen']>({ dailyTarget: '', phoneDisplay: 'full' });
+    const [station, setStation] = useState<Seen['screen']>({ dailyTarget: '', phoneDisplay: 'full', callTones: true });
     Object.assign(seen, { config, selected, recording: rec, screen: station });
     return (
       <AgentsTimingStep
@@ -289,6 +290,19 @@ describe('Agent screen', () => {
     const target = screen.getByRole('textbox', { name: 'Daily target for each agent' });
     fireEvent.change(target, { target: { value: '40' } });
     expect(seen.screen.dailyTarget).toBe('40');
+  });
+
+  it('turns the campaign’s call tones off and on, saying what agents get either way (AS24)', () => {
+    const seen = renderStep();
+    const sw = screen.getByRole('switch', { name: 'Call tones' });
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('call-tones-row').textContent).toContain(CALL_TONES_ON_HINT);
+    fireEvent.click(sw);
+    expect(seen.screen.callTones).toBe(false);
+    expect(screen.getByRole('switch', { name: 'Call tones' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('call-tones-row').textContent).toContain(CALL_TONES_OFF_HINT);
+    fireEvent.click(screen.getByRole('switch', { name: 'Call tones' }));
+    expect(seen.screen.callTones).toBe(true);
   });
 
   it('says what is wrong with a daily target as it is typed', () => {

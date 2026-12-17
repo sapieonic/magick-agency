@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, act, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
 const mocks = vi.hoisted(() => ({
@@ -966,5 +966,47 @@ describe('criterion (d) — the settings surface is reachable without a mouse', 
     );
     expect(element.style.getPropertyValue('--cue-pulse-duration')).toBe('180ms');
     expect(visualCueSignature('get_ready')).toBe('3x-still-540ms');
+  });
+});
+
+describe('a campaign with its call tones off (AS24)', () => {
+  beforeEach(() => {
+    mocks.createAgencySession.mockResolvedValue({ ...BOOTSTRAP, call_tones: false });
+  });
+
+  it('plays nothing at the agent’s own volume, and the screen still flashes each cue on auto', async () => {
+    await mounted();
+    await goAvailable();
+    const ctx = FakeAudioContext.cueContexts()[0]!;
+    expect(ctx.state).toBe('running');
+
+    await act(async () => {
+      latest().emit({ event: 'reserved', attempt: ATTEMPT });
+      vi.advanceTimersByTime(GET_READY_HOLD_MS);
+    });
+    expect(flash()!.dataset['cueFlash']).toBe('get_ready');
+    bridge();
+    expect(flash()!.dataset['cueFlash']).toBe('connect');
+    release();
+    expect(flash()!.dataset['cueFlash']).toBe('disconnect');
+    expect(ctx.oscillators).toEqual([]);
+  });
+
+  it('says so in ⋮ More › Sound, and leaves the controls there', async () => {
+    await mounted();
+    openSettings();
+    const dialog = screen.getByRole('dialog', { name: 'Sound and flash' });
+    expect(within(dialog).getByTestId('cue-campaign-tones-off').textContent).toBe(
+      'Your supervisor has turned call tones off for these calls.',
+    );
+    expect(within(dialog).getByLabelText('Cue volume')).toBeTruthy();
+    expect(within(dialog).getByRole('radio', { name: /never show the flash/i })).toBeTruthy();
+  });
+
+  it('says nothing of it when the campaign leaves the tones on', async () => {
+    mocks.createAgencySession.mockResolvedValue(BOOTSTRAP);
+    await mounted();
+    openSettings();
+    expect(screen.queryByTestId('cue-campaign-tones-off')).toBeNull();
   });
 });

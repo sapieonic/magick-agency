@@ -20,6 +20,7 @@ import {
   unlockAudioContext,
 } from '../utils/agencyWebAudioCueSink';
 import type { DiagnosticsSink } from '../utils/agencyDiagnostics';
+import { AGENCY_CALL_TONES_DEFAULT } from '@magick-agency/contracts/agency';
 
 /**
  * The connect cue, wired to a real speaker.
@@ -116,6 +117,13 @@ export function useAgencyCues(
    * keep one identity for the life of the hook (the console's does).
    */
   diagnostics: DiagnosticsSink,
+  /**
+   * The campaign's `call_tones` from the session bootstrap (AS24; absent reads as `true`). `false`
+   * silences the station's own cues whatever `prefs` say. Read by the dispatcher through a ref,
+   * rule 1 again: a value closed over would be the first render's, and a dispatcher rebuilt for it
+   * would reopen the station socket.
+   */
+  campaignTones: boolean = AGENCY_CALL_TONES_DEFAULT,
 ): AgencyCuesState {
   const ctxRef = useRef<ReturnType<typeof createUnlockedAudioContext>>(null);
   const [cueFlash, setCueFlash] = useState<CueFlash | null>(null);
@@ -137,6 +145,8 @@ export function useAgencyCues(
   );
   const prefsRef = useRef<CuePrefs>(prefs);
   prefsRef.current = prefs;
+  const campaignTonesRef = useRef(campaignTones);
+  campaignTonesRef.current = campaignTones;
 
   const setPrefs = useCallback((next: CuePrefs) => {
     const normalized = normalizeCuePrefs(next);
@@ -170,12 +180,14 @@ export function useAgencyCues(
     dispatcherRef.current = new CueDispatcher({
       sink,
       volume: () => prefsRef.current.volume,
-      escalated: () =>
+      escalated: ({ campaignSilenced }) =>
         escalatedVisualActive({
           setting: prefsRef.current.connectFlash,
           volume: prefsRef.current.volume,
           audible: sink.audible(),
+          campaignSilenced,
         }),
+      campaignTones: () => campaignTonesRef.current,
       now: () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
       log: (event, detail) => {
         diagnostics.push({ at: Date.now(), attemptId: null, event, detail });

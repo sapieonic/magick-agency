@@ -222,8 +222,19 @@ export interface CueDispatcherOptions {
   sink: CueSink;
   /** 0–100. **0 is a permitted setting**, not an error. */
   volume: () => number;
-  /** Whether the visual escalation applies — see `escalatedVisualActive`. */
-  escalated: () => boolean;
+  /**
+   * Whether the visual escalation applies — see `escalatedVisualActive`. Told whether the
+   * campaign has silenced this cue ({@link campaignTones}), which reads as a volume of 0.
+   */
+  escalated: (context: { campaignSilenced: boolean }) => boolean;
+  /**
+   * The campaign's `call_tones` (AS24), read at fire time. `false`: the station's own cues
+   * (`get_ready`, `connect`, `disconnect` on a campaign call) make no sound, whatever the agent's
+   * volume, and the flash on *auto* treats them as silent. An inbound call's cues are not the
+   * campaign's: the chime and its connect and hang-up follow the agent's own setting. Absent reads
+   * as `true`. Read through a function so the dispatcher keeps one identity (`useAgencyCues`).
+   */
+  campaignTones?: () => boolean;
   /** `performance.now()`, injected so the lag assertion is deterministic. */
   now: () => number;
   /** Writes to the diagnostics ring buffer. */
@@ -298,6 +309,8 @@ export class CueDispatcher {
   private readonly rung = new Set<string>();
   /** Inbound calls seen `offered` in this tab: only those may sound connect. */
   private readonly inboundOffered = new Set<string>();
+  /** Every inbound call id seen in this tab: its cues are not the campaign's (AS24). */
+  private readonly inboundIds = new Set<string>();
   /** `get_ready` cues held for {@link GET_READY_HOLD_MS}, by attempt. */
   private readonly pendingReady = new Map<string, unknown>();
   private readonly timer: CueTimer;
@@ -397,6 +410,7 @@ export class CueDispatcher {
     call: { id: string; state: string; offered_at: string; bridged_at: string | null },
     frameReceivedAt: number,
   ): void {
+    remember(this.inboundIds, call.id);
     if (call.state === 'offered') {
       const key = `${call.id}@${call.offered_at}`;
       remember(this.inboundOffered, call.id);
@@ -418,7 +432,14 @@ export class CueDispatcher {
 
   private fire(cue: CueName, attemptId: string, frameReceivedAt: number | null): void {
     const volume = this.opts.volume();
-    const escalated = this.opts.escalated();
+    /**
+     * The campaign has turned its call tones off (AS24): this cue makes no sound, and it is
+     * decided here, at fire time, so once per attempt, the rehydrate and the get-ready hold stay
+     * exactly as they are. Never an inbound call's cue: the chime is not the campaign's.
+     */
+    const campaignSilenced =
+      cue !== 'inbound_ring' && !this.inboundIds.has(attemptId) && this.opts.campaignTones?.() === false;
+    const escalated = this.opts.escalated({ campaignSilenced });
 
     /**
      * The visual channel fires **before** the audio, for **all three cues**: for an
@@ -441,7 +462,7 @@ export class CueDispatcher {
     // 0% is a permitted setting and switches the escalation on permanently. An
     // agent is allowed to work in silence; the console's job is to make that safe
     // rather than to argue with them.
-    const playable = volume > 0 && this.opts.sink.audible();
+    const playable = !campaignSilenced && volume > 0 && this.opts.sink.audible();
     if (playable) this.opts.sink.play(cue, volume / 100);
 
     if (cue !== 'connect') return;
@@ -452,9 +473,17 @@ export class CueDispatcher {
      * cue was audible — "muted" is itself the answer to that question.
      */
     const lag = frameReceivedAt === null ? 0 : Math.max(0, this.opts.now() - frameReceivedAt);
+    // Tones off by the campaign (AS24) says so, and whether the flash carried it instead.
+    const outcome = campaignSilenced
+      ? `silent campaign-tones-off${escalated ? ' escalated-visual' : ''}`
+      : playable
+        ? 'played'
+        : escalated
+          ? 'escalated-visual'
+          : 'silent';
     this.opts.log(
       'cue:connect',
-      `attempt=${attemptId} lag=${Math.round(lag)}ms ${playable ? 'played' : escalated ? 'escalated-visual' : 'silent'}`,
+      `attempt=${attemptId} lag=${Math.round(lag)}ms ${outcome}`,
     );
   }
 }
@@ -474,10 +503,12 @@ export function escalatedVisualActive(input: {
   setting: ConnectFlashSetting;
   volume: number;
   audible: boolean;
+  /** The campaign turned its call tones off (AS24): on *auto* that is a volume of 0. */
+  campaignSilenced?: boolean;
 }): boolean {
   if (input.setting === 'always') return true;
   if (input.setting === 'never') return false;
-  return input.volume === 0 || !input.audible;
+  return input.volume === 0 || !input.audible || input.campaignSilenced === true;
 }
 
 /**
