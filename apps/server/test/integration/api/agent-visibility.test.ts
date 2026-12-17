@@ -1,0 +1,400 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * What agents can see (docs/decisions.md AV) through the REAL app (`buildApp` with a real context:
+ * Postgres, Redis, the agency runtime; Firebase's token check is the one stub, and the recording
+ * proxy's carrier fetch, which this file does not test):
+ *
+ *  - the setting: PATCH, GET, the write's refusals (nothing written), an agent refused;
+ *  - My customers: the masked number, "Name only", the outcome filter (only the allowed codes, a
+ *    refused code, a campaign without the filter) and its counts on the summary;
+ *  - customer history: each call by its own campaign's policy ("Search a number" off, this
+ *    campaign's customers only, past outcomes off), a supervisor unaffected;
+ *  - the agent's recording route: every gate, each on its own, and the audit row of a play.
+ */
+
+const mocks = vi.hoisted(() => {
+  process.env['SUPER_ADMIN_JWT_SECRET'] = 'agent-visibility-secret-0123456789ab';
+  return { verifyIdToken: vi.fn() };
+});
+vi.mock('../../../src/auth/firebase.js', () => ({ initFirebase: vi.fn(), verifyIdToken: mocks.verifyIdToken }));
+// The carrier fetch is the proxy's own (tested in its suites): here a call that passed every gate
+// answers 200 with a marker.
+vi.mock('../../../src/utils/recording-proxy.js', () => ({
+  proxyCallRecording: vi.fn(async (_call: unknown, _req: unknown, reply: { code: (n: number) => { send: (b: string) => unknown } }) =>
+    reply.code(200).send('RECORDING-BYTES')),
+}));
+
+import { randomUUID } from 'node:crypto';
+import { getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
+import {
+  call, drainAudits, seedFloor, startLoadApp, stopLoadApp, verifyTestToken,
+  type Actor, type LoadApp, type TenantFloor,
+} from '../load/load-harness.js';
+import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
+import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
+
+let loaded: LoadApp;
+let floor: TenantFloor;
+let other: TenantFloor;
+const app = () => loaded.app;
+const pool = () => getTestPool();
+
+const SUP = () => floor.supervisors[0]!;
+const A = () => floor.agents[0]!;
+const B = () => floor.agents[1]!;
+const C = () => floor.agents[2]!; // staffed on nothing
+const ONE = () => floor.campaigns[0]!;
+const TWO = () => floor.campaigns[1]!;
+
+const NUMBER = '+919876543210';
+
+async function setVisibility(campaignId: string, v: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<void> {
+  const sets = Object.keys(extra).map((k, i) => `${k} = $${i + 3}`);
+  await pool().query(
+    `UPDATE agency_campaigns SET agent_visibility = $2::jsonb${sets.length ? `, ${sets.join(', ')}` : ''} WHERE id = $1`,
+    [campaignId, JSON.stringify(v), ...Object.values(extra)],
+  );
+  // The campaign row is read fresh by every reader under test; nothing to invalidate.
+}
+
+async function insert(table: string, cols: Record<string, unknown>): Promise<string> {
+  const id = (cols['id'] as string | undefined) ?? randomUUID();
+  const row = { id, ...cols };
+  const keys = Object.keys(row);
+  await pool().query(
+    `INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(', ')})`,
+    Object.values(row),
+  );
+  return id;
+}
+
+const contact = (campaignId: string, o: Record<string, unknown> = {}) => insert('agency_contacts', {
+  campaign_id: campaignId, tenant_id: floor.tenant, account_id: floor.account,
+  phone_e164: `+9198${Math.floor(Math.random() * 1e8).toString().padStart(8, '0')}`,
+  context: JSON.stringify({ name: 'Asha Rao', city: 'Pune', loan_no: 'LN-42' }), state: 'exhausted', attempt_count: 1, ...o,
+});
+
+const session = (campaignId: string, agent: Actor) => insert('agency_agent_sessions', {
+  tenant_id: floor.tenant, account_id: floor.account, campaign_id: campaignId, agent_user_id: agent.id, state: 'offline',
+  left_at: new Date(),
+});
+
+const attempt = (campaignId: string, contactId: string, sessionId: string, o: Record<string, unknown> = {}) => insert('agency_call_attempts', {
+  campaign_id: campaignId, contact_id: contactId, tenant_id: floor.tenant, account_id: floor.account,
+  attempt_number: 1, caller_id: '+919000000001', reserved_agent_id: sessionId, state: 'ended', outcome: 'connected',
+  dialed_at: new Date(Date.now() - 3_600_000), ended_at: new Date(Date.now() - 3_500_000), ...o,
+});
+
+const mediaLeg = (campaignId: string | null, o: Record<string, unknown> = {}) => insert('agency_calls', {
+  tenant_id: floor.tenant, account_id: floor.account, caller_id: '+919000000001', destination_phone: NUMBER,
+  campaign_id: campaignId, recording_url: 'https://recordings.example.com/r.mp3', ...o,
+});
+
+async function allowRecording(on: boolean): Promise<void> {
+  await pool().query(
+    `INSERT INTO account_settings (tenant_id, account_id, allow_recording) VALUES ($1, $2, $3)
+     ON CONFLICT (tenant_id, account_id) DO UPDATE SET allow_recording = EXCLUDED.allow_recording`,
+    [floor.tenant, floor.account, on],
+  );
+  // The settings row is cached per process (read-through, TTL): drop it, as the settings route does.
+  accountSettingsRepository.invalidate(floor.tenant, floor.account);
+}
+
+beforeAll(async () => {
+  mocks.verifyIdToken.mockImplementation(verifyTestToken);
+  loaded = await startLoadApp();
+  await truncateAll();
+  [floor, other] = (await seedFloor({ tenants: 2, agentsPerTenant: 3, supervisorsPerTenant: 1, campaignsPerTenant: 2, campaignStatus: 'running' })) as [TenantFloor, TenantFloor];
+  await pool().query(
+    `INSERT INTO feature_flag_overrides (flag_key, scope_type, tenant_id, value)
+     VALUES ('agency_contact_assignment_enabled', 'tenant', $1, 'true'::jsonb)`, [floor.tenant]);
+  await getFeatureFlagService().invalidate({ tenantId: floor.tenant });
+  // A and B are on campaign ONE; B also on TWO; C on nothing.
+  for (const [campaign, agent] of [[ONE(), A()], [ONE(), B()], [TWO(), B()]] as const) {
+    await pool().query(
+      'INSERT INTO agency_campaign_agents (tenant_id, account_id, campaign_id, user_id) VALUES ($1, $2, $3, $4)',
+      [floor.tenant, floor.account, campaign, agent.id]);
+  }
+});
+
+afterAll(async () => {
+  await stopLoadApp(loaded);
+});
+
+beforeEach(async () => {
+  for (const id of [ONE(), TWO()]) await setVisibility(id, {}, { phone_display: 'full', record_calls: true, context_display: '{}' });
+  await pool().query('DELETE FROM agency_call_attempts WHERE tenant_id = $1', [floor.tenant]);
+  await pool().query('DELETE FROM agency_contacts WHERE tenant_id = $1', [floor.tenant]);
+  await allowRecording(true);
+});
+
+describe('the setting (PATCH, GET)', () => {
+  it('a supervisor saves it, reads it back, and replaces it whole; {} is every default', async () => {
+    const value = { customer_details: 'card_facts', call_history: 'last_3', past_outcomes: false, recordings: 'own', outcome_filter: true, outcome_filter_codes: ['interested'], number_search: 'campaign' };
+    const patched = await call(app(), 'PATCH', `/proxy/agency/campaigns/${ONE()}`, SUP(), floor, { agent_visibility: value });
+    expect(patched.statusCode, patched.body).toBe(200);
+    expect(patched.json().agent_visibility).toEqual(value);
+    const read = await call(app(), 'GET', `/proxy/agency/campaigns/${ONE()}`, SUP(), floor);
+    expect(read.json().agent_visibility).toEqual(value);
+    const reset = await call(app(), 'PATCH', `/proxy/agency/campaigns/${ONE()}`, SUP(), floor, { agent_visibility: { recordings: 'all' } });
+    expect(reset.json().agent_visibility).toEqual({ recordings: 'all' });
+  });
+
+  it('refuses a bad value naming its field, and writes nothing', async () => {
+    await setVisibility(ONE(), { recordings: 'own' });
+    for (const bad of [{ recordings: 'mine' }, { colour: 'red' }, [], null, { outcome_filter_codes: ['a', 'a'] }]) {
+      const res = await call(app(), 'PATCH', `/proxy/agency/campaigns/${ONE()}`, SUP(), floor, { agent_visibility: bad });
+      expect(res.statusCode, JSON.stringify(bad)).toBe(400);
+      expect(res.body).toMatch(/agent_visibility/);
+    }
+    const { rows } = await pool().query('SELECT agent_visibility FROM agency_campaigns WHERE id = $1', [ONE()]);
+    expect(rows[0].agent_visibility).toEqual({ recordings: 'own' });
+  });
+
+  it('an agent cannot change it', async () => {
+    const res = await call(app(), 'PATCH', `/proxy/agency/campaigns/${ONE()}`, A(), floor, { agent_visibility: { recordings: 'all' } });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe('My customers', () => {
+  async function seedOwn(): Promise<void> {
+    for (const code of ['interested', 'interested', 'voicemail', 'callback']) {
+      await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: code });
+    }
+    await contact(ONE(), { assigned_user_id: B().id, assigned_at: new Date(), last_disposition: 'interested' });
+  }
+
+  it('the default: no outcome filter, the number in full, every hero column', async () => {
+    await seedOwn();
+    const summary = await call(app(), 'GET', `/proxy/agency/my-contacts/summary?campaign_id=${ONE()}`, A(), floor);
+    expect(summary.statusCode, summary.body).toBe(200);
+    expect(summary.json().outcome_filter).toBeNull();
+    const list = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor);
+    expect(list.json().rows).toHaveLength(4);
+    expect(list.json().rows[0].phone_e164).toMatch(/^\+9198\d{8}$/);
+    const refused = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&last_disposition=interested`, A(), floor);
+    expect(refused.statusCode).toBe(400);
+    expect(refused.body).toMatch(/not turned on the outcome filter/);
+  });
+
+  it('the outcome filter: only the allowed outcomes, their counts, and the filtered list', async () => {
+    await seedOwn();
+    await setVisibility(ONE(), { outcome_filter: true, outcome_filter_codes: ['voicemail', 'interested', 'gone'] });
+    const summary = await call(app(), 'GET', `/proxy/agency/my-contacts/summary?campaign_id=${ONE()}`, A(), floor);
+    // The catalog's order; a code the catalog no longer has is not offered; only A's contacts counted.
+    expect(summary.json().outcome_filter).toEqual({
+      outcomes: [{ code: 'interested', label: 'Interested', count: 2 }, { code: 'voicemail', label: 'Voicemail', count: 1 }],
+    });
+    const filtered = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&last_disposition=interested`, A(), floor);
+    expect(filtered.statusCode, filtered.body).toBe(200);
+    expect(filtered.json().rows.map((r: { last_disposition: string }) => r.last_disposition)).toEqual(['interested', 'interested']);
+    const both = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&last_disposition=interested&last_disposition=voicemail`, A(), floor);
+    expect(both.json().rows).toHaveLength(3);
+    const notAllowed = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&last_disposition=callback`, A(), floor);
+    expect(notAllowed.statusCode).toBe(400);
+    expect(notAllowed.body).toMatch(/only by the outcomes your supervisor has chosen/);
+  });
+
+  it('a masked campaign sends the number masked; "Name only" sends the name alone', async () => {
+    await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), phone_e164: NUMBER });
+    // A card that chose its facts: the hero is the name, then the facts (AS19).
+    await setVisibility(ONE(), { customer_details: 'name_only' }, {
+      phone_display: 'masked',
+      context_display: JSON.stringify({ roles: { name: 'name' }, facts: [{ column: 'loan_no', label: 'Loan', key: 'loan_no' }] }),
+    });
+    const list = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor);
+    const row = list.json().rows[0];
+    expect(row.phone_e164).toBe('98••• ••210');
+    expect(list.body).not.toContain('9876543210');
+    expect(row.hero).toEqual([{ name: 'name', value: 'Asha Rao' }]);
+  });
+});
+
+describe('customer history: each call by its own campaign', () => {
+  async function seedHistory() {
+    const c1 = await contact(ONE(), { phone_e164: NUMBER });
+    const c2 = await contact(TWO(), { phone_e164: NUMBER });
+    const sa = await session(ONE(), A());
+    const sb = await session(ONE(), B());
+    const sb2 = await session(TWO(), B());
+    const mine = await attempt(ONE(), c1, sa, { disposition_code: 'interested', notes: 'mine' });
+    const theirs = await attempt(ONE(), c1, sb, { disposition_code: 'voicemail', notes: 'theirs', attempt_number: 2 });
+    const onTwo = await attempt(TWO(), c2, sb2, { disposition_code: 'interested', notes: 'two' });
+    return { mine, theirs, onTwo };
+  }
+  const search = async (actor: Actor) => {
+    const res = await call(app(), 'POST', '/proxy/agency/customers/search', actor, floor, { by: 'phone', value: NUMBER, country: 'IN' });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json();
+  };
+  const calls = (body: { timeline: { entries: Array<Record<string, unknown>> } }) =>
+    body.timeline.entries.filter((e) => e['kind'] === 'campaign_call');
+
+  it('the defaults: an agent finds every campaign\'s calls (today\'s reach)', async () => {
+    const ids = await seedHistory();
+    const body = await search(A());
+    expect(calls(body).map((e) => e['attempt_id']).sort()).toEqual([ids.mine, ids.theirs, ids.onTwo].sort());
+  });
+
+  it('"Search a number" off hides that campaign from an agent, not from a supervisor', async () => {
+    const ids = await seedHistory();
+    await setVisibility(TWO(), { number_search: 'off' });
+    const agent = await search(A());
+    expect(calls(agent).map((e) => e['attempt_id'])).not.toContain(ids.onTwo);
+    expect(JSON.stringify(agent)).not.toContain(TWO());
+    const sup = await search(SUP());
+    expect(calls(sup).map((e) => e['attempt_id'])).toContain(ids.onTwo);
+  });
+
+  it('"This campaign\'s customers": only an agent staffed on it finds them', async () => {
+    const ids = await seedHistory();
+    await setVisibility(TWO(), { number_search: 'campaign' });
+    expect(calls(await search(A())).map((e) => e['attempt_id'])).not.toContain(ids.onTwo);
+    expect(calls(await search(B())).map((e) => e['attempt_id'])).toContain(ids.onTwo);
+  });
+
+  it('past outcomes off: another agent\'s outcome and notes are not sent; the agent\'s own are', async () => {
+    const ids = await seedHistory();
+    await setVisibility(ONE(), { past_outcomes: false });
+    const entries = calls(await search(A()));
+    const theirs = entries.find((e) => e['attempt_id'] === ids.theirs)!;
+    const mine = entries.find((e) => e['attempt_id'] === ids.mine)!;
+    expect(theirs).toMatchObject({ disposition_code: null, notes: null });
+    expect(mine).toMatchObject({ disposition_code: 'interested', notes: 'mine' });
+    // A supervisor reads them all.
+    const sup = calls(await search(SUP())).find((e) => e['attempt_id'] === ids.theirs)!;
+    expect(sup).toMatchObject({ disposition_code: 'voicemail', notes: 'theirs' });
+    expect(sup).not.toHaveProperty('agent_play');
+  });
+});
+
+describe('the soft phone\'s call detail', () => {
+  it('the agent\'s own call shows the contact as the tagged campaign lets agents see it; a supervisor sees it whole', async () => {
+    const c = await contact(ONE(), { phone_e164: NUMBER });
+    const sb = await session(ONE(), B());
+    await attempt(ONE(), c, sb, { disposition_code: 'voicemail', notes: 'theirs' });
+    const s = await insert('agency_agent_sessions', {
+      tenant_id: floor.tenant, account_id: floor.account, kind: 'softphone', campaign_id: null, agent_user_id: A().id, state: 'offline', left_at: new Date(),
+    });
+    const id = await insert('agency_manual_calls', {
+      tenant_id: floor.tenant, account_id: floor.account, session_id: s, agent_user_id: A().id, destination_e164: NUMBER,
+      caller_id: '+919000000001', campaign_id: ONE(), contact_id: c,
+    });
+    await setVisibility(ONE(), { customer_details: 'name_only', past_outcomes: false, call_history: 'last_3' });
+    const agent = await call(app(), 'GET', `/proxy/agency/softphone/calls/${id}`, A(), floor);
+    expect(agent.statusCode, agent.body).toBe(200);
+    const contactSeen = agent.json().call.contact;
+    expect(contactSeen.context).toEqual({ name: 'Asha Rao' });
+    expect(contactSeen.prior_attempts).toHaveLength(1);
+    expect(contactSeen.prior_attempts[0]).toMatchObject({ disposition_code: null, notes: null, by_me: false, call_type: 'dialler' });
+    expect(agent.body).not.toContain('LN-42');
+    const sup = await call(app(), 'GET', `/proxy/agency/softphone/calls/${id}`, SUP(), floor);
+    expect(sup.statusCode, sup.body).toBe(200);
+    expect(sup.json().call.contact.context).toMatchObject({ loan_no: 'LN-42' });
+    expect(sup.json().call.contact.prior_attempts[0]).toMatchObject({ disposition_code: 'voicemail', notes: 'theirs' });
+    // Call history off: none, the key still sent.
+    await setVisibility(ONE(), { call_history: 'off' });
+    const off = await call(app(), 'GET', `/proxy/agency/softphone/calls/${id}`, A(), floor);
+    expect(off.json().call.contact.prior_attempts).toEqual([]);
+  });
+});
+
+describe('GET /proxy/agency/my-recordings/:callType/:callId (every gate)', () => {
+  async function recorded(by: Actor, campaignId = ONE()) {
+    const c = await contact(campaignId, { phone_e164: NUMBER });
+    const s = await session(campaignId, by);
+    const leg = await mediaLeg(campaignId);
+    const id = await attempt(campaignId, c, s, { webrtc_call_id: leg });
+    return { id, leg };
+  }
+  const play = (actor: Actor, id: string, type = 'dialler', f = floor) =>
+    call(app(), 'GET', `/proxy/agency/my-recordings/${type}/${id}`, actor, f);
+
+  it('off (the default): refused, the agent\'s own call included', async () => {
+    const { id } = await recorded(A());
+    const res = await play(A(), id);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('recording_not_allowed');
+  });
+
+  it('"Their own calls": the agent who took it plays it, and the play is audited; another agent is refused', async () => {
+    const { id, leg } = await recorded(A());
+    await setVisibility(ONE(), { recordings: 'own' });
+    const ok = await play(A(), id);
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.body).toBe('RECORDING-BYTES');
+    await drainAudits();
+    const { rows } = await pool().query(
+      `SELECT action, resource_type, resource_id, campaign_id, details FROM platform_audit_log
+        WHERE tenant_id = $1 AND action = 'agency_call.recording_played_by_agent'`, [floor.tenant]);
+    expect(rows).toEqual([expect.objectContaining({
+      resource_type: 'agency_call', resource_id: leg, campaign_id: ONE(),
+      details: { call_type: 'dialler', call_id: id, recordings: 'own', own_call: true },
+    })]);
+    expect((await play(B(), id)).json().code).toBe('recording_not_allowed');
+  });
+
+  it('"All calls with this customer": an agent on the call\'s campaign plays it; one not on it is refused', async () => {
+    const { id } = await recorded(A());
+    await setVisibility(ONE(), { recordings: 'all' });
+    expect((await play(B(), id)).statusCode).toBe(200);
+    const res = await play(C(), id);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('recording_not_allowed');
+  });
+
+  it('a campaign that does not record its calls allows nothing', async () => {
+    const { id } = await recorded(A());
+    await setVisibility(ONE(), { recordings: 'all' }, { record_calls: false });
+    expect((await play(A(), id)).json().code).toBe('recording_not_allowed');
+  });
+
+  it('an account that does not allow recording: 403 capability_disabled', async () => {
+    const { id } = await recorded(A());
+    await setVisibility(ONE(), { recordings: 'own' });
+    await allowRecording(false);
+    const res = await play(A(), id);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('capability_disabled');
+  });
+
+  it('a purged media leg: 404 call_purged; none placed: 404 call_never_placed', async () => {
+    const { id, leg } = await recorded(A());
+    await setVisibility(ONE(), { recordings: 'own' });
+    await pool().query('DELETE FROM agency_calls WHERE id = $1', [leg]);
+    expect((await play(A(), id)).json().code).toBe('call_purged');
+    const c = await contact(ONE());
+    const unplaced = await attempt(ONE(), c, await session(ONE(), A()));
+    expect((await play(A(), unplaced)).json().code).toBe('call_never_placed');
+  });
+
+  it('a soft-phone call that asked for no recording: 404 no_recording', async () => {
+    await setVisibility(ONE(), { recordings: 'own' });
+    const s = await insert('agency_agent_sessions', {
+      tenant_id: floor.tenant, account_id: floor.account, kind: 'softphone', campaign_id: null, agent_user_id: A().id, state: 'offline', left_at: new Date(),
+    });
+    const id = await insert('agency_manual_calls', {
+      tenant_id: floor.tenant, account_id: floor.account, session_id: s, agent_user_id: A().id, destination_e164: NUMBER,
+      caller_id: '+919000000001', campaign_id: ONE(), recording_requested: false,
+    });
+    // A soft-phone media leg names its call and no campaign (0005's CHECK).
+    const leg = await mediaLeg(null, { origin: 'manual', manual_call_id: id });
+    await pool().query('UPDATE agency_manual_calls SET webrtc_call_id = $2 WHERE id = $1', [id, leg]);
+    const res = await play(A(), id, 'soft_phone');
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json().code).toBe('no_recording');
+    await pool().query('UPDATE agency_manual_calls SET recording_requested = true WHERE id = $1', [id]);
+    expect((await play(A(), id, 'soft_phone')).statusCode).toBe(200);
+  });
+
+  it('another tenant\'s call, an unknown type and a malformed id are all unknown (404)', async () => {
+    const { id } = await recorded(A());
+    await setVisibility(ONE(), { recordings: 'all' });
+    expect((await play(other.agents[0]!, id, 'dialler', other)).json().code).toBe('call_not_found');
+    expect((await play(A(), id, 'voicemail')).json().code).toBe('call_not_found');
+    expect((await play(A(), 'not-a-uuid')).json().code).toBe('call_not_found');
+    expect((await play(A(), id, 'inbound')).json().code).toBe('call_not_found');
+  });
+});
