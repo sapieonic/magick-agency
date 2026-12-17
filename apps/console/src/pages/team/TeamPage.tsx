@@ -17,6 +17,7 @@ import type { TenantMember } from '../../types/team';
 import { getRoleColor, getRoleLabel } from './teamRoles';
 import { InviteModal } from './InviteModal';
 import { ResendInviteModal } from './ResendInviteModal';
+import { MemberAccessModal } from './MemberAccessModal';
 import { MemberActionsMenu, errorMessage, memberName } from './MemberActionsMenu';
 import styles from './TeamPage.module.css';
 
@@ -125,6 +126,10 @@ export default function TeamPage() {
   const [removing, setRemoving] = useState(false);
   /** The member whose invitation is being re-issued. See {@link ResendInviteModal}. */
   const [resendFor, setResendFor] = useState<TenantMember | null>(null);
+  /** The member whose Account access panel is open (AC4). */
+  const [accessFor, setAccessFor] = useState<TenantMember | null>(null);
+  /** What the last access save did, said where the table is (cleared by the next action). */
+  const [notice, setNotice] = useState<string | null>(null);
   /** Why the last role change or removal failed; cleared by the next one that succeeds. */
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -210,9 +215,16 @@ export default function TeamPage() {
         description="Manage your team members and their access levels. Invite new users by email, assign roles to control what they can see and do, and remove members when needed."
         tips={[
           'Roles control access: agents take calls and follow up their own missed calls; viewers and operators see campaigns and results and can take calls too (the two roles are the same today); supervisors run an account; admins also create accounts and change people’s access across the organisation.',
+          'Account access (in a member’s ⋮ menu) chooses which accounts they can open and their role in each. Supervisors can add or remove agents in their own account.',
           'Invited users will receive an email with instructions to join your organisation.',
         ]}
       />
+
+      {notice && !actionError && (
+        <p className={styles.accessNote} role="status" data-testid="team-notice">
+          {notice}
+        </p>
+      )}
 
       {actionError && (
         <p className="error-text" role="alert" data-testid="team-action-error">
@@ -318,6 +330,7 @@ export default function TeamPage() {
                         onRoleChangeFailed={setActionError}
                         onRemoveClick={setConfirmRemove}
                         onResendClick={setResendFor}
+                        onAccessClick={(m) => { setNotice(null); setAccessFor(m); }}
                       />
                     </td>
                   </tr>
@@ -341,6 +354,20 @@ export default function TeamPage() {
           member={resendFor}
           onClose={() => setResendFor(null)}
           onResent={reload}
+        />
+      )}
+
+      {accessFor && (
+        <MemberAccessModal
+          member={accessFor}
+          currentRole={role}
+          onClose={() => setAccessFor(null)}
+          onSaved={(message) => {
+            setAccessFor(null);
+            setActionError(null);
+            setNotice(message);
+            reload();
+          }}
         />
       )}
 

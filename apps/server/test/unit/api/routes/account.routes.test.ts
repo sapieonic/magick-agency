@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   },
   audit: { log: vi.fn() },
   createTenantAccount: vi.fn(),
+  renameTenantAccount: vi.fn(),
+  invalidateAccountRecordCache: vi.fn(),
 }));
 
 // Auth/tenant-context stubbed — these tests are about the route's own
@@ -56,6 +58,10 @@ vi.mock('../../../../src/audit/platform/audit-logger.js', () => ({
 // route's job that is pinned: who may call, what is validated, what each outcome answers.
 vi.mock('../../../../src/api/routes/helpers/create-account.js', () => ({
   createTenantAccount: mocks.createTenantAccount,
+  renameTenantAccount: mocks.renameTenantAccount,
+}));
+vi.mock('../../../../src/services/tenant-name-resolver.js', () => ({
+  invalidateAccountRecordCache: mocks.invalidateAccountRecordCache,
 }));
 import Fastify from 'fastify';
 import { accountRoutes } from '../../../../src/api/routes/account.routes.js';
@@ -222,25 +228,52 @@ describe('account.routes — GET /accounts account-scope enforcement (sibling-ac
     vi.resetAllMocks();
   });
 
-  it('confines an account-scoped caller to their OWN account, not the whole tenant list', async () => {
-    // `account.read` proves the caller's ROLE only, and `findByTenantId` had
-    // no account predicate — an account-scoped `viewer` got every sibling
-    // account's full row, including `settings.default_pipeline`. The same
-    // enumeration the original PUT finding used, via a read instead of a write.
-    mocks.accountRepository.findByIdInTenant.mockResolvedValue(account({ id: 'acct-a', name: 'Mine' }));
+  it('confines an account-scoped caller to the accounts their OWN seats point at, not the whole tenant list', async () => {
+    // `account.read` proves the caller's ROLE only, and `findByTenantId` has no
+    // account predicate: an account-scoped `viewer` would get every sibling
+    // account's full row. The list is the caller's seats' accounts.
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { account_id: 'acct-a', role: 'viewer', status: 'active' },
+    ]);
+    mocks.accountRepository.findByIds.mockResolvedValue([account({ id: 'acct-a', name: 'Mine' })]);
     const app = await buildApp({ membership: { role: 'viewer', account_id: 'acct-a' } });
 
     const res = await app.inject({ method: 'GET', url: '/accounts' });
 
     expect(res.statusCode).toBe(200);
     expect(res.json().accounts).toEqual([expect.objectContaining({ id: 'acct-a', name: 'Mine' })]);
-    expect(mocks.accountRepository.findByIdInTenant).toHaveBeenCalledWith('acct-a', TENANT);
+    expect(mocks.membershipRepository.findByUserAndTenant).toHaveBeenCalledWith('user-1', TENANT);
+    expect(mocks.accountRepository.findByIds).toHaveBeenCalledWith(['acct-a'], TENANT);
     expect(mocks.accountRepository.findByTenantId).not.toHaveBeenCalled();
     await app.close();
   });
 
-  it('returns an empty list rather than throwing if the scoped account has since vanished', async () => {
-    mocks.accountRepository.findByIdInTenant.mockResolvedValue(null);
+  it('lists EVERY account a caller with two account seats holds, not only the selected one (AC11)', async () => {
+    // The switcher bug: the list used to follow the one seat the request selected
+    // (the oldest, with no X-Account-Id), so a supervisor on two accounts saw one.
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { account_id: 'acct-a', role: 'account_admin', status: 'active' },
+      { account_id: 'acct-b', role: 'viewer', status: 'active' },
+    ]);
+    mocks.accountRepository.findByIds.mockResolvedValue([
+      account({ id: 'acct-a', name: 'One' }),
+      account({ id: 'acct-b', name: 'Two' }),
+    ]);
+    const app = await buildApp({ membership: { role: 'account_admin', account_id: 'acct-a' } });
+
+    const res = await app.inject({ method: 'GET', url: '/accounts' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().accounts.map((a: { id: string }) => a.id)).toEqual(['acct-a', 'acct-b']);
+    expect(mocks.accountRepository.findByIds).toHaveBeenCalledWith(['acct-a', 'acct-b'], TENANT);
+    await app.close();
+  });
+
+  it('returns an empty list rather than throwing if the seats\' accounts have since vanished', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { account_id: 'acct-a', role: 'viewer', status: 'active' },
+    ]);
+    mocks.accountRepository.findByIds.mockResolvedValue([]);
     const app = await buildApp({ membership: { role: 'viewer', account_id: 'acct-a' } });
 
     const res = await app.inject({ method: 'GET', url: '/accounts' });
@@ -250,7 +283,10 @@ describe('account.routes — GET /accounts account-scope enforcement (sibling-ac
     await app.close();
   });
 
-  it('a TENANT-WIDE membership is unaffected — sees the full tenant list', async () => {
+  it('a TENANT-WIDE seat sees the full tenant list', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { account_id: null, role: 'viewer', status: 'active' },
+    ]);
     mocks.accountRepository.findByTenantId.mockResolvedValue([
       account({ id: 'acct-a', name: 'One' }),
       account({ id: 'acct-b', name: 'Two' }),
@@ -261,7 +297,7 @@ describe('account.routes — GET /accounts account-scope enforcement (sibling-ac
 
     expect(res.statusCode).toBe(200);
     expect(res.json().accounts).toHaveLength(2);
-    expect(mocks.accountRepository.findByIdInTenant).not.toHaveBeenCalled();
+    expect(mocks.accountRepository.findByIds).not.toHaveBeenCalled();
     await app.close();
   });
 });
@@ -392,5 +428,95 @@ describe('account.routes — POST /accounts', () => {
 
     expect(res.statusCode).toBe(500);
     expect(mocks.audit.log).not.toHaveBeenCalled();
+  });
+});
+
+/** `PUT /accounts/:id`: an organisation admin renames an account (AC1). */
+describe('account.routes — PUT /accounts/:id (rename)', () => {
+  const ACCOUNT_ID = '7d4f5b0e-3c1a-4a8e-9a55-2f3c4d5e6f70';
+  const renamed = account({ id: ACCOUNT_ID, name: 'Collections South' });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.renameTenantAccount.mockResolvedValue({ status: 'renamed', account: renamed, previousName: 'Collections North' });
+  });
+
+  async function put(membership: { role: string; account_id?: string | null }, body: unknown, id = ACCOUNT_ID) {
+    const app = await buildApp({ membership });
+    const res = await app.inject({ method: 'PUT', url: `/accounts/${id}`, payload: body as Record<string, unknown> });
+    await app.close();
+    return res;
+  }
+
+  it.each(['tenant_admin', 'tenant_owner'])('a tenant-wide %s renames it, the name trimmed', async (role) => {
+    const res = await put({ role, account_id: null }, { name: '  Collections South ' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().account).toMatchObject({ id: ACCOUNT_ID, name: 'Collections South' });
+    expect(mocks.renameTenantAccount).toHaveBeenCalledWith(TENANT, ACCOUNT_ID, 'Collections South');
+    expect(mocks.invalidateAccountRecordCache).toHaveBeenCalledWith(ACCOUNT_ID);
+  });
+
+  it.each(['account_admin', 'operator', 'viewer', 'agent'])('refuses a %s: renaming is an organisation admin\'s act (decided 2026-12-17)', async (role) => {
+    const res = await put({ role, account_id: null }, { name: 'X' });
+
+    expect(res.statusCode).toBe(403);
+    expect(mocks.renameTenantAccount).not.toHaveBeenCalled();
+  });
+
+  it('refuses a tenant_admin whose seat is one account\'s: 403 tenant_wide_membership_required', async () => {
+    const res = await put({ role: 'tenant_admin', account_id: ACCOUNT_ID }, { name: 'X' });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('tenant_wide_membership_required');
+    expect(mocks.renameTenantAccount).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 account_name_taken when another account has the name', async () => {
+    mocks.renameTenantAccount.mockResolvedValue({ status: 'name_taken' });
+
+    const res = await put({ role: 'tenant_admin', account_id: null }, { name: 'Sales West' });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('account_name_taken');
+    expect(mocks.audit.log).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for an account that is not this organisation\'s, and for a non-UUID id without a lookup', async () => {
+    mocks.renameTenantAccount.mockResolvedValue({ status: 'not_found' });
+    expect((await put({ role: 'tenant_admin', account_id: null }, { name: 'X' })).statusCode).toBe(404);
+
+    vi.clearAllMocks();
+    expect((await put({ role: 'tenant_admin', account_id: null }, { name: 'X' }, 'not-a-uuid')).statusCode).toBe(404);
+    expect(mocks.renameTenantAccount).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty or over-long name with 400 before any write', async () => {
+    expect((await put({ role: 'tenant_admin', account_id: null }, { name: '   ' })).statusCode).toBe(400);
+    expect((await put({ role: 'tenant_admin', account_id: null }, { name: 'a'.repeat(101) })).statusCode).toBe(400);
+    expect(mocks.renameTenantAccount).not.toHaveBeenCalled();
+  });
+
+  it('writes account.renamed filed under the account, with the old and new names', async () => {
+    await put({ role: 'tenant_admin', account_id: null }, { name: 'Collections South' });
+
+    expect(mocks.audit.log).toHaveBeenCalledWith(expect.objectContaining({
+      tenant_id: TENANT,
+      account_id: ACCOUNT_ID,
+      action: 'account.renamed',
+      resource_type: 'account',
+      resource_id: ACCOUNT_ID,
+      details: { from: 'Collections North', to: 'Collections South' },
+    }));
+  });
+
+  it('writes nothing and clears nothing when the name is unchanged', async () => {
+    mocks.renameTenantAccount.mockResolvedValue({ status: 'unchanged', account: renamed });
+
+    const res = await put({ role: 'tenant_admin', account_id: null }, { name: 'Collections South' });
+
+    expect(res.statusCode).toBe(200);
+    expect(mocks.audit.log).not.toHaveBeenCalled();
+    expect(mocks.invalidateAccountRecordCache).not.toHaveBeenCalled();
   });
 });

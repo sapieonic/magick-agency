@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
+import { withTransaction } from '../utils/transaction.js';
 import type { MembershipRecord, CreateMembershipInput, MembershipRole } from '../models/membership.model.js';
 
 /**
@@ -10,6 +11,38 @@ import type { MembershipRecord, CreateMembershipInput, MembershipRole } from '..
 export type LastOwnerGuardResult<T> =
   | { ok: true; value: T }
   | { ok: false; reason: 'not_found' | 'role_changed' | 'last_owner' };
+
+/**
+ * One seat a member should hold after {@link MembershipRepository.replaceAccess}:
+ * `account_id` null is the organisation-wide seat.
+ */
+export interface AccessSeatInput {
+  account_id: string | null;
+  role: MembershipRole;
+}
+
+/**
+ * A member's active seats as one comparable string: `<account or *>=<role>`, sorted.
+ * The route judges a change against the seats it read; {@link
+ * MembershipRepository.replaceAccess} refuses when the locked rows no longer read the
+ * same, so a judgement is never applied to seats it did not see.
+ */
+export function accessFingerprint(rows: ReadonlyArray<Pick<MembershipRecord, 'account_id' | 'role'>>): string {
+  return rows
+    .map((r) => `${r.account_id ?? '*'}=${r.role}`)
+    .sort()
+    .join(',');
+}
+
+export type ReplaceAccessResult =
+  | {
+    ok: true;
+    before: MembershipRecord[];
+    after: MembershipRecord[];
+    /** Account ids (null = organisation-wide) whose seat was revoked. */
+    removed: Array<string | null>;
+  }
+  | { ok: false; reason: 'not_member' | 'access_changed' | 'owner' };
 
 /**
  * Declared here rather than imported from a feature module, for the reason
@@ -684,6 +717,94 @@ export class MembershipRepository {
       );
       return true as const;
     });
+  }
+
+  /**
+   * Replace a member's seats in a tenant with exactly `seats`, in one transaction
+   * (decision AC4).
+   *
+   * Every row of the user in the tenant (any status) is locked `FOR UPDATE` in id order
+   * first, so two saves of one member queue and the second sees the first's result.
+   * Then, against the locked rows:
+   *  - no active row: `not_member` (they were removed meanwhile);
+   *  - an active `tenant_owner` row: `owner` (the owner's access is fixed, AC6; checked
+   *    here as well as at the route so a promotion in flight cannot slip past);
+   *  - the active rows no longer match `expected` ({@link accessFingerprint}):
+   *    `access_changed`.
+   * Otherwise each wanted seat is kept, re-roled, revived (a revoked or inactive row of
+   * the same account, as an invite revives one) or inserted, and every other active row
+   * is revoked (`status = 'revoked'`, as Remove does; rows are never deleted).
+   *
+   * A revived row's unclaimed invitations are left as they are: the member already
+   * holds an identity or a pending invite on another seat, and claiming binds the user,
+   * not the seat.
+   */
+  async replaceAccess(
+    tenantId: string,
+    userId: string,
+    seats: readonly AccessSeatInput[],
+    expected: string,
+    invitedBy?: string,
+  ): Promise<ReplaceAccessResult> {
+    return withTransaction(async (client, tx) => {
+      const locked = await client.query<MembershipRecord>(
+        `SELECT * FROM memberships
+          WHERE tenant_id = $1 AND user_id = $2
+          ORDER BY id
+          FOR UPDATE`,
+        [tenantId, userId],
+      );
+      const before = locked.rows.filter((m) => m.status === 'active');
+      if (before.length === 0) {
+        await tx.rollback();
+        return { ok: false, reason: 'not_member' };
+      }
+      if (before.some((m) => m.role === 'tenant_owner')) {
+        await tx.rollback();
+        return { ok: false, reason: 'owner' };
+      }
+      if (accessFingerprint(before) !== expected) {
+        await tx.rollback();
+        return { ok: false, reason: 'access_changed' };
+      }
+
+      const wanted = new Map<string | null, MembershipRole>();
+      for (const seat of seats) wanted.set(seat.account_id, seat.role);
+
+      for (const [accountId, role] of wanted) {
+        const row = locked.rows.find((m) => m.account_id === accountId);
+        if (!row) {
+          await client.query(
+            `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [userId, tenantId, accountId, role, invitedBy ?? null],
+          );
+        } else if (row.status !== 'active' || row.role !== role) {
+          await client.query(
+            `UPDATE memberships SET status = 'active', role = $1 WHERE id = $2`,
+            [role, row.id],
+          );
+        }
+      }
+
+      const removed: Array<string | null> = [];
+      for (const row of before) {
+        if (wanted.has(row.account_id)) continue;
+        await client.query(
+          `UPDATE memberships SET status = 'revoked' WHERE id = $1 AND status = 'active'`,
+          [row.id],
+        );
+        removed.push(row.account_id);
+      }
+
+      const after = await client.query<MembershipRecord>(
+        `SELECT * FROM memberships
+          WHERE tenant_id = $1 AND user_id = $2 AND status = 'active'
+          ORDER BY created_at ASC, id ASC`,
+        [tenantId, userId],
+      );
+      return { ok: true, before, after: after.rows, removed };
+    }, { pool: getPool() });
   }
 
   /**

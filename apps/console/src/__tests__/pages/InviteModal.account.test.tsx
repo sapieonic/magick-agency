@@ -32,7 +32,7 @@ vi.mock('../../contexts/FeatureFlagsContext', () => ({
 }));
 
 import { InviteModal } from '../../pages/team/InviteModal';
-import { ALL_ACCOUNTS, inviteAccountId, inviterScope } from '../../pages/team/inviteScope';
+import { ALL_ACCOUNTS, SEVERAL_ACCOUNTS, inviteAccountId, inviterScope } from '../../pages/team/inviteScope';
 
 const TENANT = 'tenant-1';
 
@@ -241,5 +241,36 @@ describe('inviteScope', () => {
     expect(inviterScope([{ ...seat(null), status: 'revoked' as const }, seat('acct-1')], TENANT, null)).toEqual(account('acct-1'));
     expect(inviterScope([{ ...seat(null), tenant_id: 'tenant-2' }, seat('acct-1')], TENANT, null)).toEqual(account('acct-1'));
     expect(inviterScope([{ ...seat(null), status: 'revoked' as const }], TENANT, 'acct-1')).toEqual(unknown);
+  });
+});
+
+describe('InviteModal — several accounts at once (AC10)', () => {
+  it('offers "Several accounts…" to an organisation admin and sends each ticked account with its role', async () => {
+    setup();
+    fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
+
+    // The one Role field gives way to a role per account.
+    expect(screen.queryByLabelText('Role')).toBeNull();
+    expect(submitButton().disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Default'));
+    fireEvent.click(screen.getByLabelText('Renewals'));
+    fireEvent.change(screen.getByLabelText('Role in Renewals'), { target: { value: 'viewer' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(mocks.inviteUser).toHaveBeenCalled());
+    expect(mocks.inviteUser).toHaveBeenCalledWith(TENANT, {
+      email: 'sup@example.com',
+      role: 'account_admin',
+      accounts: [
+        { account_id: 'acct-1', role: 'account_admin' },
+        { account_id: 'acct-2', role: 'viewer' },
+      ],
+    });
+  });
+
+  it('does not offer it to someone held to one account', () => {
+    setup({ memberships: [seat('acct-1')], currentAccountId: 'acct-1' });
+    const options = [...(screen.getByLabelText('Account') as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).not.toContain(SEVERAL_ACCOUNTS);
   });
 });

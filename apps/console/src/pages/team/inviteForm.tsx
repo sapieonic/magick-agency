@@ -49,6 +49,8 @@ export interface InviteRequest {
   role: InviteRole;
   /** The account to put them in; `undefined` for every account (a tenant-wide seat). */
   accountId: string | undefined;
+  /** Several accounts, each with its role (AC10); `accountId` is ignored then. */
+  accounts?: InviteUserInput['accounts'];
 }
 
 /**
@@ -62,14 +64,19 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
 
-  const submit = async ({ email, role, accountId }: InviteRequest): Promise<void> => {
+  const submit = async ({ email, role, accountId, accounts }: InviteRequest): Promise<void> => {
     const invitedEmail = email.trim();
     if (!tenantId || !invitedEmail || submitting) return;
     setSubmitting(true);
     setError(null);
     try {
-      const result = await inviteUser(tenantId, { email: invitedEmail, role, account_id: accountId });
-      trackSetupEvent('team_invite_sent', { role, account_scoped: Boolean(accountId) });
+      const result = await inviteUser(
+        tenantId,
+        accounts && accounts.length > 0
+          ? { email: invitedEmail, role: accounts[0]!.role, accounts }
+          : { email: invitedEmail, role, account_id: accountId },
+      );
+      trackSetupEvent('team_invite_sent', { role, account_scoped: Boolean(accountId) || Boolean(accounts?.length) });
       onCreated?.();
       /*
         `result ?? {}` because `apiFetch` returns `undefined` for a 204 and this
@@ -83,7 +90,7 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
     } catch (err) {
       trackSetupEvent('team_invite_failed', {
         role,
-        account_scoped: Boolean(accountId),
+        account_scoped: Boolean(accountId) || Boolean(accounts?.length),
         reason: getInviteFailureReason(err),
       });
       setError(err instanceof Error ? err.message : 'Failed to send invite');

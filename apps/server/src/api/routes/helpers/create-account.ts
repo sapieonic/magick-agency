@@ -119,3 +119,52 @@ export async function createTenantAccount(
     return { status: 'created', account };
   }, { pool: getPool() });
 }
+
+export type RenameTenantAccountResult =
+  | { status: 'renamed'; account: AccountRecord; previousName: string }
+  | { status: 'unchanged'; account: AccountRecord }
+  | { status: 'name_taken' }
+  | { status: 'not_found' };
+
+/**
+ * Rename one of a tenant's live accounts (decision AC1), under the same tenant lock and
+ * the same name rule as {@link createTenantAccount}, so a rename and a create (or two
+ * renames) racing for one name end as one success and one `name_taken`. The account's
+ * own name does not count against it: "sales west" → "Sales West" is a rename.
+ *
+ * The slug is NOT changed (AC3): nothing reads it to find an account (URLs carry the
+ * id), and a slug that moved with every rename would be a second identity to keep
+ * stable. A name identical to the current one, character for character, writes nothing.
+ */
+export async function renameTenantAccount(
+  tenantId: string,
+  accountId: string,
+  name: string,
+): Promise<RenameTenantAccountResult> {
+  return withTransaction(async (client) => {
+    const tenant = await client.query(
+      `SELECT id FROM tenants WHERE id = $1 AND status != 'deleted' FOR NO KEY UPDATE`,
+      [tenantId],
+    );
+    if (tenant.rowCount === 0) return { status: 'not_found' };
+
+    const live = await client.query<AccountRecord>(
+      `SELECT * FROM accounts WHERE tenant_id = $1 AND status != 'deleted'`,
+      [tenantId],
+    );
+    const target = live.rows.find((a) => a.id === accountId);
+    if (!target) return { status: 'not_found' };
+    if (target.name === name) return { status: 'unchanged', account: target };
+
+    const key = accountNameKey(name);
+    if (live.rows.some((a) => a.id !== accountId && accountNameKey(a.name) === key)) {
+      return { status: 'name_taken' };
+    }
+
+    const updated = await client.query<AccountRecord>(
+      `UPDATE accounts SET name = $1 WHERE id = $2 AND tenant_id = $3 RETURNING *`,
+      [name, accountId, tenantId],
+    );
+    return { status: 'renamed', account: updated.rows[0]!, previousName: target.name };
+  }, { pool: getPool() });
+}

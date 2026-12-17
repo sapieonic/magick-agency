@@ -1,0 +1,454 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import Redis from 'ioredis';
+import type { FastifyInstance } from 'fastify';
+
+/**
+ * Account rename and member account access through the REAL middleware chain (session
+ * with Firebase stubbed, tenant context with the Redis membership cache, RBAC) on real
+ * Postgres (docs/decisions.md AC1–AC12):
+ *
+ *  - the switcher's list holds every account a multi-seat caller has (AC11);
+ *  - rename: who may, the name rule against other accounts, the audit row (AC1, AC2);
+ *  - access: one transaction replaces the seats, the member's next request is judged on
+ *    the new seats (the cache is cleared), the guards, the audit rows (AC4–AC9);
+ *  - an invitation to several accounts writes one seat in each (AC10).
+ */
+
+const h = vi.hoisted(() => ({ verifyIdToken: vi.fn() }));
+
+vi.mock('../../../src/auth/firebase.js', () => ({
+  initFirebase: vi.fn(async () => {}),
+  verifyIdToken: h.verifyIdToken,
+}));
+
+import { initDbPool, closePool, getPool } from '@magick-agency/db';
+import { membershipRepository, accessFingerprint } from '@magick-agency/db/repositories/membership.repository';
+import { TEST_DB_URL, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
+import { insertTenant, insertAccount, insertUser, insertMembership } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { TEST_REDIS_URL, flushTestRedis, closeTestRedis } from '../../helpers/test-redis.js';
+import { config } from '../../../src/config/index.js';
+import { buildApp } from '../../../src/app.js';
+
+let app: FastifyInstance;
+let redis: Redis;
+
+type Person = { id: string; firebase_uid: string; email: string };
+
+describe('account rename and member access through the real middleware (integration)', () => {
+  let tenant: { id: string };
+  let north: { id: string };
+  let south: { id: string };
+  let west: { id: string };
+
+  beforeAll(async () => {
+    const pool = initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 });
+    redis = new Redis(TEST_REDIS_URL);
+    app = await buildApp({ ctx: { config, pool, redis } });
+    await app.ready();
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+    await flushTestRedis();
+    h.verifyIdToken.mockReset();
+    tenant = await insertTenant();
+    north = await insertAccount({ tenant_id: tenant.id, name: 'Collections North', slug: 'collections-north' });
+    south = await insertAccount({ tenant_id: tenant.id, name: 'Collections South', slug: 'collections-south' });
+    west = await insertAccount({ tenant_id: tenant.id, name: 'Sales West', slug: 'sales-west' });
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await redis.quit();
+    await closeTestRedis();
+    await closePool();
+  });
+
+  async function person(seats: Array<{ role: string; account_id: string | null }>): Promise<Person> {
+    const user = await insertUser();
+    for (const seat of seats) await insertMembership({ user_id: user.id, tenant_id: tenant.id, ...seat });
+    return user as Person;
+  }
+
+  function as(user: Person, method: 'GET' | 'PUT' | 'POST', url: string, payload?: unknown, accountHeader?: string) {
+    h.verifyIdToken.mockResolvedValue({ uid: user.firebase_uid, email: user.email, email_verified: true });
+    return app.inject({
+      method,
+      url,
+      headers: {
+        authorization: 'Bearer token',
+        'x-tenant-id': tenant.id,
+        ...(accountHeader ? { 'x-account-id': accountHeader } : {}),
+      },
+      ...(payload !== undefined ? { payload: payload as Record<string, unknown> } : {}),
+    });
+  }
+
+  async function seatsOf(userId: string) {
+    const { rows } = await getPool().query<{ account_id: string | null; role: string }>(
+      `SELECT account_id, role FROM memberships
+        WHERE tenant_id = $1 AND user_id = $2 AND status = 'active'
+        ORDER BY account_id NULLS FIRST`,
+      [tenant.id, userId],
+    );
+    return rows;
+  }
+
+  async function auditRows(action: string) {
+    const { rows } = await getPool().query<{ account_id: string | null; resource_id: string; details: Record<string, unknown> }>(
+      `SELECT account_id, resource_id, details FROM platform_audit_log WHERE tenant_id = $1 AND action = $2`,
+      [tenant.id, action],
+    );
+    return rows;
+  }
+
+  /** The audit logger buffers; give it a moment to flush. */
+  async function flushAudit() {
+    const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
+    await (platformAuditLogger as unknown as { flush?: () => Promise<void> }).flush?.();
+  }
+
+  describe('the account list (AC11)', () => {
+    it('gives a supervisor with seats in two accounts and no organisation seat both accounts', async () => {
+      const supervisor = await person([
+        { role: 'account_admin', account_id: north.id },
+        { role: 'viewer', account_id: south.id },
+      ]);
+
+      const res = await as(supervisor, 'GET', '/accounts');
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().accounts.map((a: { name: string }) => a.name)).toEqual(['Collections North', 'Collections South']);
+    });
+
+    it('gives the same list whichever account the request names', async () => {
+      const supervisor = await person([
+        { role: 'account_admin', account_id: north.id },
+        { role: 'viewer', account_id: south.id },
+      ]);
+
+      const res = await as(supervisor, 'GET', '/accounts', undefined, south.id);
+
+      expect(res.json().accounts.map((a: { id: string }) => a.id)).toEqual([north.id, south.id]);
+    });
+
+    it('still keeps a one-account viewer to their own account', async () => {
+      const viewer = await person([{ role: 'viewer', account_id: west.id }]);
+
+      const res = await as(viewer, 'GET', '/accounts');
+
+      expect(res.json().accounts.map((a: { id: string }) => a.id)).toEqual([west.id]);
+    });
+  });
+
+  describe('PUT /accounts/:id (AC1)', () => {
+    it('an organisation admin renames an account; the list and the audit trail show it', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+
+      const res = await as(admin, 'PUT', `/accounts/${north.id}`, { name: 'Collections East' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().account).toMatchObject({ id: north.id, name: 'Collections East', slug: 'collections-north' });
+      const list = await as(admin, 'GET', '/accounts');
+      expect(list.json().accounts.map((a: { name: string }) => a.name)).toContain('Collections East');
+      await flushAudit();
+      await vi.waitFor(async () => {
+        expect(await auditRows('account.renamed')).toEqual([
+          expect.objectContaining({ account_id: north.id, resource_id: north.id, details: { from: 'Collections North', to: 'Collections East' } }),
+        ]);
+      });
+    });
+
+    it('refuses another account\'s name, ignoring case and spaces (409 account_name_taken)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+
+      const res = await as(admin, 'PUT', `/accounts/${north.id}`, { name: '  sales   WEST ' });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json().code).toBe('account_name_taken');
+      const { rows } = await getPool().query('SELECT name FROM accounts WHERE id = $1', [north.id]);
+      expect(rows[0].name).toBe('Collections North');
+    });
+
+    it('allows a change of case to the account\'s own name', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+
+      const res = await as(admin, 'PUT', `/accounts/${north.id}`, { name: 'COLLECTIONS NORTH' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().account.name).toBe('COLLECTIONS NORTH');
+    });
+
+    it('refuses a supervisor of that account (403) and another organisation\'s account (404)', async () => {
+      const supervisor = await person([{ role: 'account_admin', account_id: north.id }]);
+      expect((await as(supervisor, 'PUT', `/accounts/${north.id}`, { name: 'Mine now' })).statusCode).toBe(403);
+
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const other = await insertTenant();
+      const foreign = await insertAccount({ tenant_id: other.id, name: 'Theirs', slug: 'theirs' });
+      expect((await as(admin, 'PUT', `/accounts/${foreign.id}`, { name: 'Ours' })).statusCode).toBe(404);
+    });
+
+    it('two renames racing for one name end as one success and one 409', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+
+      const results = await Promise.all([
+        as(admin, 'PUT', `/accounts/${north.id}`, { name: 'Recoveries' }),
+        as(admin, 'PUT', `/accounts/${south.id}`, { name: 'recoveries' }),
+      ]);
+
+      expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+    });
+  });
+
+  describe('GET and PUT /users/:id/access (AC4–AC9)', () => {
+    it('an organisation admin moves a viewer to two accounts with a role in each, in one save', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: west.id }]);
+
+      const res = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'account_admin' }, { account_id: south.id, role: 'viewer' }],
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        user_id: ravi.id,
+        all_accounts: null,
+        accounts: expect.arrayContaining([
+          { account_id: north.id, account_name: 'Collections North', role: 'account_admin' },
+          { account_id: south.id, account_name: 'Collections South', role: 'viewer' },
+        ]),
+        other_accounts: 0,
+      });
+      expect(await seatsOf(ravi.id)).toEqual(expect.arrayContaining([
+        { account_id: north.id, role: 'account_admin' },
+        { account_id: south.id, role: 'viewer' },
+      ]));
+      expect(await seatsOf(ravi.id)).toHaveLength(2);
+    });
+
+    it('takes effect on the member\'s next request: an account they lost answers 403 at once', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([
+        { role: 'viewer', account_id: north.id },
+        { role: 'viewer', account_id: west.id },
+      ]);
+      // Warm the membership cache with the old seats.
+      expect((await as(ravi, 'GET', '/accounts', undefined, west.id)).statusCode).toBe(200);
+
+      const res = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'viewer' }],
+      });
+      expect(res.statusCode).toBe(200);
+
+      expect((await as(ravi, 'GET', '/accounts', undefined, west.id)).statusCode).toBe(403);
+      const still = await as(ravi, 'GET', '/accounts', undefined, north.id);
+      expect(still.statusCode).toBe(200);
+      expect(still.json().accounts.map((a: { id: string }) => a.id)).toEqual([north.id]);
+    });
+
+    it('"All accounts" replaces every account seat with one organisation-wide seat', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const meena = await person([{ role: 'viewer', account_id: north.id }, { role: 'operator', account_id: south.id }]);
+
+      const res = await as(admin, 'PUT', `/users/${meena.id}/access`, { scope: 'all', role: 'viewer' });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json().all_accounts).toEqual({ role: 'viewer' });
+      expect(await seatsOf(meena.id)).toEqual([{ account_id: null, role: 'viewer' }]);
+    });
+
+    it('revives a revoked seat rather than failing on the unique key', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      await insertMembership({ user_id: ravi.id, tenant_id: tenant.id, account_id: south.id, role: 'agent', status: 'revoked' });
+
+      const res = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'viewer' }, { account_id: south.id, role: 'operator' }],
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(await seatsOf(ravi.id)).toEqual(expect.arrayContaining([{ account_id: south.id, role: 'operator' }]));
+    });
+
+    it('writes user.access_changed under each affected account, with what it was and what it is', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: west.id }]);
+
+      await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'viewer' }],
+      });
+
+      await flushAudit();
+      await vi.waitFor(async () => {
+        const rows = await auditRows('user.access_changed');
+        expect(rows.map((r) => r.account_id).sort()).toEqual([north.id, west.id].sort());
+        expect(rows[0]!.resource_id).toBe(ravi.id);
+        expect(rows[0]!.details).toEqual({
+          user_id: ravi.id,
+          from: [{ account_id: west.id, account_name: 'Sales West', role: 'viewer' }],
+          to: [{ account_id: north.id, account_name: 'Collections North', role: 'viewer' }],
+        });
+      });
+    });
+
+    it('refuses your own access, the owner\'s, and a peer admin\'s', async () => {
+      const owner = await person([{ role: 'tenant_owner', account_id: null }]);
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const peer = await person([{ role: 'tenant_admin', account_id: null }]);
+      const body = { scope: 'accounts', accounts: [{ account_id: north.id, role: 'viewer' }] };
+
+      const self = await as(admin, 'PUT', `/users/${admin.id}/access`, body);
+      expect(self.statusCode).toBe(403);
+      expect(self.json().code).toBe('own_access');
+
+      const toOwner = await as(admin, 'PUT', `/users/${owner.id}/access`, body);
+      expect(toOwner.statusCode).toBe(403);
+      expect(toOwner.json().code).toBe('owner_access_fixed');
+
+      const toPeer = await as(admin, 'PUT', `/users/${peer.id}/access`, body);
+      expect(toPeer.statusCode).toBe(403);
+      expect(toPeer.json().code).toBe('role_not_manageable');
+
+      expect(await seatsOf(admin.id)).toEqual([{ account_id: null, role: 'tenant_admin' }]);
+      expect(await seatsOf(owner.id)).toEqual([{ account_id: null, role: 'tenant_owner' }]);
+    });
+
+    it('lets a supervisor add an agent to their own account and nothing more', async () => {
+      const supervisor = await person([{ role: 'account_admin', account_id: north.id }]);
+      const imran = await person([{ role: 'agent', account_id: north.id }]);
+
+      const view = await as(supervisor, 'GET', `/users/${imran.id}/access`);
+      expect(view.statusCode).toBe(200);
+      expect(view.json()).toMatchObject({ editable: true, other_accounts: 0 });
+
+      const elsewhere = await as(supervisor, 'PUT', `/users/${imran.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'agent' }, { account_id: west.id, role: 'agent' }],
+      });
+      expect(elsewhere.statusCode).toBe(403);
+      expect(elsewhere.json().code).toBe('outside_your_account');
+
+      const promote = await as(supervisor, 'PUT', `/users/${imran.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'viewer' }],
+      });
+      expect(promote.statusCode).toBe(403);
+      expect(promote.json().code).toBe('agents_only');
+    });
+
+    it('lets a supervisor remove an agent from their account, leaving the agent\'s other accounts, which they cannot see', async () => {
+      const supervisor = await person([{ role: 'account_admin', account_id: north.id }]);
+      const imran = await person([{ role: 'agent', account_id: north.id }, { role: 'agent', account_id: west.id }]);
+
+      const view = await as(supervisor, 'GET', `/users/${imran.id}/access`);
+      expect(view.json()).toMatchObject({
+        accounts: [{ account_id: north.id, account_name: 'Collections North', role: 'agent' }],
+        other_accounts: 1,
+      });
+
+      const res = await as(supervisor, 'PUT', `/users/${imran.id}/access`, { scope: 'accounts', accounts: [] });
+
+      expect(res.statusCode).toBe(200);
+      expect(await seatsOf(imran.id)).toEqual([{ account_id: west.id, role: 'agent' }]);
+    });
+
+    it('a supervisor cannot see or touch someone with no seat in their account (404)', async () => {
+      const supervisor = await person([{ role: 'account_admin', account_id: north.id }]);
+      const stranger = await person([{ role: 'agent', account_id: west.id }]);
+
+      expect((await as(supervisor, 'GET', `/users/${stranger.id}/access`)).statusCode).toBe(404);
+      const res = await as(supervisor, 'PUT', `/users/${stranger.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: north.id, role: 'agent' }],
+      });
+      expect(res.statusCode).toBe(404);
+      expect(await seatsOf(stranger.id)).toEqual([{ account_id: west.id, role: 'agent' }]);
+    });
+
+    it('refuses an agent or viewer outright (403 on the permission)', async () => {
+      const viewer = await person([{ role: 'viewer', account_id: null }]);
+      const imran = await person([{ role: 'agent', account_id: north.id }]);
+
+      expect((await as(viewer, 'GET', `/users/${imran.id}/access`)).statusCode).toBe(403);
+    });
+
+    it('the repository refuses a save judged against seats that changed meanwhile (access_changed)', async () => {
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      const judged = accessFingerprint([{ account_id: north.id, role: 'viewer' }]);
+      await getPool().query(`UPDATE memberships SET role = 'operator' WHERE user_id = $1`, [ravi.id]);
+
+      const result = await membershipRepository.replaceAccess(tenant.id, ravi.id, [{ account_id: south.id, role: 'viewer' }], judged);
+
+      expect(result).toEqual({ ok: false, reason: 'access_changed' });
+      expect(await seatsOf(ravi.id)).toEqual([{ account_id: north.id, role: 'operator' }]);
+    });
+  });
+
+  describe('POST /users/invite with several accounts (AC10)', () => {
+    it('writes one seat in each account, with its role, under one invitation', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+
+      const res = await as(admin, 'POST', '/users/invite', {
+        email: 'anjali@example.test',
+        role: 'account_admin',
+        accounts: [
+          { account_id: north.id, role: 'account_admin' },
+          { account_id: south.id, role: 'viewer' },
+        ],
+      });
+
+      expect(res.statusCode).toBe(201);
+      const userId = res.json().user.id as string;
+      expect(res.json().memberships).toHaveLength(2);
+      expect(await seatsOf(userId)).toEqual(expect.arrayContaining([
+        { account_id: north.id, role: 'account_admin' },
+        { account_id: south.id, role: 'viewer' },
+      ]));
+      const { rows: users } = await getPool().query('SELECT id FROM users WHERE email = $1', ['anjali@example.test']);
+      expect(users).toHaveLength(1);
+      const { rows: invites } = await getPool().query('SELECT 1 FROM membership_invites WHERE tenant_id = $1', [tenant.id]);
+      expect(invites).toHaveLength(1);
+    });
+
+    it('refuses before writing anything when the person already holds one of the seats', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const existing = await person([{ role: 'viewer', account_id: south.id }]);
+      await getPool().query('UPDATE users SET email_unverified = false WHERE id = $1', [existing.id]);
+
+      const res = await as(admin, 'POST', '/users/invite', {
+        email: existing.email,
+        role: 'viewer',
+        accounts: [{ account_id: north.id, role: 'viewer' }, { account_id: south.id, role: 'viewer' }],
+      });
+
+      expect(res.statusCode).toBe(409);
+      expect(await seatsOf(existing.id)).toEqual([{ account_id: south.id, role: 'viewer' }]);
+    });
+
+    it('keeps a supervisor to their own account (403) and refuses another organisation\'s account (400)', async () => {
+      const supervisor = await person([{ role: 'account_admin', account_id: north.id }]);
+      const res = await as(supervisor, 'POST', '/users/invite', {
+        email: 'two@example.test',
+        role: 'agent',
+        accounts: [{ account_id: north.id, role: 'agent' }, { account_id: south.id, role: 'agent' }],
+      });
+      expect(res.statusCode).toBe(403);
+
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const other = await insertTenant();
+      const foreign = await insertAccount({ tenant_id: other.id, name: 'Theirs', slug: 'theirs' });
+      const cross = await as(admin, 'POST', '/users/invite', {
+        email: 'three@example.test',
+        role: 'agent',
+        accounts: [{ account_id: north.id, role: 'agent' }, { account_id: foreign.id, role: 'agent' }],
+      });
+      expect(cross.statusCode).toBe(400);
+      const { rows } = await getPool().query('SELECT 1 FROM users WHERE email = $1', ['three@example.test']);
+      expect(rows).toEqual([]);
+    });
+  });
+});

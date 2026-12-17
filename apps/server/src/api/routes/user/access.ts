@@ -1,0 +1,210 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type {
+  AccessRole,
+  MemberAccessErrorCode,
+  MemberAccessResponse,
+} from '@magick-agency/contracts/api/platform/team';
+import { membershipRepository, accessFingerprint } from '@magick-agency/db/repositories/membership.repository';
+import { accountRepository } from '@magick-agency/db/repositories/account.repository';
+import type { AccountRecord } from '@magick-agency/db/models/account.model';
+import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
+import { requirePermission } from '../../../rbac/rbac.middleware.js';
+import { membershipRevoked } from '../../../rbac/membership-changed.js';
+import { sendRevocationCacheUnavailable } from '../../../cache/revocation-unavailable.js';
+import { accessEditRefusal, judgeAccessChange, visibleSeats, type Seat } from '../../../rbac/account-access.js';
+import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
+import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
+import { updateAccessSchema } from '../../validators/user.validator.js';
+import { parseOr400 } from '../helpers/parse-or-400.js';
+import { sendRefusal } from '../helpers/refusal.js';
+import { closeAgencyStaffing } from '../helpers/close-agency-staffing.js';
+import { isUuid } from '../../../utils/uuid.js';
+import { createChildLogger } from '@magick-agency/observability';
+
+const log = createChildLogger({ component: 'user-access-routes' });
+
+/**
+ * A member's account access (docs/decisions.md AC4–AC9): which accounts they open, and
+ * their role in each. The rules are `rbac/account-access.ts`; the write is
+ * `membershipRepository.replaceAccess`, one transaction that refuses when the seats
+ * changed since they were judged.
+ *
+ * Removal takes effect on the member's next request: the membership cache is cleared
+ * (`membershipRevoked`), so the tenant context reads the new seats and refuses an
+ * account they lost (403). A call already live finishes: nothing here touches a station
+ * session, as Remove does not.
+ */
+
+const MESSAGES: Record<MemberAccessErrorCode, string> = {
+  own_access: "You can't change your own account access. Ask another admin.",
+  owner_access_fixed: "The organisation owner's access can't be changed.",
+  role_not_manageable: 'You can only give or change roles below your own.',
+  agents_only: 'Supervisors can add or remove agents only.',
+  outside_your_account: 'You can only change access to your own account.',
+  account_not_found: 'One of these accounts is not in this organisation.',
+  no_accounts: 'Pick at least one account. To take someone out of the organisation, use Remove.',
+  access_changed: "This person's access changed while you were editing it. Reload and try again.",
+};
+
+function refuse(reply: FastifyReply, status: number, code: MemberAccessErrorCode): FastifyReply {
+  return sendRefusal<MemberAccessErrorCode>(reply, status, code, MESSAGES[code]);
+}
+
+function seatsOf(rows: readonly MembershipRecord[]): Seat[] {
+  return rows.map((m) => ({ account_id: m.account_id, role: m.role }));
+}
+
+/** The response both routes answer with: the seats the caller may see, named. */
+function accessView(
+  request: FastifyRequest,
+  userId: string,
+  rows: readonly MembershipRecord[],
+  accounts: readonly AccountRecord[],
+): MemberAccessResponse {
+  const callerSeat = request.membership!;
+  const current = seatsOf(rows);
+  const { seats, hidden } = visibleSeats(callerSeat, current);
+  const names = new Map(accounts.map((a) => [a.id, a.name]));
+  const wide = seats.find((s) => s.account_id === null);
+  const refusal = accessEditRefusal({ userId: request.user!.id, seat: callerSeat }, userId, current);
+  return {
+    user_id: userId,
+    all_accounts: wide ? { role: wide.role as AccessRole | 'tenant_owner' } : null,
+    accounts: seats
+      .filter((s): s is Seat & { account_id: string } => s.account_id !== null && names.has(s.account_id))
+      .map((s) => ({
+        account_id: s.account_id,
+        account_name: names.get(s.account_id)!,
+        role: s.role as AccessRole | 'tenant_owner',
+      })),
+    other_accounts: hidden,
+    editable: refusal === null,
+    ...(refusal ? { reason: refusal } : {}),
+  };
+}
+
+/** One audit entry per affected account, and one for an organisation-wide seat (AC9). */
+function auditAccessChange(
+  request: FastifyRequest,
+  userId: string,
+  before: readonly Seat[],
+  after: readonly Seat[],
+  accounts: readonly AccountRecord[],
+): void {
+  const names = new Map(accounts.map((a) => [a.id, a.name]));
+  const describe = (seats: readonly Seat[]) => seats.map((s) => ({
+    account_id: s.account_id,
+    account_name: s.account_id === null ? 'All accounts' : names.get(s.account_id) ?? null,
+    role: s.role,
+  }));
+  const from = describe(before);
+  const to = describe(after);
+  const key = (s: Seat) => `${s.account_id ?? '*'}=${s.role}`;
+  const beforeKeys = new Set(before.map(key));
+  const afterKeys = new Set(after.map(key));
+  const affected = new Set<string | null>([
+    ...before.filter((s) => !afterKeys.has(key(s))).map((s) => s.account_id),
+    ...after.filter((s) => !beforeKeys.has(key(s))).map((s) => s.account_id),
+  ]);
+  for (const accountId of affected) {
+    platformAuditLogger.log({
+      tenant_id: request.tenantId!,
+      ...(accountId ? { account_id: accountId } : {}),
+      ...requestAuditActor(request),
+      action: 'user.access_changed',
+      resource_type: 'membership',
+      resource_id: userId,
+      details: { user_id: userId, from, to },
+      ip_address: request.ip,
+    });
+  }
+}
+
+export function registerUserAccessRoutes(app: FastifyInstance): void {
+  /**
+   * GET /users/:id/access — the member's seats as the caller may see them (AC8), and
+   * whether the caller may change them.
+   */
+  app.get<{ Params: { id: string } }>('/:id/access', {
+    preHandler: [requirePermission('user.manage_access')],
+  }, async (request, reply) => {
+    const userId = request.params.id;
+    if (!isUuid(userId)) return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+    const [rows, accounts] = await Promise.all([
+      membershipRepository.findByUserAndTenant(userId, request.tenantId!),
+      accountRepository.findByTenantId(request.tenantId!),
+    ]);
+    const { seats } = visibleSeats(request.membership!, seatsOf(rows));
+    if (seats.length === 0) return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+    return reply.send(accessView(request, userId, rows, accounts));
+  });
+
+  /**
+   * PUT /users/:id/access — replace the member's seats (AC4). Body
+   * `UpdateMemberAccessBody`; 200 with the access as `GET` reads it afterwards.
+   *
+   * A member the caller cannot see at all (no seat in a supervisor's account) is a 404,
+   * as `GET` answers, so a supervisor cannot add a stranger to their account by id: new
+   * people come in by invite.
+   */
+  app.put<{ Params: { id: string } }>('/:id/access', {
+    preHandler: [requirePermission('user.manage_access')],
+  }, async (request, reply) => {
+    const userId = request.params.id;
+    if (!isUuid(userId)) return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+    const parsed = parseOr400(updateAccessSchema, request.body, reply, 'platform');
+    if (!parsed) return reply;
+
+    const tenantId = request.tenantId!;
+    const [rows, accounts] = await Promise.all([
+      membershipRepository.findByUserAndTenant(userId, tenantId),
+      accountRepository.findByTenantId(tenantId),
+    ]);
+    const current = seatsOf(rows);
+    if (visibleSeats(request.membership!, current).seats.length === 0) {
+      return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+    }
+
+    const judged = judgeAccessChange({
+      caller: { userId: request.user!.id, seat: request.membership! },
+      targetUserId: userId,
+      current,
+      body: parsed.data,
+      tenantAccountIds: new Set(accounts.map((a) => a.id)),
+    });
+    if (!judged.ok) return refuse(reply, judged.status, judged.code);
+
+    const result = await membershipRepository.replaceAccess(
+      tenantId,
+      userId,
+      judged.seats,
+      accessFingerprint(rows),
+      request.user!.id,
+    );
+    if (!result.ok) {
+      if (result.reason === 'owner') return refuse(reply, 403, 'owner_access_fixed');
+      if (result.reason === 'not_member') return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+      return refuse(reply, 409, 'access_changed');
+    }
+
+    const cacheCleared = await membershipRevoked(tenantId, userId);
+    auditAccessChange(request, userId, seatsOf(result.before), seatsOf(result.after), accounts);
+    log.info({ tenantId, userId, removed: result.removed.length }, 'Member account access changed');
+
+    // An agent who lost an account is unstaffed from its campaigns (AC9): the accounts
+    // they reached before and do not reach now (an organisation-wide seat reaches every
+    // account).
+    if (result.before.some((m) => m.role === 'agent')) {
+      const reachOf = (seats: readonly MembershipRecord[]): Set<string> =>
+        seats.some((m) => m.account_id === null)
+          ? new Set(accounts.map((a) => a.id))
+          : new Set(seats.map((m) => m.account_id).filter((id): id is string => id !== null));
+      const after = reachOf(result.after);
+      const lost = [...reachOf(result.before)].filter((id) => !after.has(id));
+      if (lost.length > 0) await closeAgencyStaffing(request, userId, 'membership_removed', lost);
+    }
+
+    if (!cacheCleared) return sendRevocationCacheUnavailable(request, reply);
+    return reply.send(accessView(request, userId, result.after, accounts));
+  });
+}

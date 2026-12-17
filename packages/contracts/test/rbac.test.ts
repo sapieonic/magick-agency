@@ -48,6 +48,9 @@ const FLOORS: ReadonlyArray<{
   { permission: 'account.read', floor: 'viewer', masterName: 'account.read', masterLine: 83 },
   // Accounts created from the console and super-admin: a tenant-level act.
   { permission: 'account.create', floor: 'tenant_admin', masterName: null, masterLine: null },
+  // Renaming an account (AC1) and editing a member's account access (AC4).
+  { permission: 'account.update', floor: 'tenant_admin', masterName: null, masterLine: null },
+  { permission: 'user.manage_access', floor: 'account_admin', masterName: null, masterLine: null },
   { permission: 'user.invite', floor: 'account_admin', masterName: 'user.invite', masterLine: 86 },
   { permission: 'user.update_role', floor: 'tenant_admin', masterName: 'user.update_role', masterLine: 87 },
   { permission: 'user.remove', floor: 'tenant_admin', masterName: 'user.remove', masterLine: 88 },

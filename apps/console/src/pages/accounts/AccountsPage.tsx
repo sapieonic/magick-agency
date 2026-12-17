@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Briefcase, Plus } from 'lucide-react';
+import { Briefcase, Pencil, Plus } from 'lucide-react';
 import { formatRelativeTime } from '@magick-agency/web-ui/format';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
@@ -10,6 +10,8 @@ import { useTenant } from '../../contexts/TenantContext';
 import { useAccounts } from '../../hooks/useAccounts';
 import { accountCreateAccess } from '../../utils/accountCreateAccess';
 import { trackSetupEvent } from '../../analytics/events';
+import { usePermission } from '../../hooks/usePermission';
+import { RenameAccountRow } from './RenameAccountRow';
 import { PageDescription } from '../../components/common';
 import type { Account } from '../../types/auth';
 import { CreateAccountModal } from './CreateAccountModal';
@@ -41,6 +43,18 @@ export default function AccountsPage() {
 
   const access = accountCreateAccess(memberships, tenantId);
   const canCreate = access === 'allowed';
+  /* Renaming is the same organisation-wide act as creating (AC1): the role, and a seat that
+     covers the whole organisation, as the server requires. */
+  const canRename = usePermission('account.update') && access === 'allowed';
+  /** The account whose name is being edited in place. */
+  const [renaming, setRenaming] = useState<string | null>(null);
+
+  /** The switcher and the page both hold names, so both are read again after a rename. */
+  const handleRenamed = () => {
+    setRenaming(null);
+    reload();
+    reloadAccounts();
+  };
 
   /**
    * Three refreshes, because three places hold accounts: this page's list, the
@@ -138,6 +152,17 @@ export default function AccountsPage() {
               <tbody>
                 {accounts.map((a) => {
                   const current = a.id === accountId;
+                  if (renaming === a.id) {
+                    return (
+                      <RenameAccountRow
+                        key={a.id}
+                        account={a}
+                        others={accounts.filter((o) => o.id !== a.id).map((o) => o.name)}
+                        onCancel={() => setRenaming(null)}
+                        onRenamed={handleRenamed}
+                      />
+                    );
+                  }
                   return (
                     <tr key={a.id} data-testid={`account-row-${a.id}`}>
                       <td>
@@ -153,6 +178,18 @@ export default function AccountsPage() {
                         <span className={styles.muted}>{formatRelativeTime(a.created_at)}</span>
                       </td>
                       <td className={styles.actionsCell}>
+                        {canRename && (
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => setRenaming(a.id)}
+                            aria-label={`Rename ${a.name}`}
+                            disabled={renaming !== null}
+                          >
+                            <Pencil size={14} />
+                            Rename
+                          </button>
+                        )}
                         {!current && (
                           <button
                             type="button"
