@@ -89,6 +89,16 @@ describe('unansweredRuleOf', () => {
     expect(rule.kind === 'mixed' && rule.details[3]).toBe('Can’t connect: not called again');
   });
 
+  it('keeps a campaign saved with one rule for its three rows as one rule (SO2, PR #171 review)', () => {
+    // Saved before `unreachable` existed: no row for it, which follows busy / no answer's rule.
+    const stored: AgencyRetryPolicy = {
+      no_answer: { max_attempts: 3, delay_minutes: 120 },
+      busy: { max_attempts: 3, delay_minutes: 120 },
+      failed: { max_attempts: 3, delay_minutes: 120 },
+    };
+    expect(unansweredRuleOf(stored)).toEqual({ kind: 'same', maxAttempts: 3, delayMinutes: 120 });
+  });
+
   it('treats an explicit rule equal to the default as the same rule', () => {
     const policy: AgencyRetryPolicy = { no_answer: { ...SERVER_DEFAULT_UNANSWERED_RULES.no_answer }, busy: { max_attempts: 3, delay_minutes: 60 }, unreachable: { max_attempts: 3, delay_minutes: 60 }, failed: { max_attempts: 3, delay_minutes: 60 } };
     expect(unansweredRuleOf(policy)).toEqual({ kind: 'same', maxAttempts: 3, delayMinutes: 60 });

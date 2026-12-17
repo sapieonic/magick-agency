@@ -1,4 +1,5 @@
 import { AGENCY_UNANSWERED_RETRY_DEFAULTS } from '@magick-agency/contracts/agency';
+import { ownUnreachableRule } from '@magick-agency/domain/unreachable-retry';
 import type { AgencyRetryPolicy, AgencyRetryRule } from '../../types/agency-campaign';
 import { joinAnd } from '../agencyCampaignConfigForm';
 import { plural } from '../format/number';
@@ -82,7 +83,9 @@ interface Effective extends OneUnansweredRule {
 }
 
 function effectiveRule(policy: AgencyRetryPolicy, outcome: UnansweredOutcome): Effective {
-  const own = policy[outcome];
+  // An unset `unreachable` follows the campaign's own busy or no-answer rule as the server does
+  // (`ownUnreachableRule`, SO2), so a campaign saved with one rule for all still reads as one.
+  const own = outcome === 'unreachable' ? ownUnreachableRule(policy) : policy[outcome];
   const rule = own ?? SERVER_DEFAULT_UNANSWERED_RULES[outcome];
   return {
     maxAttempts: rule.max_attempts,

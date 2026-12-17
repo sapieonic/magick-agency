@@ -133,7 +133,8 @@ export type VoicelinkOutcome = CarrierTerminalOutcome;
  * cause-16 check is anchored (`"20 - Subscriber absent"`), or as the whole of a bracket
  * (`"(20)"`, `"No answer (20 - Subscriber absent)"`, `"[cause 20]"`): the code, optionally
  * `- words`, then the bracket closes. So `"Ring timeout (20 s)"`, `"(20 retries)"` and a
- * `"[20:15:03]"` timestamp are not it. `\b` keeps `200` and `2001` out.
+ * `"[20:15:03]"` timestamp are not it. The leading form is held to the same shape: the code
+ * alone, or `20 - words` (`"20 s ring timeout"`, `"20 retries"`, `"20-12-2026"` are not it).
  *
  * The leading form is the one VoiceLink already uses for other causes (`"16 - Normal Clearing"`,
  * `"19 - User alerting, no answer"`, seen on staging). The bracketed form is NOT confirmed by a
@@ -142,16 +143,20 @@ export type VoicelinkOutcome = CarrierTerminalOutcome;
  * that way; pin the real spelling from a capture when one exists (docs/carriers.md, "Outcome
  * mapping").
  */
-const CAUSE_20 = /^\s*20\b(?![:.]\d)|[([]\s*(?:q\.?\s*850\s*)?(?:cause\s*)?[:#-]?\s*20\s*(?:-\s*[a-z][a-z ,]*)?[)\]]/i;
+const CAUSE_20 = /^\s*20\s*(?:$|-\s*[a-z])|[([]\s*(?:q\.?\s*850\s*)?(?:cause\s*)?[:#-]?\s*20\s*(?:-\s*[a-z][a-z ,]*)?[)\]]/i;
 
 /**
  * The plain words for the same fact. Unconfirmed spellings as well (see {@link CAUSE_20}): the
  * ones Q.850 and Indian operators use ("subscriber absent", "switched off", "not reachable",
  * "unreachable", "out of coverage"). Separators collapsed, so `SUBSCRIBER_ABSENT` and
- * `switched-off` match too. "unreachable" after "network", "destination", "host" or "route" is
- * a fault or a bad number, not an off phone, and is left out.
+ * `switched-off` match too. A field that names a network, destination, host or route anywhere
+ * ("Network is unreachable", "Destination not reachable", `NETWORK_NOT_REACHABLE`) describes a
+ * fault, not an off phone, and its words are not read ({@link FAULT_WORDS}).
  */
-const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|(?<!network |destination |host |route )unreachable|out of coverage/;
+const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|unreachable|out of coverage/;
+
+/** Words that make a field a fault's, never an off phone's (see {@link UNREACHABLE_WORDS}). */
+const FAULT_WORDS = /\b(?:network|destination|host|route)\b/;
 
 
 /**
@@ -165,7 +170,7 @@ export function voicelinkSaysUnreachable(n: Pick<NormalizedVoicelinkWebhook, 'ca
   const words = [callStatus, hangupCause, hangupReason].map((f) => f.toLowerCase().replace(/[\s_-]+/g, ' '));
   if (words.some(isInvalidNumberCause)) return false;
   if (CAUSE_20.test(hangupCause) || CAUSE_20.test(hangupReason)) return true;
-  return words.some((w) => UNREACHABLE_WORDS.test(w));
+  return words.some((w) => !FAULT_WORDS.test(w) && UNREACHABLE_WORDS.test(w));
 }
 
 /**

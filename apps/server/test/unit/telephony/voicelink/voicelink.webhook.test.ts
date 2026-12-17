@@ -1101,6 +1101,10 @@ describe('classifyVoicelinkOutcome — switched off or not reachable (SO1)', () 
     ['a count in brackets', { hangupReason: 'Request terminated (20 retries)' }],
     ['a bracketed timestamp', { hangupReason: '[20:15:03] Network failure', hangupCause: '38' }],
     ['a leading timestamp', { hangupReason: '20:15:03 Network failure' }],
+    // PR #171 review: the leading form held to the bracketed form's shape.
+    ['leading seconds', { hangupReason: '20 s ring timeout' }],
+    ['a leading count', { hangupReason: '20 retries' }],
+    ['a leading date', { hangupReason: '20-12-2026 failure' }],
   ])('%s is not cause 20', (_label, fields) => {
     expect(cls({ sipStatus: '503', ...fields }).status).not.toBe('unreachable');
   });
@@ -1108,6 +1112,11 @@ describe('classifyVoicelinkOutcome — switched off or not reachable (SO1)', () 
   it.each([
     ['a network fault', { hangupReason: 'Network unreachable', sipStatus: '503' }],
     ['a destination fault', { hangupReason: 'Destination unreachable', sipStatus: '503' }],
+    // PR #171 review: a fault word anywhere in the field, and "not reachable" too.
+    ['"Network is unreachable"', { hangupReason: 'Network is unreachable', sipStatus: '503' }],
+    ['"Host is unreachable"', { hangupReason: 'Host is unreachable', sipStatus: '503' }],
+    ['"Destination not reachable"', { hangupReason: 'Destination not reachable', sipStatus: '503' }],
+    ['NETWORK_NOT_REACHABLE', { hangupReason: 'NETWORK_NOT_REACHABLE', sipStatus: '503' }],
     // The attempt classifier reads "unallocated" off the failed row and suppresses the number:
     // an `unreachable` verdict would hide it and redial a dead number.
     ['an unallocated number', { hangupCause: '1 - Unallocated number', hangupReason: 'Destination unreachable', sipStatus: '404' }],
