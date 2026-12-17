@@ -210,10 +210,26 @@ describe('a number is matched by its digits, as the carriers dial it (AN15)', ()
       invalidateDialableCallerIds();
     });
 
-    it('refuses a formatting variant of a pinned number at the write', async () => {
-      const res = await create(['919000000004']);
+    it.each(['919000000004', '+91 9000 000004'])('refuses %s, a formatting variant of a pinned number, at the write', async (variant) => {
+      const res = await create([variant]);
       expect(res.statusCode, res.body).toBe(400);
-      expect(res.body).toContain('cannot use a number of an organisation’s own carrier account; not: 919000000004');
+      expect(res.body).toContain(`cannot use a number of an organisation’s own carrier account; not: ${variant}`);
+    });
+
+    it('on the organisation’s own carrier account, says a variant of a number dedicated to another account is that', async () => {
+      const pool = await db();
+      const { rows: [pn] } = await pool.query<{ id: string; telephony_credential_id: string }>(
+        `SELECT id, telephony_credential_id FROM phone_numbers WHERE phone_number = $1`, [PINNED]);
+      const { rows: [tpa] } = await pool.query<{ id: string }>(
+        `INSERT INTO tenant_phone_assignments (tenant_id, phone_number_id) VALUES ($1, $2) RETURNING id`, [TENANT, pn!.id]);
+      await tag(tpa!.id, OTHER_ACCOUNT);
+      const row = {
+        id: randomUUID(), tenant_id: TENANT, account_id: ACCOUNT, caller_ids: ['+91 9000 000004'],
+        telephony_credential_id: pn!.telephony_credential_id,
+      };
+      expect(await callerIdStanding(row)).toEqual([
+        { phone_number: '+91 9000 000004', dialable: false, reason: 'other_accounts' },
+      ]);
     });
 
     it('says a number on the organisation’s own carrier account is that, and another’s is not its number', async () => {
