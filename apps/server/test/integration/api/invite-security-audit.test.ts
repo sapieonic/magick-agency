@@ -613,16 +613,21 @@ describe('(g) every authenticated invite/user route runs session → tenant cont
     .map((r) => `${r.method} ${r.url}`)
     .sort();
 
-  it('the authenticated route set is exactly the four this audit covers (a new route fails here)', () => {
+  it('the authenticated route set is exactly the six this audit covers (a new route fails here)', () => {
     expect([...new Set(authenticated())]).toEqual([
       'DELETE /users/:id/membership',
+      'GET /users/:id/access',
       'POST /invites/resend',
       'POST /users/invite',
+      'PUT /users/:id/access',
       'PUT /users/:id/role',
     ]);
   });
 
-  const ROUTES: { method: 'POST' | 'PUT' | 'DELETE'; url: string; permission: string; payload?: object }[] = [
+  const ROUTES: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; url: string; permission: string; payload?: object }[] = [
+    // A member's account access (docs/decisions.md AC4–AC8).
+    { method: 'GET', url: `/users/${randomUUID()}/access`, permission: 'user.manage_access' },
+    { method: 'PUT', url: `/users/${randomUUID()}/access`, permission: 'user.manage_access', payload: { scope: 'all', role: 'viewer' } },
     { method: 'POST', url: '/users/invite', permission: 'user.invite', payload: { email: 'x@corp.test', role: 'agent' } },
     { method: 'PUT', url: `/users/${randomUUID()}/role`, permission: 'user.update_role', payload: { role: 'viewer' } },
     { method: 'DELETE', url: `/users/${randomUUID()}/membership`, permission: 'user.remove' },
