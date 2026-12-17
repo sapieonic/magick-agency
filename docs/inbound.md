@@ -1506,10 +1506,13 @@ nothing to rebuild. It used to unlink every number and detach it from its route,
 an enable lost every account's route numbers; the number is still the tenant's, so nothing
 requires that. **Revoke** is refused while inbound is enabled (`inbound_enabled`, 409, naming
 the linked count), in the service and in the revoking statement (and by
-`ck_telephony_credentials_inbound_revoked`). **Account tagging** has no write path in this build
-(`tenantPhoneAssignmentRepository.tagToAccount` / `untagFromAccount` have no caller): tags do not
-change a link (it is the tenant's), and a route that may no longer use a number is a route matter
-for the route's own attach rule; a tagging route, when one is added, should call the cascade.
+`ck_telephony_credentials_inbound_revoked`). **Account tagging** is an Organisation admin's (Settings › Phone numbers,
+`PUT /phone-numbers/organisation/:assignmentId/accounts`, docs/decisions.md AN4, AN11). Tags do not
+change a link (it is the tenant's). When an edit takes the number away from the account of the
+route answering it, the edit is refused `409 inbound_route_affected` unless the admin chose what
+happens to the route: take the number off it (`detachNumberEverywhere`, `number_unlinked`), or
+move it to a live route of an account that keeps the number (attached with every attach check),
+in the edit's own transaction. The route is never dropped silently.
 
 ### 8.3 Which account a call belongs to
 

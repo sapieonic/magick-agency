@@ -3,17 +3,33 @@ import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
+import { accountRepository } from '@magick-agency/db/repositories/account.repository';
+import type { NumberAccountsErrorCode } from '@magick-agency/contracts/api/agency/phone-numbers';
+import { z } from 'zod';
+import { listOrganisationNumbers, numberAccountsImpact, updateNumberAccounts } from '../../agency/organisation-numbers.js';
+import { tenantWideSeatRefused } from './helpers/tenant-wide-seat.js';
+import { parseOr400 } from './helpers/parse-or-400.js';
+import { sendRefusal } from './helpers/refusal.js';
+import { isUuid } from '../../utils/uuid.js';
+import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
+import { requestAuditActor } from '../../audit/platform/audit-actor.js';
 
 /*
- * `GET /phone-numbers`, the caller-ID list, and the only route here:
+ * `GET /phone-numbers`, the caller-ID list, and the organisation's number administration
+ * (`/phone-numbers/organisation…`, docs/decisions.md AN3–AN12) below it.
+ *
+ * `GET /phone-numbers`:
  *  - One list: numbers on the service's own account and numbers synced from the
  *    tenant's own carrier accounts (B18) come from the same assignment model. A synced
  *    number carries its `telephony_credential_id` (null on the service's), which is
  *    what tells the console which carrier account a caller ID dials on; there is no
  *    separate `is_byoc` flag.
- *  - No number administration (account tags, account defaults) or inbound config:
- *    number assignment is the super-admin's (`super-admin-phone.routes.ts`), and
- *    there is no AI inbound routing.
+ *  - Read for ONE account, it lists only the numbers that account may use: shared numbers and
+ *    numbers dedicated to it, never one dedicated to another account (AN5, Manas's "not in the
+ *    common queue"), with `account_default` and `used_by`.
+ *  - Number inventory and assignment to the organisation stay the super-admin's
+ *    (`super-admin-phone.routes.ts`); which accounts may use a number is an Organisation
+ *    admin's (`agency.phone_numbers.manage`, below).
  * The permission is `agency.phone_numbers.read` (floor `viewer`; contracts
  * `rbac.ts`). The response is `{ phone_numbers }`.
  */
@@ -75,4 +91,128 @@ export async function phoneNumberRoutes(app: FastifyInstance): Promise<void> {
 
     return reply.send({ phone_numbers: phoneNumbers });
   });
+
+  /**
+   * GET /phone-numbers/organisation — every number of the organisation, who may use it, the
+   * campaigns holding it and its inbound route (AN9). `agency.phone_numbers.manage`
+   * (Organisation admins) and a seat covering the whole organisation, as for account create.
+   */
+  app.get('/organisation', {
+    preHandler: [requirePermission('agency.phone_numbers.manage')],
+  }, async (request, reply) => {
+    if (tenantWideSeatRefused(request, reply, ONE_ACCOUNT_SEAT)) return reply;
+    return reply.send({ phone_numbers: await listOrganisationNumbers(request.tenantId!) });
+  });
+
+  /**
+   * GET /phone-numbers/organisation/:assignmentId/impact?accounts=<id>,<id> — what giving the
+   * number to these accounts (none named: every account) would take away (AN10).
+   */
+  app.get<{ Params: { assignmentId: string }; Querystring: { accounts?: string } }>('/organisation/:assignmentId/impact', {
+    preHandler: [requirePermission('agency.phone_numbers.manage')],
+  }, async (request, reply) => {
+    if (tenantWideSeatRefused(request, reply, ONE_ACCOUNT_SEAT)) return reply;
+    const { assignmentId } = request.params;
+    if (!isUuid(assignmentId)) return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
+    const raw = request.query.accounts;
+    const wanted = raw === undefined || raw === '' ? null : raw.split(',').map((id) => id.trim());
+    if (wanted && wanted.some((id) => !isUuid(id))) {
+      return sendRefusal<NumberAccountsErrorCode>(reply, 400, 'account_not_found', 'One of these accounts is not in this organisation.');
+    }
+    const impact = await numberAccountsImpact(request.tenantId!, assignmentId, wanted);
+    if (!impact) return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
+    return reply.send(impact);
+  });
+
+  /**
+   * PUT /phone-numbers/organisation/:assignmentId/accounts — who may call from the number:
+   * every account, or only the ticked ones with an account default among them (AN4, AN8). The
+   * inbound route on the number is never dropped silently (AN11). Audited
+   * `phone_number.accounts_changed`, under each account that gained or lost the number.
+   */
+  app.put<{ Params: { assignmentId: string } }>('/organisation/:assignmentId/accounts', {
+    preHandler: [requirePermission('agency.phone_numbers.manage')],
+  }, async (request, reply) => {
+    if (tenantWideSeatRefused(request, reply, ONE_ACCOUNT_SEAT)) return reply;
+    const { assignmentId } = request.params;
+    if (!isUuid(assignmentId)) return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
+    const parsed = parseOr400(numberAccountsSchema, request.body, reply, 'agency');
+    if (!parsed) return reply;
+
+    const tenantId = request.tenantId!;
+    const accounts = await accountRepository.findByTenantId(tenantId);
+    const result = await updateNumberAccounts({
+      tenantId,
+      assignmentId,
+      body: parsed.data,
+      tenantAccountIds: new Set(accounts.map((a) => a.id)),
+      userId: request.user?.id ?? null,
+    });
+    if (!result.ok) {
+      if (result.code === 'not_found') return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
+      return reply.code(result.status).send({
+        error: result.status === 409 ? 'Conflict' : 'Bad Request',
+        code: result.code,
+        message: NUMBER_REFUSALS[result.code],
+        ...(result.details ? { details: result.details } : {}),
+      });
+    }
+
+    const changed = new Set([
+      ...result.before.filter((id) => !result.after.includes(id)),
+      ...result.after.filter((id) => !result.before.includes(id)),
+    ]);
+    // "Every account" on either side touches every account; file it once with no account.
+    const filedUnder: Array<string | null> = result.before.length === 0 || result.after.length === 0
+      ? [null]
+      : [...changed];
+    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    const describe = (ids: string[]) => (ids.length === 0 ? 'all' : ids.map((id) => ({ account_id: id, account_name: names.get(id) ?? null })));
+    for (const accountId of filedUnder.length > 0 ? filedUnder : [null]) {
+      platformAuditLogger.log({
+        tenant_id: tenantId,
+        ...(accountId ? { account_id: accountId } : {}),
+        ...requestAuditActor(request),
+        action: 'phone_number.accounts_changed',
+        resource_type: 'phone_number',
+        resource_id: result.number.phone_number_id,
+        details: {
+          phone_number: result.number.phone_number,
+          from: describe(result.before),
+          to: describe(result.after),
+          defaults: result.number.accounts.filter((a) => a.is_default).map((a) => a.account_id),
+          ...(result.inbound ? { inbound: result.inbound } : {}),
+        },
+        ip_address: request.ip,
+      });
+    }
+    return reply.send({ phone_number: result.number });
+  });
 }
+
+const ONE_ACCOUNT_SEAT = 'Your admin access covers one account, not the whole organisation, so you cannot change which accounts use a number. Ask an admin with access to the whole organisation.';
+
+const NUMBER_REFUSALS: Record<NumberAccountsErrorCode, string> = {
+  account_not_found: 'One of these accounts is not in this organisation.',
+  no_accounts: 'Tick at least one account, or choose All accounts.',
+  default_not_ticked: 'A default can only be set on an account that is ticked.',
+  inbound_route_affected: 'An inbound route uses this number in an account that would lose it. Choose whether to take the number off the route or move it to another route.',
+  move_target_invalid: 'That route can’t take this number. Choose a live route in an account that keeps the number.',
+};
+
+const inboundSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('detach') }),
+  z.object({ action: z.literal('move'), route_id: z.string().uuid() }),
+]);
+
+/** `UpdateNumberAccountsBody` (AN4): at most one entry per account. */
+const numberAccountsSchema = z.discriminatedUnion('used_by', [
+  z.object({ used_by: z.literal('all'), inbound: inboundSchema.optional() }),
+  z.object({
+    used_by: z.literal('accounts'),
+    accounts: z.array(z.object({ account_id: z.string().uuid(), is_default: z.boolean() }))
+      .max(500)
+      .refine((list) => new Set(list.map((a) => a.account_id)).size === list.length, { message: 'An account may be listed once' }),
+    inbound: inboundSchema.optional(),
+  }),
+]);

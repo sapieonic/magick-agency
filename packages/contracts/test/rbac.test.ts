@@ -62,6 +62,8 @@ const FLOORS: ReadonlyArray<{
   { permission: 'agency.analysis_profiles.read', floor: 'viewer', masterName: 'proxy.prompts.read', masterLine: 94 },
   { permission: 'agency.analysis_profiles.write', floor: 'account_admin', masterName: 'proxy.prompts.write', masterLine: 93 },
   { permission: 'agency.phone_numbers.read', floor: 'viewer', masterName: 'proxy.phone_numbers.read', masterLine: 122 },
+  // Which accounts use each number (AN3): an Organisation admin's.
+  { permission: 'agency.phone_numbers.manage', floor: 'tenant_admin', masterName: null, masterLine: null },
   { permission: 'agency.station.connect', floor: 'agent', masterName: 'agency.station.connect', masterLine: 175 },
   { permission: 'agency.attempts.handle', floor: 'agent', masterName: 'agency.attempts.handle', masterLine: 176 },
   { permission: 'agency.attempts.dispose', floor: 'agent', masterName: 'agency.attempts.dispose', masterLine: 177 },

@@ -11,6 +11,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // ---------------------------------------------------------------------------
 
 const { repo } = vi.hoisted(() => ({ repo: { mapForCampaign: vi.fn() } }));
+// The service caller-ID rule (AN2, AN5) reads the organisation's numbers; nothing here is
+// dedicated elsewhere or missing from the inventory, so it refuses nothing.
+vi.mock('../../../src/agency/service-caller-ids.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/agency/service-caller-ids.js')>()),
+  serviceCallerIdsRefused: async () => new Map(),
+}));
 vi.mock('../../../src/db/repositories/agency.repository.js', () => ({ agencyAgentCallerIdRepository: repo }));
 // PL13: which of a pinned campaign's stored caller IDs are still active on its carrier account.
 const { phoneAssignments } = vi.hoisted(() => ({ phoneAssignments: { findCredentialNumbersForAccount: vi.fn() } }));

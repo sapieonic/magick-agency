@@ -5,6 +5,12 @@
 // fake pooled dialler; the engine clock is the test's, so the brake's cadence is driven by hand
 // (`runPredictiveCadence`).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// The service caller-ID rule (AN2, AN5) reads the organisation's numbers; nothing here is
+// dedicated elsewhere or missing from the inventory, so it refuses nothing.
+vi.mock('../../../src/agency/service-caller-ids.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/agency/service-caller-ids.js')>()),
+  serviceCallerIdsRefused: async () => new Map(),
+}));
 vi.mock('../../../src/agency/pacing/dial-scopes.js', async (importOriginal) =>
   (await import('../../helpers/pacing-scopes.js')).withUnboundedScopes(await importOriginal()));
 

@@ -1,0 +1,89 @@
+import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
+import { tenantPhoneAssignmentRepository, type ServiceNumberStanding } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
+import { config } from '../config/index.js';
+
+/**
+ * The caller-ID rule for a campaign on the service's own carrier account in one account
+ * (docs/decisions.md AN2, AN5, AN6), in one place for the write (`campaign-carrier.ts`), the
+ * dial (`campaign-dialability.ts`) and the console's standing read:
+ *
+ *  - a number dedicated to OTHER accounts of the organisation is never taken nor dialled,
+ *    always (AN5): an Organisation admin narrowing a number is honoured at once;
+ *  - a number that is not one of the organisation's active numbers on the service's carrier
+ *    account is refused and dropped only while `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` is on
+ *    (AN2). It is off until the one-off report has been worked through, because before this
+ *    rule any string passed, and switching it on drops such numbers from running campaigns.
+ *
+ * Pinned numbers (CR9) are judged separately, before this, and stay refused either way.
+ */
+
+/** Whether the inventory half of the rule is on (`config.agency.serviceCallerIdInventoryCheck`). */
+let inventoryCheckOverride: boolean | null = null;
+
+export function serviceCallerIdInventoryCheckOn(): boolean {
+  return inventoryCheckOverride ?? config.agency.serviceCallerIdInventoryCheck;
+}
+
+/** Tests only: force the switch; `null` reads the config again. */
+export function setServiceCallerIdInventoryCheckForTests(on: boolean | null): void {
+  inventoryCheckOverride = on;
+}
+
+/** Why a standing keeps a number out, under the switch as it is now; null when it may be used. */
+export function serviceStandingRefusal(standing: ServiceNumberStanding | undefined): Exclude<ServiceNumberStanding, 'available'> | null {
+  const s = standing ?? 'not_in_inventory';
+  if (s === 'available') return null;
+  if (s === 'other_accounts') return 'other_accounts';
+  return serviceCallerIdInventoryCheckOn() ? 'not_in_inventory' : null;
+}
+
+/** The numbers of `numbers` a service-account campaign of the account may NOT use, with why. */
+export async function serviceCallerIdsRefused(
+  tenantId: string,
+  accountId: string,
+  numbers: readonly string[],
+): Promise<Map<string, Exclude<ServiceNumberStanding, 'available'>>> {
+  const out = new Map<string, Exclude<ServiceNumberStanding, 'available'>>();
+  if (numbers.length === 0) return out;
+  const standing = await tenantPhoneAssignmentRepository.serviceNumberStanding(tenantId, accountId, numbers);
+  for (const n of numbers) {
+    const refusal = serviceStandingRefusal(standing.get(n));
+    if (refusal) out.set(n, refusal);
+  }
+  return out;
+}
+
+/**
+ * Where each caller ID a campaign stores stands (AN7): dialable, or why not. The console's
+ * Caller IDs list shows a stored number it may not dial with this reason and a Remove button.
+ * The same rules as the dial: on a tenant's own carrier account the credential's numbers the
+ * account may use (PL13), on the service's the pinned rule (CR9) and the rule above.
+ */
+export async function callerIdStanding(campaign: {
+  tenant_id: string;
+  account_id: string;
+  caller_ids: readonly string[];
+  telephony_credential_id: string | null;
+}): Promise<Array<{ phone_number: string; dialable: boolean; reason?: 'other_accounts' | 'not_in_inventory' | 'retired' }>> {
+  const numbers = [...new Set(campaign.caller_ids)];
+  if (numbers.length === 0) return [];
+  const elsewhere = new Set(await tenantPhoneAssignmentRepository.dedicatedElsewhere(campaign.tenant_id, campaign.account_id, numbers));
+  if (campaign.telephony_credential_id) {
+    const allowed = new Set(await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
+      campaign.tenant_id, campaign.account_id, campaign.telephony_credential_id, numbers,
+    ));
+    return numbers.map((n) => allowed.has(n)
+      ? { phone_number: n, dialable: true }
+      : { phone_number: n, dialable: false, reason: elsewhere.has(n) ? 'other_accounts' : 'retired' });
+  }
+  const [pinned, refused] = await Promise.all([
+    phoneNumberRepository.findPinnedAmong(numbers),
+    serviceCallerIdsRefused(campaign.tenant_id, campaign.account_id, numbers),
+  ]);
+  const pinnedSet = new Set(pinned);
+  return numbers.map((n) => {
+    if (pinnedSet.has(n)) return { phone_number: n, dialable: false, reason: 'not_in_inventory' as const };
+    const why = refused.get(n);
+    return why ? { phone_number: n, dialable: false, reason: why } : { phone_number: n, dialable: true };
+  });
+}

@@ -95,6 +95,7 @@ vi.mock('@magick-agency/db/repositories/tenant-phone-assignment.repository', asy
     unassign: mocks.unassign,
     findByTenantId: vi.fn().mockResolvedValue([]),
     findTagsForAssignment: vi.fn().mockResolvedValue([]),
+    usedByForNumbers: vi.fn().mockResolvedValue([]),
   },
 }));
 
@@ -293,7 +294,7 @@ describe('phone-number pool_eligible passthrough (removed in agency)', () => {
 
     expect(list.statusCode).toBe(200);
     expect(list.json().phone_numbers).toEqual([
-      { id: 'pn-1', phone_number: '+12025550100', status: 'active', assignment_count: 0 },
+      { id: 'pn-1', phone_number: '+12025550100', status: 'active', assignment_count: 0, used_by: [] },
     ]);
     expect(detail.statusCode).toBe(200);
     expect(detail.json().phone_number).toEqual({ id: 'pn-1', phone_number: '+12025550100', status: 'active' });

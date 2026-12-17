@@ -2,6 +2,12 @@
 // (it is asserted in `pacing-engine-gates.test.ts`).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 // The dial scopes beyond the account cap (PL14, CR13) are not this file's subject: unbounded.
+// The service caller-ID rule (AN2, AN5) reads the organisation's numbers; nothing here is
+// dedicated elsewhere or missing from the inventory, so it refuses nothing.
+vi.mock('../../../src/agency/service-caller-ids.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/agency/service-caller-ids.js')>()),
+  serviceCallerIdsRefused: async () => new Map(),
+}));
 vi.mock('../../../src/agency/pacing/dial-scopes.js', async (importOriginal) =>
   (await import('../../helpers/pacing-scopes.js')).withUnboundedScopes(await importOriginal()));
 
@@ -1833,8 +1839,13 @@ function gate<T = void>() {
   return { promise, open };
 }
 
+/**
+ * Let the tick in flight run on until it waits on something this test holds. A count of turns,
+ * not a timer: the dialable caller-ID read (the service caller-ID rule, AN2/AN5, reads beside the
+ * pinned lookup) takes a few more than it used to, so the count leaves room.
+ */
 async function flush(): Promise<void> {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
+  for (let i = 0; i < 30; i++) await Promise.resolve();
 }
 
 describe('PacingEngine.stop() and the tick in flight', () => {

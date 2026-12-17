@@ -12,6 +12,12 @@ const mocks = vi.hoisted(() => ({
   pinned: new Set<string>(),
   findPinnedAmong: vi.fn(),
 }));
+// The service caller-ID rule (AN2, AN5) reads the organisation's numbers; nothing here is
+// dedicated elsewhere or missing from the inventory, so it refuses nothing.
+vi.mock('../../../src/agency/service-caller-ids.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/agency/service-caller-ids.js')>()),
+  serviceCallerIdsRefused: async () => new Map(),
+}));
 vi.mock('@magick-agency/db/repositories/tenant-phone-assignment.repository', () => ({
   tenantPhoneAssignmentRepository: { findCredentialNumbersForAccount: mocks.findCredentialNumbersForAccount },
 }));

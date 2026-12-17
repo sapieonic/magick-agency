@@ -15,6 +15,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // CR9: a service-account campaign's dial pool drops the numbers pinned to a credential
 // (`dialableCallerIds`); none of this file's numbers is.
+// The service caller-ID rule (AN2, AN5) reads the organisation's numbers; nothing here is
+// dedicated elsewhere or missing from the inventory, so it refuses nothing.
+vi.mock('../../../src/agency/service-caller-ids.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/agency/service-caller-ids.js')>()),
+  serviceCallerIdsRefused: async () => new Map(),
+}));
 vi.mock('@magick-agency/db/repositories/phone-number.repository', () => ({
   phoneNumberRepository: { findPinnedAmong: vi.fn(async () => []) },
 }));

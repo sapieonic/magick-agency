@@ -11,6 +11,7 @@ import { registerCampaignArchiveRoutes } from './proxy-agency-campaigns/archive.
 import { registerCampaignRetryRoutes } from './proxy-agency-campaigns/retry.js';
 import { registerCampaignIngestRoutes } from './proxy-agency-campaigns/ingest.js';
 import { registerCarrierRoutes } from './proxy-agency-campaigns/carriers.js';
+import { registerCallerIdStandingRoutes } from './proxy-agency-campaigns/caller-id-standing.js';
 import { registerAbandonClipRoutes } from './proxy-agency-campaigns/abandon-clips.js';
 
 /**
@@ -117,6 +118,7 @@ export async function proxyAgencyCampaignsRoutes(app: FastifyInstance): Promise<
   await registerCampaignRetryRoutes(app);
   await registerCampaignIngestRoutes(app);
   await registerCarrierRoutes(app);
+  await registerCallerIdStandingRoutes(app);
   // The account's abandon clips (`/abandon-clips*`, docs/predictive.md PR16): the recordings a
   // campaign may name in `abandon_announcement_id`; list, upload and preview.
   await registerAbandonClipRoutes(app);

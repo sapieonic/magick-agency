@@ -489,6 +489,36 @@ export class AgencyInboundRouteRepository {
   }
 
   /**
+   * Put a number on a route of `accountId`, in the caller's transaction, with every attach check
+   * (AN11: a number moved off the route of an account that lost it). The route is locked first.
+   */
+  async attachInTransaction(
+    client: Db,
+    input: { tenantId: string; accountId: string; routeId: string; phoneNumberId: string; attachedBy: string | null },
+  ): Promise<{ ok: true; attached: boolean } | ({ ok: false } & AgencyInboundAttachRefusal)> {
+    if (!await this.lockRoute(client, input.tenantId, input.accountId, input.routeId)) {
+      return { ok: false, reason: 'route_not_found' };
+    }
+    return this.attachLocked(client, input);
+  }
+
+  /** The tenant's live routes in `accountIds`, for a number's move (AN11): id, name and account. */
+  async liveRoutesOfAccounts(
+    tenantId: string,
+    accountIds: readonly string[],
+  ): Promise<Array<{ route_id: string; route_name: string; account_id: string; account_name: string }>> {
+    if (accountIds.length === 0) return [];
+    const { rows } = await getPool().query<{ route_id: string; route_name: string; account_id: string; account_name: string }>(
+      `SELECT r.id AS route_id, r.name AS route_name, r.account_id, a.name AS account_name
+         FROM agency_inbound_routes r JOIN accounts a ON a.id = r.account_id
+        WHERE r.tenant_id = $1::uuid AND r.account_id = ANY($2::uuid[]) AND r.deleted_at IS NULL
+        ORDER BY a.name, r.name`,
+      [tenantId, [...accountIds]],
+    );
+    return rows;
+  }
+
+  /**
    * The answer webhook's lookup: the number `toE164` on credential `credentialId` (the
    * credential in the webhook's path; a number is matched only on the account the call arrived
    * on), with the credential's tenant and status, the number's assignment to that tenant, and the

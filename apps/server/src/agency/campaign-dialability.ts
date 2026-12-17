@@ -34,8 +34,16 @@
  * a tenant's own number, and dialling it on the service's account bills and presents it on the
  * wrong carrier account. The write refuses such a number (`campaign-carrier.ts`), but a campaign
  * can still hold one: written before CR9, inherited by a retry, or holding a number that a move
- * (CR6), a hand-added number or a sync pinned after the campaign was written. A number not in the
- * inventory at all is dialled, as before (the service's caller IDs are shape-checked only).
+ * (CR6), a hand-added number or a sync pinned after the campaign was written.
+ *
+ * ── AN5, AN2: and never a number another account has, nor (switched on) one the organisation lacks ─
+ *
+ * It also skips a number of the organisation dedicated to OTHER accounts (AN5: an Organisation
+ * admin narrowed it; always), and, while `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` is on, a
+ * number that is not one of the organisation's active numbers on the service's carrier account
+ * (AN2). With the switch off such a number is dialled, as before this rule; the one-off report
+ * lists the campaigns holding one (`scripts/report-service-campaign-caller-ids.ts`). The rule is
+ * `service-caller-ids.ts`'s, shared with the write. A tag change clears the cache.
  *
  * The read is cached per campaign, carrier account and pool for {@link DIALABLE_CACHE_TTL_MS},
  * so a pacing tick costs nothing between reads; a sync, retire, unassign, a number added by hand
@@ -73,6 +81,7 @@ import { carrierDialReady, serviceAccountDialReady } from '../telephony/carrier-
 import { createChildLogger } from '@magick-agency/observability';
 import { DEFAULT_CAMPAIGN_PROVIDER } from './campaign-carrier.js';
 import { usableCallerIds } from './pacing/caller-id-pool.js';
+import { serviceCallerIdsRefused } from './service-caller-ids.js';
 import { GenerationTtlCache, MAX_TRACKED_GENERATIONS } from './pacing/read-cache.js';
 
 const log = createChildLogger({ component: 'agency-campaign-dialability' });
@@ -139,12 +148,25 @@ export async function dialableCallerIds(campaign: DialabilityCampaign): Promise<
   // Read before the read starts: a clear while it runs moves it, and the store is skipped.
   const generation = cache.generation(key);
   const numbers = account === SERVICE_ACCOUNT
-    ? withoutPinned(pool, await phoneNumberRepository.findPinnedAmong(pool))
+    ? await serviceDialable(campaign, pool)
     : keepOnly(pool, await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
       campaign.tenant_id, campaign.account_id, account, pool,
     ));
   cache.setIf(key, generation, numbers);
   return numbers;
+}
+
+/**
+ * A service-account campaign's dialable pool: without pinned numbers (CR9), without numbers
+ * dedicated to other accounts (AN5), and, with the inventory check on, without numbers that are
+ * not the organisation's (AN2; `service-caller-ids.ts`).
+ */
+async function serviceDialable(campaign: DialabilityCampaign, pool: readonly string[]): Promise<string[]> {
+  const [pinned, refused] = await Promise.all([
+    phoneNumberRepository.findPinnedAmong(pool),
+    serviceCallerIdsRefused(campaign.tenant_id, campaign.account_id, pool),
+  ]);
+  return withoutPinned(pool, [...pinned, ...refused.keys()]);
 }
 
 function keepOnly(pool: readonly string[], allowed: readonly string[]): string[] {
@@ -190,8 +212,9 @@ export async function withDialableCallerIdsAll<T extends DialabilityCampaign>(
       out[index] = { ...campaign, caller_ids: known };
       return;
     }
-    // Pinned is pinned whoever's campaign it is: one read for every service-account campaign.
-    const readKey = account === SERVICE_ACCOUNT ? SERVICE_ACCOUNT : `${campaign.tenant_id}|${campaign.account_id}|${account}`;
+    // One read per organisation, account and carrier account: a number's standing for a
+    // service-account campaign depends on the account it may be dedicated to (AN5).
+    const readKey = `${campaign.tenant_id}|${campaign.account_id}|${account}`;
     let read = reads.get(readKey);
     if (!read) {
       read = { tenantId: campaign.tenant_id, accountId: campaign.account_id, account, numbers: new Set(), campaigns: [] };
@@ -205,8 +228,12 @@ export async function withDialableCallerIdsAll<T extends DialabilityCampaign>(
     const numbers = [...read.numbers];
     let narrow: (pool: readonly string[]) => string[];
     if (read.account === SERVICE_ACCOUNT) {
-      const pinned = await phoneNumberRepository.findPinnedAmong(numbers);
-      narrow = (pool) => withoutPinned(pool, pinned);
+      const [pinned, refused] = await Promise.all([
+        phoneNumberRepository.findPinnedAmong(numbers),
+        serviceCallerIdsRefused(read.tenantId, read.accountId, numbers),
+      ]);
+      const out = [...pinned, ...refused.keys()];
+      narrow = (pool) => withoutPinned(pool, out);
     } else {
       const allowed = await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
         read.tenantId, read.accountId, read.account, numbers,

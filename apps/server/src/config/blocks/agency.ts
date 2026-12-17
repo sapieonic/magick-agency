@@ -13,6 +13,14 @@ import { blankAsUnset, envBoolean, type Env } from '../env.js';
  * support ticket per operator, while a surface that is not registered is a feature that has
  * not shipped. Enable it only once a real supersede exists.
  *
+ * `serviceCallerIdInventoryCheck` (`AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK`, docs/decisions.md
+ * AN2): a campaign on the service's own carrier account may take, and dial, only caller IDs that
+ * are the organisation's active numbers available to the campaign's account. **Defaults OFF**
+ * while the one-off report (`scripts/report-service-campaign-caller-ids.ts`, docs/operations.md)
+ * is worked through: switched on before then, a campaign holding a number the organisation does
+ * not have would stop dialling from it. Numbers dedicated to other accounts are refused and never
+ * dialled whatever this says (AN5).
+ *
  * There is no credits threshold: the app has no credits (decision S6).
  *
  * `insightsRollup`: the insights rollup job (`agency/insights-rollup-job.ts`, migration 0012).
@@ -349,6 +357,7 @@ const automationsSchema = z.object({
 
 const agencySchema = z.object({
   rosterReplaceEnabled: envBoolean.default(false),
+  serviceCallerIdInventoryCheck: envBoolean.default(false),
   awayRingMaxMs: z.coerce.number().int().min(60_000).max(24 * 3_600_000).default(AGENCY_AWAY_RING_MAX_MS_DEFAULT),
   insightsRollup: insightsRollupSchema.default({}),
   customerHistory: customerHistorySchema.default({}),
@@ -367,6 +376,7 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
   return {
     agency: {
       rosterReplaceEnabled: env['AGENCY_ROSTER_REPLACE_ENABLED'],
+      serviceCallerIdInventoryCheck: env['AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK'],
       awayRingMaxMs: env['AGENCY_AWAY_RING_MAX_MS'],
       insightsRollup: {
         intervalMs: env['AGENCY_INSIGHTS_ROLLUP_INTERVAL_MS'],

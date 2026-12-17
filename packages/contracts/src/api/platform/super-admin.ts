@@ -380,6 +380,17 @@ export interface PhoneNumber {
   created_at: string;
   updated_at: string;
   assignment_count?: number;
+  /**
+   * The list only: "Used by" (docs/decisions.md AN13), per organisation the number is
+   * assigned to: every account (`used_by: 'all'`) or the accounts it is dedicated to, with
+   * each account's default. Optional: older servers do not send it.
+   */
+  used_by?: Array<{
+    tenant_id: string;
+    tenant_name: string;
+    used_by: 'all' | 'accounts';
+    accounts: Array<{ account_id: string; account_name: string; is_default: boolean }>;
+  }>;
 }
 
 /**

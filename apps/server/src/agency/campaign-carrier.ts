@@ -31,6 +31,7 @@
 import type { PoolClient } from 'pg';
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
+import { serviceCallerIdsRefused } from './service-caller-ids.js';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import { telephonyProviderRepository } from '../db/repositories/telephony-provider.repository.js';
 import { carrierAccountModeAllowed, carrierHasServiceAccount, carrierTakesTenantAccounts } from '../telephony/carrier-catalog.js';
@@ -151,6 +152,19 @@ function servicePinnedRefusal(pinned: readonly string[]): CampaignCarrierRefusal
   };
 }
 
+/** AN2/AN5's refusal, naming each number and why. */
+function serviceInventoryRefusal(refused: ReadonlyMap<string, 'other_accounts' | 'not_in_inventory'>): CampaignCarrierRefusal {
+  const named = [...refused].map(([n, why]) => `${n} (${why === 'other_accounts'
+    ? 'dedicated to other accounts'
+    : 'not one of your organisation’s numbers'})`);
+  return {
+    kind: 'validation',
+    details: {
+      caller_ids: `every caller ID must be one of your organisation’s numbers that this account may use; not: ${named.join(', ')}`,
+    },
+  };
+}
+
 /**
  * CR9 again, inside the campaign write's own transaction, with the numbers' rows held `FOR SHARE`
  * (`phoneNumberRepository.lockPinnedAmong`) until it commits: a move of one of them onto a
@@ -239,7 +253,12 @@ export async function campaignCarrierRefusal(
     const judged = serviceCallerIdsJudged(effective, changed, stored, opts);
     if (judged.length === 0) return null;
     const pinned = await phoneNumberRepository.findPinnedAmong(judged);
-    return pinned.length === 0 ? null : servicePinnedRefusal(pinned);
+    if (pinned.length > 0) return servicePinnedRefusal(pinned);
+    // AN5 always, AN2 while the inventory check is on (`service-caller-ids.ts`). Judged before the
+    // write's transaction: a tag change that lands between this and the commit is still honoured
+    // at the dial, which reads the tags afresh.
+    const refused = await serviceCallerIdsRefused(scope.tenantId, scope.accountId, judged);
+    return refused.size === 0 ? null : serviceInventoryRefusal(refused);
   }
 
   // Same carrier account as stored: the numbers already in the pool were judged when they

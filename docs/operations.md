@@ -190,6 +190,7 @@ production.
 | `PUSH_FCM_SERVICE_ACCOUNT_JSON_B64` | Mode B on Android: ringing an away agent's phone for an inbound caller ([`inbound.md`](inbound.md) §6.1) | The base64 (`base64 -w0 key.json`) of a service account key of **the Firebase project the app is built for** (Firebase console › Project settings › Service accounts; it must be allowed to send Cloud Messaging messages). FCM HTTP v1: the server signs an assertion, trades it at `oauth2.googleapis.com` for a token (cached 55 min) and posts to `fcm.googleapis.com`. Parsed at boot: an unreadable key fails boot naming the env key, never its value. Unset: Android is not configured, `away_ring` is refused `push_unavailable` and nobody is rung; boot logs `Push senders configured` / `not configured`. Per account it also needs both flags (below). Keep it out of logs and the repo; rotate by generating a new key, replacing the value and restarting |
 | `PUSH_APNS_KEY_P8_B64`, `PUSH_APNS_KEY_ID`, `PUSH_APNS_TEAM_ID`, `PUSH_APNS_BUNDLE_ID`, `PUSH_APNS_ENV` | Mode B on iOS (the server side only: the app does not ring yet, IQ64) | All five or none. The base64 of the team's APNs auth key (`.p8`), its key id, the team id, the app's bundle id without `.voip`, and `sandbox` or `production` (no default). **`PUSH_APNS_ENV` must match the builds that register:** `sandbox` for a debug build, `production` for TestFlight and the App Store; a token of the other environment is refused `BadDeviceToken`, which revokes the device and ends its agent's ringing. Sends VoIP pushes over HTTP/2 to `api.push.apple.com` (or `api.sandbox.push.apple.com`) |
 | `AGENCY_ROSTER_REPLACE_ENABLED=true` | Roster replace / clear | Leave off: every replace fails until a supersede exists (B15) |
+| `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK=true` | Service-account campaigns may use only the organisation's numbers (AN2) | Off until the report is clean ("Service caller-ID check: report, then switch on") |
 
 ### Key settings and defaults
 
@@ -2537,6 +2538,37 @@ Set once in the repository settings, not in code:
   merge, tag that squash commit (where every `package.json` says 0.1.0) `<component>-v0.1.0` for
   each of the eight components and push the tags. release-please then reads history back to the
   tag instead of to `bootstrap-sha`.
+
+## Service caller-ID check: report, then switch on (AN2)
+
+Before AN2 (`docs/decisions.md`), a campaign on the service's own carrier account took any caller
+ID: the write checked only that each was non-empty and not pinned to a carrier account (CR9), and
+the dial dialled it. With `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK=true` such a campaign may take,
+and dial, only the organisation's active numbers that its account may use. The switch is **off by
+default**, so no existing campaign changes until the report below has been worked through.
+Numbers dedicated to other accounts (Settings › Phone numbers) are refused and never dialled
+whatever the switch says (AN5).
+
+1. Run the read-only report on the deployment (it writes nothing):
+
+   ```bash
+   docker compose -f docker/docker-compose.prod.yml exec server node dist/report-service-campaign-caller-ids.js
+   ```
+
+   (`--json` prints one JSON document instead.) It lists every unfinished service-account
+   campaign (draft, running, paused, stopping) holding a caller ID the check would refuse, each
+   number with why ("not one of the organisation's numbers" or "dedicated to other accounts"),
+   and how many caller IDs would remain. A campaign that would keep none says "it would stop
+   dialling": start and resume would refuse it `campaign_caller_ids_unavailable`.
+2. For each campaign listed, either have a super admin assign the number to the organisation
+   (super-admin › Phone numbers › Assign), or change the campaign's caller IDs in its Settings
+   (the Caller IDs list marks each number it may not dial, with Remove). Run the report again
+   until it says "It is safe to switch it on." Pinned numbers are the CR9 clean-up's, below.
+3. Set `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK=true` and restart the server. From then a
+   write that adds such a number is refused (400, naming each number and why), and the dial
+   skips any a campaign still holds.
+
+To back out, unset the variable and restart: the dial takes such numbers again at once.
 
 ## CR9 caller-ID clean-up (one-off)
 
