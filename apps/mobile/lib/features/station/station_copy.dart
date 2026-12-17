@@ -31,6 +31,8 @@ abstract final class StationCopy {
   static const soundCalls = 'Sounds';
   static const soundCallsDetail = 'A tone when a call is coming to you.';
   static const soundCallsOffBySupervisor = 'Your supervisor has turned call tones off for these calls.';
+  /// The Sounds subtitle when the campaign's tones are off (AS24): the switch still rings inbound calls.
+  static const soundCallsOffDetail = '$soundCallsOffBySupervisor Inbound calls still ring.';
   static const vibration = 'Vibration';
   static const vibrationDetail = 'Feel a call come and connect, and a message from your supervisor.';
   static const darkScreen = 'Dark screen';

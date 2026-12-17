@@ -362,7 +362,7 @@ Future<void> showSoundSheet(BuildContext context) {
                 onChanged: notifier.setSounds,
                 title: const Text(StationCopy.soundCalls),
                 subtitle: Text(
-                  tonesOff ? StationCopy.soundCallsOffBySupervisor : StationCopy.soundCallsDetail,
+                  tonesOff ? StationCopy.soundCallsOffDetail : StationCopy.soundCallsDetail,
                   key: const Key('sound-sounds-detail'),
                 ),
               ),

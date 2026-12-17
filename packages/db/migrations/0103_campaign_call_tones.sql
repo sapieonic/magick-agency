@@ -1,5 +1,5 @@
 -- 0103_campaign_call_tones.sql — a campaign's call tones, on or off (docs/agent-station.md AS24).
--- 0101 is applied and is not edited.
+-- 0102 is applied and is not edited.
 --
 -- ── agency_campaigns (new column) ─────────────────────────────────────────────
 -- call_tones BOOLEAN NOT NULL          true (the default, today's behaviour): each agent's own

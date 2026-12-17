@@ -331,7 +331,7 @@ void main() {
       expect(find.byKey(const Key('sound-sheet')), findsOneWidget);
       expect(find.byKey(const Key('sound-dark')), findsOneWidget);
       expect(find.text(StationCopy.soundCallsDetail), findsOneWidget);
-      expect(find.text(StationCopy.soundCallsOffBySupervisor), findsNothing);
+      expect(find.text(StationCopy.soundCallsOffDetail), findsNothing);
     });
 
     testWidgets('⋮ More › Sound on a campaign with call tones off (AS24): the supervisor\'s line, the switch kept', (tester) async {
@@ -339,7 +339,7 @@ void main() {
       await openMore(tester);
       await tester.tap(find.byKey(const Key('station-sound')));
       await settle(tester);
-      expect(find.text(StationCopy.soundCallsOffBySupervisor), findsOneWidget);
+      expect(find.text(StationCopy.soundCallsOffDetail), findsOneWidget);
       expect(find.text(StationCopy.soundCallsDetail), findsNothing);
       expect(find.byKey(const Key('sound-sounds')), findsOneWidget, reason: 'Sounds is this phone\'s, for every campaign');
     });
