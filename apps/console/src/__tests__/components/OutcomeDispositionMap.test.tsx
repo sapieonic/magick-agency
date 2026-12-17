@@ -68,10 +68,13 @@ describe('the Unanswered calls editor', () => {
     expect(screen.getByText(OUTCOME_DISPOSITIONS_LEAD)).toBeTruthy();
     expect(screen.getByTestId('outcome-dispositions-switched-off').textContent)
       .toBe(OUTCOME_DISPOSITIONS_SWITCHED_OFF_NOTE);
-    // A declined call is not always Busy: it can arrive as No answer (a carrier rejection).
+    // A switched-off phone has its own row when the carrier names it (SO1); some carriers cannot
+    // tell it from a declined call and say Busy. A declined call is not always Busy: it can
+    // arrive as No answer (a carrier rejection).
     expect(OUTCOME_DISPOSITIONS_SWITCHED_OFF_NOTE).toBe(
-      'A phone that is switched off is reported by the carrier as “Busy”. A declined call arrives '
-      + 'as “Busy” or “No answer”, depending on what the carrier reports.',
+      'A phone the carrier reports as switched off or not reachable has its own row. Some carriers '
+      + 'cannot tell a switched-off phone from a declined call, and report both as “Busy”. A declined '
+      + 'call arrives as “Busy” or “No answer”, depending on what the carrier reports.',
     );
     // Not every unanswered contact is dialled again (an invalid number, a last attempt).
     expect(OUTCOME_DISPOSITIONS_LEAD).toContain(

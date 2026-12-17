@@ -172,6 +172,9 @@ export function classifyAttemptOutcome(opts: {
       return 'no_answer';
     case 'busy':
       return 'busy';
+    // The carrier named the cause: the phone is switched off or not reachable (SO1).
+    case 'unreachable':
+      return 'unreachable';
     case 'completed':
       // Bridged ⇒ a human (or a machine the detection did not catch, or with it off) was on the line.
       if (opts.bridged) return 'connected';
@@ -276,6 +279,8 @@ export function releaseReasonFor(
       return 'no_answer';
     case 'busy':
       return 'busy';
+    case 'unreachable':
+      return 'unreachable';
     case 'invalid':
       return 'invalid';
     case 'abandoned':
@@ -376,6 +381,7 @@ export function releaseMessageFor(reason: AgencyReleaseReason): string {
     case 'remote_hangup': return 'The customer hung up.';
     case 'no_answer': return 'No answer.';
     case 'busy': return 'Line busy.';
+    case 'unreachable': return 'The phone is switched off or not reachable.';
     case 'failed': return 'The call could not be completed.';
     case 'invalid': return 'That number is not reachable.';
     case 'abandoned': return 'The call was answered but could not be connected to you.';

@@ -93,6 +93,7 @@ const OUTCOME_ORDER: AgencyAttemptOutcome[] = [
   'connected',
   'no_answer',
   'busy',
+  'unreachable',
   'canceled',
   'failed',
   'invalid',

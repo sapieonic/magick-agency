@@ -32,7 +32,7 @@ interface FixtureEntry {
   params: Record<string, string>;
   normalized: Record<string, unknown>;
   event: { eventType: string; providerCallId: string; dispositionStatus: string | null } | null;
-  classification: { status: string; outcome: string; rawCause: string } | null;
+  classification: { status: string; outcome: string; rawCause: string; sipCode: string } | null;
   recordingUrl?: string | null;
 }
 
@@ -170,7 +170,7 @@ describe('normalizeTwilioCallback on malformed params', () => {
 
   it('an undocumented status is failed with its raw cause, and drives no event', () => {
     const n = normalizeTwilioCallback('status', { CallSid: CALL_SID, CallStatus: 'exploded' });
-    expect(classifyTwilioOutcome(n)).toEqual({ status: 'failed', outcome: 'exploded', rawCause: 'exploded' });
+    expect(classifyTwilioOutcome(n)).toEqual({ status: 'failed', outcome: 'exploded', rawCause: 'exploded', sipCode: '' });
     expect(twilioCallEvent(n, 'c')).toBeNull();
     expect(classifyTwilioOutcome(normalizeTwilioCallback('status', {})).outcome).toBe('telephony_error');
   });

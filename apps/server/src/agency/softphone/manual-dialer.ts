@@ -126,6 +126,7 @@ export function manualEndReasonFor(
       return bridgeOutcome && SYSTEM_ENDS.has(bridgeOutcome) ? 'completed' : 'remote_hangup';
     case 'no_answer': return 'no_answer';
     case 'busy': return 'busy';
+    case 'unreachable': return 'unreachable';
     case 'invalid': return 'invalid';
     case 'agent_disconnected': return 'agent_disconnected';
     case 'orphaned': return 'orphaned';

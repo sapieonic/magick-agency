@@ -356,7 +356,8 @@
       "classification": {
         "status": "completed",
         "outcome": "remote_hangup",
-        "rawCause": "completed"
+        "rawCause": "completed",
+        "sipCode": ""
       }
     },
     {
@@ -400,7 +401,8 @@
       "classification": {
         "status": "failed",
         "outcome": "completed",
-        "rawCause": "completed"
+        "rawCause": "completed",
+        "sipCode": ""
       }
     },
     {
@@ -444,7 +446,8 @@
       "classification": {
         "status": "busy",
         "outcome": "busy",
-        "rawCause": "busy|486"
+        "rawCause": "busy|486",
+        "sipCode": "486"
       }
     },
     {
@@ -488,7 +491,8 @@
       "classification": {
         "status": "no_answer",
         "outcome": "no_answer",
-        "rawCause": "no-answer|487"
+        "rawCause": "no-answer|487",
+        "sipCode": "487"
       }
     },
     {
@@ -531,7 +535,8 @@
       "classification": {
         "status": "canceled",
         "outcome": "canceled",
-        "rawCause": "canceled"
+        "rawCause": "canceled",
+        "sipCode": ""
       }
     },
     {
@@ -575,7 +580,8 @@
       "classification": {
         "status": "failed",
         "outcome": "failed|404",
-        "rawCause": "failed|404"
+        "rawCause": "failed|404",
+        "sipCode": "404"
       }
     },
     {

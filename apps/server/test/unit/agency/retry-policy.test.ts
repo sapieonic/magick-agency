@@ -39,6 +39,8 @@ describe('the built-in default policy', () => {
     expect(DEFAULT_RETRY_POLICY).toEqual({
       no_answer: { delay_minutes: 60, max_attempts: 3 },
       busy: { delay_minutes: 15, max_attempts: 4 },
+      // SO2, default pending Manas: a switched-off phone, tried gently.
+      unreachable: { delay_minutes: 120, max_attempts: 2 },
       failed: { delay_minutes: 120, max_attempts: 2 },
       abandoned: { delay_minutes: 5, max_attempts: 2 },
       invalid: { max_attempts: 0 },

@@ -1541,7 +1541,7 @@ export class AgencyContactRepository {
    * from): `next_attempt_at` is moved on to `dialed_at` + that much for any dial of this
    * contact, a campaign attempt or a soft-phone call, that was sent (`dialed_at` set; a
    * soft-phone dial the carrier never saw has it cleared), never answered or bridged, and
-   * not ended by a carrier answer (`no_answer`, `busy`, `invalid`): the carrier may still be
+   * not ended by a carrier answer (`no_answer`, `busy`, `unreachable`, `invalid`): the carrier may still be
    * placing it. In the same statement, so a contact whose own hold write failed
    * (`holdOutcomeUnknownContact`, a soft-phone settle) is not handed back early by the
    * sweep that recovers it. It errs on holding: a dial whose end this cannot tell (a carrier
@@ -1593,6 +1593,7 @@ export class AgencyContactRepository {
                                        AND d.bridged_at IS NULL
                                        AND d.outcome IS DISTINCT FROM 'no_answer'
                                        AND d.outcome IS DISTINCT FROM 'busy'
+                                       AND d.outcome IS DISTINCT FROM 'unreachable'
                                        AND d.outcome IS DISTINCT FROM 'invalid'))
                                 END,
               updated_at = now()

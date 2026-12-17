@@ -128,7 +128,8 @@ const NEVER_DIALED_COPY = 'never dialled at all';
  * What the retry dialog offers when it is opened from the campaign header
  * rather than from a filtered contacts list (contract).
  *
- * The uncontroversial "we did not reach them" set — no answer, busy, and the
+ * The uncontroversial "we did not reach them" set — no answer, busy, switched off or not
+ * reachable, and the
  * contacts a stopped-mid-run campaign never dialled at all. **Everything else is
  * opt-in**, and deliberately so: `machine`, `failed` and `agent_disconnected`
  * each mean something a supervisor should have to choose, and the suppressed
@@ -152,7 +153,9 @@ export const DEFAULT_RETRY_SELECTOR: AgencyRetrySelector = {
   // the algebra already ORs. It is the same bucket key the preview's
   // `by_last_outcome` breakdown uses for a NULL outcome, so the value selected
   // here is the value the supervisor reads back.
-  last_outcome: ['no_answer', 'busy', RETRY_NO_OUTCOME],
+  // `unreachable` (switched off or not reachable, SO1) was part of `busy` and `no_answer` until
+  // the carrier's cause could be read; it stays in the set it used to be counted in.
+  last_outcome: ['no_answer', 'busy', 'unreachable', RETRY_NO_OUTCOME],
 };
 
 /**

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   parseVoicelinkWebhook,
   normalizeVoicelinkWebhook,
+  voicelinkSaysUnreachable,
   classifyVoicelinkOutcome,
   extractVoicelinkRecordingUrl,
 } from '../../../../src/telephony/voicelink/voicelink.webhook.js';
@@ -822,6 +823,7 @@ describe('classifyVoicelinkOutcome — clean-teardown branch, exhaustive', () =>
       status: 'busy',
       outcome: 'not_reached',
       rawCause: 'ended|normal clearing|16 - normal clearing',
+      sipCode: '200',
     });
   });
 });
@@ -898,7 +900,7 @@ describe('normalizeVoicelinkWebhook — hangupCause/sipStatus coercion', () => {
     const n = normalizeVoicelinkWebhook({ event: 'call.ended' } as never);
     expect(n.sipStatus).toBe('');
     expect(classifyVoicelinkOutcome(n)).toEqual({
-      status: 'failed', outcome: 'telephony_error', rawCause: '',
+      status: 'failed', outcome: 'telephony_error', rawCause: '', sipCode: '',
     });
   });
 });
@@ -1033,5 +1035,90 @@ describe('extractVoicelinkRecordingUrl', () => {
     expect(extractVoicelinkRecordingUrl({ call: { recordingUrl: 'n' } })).toBe('n');
     expect(extractVoicelinkRecordingUrl({ recordingUrl: 'f' })).toBe('f');
     expect(extractVoicelinkRecordingUrl({})).toBeUndefined();
+  });
+});
+
+// docs/decisions.md SO1. A switched-off or unreachable phone is `unreachable` only when VoiceLink
+// NAMES the cause; it arrives with SIP 480, so the check must run before the 480 rule. The
+// spellings below other than the leading-code form are not from a capture (VoiceLink's leading
+// "NN - Text" form is: "16 - Normal Clearing", "19 - User alerting, no answer").
+describe('classifyVoicelinkOutcome — switched off or not reachable (SO1)', () => {
+  const cls = (call: Record<string, unknown>, event = 'call.failed') =>
+    classifyVoicelinkOutcome(normalizeVoicelinkWebhook({ event, call } as never));
+
+  it.each([
+    ['the leading Q.850 code in hangupCause', { hangupCause: '20 - Subscriber absent' }],
+    ['the leading code alone', { hangupCause: '20' }],
+    ['the leading code in hangupReason', { hangupReason: '20 - Subscriber Absent' }],
+    ['the code in brackets', { hangupReason: 'NO ANSWER (20)' }],
+    ['the code and words in brackets', { hangupCause: 'Temporarily unavailable (20 - Subscriber absent)' }],
+    ['a bracketed "cause 20"', { hangupReason: '[Cause 20]' }],
+    ['the Q.850 words', { hangupReason: 'Subscriber absent' }],
+    ['a FreeSWITCH-style name', { hangupCause: 'SUBSCRIBER_ABSENT' }],
+    ['"switched off"', { hangupReason: 'Switched off' }],
+    ['"not reachable"', { hangupReason: 'Number not reachable' }],
+    ['"unreachable"', { hangupReason: 'unreachable' }],
+    ['the words in callStatus', { callStatus: 'NO ANSWER (SWITCHED OFF)' }],
+  ])('%s → unreachable', (_label, fields) => {
+    const o = cls({ callStatus: 'NO ANSWER', sipStatus: '480', ...fields });
+    expect(o.status).toBe('unreachable');
+    expect(o.outcome).toBe('unreachable');
+    expect(o.sipCode).toBe('480');
+  });
+
+  // The precedence guard: every one of these carries SIP 480 (and "no answer" words), which the
+  // no-answer rule would take first if it ran first.
+  it('wins over SIP 480 and the "no answer" words', () => {
+    const o = cls({ callStatus: 'NO ANSWER', hangupCause: '20 - Subscriber absent', hangupReason: '480 Temporarily unavailable', sipStatus: '480' });
+    expect(o).toEqual({
+      status: 'unreachable',
+      outcome: 'unreachable',
+      rawCause: 'no answer|480 temporarily unavailable|20 - subscriber absent',
+      sipCode: '480',
+    });
+  });
+
+  it('wins over SIP 408 and "timeout"', () => {
+    expect(cls({ hangupReason: 'Recovery on timer expiry (20)', sipStatus: '408' }).status).toBe('unreachable');
+  });
+
+  it.each([
+    ['a bare 480', { callStatus: 'NO ANSWER', sipStatus: '480' }],
+    ['480 with its SIP text', { callStatus: 'NO ANSWER', hangupReason: '480 Temporarily unavailable', sipStatus: '480' }],
+    ['cause 19 (user alerting, no answer)', { callStatus: 'NO ANSWER', hangupCause: '19 - User alerting, no answer', sipStatus: '480' }],
+  ])('%s stays no_answer: 480 alone says nothing', (_label, fields) => {
+    expect(cls(fields).status).toBe('no_answer');
+  });
+
+  it.each([
+    ['SIP 200 in the code\'s place', { hangupCause: '200' }],
+    ['a longer number', { hangupCause: '2001 - something' }],
+    ['20 inside the text, not leading or bracketed', { hangupReason: 'cause=20;x' }],
+    ['cause 120', { hangupCause: '120' }],
+    ['a bracketed 200', { hangupReason: 'Failed (200)' }],
+  ])('%s is not cause 20', (_label, fields) => {
+    expect(cls({ sipStatus: '503', ...fields }).status).not.toBe('unreachable');
+  });
+
+  it('leaves the cause-16 + SIP 200 rule alone: a declined call and an off phone still read busy', () => {
+    const o = cls({ status: 'ended', hangupCause: '16 - Normal Clearing', hangupReason: 'Normal Clearing', sipStatus: '200' }, 'call.ended');
+    expect(o).toMatchObject({ status: 'busy', outcome: 'not_reached', sipCode: '200' });
+  });
+
+  it('never applies to an answered call', () => {
+    const o = cls({ callStatus: 'ANSWERED', hangupCause: '20 - Subscriber absent', sipStatus: '200' }, 'call.completed');
+    expect(o.status).toBe('completed');
+  });
+
+  it('carries the SIP code on every branch, \'\' when none was sent', () => {
+    expect(cls({ callStatus: 'BUSY', sipStatus: '486' })).toMatchObject({ status: 'busy', sipCode: '486' });
+    expect(cls({ callStatus: 'NO ANSWER', sipStatus: '480' })).toMatchObject({ status: 'no_answer', sipCode: '480' });
+    expect(cls({ hangupCause: '38' })).toMatchObject({ status: 'failed', sipCode: '' });
+  });
+
+  it('voicelinkSaysUnreachable reads the code from the cause fields only, the words from all three', () => {
+    expect(voicelinkSaysUnreachable({ callStatus: '20', hangupCause: '', hangupReason: '' })).toBe(false);
+    expect(voicelinkSaysUnreachable({ callStatus: '', hangupCause: '', hangupReason: '20 - Subscriber absent' })).toBe(true);
+    expect(voicelinkSaysUnreachable({ callStatus: 'SWITCHED-OFF', hangupCause: '', hangupReason: '' })).toBe(true);
   });
 });

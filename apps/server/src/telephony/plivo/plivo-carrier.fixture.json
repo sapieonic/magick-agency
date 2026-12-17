@@ -200,7 +200,8 @@
       "classification": {
         "status": "completed",
         "outcome": "remote_hangup",
-        "rawCause": "completed|normal hangup|4000|callee"
+        "rawCause": "completed|normal hangup|4000|callee",
+        "sipCode": ""
       }
     },
     {
@@ -253,7 +254,8 @@
       "classification": {
         "status": "completed",
         "outcome": "remote_hangup",
-        "rawCause": "completed|normal hangup|4000|callee"
+        "rawCause": "completed|normal hangup|4000|callee",
+        "sipCode": ""
       }
     },
     {
@@ -303,7 +305,8 @@
       "classification": {
         "status": "completed",
         "outcome": "remote_hangup",
-        "rawCause": "completed|normal hangup|4000|caller"
+        "rawCause": "completed|normal hangup|4000|caller",
+        "sipCode": ""
       }
     },
     {
@@ -354,7 +357,8 @@
       "classification": {
         "status": "failed",
         "outcome": "completed",
-        "rawCause": "completed"
+        "rawCause": "completed",
+        "sipCode": ""
       }
     },
     {
@@ -405,7 +409,8 @@
       "classification": {
         "status": "busy",
         "outcome": "busy",
-        "rawCause": "busy|busy line|3010|callee"
+        "rawCause": "busy|busy line|3010|callee",
+        "sipCode": ""
       }
     },
     {
@@ -456,7 +461,8 @@
       "classification": {
         "status": "no_answer",
         "outcome": "no_answer",
-        "rawCause": "no-answer|no answer|3070|callee"
+        "rawCause": "no-answer|no answer|3070|callee",
+        "sipCode": ""
       }
     },
     {
@@ -507,7 +513,8 @@
       "classification": {
         "status": "no_answer",
         "outcome": "no_answer",
-        "rawCause": "timeout|ring timeout reached|3050|plivo"
+        "rawCause": "timeout|ring timeout reached|3050|plivo",
+        "sipCode": ""
       }
     },
     {
@@ -558,7 +565,8 @@
       "classification": {
         "status": "canceled",
         "outcome": "canceled",
-        "rawCause": "cancel|cancelled|3000|api request"
+        "rawCause": "cancel|cancelled|3000|api request",
+        "sipCode": ""
       }
     },
     {
@@ -609,7 +617,8 @@
       "classification": {
         "status": "canceled",
         "outcome": "canceled",
-        "rawCause": "failed|rejected|3020|callee"
+        "rawCause": "failed|rejected|3020|callee",
+        "sipCode": ""
       }
     },
     {
@@ -660,7 +669,8 @@
       "classification": {
         "status": "failed",
         "outcome": "failed|unknown destination|3040|carrier",
-        "rawCause": "failed|unknown destination|3040|carrier"
+        "rawCause": "failed|unknown destination|3040|carrier",
+        "sipCode": ""
       }
     },
     {
@@ -711,7 +721,8 @@
       "classification": {
         "status": "failed",
         "outcome": "failed",
-        "rawCause": "failed"
+        "rawCause": "failed",
+        "sipCode": ""
       }
     },
     {

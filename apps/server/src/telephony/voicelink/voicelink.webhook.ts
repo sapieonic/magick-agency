@@ -116,15 +116,52 @@ export function extractVoicelinkRecordingUrl(body: VoicelinkWebhookBody): string
 }
 
 /**
- * A VoiceLink-specific terminal outcome. `no_answer`/`busy`/`canceled`/`failed`
+ * A VoiceLink-specific terminal outcome. `no_answer`/`busy`/`unreachable`/`canceled`/`failed`
  * preserve the real reason instead of collapsing every non-answer into a generic
- * telephony error. `rawCause` is retained for diagnostics (bounded — never used
- * as a status value).
+ * telephony error. `rawCause` and `sipCode` are retained for diagnostics (stored on the call as
+ * `carrier_hangup_cause` / `carrier_sip_code`, never used as a status value).
  */
 export interface VoicelinkOutcome {
-  status: 'completed' | 'no_answer' | 'busy' | 'canceled' | 'failed';
+  status: 'completed' | 'no_answer' | 'busy' | 'unreachable' | 'canceled' | 'failed';
   outcome: string;
   rawCause: string;
+  /** The carrier's SIP response code as sent (`480`, `486`, ...), or ''. */
+  sipCode: string;
+}
+
+/**
+ * Q.850 cause 20 (subscriber absent: the phone is switched off, in flight mode or out of
+ * coverage) as the leading code of a cause field, the way {@link classifyVoicelinkOutcome}'s
+ * cause-16 check is anchored (`"20 - Subscriber absent"`), or inside brackets (`"(20)"`,
+ * `"No answer (20 - Subscriber absent)"`, `"[cause 20]"`). `\b` keeps `200` and `2001` out.
+ *
+ * The leading form is the one VoiceLink already uses for other causes (`"16 - Normal Clearing"`,
+ * `"19 - User alerting, no answer"`, seen on staging). The bracketed form is NOT confirmed by a
+ * capture: VoiceLink told us (Dec 2026, outside any payload we hold) that it now sends some
+ * causes in brackets, without saying how. It is accepted here so the cause is read if it arrives
+ * that way; pin the real spelling from a capture when one exists (docs/carriers.md, "Outcome
+ * mapping").
+ */
+const CAUSE_20 = /^\s*20\b|[([]\s*(?:q\.?\s*850\s*)?(?:cause\s*)?[:#-]?\s*20\b[^)\]]*[)\]]/i;
+
+/**
+ * The plain words for the same fact. Unconfirmed spellings as well (see {@link CAUSE_20}): the
+ * ones Q.850 and Indian operators use ("subscriber absent", "switched off", "not reachable",
+ * "unreachable", "out of coverage"). Separators collapsed, so `SUBSCRIBER_ABSENT` and
+ * `switched-off` match too.
+ */
+const UNREACHABLE_WORDS = /subscriber absent|switched off|not reachable|unreachable|out of coverage/;
+
+/**
+ * Whether a VoiceLink terminal names the phone as switched off or not reachable (SO1). The code
+ * is read from `hangupCause` and `hangupReason` only, each on its own (never the pipe-joined
+ * `rawCause`, for the reason the cause-16 note gives); the words also from `callStatus`.
+ */
+export function voicelinkSaysUnreachable(n: Pick<NormalizedVoicelinkWebhook, 'callStatus' | 'hangupCause' | 'hangupReason'>): boolean {
+  // `?? ''`: the fields are typed strings, but a hand-built input may omit one.
+  const fields = [n.callStatus, n.hangupCause, n.hangupReason].map((f) => String(f ?? ''));
+  if (CAUSE_20.test(fields[1]!) || CAUSE_20.test(fields[2]!)) return true;
+  return fields.some((field) => UNREACHABLE_WORDS.test(field.toLowerCase().replace(/[\s_-]+/g, ' ')));
 }
 
 /**
@@ -144,21 +181,32 @@ export function classifyVoicelinkOutcome(n: NormalizedVoicelinkWebhook): Voiceli
     .filter(Boolean)
     .join('|')
     .toLowerCase();
+  const sip = n.sipStatus;
+  const out = (status: VoicelinkOutcome['status'], outcome: string): VoicelinkOutcome =>
+    ({ status, outcome, rawCause, sipCode: sip });
 
   if (n.wasAnswered) {
-    return { status: 'completed', outcome: 'remote_hangup', rawCause };
+    return out('completed', 'remote_hangup');
+  }
+  // The carrier NAMED the cause as a switched-off or unreachable phone (Q.850 20, "subscriber
+  // absent", SO1). Checked BEFORE the no-answer rule below, and that order is load-bearing: an
+  // off phone arrives with SIP 480 (VoiceLink, 30 Sep 2026: an operator IVR for a phone switched
+  // off, in flight mode or unreachable is sent as 480), and the 480 rule would otherwise take it
+  // first, as it did for every such call until now. A bare 480 with no such cause stays
+  // `no_answer`: VoiceLink also sends 480 for a phone that rang out, so 480 alone says nothing.
+  if (voicelinkSaysUnreachable(n)) {
+    return out('unreachable', 'unreachable');
   }
   // SIP status codes (486 busy, 487 request terminated/cancel, 480/408 no-answer).
-  const sip = n.sipStatus;
   if (rawCause.includes('no answer') || rawCause.includes('no-answer') || rawCause.includes('no_answer')
     || rawCause.includes('timeout') || rawCause.includes('noanswer') || sip === '408' || sip === '480') {
-    return { status: 'no_answer', outcome: 'no_answer', rawCause };
+    return out('no_answer', 'no_answer');
   }
   if (rawCause.includes('busy') || sip === '486') {
-    return { status: 'busy', outcome: 'busy', rawCause };
+    return out('busy', 'busy');
   }
   if (rawCause.includes('cancel') || rawCause.includes('reject') || rawCause.includes('declin') || sip === '487') {
-    return { status: 'canceled', outcome: 'canceled', rawCause };
+    return out('canceled', 'canceled');
   }
   // Unanswered, and the carrier reported a CLEAN TEARDOWN (Q.850 16 "normal
   // clearing" + SIP 200) rather than a fault. Measured on staging across two
@@ -172,9 +220,10 @@ export function classifyVoicelinkOutcome(n: NormalizedVoicelinkWebhook): Voiceli
   // — differing only in ring duration by 27ms and 1ms respectively, both pinned
   // at the carrier's ~31s ring ceiling. VoiceLink does not surface the upstream
   // Q.850 cause that would separate them (17 user busy / 20 subscriber absent /
-  // 21 call rejected); that is raised with the carrier separately. Until it is,
-  // `busy` is the operator-facing label for both: the callee was reachable but
-  // did not take the call.
+  // 21 call rejected) on this payload; that is raised with the carrier separately.
+  // Until it is, `busy` is the label for both, and an off phone that arrives this
+  // way reads Busy. One that arrives with cause 20 or its words is `unreachable`
+  // (the check above); this rule cannot see one, so it is left as it was.
   //
   // Deliberately NOT the `failed` default, which renders as "Didn't connect" —
   // indistinguishable from a real telephony fault wherever outcomes are read.
@@ -201,9 +250,9 @@ export function classifyVoicelinkOutcome(n: NormalizedVoicelinkWebhook): Voiceli
   // distinct label here would be a value no consumer maps.
   const cause16 = /^\s*16\b/.test(n.hangupCause);
   if (cause16 && sip === '200') {
-    return { status: 'busy', outcome: 'not_reached', rawCause };
+    return out('busy', 'not_reached');
   }
-  return { status: 'failed', outcome: rawCause || 'telephony_error', rawCause };
+  return out('failed', rawCause || 'telephony_error');
 }
 
 /**

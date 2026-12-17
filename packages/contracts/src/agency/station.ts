@@ -646,6 +646,8 @@ export type AgencyReleaseReason =
   | 'no_answer'
   /** Carrier reported busy. */
   | 'busy'
+  /** Carrier reported the phone switched off or not reachable (SO1). */
+  | 'unreachable'
   /** Carrier rejected or the dial errored. */
   | 'failed'
   /** Number is not dialable — the contact is suppressed, not retried. */
@@ -916,7 +918,7 @@ export interface AgencyStationBridgeStatusFrame {
   event: 'status';
   status:
     | 'initiating' | 'ringing' | 'in_progress' | 'completed'
-    | 'failed' | 'no_answer' | 'busy' | 'canceled'
+    | 'failed' | 'no_answer' | 'busy' | 'unreachable' | 'canceled'
     | 'answered' | 'ending';
 }
 

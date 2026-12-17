@@ -223,6 +223,13 @@ export class VoicelinkSim {
         await call.run({ name: 'no_answer', steps: [{ do: 'webhook', spec: { event: 'call.completed', call: { status: 'ended', callStatus: 'NO ANSWER', hangupCause: '19 - User alerting, no answer', hangupReason: 'User alerting, no answer', sipStatus: '480', answeredAt: null } } }] });
         end();
         return;
+      case 'switched_off':
+        // The phone is off and the carrier names it: SIP 480 with Q.850 cause 20 (docs/decisions.md
+        // SO1). The leading "NN - Text" form is VoiceLink's own for other causes (16, 19); whether
+        // VoiceLink sends cause 20 this way is not confirmed by a capture yet.
+        await call.run({ name: 'switched_off', steps: [{ do: 'webhook', spec: { event: 'call.failed', call: { status: 'failed', callStatus: 'NO ANSWER', hangupCause: '20 - Subscriber absent', hangupReason: '480 Temporarily unavailable', sipStatus: '480', answeredAt: null } } }] });
+        end();
+        return;
       case 'failed':
         await call.run({ name: 'failed', steps: [{ do: 'webhook', spec: { event: 'call.failed', call: { status: 'failed', hangupCause: '38 - Network out of order', hangupReason: 'Network out of order', sipStatus: '503' } } }] });
         end();

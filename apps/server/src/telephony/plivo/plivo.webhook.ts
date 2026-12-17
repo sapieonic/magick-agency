@@ -120,30 +120,39 @@ export function normalizePlivoCallback(kind: PlivoCallbackKind, params: Record<s
  * Classify a terminal callback. An answered call is `completed`; otherwise Plivo's own
  * `CallStatus` names the outcome. `failed` (and a `completed` nobody answered, and any
  * status Plivo does not document) is `failed`, its outcome the raw cause.
+ *
+ * No `unreachable` here (SO1), deliberately: nothing in this repo (the carrier fixture, its
+ * docs) shows what Plivo sends for a switched-off or unreachable phone (`HangupCause`,
+ * `HangupCauseName`, `HangupCauseCode`), and a guessed string would either never match or match
+ * the wrong call. Such a call keeps whatever its `CallStatus` says. The cause is still stored on
+ * the call (`rawCause`, 0102), so a live capture can show the value to add here. `sipCode` is ''
+ * because Plivo's callbacks as read here carry no SIP code.
  */
 export function classifyPlivoOutcome(n: NormalizedPlivoCallback): VoicelinkOutcome {
   const rawCause = [n.callStatus, n.hangupCause, n.hangupCauseCode, n.hangupSource]
     .filter(Boolean)
     .join('|')
     .toLowerCase();
-  if (n.wasAnswered) return { status: 'completed', outcome: 'remote_hangup', rawCause };
+  const out = (status: VoicelinkOutcome['status'], outcome: string): VoicelinkOutcome =>
+    ({ status, outcome, rawCause, sipCode: '' });
+  if (n.wasAnswered) return out('completed', 'remote_hangup');
   switch (n.callStatus) {
     case 'no-answer':
     case 'timeout':
-      return { status: 'no_answer', outcome: 'no_answer', rawCause };
+      return out('no_answer', 'no_answer');
     case 'busy':
-      return { status: 'busy', outcome: 'busy', rawCause };
+      return out('busy', 'busy');
     case 'cancel':
-      return { status: 'canceled', outcome: 'canceled', rawCause };
+      return out('canceled', 'canceled');
     default:
       break;
   }
   // A failed call whose cause says the callee turned it down reads as VoiceLink's does.
   const cause = n.hangupCause.toLowerCase();
   if (cause.includes('reject') || cause.includes('declin')) {
-    return { status: 'canceled', outcome: 'canceled', rawCause };
+    return out('canceled', 'canceled');
   }
-  return { status: 'failed', outcome: rawCause || 'telephony_error', rawCause };
+  return out('failed', rawCause || 'telephony_error');
 }
 
 /**

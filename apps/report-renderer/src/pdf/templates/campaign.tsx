@@ -174,7 +174,7 @@ function OverviewPage({ d }: { d: CampaignReportDataset }) {
           </dd>
           <dt>Not answered</dt>
           <dd>
-            {count(calls.by_outcome.no_answer)} no answer · {count(calls.by_outcome.busy)} busy · {count(calls.by_outcome.machine)} answering machine · {count(calls.by_outcome.failed)} failed
+            {count(calls.by_outcome.no_answer)} no answer · {count(calls.by_outcome.busy)} busy · {count(calls.by_outcome.unreachable ?? 0)} switched off or not reachable · {count(calls.by_outcome.machine)} answering machine · {count(calls.by_outcome.failed)} failed
           </dd>
           <dt>Talk and wrap-up</dt>
           <dd>

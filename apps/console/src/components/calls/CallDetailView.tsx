@@ -229,14 +229,15 @@ const STATUS_COLOR_MAP: Record<string, string> = {
   initiating: '#14b8a6',
   no_answer: '#e8a63f',
   busy: '#f97316',
+  unreachable: '#ef6b6b',
   canceled: '#6b6b84',
 };
 
 /** Statuses that mean the call did not complete normally — surface the error block. */
-const FAILURE_STATUSES: ReadonlySet<string> = new Set(['failed', 'no_answer', 'busy']);
+const FAILURE_STATUSES: ReadonlySet<string> = new Set(['failed', 'no_answer', 'busy', 'unreachable']);
 
 /** Statuses a call record settles into once the call is over (the rest are a call still going). */
-const ENDED_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'no_answer', 'busy', 'canceled']);
+const ENDED_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'no_answer', 'busy', 'unreachable', 'canceled']);
 
 function statusColor(status: WebRtcCallRecordStatus): string {
   return STATUS_COLOR_MAP[status] ?? 'var(--accent)';

@@ -213,6 +213,8 @@ export class PlivoSim {
     if (call.ended) return calledOff();
 
     if (outcome !== 'answer') {
+      // `switched_off` ends as a no answer here: what Plivo sends for an off phone is not known
+      // (docs/carriers.md, "Outcome mapping"), and the server reads only its `CallStatus`.
       const status = outcome === 'busy' ? 'busy' : outcome === 'failed' ? 'failed' : 'no-answer';
       await call.run({ name: outcome, steps: [{ do: 'hangup', status }] });
       return end();

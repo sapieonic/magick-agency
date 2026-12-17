@@ -70,6 +70,8 @@ export function makeAnalysedCall(over: Partial<WebRtcCallRecord> = {}): WebRtcCa
     outcome: 'ended_by_user',
     error_code: null,
     error_message: null,
+    carrier_hangup_cause: null,
+    carrier_sip_code: null,
     initiated_by: 'user-1',
     metadata: {},
     recording_requested: true,

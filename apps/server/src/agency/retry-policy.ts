@@ -59,6 +59,8 @@ export const DEFAULT_RETRY_POLICY: AgencyRetryPolicy = {
   // The customer's own "did not pick up" rows: the contract's, which New campaign says as the default.
   no_answer: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.no_answer },
   busy: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.busy },
+  // Switched off or not reachable (docs/decisions.md SO2, default pending Manas): gentler than `busy`.
+  unreachable: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.unreachable },
   failed: { ...AGENCY_UNANSWERED_RETRY_DEFAULTS.failed },
   abandoned: { delay_minutes: 5, max_attempts: 2 },
   // A machine answered (answering-machine detection, docs/predictive.md stage 8): the customer's
