@@ -451,7 +451,18 @@ export interface AgencySessionBootstrap {
    * ({@link AGENCY_PHONE_DISPLAY_DEFAULT}). The number itself is still sent in full.
    */
   phone_display?: AgencyPhoneDisplay;
+  /**
+   * Agent station (AS24): whether this campaign's calls play their call tones (the console's
+   * get-ready, connect and hang-up cues; the app's get-ready tone, AS23). `false`: none, whatever
+   * the agent's own sound setting; `true`: the agent's own setting decides. Absent (an older
+   * server) reads as `true` ({@link AGENCY_CALL_TONES_DEFAULT}). Not the inbound chime. A
+   * supervisor's edit reaches an agent on their next join.
+   */
+  call_tones?: boolean;
 }
+
+/** The campaign's `call_tones` when it sets none, and the station's reading of an absent one (AS24). */
+export const AGENCY_CALL_TONES_DEFAULT = true;
 
 /**
  * The agent console's retry banner: *Retry 1 of "Q3 Winback" — these contacts

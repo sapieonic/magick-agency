@@ -29,7 +29,7 @@ const SPEC_TABLE: Record<string, string[]> = {
   wrapup: ['wrapup_seconds', 'wrapup_auto_return', 'allow_wrapup_redial'],
   breaks: ['break_reasons'],
   recording: ['record_calls', 'analysis_profile_id'],
-  agent_screen: ['agent_script', 'phone_display', 'daily_target_calls'],
+  agent_screen: ['agent_script', 'phone_display', 'call_tones', 'daily_target_calls'],
   safety: ['abandonment_ceiling_pct', 'abandonment_grace_ms'],
   assignment: [
     'assignment_mode', 'on_unstaff', 'callback_owner_grace_minutes', 'callback_fallback',

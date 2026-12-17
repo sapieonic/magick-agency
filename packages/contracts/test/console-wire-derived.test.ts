@@ -51,6 +51,8 @@ interface OldAgencySessionBootstrap {
   // Added deliberately (agent station, BE-8 and AS9): the campaign's script and number display.
   script?: Api.AgencyAgentScript;
   phone_display?: Api.AgencyPhoneDisplay;
+  // Added deliberately (agent station AS24): whether the campaign's calls play their call tones.
+  call_tones?: boolean;
 }
 
 interface OldAgencySessionStateResponse {

@@ -69,7 +69,8 @@
  * **Agent station amendment (2026-11-20, `docs/agent-station.md`, AS18).** Optional fields only, no
  * new frame, nothing renamed or removed: `AgencyReservedAttempt.callback` (BE-4) and `.facts` (BE-6,
  * `./agency/customer-facts.ts`); `AgencyContextDisplay.roles` / `.types` (BE-6);
- * `AgencySessionBootstrap.script` (BE-8, `./agency/agent-script.ts`) and `.phone_display` (AS9);
+ * `AgencySessionBootstrap.script` (BE-8, `./agency/agent-script.ts`), `.phone_display` (AS9) and
+ * `.call_tones` (AS24, 2026-12-17);
  * `AgencyDisposition.icon` and `AgencyBreakReason.icon` from `AGENCY_TILE_ICONS` (BE-13,
  * `./agency/tile-icons.ts`; an unknown value reads as none); `AgencySessionHelp.state_at_raise`
  * (BE-9). The `queue` frame is also sent on `pool` campaigns (BE-5): an existing frame.
