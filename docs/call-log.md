@@ -322,6 +322,13 @@ them, `splitCallLogOutcomes`). With only inbound happenings chosen, no dialler o
 matches. The inbound "Abandoned" is worded "Abandoned (hung up while waiting)", apart from the
 dialler's "Abandoned (no agent free)", which is our doing.
 
+The attempt outcomes include **Switched off or not reachable** (`unreachable`, decisions SO1) since
+0102, for a phone the carrier said was switched off or out of reach; before it, such calls were
+listed as No answer or Busy, and they still are when the carrier does not name the cause
+(docs/carriers.md "Outcome mapping"). It filters, counts and exports like any other outcome. The
+carrier's own words and SIP code for every call are on the call row (`carrier_hangup_cause`,
+`carrier_sip_code`), not yet in the list or the export.
+
 **Drill-downs are unchanged.** Every Insights figure still lands on the Dialler chip
 (`type=dialler`, SR1), so its count is still the number clicked; Compare agents' next steps still
 open every type (`type: 'all'`), which now includes the inbound calls an agent answered, as

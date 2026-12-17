@@ -305,7 +305,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/insights-rollup-job.test.ts` | 4 |
 | `apps/server/test/unit/agency/occupancy-ctes.test.ts` | 6 |
 | `apps/server/test/unit/agency/our-fault-redial.test.ts` | 20 |
-| `apps/server/test/unit/agency/outcome-classifier.test.ts` | 45 |
+| `apps/server/test/unit/agency/outcome-classifier.test.ts` | 49 |
 | `apps/server/test/unit/agency/pacing-engine-assignment.test.ts` | 30 |
 | `apps/server/test/unit/agency/pacing-engine-gates.test.ts` | 22 |
 | `apps/server/test/unit/agency/pacing-engine.test.ts` | 90 |
@@ -1524,6 +1524,7 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 | `apps/server/test/unit/telephony/voicelink/voicelink-credential-spec.test.ts` | 29 |
 | `apps/server/test/unit/telephony/voicelink/voicelink-tenant.test.ts` | 27 |
 | `apps/server/test/integration/telephony/voicelink-tenant-call-e2e.test.ts` (with `voicelink-tenant-rig.ts`: a full call on the tenant's login and DID, the recording proxied and refused once the credential is revoked; a refused login pauses `carrier_auth` and marks the credential `invalid`; a disabled credential pauses `carrier_account_unavailable`; a service-account campaign beside it dials on the service login; the reserved username refused) | 5 |
+| `apps/server/test/integration/telephony/voicelink-outcome-evidence-e2e.test.ts` (0102, SO1–SO3, on `voicelink-tenant-rig.ts`: a busy and a no-answer call keep the carrier's cause and SIP code on the row, no error; a switched-off phone the carrier names settles `unreachable` and is retried on its own 120-minute default) | 3 |
 | `apps/server/test/unit/telephony/carrier-errors.test.ts` | ~4 |
 | `apps/server/test/unit/telephony/carrier-modules.test.ts` | 45 |
 | `apps/server/test/unit/telephony/provider-capabilities.test.ts` | 15 |
@@ -1533,7 +1534,7 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 | `apps/server/test/unit/telephony/voicelink/voicelink-token-manager.test.ts` | 23 |
 | `apps/server/test/unit/telephony/voicelink/voicelink.adapter.edge-cases.test.ts` | 14 |
 | `apps/server/test/unit/telephony/voicelink/voicelink.adapter.test.ts` | 38 |
-| `apps/server/test/unit/telephony/voicelink/voicelink.webhook.test.ts` | 125 |
+| `apps/server/test/unit/telephony/voicelink/voicelink.webhook.test.ts` (with SO1: a switched-off phone the carrier names, read before the 480 rule; a bare 480 stays no answer) | 151 |
 | `apps/server/test/unit/telephony/plivo/inbound-token.test.ts` | 2 |
 | `apps/server/test/unit/telephony/plivo/inbound-urls.test.ts` | 4 |
 | `apps/server/test/unit/telephony/plivo/plivo-inbound.webhook.test.ts` | 15 |
@@ -2080,6 +2081,7 @@ errors, by `db/insights-rollup-facets-migration.test.ts`; 0015, several running 
 | `packages/db/test/integration/db/twilio-active-migration.test.ts` (`0095`: active, down back to inactive) | — |
 | `packages/db/test/integration/db/call-log-inbound-migration.test.ts` (0069 and 0070: the campaign an inbound call is filed under and its source, the CHECK from every side, the backfill from the match with `updated_at` kept, the soft-phone call's link to the missed call, both indexes by definition, the invalid-index refusal, down then up; the pre-deploy path for a large table, the wrong-type refusal, the CHECK validated in 0070) | 9 |
 | `packages/db/test/integration/db/softphone-migration.test.ts` | 16 |
+| `packages/db/test/integration/db/unreachable-outcome-migration.test.ts` (0102: the carrier's cause columns, `unreachable` in four CHECKs, NOT VALID, down and up) | 5 |
 | `packages/db/test/integration/db/one-station-per-agent-migration.test.ts` | 5 |
 | `packages/db/test/integration/db/agent-session-client-kind-migration.test.ts` | 2 |
 | `packages/db/test/integration/db/ingest-dedupe-column-migration.test.ts` | 3 |

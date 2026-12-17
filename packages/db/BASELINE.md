@@ -2403,6 +2403,20 @@ puts 0021's and 0030's lists back (the closed cause NOT VALID). **Tests**:
 `test/integration/repositories/tenant-access.repository.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+
+### 0102 — `migrations/0102_unreachable_outcome.sql`
+
+Switched off or not reachable, and the carrier's cause on every call (docs/decisions.md SO1–SO3).
+**`agency_calls`** gains `carrier_hangup_cause` (TEXT: the classifier's raw cause, the carrier's
+status, hang-up cause and reason as sent, lower-cased; causes only, never a number) and
+`carrier_sip_code` (VARCHAR(10)), both nullable with no default (no rewrite), written on every
+carrier-reported terminal. `unreachable` is added, NOT VALID (widening, no scan), to
+`ck_webrtc_status`, `ck_agency_attempt_auto_disposition` (0098's six plus it), and
+`agency_manual_calls`' `ck_agency_manual_call_outcome` and `ck_agency_manual_call_end_reason`;
+`agency_campaigns.outcome_dispositions`' column comment names it. `lock_timeout` 10 s. **Down**
+rewrites `unreachable` rows to `no_answer` (what a bare 480 is classified as), puts the old lists
+back NOT VALID and drops the two columns. Pinned by
+`test/integration/db/unreachable-outcome-migration.test.ts`.
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
