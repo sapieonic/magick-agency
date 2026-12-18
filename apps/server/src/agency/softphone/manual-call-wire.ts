@@ -49,17 +49,20 @@ export async function manualCallWire(
     call.id, { tenantId: call.tenant_id, accountId: call.account_id }, { withContext: true },
   );
   if (!wire || !wire.contact) return wire;
-  const rows = priors ?? await manualCallPriors(call.contact_id, call.id);
-  if (opts.forAgent === false) {
-    return { ...wire, contact: { ...wire.contact, prior_attempts: rows.map(projectPriorAttempt) } };
-  }
-  const campaign = wire.tag
-    ? await agencyCampaignRepository.findById(wire.tag.campaign_id).catch((err: unknown) => {
+  const forAgent = opts.forAgent !== false;
+  // The tagged campaign (an agent's view only) needs only the tag: read beside the earlier calls.
+  const campaignRead = forAgent && wire.tag
+    ? agencyCampaignRepository.findById(wire.tag.campaign_id).catch((err: unknown) => {
       // Fail closed: with no campaign row read, the contact's details are left out.
       log.warn({ err, manualCallId: call.id }, 'Could not read the soft-phone call\'s campaign for what agents can see');
       return undefined;
     })
     : null;
+  // Neither throws: `manualCallPriors` reads as none, and the campaign read as `undefined`.
+  const [rows, campaign] = await Promise.all([priors ?? manualCallPriors(call.contact_id, call.id), campaignRead]);
+  if (!forAgent) {
+    return { ...wire, contact: { ...wire.contact, prior_attempts: rows.map(projectPriorAttempt) } };
+  }
   // Fail closed (AV1): a tagged campaign that was not read, or is gone, cannot be judged.
   if (campaign === undefined || (wire.tag && campaign === null)) {
     return { ...wire, contact: { ...wire.contact, context: {}, prior_attempts: [] } };
