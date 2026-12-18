@@ -83,12 +83,11 @@ describe('resolveAgentVisibility', () => {
     expect(resolveAgentVisibility(c, { userId: null })).toEqual(resolveAgentVisibility(c));
   });
 
-  it('masksNumbersFor: a supervisor never; an agent by phone_display, an unknown value masking', () => {
-    expect(masksNumbersFor({ phone_display: 'masked' }, { supervises: true })).toBe(false);
-    expect(masksNumbersFor({ phone_display: 'masked' }, { supervises: false })).toBe(true);
-    expect(masksNumbersFor({ phone_display: 'full' }, { supervises: false })).toBe(false);
-    expect(masksNumbersFor({ phone_display: 'blurred' }, { supervises: false })).toBe(true);
-    expect(masksNumbersFor(null, { supervises: false })).toBe(false);
+  it('masksNumbersFor: an agent by phone_display, an unknown value masking', () => {
+    expect(masksNumbersFor({ phone_display: 'masked' })).toBe(true);
+    expect(masksNumbersFor({ phone_display: 'full' })).toBe(false);
+    expect(masksNumbersFor({ phone_display: 'blurred' })).toBe(true);
+    expect(masksNumbersFor(null)).toBe(false);
   });
 
   it('recordings are off on a campaign that does not record, whatever was chosen', () => {

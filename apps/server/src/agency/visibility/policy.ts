@@ -147,16 +147,16 @@ export function resolveAgentVisibility(
 }
 
 /**
- * AV3: whether `campaign` masks the customer's number for this viewer: false for a caller who
- * supervises (`supervises`: they see numbers whole), else the policy's `phone`. THE question every
- * list asks (My calls, the per-agent reads, `my-attempts`, the station's Mark DNC answer), so the
- * stored value is read in one place and an unknown one masks.
+ * AV3: whether `campaign` masks the customer's number for an agent (`viewer`: the agent, when
+ * known): the policy's `phone`. A caller who supervises sees numbers whole, so the caller asks
+ * only for one who does not. THE question every list asks (My calls, the per-agent reads,
+ * `my-attempts`, the station's Mark DNC answer), so the stored value is read in one place and an
+ * unknown one masks.
  */
 export function masksNumbersFor(
   campaign: Pick<AgentVisibilityCampaign, 'phone_display'> | null | undefined,
-  viewer: { supervises: boolean; userId?: string | null },
+  viewer: { userId?: string | null } = {},
 ): boolean {
-  if (viewer.supervises) return false;
   return resolveAgentVisibility(campaign ?? null, { userId: viewer.userId ?? null }).phone === 'masked';
 }
 
@@ -227,9 +227,8 @@ export interface AgentVisibilityIssue {
   message: string;
 }
 
-const KEYS: ReadonlyArray<keyof AgencyAgentVisibility> = [
-  'customer_details', 'call_history', 'past_outcomes', 'recordings', 'outcome_filter', 'outcome_filter_codes', 'number_search',
-];
+/** The contract's keys, read from {@link AGENT_VISIBILITY_STRICTEST} (a `Required` record of them), so a new key cannot be missed. */
+const KEYS = Object.keys(AGENT_VISIBILITY_STRICTEST) as ReadonlyArray<keyof AgencyAgentVisibility>;
 
 /** The longest outcome code the filter keeps (a catalog code's own bound is far below it). */
 const OUTCOME_CODE_MAX_CHARS = 64;

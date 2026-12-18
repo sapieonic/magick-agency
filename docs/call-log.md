@@ -1153,7 +1153,7 @@ as My day does: neither touches per-session runtime state. The third is the Miss
   a Campaign filter; an inbound call filed under no campaign masked by its matched campaign; one
   Missed row by its id (the caller's own, an unassigned one, never a colleague's); Mark handled;
   a supervisor's own; the refusals. The dialler branch at the account's scope planned on 0072.
-- `apps/server/test/unit/agency/call-lists.test.ts`: `agentPhone` (masked, full, fail closed on
+- `apps/server/test/unit/agency/call-lists.test.ts`: `myCallPhone` (masked, full, fail closed on
   a campaign not returned and on a setting it does not know, any masked campaign of two, no
   campaign, withheld), `toMyCallRow` for each type and what it never carries, the matched
   campaign's mask, the labels, the callbacks' merge, `parseCallLogQuery`.

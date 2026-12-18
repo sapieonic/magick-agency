@@ -6,7 +6,6 @@
  */
 import { parsePhoneFilter } from '../../../agency/spine-filters.js';
 import { MASKED_PHONE_SEARCH_MESSAGE } from '../../../agency/visibility/policy.js';
-import { maskFactPhone } from '@magick-agency/domain/fact-phone';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
@@ -19,6 +18,7 @@ import { parseOr400 } from '../helpers/parse-or-400.js';
 import { agencyCampaignRepository } from '../../../db/repositories/agency.repository.js';
 import { phoneDisplayOf } from '../../../agency/station-tiles.js';
 import { masksNumbersFor } from '../../../agency/visibility/policy.js';
+import { maskedPhone } from '../../../agency/visibility/strip.js';
 import { warnNameLookup } from './shared.js';
 
 /**
@@ -159,7 +159,7 @@ export async function withPhoneDisplays(
   let stored: Map<string, string>;
   const masked = (r: Record<string, unknown>) => ({
     ...r,
-    ...(typeof r['phone_e164'] === 'string' ? { phone_e164: maskFactPhone(r['phone_e164']) } : {}),
+    ...(typeof r['phone_e164'] === 'string' ? { phone_e164: maskedPhone(r['phone_e164']) } : {}),
     phone_display: 'masked',
   });
   try {
@@ -175,7 +175,7 @@ export async function withPhoneDisplays(
       // A row naming a campaign the read did not return cannot be judged: masked (fail closed).
       if (typeof id === 'string' && !stored.has(id)) return masked(r);
       const campaign = typeof id === 'string' ? { phone_display: stored.get(id) } : null;
-      return masksNumbersFor(campaign, { supervises: false }) ? masked(r) : { ...r, phone_display: phoneDisplayOf(campaign?.phone_display) };
+      return masksNumbersFor(campaign) ? masked(r) : { ...r, phone_display: phoneDisplayOf(campaign?.phone_display) };
     }),
   };
 }
@@ -249,7 +249,7 @@ export async function registerPerAgentPerformanceRoutes(app: FastifyInstance): P
     const phone = parsePhoneFilter(forwarded.query['phone']);
     if (phone && phone !== 'unusable' && phone.mode !== 'exact' && request.accountId
       && (await agencyCampaignRepository.agentCampaignPhoneDisplays(request.tenantId!, request.accountId, userId))
-        .some((d) => masksNumbersFor({ phone_display: d }, { supervises: false, userId }))) {
+        .some((d) => masksNumbersFor({ phone_display: d }, { userId }))) {
       return reply.code(400).send({
         error: 'Validation Error',
         details: { formErrors: [], fieldErrors: { phone: [MASKED_PHONE_SEARCH_MESSAGE] } },

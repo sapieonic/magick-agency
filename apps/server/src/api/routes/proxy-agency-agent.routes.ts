@@ -35,7 +35,7 @@ import { isUuid } from '../../utils/uuid.js';
 import { agencyAttemptRepository, agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
 import { resolveReservedAgentUserId, sendActionError } from './agency/helpers.js';
 import { masksNumbersFor } from '../../agency/visibility/policy.js';
-import { agentPhone } from '../../agency/visibility/strip.js';
+import { maskedPhone } from '../../agency/visibility/strip.js';
 
 const log = createChildLogger({ component: 'proxy-agency-agent' });
 
@@ -882,7 +882,7 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
       const own = await agentOwnAttempt(request.params.id, request.tenantId!, request.accountId, actor.actor.agent_user_id);
       if (own === 'unknown') return reply.code(404).send({ error: 'Not Found', message: 'Attempt not found' });
       if (own === 'not_yours') return sendActionError(reply, 403, 'not_your_attempt');
-      maskAnswer = masksNumbersFor(own.campaign, { supervises: false, userId: actor.actor.agent_user_id });
+      maskAnswer = masksNumbersFor(own.campaign, { userId: actor.actor.agent_user_id });
     }
 
     const result = await callCore({
@@ -958,7 +958,7 @@ function maskedDncAnswer(body: unknown): unknown {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
   const phone = (body as Record<string, unknown>)['phone_e164'];
   if (typeof phone !== 'string') return body;
-  return { ...(body as Record<string, unknown>), phone_e164: agentPhone(phone, { phone: 'masked' }) };
+  return { ...(body as Record<string, unknown>), phone_e164: maskedPhone(phone) };
 }
 
 /** The internal disposition answer's DS8 entry facts (read defensively off the untyped body). */

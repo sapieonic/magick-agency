@@ -27,7 +27,6 @@
  * `self` calls sheet has phone numbers masked to the last four digits (RP7) and no recording or
  * sentiment column (RP5).
  */
-import { maskFactPhone } from '@magick-agency/domain/fact-phone';
 import {
   AGENCY_ROSTER_MIN_RATE_DENOMINATOR,
   type AgencyDisposition,
@@ -55,6 +54,7 @@ import { parseAgentStatsQuery } from '../../agent-record.js';
 import { agentNamesOrNone } from '../../agency-agent-identity.js';
 import { effectiveCatalog } from '../../disposition-policy.js';
 import { campaignZone } from '../../insights/range.js';
+import { maskedPhone } from '../../visibility/strip.js';
 import { buildTimeline, dailyRows, foldPresence } from './agent-presence.js';
 import { agentDefinitions } from './definitions.js';
 import {
@@ -420,11 +420,11 @@ export function agentCallColumns(supervisor: boolean): ReportDetailSource['colum
 
 /**
  * RP7 as amended by AV3 (review fix 2026-12-18): the agent's own copy masks a number by the
- * station's one rule (`maskFactPhone`, `98••• ••210`), the same digits an agent is shown anywhere
+ * station's one rule (`maskedPhone`, `98••• ••210`), the same digits an agent is shown anywhere
  * else. The old last-four mask (`****1234`) showed a digit AV3 hides, so the two together told six.
  */
 export function maskAgentCopyPhone(phone: string | null): string | null {
-  return phone === null ? null : maskFactPhone(phone);
+  return phone === null ? null : maskedPhone(phone);
 }
 
 /** One call's cells for an audience (pure): `self` masks the phone (RP7, AV3) and drops the analysis columns. */

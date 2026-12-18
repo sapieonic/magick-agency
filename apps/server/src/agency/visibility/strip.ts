@@ -37,9 +37,17 @@ import { callHistoryLimit, mayPlayRecording, maySeeOutcomeOf, resolveAgentVisibi
 type Display = AgencyContextDisplay | null | undefined;
 type Policy = Pick<AgentVisibilityPolicy, 'customerDetails' | 'phone'>;
 
+/**
+ * A customer's number masked for an agent (AV3): the one phone rule (`maskFactPhone`,
+ * `98••• ••210`). Every place that masks a number for an agent masks it with this.
+ */
+export function maskedPhone(phone: string): string {
+  return maskFactPhone(phone);
+}
+
 /** The customer's number as the agent may see it. */
 export function agentPhone(phone: string, policy: Pick<AgentVisibilityPolicy, 'phone'>): string {
-  return policy.phone === 'masked' ? maskFactPhone(phone) : phone;
+  return policy.phone === 'masked' ? maskedPhone(phone) : phone;
 }
 
 /**
@@ -304,11 +312,6 @@ export function agentMyContact<R extends {
     hero,
     ...(outcomes ? {} : { last_disposition: null, override: null }),
   };
-}
-
-/** The customer's name column among a row's hero columns (the `name` role, else the guess by column names). */
-export function myContactNameColumn(columns: readonly string[], display: Display): string | undefined {
-  return customerNameColumn(Object.fromEntries(columns.map((c) => [c, 'x'])), display);
 }
 
 /**
