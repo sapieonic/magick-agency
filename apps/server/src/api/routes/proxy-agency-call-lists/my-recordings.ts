@@ -42,6 +42,7 @@ import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { UUID_RE } from '../../../utils/uuid.js';
 import { recordingRedirectsToCarrier } from '../../../utils/recording-url-resolver.js';
 import { accountOrRefuse } from '../helpers/account-scope.js';
+import { sendRefusal } from '../helpers/refusal.js';
 
 const log = createChildLogger({ component: 'proxy-agency-my-recordings' });
 
@@ -58,8 +59,8 @@ export const MY_RECORDING_MESSAGES = {
 
 type RefusalCode = keyof typeof MY_RECORDING_MESSAGES;
 
-function refuse(reply: FastifyReply, status: number, code: RefusalCode): FastifyReply {
-  return reply.code(status).send({ error: status === 404 ? 'Not Found' : 'Forbidden', code, message: MY_RECORDING_MESSAGES[code] });
+function refuse(reply: FastifyReply, status: 403 | 404, code: RefusalCode): FastifyReply {
+  return sendRefusal(reply, status, code, MY_RECORDING_MESSAGES[code]);
 }
 
 const isCallType = (value: string): value is AgencyPriorCallType => (AGENCY_PRIOR_CALL_TYPES as readonly string[]).includes(value);
