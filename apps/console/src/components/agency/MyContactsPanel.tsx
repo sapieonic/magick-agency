@@ -65,9 +65,6 @@ import styles from './MyContactsPanel.module.css';
 
 const PAGE_SIZE = 25;
 
-/** AV14: what a search by part of a hidden number is told (the server refuses it too). */
-export const MASKED_PHONE_SEARCH_COPY = MY_CONTACTS_SEARCH_COPY.maskedPhone;
-
 /** The search the list shows: what the filter form held when Search (or a count) was pressed. */
 interface AppliedFilters {
   bucket: AgencyMyContactBucket | '';

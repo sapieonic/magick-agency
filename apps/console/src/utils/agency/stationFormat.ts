@@ -5,7 +5,7 @@
  * the reader's own clock: the station has no customer time zone (spec 8, the timezone caveat).
  */
 
-import { formatFactPhone, maskFactPhone } from '@magick-agency/domain/fact-phone';
+import { formatFactPhone, maskFactPhone, PHONE_MASK_DOT } from '@magick-agency/domain/fact-phone';
 import { formatPhone } from '@magick-agency/web-ui/format';
 
 const INDIAN_GROUPING = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 });
@@ -155,7 +155,7 @@ export function sameDay(a: Date | number, b: Date | number): boolean {
  */
 export function phoneForDisplay(phoneE164: string, display: 'full' | 'masked' = 'full'): string {
   // AV3: a number the server already masked (its campaign hides numbers) is shown as it came.
-  if (phoneE164.includes('•')) return phoneE164.trim();
+  if (phoneE164.includes(PHONE_MASK_DOT)) return phoneE164.trim();
   if (display === 'full') return formatPhone(phoneE164);
   const indian = /^\+91(\d{10})$/.exec(phoneE164.trim());
   const digits = indian?.[1] ?? phoneE164.replace(/\D/g, '');
