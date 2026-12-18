@@ -35,6 +35,10 @@ describe('fetchMyRecording', () => {
     [403, { code: 'recording_not_allowed' }, MY_RECORDING_COPY.notAllowed],
     [403, { code: 'capability_disabled' }, MY_RECORDING_COPY.recordingOff],
     [404, { code: 'call_purged' }, MY_RECORDING_COPY.gone],
+    [404, { code: 'no_recording' }, MY_RECORDING_COPY.notRecorded],
+    [404, { code: 'call_never_placed' }, MY_RECORDING_COPY.neverPlaced],
+    [404, { code: 'recording_unavailable' }, MY_RECORDING_COPY.cannotPlayHere],
+    [404, { code: 'call_not_found' }, MY_RECORDING_COPY.gone],
     [500, null, MY_RECORDING_COPY.failed],
   ])('a %s answer says why in words', async (status, body, message) => {
     mocks.fetch.mockResolvedValue(response(status, body));

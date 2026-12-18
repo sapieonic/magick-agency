@@ -769,11 +769,22 @@ describe('Settings › Customers: What agents can see (AV)', () => {
     const card = screen.getByTestId('agent-visibility');
     expect(within(card).queryByTestId('visibility-filter-codes')).toBeNull();
     fireEvent.click(within(card).getByRole('switch', { name: 'Filter My customers by outcome' }));
-    expect(within(card).getByTestId('visibility-filter-row').textContent).toContain('Choose at least one outcome');
+    // On with nothing ticked: said on its row, and Save is held (the server refuses it too).
+    expect((await within(card).findByTestId('visibility-error-outcome_filter_codes')).textContent).toContain('Choose at least one outcome');
+    save();
+    expect(mocks.updateAgencyCampaign).not.toHaveBeenCalled();
     fireEvent.click(within(within(card).getByTestId('visibility-filter-codes')).getByRole('button', { name: 'Will pay' }));
+    await waitFor(() => expect(within(card).queryByTestId('visibility-error-outcome_filter_codes')).toBeNull());
     save();
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sentBody()['agent_visibility']).toEqual({ outcome_filter: true, outcome_filter_codes: ['will_pay'] });
+  });
+
+  it('points to Agents & timing for the customer\'s number', async () => {
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    expect(screen.getByTestId('agent-visibility').textContent).toContain('Show full phone number to agents');
   });
 
   it('says when nothing could be played because the campaign does not record, and shows a stored choice', async () => {

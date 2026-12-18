@@ -156,3 +156,33 @@ export function showRetryNotReached(summary: {
 }): boolean {
   return summary.retry.allowed && summary.due_now === 0 && summary.retry.eligible > 0;
 }
+
+/** What agents can see (AV3, AV8, AV14): what My customers says when a search cannot be sent or was refused. */
+export const MY_CONTACTS_SEARCH_COPY = {
+  /** A part of a number where numbers are hidden (the server searches only a whole number). */
+  maskedPhone: 'Numbers are hidden on this campaign. Search by the whole number, starting with +.',
+  /** A word search with a digit in it where numbers are hidden (the server refuses it). */
+  maskedDigits: 'Numbers are hidden on this campaign, so search by name or other words, without digits.',
+  /** The outcome chosen is no longer offered (the supervisor changed the filter). */
+  outcomeFilterChanged: 'Your supervisor has changed the outcome filter, so every outcome is shown.',
+} as const;
+
+/** The My customers query field a 400 refused (`details.fieldErrors`), or null. */
+export function myContactsRefusedField(err: unknown): 'phone' | 'q' | 'last_disposition' | null {
+  if (!err || typeof err !== 'object') return null;
+  if ((err as { statusCode?: unknown }).statusCode !== 400) return null;
+  const body = (err as { details?: unknown }).details;
+  const fields = body && typeof body === 'object'
+    ? ((body as { details?: { fieldErrors?: unknown } }).details?.fieldErrors ?? null)
+    : null;
+  if (!fields || typeof fields !== 'object') return null;
+  for (const key of ['last_disposition', 'phone', 'q'] as const) {
+    if (Object.prototype.hasOwnProperty.call(fields, key)) return key;
+  }
+  return null;
+}
+
+/** Whether a My customers word search has a digit in it (refused where numbers are hidden, AV14). */
+export function hasDigit(text: string): boolean {
+  return /\p{Nd}/u.test(text);
+}

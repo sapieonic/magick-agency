@@ -10,6 +10,9 @@ import {
 } from '../../../../utils/agency/agentVisibility';
 import styles from './AgentsTimingStep.module.css';
 
+/** The outcome filter's finding, by the server's path for it (the page holds Save on it). */
+const FILTER_FIELD = 'agent_visibility.outcome_filter_codes';
+
 export interface AgentVisibilityCardProps {
   value: AgentVisibilityForm;
   onChange: (next: AgentVisibilityForm) => void;
@@ -62,7 +65,7 @@ export function AgentVisibilityCard({
     <SetupCard
       id="agent-visibility"
       title="What agents can see"
-      helper="What this campaign’s agents are shown about its customers. What you hide is not sent to their screens or the app. Changes apply from each agent’s next call."
+      helper="What this campaign’s agents are shown about its customers. What you hide is not sent to their screens or the app. Changes apply from each agent’s next call. Whether agents see the customer’s full phone number is set on Agents & timing, under “Show full phone number to agents”."
       testId="agent-visibility"
     >
       <div className={styles.rows}>
@@ -126,7 +129,9 @@ export function AgentVisibilityCard({
           hint={value.outcome_filter
             ? !value.past_outcomes
               ? 'Agents see this filter only while “Past outcomes and notes” is on: a customer’s latest outcome may be another agent’s.'
-              : filterHint ?? 'Agents can show only their customers whose latest outcome is one of these.'
+              : filterHint && !fieldErrors[FILTER_FIELD]
+                ? filterHint
+                : 'Agents can show only their customers whose latest outcome is one of these.'
             : 'Agents cannot filter their customers by outcome.'}
           checked={value.outcome_filter}
           onChange={(on) => set({ outcome_filter: on })}

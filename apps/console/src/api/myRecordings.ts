@@ -12,6 +12,9 @@ export const MY_RECORDING_COPY = {
   notAllowed: 'Your supervisor has not allowed you to play this recording.',
   recordingOff: 'Recording is turned off for this account.',
   gone: 'This recording is no longer available.',
+  notRecorded: 'This call was not recorded.',
+  neverPlaced: 'This call was not placed, so it has no recording.',
+  cannotPlayHere: 'This recording cannot be played here. Ask your supervisor.',
   failed: 'The recording could not be loaded. Try again.',
 } as const;
 
@@ -51,6 +54,9 @@ export async function fetchMyRecording(
       }
       if (code === 'recording_not_allowed') return { status: 'unavailable', message: MY_RECORDING_COPY.notAllowed };
       if (code === 'capability_disabled') return { status: 'unavailable', message: MY_RECORDING_COPY.recordingOff };
+      if (code === 'no_recording') return { status: 'unavailable', message: MY_RECORDING_COPY.notRecorded };
+      if (code === 'call_never_placed') return { status: 'unavailable', message: MY_RECORDING_COPY.neverPlaced };
+      if (code === 'recording_unavailable') return { status: 'unavailable', message: MY_RECORDING_COPY.cannotPlayHere };
       return { status: 'unavailable', message: res.status === 404 ? MY_RECORDING_COPY.gone : MY_RECORDING_COPY.failed };
     }
     const blob = await res.blob();

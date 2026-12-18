@@ -199,6 +199,9 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
         eligible: tally.own.eligible,
       },
       outcome_filter: outcomeFilter,
+      // AV3, AV14: how this campaign shows numbers to its agents, so the list can say before a
+      // search what it will refuse.
+      phone_display: resolveAgentVisibility(campaign).phone,
     };
     return reply.code(200).send(body);
   });

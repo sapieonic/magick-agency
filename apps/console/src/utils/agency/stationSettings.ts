@@ -16,7 +16,7 @@ import {
   type AgencyFactField,
   type AgencyPhoneDisplay,
 } from '@magick-agency/contracts/agency';
-import { agentVisibilityFormOf, agentVisibilityPayload, sameAgentVisibility, type AgentVisibilityForm } from './agentVisibility';
+import { agentVisibilityFormOf, agentVisibilityPayload, outcomeFilterError, sameAgentVisibility, type AgentVisibilityForm } from './agentVisibility';
 import { fold, isNonBlankString } from '@magick-agency/domain/context-columns';
 import { parseContextFact } from '@magick-agency/domain/context-facts';
 import { guessNameColumn, guessPlaceColumn } from '@magick-agency/domain/customer-name';
@@ -1155,6 +1155,9 @@ export interface StationContext extends FactsContext {
  * the same) does not hold it. A card that is sent while the stored script (not sent) loses a key it
  * uses is said on the facts list, as the server says it ({@link lostKeysMessage}).
  */
+/** The field the outcome filter's finding is keyed by: the server's own path for it. */
+export const AGENT_VISIBILITY_FILTER_FIELD = 'agent_visibility.outcome_filter_codes';
+
 export function stationErrors(
   saved: StationSettingsForm,
   now: StationSettingsForm,
@@ -1168,6 +1171,12 @@ export function stationErrors(
     ...(plan.scriptSent ? scriptErrors(now.script, plan.allowed) : {}),
     ...(plan.cardSent ? factsErrors(now.facts, context) : {}),
   };
+  // AV8: the outcome filter on with no outcome ticked holds Save, said on its row (the server
+  // refuses it too, `agentVisibilityIssues`).
+  if (plan.changes.includes('agentVisibility')) {
+    const filter = outcomeFilterError(now.agentVisibility ?? agentVisibilityFormOf({}));
+    if (filter !== null) errors[AGENT_VISIBILITY_FILTER_FIELD] = filter;
+  }
   if (plan.cardSent && context.cardWaiting) {
     errors[FACTS_FIELD] = context.cardWaiting;
   } else if (plan.cardSent && !plan.scriptSent && errors[FACTS_FIELD] === undefined) {

@@ -1110,7 +1110,7 @@ export function AgencyCampaignSettingsPage() {
                 outcomes={config?.dispositions ?? []}
                 campaignRecords={recording?.record === true}
                 accountAllowsRecording={recordingEnabled}
-                fieldErrors={fieldErrors}
+                fieldErrors={stationFieldErrors}
                 readOnly={!canEdit}
               />
             ) : null}

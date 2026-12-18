@@ -35,6 +35,7 @@ vi.mock('../../api/agencyMyContacts', () => ({
 }));
 
 import { MyContactsPanel, myContactsLockReason } from '../../components/agency/MyContactsPanel';
+import { MY_CONTACTS_SEARCH_COPY } from '../../utils/agencyMyContactsCopy';
 
 const NOW = Date.parse('2026-11-03T10:00:00.000Z');
 
@@ -482,5 +483,63 @@ describe('searching a hidden number (What agents can see, AV14)', () => {
     await waitFor(() => expect(mocks.listMyContacts).toHaveBeenLastCalledWith(
       expect.objectContaining({ phone: '+919800000001' }), 'tenant-1', 'account-1',
     ));
+  });
+});
+
+describe('What agents can see, after the review (AV3, AV8, AV14)', () => {
+  const OFFERED = { outcomes: [{ code: 'ptp', label: 'Will pay', count: 4 }] };
+
+  it('knows numbers are hidden from the summary, with no rows on the page, and asks for no digits in a word search', async () => {
+    mocks.getMyContactsSummary.mockResolvedValue({ ...SUMMARY, phone_display: 'masked' });
+    mocks.listMyContacts.mockResolvedValue({ rows: [], next_cursor: null, limit: 25 });
+    renderPanel();
+    await waitFor(() => expect((screen.getByTestId('my-phone-search') as HTMLInputElement).placeholder).toBe('Whole number, with +'));
+    const calls = mocks.listMyContacts.mock.calls.length;
+    fireEvent.change(screen.getByTestId('my-phone-search'), { target: { value: '43210' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    expect(screen.getByTestId('my-notice').textContent).toContain('Search by the whole number');
+    fireEvent.change(screen.getByTestId('my-phone-search'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('my-text-search'), { target: { value: 'LN-42' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    expect(screen.getByTestId('my-notice').textContent).toContain('without digits');
+    expect(mocks.listMyContacts.mock.calls.length).toBe(calls);
+    fireEvent.change(screen.getByTestId('my-text-search'), { target: { value: 'Asha' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    await waitFor(() => expect(mocks.listMyContacts).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'Asha' }), 'tenant-1', 'account-1'));
+  });
+
+  it('a campaign that shows numbers takes digits in a word search', async () => {
+    mocks.getMyContactsSummary.mockResolvedValue({ ...SUMMARY, phone_display: 'full' });
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    fireEvent.change(screen.getByTestId('my-text-search'), { target: { value: 'LN-42' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    await waitFor(() => expect(mocks.listMyContacts).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'LN-42' }), 'tenant-1', 'account-1'));
+  });
+
+  it('clears an outcome no longer offered when the summary is read again, and never sends it', async () => {
+    mocks.getMyContactsSummary.mockResolvedValueOnce({ ...SUMMARY, outcome_filter: OFFERED });
+    renderPanel();
+    const select = (await screen.findByTestId('my-outcome-filter')) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'ptp' } });
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    await waitFor(() => expect(mocks.listMyContacts).toHaveBeenLastCalledWith(expect.objectContaining({ last_disposition: ['ptp'] }), 'tenant-1', 'account-1'));
+    // The supervisor turns the filter off; the server refuses the outcome; the summary is read again.
+    mocks.getMyContactsSummary.mockResolvedValue({ ...SUMMARY, outcome_filter: null });
+    mocks.listMyContacts.mockRejectedValueOnce(new ApiError(400, {
+      error: 'Validation Error', details: { formErrors: [], fieldErrors: { last_disposition: ['Your supervisor has not turned on the outcome filter for this campaign.'] } },
+    }));
+    fireEvent.click(screen.getByRole('button', { name: /search/i }));
+    expect(await screen.findByText(/changed the outcome filter, so every outcome is shown/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('my-outcome-filter')).toBeNull());
+    await waitFor(() => expect(mocks.listMyContacts.mock.calls.at(-1)![0]).not.toHaveProperty('last_disposition'));
+  });
+
+  it('a masked-search refusal from the server is said in plain words', async () => {
+    mocks.listMyContacts.mockRejectedValueOnce(new ApiError(400, {
+      error: 'Validation Error', details: { formErrors: [], fieldErrors: { q: ['Numbers are hidden from agents here, so search by name or other words, without digits.'] } },
+    }));
+    renderPanel();
+    expect(await screen.findByText(MY_CONTACTS_SEARCH_COPY.maskedDigits)).toBeTruthy();
   });
 });

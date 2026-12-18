@@ -547,6 +547,13 @@ export interface AgencyMyContactsSummary {
    * campaign does not offer the filter (the default); absent from an older server.
    */
   outcome_filter?: AgencyMyOutcomeFilter | null;
+  /**
+   * What agents can see AV3, AV14: how the campaign shows its customers' numbers to the caller
+   * (`masked`: the rows' numbers come masked, a number is searched only whole, and a word search
+   * with a digit in it is refused), so the list says so before it sends a search, whatever rows
+   * it holds. Absent from an older server (read the rows' `phone_display`).
+   */
+  phone_display?: AgencyPhoneDisplay;
 }
 
 /** My customers' outcome filter (AV8): the outcomes offered and each one's count. */

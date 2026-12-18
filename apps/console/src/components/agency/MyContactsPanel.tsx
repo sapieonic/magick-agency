@@ -15,6 +15,9 @@ import {
   overrideBadge,
   showRetryNotReached,
   MY_CONTACT_BUCKET_LABELS,
+  MY_CONTACTS_SEARCH_COPY,
+  hasDigit,
+  myContactsRefusedField,
 } from '../../utils/agencyMyContactsCopy';
 import { overrideNoteBlock, overrideNoteLength } from '../../utils/softphone/overrides';
 import { formatCount, plural } from '../../utils/format/number';
@@ -63,7 +66,7 @@ import styles from './MyContactsPanel.module.css';
 const PAGE_SIZE = 25;
 
 /** AV14: what a search by part of a hidden number is told (the server refuses it too). */
-export const MASKED_PHONE_SEARCH_COPY = 'Numbers are hidden on this campaign. Search by the whole number, starting with +.';
+export const MASKED_PHONE_SEARCH_COPY = MY_CONTACTS_SEARCH_COPY.maskedPhone;
 
 /** The search the list shows: what the filter form held when Search (or a count) was pressed. */
 interface AppliedFilters {
@@ -197,6 +200,21 @@ export function MyContactsPanel({
       setPicked(new Set());
     } catch (err: unknown) {
       if (mine !== seq.current) return;
+      // AV8, AV14: a search the campaign's setting refuses (it may have changed since the summary
+      // was read). Said in plain words, and the summary read again with the next load.
+      const refused = myContactsRefusedField(err);
+      if (refused === 'last_disposition') {
+        needsSummary.current = true;
+        setOutcome('');
+        setNotice({ tone: 'error', text: MY_CONTACTS_SEARCH_COPY.outcomeFilterChanged });
+        setApplied((current) => ({ ...current, outcome: '' }));
+        return;
+      }
+      if (refused === 'phone' || refused === 'q') {
+        needsSummary.current = true;
+        setError(refused === 'phone' ? MY_CONTACTS_SEARCH_COPY.maskedPhone : MY_CONTACTS_SEARCH_COPY.maskedDigits);
+        return;
+      }
       setError(agentRetryRefusal(err, 'We could not get your customers. Try again.'));
     } finally {
       if (mine === seq.current) setLoading(false);
@@ -223,14 +241,35 @@ export function MyContactsPanel({
     }
   }, [cursor, campaignId, tenantId, accountId, applied]);
 
-  /** AV3: this campaign hides customers' numbers from its agents (the server sends them masked). */
-  const numbersHidden = rows.some((row) => row.phone_display === 'masked');
+  /**
+   * AV3: this campaign hides customers' numbers from its agents (the server sends them masked).
+   * The summary says so whatever the list holds; an older server's rows say it instead.
+   */
+  const numbersHidden = summary?.phone_display !== undefined
+    ? summary.phone_display === 'masked'
+    : rows.some((row) => row.phone_display === 'masked');
+
+  // AV8: the outcomes the campaign lets its agents filter by, with their counts; none when it does not.
+  const outcomeFilter = summary?.outcome_filter && summary.outcome_filter.outcomes.length > 0 ? summary.outcome_filter : null;
+  // An outcome no longer offered (the filter turned off, or the outcome taken off it) is cleared,
+  // in the form and in the search shown, so the list never asks for what the server refuses.
+  useEffect(() => {
+    if (summary === null) return;
+    const offered = (code: string | undefined) => !code || (outcomeFilter?.outcomes.some((o) => o.code === code) ?? false);
+    if (!offered(outcome)) setOutcome('');
+    if (!offered(applied.outcome)) setApplied((current) => ({ ...current, outcome: '' }));
+  }, [summary, outcomeFilter, outcome, applied.outcome]);
 
   const onSearch = (event: FormEvent) => {
     event.preventDefault();
-    // AV14: where numbers are hidden the server searches only a whole number (`+` and its digits).
+    // AV14: where numbers are hidden the server searches only a whole number (`+` and its digits)
+    // and refuses a word search with a digit in it.
     if (numbersHidden && phone.trim() !== '' && !phone.trim().startsWith('+')) {
-      setNotice({ tone: 'error', text: MASKED_PHONE_SEARCH_COPY });
+      setNotice({ tone: 'error', text: MY_CONTACTS_SEARCH_COPY.maskedPhone });
+      return;
+    }
+    if (numbersHidden && hasDigit(text)) {
+      setNotice({ tone: 'error', text: MY_CONTACTS_SEARCH_COPY.maskedDigits });
       return;
     }
     setApplied({ bucket, phone: phone.trim(), q: text.trim(), outcome });
@@ -357,8 +396,6 @@ export function MyContactsPanel({
   const station = useMemo(() => ({ sessionId, agentState, dialing }), [sessionId, agentState, dialing]);
   // The row checkboxes pick what "Retry" sends, so they exist only while it is offered.
   const retryOffered = summary !== null && showRetryNotReached(summary);
-  // AV8: the outcomes the campaign lets its agents filter by, with their counts; none when it does not.
-  const outcomeFilter = summary?.outcome_filter && summary.outcome_filter.outcomes.length > 0 ? summary.outcome_filter : null;
   const nowMs = now();
   const noteLength = overrideNoteLength(note);
 
@@ -471,7 +508,12 @@ export function MyContactsPanel({
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Name or details</span>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Text in the contact’s details" />
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={numbersHidden ? 'Name or words, no digits' : 'Text in the contact’s details'}
+              data-testid="my-text-search"
+            />
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Show</span>
