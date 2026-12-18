@@ -743,6 +743,16 @@ export class MembershipRepository {
    * A revived row's unclaimed invitations are revoked: they were issued for the seat as it
    * was, and the member already holds an identity or a pending invite on another seat
    * (claiming binds the user, not the seat).
+   *
+   * A revoked row's outstanding invitation (unclaimed, not revoked) goes with it unless the
+   * person has never signed in (AX15). For a `pending_` stub the mailed link is their only way
+   * in, so the invitation moves to the FIRST of `seats` (the caller orders them strongest
+   * first), keeping its token, address and expiry and taking that seat's role, so the link
+   * already sent still claims and the join page names the seat it opens. The address rule is
+   * judged at the claim on every seat the person holds, so moving it changes nothing there.
+   * Where that seat already has a live invitation of its own (one live token per membership),
+   * the moved one is revoked instead: the person still holds a working link. Someone who has
+   * signed in needs no link (their seats open at their next sign-in), so theirs is revoked.
    */
   async replaceAccess(
     tenantId: string,
@@ -755,7 +765,11 @@ export class MembershipRepository {
       // The user's row first: an invite writing a seat for this person locks it too
       // (`create` / `reactivateWithRole` with `requireProvenEmail`), so the two queue rather than
       // an invite's new seat surviving this replace or colliding with it (23505).
-      await client.query(`SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, [userId]);
+      const person = await client.query<{ pending: boolean }>(
+        `SELECT starts_with(firebase_uid, 'pending_') AS pending FROM users WHERE id = $1 FOR UPDATE`,
+        [userId],
+      );
+      const neverSignedIn = person.rows[0]?.pending === true;
       const locked = await client.query<MembershipRecord>(
         `SELECT * FROM memberships
           WHERE tenant_id = $1 AND user_id = $2
@@ -825,6 +839,41 @@ export class MembershipRepository {
           ORDER BY created_at ASC, id ASC`,
         [tenantId, userId],
       );
+
+      // The outstanding invitations of the seats just revoked (AX15): moved to the first wanted
+      // seat for someone who has never signed in, else revoked with the seat.
+      const heir = neverSignedIn && seats.length > 0
+        ? after.rows.find((m) => m.account_id === seats[0]!.account_id)
+        : undefined;
+      for (const row of before) {
+        if (wanted.has(row.account_id)) continue;
+        if (heir) {
+          await client.query(
+            `UPDATE membership_invites
+                SET membership_id = $3, role = $4
+              WHERE membership_id = $1
+                AND tenant_id = $2
+                AND claimed_at IS NULL
+                AND revoked_at IS NULL
+                AND NOT EXISTS (
+                  SELECT 1 FROM membership_invites live
+                   WHERE live.membership_id = $3
+                     AND live.claimed_at IS NULL
+                     AND live.revoked_at IS NULL
+                )`,
+            [row.id, tenantId, heir.id, heir.role],
+          );
+        }
+        await client.query(
+          `UPDATE membership_invites
+              SET revoked_at = NOW()
+            WHERE membership_id = $1
+              AND tenant_id = $2
+              AND claimed_at IS NULL
+              AND revoked_at IS NULL`,
+          [row.id, tenantId],
+        );
+      }
       return { ok: true, before, after: after.rows, removed };
     }, { pool: getPool() });
   }

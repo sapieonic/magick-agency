@@ -22,6 +22,7 @@ import { isUuid } from '../../../utils/uuid.js';
 import { selectMembership } from '../../../rbac/select-membership.js';
 import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import { createChildLogger } from '@magick-agency/observability';
+import { ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
 
 const log = createChildLogger({ component: 'user-access-routes' });
 
@@ -50,6 +51,11 @@ const MESSAGES: Record<MemberAccessErrorCode, string> = {
 
 function refuse(reply: FastifyReply, status: number, code: MemberAccessErrorCode): FastifyReply {
   return sendRefusal<MemberAccessErrorCode>(reply, status, code, MESSAGES[code]);
+}
+
+/** Seats ordered strongest role first (`ROLE_HIERARCHY`); stable, so equal roles keep their order. */
+function strongestFirst<T extends Seat>(seats: readonly T[]): T[] {
+  return [...seats].sort((a, b) => (ROLE_HIERARCHY[b.role] ?? 0) - (ROLE_HIERARCHY[a.role] ?? 0));
 }
 
 function seatsOf(rows: readonly MembershipRecord[]): Seat[] {
@@ -213,7 +219,9 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
       result = await membershipRepository.replaceAccess(
         tenantId,
         userId,
-        judged.seats,
+        // Strongest first: a revoked seat's outstanding invitation moves to the first (AX15),
+        // as an invitation to several accounts is issued on its strongest seat (AX14).
+        strongestFirst(judged.seats),
         accessFingerprint(rows),
         request.user!.id,
       );

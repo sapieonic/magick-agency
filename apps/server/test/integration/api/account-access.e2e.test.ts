@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import type { FastifyInstance } from 'fastify';
 
@@ -11,7 +12,9 @@ import type { FastifyInstance } from 'fastify';
  *  - rename: who may, the name rule against other accounts, the audit row (AX1, AX2);
  *  - access: one transaction replaces the seats, the member's next request is judged on
  *    the new seats (the cache is cleared), the guards, the audit rows (AX4–AX9);
- *  - an invitation to several accounts writes one seat in each (AX10).
+ *  - an invitation to several accounts writes one seat in each (AX10);
+ *  - a revoked seat's outstanding invitation moves to a seat that remains for someone who has
+ *    never signed in, so the mailed link still claims, and is revoked otherwise (AX15).
  */
 
 const h = vi.hoisted(() => ({ verifyIdToken: vi.fn() }));
@@ -28,6 +31,7 @@ import { insertTenant, insertAccount, insertUser, insertMembership, insertMember
 import { TEST_REDIS_URL, flushTestRedis, closeTestRedis } from '../../helpers/test-redis.js';
 import { config } from '../../../src/config/index.js';
 import { buildApp } from '../../../src/app.js';
+import { mintInviteToken } from '../../../src/notifications/invite-token.js';
 
 let app: FastifyInstance;
 let redis: Redis;
@@ -596,6 +600,129 @@ describe('account rename and member access through the real middleware (integrat
 
       expect(result).toEqual({ ok: false, reason: 'access_changed' });
       expect(await seatsOf(ravi.id)).toEqual([{ account_id: north.id, role: 'operator' }]);
+    });
+  });
+
+  describe('a revoked seat\'s outstanding invitation (AX15)', () => {
+    /** Someone invited by mail who has never signed in: a `pending_` stub, a seat, a live token. */
+    async function pendingInvitee(seat: { role: string; account_id: string | null }) {
+      const email = `invitee-${Math.random().toString(36).slice(2, 10)}@example.test`;
+      const stub = await insertUser({ firebase_uid: `pending_${randomUUID()}`, email, display_name: null });
+      const membership = await insertMembership({ user_id: stub.id, tenant_id: tenant.id, ...seat });
+      const minted = await mintInviteToken();
+      const invite = await insertMembershipInvite({
+        membership_id: membership.id, tenant_id: tenant.id, email, role: seat.role,
+        token_hash: minted.tokenHash, expires_at: minted.expiresAt,
+      });
+      return { stub: stub as Person, membership, invite, token: minted.token, email };
+    }
+
+    function claimAs(token: string, email: string, uid: string) {
+      h.verifyIdToken.mockResolvedValue({ uid, email, email_verified: true });
+      return app.inject({ method: 'POST', url: `/invites/${encodeURIComponent(token)}/claim`, payload: { id_token: 'claim-token' } });
+    }
+
+    async function inviteRow(id: string) {
+      const { rows: [row] } = await getPool().query<{
+        membership_id: string; role: string; revoked_at: Date | null; claimed_at: Date | null; expires_at: Date; token_hash: string;
+      }>(`SELECT membership_id, role, revoked_at, claimed_at, expires_at, token_hash FROM membership_invites WHERE id = $1`, [id]);
+      return row!;
+    }
+
+    async function seatId(userId: string, accountId: string | null) {
+      const { rows: [row] } = await getPool().query<{ id: string }>(
+        `SELECT id FROM memberships WHERE tenant_id = $1 AND user_id = $2 AND account_id IS NOT DISTINCT FROM $3 AND status = 'active'`,
+        [tenant.id, userId, accountId]);
+      return row!.id;
+    }
+
+    it('moves to the new account\'s seat for someone who has never signed in, and the mailed link still claims', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const invitee = await pendingInvitee({ role: 'agent', account_id: north.id });
+
+      const res = await as(admin, 'PUT', `/users/${invitee.stub.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: south.id, role: 'agent' }],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+
+      const moved = await inviteRow(invitee.invite.id);
+      expect(moved).toMatchObject({
+        membership_id: await seatId(invitee.stub.id, south.id),
+        role: 'agent',
+        revoked_at: null,
+        claimed_at: null,
+        token_hash: invitee.invite.token_hash,
+      });
+      expect(moved.expires_at.getTime()).toBe(new Date(invitee.invite.expires_at).getTime());
+
+      const claimed = await claimAs(invitee.token, invitee.email, 'fb-invitee-south');
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(await seatsOf(invitee.stub.id)).toEqual([{ account_id: south.id, role: 'agent' }]);
+    });
+
+    it('moves to the organisation-wide seat on "All accounts", and the mailed link still claims', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const invitee = await pendingInvitee({ role: 'viewer', account_id: north.id });
+
+      const res = await as(admin, 'PUT', `/users/${invitee.stub.id}/access`, { scope: 'all', role: 'viewer' });
+      expect(res.statusCode, res.body).toBe(200);
+
+      expect(await inviteRow(invitee.invite.id)).toMatchObject({
+        membership_id: await seatId(invitee.stub.id, null), role: 'viewer', revoked_at: null,
+      });
+      const claimed = await claimAs(invitee.token, invitee.email, 'fb-invitee-all');
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(await seatsOf(invitee.stub.id)).toEqual([{ account_id: null, role: 'viewer' }]);
+    });
+
+    it('moves to the strongest seat that remains, whatever order the accounts came in, and takes its role', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const invitee = await pendingInvitee({ role: 'agent', account_id: north.id });
+
+      const res = await as(admin, 'PUT', `/users/${invitee.stub.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: south.id, role: 'agent' }, { account_id: west.id, role: 'account_admin' }],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+
+      expect(await inviteRow(invitee.invite.id)).toMatchObject({
+        membership_id: await seatId(invitee.stub.id, west.id), role: 'account_admin', revoked_at: null,
+      });
+      // A supervisor's seat: the invited address is still required (AX13), and it is the one used.
+      const claimed = await claimAs(invitee.token, invitee.email, 'fb-invitee-west');
+      expect(claimed.statusCode, claimed.body).toBe(200);
+    });
+
+    it('is revoked when the seat it would move to already has a live invitation of its own', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const invitee = await pendingInvitee({ role: 'agent', account_id: north.id });
+      const southSeat = await insertMembership({ user_id: invitee.stub.id, tenant_id: tenant.id, account_id: south.id, role: 'agent' });
+      const southInvite = await insertMembershipInvite({ membership_id: southSeat.id, tenant_id: tenant.id, email: invitee.email });
+
+      const res = await as(admin, 'PUT', `/users/${invitee.stub.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: south.id, role: 'agent' }],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+
+      expect(await inviteRow(invitee.invite.id)).toMatchObject({ membership_id: invitee.membership.id });
+      expect((await inviteRow(invitee.invite.id)).revoked_at).not.toBeNull();
+      expect(await inviteRow(southInvite.id)).toMatchObject({ membership_id: southSeat.id, revoked_at: null });
+    });
+
+    it('is revoked with the seat for someone who has signed in', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'agent', account_id: north.id }]);
+      const northSeat = await seatId(ravi.id, north.id);
+      const outstanding = await insertMembershipInvite({ membership_id: northSeat, tenant_id: tenant.id, email: ravi.email });
+
+      const res = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: south.id, role: 'agent' }],
+      });
+      expect(res.statusCode, res.body).toBe(200);
+
+      const row = await inviteRow(outstanding.id);
+      expect(row.membership_id).toBe(northSeat);
+      expect(row.revoked_at).not.toBeNull();
     });
   });
 
