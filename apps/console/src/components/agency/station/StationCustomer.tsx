@@ -19,7 +19,7 @@ import {
 } from '../../../utils/agency/stationCustomer';
 import { useTenant } from '../../../contexts/TenantContext';
 import { fetchMyRecording, type MyRecordingCallType } from '../../../api/myRecordings';
-import type { BlobAudio } from '../../../api/blobAudio';
+import { useLazyBlobAudio } from '../../../hooks/useLazyBlobAudio';
 import styles from './Station.module.css';
 
 const FACT_ICON: Record<CustomerFact['kind'], typeof Phone | null> = {
@@ -553,10 +553,9 @@ export function LastCallsCard({ rows }: { rows: LastCallRow[] }) {
  */
 export function PlayRecording({ callType, callId }: { callType: MyRecordingCallType; callId: string }) {
   const { tenantId, accountId } = useTenant();
-  const [state, setState] = useState<{ status: 'idle' | 'loading' } | BlobAudio>({ status: 'idle' });
-  useEffect(() => () => {
-    if (state.status === 'ready') URL.revokeObjectURL(state.url);
-  }, [state]);
+  const { state, load } = useLazyBlobAudio(() =>
+    tenantId ? fetchMyRecording(callType, callId, tenantId, accountId ?? undefined) : null,
+  );
   if (state.status === 'ready') {
     return <audio controls autoPlay src={state.url} data-testid="last-call-audio" aria-label={STATION_COPY.playRecording} />;
   }
@@ -566,11 +565,7 @@ export function PlayRecording({ callType, callId }: { callType: MyRecordingCallT
         type="button"
         className="btn-secondary"
         disabled={state.status === 'loading' || !tenantId}
-        onClick={async () => {
-          if (!tenantId) return;
-          setState({ status: 'loading' });
-          setState(await fetchMyRecording(callType, callId, tenantId, accountId ?? undefined));
-        }}
+        onClick={() => void load()}
         data-testid="last-call-play"
       >
         {state.status === 'loading' ? STATION_COPY.loadingRecording : STATION_COPY.playRecording}

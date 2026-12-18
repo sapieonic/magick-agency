@@ -1,8 +1,5 @@
 import { API_BASE } from '../config';
-import { signalTenantAccess } from './client';
-import { buildAuthHeaders } from './authHeaders';
-import { captureApiError } from './error-analytics';
-import type { BlobAudio } from './blobAudio';
+import { fetchAudioBlobUrl, type BlobAudio } from './blobAudio';
 
 /** A call's type, as the agent's recording route names it (`AgencyPriorCallType`). */
 export type MyRecordingCallType = 'dialler' | 'soft_phone' | 'inbound';
@@ -17,6 +14,15 @@ export const MY_RECORDING_COPY = {
   cannotPlayHere: 'This recording cannot be played here. Ask your supervisor.',
   failed: 'The recording could not be loaded. Try again.',
 } as const;
+
+/** The route's refusal codes, each in its own words. */
+const MY_RECORDING_REFUSAL_COPY: Readonly<Record<string, string>> = {
+  recording_not_allowed: MY_RECORDING_COPY.notAllowed,
+  capability_disabled: MY_RECORDING_COPY.recordingOff,
+  no_recording: MY_RECORDING_COPY.notRecorded,
+  call_never_placed: MY_RECORDING_COPY.neverPlaced,
+  recording_unavailable: MY_RECORDING_COPY.cannotPlayHere,
+};
 
 /** The path of a call's recording for its agent. */
 export function myRecordingPath(callType: MyRecordingCallType, callId: string): string {
@@ -33,35 +39,15 @@ export function myRecordingPath(callType: MyRecordingCallType, callId: string): 
  * recording. The answer is a blob URL the caller revokes when done, or the words that say why it
  * cannot play. Never throws.
  */
-export async function fetchMyRecording(
+export function fetchMyRecording(
   callType: MyRecordingCallType,
   callId: string,
   tenantId: string,
   accountId: string | undefined,
 ): Promise<BlobAudio> {
-  const url = myRecordingPath(callType, callId);
-  try {
-    const headers = await buildAuthHeaders(tenantId, accountId);
-    const res = await fetch(url, { headers });
-    signalTenantAccess(res, tenantId);
-    if (!res.ok) {
-      captureApiError(url, res);
-      let code: unknown;
-      try {
-        code = ((await res.json()) as { code?: unknown } | null)?.code;
-      } catch {
-        code = undefined;
-      }
-      if (code === 'recording_not_allowed') return { status: 'unavailable', message: MY_RECORDING_COPY.notAllowed };
-      if (code === 'capability_disabled') return { status: 'unavailable', message: MY_RECORDING_COPY.recordingOff };
-      if (code === 'no_recording') return { status: 'unavailable', message: MY_RECORDING_COPY.notRecorded };
-      if (code === 'call_never_placed') return { status: 'unavailable', message: MY_RECORDING_COPY.neverPlaced };
-      if (code === 'recording_unavailable') return { status: 'unavailable', message: MY_RECORDING_COPY.cannotPlayHere };
-      return { status: 'unavailable', message: res.status === 404 ? MY_RECORDING_COPY.gone : MY_RECORDING_COPY.failed };
-    }
-    const blob = await res.blob();
-    return { status: 'ready', url: URL.createObjectURL(blob) };
-  } catch {
-    return { status: 'unavailable', message: MY_RECORDING_COPY.failed };
-  }
+  return fetchAudioBlobUrl(myRecordingPath(callType, callId), tenantId, accountId, {
+    gone: MY_RECORDING_COPY.gone,
+    failed: MY_RECORDING_COPY.failed,
+    byCode: MY_RECORDING_REFUSAL_COPY,
+  });
 }
