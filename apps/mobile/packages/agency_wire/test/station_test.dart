@@ -119,6 +119,23 @@ void main() {
       expect(a.priorAttempts[1].canPlay, isFalse);
     });
 
+    test('an earlier call\'s type is part of its identity: equal rows hash alike, a different type is a different row', () {
+      final frame = fixture('station.json', 'reserved');
+      final attempt = frame['attempt']! as Map<String, Object?>;
+      final row = (attempt['prior_attempts']! as List<Object?>)[0]! as Map<String, Object?>;
+      PriorAttempt decodeRow(Map<String, Object?> r) => decodeAs<ReservedFrame>(jsonEncode({
+        ...frame,
+        'attempt': {...attempt, 'prior_attempts': [r]},
+      })).attempt.priorAttempts.single;
+      final a = decodeRow(row);
+      final b = decodeRow(row);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+      final other = decodeRow({...row, 'call_type': 'inbound'});
+      expect(other, isNot(a));
+      expect(other.hashCode, isNot(a.hashCode));
+    });
+
     test('what agents can see (AV2, AV3): a masked number, an empty context and no history still decode', () {
       final frame = fixture('station.json', 'reserved');
       final a = decodeAs<ReservedFrame>(jsonEncode({

@@ -1657,6 +1657,7 @@ final class PriorAttempt {
     promiseDate,
     promiseAmount,
     attemptId,
+    callType,
     agentName,
     byMe,
     canPlay,
