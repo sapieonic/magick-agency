@@ -1,9 +1,8 @@
 // What agents can see (docs/decisions.md AV): the one resolver, every setting and every default,
 // and the write's rule.
 import { describe, expect, it } from 'vitest';
-import { AGENCY_AGENT_VISIBILITY_DEFAULTS } from '@magick-agency/contracts/agency';
+import { AGENCY_AGENT_VISIBILITY_DEFAULTS, AGENCY_AGENT_VISIBILITY_STRICTEST } from '@magick-agency/contracts/agency';
 import {
-  AGENT_VISIBILITY_STRICTEST,
   agentVisibilityIssues,
   masksNumbersFor,
   allowedOutcomeCodes,
@@ -32,7 +31,7 @@ describe('readAgentVisibility', () => {
 
   it('reads null and undefined (nothing stored) as the defaults; an array or a scalar as the strictest (fail closed)', () => {
     for (const raw of [null, undefined]) expect(readAgentVisibility(raw)).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
-    for (const raw of [[], 'all', 3]) expect(readAgentVisibility(raw)).toEqual(AGENT_VISIBILITY_STRICTEST);
+    for (const raw of [[], 'all', 3]) expect(readAgentVisibility(raw)).toEqual(AGENCY_AGENT_VISIBILITY_STRICTEST);
   });
 
   it('keeps every known choice and reads an unknown value as that key\'s strictest choice (fail closed)', () => {

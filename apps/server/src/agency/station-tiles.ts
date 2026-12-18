@@ -22,8 +22,8 @@
  */
 import {
   AGENCY_CALL_TONES_DEFAULT,
-  AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PHONE_DISPLAYS,
+  agencyPhoneDisplayOf,
   AGENCY_TILE_ICONS,
   agencyTileIconOrNone,
   isAgencyTileIcon,
@@ -96,12 +96,10 @@ export function dispositionsWithKnownIcons(catalog: readonly AgencyDisposition[]
  * AS9, AV3: the campaign's setting as the bootstrap serves it and the server enforces it. Not read
  * at all (`undefined`: no campaign, or a row built without the column) is the default; anything
  * else this build does not know, `null` included, is `masked` (fail closed: the column is NOT NULL
- * and CHECKed, so only a newer build could store one).
+ * and CHECKed, so only a newer build could store one). The contract's reading
+ * (`agencyPhoneDisplayOf`), shared with the console's Settings form so a save cannot unmask.
  */
-export function phoneDisplayOf(value: unknown): AgencyPhoneDisplay {
-  if (value === undefined) return AGENCY_PHONE_DISPLAY_DEFAULT;
-  return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : 'masked';
-}
+export const phoneDisplayOf: (value: unknown) => AgencyPhoneDisplay = agencyPhoneDisplayOf;
 
 /** AS24: the campaign's setting as the bootstrap serves it, always a boolean; anything unexpected reads as the default. */
 export function callTonesOf(value: unknown): boolean {

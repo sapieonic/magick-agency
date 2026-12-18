@@ -194,8 +194,18 @@ export const AGENCY_PHONE_DISPLAYS = ['full', 'masked'] as const satisfies reado
 const _allPhoneDisplaysListed: AllListed<AgencyPhoneDisplay, typeof AGENCY_PHONE_DISPLAYS> = true;
 void _allPhoneDisplaysListed;
 
-/** The campaign's `phone_display` when it sets none, and the station's reading of an absent or unknown one. */
+/** The campaign's `phone_display` when it sets none: how {@link agencyPhoneDisplayOf} reads an absent one. */
 export const AGENCY_PHONE_DISPLAY_DEFAULT: AgencyPhoneDisplay = 'full';
+
+/**
+ * THE reading of a campaign's stored `phone_display` (AV16, fail closed), the server's and the
+ * console's Settings form alike: absent (`undefined`) is {@link AGENCY_PHONE_DISPLAY_DEFAULT}; any
+ * value this build does not know, `null` included, is `masked`, so a save cannot unmask a number.
+ */
+export function agencyPhoneDisplayOf(value: unknown): AgencyPhoneDisplay {
+  if (value === undefined) return AGENCY_PHONE_DISPLAY_DEFAULT;
+  return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : 'masked';
+}
 
 /**
  * A break reason offered to the agent. Phase 1 does not implement `break`

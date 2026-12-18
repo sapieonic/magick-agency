@@ -9,7 +9,7 @@
  *  - **Stored:** `agency_campaigns.agent_visibility` (0104), an object of optional keys; a key it
  *    does not hold reads as its default (`AGENCY_AGENT_VISIBILITY_DEFAULTS`, today's behaviour),
  *    and a key it holds with a value this build does not know reads as that key's STRICTEST choice
- *    (fail closed, review fix 2026-12-18). The write refuses anything else
+ *    (fail closed, review fix 2026-12-18; both readings are the contract's, shared with the console). The write refuses anything else
  *    ({@link agentVisibilityIssues}), so an unknown value only comes from a newer build's write.
  *  - **The number:** `phone_display` (AS9, 0056), its own column, read by the station's rule
  *    (`phoneDisplayOf`: an unknown value is `masked`). Every reader that asks "does this campaign
@@ -22,13 +22,14 @@
  * customer history, CH8) is not judged by it; each reader says which check it uses.
  */
 import {
-  AGENCY_AGENT_VISIBILITY_DEFAULTS,
+  AGENCY_AGENT_VISIBILITY_STRICTEST,
   AGENCY_CALL_HISTORY_LAST_N,
   AGENCY_CALL_HISTORY_VISIBILITIES,
   AGENCY_CUSTOMER_DETAILS_VISIBILITIES,
   AGENCY_NUMBER_SEARCH_VISIBILITIES,
   AGENCY_OUTCOME_FILTER_CODES_MAX,
   AGENCY_RECORDING_VISIBILITIES,
+  readAgencyAgentVisibility,
   type AgencyAgentVisibility,
   type AgencyCallHistoryVisibility,
   type AgencyCustomerDetailsVisibility,
@@ -60,56 +61,12 @@ export interface AgentVisibilityCampaign {
 }
 
 /**
- * Each key's STRICTEST choice: what a stored value this build does not know reads as (fail closed).
- * A missing key is not unknown: it reads as its default.
- */
-export const AGENT_VISIBILITY_STRICTEST: Readonly<Required<AgencyAgentVisibility>> = {
-  customer_details: 'name_only',
-  call_history: 'off',
-  past_outcomes: false,
-  recordings: 'off',
-  outcome_filter: false,
-  outcome_filter_codes: [],
-  number_search: 'off',
-};
-
-/** `value` when it is one of `list`; absent → `fallback` (the default); anything else → `strictest`. */
-const oneOf = <T extends string>(list: readonly T[], value: unknown, fallback: T, strictest: T): T => {
-  if (value === undefined) return fallback;
-  return (list as readonly unknown[]).includes(value) ? value as T : strictest;
-};
-const boolOf = (value: unknown, fallback: boolean, strictest: boolean): boolean => {
-  if (value === undefined) return fallback;
-  return typeof value === 'boolean' ? value : strictest;
-};
-
-/**
  * The stored object read key by key: a missing key is its default, a value this build does not
- * know is that key's strictest choice ({@link AGENT_VISIBILITY_STRICTEST}). A stored value that is
- * not an object at all (the column's CHECK forbids it) reads as every key's strictest.
+ * know is that key's strictest choice. The reading and the strictest choices live in the contract
+ * (`readAgencyAgentVisibility`, `AGENCY_AGENT_VISIBILITY_STRICTEST`), so the console's Settings
+ * form reads a stored setting exactly as this policy does and a save cannot widen it.
  */
-export function readAgentVisibility(raw: unknown): Required<AgencyAgentVisibility> {
-  const d = AGENCY_AGENT_VISIBILITY_DEFAULTS;
-  const x = AGENT_VISIBILITY_STRICTEST;
-  if (raw === null || raw === undefined) return { ...d, outcome_filter_codes: [...d.outcome_filter_codes] };
-  if (typeof raw !== 'object' || Array.isArray(raw)) return { ...x, outcome_filter_codes: [] };
-  const o = raw as Record<string, unknown>;
-  const rawCodes = o['outcome_filter_codes'];
-  const codes = rawCodes === undefined
-    ? [...d.outcome_filter_codes]
-    : Array.isArray(rawCodes)
-      ? [...new Set((rawCodes as unknown[]).filter((c): c is string => typeof c === 'string' && c.length > 0))]
-      : [];
-  return {
-    customer_details: oneOf(AGENCY_CUSTOMER_DETAILS_VISIBILITIES, o['customer_details'], d.customer_details, x.customer_details),
-    call_history: oneOf(AGENCY_CALL_HISTORY_VISIBILITIES, o['call_history'], d.call_history, x.call_history),
-    past_outcomes: boolOf(o['past_outcomes'], d.past_outcomes, x.past_outcomes),
-    recordings: oneOf(AGENCY_RECORDING_VISIBILITIES, o['recordings'], d.recordings, x.recordings),
-    outcome_filter: boolOf(o['outcome_filter'], d.outcome_filter, x.outcome_filter),
-    outcome_filter_codes: codes,
-    number_search: oneOf(AGENCY_NUMBER_SEARCH_VISIBILITIES, o['number_search'], d.number_search, x.number_search),
-  };
-}
+export const readAgentVisibility = readAgencyAgentVisibility;
 
 /**
  * Who the policy is resolved for. Today only the campaign decides (AV1); a later team- or
@@ -227,8 +184,8 @@ export interface AgentVisibilityIssue {
   message: string;
 }
 
-/** The contract's keys, read from {@link AGENT_VISIBILITY_STRICTEST} (a `Required` record of them), so a new key cannot be missed. */
-const KEYS = Object.keys(AGENT_VISIBILITY_STRICTEST) as ReadonlyArray<keyof AgencyAgentVisibility>;
+/** The contract's keys, read from `AGENCY_AGENT_VISIBILITY_STRICTEST` (a `Required` record of them), so a new key cannot be missed. */
+const KEYS = Object.keys(AGENCY_AGENT_VISIBILITY_STRICTEST) as ReadonlyArray<keyof AgencyAgentVisibility>;
 
 /** The longest outcome code the filter keeps (a catalog code's own bound is far below it). */
 const OUTCOME_CODE_MAX_CHARS = 64;

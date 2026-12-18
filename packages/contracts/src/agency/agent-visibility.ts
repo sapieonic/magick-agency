@@ -106,6 +106,63 @@ export const AGENCY_AGENT_VISIBILITY_DEFAULTS: Readonly<Required<AgencyAgentVisi
 };
 
 /**
+ * Every key with its STRICTEST choice (AV16, fail closed): what a stored value this build does not
+ * know reads as, on the server and in the console's Settings form alike, so a save from the form
+ * can never open up what the server's reading hides. A missing key is not unknown: it reads as its
+ * default ({@link AGENCY_AGENT_VISIBILITY_DEFAULTS}).
+ */
+export const AGENCY_AGENT_VISIBILITY_STRICTEST: Readonly<Required<AgencyAgentVisibility>> = {
+  customer_details: 'name_only',
+  call_history: 'off',
+  past_outcomes: false,
+  recordings: 'off',
+  outcome_filter: false,
+  outcome_filter_codes: [],
+  number_search: 'off',
+};
+
+/** `value` when it is one of `list`; absent → `fallback` (the default); anything else → `strictest`. */
+const oneOfVisibility = <T extends string>(list: readonly T[], value: unknown, fallback: T, strictest: T): T => {
+  if (value === undefined) return fallback;
+  return (list as readonly unknown[]).includes(value) ? value as T : strictest;
+};
+const boolVisibility = (value: unknown, fallback: boolean, strictest: boolean): boolean => {
+  if (value === undefined) return fallback;
+  return typeof value === 'boolean' ? value : strictest;
+};
+
+/**
+ * THE one reading of a stored setting (AV16), the server's policy and the console's form alike:
+ * key by key, a missing key is its default and a value this build does not know is that key's
+ * strictest choice ({@link AGENCY_AGENT_VISIBILITY_STRICTEST}). `null` or `undefined` (no setting)
+ * is every default; anything else that is not an object (the column's CHECK forbids it) is every
+ * key's strictest. The outcome codes keep the non-empty strings, once each; a value that is not a
+ * list is none.
+ */
+export function readAgencyAgentVisibility(raw: unknown): Required<AgencyAgentVisibility> {
+  const d = AGENCY_AGENT_VISIBILITY_DEFAULTS;
+  const x = AGENCY_AGENT_VISIBILITY_STRICTEST;
+  if (raw === null || raw === undefined) return { ...d, outcome_filter_codes: [...d.outcome_filter_codes] };
+  if (typeof raw !== 'object' || Array.isArray(raw)) return { ...x, outcome_filter_codes: [] };
+  const o = raw as Record<string, unknown>;
+  const rawCodes = o['outcome_filter_codes'];
+  const codes = rawCodes === undefined
+    ? [...d.outcome_filter_codes]
+    : Array.isArray(rawCodes)
+      ? [...new Set((rawCodes as unknown[]).filter((c): c is string => typeof c === 'string' && c.length > 0))]
+      : [];
+  return {
+    customer_details: oneOfVisibility(AGENCY_CUSTOMER_DETAILS_VISIBILITIES, o['customer_details'], d.customer_details, x.customer_details),
+    call_history: oneOfVisibility(AGENCY_CALL_HISTORY_VISIBILITIES, o['call_history'], d.call_history, x.call_history),
+    past_outcomes: boolVisibility(o['past_outcomes'], d.past_outcomes, x.past_outcomes),
+    recordings: oneOfVisibility(AGENCY_RECORDING_VISIBILITIES, o['recordings'], d.recordings, x.recordings),
+    outcome_filter: boolVisibility(o['outcome_filter'], d.outcome_filter, x.outcome_filter),
+    outcome_filter_codes: codes,
+    number_search: oneOfVisibility(AGENCY_NUMBER_SEARCH_VISIBILITIES, o['number_search'], d.number_search, x.number_search),
+  };
+}
+
+/**
  * The type of an earlier call on the agent's panel (`AgencyPriorAttempt.call_type`). The panel's
  * history holds dialler calls only today (AV4); the field is there so soft-phone and inbound calls
  * can join it without a contract change.

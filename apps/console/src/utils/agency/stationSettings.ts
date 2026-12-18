@@ -4,7 +4,7 @@ import {
   AGENCY_FACT_KEY_MAX_CHARS,
   AGENCY_FACT_KEY_PATTERN,
   AGENCY_FACT_LABEL_MAX_CHARS,
-  AGENCY_PHONE_DISPLAY_DEFAULT,
+  agencyPhoneDisplayOf,
   AGENCY_SCRIPT_FIXED_PLACEHOLDERS,
   AGENCY_SCRIPT_OPENING_MAX_CHARS,
   AGENCY_SCRIPT_STEPS_MAX,
@@ -222,7 +222,8 @@ export function stationSettingsOf(campaign: AgencyCampaign, columns: readonly st
   const steps = Array.isArray(script.steps) ? script.steps : [];
   return {
     dailyTarget: typeof target === 'number' ? String(target) : '',
-    phoneDisplay: campaign.phone_display === 'masked' ? 'masked' : AGENCY_PHONE_DISPLAY_DEFAULT,
+    // Read as the server reads it (AV16): an unknown value, null included, is masked, so a save cannot unmask.
+    phoneDisplay: agencyPhoneDisplayOf(campaign.phone_display),
     callTones: campaign.call_tones !== false,
     agentVisibility: agentVisibilityFormOf(campaign.agent_visibility),
     script: {

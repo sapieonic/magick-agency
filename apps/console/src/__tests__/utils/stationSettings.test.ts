@@ -96,13 +96,13 @@ describe('stationSettingsOf', () => {
     expect(stationSettingsOf(campaign({ call_tones: 'no' as never })).callTones).toBe(true);
   });
 
-  it('reads anything malformed as unset, never failing the page', () => {
+  it('reads anything malformed as unset, never failing the page; an unknown number setting as masked (AV16)', () => {
     expect(stationSettingsOf(campaign({
       daily_target_calls: null,
       phone_display: 'odd' as never,
       agent_script: 'x' as never,
       context_display: { roles: { name: 7, place: 'Town' } as never, types: { A: 'percent', B: 'yes_no' } as never },
-    }))).toEqual(form({ facts: facts({ place: 'Town', types: { B: 'yes_no' } }) }));
+    }))).toEqual(form({ phoneDisplay: 'masked', facts: facts({ place: 'Town', types: { B: 'yes_no' } }) }));
   });
 });
 

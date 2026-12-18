@@ -1,5 +1,6 @@
 import {
   AGENCY_AGENT_VISIBILITY_DEFAULTS,
+  readAgencyAgentVisibility,
   type AgencyAgentVisibility,
   type AgencyCallHistoryVisibility,
   type AgencyCustomerDetailsVisibility,
@@ -17,9 +18,6 @@ import {
  * campaigns that never chose otherwise.
  */
 export type AgentVisibilityForm = Required<AgencyAgentVisibility>;
-
-const oneOf = <T extends string>(list: readonly { value: T }[], value: unknown, fallback: T): T =>
-  list.some((o) => o.value === value) ? (value as T) : fallback;
 
 export const CUSTOMER_DETAILS_OPTIONS: ReadonlyArray<{ value: AgencyCustomerDetailsVisibility; label: string }> = [
   { value: 'all', label: 'all the details' },
@@ -45,22 +43,15 @@ export const NUMBER_SEARCH_OPTIONS: ReadonlyArray<{ value: AgencyNumberSearchVis
   { value: 'account', label: 'anyone in the account' },
 ];
 
-/** The form as the campaign stores it: a missing or unknown value is its default. */
+/**
+ * The form as the campaign stores it, read exactly as the server reads it (AV16,
+ * `readAgencyAgentVisibility`): a missing key is its default, but a key stored with a value this
+ * build does not know is that key's STRICTEST choice, never its default. A save sends every
+ * choice off its default and replaces the stored object whole, so reading an unknown value as the
+ * default would drop the key and open up what the server was hiding.
+ */
 export function agentVisibilityFormOf(raw: unknown): AgentVisibilityForm {
-  const d = AGENCY_AGENT_VISIBILITY_DEFAULTS;
-  const o = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const codes = Array.isArray(o['outcome_filter_codes'])
-    ? [...new Set((o['outcome_filter_codes'] as unknown[]).filter((c): c is string => typeof c === 'string' && c !== ''))]
-    : [];
-  return {
-    customer_details: oneOf(CUSTOMER_DETAILS_OPTIONS, o['customer_details'], d.customer_details),
-    call_history: oneOf(CALL_HISTORY_OPTIONS, o['call_history'], d.call_history),
-    past_outcomes: typeof o['past_outcomes'] === 'boolean' ? o['past_outcomes'] : d.past_outcomes,
-    recordings: oneOf(RECORDING_OPTIONS, o['recordings'], d.recordings),
-    outcome_filter: typeof o['outcome_filter'] === 'boolean' ? o['outcome_filter'] : d.outcome_filter,
-    outcome_filter_codes: codes,
-    number_search: oneOf(NUMBER_SEARCH_OPTIONS, o['number_search'], d.number_search),
-  };
+  return readAgencyAgentVisibility(raw);
 }
 
 /**

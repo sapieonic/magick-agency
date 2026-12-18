@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { AGENCY_AGENT_VISIBILITY_DEFAULTS } from '@magick-agency/contracts/agency';
+import {
+  AGENCY_AGENT_VISIBILITY_DEFAULTS,
+  AGENCY_AGENT_VISIBILITY_STRICTEST,
+  readAgencyAgentVisibility,
+} from '@magick-agency/contracts/agency';
 import {
   agentVisibilityFormOf,
   agentVisibilityPayload,
@@ -15,10 +19,46 @@ import type { AgencyCampaign } from '../../types/agency-campaign';
 /** What agents can see (AV): the Settings form, what a save sends, and how the station shows what the server sends. */
 
 describe('the form', () => {
-  it('reads {} and anything malformed as the defaults (today\'s behaviour)', () => {
-    for (const raw of [{}, null, undefined, [], 'x']) expect(agentVisibilityFormOf(raw)).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
-    expect(agentVisibilityFormOf({ recordings: 'mine', call_history: 'last_3', outcome_filter_codes: ['a', 'a', 3] }))
+  it('reads {} and no setting as the defaults (today\'s behaviour); a missing key is its default', () => {
+    for (const raw of [{}, null, undefined]) expect(agentVisibilityFormOf(raw)).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
+    expect(agentVisibilityFormOf({ call_history: 'last_3', outcome_filter_codes: ['a', 'a', 3] }))
       .toEqual({ ...AGENCY_AGENT_VISIBILITY_DEFAULTS, call_history: 'last_3', outcome_filter_codes: ['a'] });
+  });
+
+  it('reads a value it does not know as that key\'s strictest choice, as the server does, and a save keeps it (AV16)', () => {
+    // Not the default: a save drops a default key and the PATCH replaces the object whole, so an
+    // unknown value read as its default would open up what the server's reading hides.
+    const unknown = {
+      customer_details: { key: 'customer_details', strictest: 'name_only' },
+      call_history: { key: 'call_history', strictest: 'off' },
+      past_outcomes: { key: 'past_outcomes', strictest: false },
+      recordings: { key: 'recordings', strictest: 'off' },
+      outcome_filter: { key: 'outcome_filter', strictest: false },
+      number_search: { key: 'number_search', strictest: 'off' },
+    } as const;
+    for (const { key, strictest } of Object.values(unknown)) {
+      const form = agentVisibilityFormOf({ [key]: 'some_new_choice' });
+      expect(form).toEqual({ ...AGENCY_AGENT_VISIBILITY_DEFAULTS, [key]: strictest });
+      expect(form).toEqual(readAgencyAgentVisibility({ [key]: 'some_new_choice' }));
+      expect(form[key]).toBe(AGENCY_AGENT_VISIBILITY_STRICTEST[key]);
+      const sent = AGENCY_AGENT_VISIBILITY_DEFAULTS[key] === strictest ? {} : { [key]: strictest };
+      expect(agentVisibilityPayload(form)).toEqual(sent);
+    }
+    // The four whose strictest is not their default: the save names it.
+    expect(agentVisibilityPayload(agentVisibilityFormOf({ customer_details: 'x', call_history: 'x', past_outcomes: 'x', number_search: 'x' })))
+      .toEqual({ customer_details: 'name_only', call_history: 'off', past_outcomes: false, number_search: 'off' });
+    for (const raw of [[], 'x', 3]) expect(agentVisibilityFormOf(raw)).toEqual(AGENCY_AGENT_VISIBILITY_STRICTEST);
+  });
+
+  it('reads an unknown phone_display, null included, as masked, so a save cannot unmask (AV16)', () => {
+    for (const phone_display of ['some_new_choice', null]) {
+      const saved = stationSettingsOf({ id: 'c', phone_display } as unknown as AgencyCampaign);
+      expect(saved.phoneDisplay).toBe('masked');
+      expect(stationChanges(saved, saved)).toEqual([]);
+      expect(stationPayload(saved, { ...saved, phoneDisplay: 'masked' }, {})).toEqual({});
+    }
+    expect(stationSettingsOf({ id: 'c' } as unknown as AgencyCampaign).phoneDisplay).toBe('full');
+    expect(stationSettingsOf({ id: 'c', phone_display: 'masked' } as unknown as AgencyCampaign).phoneDisplay).toBe('masked');
   });
 
   it('a save sends only the choices off their default; the codes only with the filter on', () => {
