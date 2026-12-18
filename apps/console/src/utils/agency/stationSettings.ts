@@ -78,8 +78,8 @@ export interface StationSettingsForm {
   phoneDisplay: AgencyPhoneDisplay;
   /** AS24: whether the campaign's calls play their call tones for its agents (absent: on). */
   callTones: boolean;
-  /** What agents can see (AV): every choice of Settings › What agents can see. Absent: the defaults. */
-  agentVisibility?: AgentVisibilityForm;
+  /** What agents can see (AV): every choice of Settings › What agents can see. */
+  agentVisibility: AgentVisibilityForm;
   script: ScriptForm;
   facts: FactsForm;
 }
@@ -980,7 +980,7 @@ export function stationChanges(saved: StationSettingsForm, now: StationSettingsF
   if (saved.dailyTarget.trim() !== now.dailyTarget.trim()) changed.push('dailyTarget');
   if (saved.phoneDisplay !== now.phoneDisplay) changed.push('phoneDisplay');
   if (saved.callTones !== now.callTones) changed.push('callTones');
-  if (!sameAgentVisibility(saved.agentVisibility ?? agentVisibilityFormOf({}), now.agentVisibility ?? agentVisibilityFormOf({}))) {
+  if (!sameAgentVisibility(saved.agentVisibility, now.agentVisibility)) {
     changed.push('agentVisibility');
   }
   if (!same(scriptPayload(saved.script), scriptPayload(now.script))) changed.push('script');
@@ -1061,7 +1061,7 @@ export function stationPayload(
     ...(changed.has('phoneDisplay') ? { phone_display: now.phoneDisplay } : {}),
     ...(changed.has('callTones') ? { call_tones: now.callTones } : {}),
     // AV: replaced whole, only the choices off their default (`agentVisibilityPayload`).
-    ...(changed.has('agentVisibility') ? { agent_visibility: agentVisibilityPayload(now.agentVisibility ?? agentVisibilityFormOf({})) } : {}),
+    ...(changed.has('agentVisibility') ? { agent_visibility: agentVisibilityPayload(now.agentVisibility) } : {}),
     ...(plan.scriptSent ? { agent_script: scriptPayload(now.script) } : {}),
     ...(plan.displaySent
       ? {
@@ -1137,6 +1137,9 @@ function lostKeysMessage(
     : `The script uses ${listed(lost)}. Take them out of the script first, or keep the facts.`;
 }
 
+/** The field the outcome filter's finding is keyed by: the server's own path for it. */
+export const AGENT_VISIBILITY_FILTER_FIELD = 'agent_visibility.outcome_filter_codes';
+
 /** What {@link stationErrors} judges the card against. */
 export interface StationContext extends FactsContext {
   /**
@@ -1155,9 +1158,6 @@ export interface StationContext extends FactsContext {
  * the same) does not hold it. A card that is sent while the stored script (not sent) loses a key it
  * uses is said on the facts list, as the server says it ({@link lostKeysMessage}).
  */
-/** The field the outcome filter's finding is keyed by: the server's own path for it. */
-export const AGENT_VISIBILITY_FILTER_FIELD = 'agent_visibility.outcome_filter_codes';
-
 export function stationErrors(
   saved: StationSettingsForm,
   now: StationSettingsForm,
@@ -1174,7 +1174,7 @@ export function stationErrors(
   // AV8: the outcome filter on with no outcome ticked holds Save, said on its row (the server
   // refuses it too, `agentVisibilityIssues`).
   if (plan.changes.includes('agentVisibility')) {
-    const filter = outcomeFilterError(now.agentVisibility ?? agentVisibilityFormOf({}));
+    const filter = outcomeFilterError(now.agentVisibility);
     if (filter !== null) errors[AGENT_VISIBILITY_FILTER_FIELD] = filter;
   }
   if (plan.cardSent && context.cardWaiting) {

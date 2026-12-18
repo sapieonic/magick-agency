@@ -1,6 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AgentVisibilityCard } from '../campaigns/agency/setup/AgentVisibilityCard';
-import { agentVisibilityFormOf } from '../../utils/agency/agentVisibility';
 import { useRulesRefusal } from '../../hooks/useRulesRefusal';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTenant } from '../../contexts/TenantContext';
@@ -1105,7 +1104,7 @@ export function AgencyCampaignSettingsPage() {
             </SetupCard>
             {station ? (
               <AgentVisibilityCard
-                value={station.agentVisibility ?? agentVisibilityFormOf({})}
+                value={station.agentVisibility}
                 onChange={(agentVisibility) => setStation((current) => (current ? { ...current, agentVisibility } : current))}
                 outcomes={config?.dispositions ?? []}
                 campaignRecords={recording?.record === true}
