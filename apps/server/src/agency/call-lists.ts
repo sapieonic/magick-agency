@@ -10,9 +10,10 @@
  *    when the row's campaign hides numbers from agents (`phone_display: 'masked'`, AS9), on
  *    every type of row, and nothing of the call's media leaves (no leg id, no recording).
  */
-import { maskFactPhone } from '@magick-agency/domain/fact-phone';
 import type { CustomerNameDisplay } from '@magick-agency/domain/customer-name';
-import type { AgencyDisposition, AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
+import type { AgencyDisposition } from '@magick-agency/contracts/agency';
+import { masksNumbersFor } from './visibility/policy.js';
+import { maskedPhone } from './visibility/strip.js';
 import {
   AGENCY_CALL_LOG_STATUSES,
   type AgencyCallLogInboundOutcomeFilter,
@@ -120,19 +121,20 @@ export function contactNameMap(
  * and no `campaign_id`). One entry per campaign the row names; `undefined` for one the label
  * read did not return.
  *
- * Shown in full only when every campaign named says exactly `full`. **Anything else masks**
- * (fail closed): a campaign that hides numbers, one the read did not return, and a stored
- * setting this code does not know. A call that names no campaign has no setting to hide it by,
+ * Shown in full only when the policy shows every campaign named in full (`masksNumbersFor`).
+ * **Anything else masks** (fail closed): a campaign that hides numbers, one the read did not
+ * return, and a stored setting this code does not know. A call that names no campaign has no setting to hide it by,
  * and is shown in full.
  */
-export function agentPhone(
+export function myCallPhone(
   phone: string | null,
   campaigns: ReadonlyArray<CallListCampaignLabel | undefined>,
 ): { phone: string | null; phone_masked: boolean } {
   if (phone === null) return { phone: null, phone_masked: false };
-  const full: AgencyPhoneDisplay = 'full';
-  const masked = campaigns.some((campaign) => campaign?.phone_display !== full);
-  return masked ? { phone: maskFactPhone(phone), phone_masked: true } : { phone, phone_masked: false };
+  // The policy's one question (`masksNumbersFor`, an unknown value masking); a campaign the read
+  // did not return cannot be judged: masked.
+  const masked = campaigns.some((campaign) => campaign === undefined || masksNumbersFor(campaign));
+  return masked ? { phone: maskedPhone(phone), phone_masked: true } : { phone, phone_masked: false };
 }
 
 /** What {@link toMyCallRow} labels a page of rows with. */
@@ -177,7 +179,7 @@ export function toMyCallRow(
     campaign_name: campaign?.name ?? null,
     contact_id: row.contact_id,
     customer_name: row.contact_id ? labels.contactNames.get(row.contact_id) ?? null : null,
-    ...agentPhone(row.phone_e164, named),
+    ...myCallPhone(row.phone_e164, named),
     state: row.state,
     outcome: row.outcome,
     disposition_code: row.disposition_code,

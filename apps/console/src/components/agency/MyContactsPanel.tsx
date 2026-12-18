@@ -15,6 +15,9 @@ import {
   overrideBadge,
   showRetryNotReached,
   MY_CONTACT_BUCKET_LABELS,
+  MY_CONTACTS_SEARCH_COPY,
+  hasDigit,
+  myContactsRefusedField,
 } from '../../utils/agencyMyContactsCopy';
 import { overrideNoteBlock, overrideNoteLength } from '../../utils/softphone/overrides';
 import { formatCount, plural } from '../../utils/format/number';
@@ -67,6 +70,8 @@ interface AppliedFilters {
   bucket: AgencyMyContactBucket | '';
   phone: string;
   q: string;
+  /** AV8: an outcome code the campaign lets its agents filter by; '' for every outcome. */
+  outcome?: string;
 }
 
 /** The list read for `applied`; with `cursor`, the page after it. */
@@ -76,6 +81,7 @@ function queryOf(campaignId: string, applied: AppliedFilters, cursor?: string): 
     ...(applied.bucket ? { bucket: [applied.bucket] } : {}),
     ...(applied.phone ? { phone: applied.phone } : {}),
     ...(applied.q ? { q: applied.q } : {}),
+    ...(applied.outcome ? { last_disposition: [applied.outcome] } : {}),
     ...(cursor ? { cursor } : {}),
     limit: PAGE_SIZE,
   };
@@ -140,6 +146,8 @@ export function MyContactsPanel({
   const [phone, setPhone] = useState('');
   const [text, setText] = useState('');
   const [applied, setApplied] = useState<AppliedFilters>({ bucket: '', phone: '', q: '' });
+  /** AV8: the outcome chosen in the form (applied with Search). */
+  const [outcome, setOutcome] = useState('');
 
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [confirmRetry, setConfirmRetry] = useState(false);
@@ -189,6 +197,21 @@ export function MyContactsPanel({
       setPicked(new Set());
     } catch (err: unknown) {
       if (mine !== seq.current) return;
+      // AV8, AV14: a search the campaign's setting refuses (it may have changed since the summary
+      // was read). Said in plain words, and the summary read again with the next load.
+      const refused = myContactsRefusedField(err);
+      if (refused === 'last_disposition') {
+        needsSummary.current = true;
+        setOutcome('');
+        setNotice({ tone: 'error', text: MY_CONTACTS_SEARCH_COPY.outcomeFilterChanged });
+        setApplied((current) => ({ ...current, outcome: '' }));
+        return;
+      }
+      if (refused === 'phone' || refused === 'q') {
+        needsSummary.current = true;
+        setError(refused === 'phone' ? MY_CONTACTS_SEARCH_COPY.maskedPhone : MY_CONTACTS_SEARCH_COPY.maskedDigits);
+        return;
+      }
       setError(agentRetryRefusal(err, 'We could not get your customers. Try again.'));
     } finally {
       if (mine === seq.current) setLoading(false);
@@ -215,9 +238,38 @@ export function MyContactsPanel({
     }
   }, [cursor, campaignId, tenantId, accountId, applied]);
 
+  /**
+   * AV3: this campaign hides customers' numbers from its agents (the server sends them masked).
+   * The summary says so whatever the list holds; an older server's rows say it instead.
+   */
+  const numbersHidden = summary?.phone_display !== undefined
+    ? summary.phone_display === 'masked'
+    : rows.some((row) => row.phone_display === 'masked');
+
+  // AV8: the outcomes the campaign lets its agents filter by, with their counts; none when it does not.
+  const outcomeFilter = summary?.outcome_filter && summary.outcome_filter.outcomes.length > 0 ? summary.outcome_filter : null;
+  // An outcome no longer offered (the filter turned off, or the outcome taken off it) is cleared,
+  // in the form and in the search shown, so the list never asks for what the server refuses.
+  useEffect(() => {
+    if (summary === null) return;
+    const offered = (code: string | undefined) => !code || (outcomeFilter?.outcomes.some((o) => o.code === code) ?? false);
+    if (!offered(outcome)) setOutcome('');
+    if (!offered(applied.outcome)) setApplied((current) => ({ ...current, outcome: '' }));
+  }, [summary, outcomeFilter, outcome, applied.outcome]);
+
   const onSearch = (event: FormEvent) => {
     event.preventDefault();
-    setApplied({ bucket, phone: phone.trim(), q: text.trim() });
+    // AV14: where numbers are hidden the server searches only a whole number (`+` and its digits)
+    // and refuses a word search with a digit in it.
+    if (numbersHidden && phone.trim() !== '' && !phone.trim().startsWith('+')) {
+      setNotice({ tone: 'error', text: MY_CONTACTS_SEARCH_COPY.maskedPhone });
+      return;
+    }
+    if (numbersHidden && hasDigit(text)) {
+      setNotice({ tone: 'error', text: MY_CONTACTS_SEARCH_COPY.maskedDigits });
+      return;
+    }
+    setApplied({ bucket, phone: phone.trim(), q: text.trim(), outcome });
   };
 
   const pickBucket = (next: AgencyMyContactBucket) => {
@@ -443,11 +495,22 @@ export function MyContactsPanel({
         <form className={styles.filters} onSubmit={onSearch} role="search">
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Phone</span>
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Digits" inputMode="tel" />
+            <input
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder={numbersHidden ? 'Whole number, with +' : 'Digits'}
+              inputMode="tel"
+              data-testid="my-phone-search"
+            />
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Name or details</span>
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Text in the contact’s details" />
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={numbersHidden ? 'Name or words, no digits' : 'Text in the contact’s details'}
+              data-testid="my-text-search"
+            />
           </label>
           <label className={styles.field}>
             <span className={styles.fieldLabel}>Show</span>
@@ -458,6 +521,17 @@ export function MyContactsPanel({
               ))}
             </select>
           </label>
+          {outcomeFilter ? (
+            <label className={styles.field}>
+              <span className={styles.fieldLabel}>Outcome</span>
+              <select value={outcome} onChange={(e) => setOutcome(e.target.value)} data-testid="my-outcome-filter">
+                <option value="">Every outcome</option>
+                {outcomeFilter.outcomes.map((o) => (
+                  <option key={o.code} value={o.code}>{`${o.label} (${formatCount(o.count)})`}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <button type="submit" className="btn-secondary">
             <Search size={14} aria-hidden="true" /> Search
           </button>
@@ -511,7 +585,7 @@ export function MyContactsPanel({
           {loading ? <p className={styles.muted}>Getting your customers…</p> : null}
           {!loading && !error && rows.length === 0 ? (
             <p className={styles.muted} data-testid="my-empty">
-              {applied.bucket || applied.phone || applied.q
+              {applied.bucket || applied.phone || applied.q || applied.outcome
                 ? 'Nothing matches. Clear the search to see all your customers.'
                 : 'No customers are given to you on this work yet.'}
             </p>

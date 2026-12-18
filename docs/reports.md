@@ -38,7 +38,7 @@ console ──POST /proxy/agency/reports──► server (agency area, main proc
 | RP4 | Scheduled recipients are members of the tenant only, re-checked against RBAC at send time. | default, pending Manas |
 | RP5 | An agent may export their OWN review with the `self` audience: no floor benchmark, no call-analysis (sentiment) block or column, no recording column. Subscriptions are supervisors' only. | default, pending Manas |
 | RP6 | Email carries a link to the console only, no attachments. | default, pending Manas |
-| RP7 | Phone numbers in detail sheets are masked to the last four digits for the `self` audience and shown in full for `supervisor`. | default, pending Manas |
+| RP7 | Phone numbers in detail sheets are masked for the `self` audience and shown in full for `supervisor`: by the station's rule (`98••• ••210`) since AV22 (2026-12-18; it was the last four digits, which with AV3's mask told six). | default, pending Manas |
 | RP8 | Retention: report files 90 days (`reports/` lifecycle), datasets 7 days (`report-datasets/` lifecycle). The run row is kept and turns `expired` at `expires_at`. | default, pending Manas |
 | RP9 | Rate floors are served as each source serves them: agent rows and floor bands use the roster's 20 first dials, campaign and account figures Insights' 25; the definitions page names both. (D9, the open "25 vs 20" item) | default, pending Manas |
 | RP10 | Reports live inside the agency module area (B4): config `agency.reports`, routes `proxy-agency-reports`, started from `bootstrap/agency.ts` in the main process only, metrics in the agency metrics file, flag `agency_reports_enabled`. | build |
@@ -306,7 +306,7 @@ REPEATABLE READ transaction on a client of its own, 1,000 rows a fetch, released
 |---|---|---|
 | agent `sessions` | the agent's sessions in the account overlapping the window | seconds per state in the window from the occupancy intervals (Logged in is the session's total rounded once, the state parts rounded to add up to it), dials and drops per session |
 | agent `state_log` | every non-offline state interval, clipped to the window | the state in words, break reason label, campaign or "Soft phone" |
-| agent `calls` | placed campaign attempts reserved to the agent (`dialed_at` in the window) and placed soft-phone calls (`created_at` in the window, as `softphone_calls` counts them), by dial time | `self`: phone `****1234` (RP7), no Recorded or Sentiment column (RP5), the call table not read at all |
+| agent `calls` | placed campaign attempts reserved to the agent (`dialed_at` in the window) and placed soft-phone calls (`created_at` in the window, as `softphone_calls` counts them), by dial time | `self`: phone `98••• ••234` (RP7, AV22), no Recorded or Sentiment column (RP5), the call table not read at all |
 | campaign `attempts` | every placed attempt in the window | full phone, agent name (the builder's names first, the rest resolved per 500 rows), result (the console's words, `attemptOutcomeLabel`), outcome code and label, talk (agent leg), measured wrap-up, caller ID, redial, callback |
 | campaign `sessions` | every session on the campaign overlapping the window | the agent's sessions columns, the agent's name first (named as the attempts sheet names them) |
 | account `attempts` | every placed attempt of the covered campaigns | as the campaign sheet, with a Campaign column |

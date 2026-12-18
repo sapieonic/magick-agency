@@ -73,7 +73,9 @@ not a tab: it is My calls' To follow up chip, and the My calls tab carries its b
 
 - supervising, the floor, coaching;
 - campaign set-up and rosters;
-- recordings and transcripts, which are supervisor-only reads (soft-phone calls included);
+- transcripts, and recordings beyond the agent's own route: a supervisor's reads; an agent plays a
+  call's recording only through `GET /proxy/agency/my-recordings/:callType/:callId` where the
+  campaign allows it (`decisions.md` AV6), which the app does not call yet (AV13);
 - the soft phone's supervisor side: the account's soft-phone calls and Settings → Soft phone;
 - team and invite management.
 
@@ -454,7 +456,10 @@ None of this has been checked on a real phone yet.
   `android.intent.action.TTS_SERVICE` query that Android 11+ needs to see the engines.
 - **An inbound caller** follows the campaign's `phone_display` (AS9): the caller's line, the band,
   the announcer, Details, Your customer is waiting and the Don't call again sheets mask the number
-  when the campaign masks numbers. The caller is named by the domain's one rule (`customerNameOf`,
+  when the campaign masks numbers. Since AV2 and AV3 (`decisions.md`) the server strips the
+  matched contact's `context` and history to what the campaign shows its agents and masks its
+  phone values before the frame is sent; the caller's own `from_e164` stays in full (AV10, AV15).
+  The caller is named by the domain's one rule (`customerNameOf`,
   AS19 S1: the matched campaign's `name` role, else the name guess); on a campaign that has not
   chosen its facts and names no name column, a caller the rule cannot name is named by the card's
   guess from before AS19 (`callerNameOf`). When the matched campaign chose its facts the match shows
@@ -489,7 +494,9 @@ None of this has been checked on a real phone yet.
 - **My customers** shows each row's number as its campaign does (AS9): the server's
   `phone_display` on the row, masked with `stationPhone` (in the list and the Call button's spoken
   label); an older server sends none, and the number shows in full. On a campaign that hides
-  numbers, My customers' phone-typed hero values arrive masked from the server (AS19 S3(d)).
+  numbers, My customers' phone-typed hero values arrive masked from the server (AS19 S3(d)), and
+  since AV2 and AV3 so does the row's own number and every phone-like hero value; "Only the name"
+  and "Only the facts on the card" cut the hero list on the server (`decisions.md` AV).
   **My calls** goes further (CL32, [`call-log.md`](call-log.md) §7): a number its campaign hides is
   masked by the server and never reaches the app on that route; the card shows it as it arrived.
 - **Light by default (AS14).** The app opens light whatever the phone's setting until the agent

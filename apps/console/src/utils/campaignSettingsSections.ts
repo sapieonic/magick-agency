@@ -61,6 +61,19 @@ export const CAMPAIGN_SETTINGS_SECTIONS: CampaignSettingsSectionDef[] = [
     ],
   },
   {
+    // What agents can see (docs/decisions.md AV): the customer's details, call history, past
+    // outcomes and notes, recordings, My customers' outcome filter and "Search a number". The
+    // server enforces each. The number display itself stays on Agents & timing (`recording`).
+    id: 'agent-visibility',
+    label: 'What agents can see',
+    tab: 'contacts',
+    keywords: [
+      'what agents can see', 'privacy', 'customer details', 'facts only', 'name only', 'call history', 'last calls',
+      'past outcomes', 'notes', 'recordings', 'play recordings', 'listen to recordings', 'outcome filter',
+      'my customers', 'search a number', 'customer history', 'hide', 'visibility',
+    ],
+  },
+  {
     // The page shows the campaign's lifecycle and its roster upload history here.
     id: 'roster-uploads',
     label: 'Lifecycle and uploads',
@@ -195,7 +208,7 @@ export function sectionIdOfHash(hash: string): string {
  */
 export function settingsTabOfChange(change: string): SetupStepId {
   if (change === 'name' || change === 'carrier' || change === 'callerIds') return 'basics';
-  if (change === 'customerFacts') return 'contacts';
+  if (change === 'customerFacts' || change === 'agentVisibility') return 'contacts';
   if (change === 'dispositions' || change === 'outcomeDispositions' || change === 'automationRules' || change === 'script') return 'purpose';
   return 'agents';
 }

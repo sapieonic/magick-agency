@@ -78,7 +78,8 @@ import type { SoftphoneActor } from '../softphone/types.js';
 import { UUID_RE } from '../../utils/uuid.js';
 import { withTimeoutOr } from '../../utils/with-timeout.js';
 import {
-  campaignRequiredFor, inboundCallToWire, loadInboundPanelContext, resolveInboundCatalog, type InboundPanelPreloaded,
+  campaignRequiredFor, inboundCallToWire, loadInboundPanelContext, wholeMatchOf, resolveInboundCatalog,
+  type InboundPanelContext, type InboundPanelPreloaded,
 } from './inbound-call-wire.js';
 import { findTaggableCampaign, listTaggableCampaigns } from '../softphone/taggable-campaign.js';
 import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
@@ -134,6 +135,9 @@ export const INBOUND_HANGUP_SETTLE_MS = 5_000;
 
 const refuse = (refusal: InboundCallRefusal): { ok: false; refusal: InboundCallRefusal } => ({ ok: false, refusal });
 
+/** A panel row and the context it was built from. */
+type BuiltWire = { wire: AgencyInboundCall; ctx: InboundPanelContext };
+
 export class InboundCallService {
   constructor(private readonly deps: InboundCallServiceDeps) {}
 
@@ -161,8 +165,24 @@ export class InboundCallService {
 
   /** The panel row of `call`, as the station frames send it. `preloaded`: what this request already read. */
   async wire(call: AgencyInboundCallRecord, takerUserId?: string | null, preloaded?: InboundPanelPreloaded): Promise<AgencyInboundCall> {
+    return (await this.built(call, takerUserId, preloaded)).wire;
+  }
+
+  /** {@link wire}, with the panel context it was built from (for {@link forCaller}). */
+  private async built(call: AgencyInboundCallRecord, takerUserId?: string | null, preloaded?: InboundPanelPreloaded): Promise<BuiltWire> {
     const taker = takerUserId === undefined ? await this.takerOf(call) : takerUserId;
-    return inboundCallToWire(call, await loadInboundPanelContext(call, preloaded ? { preloaded } : {}), taker);
+    const ctx = await loadInboundPanelContext(call, preloaded ? { preloaded } : {});
+    return { wire: inboundCallToWire(call, ctx, taker), ctx };
+  }
+
+  /**
+   * A route's answer for its caller: the frame's agent view for the agent, the matched contact
+   * whole for a supervisor acting on another agent's call (AV1: supervisors are not judged by
+   * "What agents can see"), from the context the frame was built from.
+   */
+  private forCaller(found: { onBehalf: boolean }, { wire, ctx }: BuiltWire): AgencyInboundCall {
+    if (!found.onBehalf || !wire.match) return wire;
+    return { ...wire, match: wholeMatchOf(ctx) };
   }
 
   /** Tell the call's session (its panel follows every change). Never throws. */
@@ -170,10 +190,10 @@ export class InboundCallService {
     call: AgencyInboundCallRecord,
     takerUserId: string | null,
     preloaded?: InboundPanelPreloaded,
-  ): Promise<AgencyInboundCall> {
-    const wire = await this.wire(call, takerUserId, preloaded);
-    if (call.session_id) this.deps.stations.send(call.session_id, { event: 'inbound_call', call: wire });
-    return wire;
+  ): Promise<BuiltWire> {
+    const built = await this.built(call, takerUserId, preloaded);
+    if (call.session_id) this.deps.stations.send(call.session_id, { event: 'inbound_call', call: built.wire });
+    return built;
   }
 
   // ─── Reads and notes ─────────────────────────────────────────────────────
@@ -181,7 +201,7 @@ export class InboundCallService {
   async get(actor: InboundCallActor, callId: string): Promise<InboundCallResult<{ call: AgencyInboundCall; onBehalf: boolean }>> {
     const found = await this.visible(callId, actor);
     if (!found) return refuse({ code: 'inbound_call_not_found' });
-    return { ok: true, call: await this.wire(found.call, found.takerUserId), onBehalf: found.onBehalf };
+    return { ok: true, call: this.forCaller(found, await this.built(found.call, found.takerUserId)), onBehalf: found.onBehalf };
   }
 
   /** Replace the notes while the call is unsettled (`''` clears them); last write wins. */
@@ -194,7 +214,7 @@ export class InboundCallService {
     if (!found) return refuse({ code: 'inbound_call_not_found' });
     const updated = await agencyInboundCallRepository.updateNotes(found.call.id, notes);
     if (!updated) return refuse({ code: 'inbound_outcome_already_saved' });
-    return { ok: true, call: await this.sendFrame(updated, found.takerUserId), onBehalf: found.onBehalf };
+    return { ok: true, call: this.forCaller(found, await this.sendFrame(updated, found.takerUserId)), onBehalf: found.onBehalf };
   }
 
   // ─── Hang up ─────────────────────────────────────────────────────────────
@@ -228,7 +248,7 @@ export class InboundCallService {
       }
     }
     const fresh = await agencyInboundCallRepository.findById(actor.tenantId, found.call.id);
-    return { ok: true, call: await this.wire(fresh ?? found.call, found.takerUserId), onBehalf: found.onBehalf, hungUp };
+    return { ok: true, call: this.forCaller(found, await this.built(fresh ?? found.call, found.takerUserId)), onBehalf: found.onBehalf, hungUp };
   }
 
   // ─── The outcome ─────────────────────────────────────────────────────────
@@ -407,9 +427,9 @@ export class InboundCallService {
 
     if (!saved.replay) await this.returnAgent(saved.call);
     // The panel's rebuild reads the campaigns and the call settings held above, not a second time.
-    const call = await this.sendFrame(saved.call, found.takerUserId, {
+    const call = this.forCaller(found, await this.sendFrame(saved.call, found.takerUserId, {
       campaigns: [campaign, filedRead], ...(required ? { requireCampaign: required } : {}),
-    });
+    }));
     return {
       ok: true,
       onBehalf: found.onBehalf,
@@ -460,7 +480,7 @@ export class InboundCallService {
     if (row.matched_campaign_id !== null) return refuse({ code: 'inbound_campaign_fixed' });
     if (row.state !== 'ended' || row.bridged_at === null) return refuse({ code: 'inbound_call_not_dispositionable' });
     if (campaignId === row.campaign_id) {
-      return { ok: true, call: await this.wire(row, found.takerUserId), onBehalf: found.onBehalf, changed: false, fromCampaignId: row.campaign_id };
+      return { ok: true, call: this.forCaller(found, await this.built(row, found.takerUserId)), onBehalf: found.onBehalf, changed: false, fromCampaignId: row.campaign_id };
     }
     const chosen = await this.campaignChoice(row, actor, campaignId);
     if ('refusal' in chosen) return refuse(chosen.refusal);
@@ -469,7 +489,7 @@ export class InboundCallService {
     });
     if (!filed) return refuse({ code: 'inbound_outcome_already_saved' });
     return {
-      ok: true, call: await this.sendFrame(filed, found.takerUserId, { campaigns: [chosen.campaign] }), onBehalf: found.onBehalf,
+      ok: true, call: this.forCaller(found, await this.sendFrame(filed, found.takerUserId, { campaigns: [chosen.campaign] })), onBehalf: found.onBehalf,
       changed: true, fromCampaignId: row.campaign_id,
     };
   }

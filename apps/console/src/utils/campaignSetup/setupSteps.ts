@@ -49,7 +49,8 @@ const BASICS_FIELDS = new Set(['name', 'caller_ids', 'telephony_provider', 'tele
  */
 export function setupStepOfField(field: string, rules: readonly AgencyAutomationRule[] = []): SetupStepId {
   if (BASICS_FIELDS.has(field)) return 'basics';
-  if (field.startsWith('context_display')) return 'contacts';
+  // What agents can see (AV) sits beside the customer card, on Customers.
+  if (field.startsWith('context_display') || field.startsWith('agent_visibility')) return 'contacts';
   if (isCampaignRulePath(field, rules)) return 'agents';
   if (
     field.startsWith('disposition_catalog')

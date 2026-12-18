@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { agentVisibilityFormOf } from '../../utils/agency/agentVisibility';
 import type { AgencyContextFieldType, AgencyFactField } from '@magick-agency/contracts/agency';
 import { parseContextFact } from '@magick-agency/domain/context-facts';
 import { configuredHeroNames } from '@magick-agency/domain/context-hero';
@@ -60,7 +61,12 @@ const facts = (over: Partial<FactsForm> = {}): FactsForm => ({ name: '', place: 
 const ctx = (over: { hidden?: string[]; uploaded?: string[] } = {}) => ({ hidden: [], uploaded: [], ...over });
 
 function form(over: Partial<StationSettingsForm> = {}): StationSettingsForm {
-  return { dailyTarget: '', phoneDisplay: 'full', callTones: true, script: { opening: '', steps: [] }, facts: facts(), ...over };
+  return {
+    dailyTarget: '', phoneDisplay: 'full', callTones: true, script: { opening: '', steps: [] }, facts: facts(),
+    // What agents can see (AV): the defaults, as an untouched campaign stores `{}`.
+    agentVisibility: agentVisibilityFormOf({}),
+    ...over,
+  };
 }
 
 describe('stationSettingsOf', () => {
@@ -90,13 +96,13 @@ describe('stationSettingsOf', () => {
     expect(stationSettingsOf(campaign({ call_tones: 'no' as never })).callTones).toBe(true);
   });
 
-  it('reads anything malformed as unset, never failing the page', () => {
+  it('reads anything malformed as unset, never failing the page; an unknown number setting as masked (AV16)', () => {
     expect(stationSettingsOf(campaign({
       daily_target_calls: null,
       phone_display: 'odd' as never,
       agent_script: 'x' as never,
       context_display: { roles: { name: 7, place: 'Town' } as never, types: { A: 'percent', B: 'yes_no' } as never },
-    }))).toEqual(form({ facts: facts({ place: 'Town', types: { B: 'yes_no' } }) }));
+    }))).toEqual(form({ phoneDisplay: 'masked', facts: facts({ place: 'Town', types: { B: 'yes_no' } }) }));
   });
 });
 

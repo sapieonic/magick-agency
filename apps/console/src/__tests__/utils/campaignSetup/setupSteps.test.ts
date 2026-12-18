@@ -27,6 +27,8 @@ describe('setupStepOfField', () => {
     ['daily_target_calls', 'agents'],
     ['phone_display', 'agents'],
     ['call_tones', 'agents'],
+    ['agent_visibility', 'contacts'],
+    ['agent_visibility.recordings', 'contacts'],
     ['telephony_provider', 'basics'],
     ['disposition_catalog', 'purpose'],
     ['agent_script.opening', 'purpose'],

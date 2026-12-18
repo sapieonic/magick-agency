@@ -233,7 +233,7 @@ export function AgentScreenRows({ dailyTarget, phoneDisplay, callTones, onChange
         label="Show full phone number to agents"
         hint={phoneDisplay === 'full'
           ? `Agents see the whole number: ${phoneForDisplay(PHONE_DISPLAY_SAMPLE, 'full')}.`
-          : `Agents see only the first two and last three digits: ${phoneForDisplay(PHONE_DISPLAY_SAMPLE, 'masked')}. The soft phone and customer history still have the number.`}
+          : `Agents see only the first two and last three digits: ${phoneForDisplay(PHONE_DISPLAY_SAMPLE, 'masked')}. The full number is not sent to them. Only a number they type on the soft phone and the number of a customer ringing in stay in full.`}
         checked={phoneDisplay === 'full'}
         onChange={(full) => onChange({ phoneDisplay: full ? 'full' : 'masked' })}
         disabled={readOnly}

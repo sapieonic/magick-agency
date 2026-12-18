@@ -12,8 +12,14 @@
  *  - **The call page** (recording, transcript, analysis) needs `agency.supervise` in the call's account.
  *  - **Who added a DNC entry and why** need `agency.dnc.read` in the entry's account; for a
  *    tenant-wide entry, in the caller's highest role.
+ *  - **What agents can see (AV).** A caller who cannot read the call's account's campaigns (an
+ *    agent, CH8's line) is also judged by the campaign's policy ({@link agentPolicyFor}): each call
+ *    by the campaign it belongs to. "Search a number" may hide a campaign's data from them
+ *    ({@link campaignHiddenFrom}); past outcomes and notes, customer details and recordings follow
+ *    it per entry. A call with no campaign has no policy: as before.
  */
 import { hasPermission, ROLE_HIERARCHY, type MembershipRole } from '@magick-agency/contracts/rbac';
+import { numberSearchAllows, resolveAgentVisibility, type AgentVisibilityCampaign, type AgentVisibilityPolicy } from '../visibility/policy.js';
 
 interface VisibilityMembership {
   account_id: string | null;
@@ -38,6 +44,11 @@ export interface CustomerHistoryViewer {
   highestRole: MembershipRole;
   /** The caller's tenant-level role, null without a tenant-level membership. */
   tenantRole: MembershipRole | null;
+  /**
+   * The campaigns the caller is staffed on now (AV7, AV9: "This campaign's customers" and "All
+   * calls with this customer" are judged by it). Absent: none.
+   */
+  staffedCampaignIds?: ReadonlySet<string>;
 }
 
 const higher = (a: MembershipRole | null, b: MembershipRole | null): MembershipRole | null => {
@@ -127,4 +138,56 @@ export function canOpenCallPage(viewer: CustomerHistoryViewer, accountId: string
 /** Who added a DNC entry and why: `agency.dnc.read` at the entry's level. */
 export function canSeeDncDetail(viewer: CustomerHistoryViewer, accountId: string | null): boolean {
   return hasPermission(roleFor(viewer, accountId), 'agency.dnc.read');
+}
+
+/**
+ * AV: the policy the caller is judged by for a row of `accountId` on `campaign`, or null when the
+ * caller is not judged by one (they read the account's campaigns: a supervisor or a viewer) or the
+ * row names no campaign.
+ */
+export function agentPolicyFor(
+  viewer: CustomerHistoryViewer,
+  accountId: string,
+  campaign: AgentVisibilityCampaign | null | undefined,
+): AgentVisibilityPolicy | null {
+  if (!campaign) return null;
+  if (readsCampaigns(viewer, accountId)) return null;
+  return resolveAgentVisibility(campaign);
+}
+
+/**
+ * AV9: whether "Search a number" keeps `campaign`'s data from the caller: an agent, on a campaign
+ * whose setting is `off`, or `campaign` and they are not staffed on it now.
+ */
+export function campaignHiddenFrom(
+  viewer: CustomerHistoryViewer,
+  campaign: (AgentVisibilityCampaign & { id: string; account_id: string }) | null | undefined,
+): boolean {
+  if (!campaign) return false;
+  const policy = agentPolicyFor(viewer, campaign.account_id, campaign);
+  if (!policy) return false;
+  return !numberSearchAllows(policy, viewer.staffedCampaignIds?.has(campaign.id) ?? false);
+}
+
+/** Whether the caller reads the campaigns of `accountId` (a tenant-wide row, null: their highest role): not judged by AV. */
+export function readsCampaigns(viewer: CustomerHistoryViewer, accountId: string | null): boolean {
+  return hasPermission(roleFor(viewer, accountId), 'agency.campaigns.read');
+}
+
+/**
+ * AV9 for a row that names `campaignId` (null: no campaign, no policy): whether its campaign keeps
+ * it from the caller. A campaign the read did not return (gone, or not readable) cannot be judged,
+ * so an agent is not shown the row (fail closed, review fix 2026-12-18); a caller who reads the
+ * account's campaigns is.
+ */
+export function rowHiddenFrom(
+  viewer: CustomerHistoryViewer,
+  accountId: string | null,
+  campaignId: string | null | undefined,
+  campaigns: ReadonlyMap<string, AgentVisibilityCampaign & { id: string; account_id: string }>,
+): boolean {
+  if (!campaignId) return false;
+  const campaign = campaigns.get(campaignId);
+  if (!campaign) return !readsCampaigns(viewer, accountId);
+  return campaignHiddenFrom(viewer, campaign);
 }

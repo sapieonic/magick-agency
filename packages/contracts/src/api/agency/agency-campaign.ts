@@ -13,6 +13,7 @@ import type { AgencyAgentState, AgencyBreakReason, AgencyContextDisplay, AgencyD
 import type { AgencyRetrySelector } from './agency-spine';
 import type { AgencyCampaignTemplateSource } from './campaign-templates';
 import type {
+  AgencyAgentVisibility,
   AgencyAgentScript,
   AgencyAssignmentMode,
   AgencyCallbackFallback,
@@ -805,7 +806,7 @@ export interface AgencyCampaign {
   /**
    * Agent station (AS9): how the station shows the customer's number (`full`, the column default,
    * or `masked`). Settable on create and by PATCH at any status. Served on the session bootstrap
-   * (`phone_display`). A display choice: the number is still on the wire.
+   * (`phone_display`). Since AV3 the server enforces it: an agent is sent the number masked.
    */
   phone_display?: AgencyPhoneDisplay;
   /**
@@ -816,6 +817,15 @@ export interface AgencyCampaign {
    * agent on their next join.
    */
   call_tones?: boolean;
+  /**
+   * What agents can see (docs/decisions.md AV, `agency_campaigns.agent_visibility`, 0104,
+   * `NOT NULL DEFAULT '{}'`): customer details, call history, past outcomes and notes,
+   * recordings, the My customers outcome filter and "Search a number". Every key optional, a
+   * missing key reads as its default (`AGENCY_AGENT_VISIBILITY_DEFAULTS`, today's behaviour).
+   * Settable on create and by PATCH at any status; a PATCH replaces the object whole. Read when a
+   * frame or a read is built, so an edit reaches an agent from their next call.
+   */
+  agent_visibility?: AgencyAgentVisibility;
   record_calls?: boolean;
   /**
    * Which of a contact's uploaded CSV columns are rendered, and in what order

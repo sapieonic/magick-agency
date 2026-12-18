@@ -103,6 +103,8 @@ String formatHoursMinutes(Duration d) {
 /// `98••• ••321`: the customer's number as a campaign that masks it shows it (AS9). The first two
 /// and the last three digits of the national number; the rest hidden. Display only.
 String maskPhone(String e164) {
+  // AV3: a number the server already masked is kept as it is.
+  if (e164.contains('•')) return e164.trim();
   final indian = RegExp(r'^\+91(\d{10})$').firstMatch(e164);
   final digits = indian?.group(1) ?? e164.replaceAll(RegExp(r'\D'), '');
   if (digits.length < 7) return '•••';

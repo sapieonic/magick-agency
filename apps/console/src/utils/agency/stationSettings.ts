@@ -4,7 +4,7 @@ import {
   AGENCY_FACT_KEY_MAX_CHARS,
   AGENCY_FACT_KEY_PATTERN,
   AGENCY_FACT_LABEL_MAX_CHARS,
-  AGENCY_PHONE_DISPLAY_DEFAULT,
+  agencyPhoneDisplayOf,
   AGENCY_SCRIPT_FIXED_PLACEHOLDERS,
   AGENCY_SCRIPT_OPENING_MAX_CHARS,
   AGENCY_SCRIPT_STEPS_MAX,
@@ -16,6 +16,7 @@ import {
   type AgencyFactField,
   type AgencyPhoneDisplay,
 } from '@magick-agency/contracts/agency';
+import { agentVisibilityFormOf, agentVisibilityPayload, outcomeFilterError, sameAgentVisibility, type AgentVisibilityForm } from './agentVisibility';
 import { fold, isNonBlankString } from '@magick-agency/domain/context-columns';
 import { parseContextFact } from '@magick-agency/domain/context-facts';
 import { guessNameColumn, guessPlaceColumn } from '@magick-agency/domain/customer-name';
@@ -77,6 +78,8 @@ export interface StationSettingsForm {
   phoneDisplay: AgencyPhoneDisplay;
   /** AS24: whether the campaign's calls play their call tones for its agents (absent: on). */
   callTones: boolean;
+  /** What agents can see (AV): every choice of Settings › What agents can see. */
+  agentVisibility: AgentVisibilityForm;
   script: ScriptForm;
   facts: FactsForm;
 }
@@ -219,8 +222,10 @@ export function stationSettingsOf(campaign: AgencyCampaign, columns: readonly st
   const steps = Array.isArray(script.steps) ? script.steps : [];
   return {
     dailyTarget: typeof target === 'number' ? String(target) : '',
-    phoneDisplay: campaign.phone_display === 'masked' ? 'masked' : AGENCY_PHONE_DISPLAY_DEFAULT,
+    // Read as the server reads it (AV16): an unknown value, null included, is masked, so a save cannot unmask.
+    phoneDisplay: agencyPhoneDisplayOf(campaign.phone_display),
     callTones: campaign.call_tones !== false,
+    agentVisibility: agentVisibilityFormOf(campaign.agent_visibility),
     script: {
       opening: typeof script.opening === 'string' ? script.opening : '',
       steps: steps.map((step) => (isRecord(step) && typeof step.text === 'string' ? step.text : '')),
@@ -976,6 +981,9 @@ export function stationChanges(saved: StationSettingsForm, now: StationSettingsF
   if (saved.dailyTarget.trim() !== now.dailyTarget.trim()) changed.push('dailyTarget');
   if (saved.phoneDisplay !== now.phoneDisplay) changed.push('phoneDisplay');
   if (saved.callTones !== now.callTones) changed.push('callTones');
+  if (!sameAgentVisibility(saved.agentVisibility, now.agentVisibility)) {
+    changed.push('agentVisibility');
+  }
   if (!same(scriptPayload(saved.script), scriptPayload(now.script))) changed.push('script');
   if (factsChanged(saved.facts, now.facts)) changed.push('customerFacts');
   return changed;
@@ -1053,6 +1061,8 @@ export function stationPayload(
     ...(changed.has('dailyTarget') ? { daily_target_calls: dailyTargetPayload(now.dailyTarget) } : {}),
     ...(changed.has('phoneDisplay') ? { phone_display: now.phoneDisplay } : {}),
     ...(changed.has('callTones') ? { call_tones: now.callTones } : {}),
+    // AV: replaced whole, only the choices off their default (`agentVisibilityPayload`).
+    ...(changed.has('agentVisibility') ? { agent_visibility: agentVisibilityPayload(now.agentVisibility) } : {}),
     ...(plan.scriptSent ? { agent_script: scriptPayload(now.script) } : {}),
     ...(plan.displaySent
       ? {
@@ -1128,6 +1138,9 @@ function lostKeysMessage(
     : `The script uses ${listed(lost)}. Take them out of the script first, or keep the facts.`;
 }
 
+/** The field the outcome filter's finding is keyed by: the server's own path for it. */
+export const AGENT_VISIBILITY_FILTER_FIELD = 'agent_visibility.outcome_filter_codes';
+
 /** What {@link stationErrors} judges the card against. */
 export interface StationContext extends FactsContext {
   /**
@@ -1159,6 +1172,12 @@ export function stationErrors(
     ...(plan.scriptSent ? scriptErrors(now.script, plan.allowed) : {}),
     ...(plan.cardSent ? factsErrors(now.facts, context) : {}),
   };
+  // AV8: the outcome filter on with no outcome ticked holds Save, said on its row (the server
+  // refuses it too, `agentVisibilityIssues`).
+  if (plan.changes.includes('agentVisibility')) {
+    const filter = outcomeFilterError(now.agentVisibility);
+    if (filter !== null) errors[AGENT_VISIBILITY_FILTER_FIELD] = filter;
+  }
   if (plan.cardSent && context.cardWaiting) {
     errors[FACTS_FIELD] = context.cardWaiting;
   } else if (plan.cardSent && !plan.scriptSent && errors[FACTS_FIELD] === undefined) {

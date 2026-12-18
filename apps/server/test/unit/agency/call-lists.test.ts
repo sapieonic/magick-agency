@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agentPhone,
+  myCallPhone,
   unfiledInboundIds,
   callListLabelIds,
   contactNameMap,
@@ -63,29 +63,29 @@ const MISSED = {
 
 describe('the number an agent may see', () => {
   it('is masked where the campaign hides numbers, in full where it shows them', () => {
-    expect(agentPhone('+919876543210', [MASKED])).toEqual({ phone: '98••• ••210', phone_masked: true });
-    expect(agentPhone('+919876543210', [FULL])).toEqual({ phone: '+919876543210', phone_masked: false });
+    expect(myCallPhone('+919876543210', [MASKED])).toEqual({ phone: '98••• ••210', phone_masked: true });
+    expect(myCallPhone('+919876543210', [FULL])).toEqual({ phone: '+919876543210', phone_masked: false });
   });
 
   it('is masked when the row names a campaign the read did not return (fail closed)', () => {
-    expect(agentPhone('+919876543210', [undefined])).toEqual({ phone: '98••• ••210', phone_masked: true });
+    expect(myCallPhone('+919876543210', [undefined])).toEqual({ phone: '98••• ••210', phone_masked: true });
   });
 
   it('is in full for a call that names no campaign, and absent for a withheld caller', () => {
-    expect(agentPhone('+919876543210', [])).toEqual({ phone: '+919876543210', phone_masked: false });
-    expect(agentPhone(null, [MASKED])).toEqual({ phone: null, phone_masked: false });
+    expect(myCallPhone('+919876543210', [])).toEqual({ phone: '+919876543210', phone_masked: false });
+    expect(myCallPhone(null, [MASKED])).toEqual({ phone: null, phone_masked: false });
   });
 
   it('is masked on a stored setting it does not know: only exactly "full" shows the number', () => {
     for (const phone_display of ['whatever', 'FULL', '', null]) {
-      expect(agentPhone('+919876543210', [{ ...FULL, phone_display }]).phone_masked, String(phone_display)).toBe(true);
+      expect(myCallPhone('+919876543210', [{ ...FULL, phone_display }]).phone_masked, String(phone_display)).toBe(true);
     }
   });
 
   it('is masked when any campaign the row names hides numbers', () => {
-    expect(agentPhone('+919876543210', [FULL, MASKED]).phone_masked).toBe(true);
-    expect(agentPhone('+919876543210', [FULL, undefined]).phone_masked).toBe(true);
-    expect(agentPhone('+919876543210', [FULL, FULL]).phone_masked).toBe(false);
+    expect(myCallPhone('+919876543210', [FULL, MASKED]).phone_masked).toBe(true);
+    expect(myCallPhone('+919876543210', [FULL, undefined]).phone_masked).toBe(true);
+    expect(myCallPhone('+919876543210', [FULL, FULL]).phone_masked).toBe(false);
   });
 
   it('masks an inbound row filed under no campaign by the campaign of the contact it matched', () => {

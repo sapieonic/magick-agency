@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AgentVisibilityCard } from '../campaigns/agency/setup/AgentVisibilityCard';
 import { useRulesRefusal } from '../../hooks/useRulesRefusal';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTenant } from '../../contexts/TenantContext';
@@ -1101,6 +1102,17 @@ export function AgencyCampaignSettingsPage() {
                 readOnly={!canEdit}
               />
             </SetupCard>
+            {station ? (
+              <AgentVisibilityCard
+                value={station.agentVisibility}
+                onChange={(agentVisibility) => setStation((current) => (current ? { ...current, agentVisibility } : current))}
+                outcomes={config?.dispositions ?? []}
+                campaignRecords={recording?.record === true}
+                accountAllowsRecording={recordingEnabled}
+                fieldErrors={stationFieldErrors}
+                readOnly={!canEdit}
+              />
+            ) : null}
             {/*
               The lifecycle and the upload history (decision IN13): they are about how this
               campaign was set up and run, so they live with its settings. Both reads are floored

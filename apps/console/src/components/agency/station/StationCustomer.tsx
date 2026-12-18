@@ -17,6 +17,9 @@ import {
   type LastCallRow,
   type MoreDetail,
 } from '../../../utils/agency/stationCustomer';
+import { useTenant } from '../../../contexts/TenantContext';
+import { fetchMyRecording, type MyRecordingCallType } from '../../../api/myRecordings';
+import { useLazyBlobAudio } from '../../../hooks/useLazyBlobAudio';
 import styles from './Station.module.css';
 
 const FACT_ICON: Record<CustomerFact['kind'], typeof Phone | null> = {
@@ -499,8 +502,19 @@ function LastSaid({ text }: { text: string }) {
   );
 }
 
-/** 04c's Last calls: date chip, what happened, the note under it. */
+/** How many earlier calls Last calls shows before "Show all". */
+export const LAST_CALLS_SHOWN = 3;
+
+/**
+ * 04c's Last calls: date chip, what happened, the note under it. Since What agents can see (AV4)
+ * the server decides how many calls are sent (none, the last 3, or the full history); the card
+ * shows the newest {@link LAST_CALLS_SHOWN} and "Show all" opens the rest. Each row says its time,
+ * type and who called when the server says so, and has a Play button where the campaign lets the
+ * agent play the recording (AV6).
+ */
 export function LastCallsCard({ rows }: { rows: LastCallRow[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? rows : rows.slice(0, LAST_CALLS_SHOWN);
   return (
     <section className={styles.card} data-testid="last-calls">
       <h2 className={styles.cardTitle}><Clock size={20} aria-hidden="true" />{STATION_COPY.lastCalls}</h2>
@@ -508,18 +522,56 @@ export function LastCallsCard({ rows }: { rows: LastCallRow[] }) {
         <p className={styles.fine} style={{ marginTop: 0 }}>{STATION_COPY.noLastCalls}</p>
       ) : (
         <ul style={{ margin: 0, padding: 0 }}>
-          {rows.map((row) => (
-            <li key={row.key} className={styles.lastCall}>
+          {shown.map((row) => (
+            <li key={row.key} className={styles.lastCall} data-testid="last-call-row">
               {row.date ? <time>{row.date}</time> : null}
               <span style={{ marginTop: 0 }}>
                 <b>{row.outcome}</b>
+                {row.time || row.type || row.who ? (
+                  <span data-testid="last-call-meta">{[row.time, row.type, row.who].filter(Boolean).join(' · ')}</span>
+                ) : null}
                 {row.detail ? <span>{row.detail}</span> : null}
+                {row.play ? <PlayRecording callType={row.play.callType} callId={row.play.callId} /> : null}
               </span>
             </li>
           ))}
         </ul>
       )}
+      {rows.length > LAST_CALLS_SHOWN ? (
+        <button type="button" className="btn-secondary" onClick={() => setAll((v) => !v)} data-testid="last-calls-all" aria-expanded={all}>
+          {all ? STATION_COPY.lastCallsFewer : STATION_COPY.lastCallsAll(rows.length)}
+        </button>
+      ) : null}
     </section>
+  );
+}
+
+/**
+ * Play one earlier call's recording (AV6) through the agent's own route. Fetched on the press
+ * (the route judges again and logs the play), then an `<audio>` with its controls; the blob URL
+ * is revoked when the row goes. Loading, and why it cannot play, are said in place.
+ */
+export function PlayRecording({ callType, callId }: { callType: MyRecordingCallType; callId: string }) {
+  const { tenantId, accountId } = useTenant();
+  const { state, load } = useLazyBlobAudio(() =>
+    tenantId ? fetchMyRecording(callType, callId, tenantId, accountId ?? undefined) : null,
+  );
+  if (state.status === 'ready') {
+    return <audio controls autoPlay src={state.url} data-testid="last-call-audio" aria-label={STATION_COPY.playRecording} />;
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="btn-secondary"
+        disabled={state.status === 'loading' || !tenantId}
+        onClick={() => void load()}
+        data-testid="last-call-play"
+      >
+        {state.status === 'loading' ? STATION_COPY.loadingRecording : STATION_COPY.playRecording}
+      </button>
+      {state.status === 'unavailable' ? <span role="status" data-testid="last-call-play-error">{state.message}</span> : null}
+    </>
   );
 }
 

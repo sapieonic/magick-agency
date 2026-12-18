@@ -239,7 +239,8 @@ describe('the agent\'s own contacts', () => {
       const masked = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${A()}&limit=3`, agent(0), floor);
       expect(masked.statusCode, masked.body).toBe(200);
       expect(masked.json().rows.length).toBeGreaterThan(0);
-      for (const r of masked.json().rows) expect(r).toMatchObject({ phone_display: 'masked', phone_e164: expect.stringMatching(/^\+/) });
+      // What agents can see AV3: the number itself is sent masked, never in full.
+      for (const r of masked.json().rows) expect(r).toMatchObject({ phone_display: 'masked', phone_e164: expect.stringMatching(/^\d\d••• ••\d{3}$/) });
     } finally {
       await getTestPool().query(`UPDATE agency_campaigns SET phone_display = 'full' WHERE id = $1`, [A()]);
     }
@@ -249,9 +250,9 @@ describe('the agent\'s own contacts', () => {
     expect(badBucket.statusCode).toBe(400);
   });
 
-  it('AS19 S3(d): a phone-typed hero is masked on a masked campaign, server-side; q still searches the stored value', async () => {
-    const { rows } = await getTestPool().query<{ id: string; context: Record<string, unknown> }>(
-      `SELECT id, context FROM agency_contacts WHERE campaign_id = $1 AND assigned_user_id = $2 ORDER BY csv_line_number LIMIT 1`,
+  it('AS19 S3(d): a phone-typed hero is masked on a masked campaign, server-side; q does not search it there (AV14)', async () => {
+    const { rows } = await getTestPool().query<{ id: string; context: Record<string, unknown>; phone_e164: string }>(
+      `SELECT id, context, phone_e164 FROM agency_contacts WHERE campaign_id = $1 AND assigned_user_id = $2 ORDER BY csv_line_number LIMIT 1`,
       [A(), agent(0).id]);
     const before = (await getTestPool().query<{ context_display: unknown }>('SELECT context_display FROM agency_campaigns WHERE id = $1', [A()])).rows[0];
     const mine = rows[0]!;
@@ -261,18 +262,27 @@ describe('the agent\'s own contacts', () => {
               context_display = '{"hero": ["Name", "Alt Mobile"], "types": {"alt mobile": "phone"}}'::jsonb WHERE id = $1`, [A()]);
     const search = (q: string) => call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${A()}&q=${encodeURIComponent(q)}`, agent(0), floor);
     try {
-      // The search reads the stored value: digits the agent typed find the row.
-      const masked = await search('98765-432');
-      expect(masked.statusCode, masked.body).toBe(200);
-      expect(masked.json().rows.map((r: { id: string }) => r.id)).toEqual([mine.id]);
-      expect(masked.json().rows[0].hero).toEqual([
+      // What agents can see AV14: where numbers are hidden, q does not search a phone column, or
+      // the digits an agent typed would tell them the hidden ones.
+      // (Since the second review, a q with a digit in it is refused outright there: a text column
+      // may hold a number the rows mask.)
+      const probe = await search('98765-432');
+      expect(probe.statusCode, probe.body).toBe(400);
+      expect(probe.body).not.toContain('43210');
+      // The seeded names hold digits ("Customer 12"), which a word search may not carry there:
+      // the row is found by its whole number.
+      const masked = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${A()}&phone=${encodeURIComponent(mine.phone_e164)}`, agent(0), floor);
+      expect(masked.json().rows.map((r: { id: string }) => r.id)).toContain(mine.id);
+      expect(masked.json().rows.find((r: { id: string }) => r.id === mine.id).hero).toEqual([
         { name: 'Name', value: mine.context['Name'] },
         { name: 'Alt Mobile', value: '98••• ••210' },
       ]);
       expect(masked.body).not.toContain('43210');
       // A campaign that shows numbers in full: as stored.
       await getTestPool().query(`UPDATE agency_campaigns SET phone_display = 'full' WHERE id = $1`, [A()]);
+      // A campaign that shows numbers in full: q searches the stored value again.
       const full = await search('98765-432');
+      expect(full.json().rows.map((r: { id: string }) => r.id)).toEqual([mine.id]);
       expect(full.json().rows[0].hero).toEqual([
         { name: 'Name', value: mine.context['Name'] },
         { name: 'Alt Mobile', value: '+91 98765-43210' },

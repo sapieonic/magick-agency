@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { agentPriorAttempts } from '../../../src/agency/visibility/strip.js';
+import { resolveAgentVisibility } from '../../../src/agency/visibility/policy.js';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
@@ -507,7 +509,10 @@ describe('ManualDialer — closing a call with no outcome (integration)', () => 
     await insertAgencyAttempt(campaign.id as string, contact.id as string, {
       attempt_number: 2, state: 'ended', outcome: 'connected', disposition_code: 'sale', ended_at: new Date(),
     });
-    const priors = await dialer.priorsFor(contact.id as string, call.id as string);
+    // `priorsFor` hands back the rows as read (with who took each); the agent's view of them is
+    // the policy's (`agentPriorAttempts`, What agents can see AV4), here with the defaults.
+    const rows = await dialer.priorsFor(contact.id as string, call.id as string);
+    const priors = agentPriorAttempts(rows, resolveAgentVisibility(null), null);
     expect(priors).toHaveLength(2);
     expect(priors[0]).toMatchObject({ attempt_number: 2, disposition_code: 'sale', auto_disposition_code: null });
     expect(priors[1]).toMatchObject({

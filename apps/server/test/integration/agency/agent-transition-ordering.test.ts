@@ -67,6 +67,12 @@ interface EventRow {
   from_state: string | null;
   to_state: string;
   at: Date;
+  /**
+   * `at` in microseconds since the epoch, as text. A JS `Date` keeps only milliseconds, so two
+   * transitions written within one millisecond tie on `at` and would fall back to whatever order
+   * the SELECT returned; the column itself is microsecond-precise (`clock_timestamp()`).
+   */
+  at_us: string;
   ctid: string;
 }
 
@@ -78,9 +84,16 @@ interface EventRow {
  * depend on. Reading both orders is what lets a test say "the rows landed one way
  * and reconstruct the other".
  */
+function compareBig(a: string, b: string): number {
+  const x = BigInt(a);
+  const y = BigInt(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
 async function events(sessionId: string): Promise<{ byInsert: EventRow[]; byAt: EventRow[] }> {
   const { rows } = await getTestPool().query<EventRow>(
-    `SELECT id, from_state, to_state, at, ctid::text AS ctid FROM ${EVENTS}
+    `SELECT id, from_state, to_state, at,
+            (extract(epoch FROM at) * 1000000)::bigint::text AS at_us, ctid::text AS ctid FROM ${EVENTS}
       WHERE session_id = $1`,
     [sessionId],
   );
@@ -93,7 +106,8 @@ async function events(sessionId: string): Promise<{ byInsert: EventRow[]; byAt: 
     return Number(block) * 1_000_000 + Number(offset);
   };
   const byInsert = [...rows].sort((a, b) => ctidKey(a) - ctidKey(b));
-  const byAt = [...rows].sort((a, b) => a.at.getTime() - b.at.getTime());
+  // By `at` at full precision, then by id (a uuid, compared as text) so a tie still has one order.
+  const byAt = [...rows].sort((a, b) => compareBig(a.at_us, b.at_us) || a.id.localeCompare(b.id));
   return { byInsert, byAt };
 }
 
@@ -301,7 +315,7 @@ describe('agent transition log ordering (integration)', () => {
     expect(isWellFormedChain(byAt)).toBe(true);
     // Strictly increasing, so no pair is ambiguous.
     for (let i = 1; i < byAt.length; i++) {
-      expect(byAt[i]!.at.getTime()).toBeGreaterThan(byAt[i - 1]!.at.getTime());
+      expect(BigInt(byAt[i]!.at_us)).toBeGreaterThan(BigInt(byAt[i - 1]!.at_us));
     }
   });
 

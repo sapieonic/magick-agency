@@ -2914,6 +2914,13 @@
     },
     {
       "method": "GET",
+      "path": "/proxy/agency/my-recordings/:callType/:callId",
+      "source": "apps/console/src/api/myRecordings.ts",
+      "status": "served",
+      "reason": "an agent plays a call’s recording where its campaign allows it (What agents can see, docs/decisions.md AV6), served by the public API layer at the console path (decision B16)"
+    },
+    {
+      "method": "GET",
       "path": "/proxy/agency/campaigns/:id/inbound-default-routes",
       "source": "apps/console/src/api/callSettings.ts",
       "status": "served",

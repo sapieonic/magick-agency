@@ -31,6 +31,11 @@
  *   transcript, analysis): `agency.supervise` in the call's account, as today; `call_page` is null
  *   otherwise. Who added a DNC entry and why: `agency.dnc.read` in the entry's account, else
  *   `reason` and `added_by` are null (an agent never sees them).
+ * - **What agents can see (AV).** An agent (a caller who cannot read the account's campaigns) is
+ *   also judged, per call, by the policy of the campaign the call belongs to: a campaign whose
+ *   "Search a number" leaves them out is left out of the answer (its calls, callbacks, DNC marks and
+ *   roster rows); another agent's outcome, notes and promise are null where the campaign hides
+ *   them; `agent_play` says which recordings they may play.
  * - **Timeline order** is `at DESC, key DESC`, one order across every source; pages are keyset
  *   (`next_cursor`), never offset.
  * - Wire codes are never respelled (`canceled`); console copy is British English.
@@ -412,6 +417,12 @@ export interface CustomerTimelineCampaignCall extends CustomerTimelineBase {
   recording: CustomerRecordingState;
   /** Where the call page lives; NULL when the caller cannot open it (CH8). */
   call_page: { account_id: string; campaign_id: string; attempt_id: string } | null;
+  /**
+   * What agents can see AV6: the caller, judged as an agent by the call's campaign, may play its
+   * recording through `GET /proxy/agency/my-recordings/<type>/<id>` (which judges again). Absent or
+   * false otherwise; a supervisor opens `call_page`.
+   */
+  agent_play?: boolean;
 }
 
 /** A soft-phone call to the number, logged to a campaign or not. */
@@ -436,6 +447,12 @@ export interface CustomerTimelineSoftphoneCall extends CustomerTimelineBase {
   promise_amount?: string | null;
   recording: CustomerRecordingState;
   call_page: { account_id: string; manual_call_id: string } | null;
+  /**
+   * What agents can see AV6: the caller, judged as an agent by the call's campaign, may play its
+   * recording through `GET /proxy/agency/my-recordings/<type>/<id>` (which judges again). Absent or
+   * false otherwise; a supervisor opens `call_page`.
+   */
+  agent_play?: boolean;
 }
 
 /** The Missed row of an inbound call that reached nobody ({@link CustomerTimelineInboundCall.follow_up}). */
@@ -499,6 +516,12 @@ export interface CustomerTimelineInboundCall extends CustomerTimelineBase {
   recording: CustomerRecordingState;
   /** Where the inbound Call page lives; NULL when the caller cannot open it (CH8) or the call has no campaign. */
   call_page: { account_id: string; campaign_id: string; inbound_call_id: string } | null;
+  /**
+   * What agents can see AV6: the caller, judged as an agent by the call's campaign, may play its
+   * recording through `GET /proxy/agency/my-recordings/<type>/<id>` (which judges again). Absent or
+   * false otherwise; a supervisor opens `call_page`.
+   */
+  agent_play?: boolean;
 }
 
 /** Whether a booked callback was kept: dialled within 15 minutes of its time, after it, or not yet. */

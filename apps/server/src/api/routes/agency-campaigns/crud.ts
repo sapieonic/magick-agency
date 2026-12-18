@@ -12,6 +12,7 @@ import type { AgencyCampaignRecord } from '../../../db/models/agency.model.js';
 import type {
   AgencyAssignmentMode,
   AgencyPhoneDisplay,
+  AgencyAgentVisibility,
   AgencyCallbackFallback,
   AgencyCampaignStatus,
   AgencyDiallingMode,
@@ -342,6 +343,8 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       phone_display: body?.phone_display as AgencyPhoneDisplay | undefined,
       // AS24: whether the campaign's call tones play; omitted ⇒ `true`, the column DEFAULT.
       call_tones: body?.call_tones as boolean | undefined,
+      // AV: what agents can see; omitted ⇒ `{}`, the column DEFAULT (every key its default).
+      agent_visibility: body?.agent_visibility as AgencyAgentVisibility | undefined,
       agent_script: body?.agent_script !== undefined ? normalizeAgentScript(body.agent_script) : undefined,
       context_display: body?.context_display,
       // The break catalog (LF6), stored as the PATCH stores it and checked by the same rule

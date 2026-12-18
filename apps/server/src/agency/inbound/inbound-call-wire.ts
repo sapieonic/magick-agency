@@ -21,8 +21,9 @@ import {
   type AgencyInboundCallRecord,
   type RequireCampaign,
 } from '../../db/repositories/agency.repository.js';
-// The pure row → wire projection the station panel's history uses too (from its leaf, as there).
+import { resolveAgentVisibility, type AgentVisibilityPolicy } from '../visibility/policy.js';
 import { projectPriorAttempt } from '../../db/repositories/agency/projections.js';
+import { agentInboundMatch, agentPriorAttempts, type PriorAttemptRow } from '../visibility/strip.js';
 import type { AgencyCampaignRecord, AgencyContactRecord } from '../../db/models/agency.model.js';
 import { inboundOutcomeWindowMs } from './inbound-wrapup.js';
 import { dispositionsWithKnownIcons } from '../station-tiles.js';
@@ -62,7 +63,20 @@ const log = createChildLogger({ component: 'agency-inbound-wire' });
 /** What the panel needs beside the spine row. */
 export interface InboundPanelContext {
   route: { id: string; name: string } | null;
+  /**
+   * The matched contact as read (its whole `context`; `prior_attempts` empty here): server-side
+   * readers (the caller's name) use it as it is. The agent's frame is built from it with the
+   * matched campaign's policy ({@link matchPolicy}) and {@link matchPriorRows}, per agent, by
+   * {@link inboundCallToWire} (docs/decisions.md AV).
+   */
   match: AgencyInboundCallMatch | null;
+  /** The matched contact's earlier dials as read (AV4: with who took each), for the agent's frame. */
+  matchPriorRows?: readonly PriorAttemptRow[];
+  /**
+   * The matched campaign's "What agents can see" (AV). Absent or null with a match (the campaign
+   * row could not be read, or is gone): the agent is shown nothing of the contact (fail closed).
+   */
+  matchPolicy?: AgentVisibilityPolicy | null;
   /** The campaign the call is filed under (`campaign_id`), named; null when it is under none. */
   campaign: AgencyInboundCallCampaign | null;
   /** The account's "Every call must belong to a campaign", as read with the panel (off when unread). */
@@ -121,11 +135,10 @@ export function campaignRequiredFor(call: Pick<AgencyInboundCallRecord, 'arrived
   return required.since === null || new Date(call.arrived_at).getTime() >= required.since.getTime();
 }
 
-/** The matched contact's earlier dials, lineage-scoped as the station panel's. Never throws. */
-async function priorsFor(contact: AgencyContactRecord, callId: string) {
+/** The matched contact's earlier dials, lineage-scoped as the station panel's, as read. Never throws. */
+async function priorsFor(contact: AgencyContactRecord, callId: string): Promise<PriorAttemptRow[]> {
   try {
-    const rows = await agencyAttemptRepository.findPriorForContactLineage(contact.root_contact_id ?? contact.id, callId);
-    return rows.map(projectPriorAttempt);
+    return await agencyAttemptRepository.findPriorForContactLineage(contact.root_contact_id ?? contact.id, callId);
   } catch (err) {
     log.warn({ err, contactId: contact.id }, 'Could not load prior attempts for an inbound call');
     return [];
@@ -179,7 +192,9 @@ export async function loadInboundPanelContext(
     ? (call.campaign_id === call.matched_campaign_id ? ownCampaign : filedCampaign)
     : null;
   let match: AgencyInboundCallMatch | null = null;
+  let matchPriorRows: PriorAttemptRow[] = [];
   if (contact && contact.tenant_id === call.tenant_id && call.matched_campaign_id && contact.campaign_id === call.matched_campaign_id) {
+    matchPriorRows = await priorsFor(contact, call.id);
     match = {
       contact_id: contact.id,
       campaign_id: contact.campaign_id,
@@ -187,7 +202,9 @@ export async function loadInboundPanelContext(
       contact_state: contact.state,
       context: contact.context ?? {},
       context_display: ownCampaign?.context_display ?? {},
-      prior_attempts: await priorsFor(contact, call.id),
+      // The agent's list is built per frame (`inboundCallToWire`): who took each call is judged
+      // against the agent the call is offered to (AV4, AV5).
+      prior_attempts: [],
     };
   }
   const { catalog, source } = resolveInboundCatalog(
@@ -196,6 +213,9 @@ export async function loadInboundPanelContext(
   return {
     route: route ? { id: route.id, name: route.name } : null,
     match,
+    matchPriorRows,
+    // AV: the matched campaign's policy; null when its row could not be read (fail closed).
+    matchPolicy: ownCampaign ? resolveAgentVisibility(ownCampaign) : null,
     campaign: call.campaign_id
       ? { campaign_id: call.campaign_id, campaign_name: filedUnder?.name ?? '', source: call.campaign_source ?? 'contact' }
       : null,
@@ -207,6 +227,33 @@ export async function loadInboundPanelContext(
 }
 
 const iso = (d: Date | string | null): string | null => (d === null ? null : new Date(d).toISOString());
+
+/**
+ * The matched contact whole, as read, its earlier calls projected (no viewer): for a supervisor's
+ * on-behalf answer (`agency.supervise` is not judged by "What agents can see", AV1). Never a frame.
+ */
+export function wholeMatchOf(ctx: Pick<InboundPanelContext, 'match' | 'matchPriorRows'>): AgencyInboundCallMatch | null {
+  if (!ctx.match) return null;
+  return { ...ctx.match, prior_attempts: (ctx.matchPriorRows ?? []).map(projectPriorAttempt) };
+}
+
+/**
+ * The matched contact as the agent the call is offered to may see it (docs/decisions.md AV): the
+ * matched campaign's customer details, number rule and call history, the agent's own calls named
+ * "You". `context` and `prior_attempts` are always sent (`{}` / `[]` at the least): old app builds
+ * require both (AS18). The caller's own number (`from_e164`) is not masked here: the agent's Call
+ * back and Mark DNC need it (AV10).
+ */
+export function agentMatchOf(ctx: Pick<InboundPanelContext, 'match' | 'matchPriorRows' | 'matchPolicy'>, agentUserId: string | null): AgencyInboundCallMatch | null {
+  if (!ctx.match) return null;
+  const policy = ctx.matchPolicy;
+  // Fail closed (AV): with no policy read, nothing of the contact; both keys still sent (AS18).
+  if (!policy) return { ...ctx.match, context: {}, prior_attempts: [] };
+  // The play hint is the agent's own calls only (an inbound agent need not be staffed on the
+  // matched campaign); the recording route judges again (AV6).
+  const priors = agentPriorAttempts(ctx.matchPriorRows ?? [], policy, agentUserId);
+  return agentInboundMatch({ ...ctx.match, prior_attempts: priors }, policy);
+}
 
 /**
  * The panel row: the spine `call` with its `ctx`. `sessionAgentUserId` is the agent of the
@@ -240,7 +287,7 @@ export function inboundCallToWire(
     route: ctx.route,
     caller_dnc: call.caller_dnc,
     sticky,
-    match: ctx.match,
+    match: agentMatchOf(ctx, sessionAgentUserId),
     // The row's own filing wins over a context read before it changed (a Change at wrap-up).
     campaign: call.campaign_id === (ctx.campaign?.campaign_id ?? null) ? ctx.campaign : null,
     // An unknown caller's campaign is a filing choice until the outcome is saved (CL4).

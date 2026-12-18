@@ -489,7 +489,9 @@ export async function registerSoftphoneRoutes(sub: FastifyInstance, runtime: Age
     if (!actor) return reply;
     const row = await visibleCall(request.params.id, actor);
     if (!row) return sendSoftphoneRefusal(reply, { code: 'call_not_found' });
-    const call = await runtime.manualDialer.wireFor(row);
+    // What agents can see (AV): an agent's own call is shown by its campaign's policy; a
+    // supervisor's detail is whole.
+    const call = await runtime.manualDialer.wireFor(row, undefined, { forAgent: !actor.supervise });
     if (!call) return sendSoftphoneRefusal(reply, { code: 'call_not_found' });
     const media = row.webrtc_call_id
       ? await webrtcCallRepository.findByIdScoped(row.webrtc_call_id, actor.tenantId, actor.accountId, 'agency')

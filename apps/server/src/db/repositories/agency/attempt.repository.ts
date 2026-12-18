@@ -570,6 +570,20 @@ export interface LapsedWrapupClose {
   stationGoneSeconds: number;
 }
 
+
+/** Who took a lineage attempt (`findPriorForContactLineage`, AV4): null when it reached no agent. */
+export interface PriorAttemptAgent {
+  agent_user_id: string | null;
+  agent_name: string | null;
+  /**
+   * AV5, AV6: the attempt's OWN campaign's setting (the lineage crosses retry campaigns), read with
+   * the campaign the row already joins: each earlier call is judged by its own campaign's policy.
+   */
+  campaign_agent_visibility: unknown;
+  campaign_record_calls: boolean;
+  campaign_phone_display: string;
+}
+
 export class AgencyAttemptRepository {
   /**
    * Create the attempt row for a claimed contact.
@@ -1955,12 +1969,22 @@ export class AgencyAttemptRepository {
   async findPriorForContactLineage(
     rootContactId: string,
     excludeAttemptId: string,
-  ): Promise<Array<AgencyCallAttemptRecord & { campaign_name: string }>> {
-    const { rows } = await getPool().query<AgencyCallAttemptRecord & { campaign_name: string }>(
-      `SELECT a.*, c.campaign_id, cam.name AS campaign_name
+  ): Promise<Array<AgencyCallAttemptRecord & PriorAttemptAgent & { campaign_name: string }>> {
+    // Who took each call (AV4: "who called", and the agent's own calls for AV5 / AV6): the
+    // session's agent and their name, two primary-key probes per row on at most
+    // PRIOR_ATTEMPT_LIMIT rows. A deleted user's name is not shown (`agentNamesOrNone`'s rule).
+    const { rows } = await getPool().query<AgencyCallAttemptRecord & PriorAttemptAgent & { campaign_name: string }>(
+      `SELECT a.*, c.campaign_id, cam.name AS campaign_name,
+              cam.agent_visibility AS campaign_agent_visibility, cam.record_calls AS campaign_record_calls,
+              cam.phone_display AS campaign_phone_display,
+              s.agent_user_id,
+              CASE WHEN u.status <> 'deleted'
+                   THEN COALESCE(NULLIF(btrim(u.display_name, E' \\t\\n\\r\\f'), ''), u.email) END AS agent_name
          FROM agency_call_attempts a
          JOIN agency_contacts  c   ON c.id  = a.contact_id
          JOIN agency_campaigns cam ON cam.id = c.campaign_id
+         LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
+         LEFT JOIN users u ON u.id = s.agent_user_id
         WHERE c.root_contact_id = $1 AND a.id <> $2
         ORDER BY a.ended_at DESC NULLS LAST, a.attempt_number DESC
         LIMIT ${PRIOR_ATTEMPT_LIMIT}`,

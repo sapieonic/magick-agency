@@ -7,14 +7,15 @@ export type BlobAudio = { status: 'ready'; url: string } | { status: 'unavailabl
 
 /**
  * An audio route of our own API as a blob URL: the route needs the console's bearer token, which
- * an `<audio src>` cannot send. A 404 reads as `gone`, anything else as `failed`. The caller
- * revokes the URL when it is done with it. Never throws.
+ * an `<audio src>` cannot send. A refusal whose body's `code` is in `byCode` reads as its words;
+ * otherwise a 404 reads as `gone`, anything else as `failed`. The caller revokes the URL when it
+ * is done with it. Never throws.
  */
 export async function fetchAudioBlobUrl(
   url: string,
   tenantId: string,
   accountId: string | undefined,
-  copy: { gone: string; failed: string },
+  copy: { gone: string; failed: string; byCode?: Readonly<Record<string, string>> },
 ): Promise<BlobAudio> {
   try {
     const headers = await buildAuthHeaders(tenantId, accountId);
@@ -23,6 +24,8 @@ export async function fetchAudioBlobUrl(
     signalTenantAccess(res, tenantId);
     if (!res.ok) {
       captureApiError(url, res);
+      const coded = copy.byCode ? await refusalCodeWords(res, copy.byCode) : undefined;
+      if (coded) return { status: 'unavailable', message: coded };
       return { status: 'unavailable', message: res.status === 404 ? copy.gone : copy.failed };
     }
     const blob = await res.blob();
@@ -30,6 +33,17 @@ export async function fetchAudioBlobUrl(
   } catch {
     return { status: 'unavailable', message: copy.failed };
   }
+}
+
+/** The words for a refusal's `code` (its JSON body), or undefined when it has none of them. */
+async function refusalCodeWords(res: Response, byCode: Readonly<Record<string, string>>): Promise<string | undefined> {
+  let code: unknown;
+  try {
+    code = ((await res.json()) as { code?: unknown } | null)?.code;
+  } catch {
+    return undefined;
+  }
+  return typeof code === 'string' && Object.hasOwn(byCode, code) ? byCode[code] : undefined;
 }
 
 /**

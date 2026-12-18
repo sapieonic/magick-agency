@@ -8,6 +8,7 @@ import type {
 import { inboundCallPath } from '../../../utils/agency/callLog';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useUrlScope } from '../../../contexts/UrlScopeContext';
+import { PlayRecording } from '../station/StationCustomer';
 import styles from './CustomerHistory.module.css';
 
 /** The app path of a call's existing page, or `null` when the caller cannot open it (CH8). */
@@ -39,7 +40,19 @@ export function CustomerCallLink({ entry }: { entry: CallEntry }) {
   const { tenantId, accountId } = useTenant();
   const { go } = useUrlScope();
   const target = customerCallPagePath(entry);
-  if (!target) return null;
+  if (!target) {
+    // What agents can see AV6: an agent may play this call's recording where its campaign allows
+    // it (`agent_play`), in the account in view (the route is scoped to it).
+    if (entry.agent_play === true && entry.account_id === accountId) {
+      const play = entry.kind === 'campaign_call'
+        ? { callType: 'dialler' as const, callId: entry.attempt_id }
+        : entry.kind === 'softphone_call'
+          ? { callType: 'soft_phone' as const, callId: entry.manual_call_id }
+          : { callType: 'inbound' as const, callId: entry.inbound_call_id };
+      return <PlayRecording {...play} />;
+    }
+    return null;
+  }
 
   if (target.accountId === accountId || !tenantId) {
     return (

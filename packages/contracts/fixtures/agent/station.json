@@ -113,7 +113,12 @@
           "ended_at": "2026-10-31T09:40:11.000Z",
           "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
           "campaign_name": "Q4 Renewals — Pune",
-          "dialed_at": "2026-10-31T09:37:58.300Z"
+          "dialed_at": "2026-10-31T09:37:58.300Z",
+          "attempt_id": "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+          "call_type": "dialler",
+          "agent_name": "Priya Nair",
+          "by_me": true,
+          "can_play": true
         },
         {
           "attempt_number": 1,

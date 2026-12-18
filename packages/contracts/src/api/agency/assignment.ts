@@ -475,6 +475,12 @@ export interface AgencyMyContact {
   /** ISO-8601: the latest attempt on it, or null if never attempted. */
   last_attempt_at: string | null;
   /**
+   * What agents can see AV5: the latest attempt on it was the caller's own. Where the campaign
+   * hides other agents' outcomes and this is false, `last_disposition` and `override` are null.
+   * Absent from an older server.
+   */
+  last_by_me?: boolean;
+  /**
    * The campaign's hero columns for this contact, in order, minus hidden ones: what the agent
    * recognises a customer by. `context_display.hero`; on a campaign that chose its card's facts
    * (`context_display.facts`, agent station AS19), the customer's name (the `name` role's column,
@@ -498,8 +504,9 @@ export interface AgencyMyContact {
   /**
    * Agent station AS9: how this contact's campaign shows a customer's number on the agent's screens
    * (the campaign's `phone_display`, read as the session bootstrap reads it). My customers masks from
-   * it wherever it is opened. Absent from an older server: show it in full. `phone_e164` is still
-   * sent in full.
+   * it wherever it is opened. Absent from an older server: show it in full. Since AV3 a masking
+   * campaign's `phone_e164` arrives masked (`98••• ••210`), never in full; `hero` follows the
+   * campaign's customer details (AV2: with "Name only", the name alone).
    */
   phone_display?: AgencyPhoneDisplay;
 }
@@ -534,12 +541,42 @@ export interface AgencyMyContactsSummary {
     /** Contacts the caller can retry now ("Retry not reached (N)"). */
     eligible: number;
   };
+  /**
+   * What agents can see AV8: the outcomes the caller may filter their customers by, with how many
+   * of their customers' latest outcome is each, in the campaign's catalog order. Null when the
+   * campaign does not offer the filter (the default); absent from an older server.
+   */
+  outcome_filter?: AgencyMyOutcomeFilter | null;
+  /**
+   * What agents can see AV3, AV14: how the campaign shows its customers' numbers to the caller
+   * (`masked`: the rows' numbers come masked, a number is searched only whole, and a word search
+   * with a digit in it is refused), so the list says so before it sends a search, whatever rows
+   * it holds. Absent from an older server (read the rows' `phone_display`).
+   */
+  phone_display?: AgencyPhoneDisplay;
+}
+
+/** My customers' outcome filter (AV8): the outcomes offered and each one's count. */
+export interface AgencyMyOutcomeFilter {
+  outcomes: Array<{
+    /** A `disposition_catalog[].code` of the campaign; `last_disposition=` on `GET /my-contacts`. */
+    code: string;
+    /** Its label in the campaign's catalog. */
+    label: string;
+    /** The caller's contacts on the campaign whose latest outcome is this one. */
+    count: number;
+  }>;
 }
 
 /** `GET /my-contacts` query. `campaign_id` is required. */
 export interface AgencyMyContactsQuery {
   campaign_id: string;
   bucket?: AgencyMyContactBucket[];
+  /**
+   * AV8: the contacts whose latest outcome is one of these codes. Only where the campaign offers
+   * the filter, and only its codes: anything else is refused 400 (`last_disposition`).
+   */
+  last_disposition?: string[];
   /** Digits anywhere in the number, as the roster's phone search. */
   phone?: string;
   /** Text in any hero column. */

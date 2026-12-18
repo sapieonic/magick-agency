@@ -127,6 +127,12 @@ export interface CustomerHistoryCampaignRow {
   /** As stored: `hero` and `hidden`, and with AS19's `facts` the `name` role and each fact's column. */
   context_display: { hero?: unknown; order?: unknown; hidden?: unknown; roles?: unknown; facts?: unknown } | null;
   disposition_catalog: unknown;
+  /** What agents can see (AV, 0104), as stored; absent on a row built by hand (the defaults). */
+  agent_visibility?: unknown;
+  /** AS9 / AV3: how agents see the number; absent reads as `full`. */
+  phone_display?: string | null;
+  /** Whether the campaign records its calls (AV6: an agent plays nothing of one that does not). */
+  record_calls?: boolean;
 }
 
 export interface CustomerHistoryAttemptRow {
@@ -282,6 +288,9 @@ export interface CustomerHistoryLastPlacedRow {
   agent_user_id: string | null;
   outcome: string | null;
   disposition_code: string | null;
+  /** The call's campaign (AV: judged by its policy); absent on a row built by hand. */
+  campaign_id?: string | null;
+  account_id?: string;
 }
 
 export interface CustomerHistoryLiveCallRow {
@@ -472,7 +481,8 @@ const MANUAL_COLUMNS = `m.id, m.account_id, m.agent_user_id, m.campaign_id, m.co
            ${keysetAtSql('m.created_at')} AS at`;
 
 const CAMPAIGN_COLUMNS = `g.id, g.account_id, g.name, g.status, COALESCE(g.root_campaign_id, g.id) AS root_id,
-           g.retry_generation, g.context_display, g.disposition_catalog`;
+           g.retry_generation, g.context_display, g.disposition_catalog,
+           g.agent_visibility, g.phone_display, g.record_calls`;
 
 /**
  * The DNC entries covering the number that the caller may see: tenant-wide (no account, no
@@ -553,10 +563,12 @@ export const CUSTOMER_HISTORY_SQL = {
   lastPlaced: `
     WITH ${CONTACTS_CTE},${MANUAL_CTE}
     SELECT * FROM (
-      SELECT 'campaign' AS channel, a.id, a.dialed_at, s.agent_user_id, a.outcome, a.disposition_code
+      SELECT 'campaign' AS channel, a.id, a.dialed_at, s.agent_user_id, a.outcome, a.disposition_code,
+             a.campaign_id, a.account_id
       ${ATTEMPTS_FROM} AND a.dialed_at IS NOT NULL
       UNION ALL
-      SELECT 'softphone', m.id, m.dialed_at, m.agent_user_id, m.outcome, m.disposition_code
+      SELECT 'softphone', m.id, m.dialed_at, m.agent_user_id, m.outcome, m.disposition_code,
+             m.campaign_id, m.account_id
       ${MANUAL_FROM} AND m.dialed_at IS NOT NULL) x
      ORDER BY x.dialed_at DESC, x.id DESC
      LIMIT 1`,

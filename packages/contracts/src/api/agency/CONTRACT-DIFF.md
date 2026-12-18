@@ -297,7 +297,8 @@ on every `GET /proxy/agency/my-contacts` row. `AgencySoftphoneCampaign.phone_dis
 AS18; AS19 S3(b)) is the campaign's own setting on every campaign the soft phone's bootstrap
 describes (`taggable_campaigns`, `call_campaign`), so a call tagged to any campaign shows its
 contact's phone facts as that campaign says; it is declared once, in the dialer contract, and
-re-exported unchanged (§3). The number itself is still sent in full.
+re-exported unchanged (§3). Since AV3 (docs/decisions.md) the server sends an agent a `masked` campaign's
+numbers masked; the number an agent typed on the soft phone stays as typed (AV10).
 
 Agent station, the card's chosen facts beyond the panel (AS19, docs/agent-station.md). No shape
 changed on the console wire; three readings did. `AgencyMyContact.hero` and customer history's
@@ -335,7 +336,14 @@ no dialer twin. The campaign object (`AgencyCampaign`, served by the internal ha
 (BE-2, `AGENCY_DAILY_TARGET_CALLS_MIN` / `_MAX`), `agent_script?: AgencyAgentScript` (BE-8) and
 `phone_display?: AgencyPhoneDisplay` (AS9), columns of 0056; the last two reach the station on the
 dialer's bootstrap, the target only through My day. `call_tones?: boolean` (AS24, column of 0103,
-default `true`) also reaches the station on the bootstrap. My day (`my-day.ts`,
+default `true`) also reaches the station on the bootstrap. `agent_visibility?: AgencyAgentVisibility`
+(docs/decisions.md AV, column of 0104, `NOT NULL DEFAULT '{}'`, every key optional: a missing key
+reads as its default, an unknown value as its strictest choice) is enforced by the server on what it sends agents; it reaches no client as a setting
+except the campaign object itself. The dialer's `AgencyPriorAttempt` gains optional `attempt_id`,
+`call_type`, `agent_name`, `by_me` and `can_play` (AV4, AV6); the console's `AgencyMyContactsSummary`
+gains `outcome_filter?` (`AgencyMyOutcomeFilter`, AV8) and `phone_display?` (AV3, AV14), `AgencyMyContact` `last_by_me?` (AV5), its `AgencyMyContactsQuery`
+`last_disposition?`, and the customer-history call entries `agent_play?` (AV6). No console twin
+differs. My day (`my-day.ts`,
 `GET /proxy/agency/my-day`, BE-1 to BE-3: `AgencyMyDay`, `AgencyMyDayTarget`, `AgencyMyCallLater`,
 `AgencyMyCallLaterRow`, `AGENCY_MY_DAY_QUERY_ERROR_CODE`, `AGENCY_MY_CALL_LATER_ROWS_MAX`,
 `AGENCY_MY_DAY_TARGET_METRICS`, `AGENCY_MY_CALL_LATER_LEFT_GOES_TO`) is assembled by the public API

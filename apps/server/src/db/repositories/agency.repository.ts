@@ -497,3 +497,5 @@ export type {
   StyleWeekConversion,
   StyleWeekCounts,
 } from './agency/coaching-reads.js';
+export { AgencyAgentRecordingRepository, agencyAgentRecordingRepository } from './agency/agent-recording.repository.js';
+export type { AgentRecordingCall } from './agency/agent-recording.repository.js';

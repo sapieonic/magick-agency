@@ -181,9 +181,11 @@ export interface AgencyContextDisplay {
 /**
  * Agent station (AS9): how the station shows the customer's number, a campaign setting
  * (`agency_campaigns.phone_display`, 0056; default `full`, today's behaviour). `masked` shows
- * `98••• ••321` on every station screen, console and app. **A display choice, not a privacy
- * control:** the server still sends `phone_e164` in full (the soft phone and customer history need
- * it); hiding it on the server is later work (BE-7 step 2).
+ * `98••• ••321` on every station screen, console and app. Since AV3 (docs/decisions.md) the server
+ * enforces it too: an agent is sent the customer's number masked (the panel's `phone_e164`, My
+ * customers, My calls, the soft phone's contact and customer history's fields), never in full; a
+ * supervisor (`agency.supervise`) is sent it whole. The number an agent types on the soft phone and
+ * an inbound caller's own number stay in full (AV10).
  */
 export type AgencyPhoneDisplay = 'full' | 'masked';
 
@@ -192,8 +194,18 @@ export const AGENCY_PHONE_DISPLAYS = ['full', 'masked'] as const satisfies reado
 const _allPhoneDisplaysListed: AllListed<AgencyPhoneDisplay, typeof AGENCY_PHONE_DISPLAYS> = true;
 void _allPhoneDisplaysListed;
 
-/** The campaign's `phone_display` when it sets none, and the station's reading of an absent or unknown one. */
+/** The campaign's `phone_display` when it sets none: how {@link agencyPhoneDisplayOf} reads an absent one. */
 export const AGENCY_PHONE_DISPLAY_DEFAULT: AgencyPhoneDisplay = 'full';
+
+/**
+ * THE reading of a campaign's stored `phone_display` (AV16, fail closed), the server's and the
+ * console's Settings form alike: absent (`undefined`) is {@link AGENCY_PHONE_DISPLAY_DEFAULT}; any
+ * value this build does not know, `null` included, is `masked`, so a save cannot unmask a number.
+ */
+export function agencyPhoneDisplayOf(value: unknown): AgencyPhoneDisplay {
+  if (value === undefined) return AGENCY_PHONE_DISPLAY_DEFAULT;
+  return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : 'masked';
+}
 
 /**
  * A break reason offered to the agent. Phase 1 does not implement `break`
@@ -448,7 +460,8 @@ export interface AgencySessionBootstrap {
   /**
    * Agent station (AS9): how the station shows the customer's number on this campaign. Absent (an
    * older server) or a value the client does not know reads as `full`
-   * ({@link AGENCY_PHONE_DISPLAY_DEFAULT}). The number itself is still sent in full.
+   * ({@link AGENCY_PHONE_DISPLAY_DEFAULT}). Since AV3 the server sends an agent the number already
+   * masked on a `masked` campaign.
    */
   phone_display?: AgencyPhoneDisplay;
   /**

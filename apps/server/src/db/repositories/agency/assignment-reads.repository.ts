@@ -111,6 +111,8 @@ interface MyContactRaw {
   last_disposition: string | null;
   next_attempt_at: Date;
   last_attempt_at: Date | null;
+  /** The latest attempt was this agent's (AV5); absent on a row read by another statement. */
+  last_by_me?: boolean;
   hero: Array<{ name: string; value: string }>;
   retry_blocked: AgencyAgentRetryBlock | null;
   agent_retry_rounds_used: number;
@@ -269,6 +271,13 @@ export class AgencyAssignmentReadRepository {
     buckets?: AgencyMyContactBucket[];
     phone?: PhoneFilter;
     q?: string;
+    /** AV8: the contacts whose latest outcome is one of these codes (the route keeps it to the campaign's allowed ones). */
+    lastDispositions?: string[];
+    /**
+     * AV14: the hero columns `q` searches, when the agent may not see them all (the name alone under
+     * "Name only", no phone column on a campaign that masks numbers). Absent: every hero column.
+     */
+    qColumns?: readonly string[];
     after?: AgencyKeysetPosition;
     limit: number;
   }): Promise<AgencyKeysetPage<AgencyMyContact>> {
@@ -288,8 +297,12 @@ export class AgencyAssignmentReadRepository {
     ];
     if (input.buckets?.length) conditions.push(`${bucket} = ANY(${bind.add(input.buckets)}::text[])`);
     if (input.phone) conditions.push(phoneCondition(input.phone, 'c', bind));
+    if (input.lastDispositions?.length) {
+      conditions.push(`c.last_disposition = ANY(${bind.add(input.lastDispositions)}::varchar[])`);
+    }
     if (input.q) {
-      conditions.push(`EXISTS (SELECT 1 FROM unnest(${hero}::text[]) AS hq(name)
+      const searched = input.qColumns ? bind.add([...input.qColumns]) : hero;
+      conditions.push(`EXISTS (SELECT 1 FROM unnest(${searched}::text[]) AS hq(name)
                         WHERE strpos(lower(c.context ->> hq.name), lower(${bind.add(input.q)}::text)) > 0)`);
     }
     if (input.after) {
@@ -299,6 +312,8 @@ export class AgencyAssignmentReadRepository {
       `SELECT c.id, c.campaign_id, c.phone_e164, ${bucket} AS bucket, c.state, c.attempt_count,
               c.last_outcome, c.last_disposition, c.next_attempt_at,
               ${lastAttemptAt} AS last_attempt_at,
+              (ld.by_user IS NOT NULL AND ld.by_user = ${bind.add(input.userId)}::uuid
+                 AND ld.code IS NOT DISTINCT FROM c.last_disposition) AS last_by_me,
               (SELECT COALESCE(json_agg(json_build_object('name', h.name, 'value', c.context ->> h.name) ORDER BY h.ord), '[]'::json)
                  FROM unnest(${hero}::text[]) WITH ORDINALITY AS h(name, ord)
                 WHERE NULLIF(btrim(c.context ->> h.name), '') IS NOT NULL) AS hero,
@@ -312,12 +327,61 @@ export class AgencyAssignmentReadRepository {
                 ORDER BY c.next_attempt_at ASC, c.id ASC
                 LIMIT ${bind.add(input.limit + 1)}) c
          LEFT JOIN LATERAL (
-           SELECT max(a.created_at) AS at FROM agency_call_attempts a WHERE a.contact_id = c.id
+           -- The latest attempt (the retry block's and the list's "last called").
+           SELECT a.created_at AS at
+             FROM agency_call_attempts a
+            WHERE a.contact_id = c.id
+            ORDER BY a.created_at DESC
+            LIMIT 1
          ) la ON true
+         LEFT JOIN LATERAL (
+           -- AV5: who took the call whose outcome is the contact's latest: the latest outcome
+           -- written on any of its calls (dialler, soft phone, inbound), and the agent on that
+           -- call. last_by_me holds only when that code is still last_disposition; an
+           -- outcome whose call is not found is nobody's (fail closed).
+           SELECT x.by_user, x.code
+             FROM (
+               SELECT a.dispositioned_at AS at, s.agent_user_id AS by_user, a.disposition_code AS code
+                 FROM agency_call_attempts a
+                 LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
+                WHERE a.contact_id = c.id AND a.disposition_code IS NOT NULL
+               UNION ALL
+               SELECT m.dispositioned_at, m.agent_user_id, m.disposition_code
+                 FROM agency_manual_calls m
+                WHERE m.contact_id = c.id AND m.disposition_code IS NOT NULL
+               UNION ALL
+               -- By the caller's number first (an index), then the matched contact.
+               SELECT i.dispositioned_at, si.agent_user_id, i.disposition_code
+                 FROM agency_inbound_calls i
+                 LEFT JOIN agency_agent_sessions si ON si.id = i.session_id
+                WHERE i.tenant_id = c.tenant_id AND i.account_id = c.account_id AND i.from_e164 = c.phone_e164
+                  AND i.matched_contact_id = c.id AND i.disposition_code IS NOT NULL
+             ) x
+            ORDER BY x.at DESC NULLS LAST
+            LIMIT 1
+         ) ld ON true
         ORDER BY c.next_attempt_at ASC, c.id ASC`,
       bind.values,
     );
     return toKeysetPage(rows, input.limit, (r) => projectMyContact({ ...r, hero: ownContactHero(r.hero, campaign) }));
+  }
+
+  /**
+   * AV8: how many of the agent's contacts on the campaign have each of `codes` as their latest
+   * outcome (`last_disposition`), under the same owner predicate as {@link myContacts}. A code no
+   * contact has is absent from the map.
+   */
+  async myOutcomeCounts(campaign: Pick<AgencyCampaignRecord, 'id'>, userId: string, codes: readonly string[]): Promise<Map<string, number>> {
+    if (codes.length === 0) return new Map();
+    const { rows } = await getPool().query<{ code: string; n: number }>(
+      `SELECT c.last_disposition AS code, count(*)::int AS n
+         FROM agency_contacts c
+        WHERE c.campaign_id = $1::uuid AND c.assigned_user_id = $2::uuid
+          AND c.last_disposition = ANY($3::varchar[])
+        GROUP BY c.last_disposition`,
+      [campaign.id, userId, [...codes]],
+    );
+    return new Map(rows.map((r) => [r.code, r.n]));
   }
 }
 
@@ -350,6 +414,7 @@ export function projectMyContact(r: MyContactRaw): AgencyMyContact {
     last_disposition: r.last_disposition,
     next_attempt_at: iso(r.next_attempt_at)!,
     last_attempt_at: iso(r.last_attempt_at),
+    ...(r.last_by_me !== undefined ? { last_by_me: r.last_by_me } : {}),
     hero: r.hero,
     retry: {
       eligible: r.retry_blocked === null,

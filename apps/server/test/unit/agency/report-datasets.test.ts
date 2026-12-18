@@ -243,7 +243,7 @@ describe('the agent review\'s pure blocks', () => {
     expect(cells[key('dials')]).toBe(2);
   });
 
-  it('the calls sheet: self masks the phone and has no recording or sentiment cells (RP5, RP7)', () => {
+  it('the calls sheet: self masks the phone by the station\'s rule (RP7, AV3) and has no recording or sentiment cells (RP5)', () => {
     const row: ReportAgentCallRow = {
       at: T('2026-11-03T10:00:00Z'), id: 'x', origin: 'campaign', campaign_id: 'c', campaign_name: 'Spring', phone: '+919812345678',
       outcome: 'connected', disposition_code: 'sale', talk_s: 61.4, wrapup_s: 9.6, redial_number: 0, callback_at: null,
@@ -252,7 +252,7 @@ describe('the agent review\'s pure blocks', () => {
     const catalog = () => [{ code: 'sale', label: 'Sale', is_success: true }] as never;
     const self = agentCallCells(row, false, catalog);
     expect(self).toHaveLength(agentCallColumns(false).length);
-    expect(self).toEqual(['2026-11-03T10:00:00.000Z', 'Campaign', 'Spring', '****5678', 'Connected', 'sale', 'Sale', 61, 10, 0, null]);
+    expect(self).toEqual(['2026-11-03T10:00:00.000Z', 'Campaign', 'Spring', '98••• ••678', 'Connected', 'sale', 'Sale', 61, 10, 0, null]);
     expect(agentCallColumns(false).map((c) => c.key)).not.toEqual(expect.arrayContaining(['recorded']));
     const sup = agentCallCells(row, true, catalog);
     expect(sup).toHaveLength(agentCallColumns(true).length);

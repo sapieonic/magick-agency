@@ -593,11 +593,32 @@ export function customerCard(
 export interface LastCallRow {
   key: string;
   date: string | null;
+  /** What Agents can see AV4: the time of day (`3:00 PM`), when the call has a time. */
+  time?: string | null;
+  /** AV4: the call's type in words (`Dialler`, `Soft phone`, `Inbound`); absent from an older server. */
+  type?: string | null;
+  /** AV4: who took it: `You`, their name, or null. */
+  who?: string | null;
   outcome: string;
   detail: string | null;
+  /**
+   * AV6: the agent may play this call's recording (`GET /proxy/agency/my-recordings/…`). Absent
+   * when the campaign does not allow it.
+   */
+  play?: { callType: 'dialler' | 'soft_phone' | 'inbound'; callId: string };
 }
 
-/** Up to `limit` earlier calls, newest first, in the station's words. */
+/** AV4: the words for each call type the panel's history names. */
+export const PRIOR_CALL_TYPE_WORDS: Readonly<Record<string, string>> = {
+  dialler: 'Dialler',
+  soft_phone: 'Soft phone',
+  inbound: 'Inbound',
+};
+
+/**
+ * Earlier calls, newest first, in the station's words: up to `limit` (Infinity: every one the
+ * server sent; it decides how many by the campaign's "Call history", AV4).
+ */
 export function lastCallRows(
   attempt: Pick<AgencyReservedAttempt, 'campaign_id' | 'prior_attempts'>,
   catalog: readonly AgencyDisposition[] | undefined,
@@ -619,11 +640,20 @@ export function lastCallRows(
       ? `${p.promise_amount ? `${promisedAmount(p.promise_amount) ?? p.promise_amount} on ` : 'On '}${calendarDay(p.promise_date)}`
       : null;
     const note = p.notes?.trim() ? `“${p.notes.trim()}”` : null;
+    const callType = p.call_type ?? null;
     return {
-      key: `${p.campaign_id}:${p.attempt_number}`,
+      key: p.attempt_id ?? `${p.campaign_id}:${p.attempt_number}`,
       date: Number.isFinite(at) ? dayMonth(at) : null,
+      ...(p.call_type !== undefined || p.agent_name !== undefined || p.by_me !== undefined
+        ? {
+          time: Number.isFinite(at) ? clockTime(at) : null,
+          type: callType ? PRIOR_CALL_TYPE_WORDS[callType] ?? null : null,
+          who: p.by_me ? 'You' : p.agent_name ?? null,
+        }
+        : {}),
       outcome: promise ? `${outcome} · ${promise}` : outcome,
       detail: note,
+      ...(p.can_play && p.attempt_id ? { play: { callType: callType === 'soft_phone' || callType === 'inbound' ? callType : 'dialler', callId: p.attempt_id } } : {}),
     };
   });
 }

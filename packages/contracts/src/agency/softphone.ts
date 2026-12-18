@@ -527,7 +527,8 @@ export interface AgencySoftphoneCampaign {
    * `agency_campaigns.phone_display`. A call tagged to it shows a matched contact's phone facts
    * by it (the dialled number stays as typed: the agent typed it). Absent (an older server) or a
    * value the client does not know reads as `full` ({@link AGENCY_PHONE_DISPLAY_DEFAULT}, AS18).
-   * The number itself is still sent in full.
+   * Since AV3 the server also sends the contact's details masked by it (the dialled number stays as
+   * typed, AV10).
    */
   phone_display?: AgencyPhoneDisplay;
 }

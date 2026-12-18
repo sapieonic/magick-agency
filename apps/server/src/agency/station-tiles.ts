@@ -12,8 +12,9 @@
  *    `resolveBreakReasons` does the same for break reasons), so the station falls back to its own
  *    picture and the bootstrap never carries a value the app cannot read.
  *  - **Phone display (AS9).** `phone_display`, `full` (the column default, today's behaviour) or
- *    `masked`: a display choice the station applies (the number is still sent in full). Refused
- *    when anything else; served on the session bootstrap ({@link phoneDisplayOf}).
+ *    `masked`. Since AV3 the server enforces it: an agent is sent the customer's number masked
+ *    (`agency/visibility/`). Refused when anything else; served on the session bootstrap
+ *    ({@link phoneDisplayOf}, which reads an unknown value as `masked`).
  *  - **Call tones (AS24).** `call_tones`, `true` (the column default, today's behaviour: each
  *    agent's own sound setting decides) or `false` (silent for every agent on the campaign).
  *    Refused when anything else, `null` included; served on the session bootstrap
@@ -21,8 +22,8 @@
  */
 import {
   AGENCY_CALL_TONES_DEFAULT,
-  AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PHONE_DISPLAYS,
+  agencyPhoneDisplayOf,
   AGENCY_TILE_ICONS,
   agencyTileIconOrNone,
   isAgencyTileIcon,
@@ -91,10 +92,14 @@ export function dispositionsWithKnownIcons(catalog: readonly AgencyDisposition[]
   });
 }
 
-/** AS9: the campaign's setting as the bootstrap serves it; anything unexpected reads as the default. */
-export function phoneDisplayOf(value: unknown): AgencyPhoneDisplay {
-  return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : AGENCY_PHONE_DISPLAY_DEFAULT;
-}
+/**
+ * AS9, AV3: the campaign's setting as the bootstrap serves it and the server enforces it. Not read
+ * at all (`undefined`: no campaign, or a row built without the column) is the default; anything
+ * else this build does not know, `null` included, is `masked` (fail closed: the column is NOT NULL
+ * and CHECKed, so only a newer build could store one). The contract's reading
+ * (`agencyPhoneDisplayOf`), shared with the console's Settings form so a save cannot unmask.
+ */
+export const phoneDisplayOf: (value: unknown) => AgencyPhoneDisplay = agencyPhoneDisplayOf;
 
 /** AS24: the campaign's setting as the bootstrap serves it, always a boolean; anything unexpected reads as the default. */
 export function callTonesOf(value: unknown): boolean {

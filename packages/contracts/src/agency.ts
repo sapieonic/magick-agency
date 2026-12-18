@@ -86,6 +86,12 @@
  * `AgencyCustomerFacts.more` (the row's other columns, which the agent opens under the card) and
  * `AgencyContextDisplay.more_hidden` (the columns More details leaves out), with
  * `AGENCY_MORE_DETAILS_MAX`. An older client ignores both.
+ *
+ * **What agents can see amendment (2026-12-17, docs/decisions.md AV).** Optional fields only,
+ * nothing renamed or removed: `AgencyPriorAttempt.attempt_id` / `.call_type` / `.agent_name` /
+ * `.by_me` / `.can_play` (`./agency/agent-visibility.ts`). The server now strips what a campaign
+ * hides from its agents, but never removes a key an old build requires (AS18): `phone_e164` is
+ * sent masked, `context` as `{}` or reduced, `prior_attempts` as `[]` or shortened.
  */
 
 export * from './agency/enums';
@@ -113,6 +119,7 @@ export * from './agency/floor-assist';
 export * from './agency/tile-icons';
 export * from './agency/customer-facts';
 export * from './agency/agent-script';
+export * from './agency/agent-visibility';
 export type { AgencyActionErrorCode, AgencySoftphoneErrorCode } from './errors';
 export type { AgencyFloorAssistErrorCode, AgencyFloorAssistErrorResponse } from './errors';
 export { AGENCY_FLOOR_ASSIST_ERROR_CODES } from './errors';

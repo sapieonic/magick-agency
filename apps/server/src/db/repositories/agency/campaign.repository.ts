@@ -20,6 +20,7 @@ import {
   AGENCY_CALL_TONES_DEFAULT,
   AGENCY_PHONE_DISPLAY_DEFAULT,
   AGENCY_PREDICTIVE_CAMPAIGN_DEFAULTS,
+  type AgencyAgentVisibility,
 } from '@magick-agency/contracts/agency';
 import type { AgencyCampaignTemplateSource } from '@magick-agency/contracts/api/agency/campaign-templates';
 import type {
@@ -144,6 +145,9 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
   // Agent station (AS24, 0103): whether the campaign's call tones play; an operator setting
   // patchable at any status, read by a session at join (the bootstrap).
   'call_tones',
+  // What agents can see (AV, 0104): an operator setting patchable at any status, replaced whole,
+  // read when an agent's frame or read is built (`src/agency/visibility/policy.ts`).
+  'agent_visibility',
   // Predictive dialling (0096, docs/predictive.md §5): operator settings. `dialling_mode` changes
   // only while draft or paused, and the conditions a predictive campaign needs are checked, by the
   // PATCH route (`predictive/conditions.ts`), not this allow-list; the others are patchable at any
@@ -165,7 +169,7 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
  */
 const CAMPAIGN_JSONB_COLUMNS: ReadonlySet<string> = new Set([
   'retry_policy', 'disposition_catalog', 'context_display', 'break_reasons', 'outcome_dispositions',
-  'agent_script', 'automation_rules',
+  'agent_script', 'automation_rules', 'agent_visibility',
 ]);
 
 /** The UPDATE for a patch (its patchable columns only), or null when it names none. */
@@ -206,6 +210,23 @@ export class AgencyCampaignRepository {
       [tenantId, accountId, [...ids]],
     );
     return new Map(rows.map((r) => [r.id, r.phone_display]));
+  }
+
+  /**
+   * AV14: the stored `phone_display` of each campaign of the account the agent has worked (a
+   * station session on it, which every attempt of theirs is reserved through), whatever its
+   * status: the campaigns `my-attempts` can list. Distinct values; the caller judges each by the
+   * policy (`masksNumbersFor`, an unknown value masking).
+   */
+  async agentCampaignPhoneDisplays(tenantId: string, accountId: string, userId: string): Promise<string[]> {
+    const { rows } = await getPool().query<{ phone_display: string }>(
+      `SELECT DISTINCT g.phone_display FROM agency_campaigns g
+        WHERE g.tenant_id = $1::uuid AND g.account_id = $2::uuid
+          AND EXISTS (SELECT 1 FROM agency_agent_sessions s
+                       WHERE s.campaign_id = g.id AND s.agent_user_id = $3::uuid)`,
+      [tenantId, accountId, userId],
+    );
+    return rows.map((r) => r.phone_display);
   }
 
   /**
@@ -255,6 +276,8 @@ export class AgencyCampaignRepository {
     phone_display?: AgencyPhoneDisplay;
     /** Agent station (0103, AS24). Omitted ⇒ `true`, the column DEFAULT (`AGENCY_CALL_TONES_DEFAULT`). */
     call_tones?: boolean;
+    /** What agents can see (0104, AV), already checked. Omitted ⇒ `{}`, the column DEFAULT (every key its default). */
+    agent_visibility?: AgencyAgentVisibility;
     /** Agent station (0056, BE-8), already normalised (`normalizeAgentScript`). Omitted ⇒ `{}`, no script. */
     agent_script?: unknown;
     /** Campaign templates (0067, CT9): the template it was made from. Omitted or null ⇒ NULL, made without one. */
@@ -295,7 +318,7 @@ export class AgencyCampaignRepository {
     const { rows } = await (opts.client ?? getPool()).query<AgencyCampaignRecord>(
       `INSERT INTO agency_campaigns
          (${CAMPAIGN_INSERT_COLUMNS_SQL}, daily_target_calls, phone_display, agent_script, template_source,
-          automation_rules, call_tones)
+          automation_rules, call_tones, agent_visibility)
        VALUES ($1,$2,$3,$4,$5::varchar,
                $6::time,$7::time,$8::smallint[],$9::varchar,
                $10::integer,$11::boolean,COALESCE($12,'{}')::jsonb,COALESCE($13,'[]')::jsonb,
@@ -307,7 +330,7 @@ export class AgencyCampaignRepository {
                $33::varchar,$34::double precision,$35::double precision,$36::integer,
                $37::varchar,$38::boolean,
                $39::integer,$40::varchar,COALESCE($41::jsonb,'{}'::jsonb),$42::jsonb,
-               COALESCE($43::jsonb,'[]'::jsonb),$44::boolean)
+               COALESCE($43::jsonb,'[]'::jsonb),$44::boolean,COALESCE($45::jsonb,'{}'::jsonb))
        RETURNING *`,
       [
         input.tenant_id, input.account_id, input.name, input.caller_ids,
@@ -371,6 +394,9 @@ export class AgencyCampaignRepository {
         // Agent station (0103, AS24): outside the shared column list like the station's other
         // settings. Omitted ⇒ `true`, the column DEFAULT, from the contract's one constant.
         input.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
+        // What agents can see (0104, AV): outside the shared column list like the station's other
+        // settings. Omitted ⇒ `{}`, the column DEFAULT: every key its default.
+        input.agent_visibility !== undefined ? JSON.stringify(input.agent_visibility) : null,
       ],
     );
     return rows[0]!;

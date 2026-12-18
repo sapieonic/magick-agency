@@ -105,6 +105,53 @@ void main() {
       expect(a.priorAttempts[1].campaignName, 'Q3 Winback');
     });
 
+    test('what agents can see (AV4, AV6): who took an earlier call, and whether it may be played', () {
+      final a = sample<ReservedFrame>('reserved').attempt;
+      expect(a.priorAttempts[0].attemptId, '5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b');
+      expect(a.priorAttempts[0].callType, 'dialler');
+      expect(a.priorAttempts[0].agentName, 'Priya Nair');
+      expect(a.priorAttempts[0].byMe, isTrue);
+      expect(a.priorAttempts[0].canPlay, isTrue);
+      // An older server sends none of them: null and false, and the row still decodes.
+      expect(a.priorAttempts[1].attemptId, isNull);
+      expect(a.priorAttempts[1].agentName, isNull);
+      expect(a.priorAttempts[1].byMe, isFalse);
+      expect(a.priorAttempts[1].canPlay, isFalse);
+    });
+
+    test('an earlier call\'s type is part of its identity: equal rows hash alike, a different type is a different row', () {
+      final frame = fixture('station.json', 'reserved');
+      final attempt = frame['attempt']! as Map<String, Object?>;
+      final row = (attempt['prior_attempts']! as List<Object?>)[0]! as Map<String, Object?>;
+      PriorAttempt decodeRow(Map<String, Object?> r) => decodeAs<ReservedFrame>(jsonEncode({
+        ...frame,
+        'attempt': {...attempt, 'prior_attempts': [r]},
+      })).attempt.priorAttempts.single;
+      final a = decodeRow(row);
+      final b = decodeRow(row);
+      expect(a, b);
+      expect(a.hashCode, b.hashCode);
+      final other = decodeRow({...row, 'call_type': 'inbound'});
+      expect(other, isNot(a));
+      expect(other.hashCode, isNot(a.hashCode));
+    });
+
+    test('what agents can see (AV2, AV3): a masked number, an empty context and no history still decode', () {
+      final frame = fixture('station.json', 'reserved');
+      final a = decodeAs<ReservedFrame>(jsonEncode({
+        ...frame,
+        'attempt': {
+          ...(frame['attempt']! as Map<String, Object?>),
+          'phone_e164': '98••• ••109',
+          'context': <String, Object?>{},
+          'prior_attempts': <Object?>[],
+        },
+      })).attempt;
+      expect(a.phoneE164, '98••• ••109');
+      expect(a.context, isEmpty);
+      expect(a.priorAttempts, isEmpty);
+    });
+
     test('promise to pay (PT9): the contact\'s latest promise and the attempt that recorded it', () {
       final a = sample<ReservedFrame>('reserved_promise').attempt;
       expect(a.promise, ContactPromise(date: '2026-11-18', amount: '12500.00', state: PromiseState.dueToday));
