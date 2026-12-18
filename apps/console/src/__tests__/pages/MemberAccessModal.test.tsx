@@ -24,7 +24,8 @@ vi.mock('../../api/users', () => ({
 }));
 
 import { MemberAccessModal } from '../../pages/team/MemberAccessModal';
-import { accessActingSeat, accountsLost, assignableAccessRoles, bodyFrom, draftFrom, namesInWords } from '../../pages/team/accountAccess';
+import { accessActingSeat, accountsLost, assignableAccessRoles, bodyFrom, draftFrom } from '../../pages/team/accountAccess';
+import { joinAnd } from '../../utils/agencyCampaignConfigForm';
 import { ApiError } from '../../api/client';
 import type { MemberAccessResponse, TenantMember } from '../../types/team';
 import type { Role } from '../../types/auth';
@@ -241,9 +242,9 @@ describe('accountAccess helpers', () => {
   });
 
   it('joins names in plain English', () => {
-    expect(namesInWords(['A'])).toBe('A');
-    expect(namesInWords(['A', 'B'])).toBe('A and B');
-    expect(namesInWords(['A', 'B', 'C'])).toBe('A, B and C');
+    expect(joinAnd(['A'])).toBe('A');
+    expect(joinAnd(['A', 'B'])).toBe('A and B');
+    expect(joinAnd(['A', 'B', 'C'])).toBe('A, B and C');
   });
 });
 

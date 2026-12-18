@@ -6,6 +6,7 @@ import type {
   UpdateMemberAccessBody,
 } from '../../types/team';
 import type { Membership, Role } from '../../types/auth';
+import { CHANGE_ROLES } from './teamRoles';
 
 /**
  * The Account access panel's rules on the console side (docs/decisions.md AX4–AX10). The
@@ -21,8 +22,8 @@ export interface AccessDraft {
   seats: Record<string, AccessRole>;
 }
 
-/** Roles in the order the picker offers them, highest first. */
-const ACCESS_ROLES: readonly AccessRole[] = ['tenant_admin', 'account_admin', 'operator', 'viewer', 'agent'];
+/** Roles in the order the picker offers them, highest first: Change role's list. */
+const ACCESS_ROLES = CHANGE_ROLES.map((r) => r.value as AccessRole);
 
 /**
  * The roles `callerRole` may give. A supervisor (`account_admin`) gives `agent` only
@@ -101,12 +102,6 @@ export function accountsLost(
 /** Whether the draft differs from what the server holds. */
 export function draftChanged(access: MemberAccessResponse, draft: AccessDraft, fallbackRole: AccessRole): boolean {
   return JSON.stringify(bodyFrom(draft)) !== JSON.stringify(bodyFrom(draftFrom(access, fallbackRole)));
-}
-
-/** "Collections North", "North and South", "North, South and West". */
-export function namesInWords(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
 /** Why the panel cannot be changed, in words (the server's refusals, AX6–AX8). */

@@ -20,10 +20,11 @@ import {
   inviterScope,
   type InviteAccountChoice,
 } from './inviteScope';
+import { INVITE_ROLES } from './teamRoles';
 import styles from './TeamPage.module.css';
 
 /** The roles an invite seat may carry, highest first (the server takes `account_admin` and below). */
-const INVITE_SEAT_ROLES: AccessRole[] = ['account_admin', 'operator', 'viewer', 'agent'];
+const INVITE_SEAT_ROLES = INVITE_ROLES.map((r) => r.value as AccessRole);
 
 export interface InviteModalProps {
   /** Dismiss without having created anything. */

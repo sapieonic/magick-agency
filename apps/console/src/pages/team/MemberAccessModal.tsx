@@ -7,6 +7,8 @@ import { useTenant } from '../../contexts/TenantContext';
 import { useAccounts } from '../../hooks/useAccounts';
 import { getMemberAccess, updateMemberAccess } from '../../api/users';
 import { errorCode } from '../../utils/agencyErrors';
+import { joinAnd } from '../../utils/agencyCampaignConfigForm';
+import { getErrorMessage } from '@magick-agency/web-ui/errors';
 import type { AccessRole, MemberAccessErrorCode, MemberAccessResponse, TenantMember } from '../../types/team';
 import type { Role } from '../../types/auth';
 import { AccountSeatsPicker } from './AccountSeatsPicker';
@@ -18,7 +20,6 @@ import {
   bodyFrom,
   draftChanged,
   draftFrom,
-  namesInWords,
   type AccessDraft,
 } from './accountAccess';
 import { getRoleLabel } from './teamRoles';
@@ -70,7 +71,7 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
         setAccess(res);
         setDraft(draftFrom(res, fallbackRole));
       })
-      .catch((err: unknown) => setLoadError(err instanceof Error ? err.message : 'Could not load this person’s access.'));
+      .catch((err: unknown) => setLoadError(getErrorMessage(err, 'Could not load this person’s access.')));
   }, [tenantId, headerAccount, member.user.id, fallbackRole]);
 
   useEffect(load, [load]);
@@ -106,7 +107,7 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
       onSaved(`Saved ${name}’s account access.`);
     } catch (err) {
       const code = refusalOf(err);
-      setSaveError(code ? ACCESS_REFUSAL_WORDS[code] : err instanceof Error ? err.message : 'Could not save.');
+      setSaveError(code ? ACCESS_REFUSAL_WORDS[code] : getErrorMessage(err, 'Could not save.'));
     } finally {
       setSaving(false);
     }
@@ -128,7 +129,7 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
       return (
         <>
           <p className={styles.accessNote} data-testid="access-readonly">
-            {name} can open: {namesInWords(held) || 'no accounts you can see'}.
+            {name} can open: {joinAnd(held) || 'no accounts you can see'}.
           </p>
           <p className={styles.accessNote} data-testid="access-readonly-reason">
             {access.reason ? ACCESS_REFUSAL_WORDS[access.reason] : 'You can’t change this person’s access.'}
@@ -197,7 +198,7 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
         )}
         {lost.length > 0 && !emptyRefused && (
           <p className={styles.accessWarning} role="status" data-testid="access-loss-warning">
-            {name} will lose {namesInWords(lost)} when you save. If they have that account open, they move
+            {name} will lose {joinAnd(lost)} when you save. If they have that account open, they move
             to an account they still have on their next page load. A call already in progress finishes first.
           </p>
         )}

@@ -4,6 +4,7 @@ import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { useTenant } from '../../contexts/TenantContext';
 import { renameAccount } from '../../api/accounts';
 import { errorCode } from '../../utils/agencyErrors';
+import { getErrorMessage } from '@magick-agency/web-ui/errors';
 import type { Account } from '../../types/auth';
 import styles from './AccountsPage.module.css';
 
@@ -63,7 +64,7 @@ export function RenameAccountRow({ account, others, onCancel, onRenamed }: Renam
       onRenamed(await renameAccount(tenantId, account.id, name.trim()));
     } catch (err) {
       const code = errorCode(err) as RenameAccountErrorCode | null;
-      setServerError(code && code in REFUSAL_WORDS ? REFUSAL_WORDS[code] : err instanceof Error ? err.message : 'Could not rename the account.');
+      setServerError(code && code in REFUSAL_WORDS ? REFUSAL_WORDS[code] : getErrorMessage(err, 'Could not rename the account.'));
       setSaving(false);
     }
   };
