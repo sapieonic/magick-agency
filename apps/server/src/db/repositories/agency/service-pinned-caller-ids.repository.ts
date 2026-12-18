@@ -12,9 +12,13 @@
  * (`LIVE_CAMPAIGN`: draft, running, paused, stopping): a completed or stopped campaign never
  * dials again.
  *
- * `phone_numbers.phone_number` is unique, so each pinned caller ID names one credential.
+ * A caller ID is matched to the inventory by its digits (AN15, `phone-digits.ts`), as the dial
+ * matches it: a stored "919876543210" or "+91 98765 43210" of a pinned "+919876543210" is that
+ * number, never dialled, and removed here. Each pinned caller ID is named in the campaign's own
+ * spelling, with one credential (the first by number when several rows share its digits).
  */
 import { getPool } from '@magick-agency/db';
+import { digitsSql } from '@magick-agency/db/repositories/phone-digits';
 import { LIVE_CAMPAIGN } from '@magick-agency/db/repositories/live-campaign';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import type { PoolClient } from 'pg';
@@ -48,14 +52,19 @@ export interface ServiceCampaignPinnedCallerIds {
   remaining: string[];
 }
 
-/** The pinned numbers among `numbers`, with their credentials, by number. */
+/**
+ * The pinned numbers among `numbers` (matched by digits, AN15), each in its spelling in
+ * `numbers`, with its credential, by number.
+ */
 const PINNED_AMONG_SQL = `
-  SELECT p.phone_number::text AS phone_number, p.telephony_credential_id::text AS telephony_credential_id,
+  SELECT DISTINCT ON (n.num)
+         n.num AS phone_number, p.telephony_credential_id::text AS telephony_credential_id,
          tc.label AS credential_label, tc.tenant_id::text AS credential_tenant_id
-    FROM phone_numbers p
+    FROM unnest($1::text[]) AS n(num)
+    JOIN phone_numbers p ON ${digitsSql('p.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
     LEFT JOIN telephony_credentials tc ON tc.id = p.telephony_credential_id
-   WHERE p.phone_number = ANY($1::text[]) AND p.telephony_credential_id IS NOT NULL
-   ORDER BY p.phone_number`;
+   WHERE p.telephony_credential_id IS NOT NULL
+   ORDER BY n.num, p.phone_number`;
 
 /** What {@link AgencyServicePinnedCallerIdRepository.removePinnedCallerIds} did with one campaign. */
 export type PinnedCallerIdRemoval =
@@ -82,13 +91,19 @@ export class AgencyServicePinnedCallerIdRepository {
               c.tenant_id::text AS tenant_id, t.name AS tenant_name,
               c.account_id::text AS account_id, a.name AS account_name, c.caller_ids,
               json_agg(json_build_object(
-                'phone_number', p.phone_number, 'telephony_credential_id', p.telephony_credential_id,
+                'phone_number', p.num, 'telephony_credential_id', p.telephony_credential_id,
                 'credential_label', tc.label, 'credential_tenant_id', tc.tenant_id
-              ) ORDER BY p.phone_number) AS pinned
+              ) ORDER BY p.num) AS pinned
          FROM agency_campaigns c
          JOIN tenants t ON t.id = c.tenant_id
          LEFT JOIN accounts a ON a.id = c.account_id
-         JOIN phone_numbers p ON p.phone_number = ANY(c.caller_ids) AND p.telephony_credential_id IS NOT NULL
+         JOIN LATERAL (
+           SELECT DISTINCT ON (cid.num) cid.num, pn.telephony_credential_id
+             FROM unnest(c.caller_ids) AS cid(num)
+             JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('cid.num')} AND ${digitsSql('cid.num')} <> ''
+            WHERE pn.telephony_credential_id IS NOT NULL
+            ORDER BY cid.num, pn.phone_number
+         ) p ON true
          LEFT JOIN telephony_credentials tc ON tc.id = p.telephony_credential_id
         WHERE c.telephony_credential_id IS NULL
           AND c.status IN ${LIVE_CAMPAIGN}
