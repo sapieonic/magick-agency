@@ -384,12 +384,13 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         product_name: productNameFor(invite.role),
         expires_at: invite.expires_at,
         /**
-         * Off the MEMBERSHIP's role, which this handler has just read, rather
-         * than `invite.role` — the same value the claim decides on, so the page
-         * cannot promise a flexible claim that the button then refuses (or the
-         * reverse) for somebody whose role changed after the mail went out. No
-         * new disclosure: it is a function of a role the caller can already see
-         * one field up, give or take that change.
+         * Off the STRONGEST active seat the invited person holds in the tenant
+         * (`claimNeedsInvitedAddress`, AX13), rather than `invite.role` — the same
+         * rule the claim decides on, so the page cannot promise a flexible claim
+         * that the button then refuses (or the reverse) for somebody whose seats
+         * changed after the mail went out. It discloses one bit: that the person
+         * holds a supervisor's seat or above somewhere in this organisation, which
+         * the role one field up already says in the ordinary case.
          */
         requires_matching_address: await claimNeedsInvitedAddress(membership),
       },
