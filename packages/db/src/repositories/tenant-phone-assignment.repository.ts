@@ -284,6 +284,13 @@ export class TenantPhoneAssignmentRepository {
    * `credentialId`: active numbers synced to that credential (0019), assigned to the
    * tenant and available to the account (the `findAvailableForAccount` rule). A
    * campaign pinned to the credential may name only these as caller IDs.
+   *
+   * Matched by digits (AN15), answered in the caller's own spelling of each number. Only the
+   * rows ON THIS CREDENTIAL are judged, and every one of them must allow the number (two
+   * spellings of one number on the credential: the strictest wins). A row with the same digits
+   * on another carrier account (the service's inventory, another credential) is not this
+   * carrier account's number and never vetoes it, with one exception: a row of the organisation
+   * dedicated to other accounts refuses the number on any carrier account (AN5).
    */
   async findCredentialNumbersForAccount(
     tenantId: string,
@@ -292,20 +299,20 @@ export class TenantPhoneAssignmentRepository {
     phoneNumbers: readonly string[],
   ): Promise<string[]> {
     if (phoneNumbers.length === 0) return [];
-    // Matched by digits (AN15), answered in the caller's own spelling of each number. A number
-    // is allowed only when every inventory row with its digits allows it: a formatting variant
-    // of a number the account may not use is never let through by another row.
     const pool = getPool();
     const result = await pool.query<{ phone_number: string }>(
       `SELECT n.num AS phone_number
          FROM unnest($4::varchar[]) AS n(num)
-         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')}
-         LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1
+         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')} AND pn.telephony_credential_id = $3::uuid
+         LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid
+        WHERE NOT EXISTS (
+                SELECT 1
+                  FROM phone_numbers twin
+                  JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = twin.id AND tpa.tenant_id = $1::uuid
+                 WHERE ${digitsMatchSql('twin.phone_number', 'n.num')} AND ${dedicatedElsewhereSql('$2::uuid')}
+              )
         GROUP BY n.num
-       HAVING bool_and(
-                tpa.id IS NOT NULL AND pn.telephony_credential_id = $3 AND pn.status = 'active'
-                AND ${servesAccountSql('$2')}
-              )`,
+       HAVING bool_and(tpa.id IS NOT NULL AND pn.status = 'active' AND ${servesAccountSql('$2::uuid')})`,
       [tenantId, accountId, credentialId, [...new Set(phoneNumbers)]],
     );
     return result.rows.map((r) => r.phone_number);

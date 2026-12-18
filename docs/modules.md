@@ -386,7 +386,7 @@ transaction), `docs/operations.md`. The CR9 clean-up's repository
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/integration/agency/service-caller-ids.test.ts` (AN5 always, AN2 behind the switch and per carrier, digits, CR9 standing, `retired` and `not_in_inventory` on a tenant's account, the retry's inherited pool) | 24 |
+| `apps/server/test/integration/agency/service-caller-ids.test.ts` (AN5 always, AN2 behind the switch and per carrier, digits, CR9 standing, `retired` and `not_in_inventory` on a tenant's account, a twin on another carrier account judged by the campaign's own carrier account's rows, the retry's inherited pool) | 32 |
 | `apps/server/test/integration/api/organisation-numbers.e2e.test.ts` (the real middleware: list, edit, defaults, impact by digits, upper-case ids, the inbound route refused, detached with `detached_by` or moved, races, audit, who may) | 23 |
 | `apps/server/test/integration/scripts/report-service-campaign-caller-ids.test.ts` (what it lists and why, per carrier, as the dial reads, digits, its read-only transaction) | 7 |
 | `apps/server/test/integration/scripts/cleanup-service-campaign-pinned-caller-ids.test.ts` (the CR9 clean-up, formatting variants included) | 6 |

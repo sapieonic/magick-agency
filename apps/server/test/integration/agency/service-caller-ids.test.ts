@@ -330,6 +330,110 @@ describe('on the organisation’s own carrier account, the standing tells a reti
   });
 });
 
+describe('a number with a twin on another carrier account is judged by the campaign’s own carrier account’s rows (AN15)', () => {
+  // The service's row and the organisation's own: one number's digits, spelled two ways, two rows.
+  const SERVICE_SPELLING = '919876543210';
+  const OWN_SPELLING = '+919876543210';
+  let credentialId: string;
+  let serviceAssignment: string;
+  let ownAssignment: string;
+  let providerId: string;
+
+  beforeEach(async () => {
+    const pool = await db();
+    const { rows: [provider] } = await pool.query<{ id: string }>(`SELECT id FROM telephony_providers WHERE name = 'voicelink'`);
+    providerId = provider!.id;
+    serviceAssignment = await number(SERVICE_SPELLING, providerId);
+    const { rows: [cred] } = await pool.query<{ id: string }>(
+      `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Own', 'acct-own') RETURNING id`, [TENANT]);
+    credentialId = cred!.id;
+    const { rows: [pn] } = await pool.query<{ id: string }>(
+      `INSERT INTO phone_numbers (phone_number, provider_id, telephony_credential_id) VALUES ($1, $2, $3) RETURNING id`,
+      [OWN_SPELLING, provider!.id, credentialId]);
+    const { rows: [tpa] } = await pool.query<{ id: string }>(
+      `INSERT INTO tenant_phone_assignments (tenant_id, phone_number_id) VALUES ($1, $2) RETURNING id`, [TENANT, pn!.id]);
+    ownAssignment = tpa!.id;
+    invalidateDialableCallerIds();
+  });
+
+  const onOwnAccount = async (callerIds: string[]) => (await (await db()).query(
+    `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, telephony_provider, telephony_credential_id)
+     VALUES ($1, $2, 'Own account', $3, 'voicelink', $4) RETURNING *`,
+    [TENANT, ACCOUNT, callerIds, credentialId])).rows[0];
+  const createOnOwnAccount = (callerIds: string[]) => app.inject({
+    method: 'POST', url: '/api/v1/agency-campaigns', headers: HEADERS,
+    payload: { name: 'C', telephony_provider: 'voicelink', telephony_credential_id: credentialId, caller_ids: callerIds },
+  });
+
+  // The twin as it may stand: the organisation's on the service's account, in the service's
+  // inventory only (unassigned), retired, another organisation's, or on another carrier account
+  // of the organisation. None of them is a row of this carrier account, so none is a veto.
+  const TWINS: Array<[string, () => Promise<void>]> = [
+    ['the organisation’s, on the service’s account', async () => {}],
+    ['in the service’s inventory only', async () => {
+      await (await db()).query(`DELETE FROM tenant_phone_assignments WHERE id = $1`, [serviceAssignment]);
+    }],
+    ['retired', async () => {
+      await (await db()).query(`UPDATE phone_numbers SET status = 'retired' WHERE phone_number = $1`, [SERVICE_SPELLING]);
+    }],
+    ['another organisation’s', async () => {
+      const pool = await db();
+      const other = randomUUID();
+      await pool.query(`INSERT INTO tenants (id, name, slug) VALUES ($1, 'Other', $2)`, [other, `o-${other.slice(0, 8)}`]);
+      await pool.query(`UPDATE tenant_phone_assignments SET tenant_id = $2 WHERE id = $1`, [serviceAssignment, other]);
+    }],
+    ['on another carrier account of the organisation', async () => {
+      const pool = await db();
+      await pool.query(`DELETE FROM tenant_phone_assignments WHERE id = $1`, [serviceAssignment]);
+      await pool.query(
+        `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Second', 'acct-second')`, [TENANT]);
+      await pool.query(
+        `INSERT INTO phone_numbers (phone_number, provider_id, telephony_credential_id)
+         SELECT '+91 98765 43210', $1, id FROM telephony_credentials WHERE account_ref = 'acct-second'`, [providerId]);
+    }],
+  ];
+
+  it.each(TWINS)('on the organisation’s own carrier account, takes and dials its number when the twin is %s', async (_, arrange) => {
+    await arrange();
+    invalidateDialableCallerIds();
+    expect((await createOnOwnAccount([OWN_SPELLING])).statusCode).toBe(201);
+    const row = await onOwnAccount([OWN_SPELLING]);
+    expect(await dialableCallerIds(row)).toEqual([OWN_SPELLING]);
+    expect(await callerIdStanding(row)).toEqual([{ phone_number: OWN_SPELLING, dialable: true }]);
+  });
+
+  it('still refuses it when the twin is dedicated to other accounts (AN5)', async () => {
+    await tag(serviceAssignment, OTHER_ACCOUNT);
+    const res = await createOnOwnAccount([OWN_SPELLING]);
+    expect(res.statusCode, res.body).toBe(400);
+    const row = await onOwnAccount([OWN_SPELLING]);
+    expect(await dialableCallerIds(row)).toEqual([]);
+    expect(await callerIdStanding(row)).toEqual([{ phone_number: OWN_SPELLING, dialable: false, reason: 'other_accounts' }]);
+  });
+
+  it('still refuses it when its own row is dedicated to other accounts, whatever the service’s twin is', async () => {
+    await tag(ownAssignment, OTHER_ACCOUNT);
+    const row = await onOwnAccount([OWN_SPELLING]);
+    expect(await dialableCallerIds(row)).toEqual([]);
+    expect(await callerIdStanding(row)).toEqual([{ phone_number: OWN_SPELLING, dialable: false, reason: 'other_accounts' }]);
+  });
+
+  it('on the service’s carrier account, the pinned twin still refuses the service’s spelling (CR9)', async () => {
+    const res = await create([SERVICE_SPELLING]);
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.body).toContain(`cannot use a number of an organisation’s own carrier account; not: ${SERVICE_SPELLING}`);
+    const { rows: [row] } = await (await db()).query(
+      `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, telephony_provider)
+       VALUES ($1, $2, 'Service account', ARRAY[$3, $4], 'voicelink') RETURNING *`,
+      [TENANT, ACCOUNT, SHARED, SERVICE_SPELLING]);
+    expect(await dialableCallerIds(row)).toEqual([SHARED]);
+    expect(await callerIdStanding(row)).toEqual([
+      { phone_number: SHARED, dialable: true },
+      { phone_number: SERVICE_SPELLING, dialable: false, reason: 'own_carrier_account' },
+    ]);
+  });
+});
+
 describe('a retry leaves out an inherited number its account may no longer dial (AN6)', () => {
   const retry = (id: string, payload: Record<string, unknown>) =>
     app.inject({ method: 'POST', url: `/api/v1/agency-campaigns/${id}/retry`, headers: HEADERS, payload });
