@@ -430,6 +430,8 @@ describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', 
     await pool().query(`UPDATE agency_campaigns SET phone_display = 'masked', agent_visibility = '{}'::jsonb WHERE id = $1`, [ONE()]);
     const masked = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=98111`, A(), floor);
     expect(masked.statusCode).toBe(400);
+    // The summary says so, whatever rows the list holds (the console asks before it sends).
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts/summary?campaign_id=${ONE()}`, A(), floor)).json().phone_display).toBe('masked');
     expect(JSON.stringify((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor)).json())).not.toContain('9811122233');
   });
 
@@ -444,6 +446,7 @@ describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', 
     expect(rows.find((r) => r['id'] === own)).toMatchObject({ last_disposition: 'voicemail', last_by_me: true });
     const summary = await call(app(), 'GET', `/proxy/agency/my-contacts/summary?campaign_id=${ONE()}`, A(), floor);
     expect(summary.json().outcome_filter).toBeNull();
+    expect(summary.json().phone_display).toBe('full');
   });
 });
 
