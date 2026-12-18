@@ -2544,7 +2544,9 @@ Set once in the repository settings, not in code:
 Before AN2 (`docs/decisions.md`), a campaign on the service's own carrier account took any caller
 ID: the write checked only that each was non-empty and not pinned to a carrier account (CR9), and
 the dial dialled it. With `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK=true` such a campaign may take,
-and dial, only the organisation's active numbers that its account may use. The switch is **off by
+and dial, only the organisation's active numbers on the service's account of the campaign's own
+carrier that its account may use (a number on VoiceLink's service account is not one a campaign on
+Twilio's may present). The switch is **off by
 default**, so no existing campaign changes until the report below has been worked through.
 Numbers dedicated to other accounts (Settings › Phone numbers) are refused and never dialled
 whatever the switch says (AN5).
@@ -2557,16 +2559,21 @@ whatever the switch says (AN5).
 
    (`--json` prints one JSON document instead.) It lists every unfinished service-account
    campaign (draft, running, paused, stopping) holding a caller ID the check would refuse, each
-   number with why ("not one of the organisation's numbers" or "dedicated to other accounts"),
-   and how many caller IDs would remain. A campaign that would keep none says "it would stop
+   number with why ("not one of the organisation's numbers", which includes a number of the
+   organisation on another carrier's service account, or "dedicated to other accounts"), and how
+   many caller IDs would remain. Its reads run in one `READ ONLY` transaction. A campaign that would keep none says "it would stop
    dialling": start and resume would refuse it `campaign_caller_ids_unavailable`.
 2. For each campaign listed, either have a super admin assign the number to the organisation
-   (super-admin › Phone numbers › Assign), or change the campaign's caller IDs in its Settings
-   (the Caller IDs list marks each number it may not dial, with Remove). Run the report again
+   (super-admin › Phone numbers › Assign; the assign clears the dialable cache), or change the
+   campaign's caller IDs in its Settings. Only the report finds the numbers that are not the
+   organisation's: while the switch is off they are dialled, so the Caller IDs list shows them as
+   dialable. It marks, with Remove, only the numbers it may not dial now (dedicated to other
+   accounts, AN5, or pinned, CR9). Run the report again
    until it says "It is safe to switch it on." Pinned numbers are the CR9 clean-up's, below.
 3. Set `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK=true` and restart the server. From then a
-   write that adds such a number is refused (400, naming each number and why), and the dial
-   skips any a campaign still holds.
+   write that adds such a number is refused (400, naming each number and why), the dial
+   skips any a campaign still holds, the Caller IDs list marks it with Remove, and a retry
+   leaves it out of the new campaign's numbers (AN6).
 
 To back out, unset the variable and restart: the dial takes such numbers again at once.
 
