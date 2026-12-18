@@ -26,23 +26,9 @@ import { ADDRESS_REBOUND_DURING_INVITE } from '../../auth/firebase-identity.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { closeAgencyStaffing } from './helpers/close-agency-staffing.js';
 import { registerUserAccessRoutes } from './user/access.js';
+import { canManageExistingRole } from '../../rbac/account-access.js';
 
 const log = createChildLogger({ component: 'user-routes' });
-
-/**
- * Whether the caller may act on a membership that already exists.
- *
- * Invite only checks the NEW role (`canManageRole`). Update and delete must
- * also check the CURRENT role, otherwise a tenant_admin assigning `viewer`
- * (below them) can demote a tenant_owner or a peer admin. Co-owners are the
- * one equal-role exception: `canManageRole` is strictly-higher and there is
- * no role above `tenant_owner`, so without it an owner could not step another
- * owner down or remove them. Last-owner and self-removal stay at the route.
- */
-function canManageExistingRole(callerRole: MembershipRole, targetRole: MembershipRole): boolean {
-  return canManageRole(callerRole, targetRole)
-    || (callerRole === 'tenant_owner' && targetRole === 'tenant_owner');
-}
 
 /**
  * The one membership `PUT /:id/role` and `DELETE /:id/membership` act on.

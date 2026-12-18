@@ -21,6 +21,11 @@ export interface AccessSeatInput {
   role: MembershipRole;
 }
 
+/** One seat as `<account or *>=<role>`: the key every access comparison uses. */
+export function seatKey(seat: Pick<MembershipRecord, 'account_id' | 'role'>): string {
+  return `${seat.account_id ?? '*'}=${seat.role}`;
+}
+
 /**
  * A member's active seats as one comparable string: `<account or *>=<role>`, sorted.
  * The route judges a change against the seats it read; {@link
@@ -29,7 +34,7 @@ export interface AccessSeatInput {
  */
 export function accessFingerprint(rows: ReadonlyArray<Pick<MembershipRecord, 'account_id' | 'role'>>): string {
   return rows
-    .map((r) => `${r.account_id ?? '*'}=${r.role}`)
+    .map(seatKey)
     .sort()
     .join(',');
 }
@@ -735,9 +740,9 @@ export class MembershipRepository {
    * the same account, as an invite revives one) or inserted, and every other active row
    * is revoked (`status = 'revoked'`, as Remove does; rows are never deleted).
    *
-   * A revived row's unclaimed invitations are left as they are: the member already
-   * holds an identity or a pending invite on another seat, and claiming binds the user,
-   * not the seat.
+   * A revived row's unclaimed invitations are revoked: they were issued for the seat as it
+   * was, and the member already holds an identity or a pending invite on another seat
+   * (claiming binds the user, not the seat).
    */
   async replaceAccess(
     tenantId: string,

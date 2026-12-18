@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canManageRole } from '@magick-agency/contracts/rbac';
 import type { MemberAccessErrorCode, UpdateMemberAccessBody } from '@magick-agency/contracts/api/platform/team';
 import type { MembershipRole } from '@magick-agency/db/models/membership.model';
+import { accessFingerprint, seatKey } from '@magick-agency/db/repositories/membership.repository';
 
 /**
  * Who may change which accounts a member opens, and to what (docs/decisions.md AX4–AX9).
@@ -28,14 +29,18 @@ export type AccessJudgement =
   | { ok: false; status: 400 | 403; code: MemberAccessErrorCode };
 
 /**
- * Whether `caller` may act on a seat currently holding `role`: strictly above it, or an
- * owner over another owner (the same rule as Change role and Remove).
+ * Whether the caller may act on a seat that already exists, holding `targetRole`.
+ *
+ * Invite only checks the NEW role (`canManageRole`). Change role, Remove and Account access
+ * must also check the CURRENT role, otherwise a tenant_admin assigning `viewer` (below them)
+ * could demote a tenant_owner or a peer admin. Co-owners are the one equal-role exception:
+ * `canManageRole` is strictly-higher and there is no role above `tenant_owner`, so without it
+ * an owner could not step another owner down or remove them.
  */
-function canManageExisting(caller: MembershipRole, role: MembershipRole): boolean {
-  return canManageRole(caller, role) || (caller === 'tenant_owner' && role === 'tenant_owner');
+export function canManageExistingRole(callerRole: MembershipRole, targetRole: MembershipRole): boolean {
+  return canManageRole(callerRole, targetRole)
+    || (callerRole === 'tenant_owner' && targetRole === 'tenant_owner');
 }
-
-const key = (s: Seat): string => `${s.account_id ?? '*'}=${s.role}`;
 
 /**
  * The seats the member should hold after the request, before any rule is applied.
@@ -55,21 +60,17 @@ function wantedSeats(caller: AccessCaller, current: readonly Seat[], body: Updat
  * organisation's live accounts.
  *
  * In order, the first that applies wins:
- *  1. your own access: `own_access` (403). Nobody changes their own seats, which also
- *     means nobody removes their own last account (AX6);
- *  2. the organisation owner: `owner_access_fixed` (403, AX6);
- *  3. a caller with one account's seat asking for "All accounts" or for another account:
+ *  1. whatever {@link accessEditRefusal} refuses whatever the body says (403): your own
+ *     access, the owner, a supervisor and a member who is more than an agent, a seat above
+ *     the caller. Those read only the seats the caller can see (AX8), so a refusal never
+ *     tells a supervisor what the member holds in another account;
+ *  2. a caller with one account's seat asking for "All accounts" or for another account:
  *     `outside_your_account` (403, AX5);
- *  4. an account that is not the organisation's: `account_not_found` (400);
- *  5. nothing left: `no_accounts` (400). Remove takes someone out of the organisation
+ *  3. an account that is not the organisation's: `account_not_found` (400);
+ *  4. nothing left: `no_accounts` (400). Remove takes someone out of the organisation
  *     (AX7);
- *  6. a supervisor (`account_admin`) giving anything but an agent seat, or a member who is more
- *     than an agent in the seats the supervisor can see: `agents_only` (403, AX5);
- *  7. a member holding, where the caller can see, a seat the caller cannot manage, and every
- *     role given: `role_not_manageable` (403).
- *
- * Checks 6 and 7 on existing seats read only the seats the caller can see (AX8), so a refusal
- * never tells a supervisor what the member holds in another account.
+ *  5. a supervisor (`account_admin`) giving anything but an agent seat: `agents_only` (403, AX5);
+ *  6. a seat taken away or given that the caller cannot manage: `role_not_manageable` (403).
  */
 export function judgeAccessChange(input: {
   caller: AccessCaller;
@@ -81,15 +82,8 @@ export function judgeAccessChange(input: {
   const { caller, targetUserId, current, body, tenantAccountIds } = input;
   const refuse = (status: 400 | 403, code: MemberAccessErrorCode): AccessJudgement => ({ ok: false, status, code });
 
-  if (caller.userId === targetUserId) return refuse(403, 'own_access');
-  if (current.some((s) => s.role === 'tenant_owner')) return refuse(403, 'owner_access_fixed');
-  // Judged on the seats the caller can see (AX8): a caller with one account's seat edits that
-  // account's part only, and its refusals must not reveal what the member holds elsewhere.
-  const seen = visibleSeats(caller.seat, current).seats;
-  if (caller.seat.role === 'account_admin' && seen.some((s) => s.role !== 'agent')) return refuse(403, 'agents_only');
-  // Someone who holds a seat at or above the caller's (where the caller can see) is theirs to
-  // change only through someone senior: as Change role and Remove judge their strongest seat.
-  if (seen.some((s) => !canManageExisting(caller.seat.role, s.role))) return refuse(403, 'role_not_manageable');
+  const refused = accessEditRefusal(caller, targetUserId, current);
+  if (refused) return refuse(403, refused);
 
   const callerAccount = caller.seat.account_id;
   if (callerAccount !== null) {
@@ -104,16 +98,16 @@ export function judgeAccessChange(input: {
   const seats = wantedSeats(caller, current, body);
   if (seats.length === 0) return refuse(400, 'no_accounts');
 
-  const before = new Set(current.map(key));
-  const after = new Set(seats.map(key));
-  const touchedBefore = current.filter((s) => !after.has(key(s)));
-  const touchedAfter = seats.filter((s) => !before.has(key(s)));
+  const before = new Set(current.map(seatKey));
+  const after = new Set(seats.map(seatKey));
+  const touchedBefore = current.filter((s) => !after.has(seatKey(s)));
+  const touchedAfter = seats.filter((s) => !before.has(seatKey(s)));
 
   if (caller.seat.role === 'account_admin' && touchedAfter.some((s) => s.role !== 'agent')) {
     return refuse(403, 'agents_only');
   }
 
-  if (touchedBefore.some((s) => !canManageExisting(caller.seat.role, s.role))) {
+  if (touchedBefore.some((s) => !canManageExistingRole(caller.seat.role, s.role))) {
     return refuse(403, 'role_not_manageable');
   }
   if (touchedAfter.some((s) => !canManageRole(caller.seat.role, s.role))) {
@@ -142,11 +136,7 @@ export function visibleSeats(callerSeat: Seat, current: readonly Seat[]): { seat
  */
 export function accessVersion(callerSeat: Seat, current: readonly Seat[]): string {
   const { seats, hidden } = visibleSeats(callerSeat, current);
-  const shown = seats
-    .map((s) => `${s.account_id ?? '*'}:${s.role}`)
-    .sort()
-    .join(',');
-  return createHash('sha256').update(`${shown}|${hidden}`).digest('hex').slice(0, 32);
+  return createHash('sha256').update(`${accessFingerprint(seats)}|${hidden}`).digest('hex').slice(0, 32);
 }
 
 /**
@@ -159,6 +149,8 @@ export function accessEditRefusal(caller: AccessCaller, targetUserId: string, cu
   if (current.some((s) => s.role === 'tenant_owner')) return 'owner_access_fixed';
   const visible = visibleSeats(caller.seat, current).seats;
   if (caller.seat.role === 'account_admin' && visible.some((s) => s.role !== 'agent')) return 'agents_only';
-  if (visible.some((s) => !canManageExisting(caller.seat.role, s.role))) return 'role_not_manageable';
+  // Someone who holds a seat at or above the caller's (where the caller can see) is theirs to
+  // change only through someone senior: as Change role and Remove judge their strongest seat.
+  if (visible.some((s) => !canManageExistingRole(caller.seat.role, s.role))) return 'role_not_manageable';
   return null;
 }

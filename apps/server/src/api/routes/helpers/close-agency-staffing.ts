@@ -62,20 +62,13 @@ export async function closeAgencyStaffing(
      * before this fix.
      */
     const callerAccountId = request.membership?.account_id ?? null;
-    const closed = accountIds === null
-      ? await agencyCampaignAgentRepository.closeAllForUser(request.tenantId!, targetUserId)
-      : accountIds !== undefined
+    // `null`: every campaign in the organisation; absent: the caller's reach.
+    const reach = accountIds === null ? null : callerAccountId;
+    const closed = accountIds
       ? await agencyCampaignAgentRepository.closeForUserOnAccountsCampaigns(request.tenantId!, targetUserId, accountIds)
-      : callerAccountId !== null
-        ? await agencyCampaignAgentRepository.closeAllForUser(
-          request.tenantId!,
-          targetUserId,
-          callerAccountId,
-        )
-        : await agencyCampaignAgentRepository.closeAllForUser(
-          request.tenantId!,
-          targetUserId,
-        );
+      : reach === null
+        ? await agencyCampaignAgentRepository.closeAllForUser(request.tenantId!, targetUserId)
+        : await agencyCampaignAgentRepository.closeAllForUser(request.tenantId!, targetUserId, reach);
     if (closed.length === 0) return;
 
     log.info(

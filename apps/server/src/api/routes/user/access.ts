@@ -4,7 +4,7 @@ import type {
   MemberAccessErrorCode,
   MemberAccessResponse,
 } from '@magick-agency/contracts/api/platform/team';
-import { membershipRepository, accessFingerprint } from '@magick-agency/db/repositories/membership.repository';
+import { membershipRepository, accessFingerprint, seatKey } from '@magick-agency/db/repositories/membership.repository';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import type { AccountRecord } from '@magick-agency/db/models/account.model';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
@@ -19,6 +19,7 @@ import { parseOr400 } from '../helpers/parse-or-400.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { closeAgencyStaffing } from '../helpers/close-agency-staffing.js';
 import { isUuid } from '../../../utils/uuid.js';
+import { selectMembership } from '../../../rbac/select-membership.js';
 import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import { createChildLogger } from '@magick-agency/observability';
 
@@ -101,12 +102,11 @@ function auditAccessChange(
   }));
   const from = describe(before);
   const to = describe(after);
-  const key = (s: Seat) => `${s.account_id ?? '*'}=${s.role}`;
-  const beforeKeys = new Set(before.map(key));
-  const afterKeys = new Set(after.map(key));
+  const beforeKeys = new Set(before.map(seatKey));
+  const afterKeys = new Set(after.map(seatKey));
   const affected = new Set<string | null>([
-    ...before.filter((s) => !afterKeys.has(key(s))).map((s) => s.account_id),
-    ...after.filter((s) => !beforeKeys.has(key(s))).map((s) => s.account_id),
+    ...before.filter((s) => !afterKeys.has(seatKey(s))).map((s) => s.account_id),
+    ...after.filter((s) => !beforeKeys.has(seatKey(s))).map((s) => s.account_id),
   ]);
   // A row filed under one account names that account's seat only, so an account's own trail
   // (which its supervisor reads) never lists the member's other accounts or an organisation-wide
@@ -129,6 +129,35 @@ function auditAccessChange(
   }
 }
 
+/** A member who is not there, or whom the caller cannot see at all: the same 404 either way. */
+function memberNotFound(reply: FastifyReply): FastifyReply {
+  return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+}
+
+/**
+ * The member's rows and the organisation's accounts, or `null` (404 sent) when the id is not
+ * a uuid or the caller can see none of the member's seats (AX8).
+ */
+async function loadMember(
+  request: FastifyRequest<{ Params: { id: string } }>,
+  reply: FastifyReply,
+): Promise<{ rows: MembershipRecord[]; accounts: AccountRecord[] } | null> {
+  const userId = request.params.id;
+  if (!isUuid(userId)) {
+    memberNotFound(reply);
+    return null;
+  }
+  const [rows, accounts] = await Promise.all([
+    membershipRepository.findByUserAndTenant(userId, request.tenantId!),
+    accountRepository.findByTenantId(request.tenantId!),
+  ]);
+  if (visibleSeats(request.membership!, seatsOf(rows)).seats.length === 0) {
+    memberNotFound(reply);
+    return null;
+  }
+  return { rows, accounts };
+}
+
 export function registerUserAccessRoutes(app: FastifyInstance): void {
   /**
    * GET /users/:id/access — the member's seats as the caller may see them (AX8), and
@@ -137,15 +166,9 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
   app.get<{ Params: { id: string } }>('/:id/access', {
     preHandler: [requirePermission('user.manage_access')],
   }, async (request, reply) => {
-    const userId = request.params.id;
-    if (!isUuid(userId)) return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
-    const [rows, accounts] = await Promise.all([
-      membershipRepository.findByUserAndTenant(userId, request.tenantId!),
-      accountRepository.findByTenantId(request.tenantId!),
-    ]);
-    const { seats } = visibleSeats(request.membership!, seatsOf(rows));
-    if (seats.length === 0) return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
-    return reply.send(accessView(request, userId, rows, accounts));
+    const member = await loadMember(request, reply);
+    if (!member) return reply;
+    return reply.send(accessView(request, request.params.id, member.rows, member.accounts));
   });
 
   /**
@@ -160,19 +183,15 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     preHandler: [requirePermission('user.manage_access')],
   }, async (request, reply) => {
     const userId = request.params.id;
-    if (!isUuid(userId)) return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+    if (!isUuid(userId)) return memberNotFound(reply);
     const parsed = parseOr400(updateAccessSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
 
     const tenantId = request.tenantId!;
-    const [rows, accounts] = await Promise.all([
-      membershipRepository.findByUserAndTenant(userId, tenantId),
-      accountRepository.findByTenantId(tenantId),
-    ]);
+    const member = await loadMember(request, reply);
+    if (!member) return reply;
+    const { rows, accounts } = member;
     const current = seatsOf(rows);
-    if (visibleSeats(request.membership!, current).seats.length === 0) {
-      return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
-    }
 
     // Saved over a panel read before someone else's change: refused, as the write below
     // refuses a change between this read and its lock.
@@ -206,7 +225,7 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     }
     if (!result.ok) {
       if (result.reason === 'owner') return refuse(reply, 403, 'owner_access_fixed');
-      if (result.reason === 'not_member') return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+      if (result.reason === 'not_member') return memberNotFound(reply);
       return refuse(reply, 409, 'access_changed');
     }
 
@@ -223,13 +242,11 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     if (result.before.some((m) => m.role === 'agent') && !stillAgent) {
       await closeAgencyStaffing(request, userId, 'role_changed_from_agent', null);
     } else {
-      const seatIn = (seats: readonly MembershipRecord[], accountId: string) =>
-        seats.find((m) => m.account_id === accountId) ?? seats.find((m) => m.account_id === null);
       const removed: string[] = [];
       const reRoled: string[] = [];
       for (const { id } of accounts) {
-        if (seatIn(result.before, id)?.role !== 'agent') continue;
-        const now = seatIn(result.after, id);
+        if (selectMembership(result.before, id)?.role !== 'agent') continue;
+        const now = selectMembership(result.after, id);
         if (!now) removed.push(id);
         else if (now.role !== 'agent') reRoled.push(id);
       }
