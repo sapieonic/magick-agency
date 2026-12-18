@@ -79,6 +79,27 @@ function CampaignLink({ campaign }: { campaign: NumberCampaignUse }) {
   );
 }
 
+/** An inbound route's editor; a route in another account opens under that account, as {@link CampaignLink}. */
+function InboundRouteLink({ route }: { route: { route_id: string; route_name: string; account_id: string; account_name: string } }) {
+  const { tenantId, accountId } = useTenant();
+  const { go } = useUrlScope();
+  const path = `/settings/inbound/${encodeURIComponent(route.route_id)}`;
+  if (route.account_id === accountId || !tenantId) {
+    return <Link to={path} className={styles.campaignLink} data-testid="number-impact-route-link">{route.route_name}</Link>;
+  }
+  return (
+    <button
+      type="button"
+      className={styles.campaignLinkButton}
+      onClick={() => go({ tenantId, accountId: route.account_id }, path)}
+      title={`Opens ${route.account_name}`}
+      data-testid="number-impact-route-link"
+    >
+      {route.route_name}
+    </button>
+  );
+}
+
 export function NumberAccountsModal({ number, accounts, currentDefaults, onClose, onSaved }: NumberAccountsModalProps) {
   const { tenantId } = useTenant();
   const [draft, setDraft] = useState<NumberAccountsDraft>(() => draftFrom(number));
@@ -223,7 +244,7 @@ export function NumberAccountsModal({ number, accounts, currentDefaults, onClose
         {route && (
           <fieldset className={styles.warning} data-testid="number-impact-route">
             <legend className={styles.warningLegend}>
-              Calls to this number are answered by the inbound route {route.route_name} in {route.account_name}.{' '}
+              Calls to this number are answered by the inbound route <InboundRouteLink route={route} /> in {route.account_name}.{' '}
               {route.account_name} will lose the number. Choose what happens to the route:
             </legend>
             <label className={styles.choice}>

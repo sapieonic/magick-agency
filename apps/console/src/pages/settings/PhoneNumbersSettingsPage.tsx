@@ -52,7 +52,7 @@ export default function PhoneNumbersSettingsPage() {
   const { showToast } = useToast();
   const access = phoneNumbersAccess(role, organisationRole);
   const allowed = access === 'allowed';
-  const { accounts, loading: accountsLoading } = useAccounts();
+  const { accounts, loading: accountsLoading, error: accountsError, reload: reloadAccounts } = useAccounts();
   const { carriers } = useAgencyCarriers({ enabled: allowed });
 
   const [numbers, setNumbers] = useState<OrganisationPhoneNumber[] | null>(null);
@@ -205,7 +205,8 @@ export default function PhoneNumbersSettingsPage() {
                       className="btn-secondary"
                       onClick={() => setEditing(n)}
                       aria-label={`Choose accounts for ${formatPhone(n.phone_number)}`}
-                      disabled={accountsLoading && accounts.length === 0}
+                      // The accounts to choose from: none while they load or could not be read.
+                      disabled={accounts.length === 0 && (accountsLoading || accountsError !== null)}
                     >
                       <Pencil size={14} />
                       Edit
@@ -225,6 +226,14 @@ export default function PhoneNumbersSettingsPage() {
       {header}
       {description}
       {loadError && <ErrorAlert message={loadError} onRetry={() => void load()} />}
+      {accountsError && accounts.length === 0 && (
+        <div data-testid="phone-numbers-accounts-error">
+          <ErrorAlert
+            message="Could not load your accounts, so you can’t change who uses a number yet."
+            onRetry={() => void reloadAccounts()}
+          />
+        </div>
+      )}
 
       {accountChoices.length > 1 && (
         <label className={styles.toolbar}>

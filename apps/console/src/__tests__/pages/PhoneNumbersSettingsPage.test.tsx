@@ -208,6 +208,18 @@ describe('Phone numbers — the list', () => {
     expect(await screen.findByText('No phone numbers yet')).toBeTruthy();
   });
 
+  it('when the accounts cannot be read, says so with Retry and keeps Edit closed', async () => {
+    const reload = vi.fn();
+    setup();
+    mocks.useAccounts.mockReturnValue({ accounts: [], loading: false, error: 'Failed to load accounts', reload });
+    await screen.findByTestId('numbers-shared');
+    const alert = screen.getByTestId('phone-numbers-accounts-error');
+    expect(alert.textContent).toContain('Could not load your accounts, so you can’t change who uses a number yet.');
+    expect((screen.getByRole('button', { name: 'Choose accounts for +91 22000 00001' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(alert).getByRole('button', { name: /retry/i }));
+    expect(reload).toHaveBeenCalled();
+  });
+
   it('shows a load failure with Retry', async () => {
     mocks.listOrganisationPhoneNumbers.mockRejectedValueOnce(new Error('Network down'));
     setup();
@@ -283,6 +295,9 @@ describe('Phone numbers — choosing the accounts', () => {
 
     const route = await dialog.findByTestId('number-impact-route');
     expect(route.textContent).toContain('Calls to this number are answered by the inbound route Sales desk in Sales West.');
+    // The route's name opens its editor: the route is in another account, so under that account.
+    fireEvent.click(within(route).getByRole('button', { name: 'Sales desk' }));
+    expect(mocks.go).toHaveBeenCalledWith({ tenantId: TENANT, accountId: 'acct-2' }, '/settings/inbound/r-1');
     const save = dialog.getByTestId('number-accounts-save') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     expect(within(route).getByLabelText('Take it off the route Sales desk')).toBeTruthy();
@@ -294,6 +309,20 @@ describe('Phone numbers — choosing the accounts', () => {
       accounts: [{ account_id: 'acct-3', is_default: false }],
       inbound: { action: 'move', route_id: 'r-9' },
     }));
+  });
+
+  it('links an inbound route of the account in view to its editor', async () => {
+    mocks.getNumberAccountsImpact.mockResolvedValue({
+      campaigns: [],
+      inbound_route: { route_id: 'r-2', route_name: 'North desk', account_id: 'acct-1', account_name: 'Collections North' },
+      move_targets: [],
+    } satisfies NumberAccountsImpactResponse);
+    setup();
+    const dialog = await openEdit('+91 22000 00001');
+    fireEvent.click(dialog.getByLabelText('Only these accounts'));
+    fireEvent.click(dialog.getByLabelText('Sales West'));
+    const route = await dialog.findByTestId('number-impact-route');
+    expect(within(route).getByRole('link', { name: 'North desk' }).getAttribute('href')).toBe('/settings/inbound/r-2');
   });
 
   it('says a new default replaces the account’s current one, before the save', async () => {
