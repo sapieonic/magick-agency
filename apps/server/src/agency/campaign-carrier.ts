@@ -19,8 +19,11 @@
  *    the IDs it adds (every ID on a create, a change of carrier account or a retry), and
  *    again inside its own transaction with those numbers' rows held `FOR SHARE`, so a move
  *    onto a tenant's account (CR6) cannot commit beside it; the dial drops any pinned number
- *    a campaign still holds (`dialableCallerIds`). Beyond that its caller IDs are
- *    shape-checked only (`callerIdsIssue`).
+ *    a campaign still holds (`dialableCallerIds`). Beyond that a number of the organisation
+ *    dedicated to other accounts is refused (AN5), and, with
+ *    `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` on, a number that is not one of the
+ *    organisation's active numbers on the service's account of the campaign's carrier (AN2,
+ *    `service-caller-ids.ts`).
  *
  * The composite foreign key on `agency_campaigns` already makes Postgres refuse a
  * credential of another tenant or carrier; this module turns those cases into answers
@@ -257,7 +260,7 @@ export async function campaignCarrierRefusal(
     // AN5 always, AN2 while the inventory check is on (`service-caller-ids.ts`). Judged before the
     // write's transaction: a tag change that lands between this and the commit is still honoured
     // at the dial, which reads the tags afresh.
-    const refused = await serviceCallerIdsRefused(scope.tenantId, scope.accountId, judged);
+    const refused = await serviceCallerIdsRefused(scope.tenantId, scope.accountId, provider, judged);
     return refused.size === 0 ? null : serviceInventoryRefusal(refused);
   }
 

@@ -15,7 +15,9 @@ import type {
  *    this account;
  *  - `other_accounts`: one of the organisation's numbers, dedicated to other accounts only;
  *  - `not_in_inventory`: not one of the organisation's active numbers on the service's carrier
- *    account (not assigned to it, retired, or pinned to a carrier account of an organisation).
+ *    account of the campaign's carrier (not assigned to it, retired, pinned to a carrier account
+ *    of an organisation, or on another carrier: a number on VoiceLink's service account is not
+ *    dialled by a campaign on Twilio's).
  */
 export type ServiceNumberStanding = 'available' | 'other_accounts' | 'not_in_inventory';
 
@@ -331,20 +333,45 @@ export class TenantPhoneAssignmentRepository {
   }
 
   /**
-   * Where each of `phoneNumbers` stands for a service-account campaign of `accountId`
-   * ({@link ServiceNumberStanding}). One statement; numbers not found are `not_in_inventory`.
-   * Matched by digits (AN15): when several inventory rows share a number's digits, the strictest
-   * answer wins (dedicated to other accounts, then available, then not in the inventory), so a
-   * formatting variant of a dedicated number is `other_accounts`, never `not_in_inventory`.
+   * Which of `phoneNumbers` are on carrier account `credentialId` at all: a number pinned to it
+   * (synced, or added by hand, CR6), whatever its status or assignment. Matched by digits and
+   * answered in the caller's own spelling (AN15). The standing read (AN7) tells a number the
+   * account may no longer dial from it (`retired`: retired, unassigned or untagged since) from
+   * one that was never the organisation's number on that carrier account (`not_in_inventory`).
+   */
+  async credentialNumbersAmong(credentialId: string, phoneNumbers: readonly string[]): Promise<string[]> {
+    if (phoneNumbers.length === 0) return [];
+    const { rows } = await getPool().query<{ phone_number: string }>(
+      `SELECT DISTINCT n.num AS phone_number
+         FROM unnest($2::varchar[]) AS n(num)
+         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+        WHERE pn.telephony_credential_id = $1::uuid`,
+      [credentialId, [...new Set(phoneNumbers)]],
+    );
+    return rows.map((r) => r.phone_number);
+  }
+
+  /**
+   * Where each of `phoneNumbers` stands for a service-account campaign of `accountId` on carrier
+   * `provider` (the campaign's `telephony_provider`, a `telephony_providers.name`, compared
+   * ignoring case) ({@link ServiceNumberStanding}). One statement; numbers not found are
+   * `not_in_inventory`, and so is a number of the organisation on another carrier (AN2: the
+   * carrier would refuse it, or present a number it does not hold). A number dedicated to other
+   * accounts is `other_accounts` on any carrier (AN5). Matched by digits (AN15): when several
+   * inventory rows share a number's digits, the strictest answer wins (dedicated to other
+   * accounts, then available, then not in the inventory), so a formatting variant of a dedicated
+   * number is `other_accounts`, never `not_in_inventory`.
    */
   async serviceNumberStanding(
     tenantId: string,
     accountId: string,
+    provider: string,
     phoneNumbers: readonly string[],
+    db: Pick<PoolClient, 'query'> = getPool(),
   ): Promise<Map<string, ServiceNumberStanding>> {
     const out = new Map<string, ServiceNumberStanding>();
     if (phoneNumbers.length === 0) return out;
-    const { rows } = await getPool().query<{ phone_number: string; rank: number }>(
+    const { rows } = await db.query<{ phone_number: string; rank: number }>(
       `SELECT n.num AS phone_number,
               MAX(CASE
                     WHEN tpa.id IS NULL THEN 0
@@ -352,13 +379,14 @@ export class TenantPhoneAssignmentRepository {
                      AND NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2::uuid)
                       THEN 2
                     WHEN pn.status <> 'active' OR pn.telephony_credential_id IS NOT NULL THEN 0
+                    WHEN NOT EXISTS (SELECT 1 FROM telephony_providers tp WHERE tp.id = pn.provider_id AND lower(tp.name) = lower($4::text)) THEN 0
                     ELSE 1
                   END)::int AS rank
          FROM unnest($3::varchar[]) AS n(num)
          LEFT JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
          LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid
         GROUP BY n.num`,
-      [tenantId, accountId, [...new Set(phoneNumbers)]],
+      [tenantId, accountId, [...new Set(phoneNumbers)], provider],
     );
     const standing: Record<number, ServiceNumberStanding> = { 0: 'not_in_inventory', 1: 'available', 2: 'other_accounts' };
     for (const row of rows) out.set(row.phone_number, standing[row.rank] ?? 'not_in_inventory');

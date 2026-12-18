@@ -10,8 +10,9 @@
  * This lists every unfinished service-account campaign (draft, running, paused, stopping) that
  * holds a caller ID that check would refuse, and why:
  *
- *  - `not one of the organisation's numbers`: not assigned to the organisation, retired, or
- *    pinned to a carrier account (the CR9 clean-up handles pinned ones);
+ *  - `not one of the organisation's numbers`: not assigned to the organisation, retired,
+ *    pinned to a carrier account (the CR9 clean-up handles pinned ones), or on another
+ *    carrier's service account than the campaign's;
  *  - `dedicated to other accounts`: refused and skipped already, whatever the switch (AN5).
  *
  * and how many of its caller IDs would remain. A campaign left with none would stop dialling
@@ -31,6 +32,8 @@ import { dbTlsOptions } from '../src/db-tls.js';
 import { usableCallerIds } from '../src/agency/pacing/caller-id-pool.js';
 import { DB_APPLICATION_NAMES } from '../src/db-session.js';
 import type { Env } from '../src/config/env.js';
+import type { PoolClient } from 'pg';
+import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency';
 
 export interface ReportedCampaign {
   tenant_id: string;
@@ -41,6 +44,8 @@ export interface ReportedCampaign {
   campaign_name: string;
   status: string;
   caller_ids: string[];
+  /** The carrier whose service account the campaign dials on (its `telephony_provider`). */
+  telephony_provider: string;
   refused: Array<{ phone_number: string; reason: 'not_in_inventory' | 'other_accounts' }>;
   /** How many caller IDs would remain dialable with the check on. */
   remaining: number;
@@ -52,17 +57,38 @@ export interface ReportSummary {
   left_empty: number;
 }
 
-/** Every unfinished service-account campaign holding a caller ID the check would refuse. */
+/**
+ * Every unfinished service-account campaign holding a caller ID the check would refuse. Its reads
+ * run in one `READ ONLY` transaction: the report writes nothing, and Postgres refuses it if it
+ * ever tried, and every campaign is judged against one snapshot of the inventory.
+ */
 export async function reportServiceCampaignCallerIds(): Promise<ReportSummary> {
-  const { rows } = await getPool().query<Omit<ReportedCampaign, 'refused' | 'remaining'>>(
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN READ ONLY ISOLATION LEVEL REPEATABLE READ');
+    const summary = await reportIn(client);
+    await client.query('COMMIT');
+    return summary;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function reportIn(client: Pick<PoolClient, 'query'>): Promise<ReportSummary> {
+  const { rows } = await client.query<Omit<ReportedCampaign, 'refused' | 'remaining'>>(
     `SELECT c.tenant_id, t.name AS tenant_name, c.account_id, a.name AS account_name,
-            c.id AS campaign_id, c.name AS campaign_name, c.status, c.caller_ids
+            c.id AS campaign_id, c.name AS campaign_name, c.status, c.caller_ids,
+            COALESCE(c.telephony_provider, $1) AS telephony_provider
        FROM agency_campaigns c
        JOIN tenants t ON t.id = c.tenant_id
        LEFT JOIN accounts a ON a.id = c.account_id
       WHERE c.telephony_credential_id IS NULL AND c.status IN ${LIVE_CAMPAIGN}
         AND cardinality(c.caller_ids) > 0
       ORDER BY t.name, a.name, c.name`,
+    [AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider],
   );
   const campaigns: ReportedCampaign[] = [];
   for (const stored of rows) {
@@ -70,7 +96,9 @@ export async function reportServiceCampaignCallerIds(): Promise<ReportSummary> {
     // each, so the counts are of numbers the campaign would really dial.
     const row = { ...stored, caller_ids: [...new Set(usableCallerIds(stored))] };
     if (row.caller_ids.length === 0) continue;
-    const standing = await tenantPhoneAssignmentRepository.serviceNumberStanding(row.tenant_id, row.account_id, row.caller_ids);
+    const standing = await tenantPhoneAssignmentRepository.serviceNumberStanding(
+      row.tenant_id, row.account_id, row.telephony_provider, row.caller_ids, client,
+    );
     const refused = row.caller_ids
       .map((n) => ({ phone_number: n, standing: standing.get(n) ?? 'not_in_inventory' }))
       .filter((n) => n.standing !== 'available')

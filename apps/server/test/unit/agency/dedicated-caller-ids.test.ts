@@ -32,7 +32,7 @@ import { PACING_CACHE_TTL_MS } from '../../../src/agency/pacing/read-cache.js';
 import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialability.js';
 
 const POOL = ['+14155550100', '+14155550101', '+14155550102'];
-const CAMPAIGN = { id: 'camp-1', tenant_id: 't1', account_id: 'a1', telephony_credential_id: null, caller_ids: POOL };
+const CAMPAIGN = { id: 'camp-1', tenant_id: 't1', account_id: 'a1', telephony_credential_id: null, telephony_provider: 'voicelink', caller_ids: POOL };
 
 beforeEach(() => {
   vi.clearAllMocks();

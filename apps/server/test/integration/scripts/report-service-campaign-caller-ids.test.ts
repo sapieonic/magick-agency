@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PoolClient } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { closePool, getPool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL } from '../../../../../packages/db/test/helpers/test-db.js';
@@ -25,11 +26,13 @@ async function number(phone: string, provider: string, tagTo?: string): Promise<
   if (tagTo) await q(`INSERT INTO phone_account_tags (assignment_id, account_id) VALUES ($1, $2)`, [tpa!.id, tagTo]);
 }
 
-async function campaign(account: string, name: string, status: string, callerIds: string[], credential: string | null = null): Promise<string> {
+async function campaign(
+  account: string, name: string, status: string, callerIds: string[], credential: string | null = null, provider = 'voicelink',
+): Promise<string> {
   const [c] = await q<{ id: string }>(
-    `INSERT INTO agency_campaigns (tenant_id, account_id, name, status, caller_ids, telephony_credential_id)
-     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-    [tenant, account, name, status, callerIds, credential]);
+    `INSERT INTO agency_campaigns (tenant_id, account_id, name, status, caller_ids, telephony_credential_id, telephony_provider)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [tenant, account, name, status, callerIds, credential, provider]);
   return c!.id;
 }
 
@@ -112,6 +115,43 @@ describe('scripts/report-service-campaign-caller-ids (integration)', () => {
     expect(summary.campaigns.map((c) => [c.campaign_id, c.refused])).toEqual([
       [variant, [{ phone_number: '91 5550 010023', reason: 'other_accounts' }]],
     ]);
+  });
+
+  it('reports a number of the organisation on another carrier’s service account as not its number there (AN2)', async () => {
+    const onTwilio = await campaign(north, 'On Twilio', 'running', ['+915550010021', '+915550010023'], null, 'twilio');
+
+    const summary = await reportServiceCampaignCallerIds();
+
+    expect(summary.campaigns.map((c) => [c.campaign_id, c.telephony_provider, c.refused, c.remaining])).toEqual([
+      [onTwilio, 'twilio', [
+        { phone_number: '+915550010021', reason: 'not_in_inventory' },
+        { phone_number: '+915550010023', reason: 'other_accounts' },
+      ], 0],
+    ]);
+  });
+
+  it('runs its reads in one read-only transaction', async () => {
+    await campaign(north, 'EMI reminders', 'running', ['+915550019999']);
+    const pool = getPool();
+    const seen: string[] = [];
+    const connect = pool.connect.bind(pool) as () => Promise<PoolClient>;
+    const spy = vi.spyOn(pool, 'connect').mockImplementation((async () => {
+      const client = await connect();
+      const query = client.query.bind(client) as (...args: unknown[]) => unknown;
+      (client as unknown as { query: unknown }).query = (...args: unknown[]) => {
+        if (typeof args[0] === 'string') seen.push(args[0].trim().split(/\s+/).slice(0, 2).join(' '));
+        return query(...args);
+      };
+      return client;
+    }) as never);
+    try {
+      expect((await reportServiceCampaignCallerIds()).campaigns).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen[0]).toBe('BEGIN READ');
+    expect(seen.at(-1)).toBe('COMMIT');
+    expect(seen.length).toBeGreaterThanOrEqual(3);
   });
 
   it('parses its two flags and nothing else', () => {

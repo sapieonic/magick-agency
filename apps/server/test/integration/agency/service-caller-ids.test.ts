@@ -13,7 +13,10 @@ import { DEFAULTS } from '../setup/factories.js';
  *  - the standing read says which stored number may not be dialled, and why.
  */
 
-const carriers = vi.hoisted(() => ({ voicelink: { accounts: { service: true, tenant: true } } }));
+const carriers = vi.hoisted(() => ({
+  voicelink: { accounts: { service: true, tenant: true } },
+  twilio: { accounts: { service: true, tenant: true } },
+}));
 vi.mock('../../../src/telephony/carrier-catalog.js', async (importOriginal) =>
   (await import('../../helpers/carrier-catalog-double.js')).catalogDouble(await importOriginal(), carriers));
 vi.mock('@magick-agency/db', async (importOriginal) => ({
@@ -66,8 +69,8 @@ async function tag(assignmentId: string, accountId: string): Promise<void> {
   invalidateDialableCallerIds();
 }
 
-const create = (callerIds: string[]) =>
-  app.inject({ method: 'POST', url: '/api/v1/agency-campaigns', headers: HEADERS, payload: { name: 'C', telephony_provider: 'voicelink', caller_ids: callerIds } });
+const create = (callerIds: string[], provider = 'voicelink') =>
+  app.inject({ method: 'POST', url: '/api/v1/agency-campaigns', headers: HEADERS, payload: { name: 'C', telephony_provider: provider, caller_ids: callerIds } });
 
 beforeEach(async () => {
   await truncateAll();
@@ -75,6 +78,7 @@ beforeEach(async () => {
   const { rows } = await (await db()).query<{ id: string }>(
     `INSERT INTO telephony_providers (name, display_name, status) VALUES ('voicelink', 'VoiceLink', 'active') RETURNING id`);
   const providerId = rows[0]!.id;
+  await (await db()).query(`INSERT INTO telephony_providers (name, display_name, status) VALUES ('twilio', 'Twilio', 'active')`);
   await (await db()).query(`INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $2)`, [TENANT, `t-${randomUUID().slice(0, 8)}`]);
   await (await db()).query(
     `INSERT INTO accounts (id, tenant_id, name, slug) VALUES ($1, $3, 'Collections North', 'north'), ($2, $3, 'Sales West', 'west')
@@ -225,7 +229,7 @@ describe('a number is matched by its digits, as the carriers dial it (AN15)', ()
       await tag(tpa!.id, OTHER_ACCOUNT);
       const row = {
         id: randomUUID(), tenant_id: TENANT, account_id: ACCOUNT, caller_ids: ['+91 9000 000004'],
-        telephony_credential_id: pn!.telephony_credential_id,
+        telephony_credential_id: pn!.telephony_credential_id, telephony_provider: 'voicelink',
       };
       expect(await callerIdStanding(row)).toEqual([
         { phone_number: '+91 9000 000004', dialable: false, reason: 'other_accounts' },
@@ -254,5 +258,72 @@ describe('the standing reads the caller IDs as the dial does', () => {
        VALUES ($1, $2, 'Messy', ARRAY[$3, $4, '  '], 'voicelink') RETURNING *`,
       [TENANT, ACCOUNT, ` ${SHARED} `, SHARED]);
     expect(await callerIdStanding(row)).toEqual([{ phone_number: SHARED, dialable: true }]);
+  });
+});
+
+describe('the inventory is the service account of the campaign’s own carrier (AN2)', () => {
+  // SHARED, OURS and THEIRS are on VoiceLink's service account.
+  const stored = async (provider: string, callerIds: string[]) => (await (await db()).query(
+    `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, telephony_provider)
+     VALUES ($1, $2, 'Stored before', $3, $4) RETURNING *`,
+    [TENANT, ACCOUNT, callerIds, provider])).rows[0];
+
+  it('with the check on, a campaign on another carrier’s service account may not take one of them', async () => {
+    setServiceCallerIdInventoryCheckForTests(true);
+    const res = await create([SHARED], 'twilio');
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.body).toContain(`${SHARED} (not one of your organisation’s numbers)`);
+    expect((await create([SHARED], 'voicelink')).statusCode).toBe(201);
+  });
+
+  it('with the check on, such a campaign never dials one, and the standing says why', async () => {
+    setServiceCallerIdInventoryCheckForTests(true);
+    const row = await stored('twilio', [SHARED, OURS]);
+    expect(await dialableCallerIds(row)).toEqual([]);
+    expect(await callerIdStanding(row)).toEqual([
+      { phone_number: SHARED, dialable: false, reason: 'not_in_inventory' },
+      { phone_number: OURS, dialable: false, reason: 'not_in_inventory' },
+    ]);
+    // On the number's own carrier, the same campaign dials both.
+    expect(await dialableCallerIds({ ...row, id: randomUUID(), telephony_provider: 'voicelink' })).toEqual([SHARED, OURS]);
+  });
+
+  it('with the check off, takes and dials it as before; a number dedicated to another account stays refused on any carrier (AN5)', async () => {
+    expect((await create([SHARED], 'twilio')).statusCode).toBe(201);
+    const row = await stored('twilio', [SHARED, THEIRS]);
+    expect(await dialableCallerIds(row)).toEqual([SHARED]);
+    expect((await create([THEIRS], 'twilio')).body).toContain(`${THEIRS} (dedicated to other accounts)`);
+  });
+});
+
+describe('on the organisation’s own carrier account, the standing tells a retired number from a stranger (AN7)', () => {
+  it('says `retired` of a number of that carrier account it may no longer dial, `not_in_inventory` of one never on it', async () => {
+    const pool = await db();
+    const { rows: [provider] } = await pool.query<{ id: string }>(`SELECT id FROM telephony_providers WHERE name = 'voicelink'`);
+    const { rows: [cred] } = await pool.query<{ id: string }>(
+      `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Own', 'acct-own') RETURNING id`, [TENANT]);
+    const ACTIVE = '+919000000011';
+    const RETIRED = '+919000000012';
+    const UNASSIGNED = '+919000000013';
+    for (const [phone, status] of [[ACTIVE, 'active'], [RETIRED, 'retired'], [UNASSIGNED, 'active']] as const) {
+      const { rows: [pn] } = await pool.query<{ id: string }>(
+        `INSERT INTO phone_numbers (phone_number, provider_id, telephony_credential_id, status) VALUES ($1, $2, $3, $4) RETURNING id`,
+        [phone, provider!.id, cred!.id, status]);
+      if (phone !== UNASSIGNED) {
+        await pool.query(`INSERT INTO tenant_phone_assignments (tenant_id, phone_number_id) VALUES ($1, $2)`, [TENANT, pn!.id]);
+      }
+    }
+    const row = {
+      id: randomUUID(), tenant_id: TENANT, account_id: ACCOUNT, telephony_credential_id: cred!.id, telephony_provider: 'voicelink',
+      caller_ids: [ACTIVE, RETIRED, UNASSIGNED, STRANGER, SHARED],
+    };
+    expect(await callerIdStanding(row)).toEqual([
+      { phone_number: ACTIVE, dialable: true },
+      { phone_number: RETIRED, dialable: false, reason: 'retired' },
+      { phone_number: UNASSIGNED, dialable: false, reason: 'retired' },
+      // Never a number of this carrier account: a stranger, and the organisation's number on the service's.
+      { phone_number: STRANGER, dialable: false, reason: 'not_in_inventory' },
+      { phone_number: SHARED, dialable: false, reason: 'not_in_inventory' },
+    ]);
   });
 });
