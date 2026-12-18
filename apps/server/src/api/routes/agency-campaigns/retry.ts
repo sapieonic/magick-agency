@@ -30,6 +30,7 @@ import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, ownedCampaign, predictiveConditionsRejected, replyCarrierRefusal } from './guards.js';
 import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
 import { serviceCallerIdsJudged, servicePinnedRefusalLocked } from '../../../agency/campaign-carrier.js';
+import { serviceCallerIdsRefused } from '../../../agency/service-caller-ids.js';
 import { ACTOR_NAME_MAX, ACTOR_USER_ID_MAX } from './lifecycle.js';
 import { UUID_RE } from '../../../utils/uuid.js';
 import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
@@ -357,10 +358,29 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
     // account would be: a number of the parent's may have moved onto a tenant's account since
     // the parent was written (CR6 refuses a move only while an unfinished campaign holds it),
     // and the child would dial it on the service's account.
+    //
+    // AN6: an inherited number the parent may no longer dial on the service's account because it
+    // is dedicated to other accounts (or, with the inventory check on, is not the organisation's
+    // number there, AN2) is left out of the child's pool rather than refusing the retry: the
+    // parent keeps it stored and skips it at the dial, so the child simply does not take it. A
+    // caller-ID override is judged as given; a pool that would be left empty is kept whole, so
+    // the refusal names its numbers. The audit row names what was left out.
+    const effectiveProvider = 'telephony_provider' in overrides ? overrides['telephony_provider'] : parent.telephony_provider;
+    const effectiveCredential = 'telephony_credential_id' in overrides ? overrides['telephony_credential_id'] : parent.telephony_credential_id;
+    let inheritedCallerIds = parent.caller_ids;
+    let callerIdsLeftOut: string[] = [];
+    if (!('caller_ids' in overrides) && (effectiveCredential ?? null) === null && typeof effectiveProvider === 'string') {
+      const refused = await serviceCallerIdsRefused(parent.tenant_id, parent.account_id, effectiveProvider, parent.caller_ids);
+      const kept = parent.caller_ids.filter((n) => !refused.has(n));
+      if (refused.size > 0 && kept.length > 0) {
+        inheritedCallerIds = kept;
+        callerIdsLeftOut = parent.caller_ids.filter((n) => refused.has(n));
+      }
+    }
     const carrierEffective = {
-      telephony_provider: 'telephony_provider' in overrides ? overrides['telephony_provider'] : parent.telephony_provider,
-      telephony_credential_id: 'telephony_credential_id' in overrides ? overrides['telephony_credential_id'] : parent.telephony_credential_id,
-      caller_ids: (overrides['caller_ids'] as string[] | undefined) ?? parent.caller_ids,
+      telephony_provider: effectiveProvider,
+      telephony_credential_id: effectiveCredential,
+      caller_ids: (overrides['caller_ids'] as string[] | undefined) ?? inheritedCallerIds,
     };
     const carrierOpts = { judgeAllServiceCallerIds: true };
     if (await carrierRejected(request, reply, overrides, carrierEffective, parent, carrierOpts)) return reply;
@@ -386,7 +406,7 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
       : defaultRetryName(parent.name, generation);
 
     const inherited = Object.fromEntries(
-      RETRY_CONFIG_KEYS.map((key) => [key, parent[key]]),
+      RETRY_CONFIG_KEYS.map((key) => [key, key === 'caller_ids' ? inheritedCallerIds : parent[key]]),
     ) as AgencyCampaignConfigColumns;
 
     const result = await agencyCampaignRepository.retryFromCampaign({
@@ -487,6 +507,9 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
           ? { assignments_kept: result.assignments_kept, assignment_batch_id: result.assignment_batch_id }
           : {}),
         ...(retryActor ? { actor_user_id: retryActor.user_id, actor_name: retryActor.name } : {}),
+        // AN6: the parent's caller IDs the child did not take (dedicated to other accounts, or
+        // not the organisation's with the inventory check on).
+        ...(callerIdsLeftOut.length > 0 ? { caller_ids_left_out: callerIdsLeftOut } : {}),
       },
     });
 

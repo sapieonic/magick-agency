@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { randomUUID } from 'node:crypto';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
 import { DEFAULTS } from '../setup/factories.js';
+import { insertAgencyCampaign, insertAgencyContact } from './agency-factories.js';
 
 /**
  * Caller IDs of a campaign on the service's own carrier account, on real Postgres
@@ -31,7 +32,8 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
-vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
+const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn() }));
+vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: auditLog } }));
 const { flags } = vi.hoisted(() => ({ flags: { isEnabled: vi.fn().mockResolvedValue(true) } }));
 vi.mock('../../../src/feature-flags/index.js', () => ({
   getFeatureFlagService: () => flags,
@@ -325,5 +327,47 @@ describe('on the organisation’s own carrier account, the standing tells a reti
       { phone_number: STRANGER, dialable: false, reason: 'not_in_inventory' },
       { phone_number: SHARED, dialable: false, reason: 'not_in_inventory' },
     ]);
+  });
+});
+
+describe('a retry leaves out an inherited number its account may no longer dial (AN6)', () => {
+  const retry = (id: string, payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: `/api/v1/agency-campaigns/${id}/retry`, headers: HEADERS, payload });
+
+  it('drops a number dedicated to another account since, keeps the rest, and the audit row names it', async () => {
+    const parent = await insertAgencyCampaign({ caller_ids: [SHARED, THEIRS], status: 'stopped' });
+    await insertAgencyContact(parent.id);
+    auditLog.mockClear();
+
+    const res = await retry(parent.id, { selector: { state: ['pending'] } });
+
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().campaign.caller_ids).toEqual([SHARED]);
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      eventType: 'agency_campaign.created',
+      eventData: expect.objectContaining({ caller_ids_left_out: [THEIRS] }),
+    }));
+  });
+
+  it('with the check on, drops a number that is not the organisation’s too', async () => {
+    setServiceCallerIdInventoryCheckForTests(true);
+    const parent = await insertAgencyCampaign({ caller_ids: [STRANGER, OURS], status: 'stopped' });
+    await insertAgencyContact(parent.id);
+    const res = await retry(parent.id, { selector: { state: ['pending'] } });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json().campaign.caller_ids).toEqual([OURS]);
+  });
+
+  it('refuses, naming them, when no inherited number would remain; an override is judged as given', async () => {
+    const parent = await insertAgencyCampaign({ caller_ids: [THEIRS], status: 'stopped' });
+    await insertAgencyContact(parent.id);
+    const res = await retry(parent.id, { selector: { state: ['pending'] } });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toContain(`${THEIRS} (dedicated to other accounts)`);
+
+    const both = await insertAgencyCampaign({ caller_ids: [SHARED], status: 'stopped' });
+    await insertAgencyContact(both.id);
+    const overridden = await retry(both.id, { selector: { state: ['pending'] }, config_overrides: { caller_ids: [SHARED, THEIRS] } });
+    expect(overridden.statusCode).toBe(400);
   });
 });
