@@ -5,6 +5,7 @@ import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner'
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import { formatPhone } from '@magick-agency/web-ui/format';
+import { getErrorMessage } from '@magick-agency/web-ui/errors';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import type { OrganisationPhoneNumber } from '@magick-agency/contracts/api/agency/phone-numbers';
 import { listOrganisationPhoneNumbers } from '../../api/phone-numbers';
@@ -69,7 +70,7 @@ export default function PhoneNumbersSettingsPage() {
       setNumbers(res.phone_numbers);
     } catch (err) {
       if (errorStatus(err) === 403) setRefused(true);
-      else setLoadError(err instanceof Error ? err.message : 'Could not load your phone numbers.');
+      else setLoadError(getErrorMessage(err, 'Could not load your phone numbers.'));
     }
   }, [tenantId, allowed]);
 

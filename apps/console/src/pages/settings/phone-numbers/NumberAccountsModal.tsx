@@ -14,6 +14,7 @@ import { getNumberAccountsImpact, updateNumberAccounts } from '../../../api/phon
 import { useTenant } from '../../../contexts/TenantContext';
 import { useUrlScope } from '../../../contexts/UrlScopeContext';
 import { errorCode, errorStatus } from '../../../utils/agencyErrors';
+import { joinAnd } from '../../../utils/agencyCampaignConfigForm';
 import {
   NUMBER_ACCOUNTS_FORBIDDEN,
   NUMBER_ACCOUNTS_REFUSAL_WORDS,
@@ -23,7 +24,6 @@ import {
   defaultsLost,
   draftChanged,
   draftFrom,
-  namesInWords,
   tickedIds,
   type NumberAccountsDraft,
 } from './numberAccounts';
@@ -365,7 +365,7 @@ export function NumberAccountsModal({ number, accounts, currentDefaults, onClose
       ))}
       {lostDefaults.length > 0 && (
         <p className={styles.warning} role="status" data-testid="number-default-lost">
-          This number will no longer be the default for {namesInWords(lostDefaults)}. New campaigns there will start
+          This number will no longer be the default for {joinAnd(lostDefaults)}. New campaigns there will start
           with no number picked until another default is set.
         </p>
       )}

@@ -115,12 +115,6 @@ export function campaignLossSentence(count: number, accountName: string): string
     : `${count} campaigns in ${accountName} use this number. They will stop dialling from it.`;
 }
 
-/** "Sales West", "Sales West and Pune", "Sales West, Pune and Delhi". */
-export function namesInWords(names: readonly string[]): string {
-  if (names.length <= 1) return names[0] ?? '';
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
 /** A refused save, in plain words (`NUMBER_ACCOUNTS_ERROR_CODES`). */
 export const NUMBER_ACCOUNTS_REFUSAL_WORDS: Record<NumberAccountsErrorCode, string> = {
   account_not_found: 'One of the accounts you ticked is no longer in your organisation. Close this and open the number again.',
