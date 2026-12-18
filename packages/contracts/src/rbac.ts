@@ -416,3 +416,14 @@ export function canManageRole(managerRole: MembershipRole, targetRole: Membershi
 export function inviteRequiresMatchingAddress(role: MembershipRole): boolean {
   return ROLE_HIERARCHY[role] >= ROLE_HIERARCHY.account_admin;
 }
+
+/**
+ * Whether claiming binds a person whose seats need the invited address: any of their roles
+ * does (docs/decisions.md AX13). Claiming binds the PERSON, so every seat they hold counts,
+ * not only the invitation's. The claim route, the join page and the claim's re-check under
+ * the user's lock all ask this.
+ */
+export function seatsRequireInvitedAddress(roles: Iterable<MembershipRole>): boolean {
+  for (const role of roles) if (inviteRequiresMatchingAddress(role)) return true;
+  return false;
+}

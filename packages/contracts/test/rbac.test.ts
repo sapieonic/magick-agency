@@ -6,6 +6,7 @@ import {
   ROLE_HIERARCHY,
   canManageRole,
   inviteRequiresMatchingAddress,
+  seatsRequireInvitedAddress,
   hasPermission,
   type Permission,
   type Role,
@@ -192,6 +193,18 @@ const MATCHING_ADDRESS: Record<Role, boolean> = {
   tenant_admin: true,
   tenant_owner: true,
 };
+
+describe('seatsRequireInvitedAddress', () => {
+  it('is true when any seat needs the invited address, whichever comes first', () => {
+    expect(seatsRequireInvitedAddress(['agent', 'account_admin'])).toBe(true);
+    expect(seatsRequireInvitedAddress(['tenant_admin', 'agent'])).toBe(true);
+  });
+
+  it('is false for seats below account_admin, and for none', () => {
+    expect(seatsRequireInvitedAddress(['agent', 'viewer', 'operator'])).toBe(false);
+    expect(seatsRequireInvitedAddress([])).toBe(false);
+  });
+});
 
 describe('inviteRequiresMatchingAddress', () => {
   it.each(ROLES)('%s', (role) => {

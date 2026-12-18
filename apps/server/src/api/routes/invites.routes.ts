@@ -4,7 +4,7 @@ import { verifyIdToken } from '../../auth/firebase.js';
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
-import { canManageRole, inviteRequiresMatchingAddress, ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
+import { canManageRole, seatsRequireInvitedAddress } from '@magick-agency/contracts/rbac';
 import type { InviteClaimRefusalStatus } from '@magick-agency/contracts/api/platform/invite';
 import { buildSessionPayload } from '../../auth/session-payload.js';
 import {
@@ -245,8 +245,9 @@ const BOUND_ADDRESS_CONFLICT = {
 } as const;
 
 /**
- * Whether claiming this invitation needs the invited address (B25), judged on the STRONGEST
- * active role the invited person holds in the tenant, not only the invitation's own seat.
+ * Whether claiming this invitation needs the invited address (B25), judged on every active
+ * seat the invited person holds in the tenant (`seatsRequireInvitedAddress`), not only the
+ * invitation's own.
  *
  * Claiming binds the PERSON, and with it every seat they hold. An invitation to several
  * accounts (AX10) is issued on one seat, and an admin may add seats to someone who has not
@@ -257,11 +258,7 @@ async function claimNeedsInvitedAddress(
   membership: { user_id: string; tenant_id: string; role: MembershipRole },
 ): Promise<boolean> {
   const seats = await membershipRepository.findByUserAndTenant(membership.user_id, membership.tenant_id);
-  const strongest = [membership, ...seats].reduce<MembershipRole>(
-    (best, seat) => ((ROLE_HIERARCHY[seat.role] ?? 0) > (ROLE_HIERARCHY[best] ?? 0) ? seat.role : best),
-    membership.role,
-  );
-  return inviteRequiresMatchingAddress(strongest);
+  return seatsRequireInvitedAddress([membership, ...seats].map((seat) => seat.role));
 }
 
 export async function inviteRoutes(app: FastifyInstance): Promise<void> {
@@ -384,7 +381,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         product_name: productNameFor(invite.role),
         expires_at: invite.expires_at,
         /**
-         * Off the STRONGEST active seat the invited person holds in the tenant
+         * Off every active seat the invited person holds in the tenant
          * (`claimNeedsInvitedAddress`, AX13), rather than `invite.role` — the same
          * rule the claim decides on, so the page cannot promise a flexible claim
          * that the button then refuses (or the reverse) for somebody whose seats

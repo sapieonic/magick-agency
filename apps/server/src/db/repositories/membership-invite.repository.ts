@@ -1,6 +1,6 @@
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
-import { inviteRequiresMatchingAddress, type MembershipRole } from '@magick-agency/contracts';
+import { seatsRequireInvitedAddress, type MembershipRole } from '@magick-agency/contracts';
 import {
   adoptFirebaseIdentity,
   isFirebaseUidCollision,
@@ -441,7 +441,7 @@ export class MembershipInviteRepository {
               WHERE user_id = $1 AND tenant_id = $2 AND status = 'active'`,
             [input.userId, input.tenantId],
           );
-          if (seats.rows.some((seat) => inviteRequiresMatchingAddress(seat.role))) {
+          if (seatsRequireInvitedAddress(seats.rows.map((seat) => seat.role))) {
             await tx.rollback();
             return { ok: false, reason: 'address_required' };
           }
