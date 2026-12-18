@@ -255,12 +255,15 @@ export async function campaignCarrierRefusal(
   if (credentialId === null) {
     const judged = serviceCallerIdsJudged(effective, changed, stored, opts);
     if (judged.length === 0) return null;
-    const pinned = await phoneNumberRepository.findPinnedAmong(judged);
-    if (pinned.length > 0) return servicePinnedRefusal(pinned);
-    // AN5 always, AN2 while the inventory check is on (`service-caller-ids.ts`). Judged before the
+    // AN5 always, AN2 while the inventory check is on (`service-caller-ids.ts`), read beside the
+    // pinned numbers; a pinned number is still the refusal reported first. Judged before the
     // write's transaction: a tag change that lands between this and the commit is still honoured
     // at the dial, which reads the tags afresh.
-    const refused = await serviceCallerIdsRefused(scope.tenantId, scope.accountId, provider, judged);
+    const [pinned, refused] = await Promise.all([
+      phoneNumberRepository.findPinnedAmong(judged),
+      serviceCallerIdsRefused(scope.tenantId, scope.accountId, provider, judged),
+    ]);
+    if (pinned.length > 0) return servicePinnedRefusal(pinned);
     return refused.size === 0 ? null : serviceInventoryRefusal(refused);
   }
 
