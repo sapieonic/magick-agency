@@ -387,7 +387,11 @@ describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', 
     expect(part.body).toMatch(/whole number/);
     const whole = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&phone=${encodeURIComponent(NUMBER)}`, A(), floor);
     expect(whole.json().rows).toHaveLength(1);
-    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN-42`, A(), floor)).json().rows).toEqual([]);
+    // A word search with a digit in it is refused where numbers are masked: a text column may hold a number.
+    const digits = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN-42`, A(), floor);
+    expect(digits.statusCode).toBe(400);
+    expect(digits.json().details.fieldErrors.q[0]).toMatch(/without digits/);
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN`, A(), floor)).json().rows).toEqual([]);
     expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=Asha`, A(), floor)).json().rows).toHaveLength(1);
     // my-attempts: a part of a number is refused while the account has a campaign that masks.
     const attempts = await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', A(), floor);
@@ -397,11 +401,35 @@ describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', 
     expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN-42`, A(), floor)).json().rows).toHaveLength(1);
   });
 
+  it('"card facts only": the hero and q keep to the card\'s columns; a text number is not found by its digits', async () => {
+    await contact(ONE(), {
+      assigned_user_id: A().id, assigned_at: new Date(), phone_e164: NUMBER,
+      context: JSON.stringify({ name: 'Asha Rao', city: 'Pune', loan_no: 'LN-42', remark: 'Prefers evenings', alt: '9811122233' }),
+    });
+    await setVisibility(ONE(), { customer_details: 'card_facts' }, {
+      context_display: JSON.stringify({
+        roles: { name: 'name', place: 'city' }, hero: ['name', 'city', 'loan_no', 'remark', 'alt'],
+        facts: [{ column: 'loan_no', label: 'Loan', key: 'loan_no' }],
+      }),
+    });
+    const list = (await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor)).json();
+    // With chosen facts the hero is the name and the facts' columns (the card's), never More details.
+    expect(list.rows[0].hero.map((h: { name: string }) => h.name)).toEqual(['name', 'loan_no']);
+    expect(JSON.stringify(list)).not.toContain('Prefers evenings');
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=evenings`, A(), floor)).json().rows).toEqual([]);
+    expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=Asha`, A(), floor)).json().rows).toHaveLength(1);
+    // Masked: an untyped column holding a number (the rows mask it) cannot be probed by its digits.
+    await pool().query(`UPDATE agency_campaigns SET phone_display = 'masked', agent_visibility = '{}'::jsonb WHERE id = $1`, [ONE()]);
+    const masked = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=98111`, A(), floor);
+    expect(masked.statusCode).toBe(400);
+    expect(JSON.stringify((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor)).json())).not.toContain('9811122233');
+  });
+
   it('past outcomes off: another agent\'s latest outcome is not sent, the agent\'s own is; the outcome filter is not offered', async () => {
     const theirs = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: 'interested' });
-    await attempt(ONE(), theirs, await session(ONE(), B()));
+    await attempt(ONE(), theirs, await session(ONE(), B()), { disposition_code: 'interested', dispositioned_at: new Date() });
     const own = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: 'voicemail' });
-    await attempt(ONE(), own, await session(ONE(), A()));
+    await attempt(ONE(), own, await session(ONE(), A()), { disposition_code: 'voicemail', dispositioned_at: new Date() });
     await setVisibility(ONE(), { past_outcomes: false, outcome_filter: true, outcome_filter_codes: ['interested'] });
     const rows = (await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor)).json().rows as Array<Record<string, unknown>>;
     expect(rows.find((r) => r['id'] === theirs)).toMatchObject({ last_disposition: null, last_by_me: false });
@@ -445,6 +473,41 @@ describe('Mark DNC from the station (AV3)', () => {
     const own = await call(app(), 'POST', `/proxy/agency/attempts/${mine}/dnc`, A(), floor, { scope: 'campaign' });
     expect(own.statusCode, own.body).toBe(200);
     expect(own.json().phone_e164).toBe(NUMBER);
+  });
+});
+
+describe('My customers: whose is the latest outcome (AV5, last_by_me)', () => {
+  const softphoneOutcome = async (agent: Actor, contactId: string, code: string, at: Date) => {
+    const s = await insert('agency_agent_sessions', {
+      tenant_id: floor.tenant, account_id: floor.account, kind: 'softphone', campaign_id: null, agent_user_id: agent.id, state: 'offline', left_at: new Date(),
+    });
+    return insert('agency_manual_calls', {
+      tenant_id: floor.tenant, account_id: floor.account, session_id: s, agent_user_id: agent.id, destination_e164: NUMBER,
+      caller_id: '+919000000001', campaign_id: ONE(), contact_id: contactId, state: 'ended', outcome: 'connected',
+      dialed_at: at, ended_at: at, disposition_code: code, dispositioned_at: at, dispositioned_by_user_id: agent.id,
+    });
+  };
+  const rowsOf = async () => (await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}`, A(), floor)).json().rows as Array<Record<string, unknown>>;
+
+  it('another agent\'s soft-phone outcome after the agent\'s own dialler call is not "mine"; the agent\'s own soft-phone outcome is', async () => {
+    const hour = 3_600_000;
+    const theirs = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), phone_e164: NUMBER, last_disposition: 'interested' });
+    await attempt(ONE(), theirs, await session(ONE(), A()), { disposition_code: 'voicemail', dispositioned_at: new Date(Date.now() - 2 * hour) });
+    await softphoneOutcome(B(), theirs, 'interested', new Date(Date.now() - hour));
+    const own = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: 'interested' });
+    await attempt(ONE(), own, await session(ONE(), B()), { disposition_code: 'voicemail', dispositioned_at: new Date(Date.now() - 2 * hour) });
+    await softphoneOutcome(A(), own, 'interested', new Date(Date.now() - hour));
+    await setVisibility(ONE(), { past_outcomes: false });
+    const rows = await rowsOf();
+    expect(rows.find((r) => r['id'] === theirs)).toMatchObject({ last_by_me: false, last_disposition: null });
+    expect(rows.find((r) => r['id'] === own)).toMatchObject({ last_by_me: true, last_disposition: 'interested' });
+  });
+
+  it('an outcome whose call is not found is nobody\'s (fail closed)', async () => {
+    const c = await contact(ONE(), { assigned_user_id: A().id, assigned_at: new Date(), last_disposition: 'interested' });
+    await attempt(ONE(), c, await session(ONE(), A()), { disposition_code: 'voicemail', dispositioned_at: new Date() });
+    await setVisibility(ONE(), { past_outcomes: false });
+    expect((await rowsOf()).find((r) => r['id'] === c)).toMatchObject({ last_by_me: false, last_disposition: null });
   });
 });
 

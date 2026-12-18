@@ -312,7 +312,8 @@ export class AgencyAssignmentReadRepository {
       `SELECT c.id, c.campaign_id, c.phone_e164, ${bucket} AS bucket, c.state, c.attempt_count,
               c.last_outcome, c.last_disposition, c.next_attempt_at,
               ${lastAttemptAt} AS last_attempt_at,
-              (la.by_user IS NOT DISTINCT FROM ${bind.add(input.userId)}::uuid AND la.by_user IS NOT NULL) AS last_by_me,
+              (ld.by_user IS NOT NULL AND ld.by_user = ${bind.add(input.userId)}::uuid
+                 AND ld.code IS NOT DISTINCT FROM c.last_disposition) AS last_by_me,
               (SELECT COALESCE(json_agg(json_build_object('name', h.name, 'value', c.context ->> h.name) ORDER BY h.ord), '[]'::json)
                  FROM unnest(${hero}::text[]) WITH ORDINALITY AS h(name, ord)
                 WHERE NULLIF(btrim(c.context ->> h.name), '') IS NOT NULL) AS hero,
@@ -326,15 +327,39 @@ export class AgencyAssignmentReadRepository {
                 ORDER BY c.next_attempt_at ASC, c.id ASC
                 LIMIT ${bind.add(input.limit + 1)}) c
          LEFT JOIN LATERAL (
-           -- The latest attempt, and who took it (AV5: another agent's outcome is not shown
-           -- where the campaign hides other agents' outcomes).
-           SELECT a.created_at AS at, s.agent_user_id AS by_user
+           -- The latest attempt (the retry block's and the list's "last called").
+           SELECT a.created_at AS at
              FROM agency_call_attempts a
-             LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
             WHERE a.contact_id = c.id
             ORDER BY a.created_at DESC
             LIMIT 1
          ) la ON true
+         LEFT JOIN LATERAL (
+           -- AV5: who took the call whose outcome is the contact's latest: the latest outcome
+           -- written on any of its calls (dialler, soft phone, inbound), and the agent on that
+           -- call. last_by_me holds only when that code is still last_disposition; an
+           -- outcome whose call is not found is nobody's (fail closed).
+           SELECT x.by_user, x.code
+             FROM (
+               SELECT a.dispositioned_at AS at, s.agent_user_id AS by_user, a.disposition_code AS code
+                 FROM agency_call_attempts a
+                 LEFT JOIN agency_agent_sessions s ON s.id = a.reserved_agent_id
+                WHERE a.contact_id = c.id AND a.disposition_code IS NOT NULL
+               UNION ALL
+               SELECT m.dispositioned_at, m.agent_user_id, m.disposition_code
+                 FROM agency_manual_calls m
+                WHERE m.contact_id = c.id AND m.disposition_code IS NOT NULL
+               UNION ALL
+               -- By the caller's number first (an index), then the matched contact.
+               SELECT i.dispositioned_at, si.agent_user_id, i.disposition_code
+                 FROM agency_inbound_calls i
+                 LEFT JOIN agency_agent_sessions si ON si.id = i.session_id
+                WHERE i.tenant_id = c.tenant_id AND i.account_id = c.account_id AND i.from_e164 = c.phone_e164
+                  AND i.matched_contact_id = c.id AND i.disposition_code IS NOT NULL
+             ) x
+            ORDER BY x.at DESC NULLS LAST
+            LIMIT 1
+         ) ld ON true
         ORDER BY c.next_attempt_at ASC, c.id ASC`,
       bind.values,
     );

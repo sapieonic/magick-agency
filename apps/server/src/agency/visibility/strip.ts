@@ -183,8 +183,9 @@ export function agentPriorAttempts(
 
 /**
  * The reserved attempt (the station panel) as the agent may see it. `prior_attempts` is already
- * the agent's ({@link agentPriorAttempts}); the contact's latest promise goes when past outcomes
- * are off (it may be another agent's write-up). Every key an old build requires stays.
+ * the agent's ({@link agentPriorAttempts}); when past outcomes are off the contact's latest
+ * promise goes (it may be another agent's write-up) and so does a `callback` the agent did not
+ * book (an inbound one stays: nobody's outcome). Every key an old build requires stays.
  */
 export function agentReservedAttempt(
   panel: AgencyReservedAttempt,
@@ -192,10 +193,14 @@ export function agentReservedAttempt(
   policy: Pick<AgentVisibilityPolicy, 'customerDetails' | 'phone' | 'pastOutcomes'>,
 ): AgencyReservedAttempt {
   const view = agentCustomerView(panel.context, display, panel.facts ?? null, policy);
-  const { promise: _promise, ...rest } = panel;
+  const { promise: _promise, callback, ...rest } = panel;
   void _promise;
+  // AV5: a call-later another agent's outcome booked (`outcome`, or a promise's follow-up) tells
+  // that outcome: not sent where past outcomes are off. The agent's own, and a customer's missed
+  // inbound call (`inbound`: nobody's outcome), stay.
+  const keepCallback = callback !== undefined && (callback.booked_by_me || callback.source === 'inbound');
   return {
-    ...(policy.pastOutcomes ? panel : rest),
+    ...(policy.pastOutcomes ? panel : { ...rest, ...(keepCallback ? { callback } : {}) }),
     phone_e164: agentPhone(panel.phone_e164, policy),
     context: view.context,
     ...(view.facts ? { facts: view.facts } : {}),
@@ -221,11 +226,27 @@ export function agentSoftphoneContact(
 }
 
 /**
+ * The hero columns of My customers an agent may see (AV2), or null for all of them: under "All the
+ * details" every one; under "Only the facts on the card" the name, the line under it and the
+ * card's tiles, by the panel's own rule ({@link keptColumns} over the campaign's hero columns);
+ * under "Only the name" the name alone. Judged per campaign (the columns, not a row's values), so
+ * the rows shown and the columns `q` searches are cut by the same rule.
+ */
+export function myContactHeroColumns(hero: readonly string[], display: Display, policy: Policy): string[] | null {
+  if (policy.customerDetails === 'all') return null;
+  // The columns as a row: the card's rule reads column names (and whether a value is there).
+  const row = Object.fromEntries(hero.map((c) => [c, 'x']));
+  const kept = keptColumns(row, display, customerFacts(row, display), policy) ?? new Set(hero);
+  return hero.filter((c) => kept.has(c));
+}
+
+/**
  * A row of My customers as the agent may see it (AV2, AV3, AV5): the number masked by the
  * campaign's rule (the key is always sent: old app builds require it); every hero value that is a
- * phone number by {@link isPhoneValue} masked; under "Name only" the hero list cut to the
- * customer's name; where other agents' outcomes are hidden and the latest attempt was not this
- * agent's (`last_by_me`), the latest outcome code and the override it granted are null.
+ * phone number by {@link isPhoneValue} masked; the hero list cut to the columns
+ * {@link myContactHeroColumns} keeps (`heroColumns`: the campaign's hero columns; absent, the
+ * row's); where other agents' outcomes are hidden and the latest attempt was not this agent's
+ * (`last_by_me`), the latest outcome code and the override it granted are null.
  */
 export function agentMyContact<R extends {
   phone_e164: string;
@@ -237,14 +258,16 @@ export function agentMyContact<R extends {
   row: R,
   display: Display,
   policy: Policy & Pick<AgentVisibilityPolicy, 'pastOutcomes'>,
+  heroColumns?: readonly string[],
 ): R {
   const phone = agentPhone(row.phone_e164, policy);
   let hero = policy.phone === 'masked'
     ? row.hero.map((h) => (isPhoneValue(h.name, h.value, display) ? { name: h.name, value: maskFactPhone(h.value) } : h))
     : row.hero;
-  if (policy.customerDetails === 'name_only') {
-    const name = myContactNameColumn(row.hero.map((h) => h.name), display);
-    hero = name === undefined ? [] : hero.filter((h) => h.name === name);
+  const visible = myContactHeroColumns(heroColumns ?? row.hero.map((h) => h.name), display, policy);
+  if (visible) {
+    const keep = new Set(visible);
+    hero = hero.filter((h) => keep.has(h.name));
   }
   const outcomes = maySeeOutcomeOf(policy, row.last_by_me === true);
   return {
@@ -261,15 +284,18 @@ export function myContactNameColumn(columns: readonly string[], display: Display
 }
 
 /**
- * AV14: the hero columns My customers' `q` may search for an agent: under "Name only" the name
- * alone; on a campaign that masks numbers, none typed `phone`. Null: every hero column (as before).
+ * AV14: the hero columns My customers' `q` may search for an agent: those
+ * {@link myContactHeroColumns} keeps; on a campaign that masks numbers, none typed `phone`. Null:
+ * every hero column (as before). (On a masking campaign the route also refuses a `q` with a digit
+ * in it: a text column may hold a number the rows mask, `isPhoneValue`, which SQL cannot judge.)
  */
 export function myContactQColumns(hero: readonly string[], display: Display, policy: Policy): string[] | null {
-  let columns = [...hero];
-  if (policy.customerDetails === 'name_only') {
-    const name = myContactNameColumn(hero, display);
-    columns = name === undefined ? [] : [name];
-  }
+  let columns = myContactHeroColumns(hero, display, policy) ?? [...hero];
   if (policy.phone === 'masked') columns = columns.filter((c) => declaredColumnType(c, display?.types) !== 'phone');
   return columns.length === hero.length ? null : columns;
+}
+
+/** AV14: whether a My customers `q` must be refused on this campaign: it has a digit and numbers are masked. */
+export function maskedDigitSearch(q: string | undefined, policy: Pick<AgentVisibilityPolicy, 'phone'>): boolean {
+  return q !== undefined && policy.phone === 'masked' && /\p{Nd}/u.test(q);
 }

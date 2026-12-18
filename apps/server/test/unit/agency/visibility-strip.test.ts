@@ -12,6 +12,8 @@ import {
   agentPriorAttempts,
   agentReservedAttempt,
   agentSoftphoneContact,
+  maskedDigitSearch,
+  myContactHeroColumns,
   myContactQColumns,
   type PriorAttemptRow,
 } from '../../../src/agency/visibility/strip.js';
@@ -91,6 +93,20 @@ describe('agentReservedAttempt (the station panel)', () => {
     for (const key of ['phone_e164', 'context', 'prior_attempts'] as const) expect(out).toHaveProperty(key);
   });
 
+  it('past outcomes off drops a call-later the agent did not book; their own and an inbound one stay', () => {
+    const at = (callback: AgencyReservedAttempt['callback']) => ({ ...panel(), callback });
+    const theirs = { due_at: '2026-12-20T10:00:00.000Z', booked_by_me: false, source: 'outcome' as const };
+    const promise = { ...theirs, source: 'promise' as const };
+    const mine = { ...theirs, booked_by_me: true };
+    const inbound = { ...theirs, source: 'inbound' as const };
+    const off = policy({ past_outcomes: false });
+    expect(agentReservedAttempt(at(theirs), DISPLAY, off)).not.toHaveProperty('callback');
+    expect(agentReservedAttempt(at(promise), DISPLAY, off)).not.toHaveProperty('callback');
+    expect(agentReservedAttempt(at(mine), DISPLAY, off).callback).toEqual(mine);
+    expect(agentReservedAttempt(at(inbound), DISPLAY, off).callback).toEqual(inbound);
+    expect(agentReservedAttempt(at(theirs), DISPLAY, policy()).callback).toEqual(theirs);
+  });
+
   it('past outcomes off drops the contact\'s latest promise (it may be another agent\'s)', () => {
     expect(agentReservedAttempt(panel(), DISPLAY, policy({ past_outcomes: false }))).not.toHaveProperty('promise');
     expect(agentReservedAttempt(panel(), DISPLAY, policy())).toHaveProperty('promise');
@@ -154,6 +170,27 @@ describe('the inbound match, the soft phone\'s contact and My customers', () => 
     expect(agentMyContact(r, DISPLAY, policy({}, { phone_display: 'masked' }))).toEqual({ ...r, phone_e164: '98••• ••210' });
     expect(agentMyContact(r, DISPLAY, policy({ customer_details: 'name_only' }))).toEqual({ phone_e164: '+919876543210', hero: [{ name: 'name', value: 'Asha Rao' }] });
     expect(agentMyContact(r, DISPLAY, policy({ customer_details: 'card_facts' }))).toEqual(r);
+  });
+
+  it('My customers under "card facts only": the hero keeps the name, the line under it and the card\'s tiles; q searches only those', () => {
+    const hero = ['name', 'city', 'loan_no', 'remark', 'alt_mobile'];
+    const r = { phone_e164: '+919876543210', hero: hero.map((name) => ({ name, value: String(CONTEXT[name as keyof typeof CONTEXT]) })) };
+    const out = agentMyContact(r, DISPLAY, policy({ customer_details: 'card_facts' }), hero);
+    expect(out.hero.map((h) => h.name)).toEqual(['name', 'city', 'loan_no']);
+    expect(JSON.stringify(out)).not.toContain('Prefers evenings');
+    expect(myContactQColumns(hero, DISPLAY, policy({ customer_details: 'card_facts' }))).toEqual(['name', 'city', 'loan_no']);
+    // Every hero column is a tile on a card with no chosen facts: nothing is cut.
+    const plain: AgencyContextDisplay = { hero: ['loan_no', 'remark'] };
+    expect(myContactHeroColumns(['loan_no', 'remark'], plain, policy({ customer_details: 'card_facts' }))).toEqual(['loan_no', 'remark']);
+    expect(myContactHeroColumns(hero, DISPLAY, policy())).toBeNull();
+  });
+
+  it('My customers\' q: a digit in it is refused only where numbers are masked', () => {
+    expect(maskedDigitSearch('LN-42', policy({}, { phone_display: 'masked' }))).toBe(true);
+    expect(maskedDigitSearch('９８', policy({}, { phone_display: 'masked' }))).toBe(true);
+    expect(maskedDigitSearch('Asha', policy({}, { phone_display: 'masked' }))).toBe(false);
+    expect(maskedDigitSearch('LN-42', policy())).toBe(false);
+    expect(maskedDigitSearch(undefined, policy({}, { phone_display: 'masked' }))).toBe(false);
   });
 
   it('agentCustomerView with all and full is the row as it came', () => {

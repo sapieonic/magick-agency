@@ -217,6 +217,9 @@ export function allowedOutcomeCodes(
 /** AV14: a search by part of a number where numbers are hidden from agents. */
 export const MASKED_PHONE_SEARCH_MESSAGE = 'Numbers are hidden from agents here. Search by the whole number, starting with +.';
 
+/** AV14: a My customers word search with a digit in it where numbers are hidden from agents. */
+export const MASKED_DIGIT_SEARCH_MESSAGE = 'Numbers are hidden from agents here, so search by name or other words, without digits.';
+
 // ─── The write's rule ──────────────────────────────────────────────────────────
 
 export interface AgentVisibilityIssue {

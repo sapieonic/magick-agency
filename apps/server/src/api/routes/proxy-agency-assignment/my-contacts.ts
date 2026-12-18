@@ -34,8 +34,10 @@ import { settledValue } from '../helpers/settled.js';
 import { resolveMyAgentId } from '../proxy-agency-staffing/my.js';
 import { agentRetryOpen, staffedCampaign } from './shared.js';
 import { phoneDisplayOf } from '../../../agency/station-tiles.js';
-import { allowedOutcomeCodes, MASKED_PHONE_SEARCH_MESSAGE, resolveAgentVisibility } from '../../../agency/visibility/policy.js';
-import { agentMyContact, myContactQColumns } from '../../../agency/visibility/strip.js';
+import {
+  allowedOutcomeCodes, MASKED_DIGIT_SEARCH_MESSAGE, MASKED_PHONE_SEARCH_MESSAGE, resolveAgentVisibility,
+} from '../../../agency/visibility/policy.js';
+import { agentMyContact, maskedDigitSearch, myContactQColumns } from '../../../agency/visibility/strip.js';
 import { heroColumns } from '../../../db/repositories/agency.repository.js';
 
 const log = createChildLogger({ component: 'proxy-agency-my-contacts' });
@@ -227,7 +229,12 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
     if (phone && phone.mode !== 'exact' && policy.phone === 'masked') {
       return fieldError(reply, 'phone', MASKED_PHONE_SEARCH_MESSAGE);
     }
-    const qColumns = myContactQColumns(heroColumns(campaign), campaign.context_display, policy);
+    // AV14: a word search with a digit in it could find a number the rows mask (a text column's
+    // value that looks like one, `isPhoneValue`), which SQL cannot judge: refused where numbers
+    // are hidden. The console says so before sending.
+    if (maskedDigitSearch(query.data.q, policy)) return fieldError(reply, 'q', MASKED_DIGIT_SEARCH_MESSAGE);
+    const hero = heroColumns(campaign);
+    const qColumns = myContactQColumns(hero, campaign.context_display, policy);
     const lastDispositions = query.data.last_disposition ? [...new Set(query.data.last_disposition)] : undefined;
     if (lastDispositions) {
       // AV8: refused, not ignored: a filter the campaign does not offer, or a code it does not
@@ -257,7 +264,7 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
     const phoneDisplay = phoneDisplayOf(campaign.phone_display);
     return reply.code(200).send({
       ...page,
-      rows: page.rows.map((row) => ({ ...agentMyContact(row, campaign.context_display, policy), phone_display: phoneDisplay })),
+      rows: page.rows.map((row) => ({ ...agentMyContact(row, campaign.context_display, policy, hero), phone_display: phoneDisplay })),
     });
   });
 }
