@@ -138,6 +138,13 @@ export interface InviteUserResult {
    * (the address changed hands while it was being written). Absent when every seat was.
    */
   accounts_not_added?: string[];
+  /**
+   * The seat the invitation was issued on: with several accounts (AX10), the strongest one
+   * (`ROLE_HIERARCHY`), whatever order they were sent in. Its `role` is what the mail, the join
+   * link and the invited-address rule read, so the hand-off reads it too. Absent on an older
+   * public API layer.
+   */
+  membership?: Pick<Membership, 'id' | 'account_id' | 'role'>;
 }
 
 /**

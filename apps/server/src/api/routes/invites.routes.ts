@@ -567,7 +567,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
      * about to be turned away.
      *
      * ── The MEMBERSHIP's role, not the invitation's ───────────────────────────
-     * `invite.role` is the role the mail was ISSUED for and never changes;
+     * `invite.role` is the role the mail was ISSUED for (or of the seat it moved to, AX15);
      * `membership.role` is the seat this claim is about to activate, and
      * `PUT /users/:id/role` can move it in between. Deciding on the invitation
      * would let somebody invited as an `operator` and promoted to `tenant_admin`
