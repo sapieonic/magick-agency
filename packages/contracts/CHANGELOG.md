@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.42.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.41.0...contracts-v0.42.0) (2026-12-18)
+
+
+### Features
+
+* **console,server:** choose per campaign what agents can see ([#176](https://github.com/sapieonic/magick-agency/issues/176)) ([c1e6e0b](https://github.com/sapieonic/magick-agency/commit/c1e6e0ba569c7dc5672ef21572c262e0e03a28b2))
+* **console,server:** choose which accounts use each phone number ([#175](https://github.com/sapieonic/magick-agency/issues/175)) ([0b1f71e](https://github.com/sapieonic/magick-agency/commit/0b1f71ec726c2c20295a390ce4004dfa34d7c54e))
+* **console,server:** rename accounts and choose which accounts each member opens ([#174](https://github.com/sapieonic/magick-agency/issues/174)) ([d188b52](https://github.com/sapieonic/magick-agency/commit/d188b523699be9aa1580ebecc18b14de0a1159ba))
+
 ## [0.41.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.40.1...contracts-v0.41.0) (2026-12-17)
 
 

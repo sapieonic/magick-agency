@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.11.2...super-admin-v0.12.0) (2026-12-18)
+
+
+### Features
+
+* **console,server:** choose which accounts use each phone number ([#175](https://github.com/sapieonic/magick-agency/issues/175)) ([0b1f71e](https://github.com/sapieonic/magick-agency/commit/0b1f71ec726c2c20295a390ce4004dfa34d7c54e))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.42.0
+
 ## [0.11.2](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.11.1...super-admin-v0.11.2) (2026-12-17)
 
 

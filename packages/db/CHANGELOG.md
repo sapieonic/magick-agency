@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.38.0](https://github.com/sapieonic/magick-agency/compare/db-v0.37.0...db-v0.38.0) (2026-12-18)
+
+
+### Features
+
+* **console,server:** choose per campaign what agents can see ([#176](https://github.com/sapieonic/magick-agency/issues/176)) ([c1e6e0b](https://github.com/sapieonic/magick-agency/commit/c1e6e0ba569c7dc5672ef21572c262e0e03a28b2))
+* **console,server:** choose which accounts use each phone number ([#175](https://github.com/sapieonic/magick-agency/issues/175)) ([0b1f71e](https://github.com/sapieonic/magick-agency/commit/0b1f71ec726c2c20295a390ce4004dfa34d7c54e))
+* **console,server:** rename accounts and choose which accounts each member opens ([#174](https://github.com/sapieonic/magick-agency/issues/174)) ([d188b52](https://github.com/sapieonic/magick-agency/commit/d188b523699be9aa1580ebecc18b14de0a1159ba))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.42.0
+    * @magick-agency/domain bumped to 0.24.0
+
 ## [0.37.0](https://github.com/sapieonic/magick-agency/compare/db-v0.36.1...db-v0.37.0) (2026-12-17)
 
 
