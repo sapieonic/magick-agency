@@ -788,6 +788,19 @@ export class MembershipRepository {
             `UPDATE memberships SET status = 'active', role = $1 WHERE id = $2`,
             [role, row.id],
           );
+          // A revived row's leftover unclaimed invitation must not come back to life with it,
+          // as `reactivateWithRole` revokes it in the same statement as the revive.
+          if (row.status !== 'active') {
+            await client.query(
+              `UPDATE membership_invites
+                  SET revoked_at = NOW()
+                WHERE membership_id = $1
+                  AND tenant_id = $2
+                  AND claimed_at IS NULL
+                  AND revoked_at IS NULL`,
+              [row.id, tenantId],
+            );
+          }
         }
       }
 

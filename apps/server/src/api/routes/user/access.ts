@@ -107,12 +107,13 @@ function auditAccessChange(
     ...before.filter((s) => !afterKeys.has(key(s))).map((s) => s.account_id),
     ...after.filter((s) => !beforeKeys.has(key(s))).map((s) => s.account_id),
   ]);
-  // A row filed under one account names that account's seat and the organisation-wide seat
-  // only, so an account's own trail never lists the member's other accounts (AX8, AX9); the row
-  // with no account (an organisation-wide change) names every seat.
+  // A row filed under one account names that account's seat only, so an account's own trail
+  // (which its supervisor reads) never lists the member's other accounts or an organisation-wide
+  // seat the access panel hides from them (AX8, AX9); the row with no account (an
+  // organisation-wide change) names every seat.
   const forAccount = (seats: ReturnType<typeof describe>, accountId: string | null) => (accountId === null
     ? seats
-    : seats.filter((s) => s.account_id === null || s.account_id === accountId));
+    : seats.filter((s) => s.account_id === accountId));
   for (const accountId of affected) {
     platformAuditLogger.log({
       tenant_id: request.tenantId!,

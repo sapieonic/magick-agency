@@ -24,7 +24,7 @@ vi.mock('../../../src/auth/firebase.js', () => ({
 import { initDbPool, closePool, getPool } from '@magick-agency/db';
 import { membershipRepository, accessFingerprint } from '@magick-agency/db/repositories/membership.repository';
 import { TEST_DB_URL, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
-import { insertTenant, insertAccount, insertUser, insertMembership } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { insertTenant, insertAccount, insertUser, insertMembership, insertMembershipInvite } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
 import { TEST_REDIS_URL, flushTestRedis, closeTestRedis } from '../../helpers/test-redis.js';
 import { config } from '../../../src/config/index.js';
 import { buildApp } from '../../../src/app.js';
@@ -276,7 +276,9 @@ describe('account rename and member access through the real middleware (integrat
     it('revives a revoked seat rather than failing on the unique key', async () => {
       const admin = await person([{ role: 'tenant_admin', account_id: null }]);
       const ravi = await person([{ role: 'viewer', account_id: north.id }]);
-      await insertMembership({ user_id: ravi.id, tenant_id: tenant.id, account_id: south.id, role: 'agent', status: 'revoked' });
+      const revoked = await insertMembership({ user_id: ravi.id, tenant_id: tenant.id, account_id: south.id, role: 'agent', status: 'revoked' });
+      // A leftover unclaimed invitation on the revoked seat must not come back with it.
+      const leftover = await insertMembershipInvite({ membership_id: revoked.id, tenant_id: tenant.id, invited_by: admin.id });
 
       const res = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
         scope: 'accounts',
@@ -285,6 +287,9 @@ describe('account rename and member access through the real middleware (integrat
 
       expect(res.statusCode).toBe(200);
       expect(await seatsOf(ravi.id)).toEqual(expect.arrayContaining([{ account_id: south.id, role: 'operator' }]));
+      const { rows: [invite] } = await getPool().query<{ revoked_at: Date | null }>(
+        `SELECT revoked_at FROM membership_invites WHERE id = $1`, [leftover.id]);
+      expect(invite!.revoked_at).not.toBeNull();
     });
 
     it('writes user.access_changed under each affected account, with what it was and what it is', async () => {
@@ -313,6 +318,30 @@ describe('account rename and member access through the real middleware (integrat
           from: [],
           to: [{ account_id: north.id, account_name: 'Collections North', role: 'viewer' }],
         });
+      });
+    });
+
+    it('an account\'s audit row leaves out the organisation-wide seat its supervisor cannot see (AX9)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: null }]);
+
+      await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'operator' }],
+      });
+
+      await flushAudit();
+      await vi.waitFor(async () => {
+        const rows = await auditRows('user.access_changed');
+        expect(rows.find((r) => r.account_id === north.id)!.details).toEqual({
+          user_id: ravi.id,
+          from: [],
+          to: [{ account_id: north.id, account_name: 'Collections North', role: 'operator' }],
+        });
+        // The organisation-wide row (no account) still names every seat.
+        const wide = rows.find((r) => r.account_id === null)!.details as { from: unknown[]; to: unknown[] };
+        expect(wide.from).toHaveLength(1);
+        expect(wide.to).toHaveLength(1);
       });
     });
 
