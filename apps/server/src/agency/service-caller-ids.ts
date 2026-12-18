@@ -22,6 +22,14 @@ import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency
  * Pinned numbers (CR9) are judged separately, before this, and stay refused either way.
  */
 
+/**
+ * The campaign's carrier as the inventory check reads it: its `telephony_provider`, an unset
+ * column being the default's, lower-cased (the standing read compares names ignoring case).
+ */
+export function campaignProvider(campaign: { telephony_provider: string | null }): string {
+  return (campaign.telephony_provider || AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider).toLowerCase();
+}
+
 /** Whether the inventory half of the rule is on (`config.agency.serviceCallerIdInventoryCheck`). */
 let inventoryCheckOverride: boolean | null = null;
 
@@ -85,15 +93,16 @@ export async function callerIdStanding(campaign: {
   // The numbers the dial reads (`usableCallerIds`: trimmed, blanks dropped), once each.
   const numbers = [...new Set(usableCallerIds({ caller_ids: [...campaign.caller_ids] }))];
   if (numbers.length === 0) return [];
-  const elsewhere = new Set(await tenantPhoneAssignmentRepository.dedicatedElsewhere(campaign.tenant_id, campaign.account_id, numbers));
   if (campaign.telephony_credential_id) {
     const credentialId = campaign.telephony_credential_id;
-    const [allowedList, knownList] = await Promise.all([
+    const [allowedList, knownList, elsewhereList] = await Promise.all([
       tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(campaign.tenant_id, campaign.account_id, credentialId, numbers),
       tenantPhoneAssignmentRepository.credentialNumbersAmong(credentialId, numbers),
+      tenantPhoneAssignmentRepository.dedicatedElsewhere(campaign.tenant_id, campaign.account_id, numbers),
     ]);
     const allowed = new Set(allowedList);
     const known = new Set(knownList);
+    const elsewhere = new Set(elsewhereList);
     return numbers.map((n): CampaignCallerIdStanding => {
       if (allowed.has(n)) return { phone_number: n, dialable: true };
       if (elsewhere.has(n)) return { phone_number: n, dialable: false, reason: 'other_accounts' };
@@ -102,7 +111,7 @@ export async function callerIdStanding(campaign: {
   }
   const [pinned, refused] = await Promise.all([
     phoneNumberRepository.findPinnedTenantsAmong(numbers),
-    serviceCallerIdsRefused(campaign.tenant_id, campaign.account_id, campaign.telephony_provider || AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider, numbers),
+    serviceCallerIdsRefused(campaign.tenant_id, campaign.account_id, campaignProvider(campaign), numbers),
   ]);
   // A pinned number is never dialled on the service's account (CR9). On the organisation's own
   // carrier account it is its own number on the wrong carrier account; on another's, not its.

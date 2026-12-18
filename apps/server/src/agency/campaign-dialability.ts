@@ -82,7 +82,7 @@ import { carrierDialReady, serviceAccountDialReady } from '../telephony/carrier-
 import { createChildLogger } from '@magick-agency/observability';
 import { DEFAULT_CAMPAIGN_PROVIDER } from './campaign-carrier.js';
 import { usableCallerIds } from './pacing/caller-id-pool.js';
-import { serviceCallerIdsRefused } from './service-caller-ids.js';
+import { campaignProvider, serviceCallerIdsRefused } from './service-caller-ids.js';
 import { GenerationTtlCache, MAX_TRACKED_GENERATIONS } from './pacing/read-cache.js';
 
 const log = createChildLogger({ component: 'agency-campaign-dialability' });
@@ -151,7 +151,7 @@ export async function dialableCallerIds(campaign: DialabilityCampaign): Promise<
   // Read before the read starts: a clear while it runs moves it, and the store is skipped.
   const generation = cache.generation(key);
   const numbers = account === SERVICE_ACCOUNT
-    ? await serviceDialable(campaign, pool)
+    ? withoutPinned(pool, await serviceUndialable(campaign.tenant_id, campaign.account_id, campaignProvider(campaign), pool))
     : keepOnly(pool, await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
       campaign.tenant_id, campaign.account_id, account, pool,
     ));
@@ -160,22 +160,22 @@ export async function dialableCallerIds(campaign: DialabilityCampaign): Promise<
 }
 
 /**
- * A service-account campaign's dialable pool: without pinned numbers (CR9), without numbers
- * dedicated to other accounts (AN5), and, with the inventory check on, without numbers that are
- * not the organisation's on the service's account of the campaign's carrier (AN2;
- * `service-caller-ids.ts`).
+ * The numbers of `numbers` a service-account campaign of the account on carrier `provider` may
+ * not dial: pinned numbers (CR9), numbers dedicated to other accounts (AN5), and, with the
+ * inventory check on, numbers that are not the organisation's on the service's account of that
+ * carrier (AN2; `service-caller-ids.ts`).
  */
-async function serviceDialable(campaign: DialabilityCampaign, pool: readonly string[]): Promise<string[]> {
+async function serviceUndialable(
+  tenantId: string,
+  accountId: string,
+  provider: string,
+  numbers: readonly string[],
+): Promise<string[]> {
   const [pinned, refused] = await Promise.all([
-    phoneNumberRepository.findPinnedAmong(pool),
-    serviceCallerIdsRefused(campaign.tenant_id, campaign.account_id, campaignProvider(campaign), pool),
+    phoneNumberRepository.findPinnedAmong(numbers),
+    serviceCallerIdsRefused(tenantId, accountId, provider, numbers),
   ]);
-  return withoutPinned(pool, [...pinned, ...refused.keys()]);
-}
-
-/** The campaign's carrier as the inventory check reads it (an unset column is the default's). */
-function campaignProvider(campaign: Pick<DialabilityCampaign, 'telephony_provider'>): string {
-  return (campaign.telephony_provider || DEFAULT_CAMPAIGN_PROVIDER).toLowerCase();
+  return [...pinned, ...refused.keys()];
 }
 
 function keepOnly(pool: readonly string[], allowed: readonly string[]): string[] {
@@ -246,12 +246,8 @@ export async function withDialableCallerIdsAll<T extends DialabilityCampaign>(
     const numbers = [...read.numbers];
     let narrow: (pool: readonly string[]) => string[];
     if (read.account === SERVICE_ACCOUNT) {
-      const [pinned, refused] = await Promise.all([
-        phoneNumberRepository.findPinnedAmong(numbers),
-        serviceCallerIdsRefused(read.tenantId, read.accountId, read.provider, numbers),
-      ]);
-      const out = [...pinned, ...refused.keys()];
-      narrow = (pool) => withoutPinned(pool, out);
+      const undialable = await serviceUndialable(read.tenantId, read.accountId, read.provider, numbers);
+      narrow = (pool) => withoutPinned(pool, undialable);
     } else {
       const allowed = await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
         read.tenantId, read.accountId, read.account, numbers,
