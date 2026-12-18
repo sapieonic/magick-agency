@@ -168,3 +168,26 @@ export function campaignHiddenFrom(
   if (!policy) return false;
   return !numberSearchAllows(policy, viewer.staffedCampaignIds?.has(campaign.id) ?? false);
 }
+
+/** Whether the caller reads the campaigns of `accountId` (a tenant-wide row, null: their highest role): not judged by AV. */
+export function readsCampaigns(viewer: CustomerHistoryViewer, accountId: string | null): boolean {
+  return hasPermission(roleFor(viewer, accountId), 'agency.campaigns.read');
+}
+
+/**
+ * AV9 for a row that names `campaignId` (null: no campaign, no policy): whether its campaign keeps
+ * it from the caller. A campaign the read did not return (gone, or not readable) cannot be judged,
+ * so an agent is not shown the row (fail closed, review fix 2026-12-18); a caller who reads the
+ * account's campaigns is.
+ */
+export function rowHiddenFrom(
+  viewer: CustomerHistoryViewer,
+  accountId: string | null,
+  campaignId: string | null | undefined,
+  campaigns: ReadonlyMap<string, AgentVisibilityCampaign & { id: string; account_id: string }>,
+): boolean {
+  if (!campaignId) return false;
+  const campaign = campaigns.get(campaignId);
+  if (!campaign) return !readsCampaigns(viewer, accountId);
+  return campaignHiddenFrom(viewer, campaign);
+}

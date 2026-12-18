@@ -60,6 +60,7 @@ import { compareTimeline, encodeTimelineCursor, toWireInstant, type TimelinePosi
 import {
   agentPolicyFor,
   campaignHiddenFrom,
+  rowHiddenFrom,
   canOpenCallPage,
   canSeeCallNotes,
   canSeeDncDetail,
@@ -285,7 +286,8 @@ const SOURCE_KINDS = {
   contacts: 'roster_entry',
 } as const satisfies Record<keyof TimelineSourceRows, CustomerTimelineKind>;
 
-const positionsOf = (rows: TimelineSourceRows): TimelinePosition[] =>
+/** Every row's position, unsorted. */
+export const timelinePositions = (rows: TimelineSourceRows): TimelinePosition[] =>
   (Object.keys(SOURCE_KINDS) as Array<keyof TimelineSourceRows>)
     .flatMap((source) => rows[source].map((r) => ({ at: r.at, key: keyOf(SOURCE_KINDS[source], r.id) })));
 
@@ -295,7 +297,7 @@ const positionsOf = (rows: TimelineSourceRows): TimelinePosition[] =>
  * `limit + 1` rows after the cursor, so more than `limit` merged means a next page exists.
  */
 export function cutPage(rows: TimelineSourceRows, limit: number): { rows: TimelineSourceRows; last: TimelinePosition | null; hasMore: boolean } {
-  const all = positionsOf(rows).sort(compareTimeline);
+  const all = timelinePositions(rows).sort(compareTimeline);
   const kept = all.slice(0, limit);
   const keys = new Set(kept.map((p) => p.key));
   const keep = <R extends { id: string }>(source: keyof TimelineSourceRows, list: readonly R[]): R[] =>
@@ -402,8 +404,52 @@ export function agentMaySeeOutcome(
   return maySeeOutcomeOf(policy, authorUserId !== null && authorUserId === viewer.userId);
 }
 
+/** What decides whether a timeline row is shown to the caller (AV): the page's campaigns and the filter. */
+export interface TimelineRowJudge {
+  viewer: CustomerHistoryViewer;
+  campaigns: ReadonlyMap<string, CustomerHistoryCampaignRow>;
+  /** Read under an outcome-code filter: a call whose outcome the caller may not see is left out (AV14). */
+  dispositionFiltered?: boolean;
+}
+
+/** A call row (any channel) is shown: its campaign does not hide it, and under an outcome filter its outcome is the caller's to see. */
+function callShown(
+  j: TimelineRowJudge,
+  row: { account_id: string; campaign_id: string | null; agent_user_id: string | null },
+): boolean {
+  if (rowHiddenFrom(j.viewer, row.account_id, row.campaign_id, j.campaigns)) return false;
+  if (!j.dispositionFiltered) return true;
+  const campaign = row.campaign_id ? j.campaigns.get(row.campaign_id) ?? null : null;
+  return agentCallView(j.viewer, row.account_id, campaign, row.agent_user_id, 'no_call').outcomes;
+}
+
+/**
+ * The rows of each source the caller is shown, by the same rules {@link buildTimeline} applies
+ * (AV5, AV9, AV14; a campaign call or roster row whose campaign was not read is never shown). The
+ * page is cut from these, never from the rows as read, so `next_cursor` never names a row the
+ * caller is not shown (review fix 2026-12-18: a cursor at a hidden call told its time and id).
+ */
+export function visibleSourceRows(rows: TimelineSourceRows, j: TimelineRowJudge): TimelineSourceRows {
+  const { viewer, campaigns } = j;
+  return {
+    attempts: rows.attempts.filter((a) => campaigns.has(a.campaign_id) && callShown(j, a)),
+    manualCalls: rows.manualCalls.filter((m) => callShown(j, m)),
+    inboundCalls: rows.inboundCalls.filter((i) => callShown(j, i)),
+    callbacks: rows.callbacks.filter((c) => {
+      if (rowHiddenFrom(viewer, c.account_id, c.campaign_id, campaigns)) return false;
+      // AV5: a call-later is an outcome; another agent's is not shown where outcomes are hidden.
+      const campaign = c.campaign_id ? campaigns.get(c.campaign_id) ?? null : null;
+      return agentMaySeeOutcome(viewer, c.account_id, campaign, c.booked_by_user_id);
+    }),
+    dnc: rows.dnc.filter((d) => !rowHiddenFrom(viewer, d.effective_account_id, d.campaign_id, campaigns)),
+    contacts: rows.contacts.filter((c) => campaigns.has(c.campaign_id) && !rowHiddenFrom(viewer, c.account_id, c.campaign_id, campaigns)),
+  };
+}
+
 /** The page's entries, in the timeline's order (`at DESC, key DESC`). */
-export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
+export function buildTimeline(page: TimelinePageData): CustomerTimelineEntry[] {
+  // The same rule the page was cut by: a row the caller is not shown is not built.
+  const data = { ...page, ...visibleSourceRows(page, page) };
   const { viewer, names, campaigns } = data;
   const items: Array<{ at: string; key: string; entry: CustomerTimelineEntry }> = [];
   const nowMs = data.now.getTime();
@@ -413,7 +459,6 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
     if (!campaign) continue;
     const recording = recordingState(a.webrtc_call_id, data.mediaLegs, a.record_calls);
     const av = agentCallView(viewer, a.account_id, campaign, a.agent_user_id, recording);
-    if (av.hidden || (data.dispositionFiltered && !av.outcomes)) continue;
     const showNotes = av.outcomes && canSeeCallNotes(viewer, a.account_id, a.agent_user_id);
     const hadNotes = (a.notes !== null && a.notes.length > 0) || (a.override_note !== null && a.override_note.length > 0);
     const key = keyOf('campaign_call', a.id);
@@ -458,7 +503,6 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
     const campaign = m.campaign_id ? campaigns.get(m.campaign_id) ?? null : null;
     const recording = recordingState(m.webrtc_call_id, data.mediaLegs, m.recording_requested);
     const av = agentCallView(viewer, m.account_id, campaign, m.agent_user_id, recording);
-    if (av.hidden || (data.dispositionFiltered && !av.outcomes)) continue;
     const showNotes = av.outcomes && canSeeCallNotes(viewer, m.account_id, m.agent_user_id);
     const fields = m.fields && typeof m.fields === 'object' && !Array.isArray(m.fields) ? m.fields : {};
     const hadNotes = (m.notes !== null && m.notes.length > 0) || Object.keys(fields).length > 0
@@ -495,7 +539,6 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
     const campaign = i.campaign_id ? campaigns.get(i.campaign_id) ?? null : null;
     const recording = recordingState(i.webrtc_call_id, data.mediaLegs, i.recording_requested);
     const av = agentCallView(viewer, i.account_id, campaign, i.agent_user_id, recording);
-    if (av.hidden || (data.dispositionFiltered && !av.outcomes)) continue;
     // The caller's own call is one they answered (CH8).
     const showNotes = av.outcomes && canSeeCallNotes(viewer, i.account_id, i.agent_user_id);
     const hadNotes = i.notes !== null && i.notes.length > 0;
@@ -549,9 +592,6 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
 
   for (const c of data.callbacks) {
     const campaign = c.campaign_id ? campaigns.get(c.campaign_id) ?? null : null;
-    if (campaignHiddenFrom(viewer, campaign)) continue;
-    // AV5: a call-later is an outcome; another agent's is not shown where outcomes are hidden.
-    if (!agentMaySeeOutcome(viewer, c.account_id, campaign, c.booked_by_user_id)) continue;
     const next = data.callbackNext.get(c.id) ?? null;
     const key = keyOf('callback', c.id);
     items.push({
@@ -569,7 +609,6 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
   }
 
   for (const d of data.dnc) {
-    if (d.campaign_id && campaignHiddenFrom(viewer, campaigns.get(d.campaign_id))) continue;
     const key = keyOf('dnc_mark', d.id);
     items.push({
       at: d.at, key,
@@ -579,7 +618,7 @@ export function buildTimeline(data: TimelinePageData): CustomerTimelineEntry[] {
 
   for (const c of data.contacts) {
     const campaign = campaigns.get(c.campaign_id);
-    if (!campaign || campaignHiddenFrom(viewer, campaign)) continue;
+    if (!campaign) continue;
     const key = keyOf('roster_entry', c.id);
     items.push({
       at: c.at, key,

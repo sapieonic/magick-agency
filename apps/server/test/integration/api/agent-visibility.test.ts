@@ -303,6 +303,65 @@ describe('customer history: no outcome leaks through filters, options or callbac
     expect(ids).not.toContain(theirs);
   });
 
+  /** Every page of the timeline at `limit` 1: the entries' keys and every cursor's decoded key. */
+  async function walk(actor: Actor, searchId: string, filters: Record<string, unknown>) {
+    const keys: string[] = [];
+    const cursorKeys: string[] = [];
+    let cursor: string | undefined;
+    for (let n = 0; n < 50; n++) {
+      const res = await call(app(), 'POST', '/proxy/agency/customers/timeline', actor, floor, {
+        search_id: searchId, filters, limit: 1, ...(cursor ? { cursor } : {}),
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      const page = res.json() as { entries: Array<{ key: string }>; next_cursor: string | null };
+      keys.push(...page.entries.map((e) => e.key));
+      if (!page.next_cursor) break;
+      cursorKeys.push(JSON.parse(Buffer.from(page.next_cursor, 'base64url').toString('utf8')).key as string);
+      // Every page that offers a next one carries an entry: none is cut at a hidden row alone.
+      expect(page.entries).toHaveLength(1);
+      cursor = page.next_cursor;
+    }
+    return { keys, cursorKeys };
+  }
+
+  it('the cursor never names a call the agent is not shown (an outcome filter, limit 1)', async () => {
+    const c1 = await contact(ONE(), { phone_e164: NUMBER });
+    const sa = await session(ONE(), A());
+    const sb = await session(ONE(), B());
+    const hour = 3_600_000;
+    const older = await attempt(ONE(), c1, sa, { disposition_code: 'voicemail', created_at: new Date(Date.now() - 5 * hour), dialed_at: new Date(Date.now() - 5 * hour), ended_at: new Date(Date.now() - 5 * hour) });
+    const theirs = await attempt(ONE(), c1, sb, { disposition_code: 'voicemail', attempt_number: 2, created_at: new Date(Date.now() - 2 * hour), dialed_at: new Date(Date.now() - 2 * hour), ended_at: new Date(Date.now() - 2 * hour) });
+    const mine = await attempt(ONE(), c1, sa, { disposition_code: 'voicemail', attempt_number: 3, created_at: new Date(Date.now() - 3 * hour), dialed_at: new Date(Date.now() - 3 * hour), ended_at: new Date(Date.now() - 3 * hour) });
+    await setVisibility(ONE(), { past_outcomes: false });
+    const agent = await search(A());
+    const walked = await walk(A(), agent.search_id, { disposition_codes: ['voicemail'] });
+    expect(walked.keys).toEqual([`campaign_call:${mine}`, `campaign_call:${older}`]);
+    expect(walked.cursorKeys).toEqual([`campaign_call:${mine}`]);
+    expect(JSON.stringify(walked)).not.toContain(theirs);
+    // A supervisor pages through all three.
+    const sup = await walk(SUP(), (await search(SUP())).search_id, { disposition_codes: ['voicemail'] });
+    expect(sup.keys).toEqual([`campaign_call:${theirs}`, `campaign_call:${mine}`, `campaign_call:${older}`]);
+  });
+
+  it('the cursor never names a call of a campaign "Search a number" hides (limit 1)', async () => {
+    const c1 = await contact(ONE(), { phone_e164: NUMBER });
+    const c2 = await contact(TWO(), { phone_e164: NUMBER });
+    const hour = 3_600_000;
+    const sa = await session(ONE(), A());
+    const sb2 = await session(TWO(), B());
+    const hidden: string[] = [];
+    for (let n = 1; n <= 4; n++) {
+      hidden.push(await attempt(TWO(), c2, sb2, { attempt_number: n, created_at: new Date(Date.now() - n * hour), dialed_at: new Date(Date.now() - n * hour), ended_at: new Date(Date.now() - n * hour) }));
+    }
+    const mine = await attempt(ONE(), c1, sa, { created_at: new Date(Date.now() - 9 * hour), dialed_at: new Date(Date.now() - 9 * hour), ended_at: new Date(Date.now() - 9 * hour) });
+    await setVisibility(TWO(), { number_search: 'off' });
+    const agent = await search(A());
+    const walked = await walk(A(), agent.search_id, { channel: 'campaign' });
+    expect(walked.keys).toEqual([`campaign_call:${mine}`]);
+    expect(walked.cursorKeys).toEqual([]);
+    for (const id of hidden) expect(JSON.stringify(walked)).not.toContain(id);
+  });
+
   it('contact fields follow the campaign\'s policy: a masked campaign masks a number among them', async () => {
     await contact(ONE(), { phone_e164: NUMBER, context: JSON.stringify({ name: 'Asha Rao', alt_mobile: '9811122233' }) });
     await setVisibility(ONE(), {}, {
@@ -349,6 +408,43 @@ describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', 
     expect(rows.find((r) => r['id'] === own)).toMatchObject({ last_disposition: 'voicemail', last_by_me: true });
     const summary = await call(app(), 'GET', `/proxy/agency/my-contacts/summary?campaign_id=${ONE()}`, A(), floor);
     expect(summary.json().outcome_filter).toBeNull();
+  });
+});
+
+describe('Mark DNC from the station (AV3)', () => {
+  it('an agent marks only their own call, and on a masking campaign is answered with the number masked; a supervisor whole', async () => {
+    await setVisibility(ONE(), {}, { phone_display: 'masked' });
+    const c1 = await contact(ONE(), { phone_e164: NUMBER, state: 'connected' });
+    const mine = await attempt(ONE(), c1, await session(ONE(), A()));
+    // Another agent's attempt: unknown to A (404), and nothing is marked.
+    const c2 = await contact(ONE(), { phone_e164: '+919811122233', state: 'connected' });
+    const theirs = await attempt(ONE(), c2, await session(ONE(), B()));
+    const refused = await call(app(), 'POST', `/proxy/agency/attempts/${theirs}/dnc`, A(), floor, { scope: 'campaign' });
+    expect(refused.statusCode, refused.body).toBe(404);
+    expect(refused.body).not.toContain('9811122233');
+    const after = await pool().query('SELECT state FROM agency_contacts WHERE id = $1', [c2]);
+    expect(after.rows[0].state).toBe('connected');
+    // A malformed id is unknown too.
+    expect((await call(app(), 'POST', '/proxy/agency/attempts/not-a-uuid/dnc', A(), floor, { scope: 'campaign' })).statusCode).toBe(404);
+
+    const own = await call(app(), 'POST', `/proxy/agency/attempts/${mine}/dnc`, A(), floor, { scope: 'campaign' });
+    expect(own.statusCode, own.body).toBe(200);
+    expect(own.json()).toMatchObject({ attempt_id: mine, contact_state: 'suppressed' });
+    expect(own.json().phone_e164).not.toBe(NUMBER);
+    expect(own.body).not.toContain('9876543210');
+
+    // A supervisor marks any attempt of the account and is answered whole.
+    const sup = await call(app(), 'POST', `/proxy/agency/attempts/${theirs}/dnc`, SUP(), floor, { scope: 'campaign' });
+    expect(sup.statusCode, sup.body).toBe(200);
+    expect(sup.json().phone_e164).toBe('+919811122233');
+  });
+
+  it('a campaign that shows numbers answers the agent whole', async () => {
+    const c1 = await contact(ONE(), { phone_e164: NUMBER, state: 'connected' });
+    const mine = await attempt(ONE(), c1, await session(ONE(), A()));
+    const own = await call(app(), 'POST', `/proxy/agency/attempts/${mine}/dnc`, A(), floor, { scope: 'campaign' });
+    expect(own.statusCode, own.body).toBe(200);
+    expect(own.json().phone_e164).toBe(NUMBER);
   });
 });
 

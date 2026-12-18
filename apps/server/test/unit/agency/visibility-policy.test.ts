@@ -3,7 +3,9 @@
 import { describe, expect, it } from 'vitest';
 import { AGENCY_AGENT_VISIBILITY_DEFAULTS } from '@magick-agency/contracts/agency';
 import {
+  AGENT_VISIBILITY_STRICTEST,
   agentVisibilityIssues,
+  masksNumbersFor,
   allowedOutcomeCodes,
   callHistoryLimit,
   DEFAULT_AGENT_VISIBILITY_POLICY,
@@ -28,11 +30,12 @@ describe('readAgentVisibility', () => {
     expect(readAgentVisibility({})).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
   });
 
-  it('reads null, an array and a scalar as the defaults', () => {
-    for (const raw of [null, undefined, [], 'all', 3]) expect(readAgentVisibility(raw)).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
+  it('reads null and undefined (nothing stored) as the defaults; an array or a scalar as the strictest (fail closed)', () => {
+    for (const raw of [null, undefined]) expect(readAgentVisibility(raw)).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
+    for (const raw of [[], 'all', 3]) expect(readAgentVisibility(raw)).toEqual(AGENT_VISIBILITY_STRICTEST);
   });
 
-  it('keeps every known choice and reads an unknown value as its default', () => {
+  it('keeps every known choice and reads an unknown value as that key\'s strictest choice (fail closed)', () => {
     expect(readAgentVisibility({
       customer_details: 'name_only', call_history: 'off', past_outcomes: false, recordings: 'all',
       outcome_filter: true, outcome_filter_codes: ['PTP', 'PTP', '', 4], number_search: 'off',
@@ -40,8 +43,15 @@ describe('readAgentVisibility', () => {
       customer_details: 'name_only', call_history: 'off', past_outcomes: false, recordings: 'all',
       outcome_filter: true, outcome_filter_codes: ['PTP'], number_search: 'off',
     });
-    expect(readAgentVisibility({ customer_details: 'some', call_history: 5, past_outcomes: 'no', recordings: 'mine', number_search: 'all' }))
-      .toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
+    expect(readAgentVisibility({
+      customer_details: 'some', call_history: 5, past_outcomes: 'no', recordings: 'mine', outcome_filter: 'yes', outcome_filter_codes: 'PTP', number_search: 'all',
+    })).toEqual({
+      customer_details: 'name_only', call_history: 'off', past_outcomes: false, recordings: 'off',
+      outcome_filter: false, outcome_filter_codes: [], number_search: 'off',
+    });
+    // One unknown key does not touch the others: they keep their defaults.
+    expect(readAgentVisibility({ recordings: 'some_new_choice' })).toEqual(AGENCY_AGENT_VISIBILITY_DEFAULTS);
+    expect(readAgentVisibility({ number_search: 'teams' })).toEqual({ ...AGENCY_AGENT_VISIBILITY_DEFAULTS, number_search: 'off' });
   });
 });
 
@@ -51,7 +61,7 @@ describe('resolveAgentVisibility', () => {
   it('a campaign with nothing set is today\'s behaviour, number in full', () => {
     expect(resolveAgentVisibility(campaign())).toEqual({
       customerDetails: 'all', phone: 'full', callHistory: 'full', pastOutcomes: true,
-      recordings: 'off', recordingsChosen: 'off', outcomeFilter: { enabled: false, codes: [] }, numberSearch: 'account',
+      recordings: 'off', outcomeFilter: { enabled: false, codes: [] }, numberSearch: 'account',
     });
   });
 
@@ -60,9 +70,25 @@ describe('resolveAgentVisibility', () => {
     expect(DEFAULT_AGENT_VISIBILITY_POLICY.phone).toBe('full');
   });
 
-  it('reads the number from phone_display (AS9): masked, full, and anything else as full', () => {
+  it('reads the number from phone_display (AS9): masked, full, absent as full, and anything else as masked (fail closed)', () => {
     expect(resolveAgentVisibility(campaign({ phone_display: 'masked' })).phone).toBe('masked');
-    expect(resolveAgentVisibility(campaign({ phone_display: 'blurred' })).phone).toBe('full');
+    expect(resolveAgentVisibility(campaign({ phone_display: undefined })).phone).toBe('full');
+    expect(resolveAgentVisibility(campaign({ phone_display: null })).phone).toBe('full');
+    expect(resolveAgentVisibility(campaign({ phone_display: 'blurred' })).phone).toBe('masked');
+  });
+
+  it('takes a viewer (the one place a later override goes) and answers the same for every viewer today', () => {
+    const c = campaign({ agent_visibility: { call_history: 'last_3' } });
+    expect(resolveAgentVisibility(c, { userId: 'u-1' })).toEqual(resolveAgentVisibility(c));
+    expect(resolveAgentVisibility(c, { userId: null })).toEqual(resolveAgentVisibility(c));
+  });
+
+  it('masksNumbersFor: a supervisor never; an agent by phone_display, an unknown value masking', () => {
+    expect(masksNumbersFor({ phone_display: 'masked' }, { supervises: true })).toBe(false);
+    expect(masksNumbersFor({ phone_display: 'masked' }, { supervises: false })).toBe(true);
+    expect(masksNumbersFor({ phone_display: 'full' }, { supervises: false })).toBe(false);
+    expect(masksNumbersFor({ phone_display: 'blurred' }, { supervises: false })).toBe(true);
+    expect(masksNumbersFor(null, { supervises: false })).toBe(false);
   });
 
   it('recordings are off on a campaign that does not record, whatever was chosen', () => {
@@ -70,7 +96,6 @@ describe('resolveAgentVisibility', () => {
     expect(on.recordings).toBe('all');
     const off = resolveAgentVisibility(campaign({ agent_visibility: { recordings: 'all' }, record_calls: false }));
     expect(off.recordings).toBe('off');
-    expect(off.recordingsChosen).toBe('all');
   });
 
   it('carries every other setting through', () => {
@@ -145,6 +170,13 @@ describe('agentVisibilityIssues (the write)', () => {
       'agent_visibility.number_search', 'agent_visibility.outcome_filter', 'agent_visibility.outcome_filter_codes',
       'agent_visibility.past_outcomes', 'agent_visibility.recordings',
     ]);
+  });
+
+  it('refuses the outcome filter on with no outcome chosen', () => {
+    expect(agentVisibilityIssues({ agent_visibility: { outcome_filter: true } }).map((i) => i.field)).toEqual(['agent_visibility.outcome_filter_codes']);
+    expect(agentVisibilityIssues({ agent_visibility: { outcome_filter: true, outcome_filter_codes: [] } })[0]!.message).toMatch(/at least one outcome/);
+    expect(agentVisibilityIssues({ agent_visibility: { outcome_filter: false, outcome_filter_codes: [] } })).toEqual([]);
+    expect(agentVisibilityIssues({ agent_visibility: { outcome_filter: true, outcome_filter_codes: ['PTP'] } })).toEqual([]);
   });
 
   it('refuses outcome codes that are blank, repeated or too many', () => {

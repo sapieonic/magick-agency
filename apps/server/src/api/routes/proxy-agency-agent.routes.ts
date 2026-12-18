@@ -31,6 +31,11 @@ import { sendCoreRefusal } from './proxy-agency-softphone/shared.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { stationDeviceSchema } from './helpers/station-device.js';
 import { parseClientHeader } from '../../utils/client-header.js';
+import { isUuid } from '../../utils/uuid.js';
+import { agencyAttemptRepository, agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
+import { resolveReservedAgentUserId } from './agency/helpers.js';
+import { masksNumbersFor } from '../../agency/visibility/policy.js';
+import { agentPhone } from '../../agency/visibility/strip.js';
 
 const log = createChildLogger({ component: 'proxy-agency-agent' });
 
@@ -864,6 +869,20 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
       return reply.code(400).send({ error: 'Bad Request', code: actor.code, message: actor.message });
     }
 
+    // What agents can see (AV3, review fix 2026-12-18). A caller without `agency.supervise` marks
+    // only a call they took (the station's own attempt, the one they are on or wrapping up): any
+    // other attempt is unknown to them (404, as an attempt of another account is), so the answer
+    // cannot be used to read another call's number. Their answer's number follows the campaign's
+    // `phone_display`, as everything else they are sent does.
+    const role = request.membership?.role;
+    const supervises = role ? hasPermission(role, 'agency.supervise') : false;
+    let maskAnswer = false;
+    if (!supervises) {
+      const own = await agentOwnAttempt(request.params.id, request.tenantId!, request.accountId, actor.actor.agent_user_id);
+      if (!own) return reply.code(404).send({ error: 'Not Found', message: 'Attempt not found' });
+      maskAnswer = masksNumbersFor(own.campaign, { supervises: false, userId: actor.actor.agent_user_id });
+    }
+
     const result = await callCore({
       method: 'POST',
       path: `/agency/attempts/${request.params.id}/dnc`,
@@ -908,8 +927,35 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
         },
       });
     }
-    return reply.code(result.status).send(result.body);
+    return reply.code(result.status).send(maskAnswer ? maskedDncAnswer(result.body) : result.body);
   });
+}
+
+/**
+ * The attempt `attemptId` when it is this tenant's and account's and `userId` took it (its
+ * reserved session is theirs), with its campaign's `phone_display`; else null.
+ */
+async function agentOwnAttempt(
+  attemptId: string,
+  tenantId: string,
+  accountId: string | null | undefined,
+  userId: string,
+): Promise<{ campaign: { phone_display: unknown } } | null> {
+  if (!isUuid(attemptId)) return null;
+  const attempt = await agencyAttemptRepository.findById(attemptId);
+  if (!attempt || attempt.tenant_id !== tenantId || (accountId != null && attempt.account_id !== accountId)) return null;
+  if ((await resolveReservedAgentUserId(attempt.reserved_agent_id)) !== userId) return null;
+  const campaign = await agencyCampaignRepository.findById(attempt.campaign_id);
+  if (!campaign) return null;
+  return { campaign };
+}
+
+/** The Mark DNC answer with its number masked (AV3), when it carries one. */
+function maskedDncAnswer(body: unknown): unknown {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
+  const phone = (body as Record<string, unknown>)['phone_e164'];
+  if (typeof phone !== 'string') return body;
+  return { ...(body as Record<string, unknown>), phone_e164: agentPhone(phone, { phone: 'masked' }) };
 }
 
 /** The internal disposition answer's DS8 entry facts (read defensively off the untyped body). */

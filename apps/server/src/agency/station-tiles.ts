@@ -12,8 +12,9 @@
  *    `resolveBreakReasons` does the same for break reasons), so the station falls back to its own
  *    picture and the bootstrap never carries a value the app cannot read.
  *  - **Phone display (AS9).** `phone_display`, `full` (the column default, today's behaviour) or
- *    `masked`: a display choice the station applies (the number is still sent in full). Refused
- *    when anything else; served on the session bootstrap ({@link phoneDisplayOf}).
+ *    `masked`. Since AV3 the server enforces it: an agent is sent the customer's number masked
+ *    (`agency/visibility/`). Refused when anything else; served on the session bootstrap
+ *    ({@link phoneDisplayOf}, which reads an unknown value as `masked`).
  *  - **Call tones (AS24).** `call_tones`, `true` (the column default, today's behaviour: each
  *    agent's own sound setting decides) or `false` (silent for every agent on the campaign).
  *    Refused when anything else, `null` included; served on the session bootstrap
@@ -91,9 +92,14 @@ export function dispositionsWithKnownIcons(catalog: readonly AgencyDisposition[]
   });
 }
 
-/** AS9: the campaign's setting as the bootstrap serves it; anything unexpected reads as the default. */
+/**
+ * AS9, AV3: the campaign's setting as the bootstrap serves it and the server enforces it. Absent
+ * (null, or a row read without the column) is the default; a value this build does not know is
+ * `masked` (fail closed: the column's CHECK allows neither, so only a newer build could write one).
+ */
 export function phoneDisplayOf(value: unknown): AgencyPhoneDisplay {
-  return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : AGENCY_PHONE_DISPLAY_DEFAULT;
+  if (value === null || value === undefined) return AGENCY_PHONE_DISPLAY_DEFAULT;
+  return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : 'masked';
 }
 
 /** AS24: the campaign's setting as the bootstrap serves it, always a boolean; anything unexpected reads as the default. */

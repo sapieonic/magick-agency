@@ -32,8 +32,11 @@ import {
   summaryCampaignIds,
   summaryUserIds,
   timelinePage,
+  timelinePositions,
+  visibleSourceRows,
+  type TimelineSourceRows,
 } from './assemble.js';
-import type { TimelinePosition } from './cursor.js';
+import { compareTimeline, type TimelinePosition } from './cursor.js';
 import type { TimelineFilter } from './requests.js';
 
 const repo = agencyCustomerHistoryRepository;
@@ -125,11 +128,20 @@ export async function countCustomerEntries(viewer: CustomerHistoryViewer, tenant
   return entryCount(stats, dnc.length);
 }
 
+/** The most rows one source is asked for in one read while a page fills past hidden rows. */
+const MAX_SOURCE_BATCH = 1000;
+
 /**
- * One timeline page: each source's rows strictly after `cursor` under the filters, at most
- * `limit + 1` each (keyset, in SQL), merged; the first `limit` are enriched and returned with the
- * cursor of the next page. A source a filter rules out is not read: the call-only filters read
+ * One timeline page: each source's rows strictly after `cursor` under the filters (keyset, in
+ * SQL), merged in one order; the first `limit` the caller is shown are enriched and returned with
+ * the cursor of the next page. A source a filter rules out is not read: the call-only filters read
  * only the call sources, `channel` only its own.
+ *
+ * The page is cut from the rows the caller is SHOWN (`visibleSourceRows`, AV), never from the rows
+ * as read: a cursor at a dropped row would tell an agent a hidden call's time and id (review fix
+ * 2026-12-18). Where rows were dropped, the sources are read on (each from its own last row, in
+ * growing batches) until `limit + 1` shown rows are known to be the merge's first, or every
+ * source is read out. A caller shown every row is answered from the first read, as before.
  */
 export async function loadTimelinePage(
   viewer: CustomerHistoryViewer,
@@ -141,25 +153,53 @@ export async function loadTimelinePage(
   now: Date = new Date(),
 ): Promise<CustomerTimelinePage> {
   const scope = scopeOf(viewer, tenantId);
-  const q = (kind: CustomerTimelineKind): CustomerHistoryPageQuery => {
-    const bound = sourceBound(kind, cursor);
-    return { ...filter, cursorAt: bound.at, cursorId: bound.id, limit: limit + 1 };
-  };
-  const campaignCalls = filter.channel === null || filter.channel === 'campaign';
-  const softphoneCalls = filter.channel === null || filter.channel === 'softphone';
-  const inboundCallsRead = filter.channel === null || filter.channel === 'inbound';
   const others = !filter.callsOnly;
-  const none = Promise.resolve([] as never[]);
+  type Source = keyof TimelineSourceRows;
+  const readers: Record<Source, { kind: CustomerTimelineKind; on: boolean; read: (q: CustomerHistoryPageQuery) => Promise<readonly TimelineRow[]> }> = {
+    attempts: { kind: 'campaign_call', on: filter.channel === null || filter.channel === 'campaign', read: (q) => repo.pageAttempts(scope, phone, q) },
+    manualCalls: { kind: 'softphone_call', on: filter.channel === null || filter.channel === 'softphone', read: (q) => repo.pageManualCalls(scope, phone, q) },
+    inboundCalls: { kind: 'inbound_call', on: filter.channel === null || filter.channel === 'inbound', read: (q) => repo.pageInboundCalls(scope, phone, q) },
+    callbacks: { kind: 'callback', on: others, read: (q) => repo.pageCallbacks(scope, phone, q) },
+    dnc: { kind: 'dnc_mark', on: others, read: (q) => repo.pageDnc(scope, phone, q) },
+    contacts: { kind: 'roster_entry', on: others, read: (q) => repo.pageContacts(scope, phone, q) },
+  };
+  const sources = Object.keys(readers) as Source[];
+  // Per source: where its next read starts, and whether it is read out.
+  const from = new Map<Source, TimelinePosition | null>(sources.map((s) => [s, cursor]));
+  const done = new Set<Source>(sources.filter((s) => !readers[s].on));
+  const shown: { [S in Source]: TimelineSourceRows[S][number][] } = { attempts: [], manualCalls: [], inboundCalls: [], callbacks: [], dnc: [], contacts: [] };
+  const campaigns = new Map<string, CustomerHistoryCampaignRow>();
+  const askedCampaigns = new Set<string>();
+  const dispositionFiltered = (filter.dispositionCodes?.length ?? 0) > 0;
+  let batch = limit + 1;
 
-  const [attempts, manualCalls, inboundCalls, callbacks, dnc, contacts] = await Promise.all([
-    campaignCalls ? repo.pageAttempts(scope, phone, q('campaign_call')) : none,
-    softphoneCalls ? repo.pageManualCalls(scope, phone, q('softphone_call')) : none,
-    inboundCallsRead ? repo.pageInboundCalls(scope, phone, q('inbound_call')) : none,
-    others ? repo.pageCallbacks(scope, phone, q('callback')) : none,
-    others ? repo.pageDnc(scope, phone, q('dnc_mark')) : none,
-    others ? repo.pageContacts(scope, phone, q('roster_entry')) : none,
-  ]);
-  const cut = cutPage({ attempts, manualCalls, inboundCalls, callbacks, dnc, contacts }, limit);
+  for (;;) {
+    const open = sources.filter((s) => !done.has(s));
+    const read = await Promise.all(open.map((s) => {
+      const bound = sourceBound(readers[s].kind, from.get(s) ?? null);
+      return readers[s].read({ ...filter, cursorAt: bound.at, cursorId: bound.id, limit: batch });
+    }));
+    const raw: { -readonly [S in Source]: TimelineSourceRows[S][number][] } = { attempts: [], manualCalls: [], inboundCalls: [], callbacks: [], dnc: [], contacts: [] };
+    open.forEach((s, n) => {
+      const rows = read[n]!;
+      (raw[s] as TimelineRow[]).push(...rows);
+      if (rows.length < batch) done.add(s);
+      const last = rows[rows.length - 1];
+      if (last) from.set(s, { at: last.at, key: `${readers[s].kind}:${last.id}` });
+    });
+    const newIds = pageCampaignIds(raw).filter((id) => !askedCampaigns.has(id));
+    newIds.forEach((id) => askedCampaigns.add(id));
+    for (const g of await repo.campaignsByIds(scope, newIds)) campaigns.set(g.id, g);
+    const kept = visibleSourceRows(raw, { viewer, campaigns, dispositionFiltered });
+    for (const s of sources) (shown[s] as TimelineRow[]).push(...(kept[s] as readonly TimelineRow[]));
+    if (done.size === sources.length) break;
+    // A shown row is known to be in its place once every source still open was read past it.
+    const frontiers = sources.filter((s) => !done.has(s)).map((s) => from.get(s)!);
+    const known = timelinePositions(shown).filter((p) => frontiers.every((f) => compareTimeline(p, f) <= 0));
+    if (known.length > limit) break;
+    batch = Math.min(batch * 2, Math.max(MAX_SOURCE_BATCH, limit + 1));
+  }
+  const cut = cutPage(shown, limit);
   const rows = cut.rows;
 
   const legIds = [
@@ -168,8 +208,7 @@ export async function loadTimelinePage(
     ...rows.inboundCalls.map((i) => i.webrtc_call_id),
   ]
     .filter((id): id is string => typeof id === 'string');
-  const [campaignRows, legs, uploads, callbackNext, names] = await Promise.all([
-    repo.campaignsByIds(scope, pageCampaignIds(rows)),
+  const [legs, uploads, callbackNext, names] = await Promise.all([
     repo.mediaLegs(scope, legIds),
     repo.uploads(scope, rows.contacts.map((c) => c.campaign_id)),
     repo.callbackNext(scope, phone, rows.callbacks.map((c) => ({ id: c.id, at: c.booked_at }))),
@@ -180,16 +219,19 @@ export async function loadTimelinePage(
     ...rows,
     now,
     viewer,
-    campaigns: new Map(campaignRows.map((g) => [g.id, g])),
+    campaigns,
     mediaLegs: new Map(legs.map((l) => [l.id, { recording_url: l.recording_url }])),
     uploads,
     names,
     callbackNext,
     // AV14: under an outcome-code filter, a call whose outcome the caller may not see is left out.
-    dispositionFiltered: (filter.dispositionCodes?.length ?? 0) > 0,
+    dispositionFiltered,
   });
   return timelinePage(entries, cut);
 }
+
+/** A source row as the page loop handles it: its position. */
+type TimelineRow = { at: string; id: string };
 
 /**
  * The summary's rows an agent may be shown (AV): the roster rows, live calls and DNC marks of a
