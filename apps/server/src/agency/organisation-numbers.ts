@@ -12,6 +12,7 @@ import {
   type NumberCampaignRow,
   type OrganisationNumberRow,
 } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
+import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { agencyInboundRouteRepository } from '../db/repositories/agency/inbound-route.repository.js';
 import { invalidateDialableCallerIds } from './campaign-dialability.js';
 
@@ -54,8 +55,19 @@ function toCampaignUse(row: NumberCampaignRow): NumberCampaignUse {
   };
 }
 
-/** The wire row for one number, its campaigns attached. */
-export function toOrganisationNumber(row: OrganisationNumberRow, campaigns: readonly NumberCampaignRow[]): OrganisationPhoneNumber {
+/** The campaigns' wire rows by their number, each number's in the order they came. */
+function campaignsByNumber(campaigns: readonly NumberCampaignRow[]): Map<string, NumberCampaignUse[]> {
+  const out = new Map<string, NumberCampaignUse[]>();
+  for (const c of campaigns) {
+    const list = out.get(c.phone_number);
+    if (list) list.push(toCampaignUse(c));
+    else out.set(c.phone_number, [toCampaignUse(c)]);
+  }
+  return out;
+}
+
+/** The wire row for one number, its campaigns (from {@link campaignsByNumber}) attached. */
+function toOrganisationNumber(row: OrganisationNumberRow, byNumber: ReadonlyMap<string, NumberCampaignUse[]>): OrganisationPhoneNumber {
   return {
     assignment_id: row.assignment_id,
     phone_number_id: row.phone_number_id,
@@ -67,7 +79,7 @@ export function toOrganisationNumber(row: OrganisationNumberRow, campaigns: read
     // pickers and the dial count every tag, so it is never shown as shared.
     used_by: row.tagged ? 'accounts' : 'all',
     accounts: row.accounts,
-    campaigns: campaigns.filter((c) => c.phone_number === row.phone_number).map(toCampaignUse),
+    campaigns: byNumber.get(row.phone_number) ?? [],
     inbound_route: row.inbound_route,
     inbound_linked: row.inbound_linked,
   };
@@ -77,7 +89,8 @@ export function toOrganisationNumber(row: OrganisationNumberRow, campaigns: read
 export async function listOrganisationNumbers(tenantId: string): Promise<OrganisationPhoneNumber[]> {
   const rows = await tenantPhoneAssignmentRepository.listOrganisationNumbers(tenantId);
   const campaigns = await tenantPhoneAssignmentRepository.campaignsUsingNumbers(tenantId, rows.map((r) => r.phone_number));
-  return rows.map((row) => toOrganisationNumber(row, campaigns));
+  const byNumber = campaignsByNumber(campaigns);
+  return rows.map((row) => toOrganisationNumber(row, byNumber));
 }
 
 /**
@@ -95,10 +108,7 @@ export async function numberAccountsImpact(
   if (!row) return null;
   const campaigns = await tenantPhoneAssignmentRepository.campaignsUsingNumbers(tenantId, [row.phone_number]);
   const route = row.inbound_route && !keeps(wanted, row.inbound_route.account_id) ? row.inbound_route : null;
-  const keepers = wanted ?? (await getPool().query<{ id: string }>(
-    `SELECT id FROM accounts WHERE tenant_id = $1::uuid AND status <> 'deleted'`,
-    [tenantId],
-  )).rows.map((a) => a.id);
+  const keepers = wanted ?? (await accountRepository.findByTenantId(tenantId)).map((a) => a.id);
   const moveTargets = route
     ? (await agencyInboundRouteRepository.liveRoutesOfAccounts(tenantId, keepers)).filter((r) => r.route_id !== route.route_id)
     : [];
@@ -179,7 +189,7 @@ export async function updateNumberAccounts(input: {
       await agencyInboundRouteRepository.detachNumberEverywhere(locked.phone_number_id, { client, detachedBy: input.userId });
       if (body.inbound.action === 'move') {
         const target = (await agencyInboundRouteRepository.liveRoutesOfAccounts(tenantId, wanted ?? [...input.tenantAccountIds]))
-          .find((r) => r.route_id === (body.inbound as { route_id: string }).route_id);
+          .find((r) => r.route_id === moveTo);
         const attached = target
           ? await agencyInboundRouteRepository.attachInTransaction(client, {
             tenantId,
@@ -203,7 +213,7 @@ export async function updateNumberAccounts(input: {
     const [row] = await tenantPhoneAssignmentRepository.listOrganisationNumbers(tenantId, assignmentId, client);
     const campaigns = row ? await tenantPhoneAssignmentRepository.campaignsUsingNumbers(tenantId, [row.phone_number], client) : [];
     const number: OrganisationPhoneNumber = row
-      ? toOrganisationNumber(row, campaigns)
+      ? toOrganisationNumber(row, campaignsByNumber(campaigns))
       : {
         assignment_id: assignmentId,
         phone_number_id: locked.phone_number_id,
