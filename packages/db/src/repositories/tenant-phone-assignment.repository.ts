@@ -223,31 +223,6 @@ export class TenantPhoneAssignmentRepository {
     }
   }
 
-  async tagToAccount(
-    assignmentId: string,
-    accountId: string,
-    isDefault: boolean,
-    taggedBy?: string,
-  ): Promise<PhoneAccountTagRecord> {
-    const pool = getPool();
-    const result = await pool.query<PhoneAccountTagRecord>(
-      `INSERT INTO phone_account_tags (assignment_id, account_id, is_default, tagged_by)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [assignmentId, accountId, isDefault, taggedBy || null],
-    );
-    return result.rows[0]!;
-  }
-
-  async untagFromAccount(assignmentId: string, accountId: string): Promise<boolean> {
-    const pool = getPool();
-    const result = await pool.query(
-      `DELETE FROM phone_account_tags WHERE assignment_id = $1 AND account_id = $2`,
-      [assignmentId, accountId],
-    );
-    return (result.rowCount ?? 0) > 0;
-  }
-
   async findTagsForAssignment(assignmentId: string): Promise<PhoneAccountTagRecord[]> {
     const pool = getPool();
     const result = await pool.query<PhoneAccountTagRecord>(
@@ -599,39 +574,6 @@ export class TenantPhoneAssignmentRepository {
       [[...phoneNumberIds]],
     );
     return rows;
-  }
-
-  async setAccountDefault(
-    assignmentId: string,
-    accountId: string,
-    taggedBy?: string,
-  ): Promise<PhoneAccountTagRecord> {
-    const pool = getPool();
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      // Clear existing default for this account
-      await client.query(
-        `UPDATE phone_account_tags SET is_default = false WHERE account_id = $1 AND is_default = true`,
-        [accountId],
-      );
-      // Upsert tag with is_default = true
-      const result = await client.query<PhoneAccountTagRecord>(
-        `INSERT INTO phone_account_tags (assignment_id, account_id, is_default, tagged_by)
-         VALUES ($1, $2, true, $3)
-         ON CONFLICT (assignment_id, account_id)
-         DO UPDATE SET is_default = true
-         RETURNING *`,
-        [assignmentId, accountId, taggedBy || null],
-      );
-      await client.query('COMMIT');
-      return result.rows[0]!;
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
   }
 
   async isPhoneAccessibleToAccount(assignmentId: string, accountId: string): Promise<boolean> {
