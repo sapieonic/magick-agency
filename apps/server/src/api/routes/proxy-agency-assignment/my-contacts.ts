@@ -33,9 +33,9 @@ import { readKeysetCursor } from '../helpers/read-cursor.js';
 import { settledValue } from '../helpers/settled.js';
 import { resolveMyAgentId } from '../proxy-agency-staffing/my.js';
 import { agentRetryOpen, staffedCampaign } from './shared.js';
-import { phoneDisplayOf } from '../../../agency/station-tiles.js';
 import {
   allowedOutcomeCodes, MASKED_DIGIT_SEARCH_MESSAGE, MASKED_PHONE_SEARCH_MESSAGE, resolveAgentVisibility,
+  type AgentVisibilityPolicy,
 } from '../../../agency/visibility/policy.js';
 import { agentMyContact, maskedDigitSearch, myContactQColumns } from '../../../agency/visibility/strip.js';
 import { heroColumns } from '../../../db/repositories/agency.repository.js';
@@ -141,9 +141,9 @@ export const OUTCOME_NOT_ALLOWED_MESSAGE = 'You can filter only by the outcomes 
  */
 export async function myOutcomeFilter(
   campaign: AgencyCampaignRecord,
+  policy: Pick<AgentVisibilityPolicy, 'outcomeFilter' | 'pastOutcomes'>,
   userId: string,
 ): Promise<AgencyMyOutcomeFilter | null> {
-  const policy = resolveAgentVisibility(campaign);
   const codes = allowedOutcomeCodes(policy, campaign.disposition_catalog);
   if (codes.length === 0) return null;
   const counts = await agencyAssignmentReadRepository.myOutcomeCounts(campaign, userId, codes);
@@ -169,17 +169,20 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
     if (!campaign) return reply;
 
     const now = new Date();
+    // What agents can see (AV): the campaign's policy, read for this request.
+    const policy = resolveAgentVisibility(campaign);
     // Independent reads, started together; a throw is rethrown in this order.
-    const [tallyRead, queueRead, callerIdRead] = await Promise.allSettled([
+    const [tallyRead, outcomeFilterRead, queueRead, callerIdRead] = await Promise.allSettled([
       agencyAssignmentReadRepository.myTally(campaign, userId),
+      // AV8: the outcomes the agent may filter by, with their counts; null where the campaign
+      // does not offer the filter.
+      myOutcomeFilter(campaign, policy, userId),
       readAgentQueueState(campaign, userId, now),
       agencyAgentCallerIdRepository.findForAgent(campaign.id, userId)
         .then((stored) => dialableStoredCallerId(campaign, stored)),
     ]);
     const tally = settledValue(tallyRead);
-    // AV8: the outcomes the agent may filter by, with their counts; null where the campaign does
-    // not offer the filter. Read after the others: it needs only the campaign.
-    const outcomeFilter = await myOutcomeFilter(campaign, userId);
+    const outcomeFilter = settledValue(outcomeFilterRead);
     const queue = summaryQueue(campaign, userId, queueRead, tally.pool.next_open_at, now);
     const callerId = summaryCallerId(campaign, userId, callerIdRead);
     const body: AgencyMyContactsSummary = {
@@ -201,7 +204,7 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
       outcome_filter: outcomeFilter,
       // AV3, AV14: how this campaign shows numbers to its agents, so the list can say before a
       // search what it will refuse.
-      phone_display: resolveAgentVisibility(campaign).phone,
+      phone_display: policy.phone,
     };
     return reply.code(200).send(body);
   });
@@ -262,9 +265,10 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
       limit: clampLimit(query.data.limit),
     });
     // Agent station AS9: how the campaign shows a customer's number, on every row, so My customers
-    // masks from the row wherever it is opened (the bootstrap's reading, `phoneDisplayOf`). Since
-    // AV3 the server masks it too, and AV2 keeps the name alone under "Name only".
-    const phoneDisplay = phoneDisplayOf(campaign.phone_display);
+    // masks from the row wherever it is opened (the policy's `phone`: the bootstrap's reading,
+    // `phoneDisplayOf`). Since AV3 the server masks it too, and AV2 keeps the name alone under
+    // "Name only".
+    const phoneDisplay = policy.phone;
     return reply.code(200).send({
       ...page,
       rows: page.rows.map((row) => ({ ...agentMyContact(row, campaign.context_display, policy, hero), phone_display: phoneDisplay })),
