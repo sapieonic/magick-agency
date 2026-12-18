@@ -43,7 +43,7 @@ export interface CallerIdPickerProps {
 /** Why a stored number is skipped, in words (AN6, AN7). */
 export const CALLER_ID_STANDING_WORDS: Record<CallerIdStandingReason, string> = {
   other_accounts: 'No longer allowed for this account. It’s skipped when dialling.',
-  not_in_inventory: 'No longer one of your organisation’s numbers. It’s skipped when dialling.',
+  not_in_inventory: 'Not one of your organisation’s numbers on this carrier account. It’s skipped when dialling.',
   retired: 'This number has been retired. It’s skipped when dialling.',
   own_carrier_account: 'This number is on your own carrier account, not the one this campaign dials on. It’s skipped when dialling.',
 };

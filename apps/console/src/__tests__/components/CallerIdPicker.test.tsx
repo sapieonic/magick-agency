@@ -343,7 +343,7 @@ describe('a stored number the campaign may not dial (caller-ID standing, AN6, AN
         standing={new Map([['+912200000088', 'not_in_inventory']])}
       />,
     );
-    expect(screen.getByTestId('caller-id-standing').textContent).toBe('No longer one of your organisation’s numbers. It’s skipped when dialling.');
+    expect(screen.getByTestId('caller-id-standing').textContent).toBe('Not one of your organisation’s numbers on this carrier account. It’s skipped when dialling.');
   });
 
   it('words a number on the organisation’s own carrier account, which a service-account campaign does not dial', () => {
