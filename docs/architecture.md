@@ -199,7 +199,11 @@ every account the caller belongs to (CH2) where every internal handler is single
   tenant row, a name unique in the tenant ignoring case, a slug derived from it. A tenant admin's
   account gets `max_concurrent_calls = 0` until a super admin sets its limit; a super admin's takes
   the default. Accounts list oldest first, so the console's default selection stays on `Default`
-  (decisions AA1–AA6). There is no rename or delete.
+  (decisions AA1–AA6). An organisation admin renames an account (`PUT /accounts/:id`, `account.update`,
+  AX1–AX3, the same tenant lock and name rule); there is no delete. Which accounts a member opens,
+  and their role in each, is changed after they join with `GET`/`PUT /users/:id/access`
+  (`api/routes/user/access.ts`, judged by `rbac/account-access.ts`, written in one transaction by
+  `membershipRepository.replaceAccess`; AX4–AX9, AX14).
 - **Settings.** `settings/agency-account-settings.ts` resolves the per-account row to effective
   values (`allow_recording` and `analyze_calls` default `false`, `max_concurrent_calls` 5,
   `webrtc_max_duration_seconds` 1800).
