@@ -7,7 +7,7 @@ import { z } from 'zod';
 const inviteRole = z.enum(['account_admin', 'operator', 'viewer', 'agent']);
 
 /** An account id, lower-cased: the duplicate checks and the stored rows compare it as text. */
-const accountIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
+export const accountIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
 
 /** The most accounts one access save or one invite may name. */
 export const MAX_ACCESS_ACCOUNTS = 200;

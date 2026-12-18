@@ -5,11 +5,11 @@ import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import type { NumberAccountsErrorCode } from '@magick-agency/contracts/api/agency/phone-numbers';
-import { z } from 'zod';
 import { listOrganisationNumbers, numberAccountsImpact, updateNumberAccounts } from '../../agency/organisation-numbers.js';
 import { tenantWideSeatRefused } from './helpers/tenant-wide-seat.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { sendRefusal } from './helpers/refusal.js';
+import { numberAccountsSchema } from '../validators/phone-number.validator.js';
 import { isUuid } from '../../utils/uuid.js';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../audit/platform/audit-actor.js';
@@ -152,11 +152,8 @@ export async function phoneNumberRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!result.ok) {
       if (result.code === 'not_found') return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
-      return reply.code(result.status).send({
-        error: result.status === 409 ? 'Conflict' : 'Bad Request',
-        code: result.code,
-        message: NUMBER_REFUSALS[result.code],
-        ...(result.details ? { details: result.details } : {}),
+      return sendRefusal(reply, result.status, result.code, NUMBER_REFUSALS[result.code], {
+        details: result.details,
       });
     }
 
@@ -200,24 +197,3 @@ const NUMBER_REFUSALS: Record<NumberAccountsErrorCode, string> = {
   inbound_route_affected: 'An inbound route uses this number in an account that would lose it. Choose whether to take the number off the route or move it to another route.',
   move_target_invalid: 'That route can’t take this number. Choose a live route in an account that keeps the number.',
 };
-
-const inboundSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('detach') }),
-  z.object({ action: z.literal('move'), route_id: z.string().uuid().transform((id) => id.toLowerCase()) }),
-]);
-
-/**
- * `UpdateNumberAccountsBody` (AN4): at most one entry per account. Ids are lower-cased at the
- * edge (as the account-access validator does): they are compared with the organisation's
- * accounts and routes as text, so an upper-case id would read as another organisation's.
- */
-const numberAccountsSchema = z.discriminatedUnion('used_by', [
-  z.object({ used_by: z.literal('all'), inbound: inboundSchema.optional() }),
-  z.object({
-    used_by: z.literal('accounts'),
-    accounts: z.array(z.object({ account_id: z.string().uuid().transform((id) => id.toLowerCase()), is_default: z.boolean() }))
-      .max(500)
-      .refine((list) => new Set(list.map((a) => a.account_id)).size === list.length, { message: 'An account may be listed once' }),
-    inbound: inboundSchema.optional(),
-  }),
-]);
