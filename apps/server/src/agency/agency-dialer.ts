@@ -1120,7 +1120,7 @@ export class AgencyDialer implements PooledDialer {
     const columnOrder = this.columnOrderOf(cmd.campaign);
     // What agents can see (AV): the campaign's policy, read now, so an edit reaches the agent from
     // their next call; a panel already sent keeps what it showed (the resume replays it).
-    const policy = resolveAgentVisibility(cmd.campaign);
+    const policy = resolveAgentVisibility(cmd.campaign, { userId: isPooledUnbound(cmd) ? null : cmd.agentUserId ?? null });
     let priors: AgencyPriorAttempt[] = [];
     try {
       const rows = await agencyAttemptRepository.findPriorForContactLineage(
@@ -1129,7 +1129,10 @@ export class AgencyDialer implements PooledDialer {
       );
       // AV4–AV6: as many as the campaign shows, each with who took it; another agent's outcome and
       // notes only when the campaign shows them. A pooled dial has no agent yet: none is "theirs".
-      priors = agentPriorAttempts(rows, policy, isPooledUnbound(cmd) ? null : cmd.agentUserId ?? null);
+      // AV7's play hint: the agent the dial is for is working this campaign now (their station is on
+      // it); a retry parent's calls are not judged as staffed here (the route judges every play).
+      const viewer = isPooledUnbound(cmd) ? null : cmd.agentUserId ?? null;
+      priors = agentPriorAttempts(rows, policy, viewer, viewer ? { staffedCampaignIds: new Set([cmd.campaign.id]) } : {});
     } catch (err) {
       // History is nice-to-have; its absence must not cost the call. The panel
       // renders without it rather than the customer never being dialed.

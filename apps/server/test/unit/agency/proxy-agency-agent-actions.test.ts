@@ -57,6 +57,25 @@ vi.mock('../../../src/auth/session.middleware.js', () => ({ sessionMiddleware: a
 vi.mock('../../../src/api/middleware/tenant-context.middleware.js', () => ({
   tenantContextMiddleware: async () => {},
 }));
+// Mark DNC's own-attempt check (AV3): the attempt is the caller's own, on a campaign that shows
+// numbers, unless a test says otherwise.
+const dncAttempt = vi.hoisted(() => ({
+  owner: 'user-agent-1' as string | null,
+  phoneDisplay: 'full',
+  found: true,
+}));
+vi.mock('../../../src/db/repositories/agency.repository.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  agencyAttemptRepository: {
+    findById: vi.fn(async () => (dncAttempt.found
+      ? { tenant_id: 'tenant-1', account_id: 'account-1', reserved_agent_id: 'session-1', campaign_id: 'campaign-1' }
+      : null)),
+  },
+  agencyCampaignRepository: { findById: vi.fn(async () => ({ id: 'campaign-1', phone_display: dncAttempt.phoneDisplay })) },
+}));
+vi.mock('../../../src/api/routes/agency/helpers.js', () => ({
+  resolveReservedAgentUserId: vi.fn(async () => dncAttempt.owner),
+}));
 // The station-token route imports this for its URL rewrite; irrelevant here.
 vi.mock('../../../src/api/routes/proxy-agency-station.routes.js', () => ({
   rewriteStationWsUrl: (u: string) => u,
@@ -103,6 +122,7 @@ function sentBody(): Record<string, unknown> {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.proxyToCore.mockResolvedValue({ status: 200, body: { attempt_id: 'attempt-1' } });
+  Object.assign(dncAttempt, { owner: AGENT_USER, phoneDisplay: 'full', found: true });
 });
 
 describe('session create — who is joining', () => {
@@ -688,12 +708,12 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     mocks.proxyToCore.mockResolvedValue({
       status: 200,
-      body: { attempt_id: 'attempt-1', contact_id: 'contact-1', phone_e164: '+15551230001', contact_state: 'suppressed', dnc_recorded: true },
+      body: { attempt_id: '0a77e000-0000-4000-8000-000000000001', contact_id: 'contact-1', phone_e164: '+15551230001', contact_state: 'suppressed', dnc_recorded: true },
     });
 
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked' },
     });
 
@@ -702,13 +722,13 @@ describe('mark-DNC — proxying and attribution', () => {
     expect(mocks.proxyToCore).toHaveBeenCalledTimes(1);
     const call = mocks.proxyToCore.mock.calls[0]![0];
     expect(call.method).toBe('POST');
-    expect(call.path).toBe('/agency/attempts/attempt-1/dnc');
+    expect(call.path).toBe('/agency/attempts/0a77e000-0000-4000-8000-000000000001/dnc');
     await app.close();
   });
 
   it('accepts an absent body — both fields are optional', async () => {
     const app = await buildApp({ role: 'agent' });
-    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/attempt-1/dnc` });
+    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
 
     expect(res.statusCode).toBe(200);
     // The actor is the public API layer's and is always sent; both *caller* fields
@@ -721,7 +741,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'asked not to be called', disposition_code: 'do_not_call', extra: 'dropped' },
     });
 
@@ -740,7 +760,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'x'.repeat(1001) },
     });
 
@@ -751,7 +771,7 @@ describe('mark-DNC — proxying and attribution', () => {
 
   it('reachable by a plain agent — `agency.dnc.write` floors at agent, not above it', async () => {
     const app = await buildApp({ role: 'agent' });
-    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/attempt-1/dnc` });
+    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
     expect(res.statusCode).toBe(200);
     await app.close();
   });
@@ -775,7 +795,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked' },
     });
 
@@ -797,7 +817,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked', agent_user_id: 'somebody-else' },
     });
 
@@ -813,7 +833,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked', scope: 'campaign' },
     });
 
@@ -832,7 +852,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked' },
     });
 
@@ -844,7 +864,7 @@ describe('mark-DNC — proxying and attribution', () => {
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { scope: 'account' },
     });
 
@@ -872,7 +892,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'never call again', scope: 'tenant' },
     });
 
@@ -890,7 +910,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
     const app = await buildApp({ role: 'operator', userId: 'user-operator' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { scope: 'tenant' },
     });
 
@@ -903,7 +923,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
     const app = await buildApp({ role: 'account_admin', userId: 'user-supervisor' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'never call again', scope: 'tenant' },
     });
 
@@ -925,7 +945,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
       const app = await buildApp({ role, userId: 'user-supervisor', membershipAccountId: 'account-1' });
       const res = await app.inject({
         method: 'POST',
-        url: `${PREFIX}/attempts/attempt-1/dnc`,
+        url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
         payload: { reason: 'never call again', scope: 'tenant' },
       });
 
@@ -940,7 +960,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
     const app = await buildApp({ role: 'account_admin', userId: 'user-supervisor', membershipAccountId: 'account-1' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { scope: 'campaign' },
     });
 
@@ -955,7 +975,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked', scope: 'campaign' },
     });
 
@@ -969,7 +989,7 @@ describe('mark-DNC — the tenant-wide escalation needs `agency.dnc.manage`', ()
     // at the agent floor. If absent were ever read as tenant-wide, this would
     // be the test that goes red.
     const app = await buildApp({ role: 'agent' });
-    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/attempt-1/dnc` });
+    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
 
     expect(res.statusCode).toBe(200);
     expect(mocks.proxyToCore).toHaveBeenCalledTimes(1);
@@ -1000,7 +1020,7 @@ describe('mark-DNC — attribution, continued', () => {
     const app = await buildApp({ role: 'account_admin' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked' },
     });
 
@@ -1014,7 +1034,7 @@ describe('mark-DNC — platform audit trail', () => {
     mocks.proxyToCore.mockResolvedValue({
       status: 200,
       body: {
-        attempt_id: 'attempt-1',
+        attempt_id: '0a77e000-0000-4000-8000-000000000001',
         contact_id: 'contact-1',
         phone_e164: '+15551230001',
         contact_state: 'suppressed',
@@ -1025,7 +1045,7 @@ describe('mark-DNC — platform audit trail', () => {
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'customer asked', scope: 'campaign' },
     });
 
@@ -1039,7 +1059,7 @@ describe('mark-DNC — platform audit trail', () => {
       action: 'dnc_entry.created',
       resource_type: 'dnc_entry',
       resource_id: 'entry-9',
-      details: { attempt_id: 'attempt-1', scope: 'campaign' },
+      details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: 'campaign' },
     });
     // The number the internal handler echoed back must never reach the audit row.
     expect(JSON.stringify(mocks.auditLog.mock.calls[0]![0])).not.toContain('+15551230001');
@@ -1049,10 +1069,10 @@ describe('mark-DNC — platform audit trail', () => {
   it('omits resource_id when the internal handler\'s response carries no entry_id', async () => {
     mocks.proxyToCore.mockResolvedValue({
       status: 200,
-      body: { attempt_id: 'attempt-1', dnc_recorded: true },
+      body: { attempt_id: '0a77e000-0000-4000-8000-000000000001', dnc_recorded: true },
     });
     const app = await buildApp({ role: 'agent' });
-    await app.inject({ method: 'POST', url: `${PREFIX}/attempts/attempt-1/dnc` });
+    await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
 
     expect(mocks.auditLog).toHaveBeenCalledWith({
       tenant_id: TENANT,
@@ -1061,7 +1081,7 @@ describe('mark-DNC — platform audit trail', () => {
       user_id: AGENT_USER,
       action: 'dnc_entry.created',
       resource_type: 'dnc_entry',
-      details: { attempt_id: 'attempt-1', scope: undefined },
+      details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: undefined },
     });
     await app.close();
   });
@@ -1070,14 +1090,14 @@ describe('mark-DNC — platform audit trail', () => {
     const app = await buildApp({ role: 'account_admin', userId: 'user-supervisor' });
     await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { reason: 'never call again', scope: 'tenant' },
     });
 
     expect(mocks.auditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         user_id: 'user-supervisor',
-        details: { attempt_id: 'attempt-1', scope: 'tenant', on_behalf: true },
+        details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: 'tenant', on_behalf: true },
       }),
     );
     await app.close();
@@ -1089,7 +1109,7 @@ describe('mark-DNC — platform audit trail', () => {
       body: { error: 'Unprocessable', message: 'contact already suppressed elsewhere' },
     });
     const app = await buildApp({ role: 'agent' });
-    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/attempt-1/dnc` });
+    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
 
     expect(res.statusCode).toBe(422);
     expect(mocks.auditLog).not.toHaveBeenCalled();
@@ -1099,7 +1119,7 @@ describe('mark-DNC — platform audit trail', () => {
   it('does NOT audit when the internal handler fails the suppression (5xx)', async () => {
     mocks.proxyToCore.mockResolvedValue({ status: 500, body: { error: 'Internal' } });
     const app = await buildApp({ role: 'agent' });
-    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/attempt-1/dnc` });
+    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
 
     expect(res.statusCode).toBe(500);
     expect(mocks.auditLog).not.toHaveBeenCalled();
@@ -1110,7 +1130,7 @@ describe('mark-DNC — platform audit trail', () => {
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
       method: 'POST',
-      url: `${PREFIX}/attempts/attempt-1/dnc`,
+      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
       payload: { scope: 'tenant' },
     });
 
@@ -1122,6 +1142,41 @@ describe('mark-DNC — platform audit trail', () => {
 
 // decision Q8. The public API layer sent no actor on the session routes,
 // so the internal handler's `requireOwnedSession` could not tell the session's agent from a colleague.
+describe('mark-DNC — what agents can see (AV3)', () => {
+  const ID = '0a77e000-0000-4000-8000-000000000001';
+  const answer = { attempt_id: ID, contact_id: 'contact-1', phone_e164: '+919876543210', contact_state: 'suppressed', dnc_recorded: true };
+  const mark = async (caller: Caller, id = ID) => {
+    const app = await buildApp(caller);
+    const res = await app.inject({ method: 'POST', url: `${PREFIX}/attempts/${id}/dnc`, payload: { scope: 'campaign' } });
+    await app.close();
+    return res;
+  };
+
+  it('an agent marking another agent\'s attempt, an unknown one or a malformed id is answered 404, and nothing is forwarded', async () => {
+    dncAttempt.owner = 'someone-else';
+    expect((await mark({ role: 'agent' })).statusCode).toBe(404);
+    dncAttempt.owner = AGENT_USER;
+    dncAttempt.found = false;
+    expect((await mark({ role: 'agent' })).statusCode).toBe(404);
+    dncAttempt.found = true;
+    expect((await mark({ role: 'agent' }, 'attempt-1')).statusCode).toBe(404);
+    expect(mocks.proxyToCore).not.toHaveBeenCalled();
+  });
+
+  it('an agent\'s answer is masked on a masking campaign, whole on one that shows numbers; a supervisor\'s is whole and not checked for ownership', async () => {
+    mocks.proxyToCore.mockResolvedValue({ status: 200, body: answer });
+    dncAttempt.phoneDisplay = 'masked';
+    expect((await mark({ role: 'agent' })).json().phone_e164).toBe('98••• ••210');
+    dncAttempt.phoneDisplay = 'full';
+    expect((await mark({ role: 'agent' })).json().phone_e164).toBe('+919876543210');
+    dncAttempt.phoneDisplay = 'masked';
+    dncAttempt.owner = 'someone-else';
+    const sup = await mark({ role: 'account_admin' });
+    expect(sup.statusCode).toBe(200);
+    expect(sup.json().phone_e164).toBe('+919876543210');
+  });
+});
+
 describe('Q8: session routes forward the authenticated actor', () => {
   it.each([
     ['station-token', {}, 'agent'],

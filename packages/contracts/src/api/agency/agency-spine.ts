@@ -60,10 +60,10 @@ export interface AgencyAttempt extends Core.AgencyAttemptRow {
   agent_name?: string | null;
   /**
    * Agent station AS9: how the attempt's campaign shows a customer's number on the agent's screens,
-   * the campaign's `phone_display` read as the session bootstrap reads it (anything unexpected is
-   * `full`). On the agent's own `GET /proxy/agency/my-attempts` only (My calls masks from it however
-   * the page was opened); absent from the supervisor's reads and from an older server (show in full).
-   * A display choice: `phone_e164` is still sent in full.
+   * the campaign's `phone_display` judged by the server's policy (an unknown value is `masked`). On
+   * the agent's own `GET /proxy/agency/my-attempts` only (My calls masks from it however the page was
+   * opened); absent from the supervisor's reads and from an older server (show in full). Since AV3
+   * a `masked` row's `phone_e164` is sent masked (`98••• ••210`), never in full.
    */
   phone_display?: Core.AgencyPhoneDisplay;
 }

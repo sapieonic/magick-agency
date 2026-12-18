@@ -806,7 +806,7 @@ export interface AgencyCampaign {
   /**
    * Agent station (AS9): how the station shows the customer's number (`full`, the column default,
    * or `masked`). Settable on create and by PATCH at any status. Served on the session bootstrap
-   * (`phone_display`). A display choice: the number is still on the wire.
+   * (`phone_display`). Since AV3 the server enforces it: an agent is sent the number masked.
    */
   phone_display?: AgencyPhoneDisplay;
   /**

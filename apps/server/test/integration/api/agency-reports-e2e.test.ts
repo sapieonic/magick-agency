@@ -26,7 +26,7 @@ import { gunzipSync } from 'node:zlib';
  *    Mailjet a stubbed `fetch`, nothing of the pipeline's own is replaced;
  *  - the stored PDF is a PDF whose text names the agent and prints the record's figures; the
  *    stored workbook opens with exceljs with each kind's sheets; the `self` copy has no Benchmark
- *    sheet and masks phones `****1234`; the download answers a presigned URL for the run's own
+ *    sheet and masks phones by the station's rule (`98••• ••234`, RP7 with AV3); the download answers a presigned URL for the run's own
  *    key; the `email_me` run's email goes out once;
  *  - the SQS mode: the message sent through `@aws-sdk/client-sqs` (mocked at the SDK) is a
  *    `ReportRenderMessage`; the renderer's `renderRun` is called with it as the Lambda would, the
@@ -450,7 +450,7 @@ describe('reports end to end: routes → assembler → real builders → inline 
     expect(String(wb.getWorksheet('Calls')!.getRow(2).getCell(phoneCol).value)).toMatch(/^\+91987654\d{4}$/);
   });
 
-  it('the agent\'s own copy: no Benchmark sheet, no sentiment block, phones masked to ****1234', async () => {
+  it('the agent\'s own copy: no Benchmark sheet, no sentiment block, phones masked by the station\'s rule (98••• ••234)', async () => {
     const d = datasetOf<AgentReviewDataset>(runs.self);
     expect(d).toMatchObject({ audience: 'self', benchmark: null, quality: null });
     const text = await pdfOf(runs.self);
@@ -468,8 +468,8 @@ describe('reports end to end: routes → assembler → real builders → inline 
     const phones: string[] = [];
     ws.eachRow((row, n) => { if (n > 1) phones.push(String(row.getCell(phoneCol).value)); });
     expect(phones).toHaveLength(30);
-    for (const p of phones) expect(p).toMatch(/^\*{4}\d{4}$/);
-    expect(phones).toContain('****1234');
+    for (const p of phones) expect(p).toMatch(/^98••• ••\d{3}$/);
+    expect(phones).toContain('98••• ••234');
   });
 
   it('the campaign report and the account report print their subjects; their workbooks have the attempts and campaigns sheets', async () => {

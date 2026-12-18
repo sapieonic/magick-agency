@@ -32,7 +32,7 @@ import { looksLikePhoneNumber } from '@magick-agency/domain/more-details';
 import { contextValueText, declaredColumnType } from '@magick-agency/domain/context-columns';
 import { projectPriorAttempt } from '../../db/repositories/agency/projections.js';
 import { customerFacts } from '../customer-facts.js';
-import { callHistoryLimit, mayPlayRecording, maySeeOutcomeOf, type AgentVisibilityPolicy } from './policy.js';
+import { callHistoryLimit, mayPlayRecording, maySeeOutcomeOf, resolveAgentVisibility, type AgentVisibilityPolicy } from './policy.js';
 
 type Display = AgencyContextDisplay | null | undefined;
 type Policy = Pick<AgentVisibilityPolicy, 'customerDetails' | 'phone'>;
@@ -133,23 +133,49 @@ export function agentCustomerView(
   return { context: out, facts: shown };
 }
 
-/** A lineage row as `findPriorForContactLineage` reads it, with who took it. */
+/** A lineage row as `findPriorForContactLineage` reads it, with who took it and its own campaign's setting. */
 export type PriorAttemptRow = Parameters<typeof projectPriorAttempt>[0] & {
   id: string;
   webrtc_call_id: string | null;
   agent_user_id?: string | null;
   agent_name?: string | null;
+  /** The row's own campaign's stored setting (AV5, AV6 per call); absent: judged by the panel's policy. */
+  campaign_agent_visibility?: unknown;
+  campaign_record_calls?: boolean | null;
+  campaign_phone_display?: string | null;
 };
 
 /**
+ * The policy an earlier call's outcome, notes and recording are judged by: its OWN campaign's
+ * (the lineage crosses retry campaigns, and a supervisor may set a retry differently), when the
+ * row carries it; else the panel's. How many rows are sent stays the panel's campaign's (AV4).
+ */
+function rowPolicy(
+  row: PriorAttemptRow,
+  panel: Pick<AgentVisibilityPolicy, 'pastOutcomes' | 'recordings'>,
+  viewerUserId: string | null,
+): Pick<AgentVisibilityPolicy, 'pastOutcomes' | 'recordings'> {
+  if (row.campaign_agent_visibility === undefined) return panel;
+  return resolveAgentVisibility({
+    agent_visibility: row.campaign_agent_visibility,
+    record_calls: row.campaign_record_calls ?? false,
+    phone_display: row.campaign_phone_display ?? null,
+  }, { userId: viewerUserId });
+}
+
+/**
  * The panel's earlier calls as the agent may see them (AV4, AV5, AV6), newest first as read:
- *  - `off`: none; `last_3`: the newest 3; `full`: as read (the read's own cap, 20);
+ *  - `off`: none; `last_3`: the newest 3; `full`: as read (the read's own cap, 20), by the panel's
+ *    campaign's setting;
  *  - each says who took it (`agent_name`, and `by_me` for the agent the panel is for: "You") and
  *    its id and type;
- *  - another agent's call loses its outcome code, notes and promise when past outcomes are off
- *    (the agent's own keep theirs); the call's own result (`outcome`: answered, no answer, ...)
- *    stays, as it is the network's, not anyone's write-up;
- *  - `can_play` where the policy lets this agent play it and a media leg was placed.
+ *  - another agent's call loses its outcome code, notes and promise where ITS campaign hides past
+ *    outcomes (the agent's own keep theirs); the call's own result (`outcome`: answered, no
+ *    answer, ...) stays, as it is the network's, not anyone's write-up;
+ *  - `can_play` where its campaign's policy lets this agent play it and a media leg was placed.
+ *    `staffed` (AV7, "All calls with this customer") is whether the agent is staffed on the call's
+ *    campaign now; unknown (absent) is false: the hint is then the agent's own calls, and the
+ *    route judges every play again.
  * `viewerUserId` is null when no agent is known yet (a pooled dial before its pick): no call is
  * then "theirs".
  */
@@ -157,26 +183,28 @@ export function agentPriorAttempts(
   rows: readonly PriorAttemptRow[],
   policy: Pick<AgentVisibilityPolicy, 'callHistory' | 'pastOutcomes' | 'recordings'>,
   viewerUserId: string | null,
-  opts: { staffed?: boolean } = {},
+  opts: { staffedCampaignIds?: ReadonlySet<string> } = {},
 ): AgencyPriorAttempt[] {
   const limit = callHistoryLimit(policy);
   if (limit === 0) return [];
   return rows.slice(0, limit).map((row) => {
     const byMe = viewerUserId !== null && row.agent_user_id === viewerUserId;
+    const own = rowPolicy(row, policy, viewerUserId);
     const base = projectPriorAttempt(row);
-    const seen = maySeeOutcomeOf(policy, byMe);
+    const seen = maySeeOutcomeOf(own, byMe);
     const { promise_date: _d, promise_amount: _a, ...withoutPromise } = base;
     void _d; void _a;
     const shown: AgencyPriorAttempt = seen
       ? base
       : { ...withoutPromise, disposition_code: null, auto_disposition_code: null, notes: null };
+    const staffed = opts.staffedCampaignIds?.has(row.campaign_id) ?? false;
     return {
       ...shown,
       attempt_id: row.id,
       call_type: 'dialler',
       agent_name: row.agent_name ?? null,
       by_me: byMe,
-      can_play: row.webrtc_call_id !== null && mayPlayRecording(policy, { byMe, staffed: opts.staffed ?? true }),
+      can_play: row.webrtc_call_id !== null && mayPlayRecording(own, { byMe, staffed }),
     };
   });
 }

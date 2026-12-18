@@ -1134,7 +1134,8 @@ as My day does: neither touches per-session runtime state. The third is the Miss
   dialler's alone.
 - **`GET /proxy/agency/my-attempts` and `GET /softphone/calls`** are still served. A roster
   contact's soft-phone calls and the soft phone's recent calls read the second; older app builds
-  read both. `my-attempts` still sends numbers in full with `phone_display` (AS9), and since
+  read both. `my-attempts` sends `phone_display` (AS9) on each row and, since AV3, a `masked`
+  campaign's numbers masked; since
   2026-11-22 nothing in the console reads it: `getMyAttempts` and the `{ kind: 'me' }` subject of
   the attempts panel are removed, and the panel is the supervisor's per-agent view alone
   (`agents/:userId/attempts`).

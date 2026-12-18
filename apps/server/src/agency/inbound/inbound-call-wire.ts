@@ -251,7 +251,7 @@ export function agentMatchOf(ctx: Pick<InboundPanelContext, 'match' | 'matchPrio
   if (!policy) return { ...ctx.match, context: {}, prior_attempts: [] };
   // The play hint is the agent's own calls only (an inbound agent need not be staffed on the
   // matched campaign); the recording route judges again (AV6).
-  const priors = agentPriorAttempts(ctx.matchPriorRows ?? [], policy, agentUserId, { staffed: false });
+  const priors = agentPriorAttempts(ctx.matchPriorRows ?? [], policy, agentUserId);
   return agentInboundMatch({ ...ctx.match, prior_attempts: priors }, policy);
 }
 

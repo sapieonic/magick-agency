@@ -18,6 +18,7 @@ import {
   contactFields,
   cutPage,
   EMPTY_SOURCES,
+  visibleSourceRows,
   entryCount,
   recordingState,
   sourceBound,
@@ -653,5 +654,42 @@ describe('the CSV', () => {
     for (const line of csv.trimEnd().split('\n').slice(1)) {
       for (const cell of line.split(',')) expect(cell, line).not.toMatch(/^"?[=+\-@]/);
     }
+  });
+});
+
+describe('fail closed: a row naming a campaign the read did not return (AV1, review 2026-12-18)', () => {
+  const GONE = uid(99);
+
+  it('visibleSourceRows: an agent is not shown a call or callback whose campaign is gone; a supervisor is', () => {
+    const rows = {
+      ...EMPTY_SOURCES,
+      manualCalls: [manual(uid(501), '2026-11-05T10:00:00Z', { campaign_id: GONE }), manual(uid(502), '2026-11-05T09:00:00Z')],
+    };
+    const agent = visibleSourceRows(rows, { viewer: viewerAs('agent'), campaigns: CAMPAIGNS });
+    expect(agent.manualCalls.map((m) => m.id)).toEqual([uid(502)]);
+    const sup = visibleSourceRows(rows, { viewer: viewerAs('account_admin'), campaigns: CAMPAIGNS });
+    expect(sup.manualCalls.map((m) => m.id)).toEqual([uid(501), uid(502)]);
+  });
+
+  it('agentSummaryRows: an agent is not shown the last call, roster rows, live calls or DNC marks of a gone campaign, nor its filter options', async () => {
+    const { agentSummaryRows } = await import('../../../../src/agency/customer-history/service.js');
+    const input = {
+      contacts: [contact(uid(601), { campaign_id: GONE }), contact(uid(602))],
+      stats: { ...STATS, campaign_ids: [ROOT, GONE] },
+      lastPlaced: { channel: 'softphone' as const, id: uid(603), dialed_at: NOW, agent_user_id: OTHER, outcome: 'connected', disposition_code: 'ptp', campaign_id: GONE, account_id: ACC_A },
+      liveCalls: [{ channel: 'softphone' as const, id: uid(604), campaign_id: GONE, agent_user_id: OTHER, started_at: NOW }],
+      dnc: [{ campaign_id: GONE }, { campaign_id: null }],
+    };
+    const agent = agentSummaryRows(viewerAs('agent'), CAMPAIGNS, input);
+    expect(agent.contacts.map((c) => c.id)).toEqual([uid(602)]);
+    expect(agent.lastPlaced).toBeNull();
+    expect(agent.liveCalls).toEqual([]);
+    expect(agent.dnc).toEqual([{ campaign_id: null }]);
+    expect(agent.stats.campaign_ids).toEqual([ROOT]);
+    expect(agent.stats).toMatchObject({ outcomes: [], disposition_codes: [], agent_ids: [] });
+    const sup = agentSummaryRows(viewerAs('account_admin'), CAMPAIGNS, input);
+    expect(sup.contacts).toHaveLength(2);
+    expect(sup.lastPlaced).not.toBeNull();
+    expect(sup.stats.campaign_ids).toEqual([ROOT, GONE]);
   });
 });

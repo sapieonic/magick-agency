@@ -70,8 +70,9 @@ enum TileIcon implements WireEnum {
 
 // ─── Number display (AS9) ───────────────────────────────────────────────────
 
-/// How the station shows the customer's number on a campaign. A display
-/// choice only: the number is still on the wire.
+/// How the station shows the customer's number on a campaign. Since AV3 the
+/// server enforces it: on a `masked` campaign an agent is sent the number
+/// already masked, and the app's mask keeps a masked number as it is.
 ///
 /// Contract: `AgencyPhoneDisplay` / `AGENCY_PHONE_DISPLAYS`.
 enum PhoneDisplay implements WireEnum {

@@ -70,10 +70,10 @@ describe('resolveAgentVisibility', () => {
     expect(DEFAULT_AGENT_VISIBILITY_POLICY.phone).toBe('full');
   });
 
-  it('reads the number from phone_display (AS9): masked, full, absent as full, and anything else as masked (fail closed)', () => {
+  it('reads the number from phone_display (AS9): masked, full, not read as full, and anything else (null too) as masked (fail closed)', () => {
     expect(resolveAgentVisibility(campaign({ phone_display: 'masked' })).phone).toBe('masked');
     expect(resolveAgentVisibility(campaign({ phone_display: undefined })).phone).toBe('full');
-    expect(resolveAgentVisibility(campaign({ phone_display: null })).phone).toBe('full');
+    expect(resolveAgentVisibility(campaign({ phone_display: null })).phone).toBe('masked');
     expect(resolveAgentVisibility(campaign({ phone_display: 'blurred' })).phone).toBe('masked');
   });
 

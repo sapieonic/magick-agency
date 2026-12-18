@@ -213,16 +213,20 @@ export class AgencyCampaignRepository {
   }
 
   /**
-   * AV14: whether any campaign of the account hides customers' numbers from its agents
-   * (`phone_display = 'masked'`), whatever its status. One probe.
+   * AV14: the stored `phone_display` of each campaign of the account the agent has worked (a
+   * station session on it, which every attempt of theirs is reserved through), whatever its
+   * status: the campaigns `my-attempts` can list. Distinct values; the caller judges each by the
+   * policy (`masksNumbersFor`, an unknown value masking).
    */
-  async anyMasksNumbers(tenantId: string, accountId: string): Promise<boolean> {
-    const { rows } = await getPool().query<{ any: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM agency_campaigns
-                       WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND phone_display = 'masked') AS any`,
-      [tenantId, accountId],
+  async agentCampaignPhoneDisplays(tenantId: string, accountId: string, userId: string): Promise<string[]> {
+    const { rows } = await getPool().query<{ phone_display: string }>(
+      `SELECT DISTINCT g.phone_display FROM agency_campaigns g
+        WHERE g.tenant_id = $1::uuid AND g.account_id = $2::uuid
+          AND EXISTS (SELECT 1 FROM agency_agent_sessions s
+                       WHERE s.campaign_id = g.id AND s.agent_user_id = $3::uuid)`,
+      [tenantId, accountId, userId],
     );
-    return rows[0]?.any === true;
+    return rows.map((r) => r.phone_display);
   }
 
   /**

@@ -18,6 +18,7 @@ import { resolveMyAgentId } from '../proxy-agency-staffing.routes.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { agencyCampaignRepository } from '../../../db/repositories/agency.repository.js';
 import { phoneDisplayOf } from '../../../agency/station-tiles.js';
+import { masksNumbersFor } from '../../../agency/visibility/policy.js';
 import { warnNameLookup } from './shared.js';
 
 /**
@@ -138,10 +139,11 @@ async function assertAgentInTenant(
  */
 /**
  * Agent station AS9: `phone_display` on each row of an attempts page, its campaign's stored setting
- * read as the session bootstrap reads it (`phoneDisplayOf`: anything unexpected is `full`), one read
- * for the page's campaigns. Since AV3 the server enforces it: a row whose campaign masks the number
- * is sent with `phone_e164` masked (`98••• ••210`), never in full. A body that is not a page passes
- * through; a failed read masks every row (fail closed, never a 500).
+ * judged by the policy (`masksNumbersFor`: an unknown value masks), one read for the page's
+ * campaigns. Since AV3 the server enforces it: a row whose campaign masks the number is sent with
+ * `phone_e164` masked (`98••• ••210`), never in full. A body that is not a page passes through; a
+ * failed read, or a row whose campaign the read did not return, is masked (fail closed, never a
+ * 500).
  */
 export async function withPhoneDisplays(
   body: unknown,
@@ -169,8 +171,11 @@ export async function withPhoneDisplays(
   return {
     ...(body as Record<string, unknown>),
     rows: rows.map((r) => {
-      const display = phoneDisplayOf(stored.get(r['campaign_id'] as string));
-      return display === 'masked' ? masked(r) : { ...r, phone_display: display };
+      const id = r['campaign_id'];
+      // A row naming a campaign the read did not return cannot be judged: masked (fail closed).
+      if (typeof id === 'string' && !stored.has(id)) return masked(r);
+      const campaign = typeof id === 'string' ? { phone_display: stored.get(id) } : null;
+      return masksNumbersFor(campaign, { supervises: false }) ? masked(r) : { ...r, phone_display: phoneDisplayOf(campaign?.phone_display) };
     }),
   };
 }
@@ -238,11 +243,13 @@ export async function registerPerAgentPerformanceRoutes(app: FastifyInstance): P
 
     const forwarded = forwardAllowedQuery(request.query, AGENT_ATTEMPT_QUERY_PARAMS);
     if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
-    // AV14: where the account has a campaign that hides numbers from its agents, a search by part
-    // of a number would tell its hidden digits: only the whole number is searched.
+    // AV14: where a campaign the agent has worked hides numbers from its agents (the campaigns
+    // whose calls this list can show), a search by part of a number would tell its hidden digits:
+    // only the whole number is searched.
     const phone = parsePhoneFilter(forwarded.query['phone']);
     if (phone && phone !== 'unusable' && phone.mode !== 'exact' && request.accountId
-      && await agencyCampaignRepository.anyMasksNumbers(request.tenantId!, request.accountId)) {
+      && (await agencyCampaignRepository.agentCampaignPhoneDisplays(request.tenantId!, request.accountId, userId))
+        .some((d) => masksNumbersFor({ phone_display: d }, { supervises: false, userId }))) {
       return reply.code(400).send({
         error: 'Validation Error',
         details: { formErrors: [], fieldErrors: { phone: [MASKED_PHONE_SEARCH_MESSAGE] } },

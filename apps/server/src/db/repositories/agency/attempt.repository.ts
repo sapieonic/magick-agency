@@ -575,6 +575,13 @@ export interface LapsedWrapupClose {
 export interface PriorAttemptAgent {
   agent_user_id: string | null;
   agent_name: string | null;
+  /**
+   * AV5, AV6: the attempt's OWN campaign's setting (the lineage crosses retry campaigns), read with
+   * the campaign the row already joins: each earlier call is judged by its own campaign's policy.
+   */
+  campaign_agent_visibility: unknown;
+  campaign_record_calls: boolean;
+  campaign_phone_display: string;
 }
 
 export class AgencyAttemptRepository {
@@ -1968,6 +1975,8 @@ export class AgencyAttemptRepository {
     // PRIOR_ATTEMPT_LIMIT rows. A deleted user's name is not shown (`agentNamesOrNone`'s rule).
     const { rows } = await getPool().query<AgencyCallAttemptRecord & PriorAttemptAgent & { campaign_name: string }>(
       `SELECT a.*, c.campaign_id, cam.name AS campaign_name,
+              cam.agent_visibility AS campaign_agent_visibility, cam.record_calls AS campaign_record_calls,
+              cam.phone_display AS campaign_phone_display,
               s.agent_user_id,
               CASE WHEN u.status <> 'deleted'
                    THEN COALESCE(NULLIF(btrim(u.display_name, E' \\t\\n\\r\\f'), ''), u.email) END AS agent_name

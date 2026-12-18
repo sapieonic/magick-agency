@@ -91,11 +91,12 @@ describe('the reads', () => {
     expect(dispositionsWithKnownIcons(null)).toEqual([]);
   });
 
-  it('phone_display: an unknown or missing value reads as full', () => {
+  it('phone_display: not read is full; an unknown value, null included, is masked (AV3, fail closed)', () => {
     expect(phoneDisplayOf('masked')).toBe('masked');
     expect(phoneDisplayOf('full')).toBe('full');
     expect(phoneDisplayOf(undefined)).toBe('full');
-    expect(phoneDisplayOf('blur')).toBe('full');
+    expect(phoneDisplayOf('blur')).toBe('masked');
+    expect(phoneDisplayOf(null)).toBe('masked');
   });
 
   it('call_tones: always a boolean; an unknown or missing value reads as on (AGENCY_CALL_TONES_DEFAULT)', () => {

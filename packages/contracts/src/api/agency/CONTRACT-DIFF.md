@@ -297,7 +297,8 @@ on every `GET /proxy/agency/my-contacts` row. `AgencySoftphoneCampaign.phone_dis
 AS18; AS19 S3(b)) is the campaign's own setting on every campaign the soft phone's bootstrap
 describes (`taggable_campaigns`, `call_campaign`), so a call tagged to any campaign shows its
 contact's phone facts as that campaign says; it is declared once, in the dialer contract, and
-re-exported unchanged (§3). The number itself is still sent in full.
+re-exported unchanged (§3). Since AV3 (docs/decisions.md) the server sends an agent a `masked` campaign's
+numbers masked; the number an agent typed on the soft phone stays as typed (AV10).
 
 Agent station, the card's chosen facts beyond the panel (AS19, docs/agent-station.md). No shape
 changed on the console wire; three readings did. `AgencyMyContact.hero` and customer history's

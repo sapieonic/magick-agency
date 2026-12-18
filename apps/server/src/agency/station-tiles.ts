@@ -93,12 +93,13 @@ export function dispositionsWithKnownIcons(catalog: readonly AgencyDisposition[]
 }
 
 /**
- * AS9, AV3: the campaign's setting as the bootstrap serves it and the server enforces it. Absent
- * (null, or a row read without the column) is the default; a value this build does not know is
- * `masked` (fail closed: the column's CHECK allows neither, so only a newer build could write one).
+ * AS9, AV3: the campaign's setting as the bootstrap serves it and the server enforces it. Not read
+ * at all (`undefined`: no campaign, or a row built without the column) is the default; anything
+ * else this build does not know, `null` included, is `masked` (fail closed: the column is NOT NULL
+ * and CHECKed, so only a newer build could store one).
  */
 export function phoneDisplayOf(value: unknown): AgencyPhoneDisplay {
-  if (value === null || value === undefined) return AGENCY_PHONE_DISPLAY_DEFAULT;
+  if (value === undefined) return AGENCY_PHONE_DISPLAY_DEFAULT;
   return (AGENCY_PHONE_DISPLAYS as readonly unknown[]).includes(value) ? value as AgencyPhoneDisplay : 'masked';
 }
 

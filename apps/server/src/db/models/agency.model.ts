@@ -153,8 +153,8 @@ export interface AgencyCampaignRecord {
   agent_script: AgencyAgentScript;
   /**
    * Agent station (AS9, 0056): how the station shows the customer's number, `full` (the column
-   * default) or `masked`. A display choice; the number is still sent. Written by the create and the
-   * PATCH (`src/agency/station-tiles.ts` checks it); served on the bootstrap as `phone_display`.
+   * default) or `masked`. Enforced by the server since AV3 (an agent is sent the number masked,
+   * `agency/visibility/`). Written by the create and the PATCH (`src/agency/station-tiles.ts` checks it); served on the bootstrap as `phone_display`.
    */
   phone_display: AgencyPhoneDisplay;
   /**

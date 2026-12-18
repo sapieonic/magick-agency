@@ -393,11 +393,19 @@ describe('My customers and my-attempts: no probing a hidden value (AV14, AV5)', 
     expect(digits.json().details.fieldErrors.q[0]).toMatch(/without digits/);
     expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN`, A(), floor)).json().rows).toEqual([]);
     expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=Asha`, A(), floor)).json().rows).toHaveLength(1);
-    // my-attempts: a part of a number is refused while the account has a campaign that masks.
+    // my-attempts: a part of a number is refused while a campaign the agent has worked masks.
+    await session(ONE(), A());
     const attempts = await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', A(), floor);
     expect(attempts.statusCode).toBe(400);
     await pool().query(`UPDATE agency_campaigns SET agent_visibility = '{}'::jsonb, phone_display = 'full' WHERE id = $1`, [ONE()]);
     expect((await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', A(), floor)).statusCode).toBe(200);
+    // A masking campaign the agent never worked (no session of theirs on it) lists none of their calls: not refused.
+    await pool().query('DELETE FROM agency_agent_sessions WHERE campaign_id = $1', [TWO()]);
+    await pool().query(`UPDATE agency_campaigns SET phone_display = 'masked' WHERE id = $1`, [TWO()]);
+    expect((await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', A(), floor)).statusCode).toBe(200);
+    expect((await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', B(), floor)).statusCode).toBe(200);
+    await session(TWO(), B());
+    expect((await call(app(), 'GET', '/proxy/agency/my-attempts?phone=43210', B(), floor)).statusCode).toBe(400);
     expect((await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${ONE()}&q=LN-42`, A(), floor)).json().rows).toHaveLength(1);
   });
 
@@ -508,6 +516,38 @@ describe('My customers: whose is the latest outcome (AV5, last_by_me)', () => {
     await attempt(ONE(), c, await session(ONE(), A()), { disposition_code: 'voicemail', dispositioned_at: new Date() });
     await setVisibility(ONE(), { past_outcomes: false });
     expect((await rowsOf()).find((r) => r['id'] === c)).toMatchObject({ last_by_me: false, last_disposition: null });
+  });
+});
+
+describe('fail closed: a call whose campaign is gone (AV1)', () => {
+  it('the soft phone\'s detail sends no context and no history; customer history hides the call from an agent, not a supervisor', async () => {
+    const c = await contact(ONE(), { phone_e164: NUMBER });
+    await attempt(ONE(), c, await session(ONE(), B()), { disposition_code: 'voicemail', notes: 'theirs' });
+    const s = await insert('agency_agent_sessions', {
+      tenant_id: floor.tenant, account_id: floor.account, kind: 'softphone', campaign_id: null, agent_user_id: A().id, state: 'offline', left_at: new Date(),
+    });
+    // Tagged with a campaign that no longer exists (the manual call keeps no foreign key to it).
+    const gone = randomUUID();
+    const id = await insert('agency_manual_calls', {
+      tenant_id: floor.tenant, account_id: floor.account, session_id: s, agent_user_id: A().id, destination_e164: NUMBER,
+      caller_id: '+919000000001', campaign_id: gone, contact_id: c,
+    });
+    const detail = await call(app(), 'GET', `/proxy/agency/softphone/calls/${id}`, A(), floor);
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json().call.contact).toMatchObject({ context: {}, prior_attempts: [] });
+    expect(detail.body).not.toContain('Asha Rao');
+
+    const search = async (actor: Actor) => {
+      const res = await call(app(), 'POST', '/proxy/agency/customers/search', actor, floor, { by: 'phone', value: NUMBER, country: 'IN' });
+      expect(res.statusCode, res.body).toBe(200);
+      return res.json();
+    };
+    const softphoneKeys = (body: { timeline: { entries: Array<{ kind: string; key: string }> } }) =>
+      body.timeline.entries.filter((e) => e.kind === 'softphone_call').map((e) => e.key);
+    const agent = await search(B());
+    expect(softphoneKeys(agent)).not.toContain(`softphone_call:${id}`);
+    expect(JSON.stringify(agent)).not.toContain(id);
+    expect(softphoneKeys(await search(SUP()))).toContain(`softphone_call:${id}`);
   });
 });
 

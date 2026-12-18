@@ -27,6 +27,7 @@
  * `self` calls sheet has phone numbers masked to the last four digits (RP7) and no recording or
  * sentiment column (RP5).
  */
+import { maskFactPhone } from '@magick-agency/domain/fact-phone';
 import {
   AGENCY_ROSTER_MIN_RATE_DENOMINATOR,
   type AgencyDisposition,
@@ -67,7 +68,6 @@ import {
   dispositionLabel,
   instantCell,
   localDays,
-  maskPhone,
   outcomeLabel,
   readAccountRoster,
   reportRange,
@@ -418,7 +418,16 @@ export function agentCallColumns(supervisor: boolean): ReportDetailSource['colum
   ];
 }
 
-/** One call's cells for an audience (pure): `self` masks the phone (RP7) and drops the analysis columns. */
+/**
+ * RP7 as amended by AV3 (review fix 2026-12-18): the agent's own copy masks a number by the
+ * station's one rule (`maskFactPhone`, `98••• ••210`), the same digits an agent is shown anywhere
+ * else. The old last-four mask (`****1234`) showed a digit AV3 hides, so the two together told six.
+ */
+export function maskAgentCopyPhone(phone: string | null): string | null {
+  return phone === null ? null : maskFactPhone(phone);
+}
+
+/** One call's cells for an audience (pure): `self` masks the phone (RP7, AV3) and drops the analysis columns. */
 export function agentCallCells(
   r: ReportAgentCallRow,
   supervisor: boolean,
@@ -428,7 +437,7 @@ export function agentCallCells(
     instantCell(r.at),
     r.origin === 'softphone' ? 'Soft phone' : 'Campaign',
     r.campaign_name ?? (r.origin === 'softphone' ? null : r.campaign_id),
-    supervisor ? r.phone : maskPhone(r.phone),
+    supervisor ? r.phone : maskAgentCopyPhone(r.phone),
     outcomeLabel(r.outcome),
     r.disposition_code,
     r.disposition_code === null ? null : dispositionLabel(r.disposition_code, catalogOf(r)),

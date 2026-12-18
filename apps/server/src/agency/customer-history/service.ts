@@ -18,7 +18,7 @@ import {
   type CustomerHistoryScope,
 } from '../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../agency-agent-identity.js';
-import { agentPolicyFor, buildViewer, campaignHiddenFrom, isTenantWide, membershipAccountIds, type CustomerHistoryViewer } from './visibility.js';
+import { agentPolicyFor, buildViewer, isTenantWide, membershipAccountIds, readsCampaigns, rowHiddenFrom, type CustomerHistoryViewer } from './visibility.js';
 import { maySeeOutcomeOf } from '../visibility/policy.js';
 import {
   buildSummary,
@@ -238,17 +238,20 @@ type TimelineRow = { at: string; id: string };
  * campaign whose "Search a number" keeps them from the caller are left out, and so is that
  * campaign from the filter's campaigns; the last call is left out when its campaign is hidden, and
  * keeps its outcome code only where its campaign shows another agent's outcomes (AV5). A caller not
- * judged by a policy gets the rows as read. The call counts (`totals`) are the SQL aggregate's and
+ * judged by a policy gets the rows as read. A row naming a campaign the read did not return is
+ * hidden from an agent (fail closed). The call counts (`totals`) are the SQL aggregate's and
  * still count a hidden campaign's calls (AV9, a known gap, docs/decisions.md).
  */
-export function agentSummaryRows<C extends { campaign_id: string }, L extends { campaign_id: string | null }, D extends { campaign_id: string | null }>(
+export function agentSummaryRows<C extends { campaign_id: string; account_id?: string }, L extends { campaign_id: string | null }, D extends { campaign_id: string | null }>(
   viewer: CustomerHistoryViewer,
   campaigns: ReadonlyMap<string, CustomerHistoryCampaignRow>,
   rows: { contacts: readonly C[]; stats: CustomerHistoryCallStatsRow; lastPlaced: CustomerHistoryLastPlacedRow | null; liveCalls: readonly L[]; dnc: readonly D[] },
 ): { contacts: C[]; stats: CustomerHistoryCallStatsRow; lastPlaced: CustomerHistoryLastPlacedRow | null; liveCalls: L[]; dnc: D[] } {
-  const hidden = (id: string | null | undefined): boolean => (id ? campaignHiddenFrom(viewer, campaigns.get(id)) : false);
+  // A campaign the read did not return cannot be judged: hidden from an agent (fail closed).
+  const hidden = (id: string | null | undefined, accountId: string | null = null): boolean =>
+    rowHiddenFrom(viewer, accountId, id, campaigns);
   let lastPlaced = rows.lastPlaced;
-  if (lastPlaced && hidden(lastPlaced.campaign_id)) lastPlaced = null;
+  if (lastPlaced && hidden(lastPlaced.campaign_id, lastPlaced.account_id ?? null)) lastPlaced = null;
   if (lastPlaced && lastPlaced.campaign_id && lastPlaced.account_id) {
     const campaign = campaigns.get(lastPlaced.campaign_id);
     const policy = agentPolicyFor(viewer, lastPlaced.account_id, campaign);
@@ -260,13 +263,13 @@ export function agentSummaryRows<C extends { campaign_id: string }, L extends { 
   // and agent options would tell them what the timeline does not: none are offered.
   const restricted = rows.stats.campaign_ids.some((id) => {
     const campaign = campaigns.get(id);
-    if (!campaign) return false;
+    if (!campaign) return !readsCampaigns(viewer, null);
     const policy = agentPolicyFor(viewer, campaign.account_id, campaign);
     return policy !== null && (hidden(id) || !policy.pastOutcomes);
   });
   const stats = restricted ? { ...rows.stats, outcomes: [], disposition_codes: [], agent_ids: [] } : rows.stats;
   return {
-    contacts: rows.contacts.filter((c) => !hidden(c.campaign_id)),
+    contacts: rows.contacts.filter((c) => !hidden(c.campaign_id, c.account_id ?? null)),
     stats: { ...stats, campaign_ids: rows.stats.campaign_ids.filter((id) => !hidden(id)) },
     lastPlaced,
     liveCalls: rows.liveCalls.filter((l) => !hidden(l.campaign_id)),

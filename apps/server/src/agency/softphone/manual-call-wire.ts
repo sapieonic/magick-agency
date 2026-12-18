@@ -4,8 +4,8 @@
  * bootstrap, the detail, and the `409 manual_call_live` refusal the session routes answer). For
  * its agent (`forAgent`, the default) the contact is shown as the tagged campaign lets its agents
  * see it (docs/decisions.md AV): `context` reduced and masked, earlier calls as many as the
- * campaign shows, named, another agent's outcome and notes only when shown; a campaign row that
- * cannot be read fails closed (`context: {}`, no history). A supervisor's detail
+ * campaign shows, named, another agent's outcome and notes only when shown; a tagged campaign
+ * whose row cannot be read, or is gone, fails closed (`context: {}`, no history). A supervisor's detail
  * (`forAgent: false`) has it whole. The number dialled is not masked (AV10).
  */
 import type { AgencyManualCall } from '@magick-agency/contracts/agency';
@@ -60,13 +60,17 @@ export async function manualCallWire(
       return undefined;
     })
     : null;
-  if (campaign === undefined) return { ...wire, contact: { ...wire.contact, context: {}, prior_attempts: [] } };
-  const policy = resolveAgentVisibility(campaign);
+  // Fail closed (AV1): a tagged campaign that was not read, or is gone, cannot be judged.
+  if (campaign === undefined || (wire.tag && campaign === null)) {
+    return { ...wire, contact: { ...wire.contact, context: {}, prior_attempts: [] } };
+  }
+  const policy = resolveAgentVisibility(campaign, { userId: wire.agent_user_id });
   const contact = agentSoftphoneContact(wire.contact, campaign?.context_display, policy);
   return {
     ...wire,
     // A soft-phone call has no staffing to judge "all calls" by here: the play hint is the
-    // agent's own calls only, and the route judges again (AV6).
-    contact: { ...contact, prior_attempts: agentPriorAttempts(rows, policy, wire.agent_user_id, { staffed: false }) },
+    // agent's own calls only, and the route judges again (AV6). Each earlier call is judged by
+    // its own campaign's setting (AV5, AV6).
+    contact: { ...contact, prior_attempts: agentPriorAttempts(rows, policy, wire.agent_user_id) },
   };
 }

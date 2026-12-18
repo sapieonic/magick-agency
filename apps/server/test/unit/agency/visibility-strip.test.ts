@@ -136,6 +136,28 @@ describe('agentPriorAttempts (call history, past outcomes, recordings)', () => {
     expect(out[1]).toMatchObject({ disposition_code: 'PTP', notes: 'note 2', promise_date: '2026-12-25' });
   });
 
+  it('each earlier call is judged by its OWN campaign\'s setting where the row carries it (a retry parent set differently)', () => {
+    const parent = (r: PriorAttemptRow, agent_visibility: Record<string, unknown>, record_calls = true): PriorAttemptRow =>
+      ({ ...r, campaign_id: 'parent', campaign_agent_visibility: agent_visibility, campaign_record_calls: record_calls, campaign_phone_display: 'full' });
+    const out = agentPriorAttempts(
+      [row(1, OTHER), parent(row(2, OTHER), { past_outcomes: false }), parent(row(3, ME), { recordings: 'own' }), parent(row(4, ME), { recordings: 'own' }, false)],
+      policy({ recordings: 'own' }), ME,
+    );
+    expect(out[0]).toMatchObject({ disposition_code: 'PTP', notes: 'note 1' });
+    expect(out[1]).toMatchObject({ disposition_code: null, notes: null });
+    expect(out[2]!.can_play).toBe(true);
+    expect(out[3]!.can_play).toBe(false);
+    // The panel's campaign hides others' outcomes; a parent that shows them shows its own calls'.
+    const shows = agentPriorAttempts([parent(row(1, OTHER), {})], policy({ past_outcomes: false }), ME);
+    expect(shows[0]).toMatchObject({ disposition_code: 'PTP' });
+  });
+
+  it('can_play under "all calls": staffed only on the campaigns named, never by default', () => {
+    const rows2 = [row(1, OTHER), { ...row(2, OTHER), campaign_id: 'other' }];
+    expect(agentPriorAttempts(rows2, policy({ recordings: 'all' }), ME).map((p) => p.can_play)).toEqual([false, false]);
+    expect(agentPriorAttempts(rows2, policy({ recordings: 'all' }), ME, { staffedCampaignIds: new Set(['camp']) }).map((p) => p.can_play)).toEqual([true, false]);
+  });
+
   it('with no agent known (a pooled dial) no call is the agent\'s own', () => {
     expect(agentPriorAttempts(rows, policy({ past_outcomes: false }), null).every((p) => p.by_me === false && p.notes === null)).toBe(true);
   });
@@ -143,7 +165,7 @@ describe('agentPriorAttempts (call history, past outcomes, recordings)', () => {
   it('can_play: off none; own the agent\'s; all every call with a media leg; none where the campaign does not record', () => {
     expect(agentPriorAttempts(rows, policy(), ME).some((p) => p.can_play)).toBe(false);
     expect(agentPriorAttempts(rows, policy({ recordings: 'own' }), ME).map((p) => p.can_play)).toEqual([false, true, false, false, true]);
-    expect(agentPriorAttempts(rows, policy({ recordings: 'all' }), ME).every((p) => p.can_play)).toBe(true);
+    expect(agentPriorAttempts(rows, policy({ recordings: 'all' }), ME, { staffedCampaignIds: new Set(['camp']) }).every((p) => p.can_play)).toBe(true);
     expect(agentPriorAttempts([row(1, ME, { webrtc_call_id: null })], policy({ recordings: 'all' }), ME)[0]!.can_play).toBe(false);
     expect(agentPriorAttempts(rows, policy({ recordings: 'all' }, { record_calls: false }), ME).some((p) => p.can_play)).toBe(false);
   });

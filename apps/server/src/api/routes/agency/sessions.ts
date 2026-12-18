@@ -368,7 +368,8 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
       // Agent station (BE-8): the campaign's script, absent when it has none, so the station
       // shows its no-script call screen and an older client gets the payload it knew.
       ...(script ? { script } : {}),
-      // Agent station (AS9): how the station shows the customer's number; the number is still sent.
+      // Agent station (AS9): how the station shows the customer's number. Since AV3 the server
+      // also sends an agent the number masked where it is `masked` (`agency/visibility/`).
       phone_display: phoneDisplayOf(campaign.phone_display),
       // Agent station (AS24): whether the campaign's call tones play; always a boolean, so a
       // client never has to guess. `false` silences them whatever the agent's own setting.

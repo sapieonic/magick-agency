@@ -181,9 +181,11 @@ export interface AgencyContextDisplay {
 /**
  * Agent station (AS9): how the station shows the customer's number, a campaign setting
  * (`agency_campaigns.phone_display`, 0056; default `full`, today's behaviour). `masked` shows
- * `98••• ••321` on every station screen, console and app. **A display choice, not a privacy
- * control:** the server still sends `phone_e164` in full (the soft phone and customer history need
- * it); hiding it on the server is later work (BE-7 step 2).
+ * `98••• ••321` on every station screen, console and app. Since AV3 (docs/decisions.md) the server
+ * enforces it too: an agent is sent the customer's number masked (the panel's `phone_e164`, My
+ * customers, My calls, the soft phone's contact and customer history's fields), never in full; a
+ * supervisor (`agency.supervise`) is sent it whole. The number an agent types on the soft phone and
+ * an inbound caller's own number stay in full (AV10).
  */
 export type AgencyPhoneDisplay = 'full' | 'masked';
 
@@ -448,7 +450,8 @@ export interface AgencySessionBootstrap {
   /**
    * Agent station (AS9): how the station shows the customer's number on this campaign. Absent (an
    * older server) or a value the client does not know reads as `full`
-   * ({@link AGENCY_PHONE_DISPLAY_DEFAULT}). The number itself is still sent in full.
+   * ({@link AGENCY_PHONE_DISPLAY_DEFAULT}). Since AV3 the server sends an agent the number already
+   * masked on a `masked` campaign.
    */
   phone_display?: AgencyPhoneDisplay;
   /**
