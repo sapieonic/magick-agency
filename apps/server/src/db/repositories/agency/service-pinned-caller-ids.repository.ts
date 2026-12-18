@@ -18,7 +18,7 @@
  * spelling, with one credential (the first by number when several rows share its digits).
  */
 import { getPool } from '@magick-agency/db';
-import { digitsSql } from '@magick-agency/db/repositories/phone-digits';
+import { digitsMatchSql } from '@magick-agency/db/repositories/phone-digits';
 import { LIVE_CAMPAIGN } from '@magick-agency/db/repositories/live-campaign';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import type { PoolClient } from 'pg';
@@ -61,7 +61,7 @@ const PINNED_AMONG_SQL = `
          n.num AS phone_number, p.telephony_credential_id::text AS telephony_credential_id,
          tc.label AS credential_label, tc.tenant_id::text AS credential_tenant_id
     FROM unnest($1::text[]) AS n(num)
-    JOIN phone_numbers p ON ${digitsSql('p.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+    JOIN phone_numbers p ON ${digitsMatchSql('p.phone_number', 'n.num')}
     LEFT JOIN telephony_credentials tc ON tc.id = p.telephony_credential_id
    WHERE p.telephony_credential_id IS NOT NULL
    ORDER BY n.num, p.phone_number`;
@@ -100,7 +100,7 @@ export class AgencyServicePinnedCallerIdRepository {
          JOIN LATERAL (
            SELECT DISTINCT ON (cid.num) cid.num, pn.telephony_credential_id
              FROM unnest(c.caller_ids) AS cid(num)
-             JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('cid.num')} AND ${digitsSql('cid.num')} <> ''
+             JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'cid.num')}
             WHERE pn.telephony_credential_id IS NOT NULL
             ORDER BY cid.num, pn.phone_number
          ) p ON true

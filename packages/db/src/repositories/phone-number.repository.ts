@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import { withTransaction } from '../utils/transaction.js';
 import { LIVE_CAMPAIGN } from './live-campaign.js';
-import { digitsSql } from './phone-digits.js';
+import { digitsMatchSql, digitsSql } from './phone-digits.js';
 import type {
   PhoneNumberRecord,
   CreatePhoneNumberInput,
@@ -344,7 +344,7 @@ export class PhoneNumberRepository {
     const result = await getPool().query<{ phone_number: string; tenant_id: string }>(
       `SELECT DISTINCT n.num AS phone_number, c.tenant_id
          FROM unnest($1::varchar[]) AS n(num)
-         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')}
          JOIN telephony_credentials c ON c.id = pn.telephony_credential_id
         ORDER BY n.num, c.tenant_id`,
       [[...new Set(phoneNumbers)]],

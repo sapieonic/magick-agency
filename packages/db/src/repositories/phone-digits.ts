@@ -8,3 +8,10 @@
  * `campaign-dialability.ts`'s cache.
  */
 export const digitsSql = (expr: string): string => `regexp_replace(${expr}, '[^0-9]', '', 'g')`;
+
+/**
+ * `stored` and `given` name the same number: their digits are equal and `given` has some (an
+ * empty or digit-less entry matches nothing). The join every digit match (AN15) uses.
+ */
+export const digitsMatchSql = (stored: string, given: string): string =>
+  `${digitsSql(stored)} = ${digitsSql(given)} AND ${digitsSql(given)} <> ''`;

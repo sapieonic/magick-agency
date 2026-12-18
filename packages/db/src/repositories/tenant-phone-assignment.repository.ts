@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import { withTransaction } from '../utils/transaction.js';
 import { LIVE_CAMPAIGN } from './live-campaign.js';
-import { digitsSql } from './phone-digits.js';
+import { digitsMatchSql, digitsSql } from './phone-digits.js';
 import type {
   TenantPhoneAssignmentRecord,
   PhoneAccountTagRecord,
@@ -62,6 +62,16 @@ const TAGS_JSON = `COALESCE((
 
 /** Whether the assignment `tpa` has any tag at all: dedicated, even when no tagged account is live. */
 const TAGGED_SQL = `EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)`;
+
+/** Whether the assignment `tpa` is tagged to the account `accountParam` (a placeholder, typed as the call site needs). */
+const taggedToSql = (accountParam: string): string =>
+  `EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = ${accountParam})`;
+
+/** The assignment `tpa` serves the account `accountParam`: untagged (every account), or tagged to it. */
+const servesAccountSql = (accountParam: string): string => `(NOT ${TAGGED_SQL} OR ${taggedToSql(accountParam)})`;
+
+/** The assignment `tpa` is dedicated to other accounts only: tagged, and not to `accountParam` (AN5). */
+const dedicatedElsewhereSql = (accountParam: string): string => `(${TAGGED_SQL} AND NOT ${taggedToSql(accountParam)})`;
 
 
 /**
@@ -253,7 +263,7 @@ export class TenantPhoneAssignmentRepository {
               tp.name AS provider_name, tp.display_name AS provider_display_name,
               tpa.id AS assignment_id, tpa.is_default,
               EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2 AND pat.is_default) AS account_default,
-              CASE WHEN EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id) THEN 'accounts' ELSE 'all' END AS used_by
+              CASE WHEN ${TAGGED_SQL} THEN 'accounts' ELSE 'all' END AS used_by
        FROM tenant_phone_assignments tpa
        JOIN phone_numbers pn ON pn.id = tpa.phone_number_id
        JOIN telephony_providers tp ON tp.id = pn.provider_id
@@ -262,10 +272,7 @@ export class TenantPhoneAssignmentRepository {
            pn.telephony_credential_id IS NULL
            OR EXISTS (SELECT 1 FROM telephony_credentials tc WHERE tc.id = pn.telephony_credential_id AND tc.status = 'active')
          )
-         AND (
-           NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
-           OR EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2)
-         )
+         AND ${servesAccountSql('$2')}
        ORDER BY account_default DESC, tpa.is_default DESC, pn.phone_number ASC`,
       [tenantId, accountId],
     );
@@ -292,15 +299,12 @@ export class TenantPhoneAssignmentRepository {
     const result = await pool.query<{ phone_number: string }>(
       `SELECT n.num AS phone_number
          FROM unnest($4::varchar[]) AS n(num)
-         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')}
          LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1
         GROUP BY n.num
        HAVING bool_and(
                 tpa.id IS NOT NULL AND pn.telephony_credential_id = $3 AND pn.status = 'active'
-                AND (
-                  NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
-                  OR EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2)
-                )
+                AND ${servesAccountSql('$2')}
               )`,
       [tenantId, accountId, credentialId, [...new Set(phoneNumbers)]],
     );
@@ -319,7 +323,7 @@ export class TenantPhoneAssignmentRepository {
     const { rows } = await getPool().query<{ phone_number: string }>(
       `SELECT DISTINCT n.num AS phone_number
          FROM unnest($2::varchar[]) AS n(num)
-         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')}
         WHERE pn.telephony_credential_id = $1::uuid`,
       [credentialId, [...new Set(phoneNumbers)]],
     );
@@ -350,15 +354,13 @@ export class TenantPhoneAssignmentRepository {
       `SELECT n.num AS phone_number,
               MAX(CASE
                     WHEN tpa.id IS NULL THEN 0
-                    WHEN EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
-                     AND NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2::uuid)
-                      THEN 2
+                    WHEN ${dedicatedElsewhereSql('$2::uuid')} THEN 2
                     WHEN pn.status <> 'active' OR pn.telephony_credential_id IS NOT NULL THEN 0
                     WHEN NOT EXISTS (SELECT 1 FROM telephony_providers tp WHERE tp.id = pn.provider_id AND lower(tp.name) = lower($4::text)) THEN 0
                     ELSE 1
                   END)::int AS rank
          FROM unnest($3::varchar[]) AS n(num)
-         LEFT JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         LEFT JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')}
          LEFT JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid
         GROUP BY n.num`,
       [tenantId, accountId, [...new Set(phoneNumbers)], provider],
@@ -382,10 +384,9 @@ export class TenantPhoneAssignmentRepository {
     const { rows } = await getPool().query<{ phone_number: string }>(
       `SELECT DISTINCT n.num AS phone_number
          FROM unnest($3::varchar[]) AS n(num)
-         JOIN phone_numbers pn ON ${digitsSql('pn.phone_number')} = ${digitsSql('n.num')} AND ${digitsSql('n.num')} <> ''
+         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'n.num')}
          JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $1::uuid
-        WHERE EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id)
-          AND NOT EXISTS (SELECT 1 FROM phone_account_tags pat WHERE pat.assignment_id = tpa.id AND pat.account_id = $2::uuid)`,
+        WHERE ${dedicatedElsewhereSql('$2::uuid')}`,
       [tenantId, accountId, [...new Set(phoneNumbers)]],
     );
     return rows.map((r) => r.phone_number);
