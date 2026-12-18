@@ -417,6 +417,54 @@ describe('account rename and member access through the real middleware (integrat
       expect(rows).toEqual([]);
     });
 
+    it('closes the staffing of an account where the member stops being an agent, and keeps the rest (AX9)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const imran = await person([{ role: 'agent', account_id: north.id }, { role: 'agent', account_id: south.id }]);
+      const staff = async (accountId: string, name: string) => {
+        const { rows: [c] } = await getPool().query<{ id: string }>(
+          `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids) VALUES ($1, $2, $3, ARRAY['+910000000001']) RETURNING id`,
+          [tenant.id, accountId, name]);
+        await getPool().query(
+          `INSERT INTO agency_campaign_agents (tenant_id, account_id, campaign_id, user_id) VALUES ($1, $2, $3, $4)`,
+          [tenant.id, accountId, c!.id, imran.id]);
+        return c!.id;
+      };
+      const northCampaign = await staff(north.id, 'North EMI');
+      const southCampaign = await staff(south.id, 'South EMI');
+
+      // Still an agent in South, made a supervisor in North: North's campaign closes.
+      const res = await as(admin, 'PUT', `/users/${imran.id}/access`, {
+        scope: 'accounts',
+        accounts: [{ account_id: north.id, role: 'account_admin' }, { account_id: south.id, role: 'agent' }],
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      const { rows } = await getPool().query<{ campaign_id: string }>(
+        `SELECT campaign_id FROM agency_campaign_agents WHERE user_id = $1 AND unassigned_at IS NULL`, [imran.id]);
+      expect(rows.map((r) => r.campaign_id)).toEqual([southCampaign]);
+      expect(rows.map((r) => r.campaign_id)).not.toContain(northCampaign);
+    });
+
+    it('closes every staffing row when no agent seat is left (AX9)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const imran = await person([{ role: 'agent', account_id: north.id }]);
+      const { rows: [campaign] } = await getPool().query<{ id: string }>(
+        `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids) VALUES ($1, $2, 'North EMI', ARRAY['+910000000001']) RETURNING id`,
+        [tenant.id, north.id]);
+      await getPool().query(
+        `INSERT INTO agency_campaign_agents (tenant_id, account_id, campaign_id, user_id) VALUES ($1, $2, $3, $4)`,
+        [tenant.id, north.id, campaign!.id, imran.id]);
+
+      const res = await as(admin, 'PUT', `/users/${imran.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: north.id, role: 'viewer' }],
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      const { rows } = await getPool().query(
+        `SELECT 1 FROM agency_campaign_agents WHERE user_id = $1 AND unassigned_at IS NULL`, [imran.id]);
+      expect(rows).toEqual([]);
+    });
+
     it('treats an account id sent in capitals as the same account (no duplicate seat, no 500)', async () => {
       const admin = await person([{ role: 'tenant_admin', account_id: null }]);
       const ravi = await person([{ role: 'viewer', account_id: west.id }]);

@@ -206,23 +206,27 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     auditAccessChange(request, userId, seatsOf(result.before), seatsOf(result.after), accounts);
     log.info({ tenantId, userId, removed: result.removed.length }, 'Member account access changed');
 
-    // An agent who lost an account is unstaffed from its campaigns (AX9): the accounts
-    // they reached before and do not reach now (an organisation-wide seat reaches every
-    // account).
-    // Staffing (AX9), as Remove and Change role tidy it: no agent seat left at all closes every
-    // staffing row of theirs in the organisation (whatever account it was made in, NULL
-    // included); otherwise the rows on campaigns of the accounts they no longer reach close.
+    // Staffing (AX9), as Remove and Change role tidy it. No agent seat left at all closes
+    // every staffing row of theirs in the organisation (whatever account it was made in, NULL
+    // included). Otherwise the rows on campaigns of each account where they no longer work as
+    // an agent close: an account they lost, or one where their seat (the account's own, else
+    // the organisation-wide one, as `selectMembership` picks) is no longer an agent's.
     const stillAgent = result.after.some((m) => m.role === 'agent');
     if (result.before.some((m) => m.role === 'agent') && !stillAgent) {
       await closeAgencyStaffing(request, userId, 'role_changed_from_agent', null);
     } else {
-      const reachOf = (seats: readonly MembershipRecord[]): Set<string> =>
-        seats.some((m) => m.account_id === null)
-          ? new Set(accounts.map((a) => a.id))
-          : new Set(seats.map((m) => m.account_id).filter((id): id is string => id !== null));
-      const after = reachOf(result.after);
-      const lost = [...reachOf(result.before)].filter((id) => !after.has(id));
-      if (lost.length > 0) await closeAgencyStaffing(request, userId, 'membership_removed', lost);
+      const seatIn = (seats: readonly MembershipRecord[], accountId: string) =>
+        seats.find((m) => m.account_id === accountId) ?? seats.find((m) => m.account_id === null);
+      const removed: string[] = [];
+      const reRoled: string[] = [];
+      for (const { id } of accounts) {
+        if (seatIn(result.before, id)?.role !== 'agent') continue;
+        const now = seatIn(result.after, id);
+        if (!now) removed.push(id);
+        else if (now.role !== 'agent') reRoled.push(id);
+      }
+      if (removed.length > 0) await closeAgencyStaffing(request, userId, 'membership_removed', removed);
+      if (reRoled.length > 0) await closeAgencyStaffing(request, userId, 'role_changed_from_agent', reRoled);
     }
 
     if (!cacheCleared) return sendRevocationCacheUnavailable(request, reply);
