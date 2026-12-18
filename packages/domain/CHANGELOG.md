@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.24.0](https://github.com/sapieonic/magick-agency/compare/domain-v0.23.0...domain-v0.24.0) (2026-12-18)
+
+
+### Features
+
+* **console,server:** choose per campaign what agents can see ([#176](https://github.com/sapieonic/magick-agency/issues/176)) ([c1e6e0b](https://github.com/sapieonic/magick-agency/commit/c1e6e0ba569c7dc5672ef21572c262e0e03a28b2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.42.0
+
 ## [0.23.0](https://github.com/sapieonic/magick-agency/compare/domain-v0.22.2...domain-v0.23.0) (2026-12-17)
 
 

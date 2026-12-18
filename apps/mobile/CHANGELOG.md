@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.25.0...mobile-v0.26.0) (2026-12-18)
+
+
+### Features
+
+* **console,server:** choose per campaign what agents can see ([#176](https://github.com/sapieonic/magick-agency/issues/176)) ([c1e6e0b](https://github.com/sapieonic/magick-agency/commit/c1e6e0ba569c7dc5672ef21572c262e0e03a28b2))
+
 ## [0.25.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.24.1...mobile-v0.25.0) (2026-12-17)
 
 
