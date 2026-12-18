@@ -530,7 +530,9 @@ describe('account rename and member access through the real middleware (integrat
         await holder.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [ravi.id]);
         let settled = false;
         const save = membershipRepository
-          .replaceAccess(tenant.id, ravi.id, [{ account_id: south.id, role: 'viewer' }], judged)
+          // A role change only: no new row, so no foreign-key check that would wait on the
+          // user row by itself. Only replaceAccess's own lock makes this wait.
+          .replaceAccess(tenant.id, ravi.id, [{ account_id: north.id, role: 'operator' }], judged)
           .finally(() => { settled = true; });
         await new Promise((resolve) => setTimeout(resolve, 300));
         expect(settled).toBe(false);
@@ -539,7 +541,7 @@ describe('account rename and member access through the real middleware (integrat
       } finally {
         holder.release();
       }
-      expect(await seatsOf(ravi.id)).toEqual([{ account_id: south.id, role: 'viewer' }]);
+      expect(await seatsOf(ravi.id)).toEqual([{ account_id: north.id, role: 'operator' }]);
     });
 
     it('a unique-key collision on the save answers 409 access_changed, not a 500', async () => {
