@@ -19,7 +19,11 @@ export function usePhoneNumbers() {
     enabled: ready,
   });
 
-  const defaultNumber = phoneNumbers.find(pn => pn.is_default)?.phone_number ?? phoneNumbers[0]?.phone_number ?? '';
+  // The account's own default (AN8) when the server sends it, else the organisation's.
+  const defaultNumber = phoneNumbers.find((pn) => pn.account_default === true)?.phone_number
+    ?? phoneNumbers.find((pn) => pn.account_default === undefined && pn.is_default)?.phone_number
+    ?? phoneNumbers[0]?.phone_number
+    ?? '';
 
   return { phoneNumbers, loading: loading || !ready, error, reload, defaultNumber };
 }

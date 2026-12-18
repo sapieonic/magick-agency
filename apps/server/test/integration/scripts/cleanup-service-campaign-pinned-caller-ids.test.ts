@@ -117,6 +117,25 @@ describe('scripts/cleanup-service-campaign-pinned-caller-ids (integration)', () 
     expect(await configChangedRows()).toHaveLength(4);
   });
 
+  it('removes a formatting variant of a pinned number, as the dial drops it (AN15), and names it as the campaign spells it', async () => {
+    await truncateAll();
+    world = await seedPinnedWorld();
+    const spaced = '+91 98000 00201';
+    const bare = PIN_OWN.slice(1);
+    const { insertAgencyCampaign } = await import('../agency/agency-factories.js');
+    const variant = (await insertAgencyCampaign({
+      name: 'J variants', status: 'paused', caller_ids: [SVC1, spaced, bare], telephony_provider: 'voicelink',
+    })).id as string;
+
+    const dry = await run(false);
+    const found = dry.results.find((r) => r.campaign_id === variant);
+    expect(found?.result).toBe('would_remove');
+    expect(lines.join('\n')).toContain(`${spaced} pinned to credential ${world.ownCredential}`);
+
+    await run(true);
+    expect((await callerIdsById()).get(variant)).toEqual([SVC1]);
+  });
+
   it('with nothing to clean, says so and writes nothing', async () => {
     await truncateAll();
     const summary = await run(true);

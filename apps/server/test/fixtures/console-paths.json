@@ -247,6 +247,13 @@
       "reason": "agency route, served by the public API layer at the console path (decision B16)"
     },
     {
+      "method": "GET",
+      "path": "/proxy/agency/campaigns/:id/caller-id-standing",
+      "source": "apps/console/src/api/agencyCampaigns.ts",
+      "status": "served",
+      "reason": "campaign Settings' caller IDs: which stored numbers the campaign may not dial, and why (AN6, AN7)"
+    },
+    {
       "method": "POST",
       "path": "/proxy/agency/campaigns/:id/start",
       "source": "apps/console/src/api/agencyCampaigns.ts",
@@ -1527,18 +1534,39 @@
       "reason": "caller-ID list for the agency CallerIdPicker (src/pages/agency/CallerIdPicker.tsx:41 via hooks/usePhoneNumbers.ts:16): phone-number.routes.ts GET / (agency.phone_numbers.read)"
     },
     {
+      "method": "GET",
+      "path": "/phone-numbers/organisation",
+      "source": "apps/console/src/api/phone-numbers.ts",
+      "status": "served",
+      "reason": "Settings › Phone numbers: the organisation's numbers and which accounts may use each (docs/decisions.md AN3; agency.phone_numbers.manage on an organisation-wide seat)"
+    },
+    {
+      "method": "GET",
+      "path": "/phone-numbers/organisation/:id/impact",
+      "source": "apps/console/src/api/phone-numbers.ts",
+      "status": "served",
+      "reason": "Settings › Phone numbers: what a change of accounts would take away, shown before the save (AN10)"
+    },
+    {
+      "method": "PUT",
+      "path": "/phone-numbers/organisation/:id/accounts",
+      "source": "apps/console/src/api/phone-numbers.ts",
+      "status": "served",
+      "reason": "Settings › Phone numbers: which accounts may use the number, and each account's default (AN3, AN8, AN11)"
+    },
+    {
       "method": "POST",
       "path": "/phone-numbers/:id/tags",
       "source": "apps/console/src/api/phone-numbers.ts",
       "status": "not_served",
-      "reason": "tenant phone tagging / inbound routing: not served (out of scope)"
+      "reason": "not served: a number's account tags are set with PUT /phone-numbers/organisation/:assignmentId/accounts (AN4)"
     },
     {
       "method": "DELETE",
       "path": "/phone-numbers/:id/tags/:accountId",
       "source": "apps/console/src/api/phone-numbers.ts",
       "status": "not_served",
-      "reason": "tenant phone tagging / inbound routing: not served (out of scope)"
+      "reason": "not served: a number's account tags are set with PUT /phone-numbers/organisation/:assignmentId/accounts (AN4)"
     },
     {
       "method": "GET",

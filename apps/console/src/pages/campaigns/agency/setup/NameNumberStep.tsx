@@ -1,4 +1,5 @@
 import { useId, type Ref } from 'react';
+import type { CallerIdStandingReason } from '@magick-agency/contracts/api/agency/phone-numbers';
 import { SetupCard } from '../../../../components/campaign-setup';
 import type { CarrierChoice, CarrierOption } from '../../../../utils/agencyCarriers';
 import { CallerNumbersBlock } from './CallerNumbersBlock';
@@ -43,6 +44,8 @@ export interface NameNumberStepProps {
   anchors?: { card?: string; numbers?: string };
   /** Shown at the head of the numbers block: `numbers` (New campaign's template source, CS18). */
   sectionSources?: SetupSectionSources;
+  /** Stored numbers the campaign may not dial, and why (campaign Settings, AN6, AN7). */
+  callerIdStanding?: ReadonlyMap<string, CallerIdStandingReason>;
 }
 
 /**
@@ -70,6 +73,7 @@ export function NameNumberStep({
   readOnly = false,
   anchors,
   sectionSources,
+  callerIdStanding,
 }: NameNumberStepProps) {
   const uid = useId();
   const nameId = `${uid}-name`;
@@ -123,6 +127,7 @@ export function NameNumberStep({
         readOnly={readOnly}
         numbersId={anchors?.numbers}
         source={sectionSources?.numbers}
+        callerIdStanding={callerIdStanding}
       />
     </SetupCard>
   );

@@ -304,6 +304,13 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // for an organisation-wide seat; `details` carry `{ user_id, from, to }`, each a list of
   // `{ account_id, account_name, role }` (`account_id` null for "All accounts").
   'user.access_changed',
+  // An Organisation admin changed which accounts may use one of the organisation's numbers
+  // (`PUT /phone-numbers/organisation/:assignmentId/accounts`, AN12). Resource `phone_number`
+  // (`phone_numbers.id`), filed under each account that gained or lost it, or once with no
+  // account when "All accounts" is on either side; `details` carry `{ phone_number, from, to,
+  // defaults, inbound? }` (`from`/`to` are `'all'` or the accounts, `inbound` what was done
+  // with the number's inbound route).
+  'phone_number.accounts_changed',
   // Tenant access (docs/tenant-access.md TA12): a super admin put the tenant's account on hold,
   // changed the hold's text, or restored it. The SYSTEM actor (a super admin is not a platform
   // user), filed under the tenant (`resource_id` is the tenant id, no account); `details` carry
@@ -366,6 +373,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'account',
   // A member's seats in the tenant, by their user id (`user.access_changed`, AX9).
   'membership',
+  // One of the tenant's phone numbers (`phone_numbers.id`, AN12).
+  'phone_number',
   // The tenant itself (`tenants.id`): its account access (docs/tenant-access.md TA12).
   'tenant',
 ] as const;

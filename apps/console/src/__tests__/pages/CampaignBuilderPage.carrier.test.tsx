@@ -302,3 +302,67 @@ describe('the builder’s carrier choice with one carrier on both account modes 
     });
   });
 });
+
+describe('the account’s default number (AN8)', () => {
+  const withDefault = (phone: string) => ALL_NUMBERS.map((n) => ({ ...n, account_default: n.phone_number === phone }));
+
+  it('is ticked for a new campaign, and sent on the create', async () => {
+    mocks.phoneNumbers = withDefault('+912200000001');
+    await renderPage();
+    await waitFor(() => expect(numberBox(/\+912200000001/)!.checked).toBe(true));
+    save();
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls[0]![0]).toMatchObject({ caller_ids: ['+912200000001'] });
+  });
+
+  it('stays unticked once the operator unticks it', async () => {
+    mocks.phoneNumbers = withDefault('+912200000001');
+    await renderPage();
+    await waitFor(() => expect(numberBox(/\+912200000001/)!.checked).toBe(true));
+    fireEvent.click(numberBox(/\+912200000001/)!);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(numberBox(/\+912200000001/)!.checked).toBe(false);
+  });
+
+  it('is not filled in when it is on another carrier account than the campaign’s (the service’s account never takes a number of the organisation’s own, CR9)', async () => {
+    mocks.phoneNumbers = withDefault('+14155550102');
+    await renderPage();
+    expect(carrierSelect()!.value).toBe('voicelink:');
+    await new Promise((r) => setTimeout(r, 20));
+    // The default itself is not put in the pool: it is not offered on this carrier account, and
+    // not kept as a selected number that is no longer available either.
+    expect(numberBox(/\+14155550102/)).toBeNull();
+    expect(screen.queryByTestId('caller-id-unavailable')).toBeNull();
+    expect(numberBox(/\+912200000001/)!.checked).toBe(false);
+    // Nothing is sent for it: once the operator picks a number, only that one goes.
+    fireEvent.click(numberBox(/\+912200000001/)!);
+    save();
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls[0]![0]).toMatchObject({
+      caller_ids: ['+912200000001'], telephony_provider: 'voicelink', telephony_credential_id: null,
+    });
+  });
+
+  it('is filled in once the campaign is on the default’s own carrier account', async () => {
+    mocks.phoneNumbers = withDefault('+14155550102');
+    await renderPage();
+    fireEvent.change(carrierSelect()!, { target: { value: `plivo:${CRED_A}` } });
+    await waitFor(() => expect(numberBox(/\+14155550102/)!.checked).toBe(true));
+  });
+
+  it('is not a change of the operator’s: no leave guard for it', async () => {
+    mocks.phoneNumbers = withDefault('+912200000001');
+    await renderPage();
+    await waitFor(() => expect(numberBox(/\+912200000001/)!.checked).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Jump' }));
+    expect(screen.getByText('Campaigns list')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('leaves the numbers empty, as before, when the account has no default (the organisation’s does not count)', async () => {
+    mocks.phoneNumbers = ALL_NUMBERS.map((n) => ({ ...n, account_default: false }));
+    await renderPage();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(numberBox(/\+912200000001/)!.checked).toBe(false);
+  });
+});

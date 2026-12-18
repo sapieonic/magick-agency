@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   getAgencyCampaign: vi.fn(),
   updateAgencyCampaign: vi.fn(),
   showToast: vi.fn(),
+  getCampaignCallerIdStanding: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -88,6 +89,7 @@ vi.mock('../../api/agencyCampaigns', () => ({
   // The campaign header above the form: its lifecycle controls and lineage strip.
   transitionAgencyCampaign: mocks.transitionAgencyCampaign,
   campaignLineage: async () => ({ root_campaign_id: 'camp-1', campaigns: [] }),
+  getCampaignCallerIdStanding: mocks.getCampaignCallerIdStanding,
 }));
 
 import SettingsPage from '../../pages/agency/AgencyCampaignSettingsPage';
@@ -146,6 +148,49 @@ beforeEach(() => {
   mocks.useAgencyCarriers.mockReturnValue({ carriers: [SERVICE, OWN_A], error: null });
   mocks.getAgencyCampaign.mockResolvedValue(campaign());
   mocks.updateAgencyCampaign.mockImplementation(async (_id, body) => campaign(body));
+  mocks.getCampaignCallerIdStanding.mockResolvedValue({ caller_ids: [] });
+});
+
+describe('campaign settings — a stored caller ID the campaign may not dial (AN6, AN7)', () => {
+  it('reads the standing with the campaign’s account, says why, offers Remove, and the save sends the pool without it', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ caller_ids: ['+912200000001', '+912200000077'] }));
+    mocks.getCampaignCallerIdStanding.mockResolvedValue({
+      caller_ids: [
+        { phone_number: '+912200000001', dialable: true },
+        { phone_number: '+912200000077', dialable: false, reason: 'other_accounts' },
+      ],
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('caller-id-standing')).toBeTruthy());
+    expect(mocks.getCampaignCallerIdStanding).toHaveBeenCalledWith('camp-1', 'tenant-1', 'account-1');
+    const row = screen.getByTestId('caller-id-unavailable');
+    expect(row.textContent).toContain('+912200000077');
+    expect(row.textContent).toContain('No longer allowed for this account. It’s skipped when dialling.');
+    // Never offered as a number to pick.
+    expect(numberBox('+912200000077')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove +912200000077' }));
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sentBody()).toMatchObject({ caller_ids: ['+912200000001'] });
+  });
+
+  it('never shows a number the account still lists as one to pick when the standing says it is retired', async () => {
+    mocks.getCampaignCallerIdStanding.mockResolvedValue({
+      caller_ids: [{ phone_number: '+912200000001', dialable: false, reason: 'retired' }],
+    });
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('caller-id-standing').textContent).toBe('This number has been retired. It’s skipped when dialling.'));
+    expect(numberBox('+912200000001')).toBeNull();
+  });
+
+  it('loads as before when the standing cannot be read (an older server)', async () => {
+    mocks.getCampaignCallerIdStanding.mockRejectedValue(new Error('Not found'));
+    renderPage();
+    await waitFor(() => expect(numberBox('+912200000001')).not.toBeNull());
+    expect(numberBox('+912200000001')!.checked).toBe(true);
+    expect(screen.queryByTestId('caller-id-standing')).toBeNull();
+  });
 });
 
 describe('campaign settings — a stored caller ID no longer available', () => {

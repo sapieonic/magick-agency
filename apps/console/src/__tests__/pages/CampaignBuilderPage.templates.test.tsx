@@ -37,6 +37,10 @@ import {
 
 const mocks = vi.hoisted(() => ({
   flags: { agency_campaign_templates_enabled: true } as Record<string, boolean>,
+  /** The account's default number (AN8), when a test gives it one. */
+  accountDefault: null as string | null,
+  /** The carriers list; null (still being read) unless a test lists one. */
+  carriers: null as Array<Record<string, unknown>> | null,
   useTenant: vi.fn(),
   getIngestLimits: vi.fn(),
   createAgencyCampaign: vi.fn(),
@@ -67,12 +71,13 @@ vi.mock('../../hooks/usePhoneNumbers', () => ({
   usePhoneNumbers: () => ({
     phoneNumbers: ['+912200000001', '+912200000002'].map((n, i) => ({
       phone_number_id: `pn-${i}`, phone_number: n, provider_name: 'voicelink', provider_display_name: 'VoiceLink', label: `Outbound ${i}`, is_default: i === 0,
+      account_default: n === mocks.accountDefault,
     })),
     loading: false, error: null, reload: vi.fn(), defaultNumber: '+912200000001',
   }),
 }));
 vi.mock('../../hooks/useCallAnalysisProfiles', () => ({ useCallAnalysisProfiles: mocks.useCallAnalysisProfiles }));
-vi.mock('../../hooks/useAgencyCarriers', () => ({ useAgencyCarriers: () => ({ carriers: null, error: null }) }));
+vi.mock('../../hooks/useAgencyCarriers', () => ({ useAgencyCarriers: () => ({ carriers: mocks.carriers, error: null }) }));
 vi.mock('../../hooks/useCampaignStaffing', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useCampaignStaffing')>()),
   useCampaignStaffing: () => staffingHook(mocks.applyStaffing),
@@ -189,6 +194,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-22T10:00:00Z'));
   mocks.flags = { agency_campaign_templates_enabled: true };
+  mocks.accountDefault = null;
+  mocks.carriers = null;
   mocks.getIngestLimits.mockRejectedValue(new Error('not needed here'));
   mocks.createAgencyCampaign.mockResolvedValue({ id: 'camp-1', name: 'Diwali', status: 'draft' });
   mocks.updateAgencyCampaign.mockResolvedValue({ id: 'camp-1', name: 'Diwali', status: 'draft' });
@@ -533,6 +540,29 @@ describe('the numbers picked on Name & number (CTC2)', () => {
   it('are replaced by a template that sets numbers, without asking when the operator picked none of their own', async () => {
     await renderPage();
     expect(ticked(N2)).toBe(true);
+    await pickStart('acc-2');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(ticked(N1)).toBe(true);
+    expect(ticked(N2)).toBe(false);
+  });
+
+  it('give way to a template’s numbers over the account’s default, which is not counted as a pick (AN8)', async () => {
+    mocks.accountDefault = '+912200000001';
+    mocks.carriers = [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false }];
+    await renderPage();
+    // The account template sets +912200000002: its numbers, not the default.
+    expect(ticked(N2)).toBe(true);
+    expect(ticked(N1)).toBe(false);
+  });
+
+  it('take the account’s default when the start leaves numbers built-in, and a switch does not ask about it (AN8)', async () => {
+    mocks.accountDefault = '+912200000002';
+    // The default waits for the carriers list, so it is checked against the campaign's carrier.
+    mocks.carriers = [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false }];
+    mocks.getEffectiveCampaignTemplate.mockImplementation(async (id: string | null) => (id === 'acc-2' ? FROM_OTHER : FROM_ORG));
+    await renderPage();
+    await waitFor(() => expect(ticked(N2)).toBe(true));
+    // A template that sets other numbers replaces the default without "Replace your changes?".
     await pickStart('acc-2');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(ticked(N1)).toBe(true);

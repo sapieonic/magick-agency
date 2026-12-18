@@ -114,7 +114,7 @@ export function summaryQueue(
  * does not name it.
  */
 export async function dialableStoredCallerId(
-  campaign: Pick<AgencyCampaignRecord, 'id' | 'tenant_id' | 'account_id' | 'caller_ids' | 'telephony_credential_id'>,
+  campaign: Pick<AgencyCampaignRecord, 'id' | 'tenant_id' | 'account_id' | 'caller_ids' | 'telephony_credential_id' | 'telephony_provider'>,
   stored: string | null,
 ): Promise<string | null> {
   if (stored === null) return stored;

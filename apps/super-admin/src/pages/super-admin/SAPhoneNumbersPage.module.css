@@ -384,3 +384,24 @@
     width: 100%;
   }
 }
+
+/* "Used by": per tenant, all accounts or the dedicated ones (AN13) */
+.usedByList {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.usedByRow {
+  overflow-wrap: anywhere;
+}
+
+.usedByTenant {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.usedByDefault {
+  color: var(--text-muted);
+}

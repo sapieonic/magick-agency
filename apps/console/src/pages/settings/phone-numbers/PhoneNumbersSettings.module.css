@@ -1,0 +1,283 @@
+/* ── Settings › Phone numbers (AN3) ───────────── */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.loadingWrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 300px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.toolbar select {
+  width: auto;
+  min-width: 200px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.groupHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.groupCount {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.groupLead {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.tableCard {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.groupEmpty {
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.number {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+
+.label {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.muted {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.chip {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border);
+}
+
+.chipShared {
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: transparent;
+}
+
+.route {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.actionsCell {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.scopedNote {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* ── The edit panel (mirrors Team's Account access) ── */
+
+.scopeChoices {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  border: 0;
+  padding: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.seatList {
+  display: grid;
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.seatRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.seatRow:last-child {
+  border-bottom: 0;
+}
+
+.seatName {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.seatNameOff {
+  color: var(--text-muted);
+}
+
+.defaultToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.noteSmall {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.warning {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 0;
+  border-left: 3px solid var(--warning);
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.warningText {
+  margin: 0;
+}
+
+.warningLegend {
+  float: left;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 0;
+  font-size: 13px;
+}
+
+.warning .choice {
+  clear: both;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.campaignList {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.campaignLink,
+.campaignLinkButton,
+.inlineButton {
+  font-size: 13px;
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.campaignLinkButton,
+.inlineButton {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.modalFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .seatRow {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .defaultToggle {
+    grid-column: 2;
+  }
+
+  .toolbar select {
+    width: 100%;
+  }
+}

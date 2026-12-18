@@ -10,7 +10,10 @@ import type { Role } from '../../types/auth';
  * There are no rows for credits, API keys, tenant administration or account
  * delete, because those permissions do not exist; `account.create` and
  * `account.update` (rename, AX1) are the account-administration permissions, and
- * `user.manage_access` (Account access, AX4) sits with invite at account_admin. The
+ * `user.manage_access` (Account access, AX4) sits with invite at account_admin.
+ * Number management is `agency.phone_numbers.manage` (which accounts may use each
+ * number, floor `tenant_admin`, docs/decisions.md AN3); adding and retiring numbers
+ * is the super admin's and has no console permission. The
  * agency-specific floors are pinned in `agencyPermissionMirror.test.ts` and
  * `agentPermissions.test.ts`.
  */
@@ -28,6 +31,7 @@ const ALL_PERMISSIONS: Permission[] = [
   'agency.analysis_profiles.write',
   'agency.analysis_profiles.read',
   'audit.read',
+  'agency.phone_numbers.manage',
 ];
 
 // ─── getRoleLevel ─────────────────────────────────────────────────────────────
@@ -114,6 +118,7 @@ const OPERATOR_NEW_PERMISSIONS: Permission[] = [
 const OPERATOR_DENIED_PERMISSIONS: Permission[] = [
   'account.create',
   'account.update',
+  'agency.phone_numbers.manage',
   'user.invite',
   'user.manage_access',
   'user.update_role',
@@ -150,6 +155,7 @@ const ACCOUNT_ADMIN_NEW_PERMISSIONS: Permission[] = [
 const ACCOUNT_ADMIN_DENIED_PERMISSIONS: Permission[] = [
   'account.create',
   'account.update',
+  'agency.phone_numbers.manage',
   'user.update_role',
   'user.remove',
 ];
@@ -175,6 +181,7 @@ describe('hasPermission — account_admin', () => {
 const TENANT_ADMIN_NEW_PERMISSIONS: Permission[] = [
   'account.create',
   'account.update',
+  'agency.phone_numbers.manage',
   'user.update_role',
   'user.remove',
 ];

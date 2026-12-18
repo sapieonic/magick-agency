@@ -104,6 +104,7 @@ const SoftphoneCallDetailPage = lazy(() => import('./pages/agency/softphone/Soft
 const SoftphoneSettingsPage = lazy(() => import('./pages/settings/SoftphoneSettingsPage'));
 const CallsSettingsPage = lazy(() => import('./pages/settings/CallsSettingsPage'));
 const IntegrationsSettingsPage = lazy(() => import('./pages/settings/IntegrationsSettingsPage'));
+const PhoneNumbersSettingsPage = lazy(() => import('./pages/settings/PhoneNumbersSettingsPage'));
 const ListeningSettingsPage = lazy(() => import('./pages/settings/ListeningSettingsPage'));
 const CampaignTemplatesPage = lazy(() => import('./pages/settings/campaign-templates/CampaignTemplatesPage'));
 const CampaignTemplateEditorPage = lazy(() => import('./pages/settings/campaign-templates/CampaignTemplateEditorPage'));
@@ -903,6 +904,9 @@ export default function App() {
                   <Route path="campaign-templates/:id" element={<RequireGate gate={settingsEntry('campaign-templates').gate}><CampaignTemplateEditorPage scope="account" /></RequireGate>} />
                   <Route path="organisation-campaign-templates" element={<RequireGate gate={settingsEntry('organisation-campaign-templates').gate}><CampaignTemplatesPage scope="organisation" /></RequireGate>} />
                   <Route path="organisation-campaign-templates/:id" element={<RequireGate gate={settingsEntry('organisation-campaign-templates').gate}><CampaignTemplateEditorPage scope="organisation" /></RequireGate>} />
+                  {/* Phone numbers (docs/decisions.md AN3): which accounts may use each of the organisation's
+                      numbers. The page checks `agency.phone_numbers.manage` on an organisation-wide seat. */}
+                  <Route path="phone-numbers" element={<RequireGate gate={settingsEntry('phone-numbers').gate}><PhoneNumbersSettingsPage /></RequireGate>} />
                   <Route path="team" element={<TeamPage />} />
                   {/* The tenant's accounts. Linked for `account.create` only; the route itself
                       is ungated (the list is `account.read`, which the server enforces), and

@@ -11,6 +11,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // ---------------------------------------------------------------------------
 
 const { repo } = vi.hoisted(() => ({ repo: { mapForCampaign: vi.fn() } }));
+// The service caller-ID rule (AN2, AN5) reads the organisation's numbers; nothing here is
+// dedicated elsewhere or missing from the inventory, so it refuses nothing.
+vi.mock('../../../src/agency/service-caller-ids.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/agency/service-caller-ids.js')>()),
+  serviceCallerIdsRefused: async () => new Map(),
+}));
 vi.mock('../../../src/db/repositories/agency.repository.js', () => ({ agencyAgentCallerIdRepository: repo }));
 // PL13: which of a pinned campaign's stored caller IDs are still active on its carrier account.
 const { phoneAssignments } = vi.hoisted(() => ({ phoneAssignments: { findCredentialNumbersForAccount: vi.fn() } }));
@@ -26,7 +32,7 @@ import { PACING_CACHE_TTL_MS } from '../../../src/agency/pacing/read-cache.js';
 import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialability.js';
 
 const POOL = ['+14155550100', '+14155550101', '+14155550102'];
-const CAMPAIGN = { id: 'camp-1', tenant_id: 't1', account_id: 'a1', telephony_credential_id: null, caller_ids: POOL };
+const CAMPAIGN = { id: 'camp-1', tenant_id: 't1', account_id: 'a1', telephony_credential_id: null, telephony_provider: 'voicelink', caller_ids: POOL };
 
 beforeEach(() => {
   vi.clearAllMocks();

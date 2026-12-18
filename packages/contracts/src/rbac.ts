@@ -110,6 +110,9 @@ export type Permission =
   // The tenant's assigned caller IDs (`GET /phone-numbers`, the campaign
   // builder's caller-ID picker).
   | 'agency.phone_numbers.read'
+  // Which of the organisation's accounts may use each of its numbers, and each account's
+  // default (Settings › Phone numbers, docs/decisions.md AN3).
+  | 'agency.phone_numbers.manage'
   // Agency Dialer. The four agent-scoped permissions floor at
   // `agent`, so supervisors and admins inherit them and can take calls
   // themselves to cover or demo — desirable, not a leak.
@@ -216,9 +219,11 @@ export const PERMISSION_MATRIX: Record<Permission, MembershipRole> = {
   'agency.campaigns.write': 'account_admin',
   'agency.analysis_profiles.read': 'viewer',
   'agency.analysis_profiles.write': 'account_admin',
-  // There is no manage permission for phone numbers: number inventory and
-  // assignment are super-admin-only.
+  // Number inventory and assignment to an organisation stay super-admin-only; which of
+  // the organisation's accounts may use a number is an Organisation admin's (decided by
+  // Manas, 2026-12-17, AN3). The routes also require a seat covering the whole organisation.
   'agency.phone_numbers.read': 'viewer',
+  'agency.phone_numbers.manage': 'tenant_admin',
   // ── Agency Dialer ────────────────────────────────────────────────────────
   // These four, with `agency.softphone.dial` below, are the only agency ACTION
   // permissions floored at `agent` — and, with `agency.flags.read` above, the

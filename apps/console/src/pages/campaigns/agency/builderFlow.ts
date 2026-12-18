@@ -18,6 +18,18 @@ export function defaultBuilderCarrier<C extends CarrierChoice>(
 }
 
 /**
+ * The account's default caller ID (AN8) that New campaign fills in, when it is on `carrier`: the
+ * row the account-scoped list marks `account_default`. Null when the account has none, or it is on
+ * another carrier account (a caller ID is dialled on the account it belongs to, CR9).
+ */
+export function accountDefaultCallerId(
+  numbers: readonly Pick<TenantPhoneAssignment, 'phone_number' | 'account_default' | 'provider_name' | 'telephony_credential_id'>[] | null,
+  carrier: CarrierChoice,
+): string | null {
+  return (numbers ?? []).find((n) => n.account_default === true && numberOnCarrier(n, carrier))?.phone_number ?? null;
+}
+
+/**
  * The New campaign path over the four setup steps (CS1, `utils/campaignSetup/setupSteps.ts`).
  *
  * Sequential for the operator and re-enterable: state lives on the page, not in the step, so a

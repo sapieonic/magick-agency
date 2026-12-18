@@ -40,9 +40,6 @@ vi.mock('@magick-agency/db/repositories/tenant-phone-assignment.repository', () 
     findByTenantId: mocks.findByTenantId,
     findTagsForAssignment: mocks.findTagsForAssignment,
     findById: vi.fn(),
-    tagToAccount: vi.fn(),
-    untagFromAccount: vi.fn(),
-    setAccountDefault: vi.fn(),
   },
 }));
 

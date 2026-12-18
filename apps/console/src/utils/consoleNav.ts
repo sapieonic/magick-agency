@@ -703,6 +703,16 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
   { id: 'team', label: 'Team', path: '/settings/team', scope: 'tenant', gate: settingsGate({ permission: 'user.invite' }) },
   /* The roles that can create accounts (decision AA1); everyone else uses the switcher. */
   { id: 'accounts', label: 'Accounts', path: '/settings/accounts', scope: 'tenant', gate: settingsGate({ permission: 'account.create' }) },
+  /* The organisation's numbers and which accounts may use each (docs/decisions.md AN3): Organisation
+     admins on an organisation-wide seat (`agency.phone_numbers.manage`, which the server also asks of
+     the seat, as `account.create`'s routes do). */
+  {
+    id: 'phone-numbers',
+    label: 'Phone numbers',
+    path: '/settings/phone-numbers',
+    scope: 'tenant',
+    gate: settingsGate({ permission: 'agency.phone_numbers.manage', organisationSeat: 'tenant_admin', capabilities: ['agency'] }),
+  },
   /* The organisation's campaign templates (CT3): tenant admins and owners on an organisation-wide seat. */
   {
     id: 'organisation-campaign-templates',

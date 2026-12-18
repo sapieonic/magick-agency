@@ -96,6 +96,8 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   ['PUT /users/:id/role', 'change a member\'s role'],
   ['DELETE /users/:id/membership', 'remove a member'],
   ['POST /accounts', 'create an account'],
+  // AN14: which accounts use a number is administration, frozen on hold like the rest of it.
+  ['PUT /phone-numbers/organisation/:assignmentId/accounts', 'change which accounts use a number'],
   // AX12: refused on hold like Change role and Remove; a super admin's member tools are the
   // way to change someone's access while an organisation is read-only.
   ['PUT /accounts/:id', 'rename an account'],

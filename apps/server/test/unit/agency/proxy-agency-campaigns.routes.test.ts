@@ -2410,6 +2410,8 @@ describe('every campaign route carries its RBAC permission', () => {
     // settings to fill the fields a create or edit sends, and by a read-only viewer of the
     // settings to name the campaign's carrier, so it sits on the campaign read floor.
     ['get', '/carriers', 'agency.campaigns.read'],
+    // Each stored caller ID, dialable or why not (AN7): part of reading the campaign's settings.
+    ['get', '/campaigns/:id/caller-id-standing', 'agency.campaigns.read'],
     // The account's abandon clips (docs/predictive.md PR16): whoever may read a campaign's settings
     // may see and hear the clip it plays; adding one is the campaign write's, as naming one is.
     ['get', '/abandon-clips', 'agency.campaigns.read'],

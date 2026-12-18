@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { accountIdSchema } from './user.validator.js';
 
 // No telephony-provider schemas: the migrations seed the `telephony_providers` rows, and
 // there is no provider CRUD.
@@ -42,3 +43,25 @@ export const assignPhoneNumberSchema = z.object({
 
 // No number-tagging schema: there is no tenant-facing tagging route (an untagged
 // number is available to every account of its tenant — `findAvailableForAccount`).
+
+const inboundSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('detach') }),
+  z.object({ action: z.literal('move'), route_id: z.string().uuid().transform((id) => id.toLowerCase()) }),
+]);
+
+/**
+ * `PUT /phone-numbers/organisation/:assignmentId/accounts`, `UpdateNumberAccountsBody` (AN4): at
+ * most one entry per account. Ids are lower-cased at the edge (as the account-access validator
+ * does): they are compared with the organisation's accounts and routes as text, so an upper-case
+ * id would read as another organisation's.
+ */
+export const numberAccountsSchema = z.discriminatedUnion('used_by', [
+  z.object({ used_by: z.literal('all'), inbound: inboundSchema.optional() }),
+  z.object({
+    used_by: z.literal('accounts'),
+    accounts: z.array(z.object({ account_id: accountIdSchema, is_default: z.boolean() }))
+      .max(500)
+      .refine((list) => new Set(list.map((a) => a.account_id)).size === list.length, { message: 'An account may be listed once' }),
+    inbound: inboundSchema.optional(),
+  }),
+]);

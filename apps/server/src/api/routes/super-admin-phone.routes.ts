@@ -8,7 +8,7 @@ import { getPool } from '@magick-agency/db';
 import { createChildLogger } from '@magick-agency/observability';
 import type { PhoneNumberRecord } from '@magick-agency/db/models/phone-number.model';
 import type { CampaignHoldingCallerId } from '@magick-agency/db/models/phone-number.model';
-import type { PinPhoneNumberErrorCode } from '@magick-agency/contracts/api/platform/super-admin';
+import type { PhoneNumber, PinPhoneNumberErrorCode } from '@magick-agency/contracts/api/platform/super-admin';
 import {
   createPhoneNumberSchema,
   updatePhoneNumberSchema,
@@ -255,9 +255,25 @@ export async function superAdminPhoneRoutes(
     );
     const countMap = new Map(countResult.rows.map(r => [r.phone_number_id, parseInt(r.count, 10)]));
 
+    // "Used by" (AN13): per organisation the number is assigned to, every account or the
+    // accounts it is dedicated to. One read for the page.
+    const usedByRows = await tenantPhoneAssignmentRepository.usedByForNumbers(phoneNumbers.map((pn) => pn.id));
+    const usedBy = new Map<string, NonNullable<PhoneNumber['used_by']>>();
+    for (const row of usedByRows) {
+      const list = usedBy.get(row.phone_number_id) ?? [];
+      list.push({
+        tenant_id: row.tenant_id,
+        tenant_name: row.tenant_name,
+        used_by: row.tagged ? 'accounts' : 'all',
+        accounts: row.accounts,
+      });
+      usedBy.set(row.phone_number_id, list);
+    }
+
     const enriched = phoneNumbers.map(pn => ({
       ...toWirePhoneNumber(pn),
       assignment_count: countMap.get(pn.id) || 0,
+      used_by: usedBy.get(pn.id) ?? [],
     }));
 
     return reply.send({ phone_numbers: enriched });
@@ -531,6 +547,10 @@ export async function superAdminPhoneRoutes(
         request.superAdmin!.id,
       );
 
+      // A number the organisation now has: with the inventory check on (AN2) its service-account
+      // campaigns holding it may dial it from the next read, so every cached read is dropped, as
+      // an unassign drops them.
+      invalidateDialableCallerIds();
       log.info({ phoneNumberId: id, tenantId: tenant_id }, 'Phone number assigned to tenant');
       void recordSuperAdminAudit({
         admin_id: request.superAdmin!.id,

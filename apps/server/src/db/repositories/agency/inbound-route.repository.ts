@@ -470,22 +470,54 @@ export class AgencyInboundRouteRepository {
    * (`number_unlinked`, actor none). Returns the route it was taken off, or null when none.
    * Called from the super-admin's unlink and from every path that makes a number unusable to the
    * route's account (untag, unassign, retire by sync, credential disable or revoke), in that
-   * path's transaction.
+   * path's transaction. `detachedBy` names the person whose edit took it off (an Organisation
+   * admin's change of the number's accounts, AN11), so the route's history says who; the
+   * cascades that no one person caused leave it null.
    */
   async detachNumberEverywhere(
     phoneNumberId: string,
-    deps: { client?: Db } = {},
+    deps: { client?: Db; detachedBy?: string | null } = {},
   ): Promise<{ routeId: string; tenantId: string; accountId: string } | null> {
     const { rows } = await (deps.client ?? getPool()).query<{ route_id: string; tenant_id: string; account_id: string }>(
       `UPDATE agency_inbound_route_numbers rn
-          SET detached_at = now(), detached_reason = 'number_unlinked'
+          SET detached_at = now(), detached_by = $2::uuid, detached_reason = 'number_unlinked'
          FROM agency_inbound_routes r
         WHERE rn.route_id = r.id AND rn.phone_number_id = $1::uuid AND rn.detached_at IS NULL
         RETURNING rn.route_id, r.tenant_id, r.account_id`,
-      [phoneNumberId],
+      [phoneNumberId, deps.detachedBy ?? null],
     );
     const row = rows[0];
     return row ? { routeId: row.route_id, tenantId: row.tenant_id, accountId: row.account_id } : null;
+  }
+
+  /**
+   * Put a number on a route of `accountId`, in the caller's transaction, with every attach check
+   * (AN11: a number moved off the route of an account that lost it). The route is locked first.
+   */
+  async attachInTransaction(
+    client: Db,
+    input: { tenantId: string; accountId: string; routeId: string; phoneNumberId: string; attachedBy: string | null },
+  ): Promise<{ ok: true; attached: boolean } | ({ ok: false } & AgencyInboundAttachRefusal)> {
+    if (!await this.lockRoute(client, input.tenantId, input.accountId, input.routeId)) {
+      return { ok: false, reason: 'route_not_found' };
+    }
+    return this.attachLocked(client, input);
+  }
+
+  /** The tenant's live routes in `accountIds`, for a number's move (AN11): id, name and account. */
+  async liveRoutesOfAccounts(
+    tenantId: string,
+    accountIds: readonly string[],
+  ): Promise<Array<{ route_id: string; route_name: string; account_id: string; account_name: string }>> {
+    if (accountIds.length === 0) return [];
+    const { rows } = await getPool().query<{ route_id: string; route_name: string; account_id: string; account_name: string }>(
+      `SELECT r.id AS route_id, r.name AS route_name, r.account_id, a.name AS account_name
+         FROM agency_inbound_routes r JOIN accounts a ON a.id = r.account_id
+        WHERE r.tenant_id = $1::uuid AND r.account_id = ANY($2::uuid[]) AND r.deleted_at IS NULL
+        ORDER BY a.name, r.name`,
+      [tenantId, [...accountIds]],
+    );
+    return rows;
   }
 
   /**
@@ -620,13 +652,17 @@ export class AgencyInboundRouteRepository {
     client: Db,
     input: { tenantId: string; accountId: string; routeId: string; phoneNumberId: string; attachedBy: string | null },
   ): Promise<{ ok: true; attached: boolean } | ({ ok: false } & AgencyInboundAttachRefusal)> {
+    // The number's row `FOR SHARE` first, in a statement of its own: an edit of the number's
+    // accounts holds it `FOR UPDATE` (`organisation-numbers.ts`, AN11), and a statement that waited
+    // for that lock would still read the tags as they were when it started. The check below runs
+    // after the wait, so it reads the tags the edit committed.
+    await client.query(`SELECT 1 FROM phone_numbers WHERE id = $1::uuid FOR SHARE`, [input.phoneNumberId]);
     const { rows: found } = await client.query<{ usable: boolean; linked: boolean }>(
       `SELECT (pn.status = 'active' AND ${accountMayUseSql('tpa', '$3::uuid')}) AS usable,
               pn.inbound_linked_at IS NOT NULL AS linked
          FROM phone_numbers pn
          JOIN tenant_phone_assignments tpa ON tpa.phone_number_id = pn.id AND tpa.tenant_id = $2::uuid
-        WHERE pn.id = $1::uuid
-          FOR SHARE OF pn`,
+        WHERE pn.id = $1::uuid`,
       [input.phoneNumberId, input.tenantId, input.accountId],
     );
     const number = found[0];

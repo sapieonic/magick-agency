@@ -19,8 +19,11 @@
  *    the IDs it adds (every ID on a create, a change of carrier account or a retry), and
  *    again inside its own transaction with those numbers' rows held `FOR SHARE`, so a move
  *    onto a tenant's account (CR6) cannot commit beside it; the dial drops any pinned number
- *    a campaign still holds (`dialableCallerIds`). Beyond that its caller IDs are
- *    shape-checked only (`callerIdsIssue`).
+ *    a campaign still holds (`dialableCallerIds`). Beyond that a number of the organisation
+ *    dedicated to other accounts is refused (AN5), and, with
+ *    `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` on, a number that is not one of the
+ *    organisation's active numbers on the service's account of the campaign's carrier (AN2,
+ *    `service-caller-ids.ts`).
  *
  * The composite foreign key on `agency_campaigns` already makes Postgres refuse a
  * credential of another tenant or carrier; this module turns those cases into answers
@@ -31,6 +34,7 @@
 import type { PoolClient } from 'pg';
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
+import { serviceCallerIdsRefused } from './service-caller-ids.js';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import { telephonyProviderRepository } from '../db/repositories/telephony-provider.repository.js';
 import { carrierAccountModeAllowed, carrierHasServiceAccount, carrierTakesTenantAccounts } from '../telephony/carrier-catalog.js';
@@ -151,6 +155,19 @@ function servicePinnedRefusal(pinned: readonly string[]): CampaignCarrierRefusal
   };
 }
 
+/** AN2/AN5's refusal, naming each number and why. */
+function serviceInventoryRefusal(refused: ReadonlyMap<string, 'other_accounts' | 'not_in_inventory'>): CampaignCarrierRefusal {
+  const named = [...refused].map(([n, why]) => `${n} (${why === 'other_accounts'
+    ? 'dedicated to other accounts'
+    : 'not one of your organisation’s numbers'})`);
+  return {
+    kind: 'validation',
+    details: {
+      caller_ids: `every caller ID must be one of your organisation’s numbers that this account may use; not: ${named.join(', ')}`,
+    },
+  };
+}
+
 /**
  * CR9 again, inside the campaign write's own transaction, with the numbers' rows held `FOR SHARE`
  * (`phoneNumberRepository.lockPinnedAmong`) until it commits: a move of one of them onto a
@@ -238,8 +255,16 @@ export async function campaignCarrierRefusal(
   if (credentialId === null) {
     const judged = serviceCallerIdsJudged(effective, changed, stored, opts);
     if (judged.length === 0) return null;
-    const pinned = await phoneNumberRepository.findPinnedAmong(judged);
-    return pinned.length === 0 ? null : servicePinnedRefusal(pinned);
+    // AN5 always, AN2 while the inventory check is on (`service-caller-ids.ts`), read beside the
+    // pinned numbers; a pinned number is still the refusal reported first. Judged before the
+    // write's transaction: a tag change that lands between this and the commit is still honoured
+    // at the dial, which reads the tags afresh.
+    const [pinned, refused] = await Promise.all([
+      phoneNumberRepository.findPinnedAmong(judged),
+      serviceCallerIdsRefused(scope.tenantId, scope.accountId, provider, judged),
+    ]);
+    if (pinned.length > 0) return servicePinnedRefusal(pinned);
+    return refused.size === 0 ? null : serviceInventoryRefusal(refused);
   }
 
   // Same carrier account as stored: the numbers already in the pool were judged when they

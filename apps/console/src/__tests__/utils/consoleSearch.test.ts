@@ -233,6 +233,21 @@ describe('the settings', () => {
     if (title) expect(hit!.title).toBe(title);
   });
 
+  it('finds Settings › Phone numbers by the words people use for numbers, for an organisation admin only (AN3)', () => {
+    const orgAdmin = ALL_ON('tenant_admin', { organisationRole: 'tenant_admin' });
+    for (const words of ['phone numbers', 'caller IDs', 'numbers', 'DID', 'caller id']) {
+      const hit = settingsResults(searchTokens(words), orgAdmin).find((r) => r.key === 'setting:phone-numbers');
+      expect(hit, words).toBeTruthy();
+      expect(hit!.title, words).toBe('Phone numbers');
+    }
+    expect(settingsResults(searchTokens('dedicated'), orgAdmin).find((r) => r.key === 'setting:phone-numbers')?.title)
+      .toBe('Which accounts use each number');
+    // An admin whose seat covers one account, and a supervisor, are not offered it.
+    expect(settingsResults(searchTokens('phone numbers'), ALL_ON('tenant_admin')).map((r) => r.key)).not.toContain('setting:phone-numbers');
+    expect(settingsResults(searchTokens('phone numbers'), ALL_ON('account_admin', { organisationRole: 'account_admin' })).map((r) => r.key))
+      .not.toContain('setting:phone-numbers');
+  });
+
   it('offers no digest words: the page lists two emails, each sent as it happens', () => {
     for (const q of ['digest', 'daily', 'weekly', 'summary emails']) {
       expect(settingsResults(searchTokens(q), ALL_ON('tenant_owner')).map((r) => r.key), q).not.toContain('setting:notifications');

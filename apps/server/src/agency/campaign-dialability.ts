@@ -34,10 +34,19 @@
  * a tenant's own number, and dialling it on the service's account bills and presents it on the
  * wrong carrier account. The write refuses such a number (`campaign-carrier.ts`), but a campaign
  * can still hold one: written before CR9, inherited by a retry, or holding a number that a move
- * (CR6), a hand-added number or a sync pinned after the campaign was written. A number not in the
- * inventory at all is dialled, as before (the service's caller IDs are shape-checked only).
+ * (CR6), a hand-added number or a sync pinned after the campaign was written.
  *
- * The read is cached per campaign, carrier account and pool for {@link DIALABLE_CACHE_TTL_MS},
+ * ── AN5, AN2: and never a number another account has, nor (switched on) one the organisation lacks ─
+ *
+ * It also skips a number of the organisation dedicated to OTHER accounts (AN5: an Organisation
+ * admin narrowed it; always), and, while `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` is on, a
+ * number that is not one of the organisation's active numbers on the service's account of the
+ * campaign's own carrier (AN2: a number on VoiceLink's service account is not dialled by a
+ * campaign on Twilio's). With the switch off such a number is dialled, as before this rule; the one-off report
+ * lists the campaigns holding one (`scripts/report-service-campaign-caller-ids.ts`). The rule is
+ * `service-caller-ids.ts`'s, shared with the write. A tag change clears the cache.
+ *
+ * The read is cached per campaign, carrier account, carrier and pool for {@link DIALABLE_CACHE_TTL_MS},
  * so a pacing tick costs nothing between reads; a sync, retire, unassign, a number added by hand
  * or moved onto a tenant's account clears the WHOLE cache ({@link invalidateDialableCallerIds}),
  * service-account campaigns' entries included, so the very next dial sees it. The cache is a
@@ -73,6 +82,7 @@ import { carrierDialReady, serviceAccountDialReady } from '../telephony/carrier-
 import { createChildLogger } from '@magick-agency/observability';
 import { DEFAULT_CAMPAIGN_PROVIDER } from './campaign-carrier.js';
 import { usableCallerIds } from './pacing/caller-id-pool.js';
+import { campaignProvider, serviceCallerIdsRefused } from './service-caller-ids.js';
 import { GenerationTtlCache, MAX_TRACKED_GENERATIONS } from './pacing/read-cache.js';
 
 const log = createChildLogger({ component: 'agency-campaign-dialability' });
@@ -81,7 +91,7 @@ const log = createChildLogger({ component: 'agency-campaign-dialability' });
 export const DIALABLE_CACHE_TTL_MS = 15_000;
 const DIALABLE_CACHE_MAX_ENTRIES = 5_000;
 
-export type DialabilityCampaign = Pick<AgencyCampaignRecord, 'id' | 'tenant_id' | 'account_id' | 'caller_ids' | 'telephony_credential_id'>;
+export type DialabilityCampaign = Pick<AgencyCampaignRecord, 'id' | 'tenant_id' | 'account_id' | 'caller_ids' | 'telephony_credential_id' | 'telephony_provider'>;
 
 const cache = new GenerationTtlCache<string[]>(
   DIALABLE_CACHE_TTL_MS, () => Date.now(), MAX_TRACKED_GENERATIONS, DIALABLE_CACHE_MAX_ENTRIES,
@@ -126,25 +136,46 @@ const SERVICE_ACCOUNT = 'service';
 /**
  * The caller IDs a campaign's dials may use now, in its stored order: on a tenant's own carrier
  * account those still active on its credential and available to the account (PL13); on the
- * service's own account all of them but the numbers pinned to a credential (CR9). A failed read
+ * service's own account all of them but the numbers pinned to a credential (CR9), the numbers
+ * dedicated to other accounts (AN5) and, with the inventory check on, the numbers that are not
+ * the organisation's on the service's account of the campaign's carrier (AN2). A failed read
  * rejects (the caller treats it as it treats any other failed read on its path).
  */
 export async function dialableCallerIds(campaign: DialabilityCampaign): Promise<string[]> {
   const pool = usableCallerIds(campaign as AgencyCampaignRecord);
   if (pool.length === 0) return pool;
   const account = campaign.telephony_credential_id || SERVICE_ACCOUNT;
-  const key = dialableCacheKey(campaign.id, account, pool);
+  const key = dialableCacheKey(campaign.id, account, campaignProvider(campaign), pool);
   const hit = cache.get(key);
   if (hit) return hit;
   // Read before the read starts: a clear while it runs moves it, and the store is skipped.
   const generation = cache.generation(key);
   const numbers = account === SERVICE_ACCOUNT
-    ? withoutPinned(pool, await phoneNumberRepository.findPinnedAmong(pool))
+    ? withoutPinned(pool, await serviceUndialable(campaign.tenant_id, campaign.account_id, campaignProvider(campaign), pool))
     : keepOnly(pool, await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
       campaign.tenant_id, campaign.account_id, account, pool,
     ));
   cache.setIf(key, generation, numbers);
   return numbers;
+}
+
+/**
+ * The numbers of `numbers` a service-account campaign of the account on carrier `provider` may
+ * not dial: pinned numbers (CR9), numbers dedicated to other accounts (AN5), and, with the
+ * inventory check on, numbers that are not the organisation's on the service's account of that
+ * carrier (AN2; `service-caller-ids.ts`).
+ */
+async function serviceUndialable(
+  tenantId: string,
+  accountId: string,
+  provider: string,
+  numbers: readonly string[],
+): Promise<string[]> {
+  const [pinned, refused] = await Promise.all([
+    phoneNumberRepository.findPinnedAmong(numbers),
+    serviceCallerIdsRefused(tenantId, accountId, provider, numbers),
+  ]);
+  return [...pinned, ...refused.keys()];
 }
 
 function keepOnly(pool: readonly string[], allowed: readonly string[]): string[] {
@@ -157,8 +188,12 @@ function withoutPinned(pool: readonly string[], pinned: readonly string[]): stri
   return pool.filter((n) => !set.has(n));
 }
 
-function dialableCacheKey(campaignId: string, account: string, pool: readonly string[]): string {
-  return `${campaignId}|${account}|${pool.join(',')}`;
+/**
+ * One cached read: the campaign, its carrier account and carrier (a move from one carrier's
+ * service account to another's is a different inventory, AN2) and its stored pool.
+ */
+function dialableCacheKey(campaignId: string, account: string, provider: string, pool: readonly string[]): string {
+  return `${campaignId}|${account}|${provider}|${pool.join(',')}`;
 }
 
 /** The campaign with its caller IDs narrowed to the dialable ones, for a path that reads the row. */
@@ -169,32 +204,38 @@ export async function withDialableCallerIds<T extends DialabilityCampaign>(campa
 /**
  * {@link withDialableCallerIds} for many campaigns at once (the soft phone's list of
  * campaigns to tag a call with), in their order: each answer the cache holds, then one read
- * per carrier account for the rest, over the union of their pools, each campaign's numbers
- * filtered from it (the service's own account is one read for all its campaigns, of the pinned
- * numbers, CR9). The same numbers as one read per campaign: the rule is per number.
+ * per organisation, account, carrier account and carrier for the rest, over the union of their
+ * pools, each campaign's numbers filtered from it. On the service's own account that read is of
+ * the pinned numbers (CR9) and of the account's standing for each number (AN5, AN2), which
+ * depend on the account and the carrier, so two service-account campaigns share a read only
+ * when both match. The same numbers as one read per campaign: within one read the rule is per
+ * number.
  */
 export async function withDialableCallerIdsAll<T extends DialabilityCampaign>(
   campaigns: readonly T[],
 ): Promise<T[]> {
   const out = [...campaigns];
   const reads = new Map<string, {
-    tenantId: string; accountId: string; account: string; numbers: Set<string>;
+    tenantId: string; accountId: string; account: string; provider: string; numbers: Set<string>;
     campaigns: Array<{ index: number; pool: string[]; key: string; generation: number }>;
   }>();
   campaigns.forEach((campaign, index) => {
     const account = campaign.telephony_credential_id || SERVICE_ACCOUNT;
+    const provider = campaignProvider(campaign);
     const pool = usableCallerIds(campaign as DialabilityCampaign as AgencyCampaignRecord);
-    const key = dialableCacheKey(campaign.id, account, pool);
+    const key = dialableCacheKey(campaign.id, account, provider, pool);
     const known = pool.length === 0 ? pool : cache.get(key);
     if (known) {
       out[index] = { ...campaign, caller_ids: known };
       return;
     }
-    // Pinned is pinned whoever's campaign it is: one read for every service-account campaign.
-    const readKey = account === SERVICE_ACCOUNT ? SERVICE_ACCOUNT : `${campaign.tenant_id}|${campaign.account_id}|${account}`;
+    // One read per organisation, account, carrier account and carrier: a number's standing for a
+    // service-account campaign depends on the account it may be dedicated to (AN5) and on the
+    // carrier whose service account it must be on (AN2).
+    const readKey = `${campaign.tenant_id}|${campaign.account_id}|${account}|${provider}`;
     let read = reads.get(readKey);
     if (!read) {
-      read = { tenantId: campaign.tenant_id, accountId: campaign.account_id, account, numbers: new Set(), campaigns: [] };
+      read = { tenantId: campaign.tenant_id, accountId: campaign.account_id, account, provider, numbers: new Set(), campaigns: [] };
       reads.set(readKey, read);
     }
     for (const n of pool) read.numbers.add(n);
@@ -205,8 +246,8 @@ export async function withDialableCallerIdsAll<T extends DialabilityCampaign>(
     const numbers = [...read.numbers];
     let narrow: (pool: readonly string[]) => string[];
     if (read.account === SERVICE_ACCOUNT) {
-      const pinned = await phoneNumberRepository.findPinnedAmong(numbers);
-      narrow = (pool) => withoutPinned(pool, pinned);
+      const undialable = await serviceUndialable(read.tenantId, read.accountId, read.provider, numbers);
+      narrow = (pool) => withoutPinned(pool, undialable);
     } else {
       const allowed = await tenantPhoneAssignmentRepository.findCredentialNumbersForAccount(
         read.tenantId, read.accountId, read.account, numbers,

@@ -81,6 +81,7 @@ import { AgentsTimingStep } from './setup/AgentsTimingStep';
 import { AbandonClipField } from './setup/AbandonClipField';
 import { BreakLimitsEditor } from './BreakLimitsEditor';
 import {
+  accountDefaultCallerId,
   basicsBlockReason,
   defaultBuilderCarrier,
   canVisitStep,
@@ -215,7 +216,7 @@ export default function CampaignBuilderPage() {
    * campaign then takes the first listed that has a number available to this account
    * (`defaultBuilderCarrier`), or the service's own when the list cannot be read.
    */
-  const { carriers, mediaWorkers } = useAgencyCarriers();
+  const { carriers, mediaWorkers, error: carriersError } = useAgencyCarriers();
   const { phoneNumbers } = usePhoneNumbers();
   const [chosenCarrier, setChosenCarrier] = useState<CarrierChoice | null>(null);
   const carrier: CarrierChoice = chosenCarrier ?? defaultBuilderCarrier(carriers, phoneNumbers);
@@ -438,6 +439,24 @@ export default function CampaignBuilderPage() {
     },
     onReadFailed: (message) => setError(message),
   });
+
+  /*
+    The account's default caller ID (AN8): while New campaign has no numbers that the operator or a
+    template put there, the account's default on the campaign's carrier account is ticked for them.
+    A starting point, not an edit (the leave guard and the template's "Replace your changes?" do not
+    count it), and never put back once the operator has changed the numbers themselves. Waits for
+    the carriers list, so the carrier it is checked against is the one the campaign will take.
+  */
+  const numbersPickedRef = useRef(false);
+  const { presetNumbers } = template;
+  const defaultCallerId = carriers !== null || carriersError ? accountDefaultCallerId(phoneNumbers, carrier) : null;
+  useEffect(() => {
+    if (campaignId !== null || callerIds.length > 0 || numbersPickedRef.current || defaultCallerId === null) return;
+    const pool = [defaultCallerId];
+    presetNumbers(pool);
+    setCallerIds(pool);
+    setSavedForm((saved) => ({ ...saved, callerIds: pool }));
+  }, [campaignId, callerIds.length, defaultCallerId, presetNumbers]);
 
   /** Create the campaign on first need, so a draft exists to attach the roster to. */
   const ensureCampaign = useCallback(async (): Promise<string> => {
@@ -1026,6 +1045,7 @@ export default function CampaignBuilderPage() {
             carrierLabel={carrierLabel}
             callerIds={callerIds}
             onCallerIds={(next) => {
+              numbersPickedRef.current = true;
               setCallerIds(next);
               setCallerIdsError(null);
             }}

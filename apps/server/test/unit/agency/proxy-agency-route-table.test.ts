@@ -160,6 +160,8 @@ const EXPECTED_CAMPAIGN_ROUTES = [
   'GET /proxy/agency/campaigns/:id/call-log',
   // What Export with fields can add to the call export (docs/call-log.md §10, CL45).
   'GET /proxy/agency/campaigns/:id/call-log/export-fields',
+  // Each stored caller ID, dialable or why not (AN7; answered by this layer after the ownership probe).
+  'GET /proxy/agency/campaigns/:id/caller-id-standing',
   'GET /proxy/agency/campaigns/:id/contacts',
   'GET /proxy/agency/campaigns/:id/contacts.csv',
   'GET /proxy/agency/campaigns/:id/contacts/:contactId',
