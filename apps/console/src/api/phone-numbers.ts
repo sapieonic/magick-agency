@@ -10,7 +10,7 @@ import type {
 
 /**
  * The numbers the account in view may call from (`GET /phone-numbers`). Always sent with the
- * account (`X-Account-Id`): the server leaves out numbers dedicated to other accounts (AN4), so
+ * account (`X-Account-Id`): the server leaves out numbers dedicated to other accounts (AN5), so
  * every caller-ID picker reads this one account-scoped list.
  */
 export async function listMyPhoneNumbers(tenantId: string, accountId?: string): Promise<TenantPhoneAssignment[]> {

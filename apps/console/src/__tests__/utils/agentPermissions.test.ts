@@ -29,9 +29,10 @@ const AGENCY_PERMISSIONS: Permission[] = [
 // (`proxy.contact_lists.*` → `agency.campaigns.*`, `proxy.prompts.*` →
 // `agency.analysis_profiles.*`, `proxy.phone_numbers.read` →
 // `agency.phone_numbers.read`). Permissions for AI, credits,
-// API keys, tenant administration, account delete and number management do not
-// exist here, so they have no `it.each` rows. Account rename (`account.update`, AX1)
-// and Account access (`user.manage_access`, AX4) do, and an agent holds neither.
+// API keys, tenant administration and account delete do not exist here, so they
+// have no `it.each` rows. Account rename (`account.update`, AX1), Account access
+// (`user.manage_access`, AX4) and number management (`agency.phone_numbers.manage`,
+// an Organisation admin's, AN3) do, and an agent holds none of them.
 const PRE_EXISTING_PERMISSIONS: Permission[] = [
   'tenant.read',
   'account.read', 'account.create', 'account.update',
@@ -39,6 +40,7 @@ const PRE_EXISTING_PERMISSIONS: Permission[] = [
   'agency.analysis_profiles.write', 'agency.analysis_profiles.read',
   'agency.campaigns.read', 'agency.campaigns.write',
   'agency.phone_numbers.read',
+  'agency.phone_numbers.manage',
   'audit.read',
 ];
 

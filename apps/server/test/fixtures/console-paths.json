@@ -1559,14 +1559,14 @@
       "path": "/phone-numbers/:id/tags",
       "source": "apps/console/src/api/phone-numbers.ts",
       "status": "not_served",
-      "reason": "tenant phone tagging / inbound routing: not served (out of scope)"
+      "reason": "not served: a number's account tags are set with PUT /phone-numbers/organisation/:assignmentId/accounts (AN4)"
     },
     {
       "method": "DELETE",
       "path": "/phone-numbers/:id/tags/:accountId",
       "source": "apps/console/src/api/phone-numbers.ts",
       "status": "not_served",
-      "reason": "tenant phone tagging / inbound routing: not served (out of scope)"
+      "reason": "not served: a number's account tags are set with PUT /phone-numbers/organisation/:assignmentId/accounts (AN4)"
     },
     {
       "method": "GET",
