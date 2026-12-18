@@ -11,7 +11,7 @@ import type { MembershipRecord } from '@magick-agency/db/models/membership.model
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { membershipRevoked } from '../../../rbac/membership-changed.js';
 import { sendRevocationCacheUnavailable } from '../../../cache/revocation-unavailable.js';
-import { accessEditRefusal, judgeAccessChange, visibleSeats, type Seat } from '../../../rbac/account-access.js';
+import { accessEditRefusal, accessVersion, judgeAccessChange, visibleSeats, type Seat } from '../../../rbac/account-access.js';
 import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { updateAccessSchema } from '../../validators/user.validator.js';
@@ -81,6 +81,7 @@ function accessView(
     other_accounts: hidden,
     editable: refusal === null,
     ...(refusal ? { reason: refusal } : {}),
+    version: accessVersion(callerSeat, current),
   };
 }
 
@@ -171,6 +172,12 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     const current = seatsOf(rows);
     if (visibleSeats(request.membership!, current).seats.length === 0) {
       return reply.code(404).send({ error: 'Not Found', message: 'Member not found' });
+    }
+
+    // Saved over a panel read before someone else's change: refused, as the write below
+    // refuses a change between this read and its lock.
+    if (parsed.data.version !== undefined && parsed.data.version !== accessVersion(request.membership!, current)) {
+      return refuse(reply, 409, 'access_changed');
     }
 
     const judged = judgeAccessChange({

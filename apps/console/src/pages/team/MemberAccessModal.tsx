@@ -48,7 +48,7 @@ function refusalOf(err: unknown): MemberAccessErrorCode | null {
 export function MemberAccessModal({ member, currentRole, onClose, onSaved }: MemberAccessModalProps) {
   const { memberships } = useAuth();
   const { tenantId, accountId: currentAccountId, accounts: myAccounts } = useTenant();
-  const { accounts: tenantAccounts, loading: accountsLoading } = useAccounts();
+  const { accounts: tenantAccounts, loading: accountsLoading, error: accountsError, reload: reloadAccounts } = useAccounts();
   const acting = accessActingSeat(memberships, tenantId, currentAccountId);
   const orgWide = acting.orgWide;
   const headerAccount = orgWide ? null : currentAccountId;
@@ -101,7 +101,8 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
     setSaving(true);
     setSaveError(null);
     try {
-      await updateMemberAccess(tenantId, headerAccount, member.user.id, bodyFrom(draft));
+      // The version read with the panel: a save over another admin's change meanwhile is refused.
+      await updateMemberAccess(tenantId, headerAccount, member.user.id, { ...bodyFrom(draft), version: access?.version });
       onSaved(`Saved ${name}’s account access.`);
     } catch (err) {
       const code = refusalOf(err);
@@ -113,6 +114,10 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
 
   const body = () => {
     if (loadError) return <ErrorAlert message={loadError} onRetry={load} />;
+    // An organisation admin picks from every account: without the list there is nothing to offer.
+    if (orgWide && accountsError && tenantAccounts.length === 0) {
+      return <ErrorAlert message="Could not load the organisation’s accounts." onRetry={reloadAccounts} />;
+    }
     if (!access || !draft || (orgWide && accountsLoading && tenantAccounts.length === 0)) {
       return <div className={styles.accessNote}><LoadingSpinner size="sm" /></div>;
     }

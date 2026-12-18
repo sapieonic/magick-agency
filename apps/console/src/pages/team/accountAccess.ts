@@ -72,7 +72,10 @@ export function bodyFrom(draft: AccessDraft): UpdateMemberAccessBody {
   if (draft.scope === 'all') return { scope: 'all', role: draft.allRole };
   return {
     scope: 'accounts',
-    accounts: Object.entries(draft.seats).map(([account_id, role]) => ({ account_id, role })),
+    // Sorted, so a draft that ticks the same accounts in another order reads as unchanged.
+    accounts: Object.entries(draft.seats)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([account_id, role]) => ({ account_id, role })),
   };
 }
 

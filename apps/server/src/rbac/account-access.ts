@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { canManageRole } from '@magick-agency/contracts/rbac';
 import type { MemberAccessErrorCode, UpdateMemberAccessBody } from '@magick-agency/contracts/api/platform/team';
 import type { MembershipRole } from '@magick-agency/db/models/membership.model';
@@ -130,6 +131,22 @@ export function visibleSeats(callerSeat: Seat, current: readonly Seat[]): { seat
   if (callerSeat.account_id === null) return { seats: [...current], hidden: 0 };
   const seats = current.filter((s) => s.account_id === callerSeat.account_id);
   return { seats, hidden: current.length - seats.length };
+}
+
+/**
+ * A short tag of what the caller is shown of the member's seats (their visible seats and
+ * the count of the rest), the `version` the `GET` answers with. A save that sends it back
+ * is refused when it no longer matches, so an admin who read the panel before another
+ * admin saved cannot overwrite that change unseen. Built from what the caller sees only,
+ * so it tells a supervisor nothing about the member's other accounts.
+ */
+export function accessVersion(callerSeat: Seat, current: readonly Seat[]): string {
+  const { seats, hidden } = visibleSeats(callerSeat, current);
+  const shown = seats
+    .map((s) => `${s.account_id ?? '*'}:${s.role}`)
+    .sort()
+    .join(',');
+  return createHash('sha256').update(`${shown}|${hidden}`).digest('hex').slice(0, 32);
 }
 
 /**

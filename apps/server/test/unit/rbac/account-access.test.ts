@@ -6,6 +6,7 @@ import {
   type AccessCaller,
   type Seat,
 } from '../../../src/rbac/account-access.js';
+import { accessVersion } from '../../../src/rbac/account-access.js';
 
 /**
  * The account access rule (docs/decisions.md AX4–AX9), one guard per test, each a
@@ -148,5 +149,28 @@ describe('visibleSeats and accessEditRefusal (AX8)', () => {
     ['editable', admin, TARGET, [{ account_id: A, role: 'viewer' }], null],
   ] as const)('says up front when nothing can be changed: %s', (_label, caller, target, seats, expected) => {
     expect(accessEditRefusal(caller, target, seats as unknown as Seat[])).toBe(expected);
+  });
+});
+
+describe('accessVersion', () => {
+  const admin = { account_id: null, role: 'tenant_admin' as const };
+  const supervisor = { account_id: 'north', role: 'account_admin' as const };
+
+  it('does not depend on the order the seats were read in', () => {
+    const a = [{ account_id: 'north', role: 'viewer' as const }, { account_id: 'south', role: 'agent' as const }];
+    expect(accessVersion(admin, a)).toBe(accessVersion(admin, [...a].reverse()));
+  });
+
+  it('changes when a seat the caller sees changes', () => {
+    expect(accessVersion(admin, [{ account_id: 'north', role: 'viewer' }]))
+      .not.toBe(accessVersion(admin, [{ account_id: 'north', role: 'operator' }]));
+  });
+
+  it('tells a supervisor nothing about a role held in another account', () => {
+    const seats = (south: 'agent' | 'operator') => [
+      { account_id: 'north', role: 'agent' as const },
+      { account_id: 'south', role: south },
+    ];
+    expect(accessVersion(supervisor, seats('agent'))).toBe(accessVersion(supervisor, seats('operator')));
   });
 });

@@ -511,6 +511,32 @@ describe('account rename and member access through the real middleware (integrat
       expect(await seatsOf(ravi.id)).toEqual([{ account_id: west.id, role: 'operator' }]);
     });
 
+    it('refuses a save sent with the version of a panel read before another admin\'s change (409)', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      const read = await as(admin, 'GET', `/users/${ravi.id}/access`);
+      const version = read.json().version as string;
+      expect(version).toMatch(/^[0-9a-f]{32}$/);
+
+      // Another admin's save in between.
+      expect((await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: north.id, role: 'operator' }],
+      })).statusCode).toBe(200);
+
+      const stale = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: south.id, role: 'viewer' }], version,
+      });
+      expect(stale.statusCode).toBe(409);
+      expect(stale.json().code).toBe('access_changed');
+      expect(await seatsOf(ravi.id)).toEqual([{ account_id: north.id, role: 'operator' }]);
+
+      const fresh = (await as(admin, 'GET', `/users/${ravi.id}/access`)).json().version as string;
+      const ok = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+        scope: 'accounts', accounts: [{ account_id: south.id, role: 'viewer' }], version: fresh,
+      });
+      expect(ok.statusCode, ok.body).toBe(200);
+    });
+
     it('the repository refuses the owner under its lock, whatever the route judged', async () => {
       const owner = await person([{ role: 'tenant_owner', account_id: null }]);
       const judged = accessFingerprint([{ account_id: null, role: 'tenant_owner' }]);

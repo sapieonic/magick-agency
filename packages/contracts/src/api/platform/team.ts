@@ -205,6 +205,12 @@ export interface MemberAccessResponse {
   other_accounts: number;
   editable: boolean;
   reason?: MemberAccessErrorCode;
+  /**
+   * A short tag of the seats this answer shows (opaque). Sent back on the `PUT`, it is
+   * refused 409 `access_changed` when the member's access, as the caller sees it, changed
+   * since this was read (another admin's save in between).
+   */
+  version: string;
 }
 
 /**
@@ -217,10 +223,13 @@ export interface MemberAccessResponse {
  *
  * From a caller whose own seat is in one account, `accounts` is that account's part only
  * (empty to remove the member from it), and seats elsewhere are left as they are.
+ *
+ * `version`, when sent, is the `GET`'s: the save is refused 409 `access_changed` if the
+ * access the caller was shown has changed since.
  */
 export type UpdateMemberAccessBody =
-  | { scope: 'all'; role: AccessRole }
-  | { scope: 'accounts'; accounts: Array<{ account_id: string; role: AccessRole }> };
+  | { scope: 'all'; role: AccessRole; version?: string }
+  | { scope: 'accounts'; accounts: Array<{ account_id: string; role: AccessRole }>; version?: string };
 
 /** The 200 body: the member's access after the save, as `GET` reads it. */
 export type UpdateMemberAccessResponse = MemberAccessResponse;

@@ -41,10 +41,14 @@ const accessRole = z.enum(['tenant_admin', 'account_admin', 'operator', 'viewer'
 /** `PUT /users/:id/access` (AX4). `accounts` may be empty only from a caller with one
  * account's seat (removing the member from that account); the rule refuses an empty
  * result otherwise. */
+/** The `GET`'s `version`, sent back so a save over a change made meanwhile is refused. */
+const accessVersion = z.string().min(1).max(128).optional();
+
 export const updateAccessSchema = z.discriminatedUnion('scope', [
-  z.object({ scope: z.literal('all'), role: accessRole }),
+  z.object({ scope: z.literal('all'), role: accessRole, version: accessVersion }),
   z.object({
     scope: z.literal('accounts'),
+    version: accessVersion,
     accounts: z.array(z.object({ account_id: accountIdSchema, role: accessRole }))
       .max(MAX_ACCESS_ACCOUNTS)
       .refine((list) => new Set(list.map((a) => a.account_id)).size === list.length, {

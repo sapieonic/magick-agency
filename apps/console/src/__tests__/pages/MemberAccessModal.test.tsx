@@ -51,6 +51,7 @@ function access(overrides: Partial<MemberAccessResponse> = {}): MemberAccessResp
     ],
     other_accounts: 0,
     editable: true,
+    version: 'v1',
     ...overrides,
   };
 }
@@ -105,14 +106,38 @@ describe('MemberAccessModal — an organisation admin', () => {
     fireEvent.click(screen.getByTestId('access-save'));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith('Saved Ravi Kumar’s account access.'));
+    // With the version read with the panel, so a change made meanwhile is refused (409).
     expect(mocks.updateMemberAccess).toHaveBeenCalledWith(TENANT, null, 'ravi', {
       scope: 'accounts',
       accounts: [
         { account_id: 'north', role: 'account_admin' },
-        { account_id: 'west', role: 'viewer' },
         { account_id: 'south', role: 'operator' },
+        { account_id: 'west', role: 'viewer' },
       ],
+      version: 'v1',
     });
+  });
+
+  it('says so, with Retry, when the organisation\'s accounts cannot be read', async () => {
+    const reload = vi.fn();
+    setup();
+    mocks.useAccounts.mockReturnValue({ accounts: [], loading: false, error: 'Failed to load accounts', reload });
+    cleanup();
+    render(<MemberAccessModal member={ravi} currentRole="tenant_admin" onClose={vi.fn()} onSaved={vi.fn()} />);
+
+    expect(await screen.findByText('Could not load the organisation’s accounts.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('reads ticking an account off and on again as no change (order does not matter)', async () => {
+    setup({ res: access({ accounts: [
+      { account_id: 'north', account_name: 'Collections North', role: 'viewer' },
+      { account_id: 'west', account_name: 'Sales West', role: 'viewer' },
+    ] }) });
+    fireEvent.click(await screen.findByLabelText('Collections North'));
+    fireEvent.click(screen.getByLabelText('Collections North'));
+    expect((screen.getByTestId('access-save') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('"All accounts" sends one role for every account and warns of no loss', async () => {
@@ -123,7 +148,7 @@ describe('MemberAccessModal — an organisation admin', () => {
     expect(screen.queryByTestId('access-loss-warning')).toBeNull();
     fireEvent.click(screen.getByTestId('access-save'));
 
-    await waitFor(() => expect(mocks.updateMemberAccess).toHaveBeenCalledWith(TENANT, null, 'ravi', { scope: 'all', role: 'operator' }));
+    await waitFor(() => expect(mocks.updateMemberAccess).toHaveBeenCalledWith(TENANT, null, 'ravi', { scope: 'all', role: 'operator', version: 'v1' }));
   });
 
   it('will not save someone into no accounts, and says Remove is the way', async () => {
@@ -196,7 +221,7 @@ describe('MemberAccessModal — a supervisor', () => {
     expect(screen.queryByTestId('access-empty')).toBeNull();
     fireEvent.click(screen.getByTestId('access-save'));
 
-    await waitFor(() => expect(mocks.updateMemberAccess).toHaveBeenCalledWith(TENANT, 'north', 'ravi', { scope: 'accounts', accounts: [] }));
+    await waitFor(() => expect(mocks.updateMemberAccess).toHaveBeenCalledWith(TENANT, 'north', 'ravi', { scope: 'accounts', accounts: [], version: 'v1' }));
   });
 });
 
