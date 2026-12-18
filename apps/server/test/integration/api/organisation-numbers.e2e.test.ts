@@ -179,6 +179,49 @@ describe('organisation phone numbers through the real middleware (integration)',
     });
   });
 
+  it('names a campaign holding a formatting variant of the number, in its pool or as an agent’s number (AN15)', async () => {
+    const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+    const agent = await insertUser();
+    const { rows: [pool] } = await getPool().query<{ id: string }>(
+      `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, status) VALUES ($1, $2, 'Spaced', ARRAY['91 5550 010022'], 'running') RETURNING id`,
+      [tenant.id, west.id]);
+    const { rows: [byAgent] } = await getPool().query<{ id: string }>(
+      `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, status) VALUES ($1, $2, 'Agent number', ARRAY['+915550010021'], 'draft') RETURNING id`,
+      [tenant.id, west.id]);
+    await getPool().query(
+      `INSERT INTO agency_campaign_agent_caller_ids (tenant_id, account_id, campaign_id, user_id, caller_id) VALUES ($1, $2, $3, $4, '915550010022')`,
+      [tenant.id, west.id, byAgent!.id, agent.id]);
+
+    const impact = await as(admin, 'GET', `/phone-numbers/organisation/${dedicated}/impact?accounts=${north.id}`);
+    expect(impact.json().campaigns.map((c: { campaign_name: string }) => c.campaign_name)).toEqual(['Agent number', 'Spaced']);
+
+    const list = await as(admin, 'GET', '/phone-numbers/organisation');
+    const row = list.json().phone_numbers.find((n: { assignment_id: string }) => n.assignment_id === dedicated);
+    expect(row.campaigns.map((c: { campaign_id: string }) => c.campaign_id).sort()).toEqual([pool!.id, byAgent!.id].sort());
+  });
+
+  it('reads upper-case account ids as the same accounts, in the impact and the save', async () => {
+    const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+    await getPool().query(
+      `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids, status) VALUES ($1, $2, 'EMI reminders', ARRAY['+915550010022'], 'paused')`,
+      [tenant.id, west.id]);
+
+    // West keeps the number: nothing of West's is lost.
+    const impact = await as(admin, 'GET', `/phone-numbers/organisation/${dedicated}/impact?accounts=${west.id.toUpperCase()}`);
+    expect(impact.statusCode, impact.body).toBe(200);
+    expect(impact.json().campaigns).toEqual([]);
+
+    const res = await put(admin, dedicated, { used_by: 'accounts', accounts: [{ account_id: west.id.toUpperCase(), is_default: true }] });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().phone_number.accounts).toEqual([{ account_id: west.id, account_name: 'Sales West', is_default: true }]);
+
+    // One account in two spellings is one account.
+    const twice = await put(admin, dedicated, {
+      used_by: 'accounts', accounts: [{ account_id: west.id, is_default: false }, { account_id: west.id.toUpperCase(), is_default: false }],
+    });
+    expect(twice.statusCode).toBe(400);
+  });
+
   describe('the inbound route on a number its account loses (AN11)', () => {
     let phoneNumberId: string;
     let westRoute: string;
@@ -249,6 +292,17 @@ describe('organisation phone numbers through the real middleware (integration)',
       expect(res.statusCode).toBe(400);
       expect(res.json().code).toBe('move_target_invalid');
       expect(await liveRouteOf()).toEqual([{ route_id: westRoute }]);
+    });
+
+    it('moves the number to a route named in upper case', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const northRoute = await route(north.id, 'North queue');
+      const res = await put(admin, dedicated, {
+        used_by: 'accounts', accounts: [{ account_id: north.id.toUpperCase(), is_default: false }],
+        inbound: { action: 'move', route_id: northRoute.toUpperCase() },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await liveRouteOf()).toEqual([{ route_id: northRoute }]);
     });
 
     it('a save that keeps the route\'s account needs no choice', async () => {

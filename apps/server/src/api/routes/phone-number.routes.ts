@@ -115,7 +115,9 @@ export async function phoneNumberRoutes(app: FastifyInstance): Promise<void> {
     const { assignmentId } = request.params;
     if (!isUuid(assignmentId)) return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
     const raw = request.query.accounts;
-    const wanted = raw === undefined || raw === '' ? null : raw.split(',').map((id) => id.trim());
+    // Lower-cased at the edge, as every id the server compares is (the accounts' ids are
+    // Postgres's lower-case text): an upper-case id names the same account.
+    const wanted = raw === undefined || raw === '' ? null : raw.split(',').map((id) => id.trim().toLowerCase());
     if (wanted && wanted.some((id) => !isUuid(id))) {
       return sendRefusal<NumberAccountsErrorCode>(reply, 400, 'account_not_found', 'One of these accounts is not in this organisation.');
     }
@@ -195,22 +197,25 @@ const ONE_ACCOUNT_SEAT = 'Your admin access covers one account, not the whole or
 const NUMBER_REFUSALS: Record<NumberAccountsErrorCode, string> = {
   account_not_found: 'One of these accounts is not in this organisation.',
   no_accounts: 'Tick at least one account, or choose All accounts.',
-  default_not_ticked: 'A default can only be set on an account that is ticked.',
   inbound_route_affected: 'An inbound route uses this number in an account that would lose it. Choose whether to take the number off the route or move it to another route.',
   move_target_invalid: 'That route can’t take this number. Choose a live route in an account that keeps the number.',
 };
 
 const inboundSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('detach') }),
-  z.object({ action: z.literal('move'), route_id: z.string().uuid() }),
+  z.object({ action: z.literal('move'), route_id: z.string().uuid().transform((id) => id.toLowerCase()) }),
 ]);
 
-/** `UpdateNumberAccountsBody` (AN4): at most one entry per account. */
+/**
+ * `UpdateNumberAccountsBody` (AN4): at most one entry per account. Ids are lower-cased at the
+ * edge (as the account-access validator does): they are compared with the organisation's
+ * accounts and routes as text, so an upper-case id would read as another organisation's.
+ */
 const numberAccountsSchema = z.discriminatedUnion('used_by', [
   z.object({ used_by: z.literal('all'), inbound: inboundSchema.optional() }),
   z.object({
     used_by: z.literal('accounts'),
-    accounts: z.array(z.object({ account_id: z.string().uuid(), is_default: z.boolean() }))
+    accounts: z.array(z.object({ account_id: z.string().uuid().transform((id) => id.toLowerCase()), is_default: z.boolean() }))
       .max(500)
       .refine((list) => new Set(list.map((a) => a.account_id)).size === list.length, { message: 'An account may be listed once' }),
     inbound: inboundSchema.optional(),

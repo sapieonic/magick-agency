@@ -334,7 +334,6 @@ describe('Phone numbers — choosing the accounts', () => {
     ['inbound_route_affected', 409, 'An inbound route in an account that will lose this number still answers it. Choose what happens to that route, then save again.'],
     ['move_target_invalid', 400, 'That route can’t take this number any more. Choose another route, or take the number off its route.'],
     ['account_not_found', 400, 'One of the accounts you ticked is no longer in your organisation. Close this and open the number again.'],
-    ['default_not_ticked', 400, 'A number can only be the default for an account you have ticked.'],
     ['no_accounts', 400, 'Tick at least one account, or choose All accounts.'],
     ['tenant_wide_membership_required', 403, 'You can’t change who uses this number. Only an admin with access to the whole organisation can.'],
   ])('says a %s refusal in plain words', async (code, status, words) => {

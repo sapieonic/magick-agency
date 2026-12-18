@@ -1,13 +1,13 @@
 /**
  * The organisation's phone numbers and which accounts may use each (docs/decisions.md
- * AN1–AN16, docs/carriers.md). Super admins add, edit, retire and assign numbers to an
+ * AN1–AN15, docs/carriers.md). Super admins add, edit, retire and assign numbers to an
  * organisation; an Organisation admin decides which of its accounts may call from each
  * (Manas, 17 Dec 2026).
  *
  * A number is either for **all accounts** (no account tags: every account of the
  * organisation may use it, now and future) or **dedicated** to chosen accounts (tagged).
  * A dedicated number never appears in another account's pickers, and is never dialled by
- * another account's campaign (AN4, AN5).
+ * another account's campaign (AN5).
  */
 
 /** One account a dedicated number serves. */
@@ -109,7 +109,6 @@ export interface NumberAccountsImpactResponse {
  * The `code` of a refused number edit, in `{ error, code, message }`:
  *  - `account_not_found` (400): an account that is not this organisation's;
  *  - `no_accounts` (400): "Only these accounts" with none ticked;
- *  - `default_not_ticked` (400): a default on an account that is not ticked;
  *  - `inbound_route_affected` (409): the account of the number's inbound route would lose
  *    it, and the body says nothing about the route (AN11);
  *  - `move_target_invalid` (400): the route to move to is not a live route of an account
@@ -118,7 +117,6 @@ export interface NumberAccountsImpactResponse {
 export const NUMBER_ACCOUNTS_ERROR_CODES = [
   'account_not_found',
   'no_accounts',
-  'default_not_ticked',
   'inbound_route_affected',
   'move_target_invalid',
 ] as const;

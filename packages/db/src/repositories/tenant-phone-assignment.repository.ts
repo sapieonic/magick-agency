@@ -451,7 +451,10 @@ export class TenantPhoneAssignmentRepository {
 
   /**
    * The organisation's live campaigns (draft to stopping) holding any of `phoneNumbers` as a
-   * caller ID, in their pool or as an agent's dedicated caller ID (0018), by number.
+   * caller ID, in their pool or as an agent's dedicated caller ID (0018), by number. Matched by
+   * digits, as the dial matches it (AN15): a campaign storing "919876543210" or
+   * "+91 98765 43210" holds "+919876543210" and is named; each row's `phone_number` is the number
+   * asked about, so the caller groups the rows by its own spelling.
    */
   async campaignsUsingNumbers(
     tenantId: string,
@@ -465,8 +468,10 @@ export class TenantPhoneAssignmentRepository {
          FROM unnest($2::varchar[]) AS n(num)
          JOIN agency_campaigns c ON c.tenant_id = $1::uuid AND c.status IN ${LIVE_CAMPAIGN}
          JOIN accounts a ON a.id = c.account_id
-        WHERE n.num = ANY(c.caller_ids)
-           OR EXISTS (SELECT 1 FROM agency_campaign_agent_caller_ids d WHERE d.campaign_id = c.id AND d.caller_id = n.num)
+        WHERE ${digitsSql('n.num')} <> ''
+          AND (EXISTS (SELECT 1 FROM unnest(c.caller_ids) AS cid(num) WHERE ${digitsSql('cid.num')} = ${digitsSql('n.num')})
+               OR EXISTS (SELECT 1 FROM agency_campaign_agent_caller_ids d
+                           WHERE d.campaign_id = c.id AND ${digitsSql('d.caller_id')} = ${digitsSql('n.num')}))
         ORDER BY a.name, c.name`,
       [tenantId, [...new Set(phoneNumbers)]],
     );

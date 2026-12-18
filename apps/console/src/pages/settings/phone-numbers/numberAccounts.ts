@@ -125,7 +125,6 @@ export function namesInWords(names: readonly string[]): string {
 export const NUMBER_ACCOUNTS_REFUSAL_WORDS: Record<NumberAccountsErrorCode, string> = {
   account_not_found: 'One of the accounts you ticked is no longer in your organisation. Close this and open the number again.',
   no_accounts: 'Tick at least one account, or choose All accounts.',
-  default_not_ticked: 'A number can only be the default for an account you have ticked.',
   inbound_route_affected:
     'An inbound route in an account that will lose this number still answers it. Choose what happens to that route, then save again.',
   move_target_invalid:
