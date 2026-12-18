@@ -8,8 +8,9 @@ import type { Role } from '../../types/auth';
  * the matrix the server enforces). The permission LISTS here cover the
  * permissions agency has, under agency names (`agency.analysis_profiles.*`).
  * There are no rows for credits, API keys, tenant administration or account
- * update/delete, because those permissions do not exist; `account.create` is
- * the one account-administration permission. The
+ * delete, because those permissions do not exist; `account.create` and
+ * `account.update` (rename, AX1) are the account-administration permissions, and
+ * `user.manage_access` (Account access, AX4) sits with invite at account_admin. The
  * agency-specific floors are pinned in `agencyPermissionMirror.test.ts` and
  * `agentPermissions.test.ts`.
  */
@@ -19,9 +20,11 @@ const ALL_PERMISSIONS: Permission[] = [
   'tenant.read',
   'account.read',
   'account.create',
+  'account.update',
   'user.invite',
   'user.update_role',
   'user.remove',
+  'user.manage_access',
   'agency.analysis_profiles.write',
   'agency.analysis_profiles.read',
   'audit.read',
@@ -110,7 +113,9 @@ const OPERATOR_NEW_PERMISSIONS: Permission[] = [
 
 const OPERATOR_DENIED_PERMISSIONS: Permission[] = [
   'account.create',
+  'account.update',
   'user.invite',
+  'user.manage_access',
   'user.update_role',
   'user.remove',
   'agency.analysis_profiles.write',
@@ -137,12 +142,14 @@ describe('hasPermission — operator', () => {
 
 const ACCOUNT_ADMIN_NEW_PERMISSIONS: Permission[] = [
   'user.invite',
+  'user.manage_access',
   'agency.analysis_profiles.write',
   'audit.read',
 ];
 
 const ACCOUNT_ADMIN_DENIED_PERMISSIONS: Permission[] = [
   'account.create',
+  'account.update',
   'user.update_role',
   'user.remove',
 ];
@@ -167,6 +174,7 @@ describe('hasPermission — account_admin', () => {
 
 const TENANT_ADMIN_NEW_PERMISSIONS: Permission[] = [
   'account.create',
+  'account.update',
   'user.update_role',
   'user.remove',
 ];
