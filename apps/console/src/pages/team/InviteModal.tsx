@@ -84,7 +84,7 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
     if (!submitting) onClose();
   };
 
-  /** The accounts ticked under "Several accounts", each with its role (AC10). */
+  /** The accounts ticked under "Several accounts", each with its role (AX10). */
   const [seats, setSeats] = useState<Record<string, AccessRole>>({});
   const several = accountChoice === SEVERAL_ACCOUNTS;
   const severalSeats = Object.entries(seats).map(([account_id, seatRole]) => ({

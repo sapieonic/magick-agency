@@ -4,7 +4,7 @@ import styles from './TeamPage.module.css';
 
 /**
  * A list of accounts, each with a tick and, once ticked, the role for that account. Used
- * by the Account access panel and by the invite's "Several accounts" (AC4, AC10): one
+ * by the Account access panel and by the invite's "Several accounts" (AX4, AX10): one
  * person can hold a different role in each account, so the role sits on the row.
  */
 export interface AccountSeatsPickerProps {

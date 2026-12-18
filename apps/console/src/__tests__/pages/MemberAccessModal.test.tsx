@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 
 /**
- * The Account access panel (docs/decisions.md AC4–AC10): what it offers an organisation
+ * The Account access panel (docs/decisions.md AX4–AX10): what it offers an organisation
  * admin and a supervisor, the warning before a save that loses accounts, the body it
  * sends, and the server's refusals in words.
  */

@@ -43,7 +43,7 @@ export default function AccountsPage() {
 
   const access = accountCreateAccess(memberships, tenantId);
   const canCreate = access === 'allowed';
-  /* Renaming is the same organisation-wide act as creating (AC1): the role, and a seat that
+  /* Renaming is the same organisation-wide act as creating (AX1): the role, and a seat that
      covers the whole organisation, as the server requires. */
   const canRename = usePermission('account.update') && access === 'allowed';
   /** The account whose name is being edited in place. */

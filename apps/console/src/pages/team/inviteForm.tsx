@@ -49,7 +49,7 @@ export interface InviteRequest {
   role: InviteRole;
   /** The account to put them in; `undefined` for every account (a tenant-wide seat). */
   accountId: string | undefined;
-  /** Several accounts, each with its role (AC10); `accountId` is ignored then. */
+  /** Several accounts, each with its role (AX10); `accountId` is ignored then. */
   accounts?: InviteUserInput['accounts'];
 }
 

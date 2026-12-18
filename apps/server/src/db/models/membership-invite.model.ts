@@ -79,6 +79,15 @@ export type ClaimInviteResult =
    */
   | { ok: false; reason: 'already_claimed' }
   /**
+   * The person now holds a seat whose role must be claimed with the invited address (B25,
+   * AX13), and the claimant signed in with another. Judged again INSIDE the claim's
+   * transaction, after the person's user row is locked: the route's own check reads the
+   * seats before that lock, and an Account access save (AX4, which locks the same row
+   * first) could add a supervisor seat in between. The claim is rolled back, so the
+   * invitation stays outstanding.
+   */
+  | { ok: false; reason: 'address_required' }
+  /**
    * The conditional UPDATE matched nothing because the invite was REVOKED —
    * in practice a `POST /invites/resend` that landed between this route's read
    * and this write.

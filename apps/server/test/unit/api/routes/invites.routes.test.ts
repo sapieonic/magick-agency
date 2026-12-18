@@ -62,7 +62,7 @@ const mocks = vi.hoisted(() => ({
     createSupersedingOutstanding: vi.fn(),
   },
   // `findByUserAndTenant`: the person's other seats, for the address rule on several seats
-  // (B25, AC10); none by default, so the invitation's own seat decides.
+  // (B25, AX10); none by default, so the invitation's own seat decides.
   membershipRepository: { findByIdInTenant: vi.fn(), findByUserAndTenant: vi.fn(async () => []) },
   tenantRepository: { findById: vi.fn(), listByUserId: vi.fn() },
   userRepository: { findById: vi.fn() },

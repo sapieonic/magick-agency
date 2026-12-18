@@ -721,13 +721,13 @@ export class MembershipRepository {
 
   /**
    * Replace a member's seats in a tenant with exactly `seats`, in one transaction
-   * (decision AC4).
+   * (decision AX4).
    *
    * Every row of the user in the tenant (any status) is locked `FOR UPDATE` in id order
    * first, so two saves of one member queue and the second sees the first's result.
    * Then, against the locked rows:
    *  - no active row: `not_member` (they were removed meanwhile);
-   *  - an active `tenant_owner` row: `owner` (the owner's access is fixed, AC6; checked
+   *  - an active `tenant_owner` row: `owner` (the owner's access is fixed, AX6; checked
    *    here as well as at the route so a promotion in flight cannot slip past);
    *  - the active rows no longer match `expected` ({@link accessFingerprint}):
    *    `access_changed`.

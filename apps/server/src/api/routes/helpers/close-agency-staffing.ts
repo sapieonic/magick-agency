@@ -42,7 +42,7 @@ export async function closeAgencyStaffing(
   targetUserId: string,
   reason: 'membership_removed' | 'role_changed_from_agent',
   /**
-   * An access change (AC9): the campaigns of these accounts (by the CAMPAIGN's account, so a
+   * An access change (AX9): the campaigns of these accounts (by the CAMPAIGN's account, so a
    * row made by an organisation-wide member, NULL account, is closed too), or `null` for every
    * campaign in the organisation. Absent: the caller's reach, as below.
    */

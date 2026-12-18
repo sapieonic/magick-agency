@@ -106,7 +106,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
    * seat gets every live account; anyone else gets the accounts their OWN seats
    * point at, and nothing more.
    *
-   * ── Every seat, not the selected one (AC11) ─────────────────────────────
+   * ── Every seat, not the selected one (AX11) ─────────────────────────────
    * The confinement used to key off `request.membership`, the ONE seat this
    * request runs under. The console asks without `X-Account-Id`, so that seat is
    * the caller's oldest (`selectMembership`), and a supervisor or viewer with
@@ -176,7 +176,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * PUT /accounts/:id — rename an account (`account.update`, tenant_admin+, AC1;
+   * PUT /accounts/:id — rename an account (`account.update`, tenant_admin+, AX1;
    * decided by Manas 2026-12-17: Organisation admins and owners).
    *
    * A tenant-wide seat only, as for create (AA1): an admin whose seat is one
@@ -188,7 +188,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
    * The cached account record and name are dropped, so log lines and the
    * request's `accountName` read the new name at once rather than after the
    * five-minute cache. Generated reports keep the name they were made with: a
-   * report run stores its rendered file, not a live name (AC2).
+   * report run stores its rendered file, not a live name (AX2).
    *
    * No `DELETE /accounts/:id`: `account.delete` is not in the contract.
    */
@@ -242,7 +242,7 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
 
 /**
  * The live accounts the caller holds a seat in (those `seatCounts` keeps): every account of the
- * tenant for a tenant-wide seat, else the accounts their seats point at (AC11). Read from the
+ * tenant for a tenant-wide seat, else the accounts their seats point at (AX11). Read from the
  * caller's own memberships, never from the one seat the request selected.
  *
  * `request.tenantId` is proven the caller's by `tenantContextMiddleware`, and

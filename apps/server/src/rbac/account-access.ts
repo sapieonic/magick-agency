@@ -3,7 +3,7 @@ import type { MemberAccessErrorCode, UpdateMemberAccessBody } from '@magick-agen
 import type { MembershipRole } from '@magick-agency/db/models/membership.model';
 
 /**
- * Who may change which accounts a member opens, and to what (docs/decisions.md AC4–AC9).
+ * Who may change which accounts a member opens, and to what (docs/decisions.md AX4–AX9).
  *
  * A pure function over the caller's seat, the member's active seats and the request, so
  * every guard is one place and unit-tested without a database. The route reads the seats,
@@ -39,7 +39,7 @@ const key = (s: Seat): string => `${s.account_id ?? '*'}=${s.role}`;
 /**
  * The seats the member should hold after the request, before any rule is applied.
  * A caller whose seat is in one account edits that account's part only: the member's
- * seats elsewhere are carried over untouched (AC5).
+ * seats elsewhere are carried over untouched (AX5).
  */
 function wantedSeats(caller: AccessCaller, current: readonly Seat[], body: UpdateMemberAccessBody): Seat[] {
   if (body.scope === 'all') return [{ account_id: null, role: body.role }];
@@ -55,19 +55,19 @@ function wantedSeats(caller: AccessCaller, current: readonly Seat[], body: Updat
  *
  * In order, the first that applies wins:
  *  1. your own access: `own_access` (403). Nobody changes their own seats, which also
- *     means nobody removes their own last account (AC6);
- *  2. the organisation owner: `owner_access_fixed` (403, AC6);
+ *     means nobody removes their own last account (AX6);
+ *  2. the organisation owner: `owner_access_fixed` (403, AX6);
  *  3. a caller with one account's seat asking for "All accounts" or for another account:
- *     `outside_your_account` (403, AC5);
+ *     `outside_your_account` (403, AX5);
  *  4. an account that is not the organisation's: `account_not_found` (400);
  *  5. nothing left: `no_accounts` (400). Remove takes someone out of the organisation
- *     (AC7);
+ *     (AX7);
  *  6. a supervisor (`account_admin`) giving anything but an agent seat, or a member who is more
- *     than an agent in the seats the supervisor can see: `agents_only` (403, AC5);
+ *     than an agent in the seats the supervisor can see: `agents_only` (403, AX5);
  *  7. a member holding, where the caller can see, a seat the caller cannot manage, and every
  *     role given: `role_not_manageable` (403).
  *
- * Checks 6 and 7 on existing seats read only the seats the caller can see (AC8), so a refusal
+ * Checks 6 and 7 on existing seats read only the seats the caller can see (AX8), so a refusal
  * never tells a supervisor what the member holds in another account.
  */
 export function judgeAccessChange(input: {
@@ -82,7 +82,7 @@ export function judgeAccessChange(input: {
 
   if (caller.userId === targetUserId) return refuse(403, 'own_access');
   if (current.some((s) => s.role === 'tenant_owner')) return refuse(403, 'owner_access_fixed');
-  // Judged on the seats the caller can see (AC8): a caller with one account's seat edits that
+  // Judged on the seats the caller can see (AX8): a caller with one account's seat edits that
   // account's part only, and its refusals must not reveal what the member holds elsewhere.
   const seen = visibleSeats(caller.seat, current).seats;
   if (caller.seat.role === 'account_admin' && seen.some((s) => s.role !== 'agent')) return refuse(403, 'agents_only');
@@ -123,7 +123,7 @@ export function judgeAccessChange(input: {
 }
 
 /**
- * What the caller may see of a member's seats (AC8): a caller with one account's seat
+ * What the caller may see of a member's seats (AX8): a caller with one account's seat
  * sees that account only, and a count of the rest.
  */
 export function visibleSeats(callerSeat: Seat, current: readonly Seat[]): { seats: Seat[]; hidden: number } {

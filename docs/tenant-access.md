@@ -414,7 +414,7 @@ tests hold true of the real app (TA25).
 | Integrations (TA10) | `…/integrations/magickvoice` (POST, DELETE), `…/rotate`, `…/verify`, `…/signing-secret` (PUT, DELETE) | `verify` writes its result on the link (TA20) |
 | Settings | `PUT /proxy/agency/call-settings`, `PUT /proxy/agency/softphone/settings` | Settings changes |
 | DNC page | `POST /dnc`, `DELETE /dnc/:id` | The DNC of a call in progress goes through its wrap-up route |
-| People and accounts | `POST /users/invite`, `POST /invites/resend`, `PUT /users/:id/role`, `DELETE /users/:id/membership`, `PUT /users/:id/access` (AC12), `POST /accounts`, `PUT /accounts/:id` (AC12) | Writes |
+| People and accounts | `POST /users/invite`, `POST /invites/resend`, `PUT /users/:id/role`, `DELETE /users/:id/membership`, `PUT /users/:id/access` (AX12), `POST /accounts`, `PUT /accounts/:id` (AX12) | Writes |
 
 **Not tenant-scoped** (never run the gate; `NOT_TENANT_SCOPED` in the same file): every
 `/super-admin/*` route, every carrier or vendor webhook (`/api/v1/webhooks/*`, `/webhooks/*`),

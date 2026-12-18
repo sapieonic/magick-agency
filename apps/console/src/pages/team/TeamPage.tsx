@@ -126,7 +126,7 @@ export default function TeamPage() {
   const [removing, setRemoving] = useState(false);
   /** The member whose invitation is being re-issued. See {@link ResendInviteModal}. */
   const [resendFor, setResendFor] = useState<TenantMember | null>(null);
-  /** The member whose Account access panel is open (AC4). */
+  /** The member whose Account access panel is open (AX4). */
   const [accessFor, setAccessFor] = useState<TenantMember | null>(null);
   /** What the last access save did, said where the table is (cleared by the next action). */
   const [notice, setNotice] = useState<string | null>(null);

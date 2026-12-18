@@ -8,7 +8,7 @@ import type { Account } from '../../types/auth';
 import styles from './AccountsPage.module.css';
 
 /**
- * Renaming an account in place, on its own row (docs/decisions.md AC1, AC2): a box, Save
+ * Renaming an account in place, on its own row (docs/decisions.md AX1, AX2): a box, Save
  * and Cancel, and the name rule said under it before anyone types. Another account's
  * name is caught here, ignoring capitals and spaces as the server does, and the server's
  * 409 is still read for a name that changed meanwhile.

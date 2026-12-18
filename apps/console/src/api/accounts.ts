@@ -59,7 +59,7 @@ export async function createAccount(tenantId: string, name: string): Promise<Acc
 }
 
 /**
- * Rename an account (`PUT /accounts/:id`, `account.update`, AC1). Sent without
+ * Rename an account (`PUT /accounts/:id`, `account.update`, AX1). Sent without
  * `X-Account-Id`, as create is, so the server judges the caller's organisation-wide seat.
  * 409 `account_name_taken` when another account has the name.
  */

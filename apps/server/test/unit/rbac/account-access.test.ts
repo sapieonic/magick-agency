@@ -8,7 +8,7 @@ import {
 } from '../../../src/rbac/account-access.js';
 
 /**
- * The account access rule (docs/decisions.md AC4–AC9), one guard per test, each a
+ * The account access rule (docs/decisions.md AX4–AX9), one guard per test, each a
  * guard the route relies on: break the rule and the named test goes red.
  */
 
@@ -86,7 +86,7 @@ describe('judgeAccessChange — organisation admins', () => {
   });
 });
 
-describe('judgeAccessChange — a supervisor (AC5)', () => {
+describe('judgeAccessChange — a supervisor (AX5)', () => {
   it('adds an agent from another account to their own account, keeping the other seat', () => {
     const result = judge(supervisorOfA, [{ account_id: B, role: 'agent' }], { scope: 'accounts', accounts: [{ account_id: A, role: 'agent' }] });
     expect(result).toEqual({ ok: true, seats: [{ account_id: B, role: 'agent' }, { account_id: A, role: 'agent' }] });
@@ -117,7 +117,7 @@ describe('judgeAccessChange — a supervisor (AC5)', () => {
     expect(result).toEqual({ ok: false, status: 403, code: 'agents_only' });
   });
 
-  it('judges only the seats the supervisor can see: an agent here who is an admin elsewhere may be removed from here, and nothing says what they hold there (AC8)', () => {
+  it('judges only the seats the supervisor can see: an agent here who is an admin elsewhere may be removed from here, and nothing says what they hold there (AX8)', () => {
     const current: Seat[] = [{ account_id: A, role: 'agent' }, { account_id: B, role: 'tenant_admin' }];
     expect(judge(supervisorOfA, current, { scope: 'accounts', accounts: [] })).toEqual({ ok: true, seats: [{ account_id: B, role: 'tenant_admin' }] });
     expect(accessEditRefusal(supervisorOfA, TARGET, current)).toBeNull();
@@ -129,7 +129,7 @@ describe('judgeAccessChange — a supervisor (AC5)', () => {
   });
 });
 
-describe('visibleSeats and accessEditRefusal (AC8)', () => {
+describe('visibleSeats and accessEditRefusal (AX8)', () => {
   it('shows a supervisor only their own account\'s seat, and counts the rest', () => {
     expect(visibleSeats(supervisorOfA.seat, [{ account_id: A, role: 'agent' }, { account_id: B, role: 'agent' }, { account_id: C, role: 'agent' }]))
       .toEqual({ seats: [{ account_id: A, role: 'agent' }], hidden: 2 });

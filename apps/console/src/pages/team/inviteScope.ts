@@ -19,7 +19,7 @@ export const ALL_ACCOUNTS = '__all_accounts__';
 
 /**
  * The select's value for "Several accounts": the accounts are ticked below it, each with
- * its role, and sent as `accounts` (AC10). Offered only to an inviter who reaches every
+ * its role, and sent as `accounts` (AX10). Offered only to an inviter who reaches every
  * account, since the server holds anyone else to their own.
  */
 export const SEVERAL_ACCOUNTS = '__several_accounts__';

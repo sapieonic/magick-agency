@@ -5,13 +5,13 @@ import type { FastifyInstance } from 'fastify';
 /**
  * Account rename and member account access through the REAL middleware chain (session
  * with Firebase stubbed, tenant context with the Redis membership cache, RBAC) on real
- * Postgres (docs/decisions.md AC1–AC12):
+ * Postgres (docs/decisions.md AX1–AX12):
  *
- *  - the switcher's list holds every account a multi-seat caller has (AC11);
- *  - rename: who may, the name rule against other accounts, the audit row (AC1, AC2);
+ *  - the switcher's list holds every account a multi-seat caller has (AX11);
+ *  - rename: who may, the name rule against other accounts, the audit row (AX1, AX2);
  *  - access: one transaction replaces the seats, the member's next request is judged on
- *    the new seats (the cache is cleared), the guards, the audit rows (AC4–AC9);
- *  - an invitation to several accounts writes one seat in each (AC10).
+ *    the new seats (the cache is cleared), the guards, the audit rows (AX4–AX9);
+ *  - an invitation to several accounts writes one seat in each (AX10).
  */
 
 const h = vi.hoisted(() => ({ verifyIdToken: vi.fn() }));
@@ -108,7 +108,7 @@ describe('account rename and member access through the real middleware (integrat
     await (platformAuditLogger as unknown as { flush?: () => Promise<void> }).flush?.();
   }
 
-  describe('the account list (AC11)', () => {
+  describe('the account list (AX11)', () => {
     it('gives a supervisor with seats in two accounts and no organisation seat both accounts', async () => {
       const supervisor = await person([
         { role: 'account_admin', account_id: north.id },
@@ -154,7 +154,7 @@ describe('account rename and member access through the real middleware (integrat
     });
   });
 
-  describe('PUT /accounts/:id (AC1)', () => {
+  describe('PUT /accounts/:id (AX1)', () => {
     it('an organisation admin renames an account; the list and the audit trail show it', async () => {
       const admin = await person([{ role: 'tenant_admin', account_id: null }]);
 
@@ -214,7 +214,7 @@ describe('account rename and member access through the real middleware (integrat
     });
   });
 
-  describe('GET and PUT /users/:id/access (AC4–AC9)', () => {
+  describe('GET and PUT /users/:id/access (AX4–AX9)', () => {
     it('an organisation admin moves a viewer to two accounts with a role in each, in one save', async () => {
       const admin = await person([{ role: 'tenant_admin', account_id: null }]);
       const ravi = await person([{ role: 'viewer', account_id: west.id }]);
@@ -301,7 +301,7 @@ describe('account rename and member access through the real middleware (integrat
         const rows = await auditRows('user.access_changed');
         expect(rows.map((r) => r.account_id).sort()).toEqual([north.id, west.id].sort());
         expect(rows.every((r) => r.resource_id === ravi.id)).toBe(true);
-        // Each account's row names only that account's seat (AC8, AC9): West's trail does not
+        // Each account's row names only that account's seat (AX8, AX9): West's trail does not
         // learn that Ravi went to North, and the reverse.
         expect(rows.find((r) => r.account_id === west.id)!.details).toEqual({
           user_id: ravi.id,
@@ -446,7 +446,7 @@ describe('account rename and member access through the real middleware (integrat
     });
   });
 
-  describe('POST /users/invite with several accounts (AC10)', () => {
+  describe('POST /users/invite with several accounts (AX10)', () => {
     it('writes one seat in each account, with its role, under one invitation', async () => {
       const admin = await person([{ role: 'tenant_admin', account_id: null }]);
 

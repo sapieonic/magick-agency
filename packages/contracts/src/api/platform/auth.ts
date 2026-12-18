@@ -114,10 +114,10 @@ export type CreateAccountErrorCode = (typeof CREATE_ACCOUNT_ERROR_CODES)[number]
 
 /**
  * `PUT /accounts/:id` (floor `account.update`, a tenant-wide membership): rename one of
- * the caller's tenant's accounts (decision AC1). The same name rules as a create (AA2):
+ * the caller's tenant's accounts (decision AX1). The same name rules as a create (AA2):
  * trimmed, 1..{@link ACCOUNT_NAME_MAX_LENGTH} characters, unlike every OTHER live
  * account's name in the tenant. Renaming an account to its own name (in another case)
- * is allowed. Reports already generated keep the name they were made with (AC2).
+ * is allowed. Reports already generated keep the name they were made with (AX2).
  */
 export interface RenameAccountBody {
   name: string;

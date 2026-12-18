@@ -8,7 +8,7 @@ import type {
 import type { Membership, Role } from '../../types/auth';
 
 /**
- * The Account access panel's rules on the console side (docs/decisions.md AC4–AC10). The
+ * The Account access panel's rules on the console side (docs/decisions.md AX4–AX10). The
  * server decides; these only shape the form so it offers what the server allows and says
  * what a save will do before it is pressed.
  */
@@ -26,7 +26,7 @@ const ACCESS_ROLES: readonly AccessRole[] = ['tenant_admin', 'account_admin', 'o
 
 /**
  * The roles `callerRole` may give. A supervisor (`account_admin`) gives `agent` only
- * (AC5); everyone else gives the roles strictly below their own.
+ * (AX5); everyone else gives the roles strictly below their own.
  */
 export function assignableAccessRoles(callerRole: Role | undefined): AccessRole[] {
   if (!callerRole) return [];
@@ -78,7 +78,7 @@ export function bodyFrom(draft: AccessDraft): UpdateMemberAccessBody {
 
 /**
  * The accounts the member will no longer open after the save, by name, for the warning
- * shown before it (AC9). Going from "All accounts" to a list loses every account not on
+ * shown before it (AX9). Going from "All accounts" to a list loses every account not on
  * it; a list to "All accounts" loses nothing.
  */
 export function accountsLost(
@@ -106,7 +106,7 @@ export function namesInWords(names: readonly string[]): string {
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** Why the panel cannot be changed, in words (the server's refusals, AC6–AC8). */
+/** Why the panel cannot be changed, in words (the server's refusals, AX6–AX8). */
 export const ACCESS_REFUSAL_WORDS: Record<MemberAccessErrorCode, string> = {
   own_access: 'You can’t change your own account access. Ask another admin.',
   owner_access_fixed: 'The organisation owner’s access can’t be changed.',

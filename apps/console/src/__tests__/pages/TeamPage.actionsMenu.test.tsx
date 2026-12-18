@@ -418,7 +418,7 @@ describe('TeamPage — roles say what they can do', () => {
   });
 });
 
-describe('TeamPage — Account access (AC4)', () => {
+describe('TeamPage — Account access (AX4)', () => {
   const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Member actions' }));
 
   it('offers Account access to an organisation admin and opens the panel for that member', () => {

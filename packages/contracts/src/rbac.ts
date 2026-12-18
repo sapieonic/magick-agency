@@ -80,13 +80,13 @@ export type Permission =
   | 'tenant.read'
   | 'account.read'
   // Adding an account to the caller's tenant (`POST /accounts`), and renaming one
-  // (`PUT /accounts/:id`, AC1). There is no delete: removing accounts stays out of
+  // (`PUT /accounts/:id`, AX1). There is no delete: removing accounts stays out of
   // the console.
   | 'account.create'
   | 'account.update'
   | 'user.invite' | 'user.update_role' | 'user.remove'
   // Which accounts a member may open, and their role in each (`PUT /users/:id/access`,
-  // AC4–AC9). The floor lets a supervisor reach the route; the route narrows them to
+  // AX4–AX9). The floor lets a supervisor reach the route; the route narrows them to
   // agents in their own account.
   | 'user.manage_access'
   | 'audit.read'
@@ -164,12 +164,12 @@ export const PERMISSION_MATRIX: Record<Permission, MembershipRole> = {
   // membership at this level (`account.routes.ts`): the new account would be
   // one its creator cannot see.
   'account.create': 'tenant_admin',
-  // Renaming an account (AC1, decided by Manas 2026-12-17: Organisation admins and
+  // Renaming an account (AX1, decided by Manas 2026-12-17: Organisation admins and
   // owners). An account's name is shared by everyone in it, so a supervisor, who
   // runs one account, may not change it. The route also requires a tenant-wide seat.
   'account.update': 'tenant_admin',
   'user.invite': 'account_admin',
-  // Supervisors reach it to add or remove agents in their own account (AC5); the
+  // Supervisors reach it to add or remove agents in their own account (AX5); the
   // route decides everything finer than the floor.
   'user.manage_access': 'account_admin',
   'user.update_role': 'tenant_admin',

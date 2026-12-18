@@ -248,7 +248,7 @@ describe('account.routes — GET /accounts account-scope enforcement (sibling-ac
     await app.close();
   });
 
-  it('lists EVERY account a caller with two account seats holds, not only the selected one (AC11)', async () => {
+  it('lists EVERY account a caller with two account seats holds, not only the selected one (AX11)', async () => {
     // The switcher bug: the list used to follow the one seat the request selected
     // (the oldest, with no X-Account-Id), so a supervisor on two accounts saw one.
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
@@ -431,7 +431,7 @@ describe('account.routes — POST /accounts', () => {
   });
 });
 
-/** `PUT /accounts/:id`: an organisation admin renames an account (AC1). */
+/** `PUT /accounts/:id`: an organisation admin renames an account (AX1). */
 describe('account.routes — PUT /accounts/:id (rename)', () => {
   const ACCOUNT_ID = '7d4f5b0e-3c1a-4a8e-9a55-2f3c4d5e6f70';
   const renamed = account({ id: ACCOUNT_ID, name: 'Collections South' });

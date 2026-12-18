@@ -26,7 +26,7 @@ import { memberName } from './MemberActionsMenu';
 import styles from './TeamPage.module.css';
 
 /**
- * Account access (docs/decisions.md AC4–AC10): which accounts a member opens, and their
+ * Account access (docs/decisions.md AX4–AX10): which accounts a member opens, and their
  * role in each. An organisation admin chooses "All accounts, now and future" or "Only
  * these accounts", with a role per ticked account; a supervisor sees and changes their own
  * account's seat only, for agents. Save replaces the whole set at once, after a warning

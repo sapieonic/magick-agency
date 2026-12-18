@@ -244,7 +244,7 @@ describe('inviteScope', () => {
   });
 });
 
-describe('InviteModal — several accounts at once (AC10)', () => {
+describe('InviteModal — several accounts at once (AX10)', () => {
   it('offers "Several accounts…" to an organisation admin and sends each ticked account with its role', async () => {
     setup();
     fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
@@ -275,7 +275,7 @@ describe('InviteModal — several accounts at once (AC10)', () => {
   });
 });
 
-describe('InviteModal — seats that could not be added (AC10)', () => {
+describe('InviteModal — seats that could not be added (AX10)', () => {
   it('says which accounts were not added, by name', async () => {
     mocks.inviteUser.mockResolvedValue({ invite_email: { sent: true }, accounts_not_added: ['acct-2'] });
     setup();

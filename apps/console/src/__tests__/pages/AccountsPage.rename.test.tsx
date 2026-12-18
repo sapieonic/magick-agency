@@ -3,7 +3,7 @@ import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-li
 import { MemoryRouter } from 'react-router-dom';
 
 /**
- * Renaming an account in place on Settings › Accounts (docs/decisions.md AC1, AC2):
+ * Renaming an account in place on Settings › Accounts (docs/decisions.md AX1, AX2):
  * offered to an organisation admin with an organisation-wide seat only, the name rule
  * said before a save, the server's 409 read, and the switcher's list read again after.
  */

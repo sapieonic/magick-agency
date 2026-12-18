@@ -13,7 +13,7 @@ const accountIdSchema = z.string().uuid().transform((id) => id.toLowerCase());
 export const MAX_ACCESS_ACCOUNTS = 200;
 
 /**
- * `accounts` (AC10) lists several accounts, each with its role; it cannot be given with
+ * `accounts` (AX10) lists several accounts, each with its role; it cannot be given with
  * `account_id`, and an account may appear once.
  */
 export const inviteUserSchema = z.object({
@@ -38,7 +38,7 @@ export const updateRoleSchema = z.object({
 
 const accessRole = z.enum(['tenant_admin', 'account_admin', 'operator', 'viewer', 'agent']);
 
-/** `PUT /users/:id/access` (AC4). `accounts` may be empty only from a caller with one
+/** `PUT /users/:id/access` (AX4). `accounts` may be empty only from a caller with one
  * account's seat (removing the member from that account); the rule refuses an empty
  * result otherwise. */
 export const updateAccessSchema = z.discriminatedUnion('scope', [

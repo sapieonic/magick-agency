@@ -99,7 +99,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', sessionMiddleware);
   app.addHook('preHandler', tenantContextMiddleware);
 
-  // A member's account access: GET and PUT /users/:id/access (AC4–AC9).
+  // A member's account access: GET and PUT /users/:id/access (AX4–AX9).
   registerUserAccessRoutes(app);
 
   /**
@@ -114,7 +114,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
 
     const { email, accounts } = parsed.data;
     /**
-     * The seats this invitation writes (AC10): `accounts` lists several, each with its
+     * The seats this invitation writes (AX10): `accounts` lists several, each with its
      * role; otherwise one, in `account_id` or organisation-wide. The first seat is the
      * one the invitation (token, email) is issued on; the others are seats on the same
      * person, so one claim opens them all (a claim binds the user, not a seat).
@@ -303,7 +303,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const { membership, user } = invited;
 
     /**
-     * The other seats (AC10), on the person the first seat resolved or created, so a
+     * The other seats (AX10), on the person the first seat resolved or created, so a
      * fresh invitee gets one stub user and not one per account. Each is written as the
      * first was (`inviteMember`, guarded against a concurrent claim); one that lands on a
      * seat someone added meanwhile is skipped, and one refused for a rebound address
@@ -432,7 +432,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       // which reads `user.email` and the role it sent) are unaffected; a client
       // that ignores the two new keys behaves exactly as it does today.
       membership,
-      /** Every seat written, the first included (AC10). */
+      /** Every seat written, the first included (AX10). */
       memberships: [membership, ...extraSeats],
       /** Accounts asked for whose seat could not be written; absent when every seat was. */
       ...(seatsNotAdded.length > 0 ? { accounts_not_added: seatsNotAdded } : {}),

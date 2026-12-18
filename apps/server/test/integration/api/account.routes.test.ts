@@ -61,7 +61,7 @@ describe('account routes (integration)', () => {
     it('lists accounts for tenant', async () => {
       await insertAccount({ tenant_id: tenant.id, name: 'A', slug: 'a' });
       await insertAccount({ tenant_id: tenant.id, name: 'B', slug: 'b' });
-      // The list is the caller's seats' accounts (AC11): a tenant-wide seat reaches both.
+      // The list is the caller's seats' accounts (AX11): a tenant-wide seat reaches both.
       const user = await insertUser();
       await insertMembership({ user_id: user.id, tenant_id: tenant.id, account_id: null, role: 'tenant_admin' });
 
@@ -140,7 +140,7 @@ describe('account routes (integration)', () => {
       const { rows } = await getTestPool().query('SELECT tenant_id, name, slug, status FROM accounts WHERE id = $1', [account.id]);
       expect(rows).toEqual([{ tenant_id: tenant.id, name: 'North Region', slug: 'north-region', status: 'active' }]);
 
-      // The creator's tenant-wide seat reaches the new account at once (AC11: the list is
+      // The creator's tenant-wide seat reaches the new account at once (AX11: the list is
       // the caller's seats' accounts).
       await insertMembership({ user_id: userId, tenant_id: tenant.id, account_id: null, role: 'tenant_admin' });
       const list = await app.inject({ method: 'GET', url: '/accounts', headers: { 'x-tenant-id': tenant.id, 'x-user-id': userId } });

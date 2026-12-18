@@ -396,7 +396,7 @@ export class AgencyCampaignAgentRepository {
    */
   /**
    * Close the user's staffing on every campaign whose ACCOUNT is one of `accountIds` (an access
-   * change that took those accounts away, AC9). Keyed on the campaign's account, not the staffing
+   * change that took those accounts away, AX9). Keyed on the campaign's account, not the staffing
    * row's own `account_id`, which is the context the row was made in and NULL when an
    * organisation-wide member made it.
    */

@@ -127,12 +127,12 @@ export type RenameTenantAccountResult =
   | { status: 'not_found' };
 
 /**
- * Rename one of a tenant's live accounts (decision AC1), under the same tenant lock and
+ * Rename one of a tenant's live accounts (decision AX1), under the same tenant lock and
  * the same name rule as {@link createTenantAccount}, so a rename and a create (or two
  * renames) racing for one name end as one success and one `name_taken`. The account's
  * own name does not count against it: "sales west" → "Sales West" is a rename.
  *
- * The slug is NOT changed (AC3): nothing reads it to find an account (URLs carry the
+ * The slug is NOT changed (AX3): nothing reads it to find an account (URLs carry the
  * id), and a slug that moved with every rename would be a second identity to keep
  * stable. A name identical to the current one, character for character, writes nothing.
  */

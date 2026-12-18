@@ -25,7 +25,7 @@ import { createChildLogger } from '@magick-agency/observability';
 const log = createChildLogger({ component: 'user-access-routes' });
 
 /**
- * A member's account access (docs/decisions.md AC4–AC9): which accounts they open, and
+ * A member's account access (docs/decisions.md AX4–AX9): which accounts they open, and
  * their role in each. The rules are `rbac/account-access.ts`; the write is
  * `membershipRepository.replaceAccess`, one transaction that refuses when the seats
  * changed since they were judged.
@@ -84,7 +84,7 @@ function accessView(
   };
 }
 
-/** One audit entry per affected account, and one for an organisation-wide seat (AC9). */
+/** One audit entry per affected account, and one for an organisation-wide seat (AX9). */
 function auditAccessChange(
   request: FastifyRequest,
   userId: string,
@@ -108,7 +108,7 @@ function auditAccessChange(
     ...after.filter((s) => !beforeKeys.has(key(s))).map((s) => s.account_id),
   ]);
   // A row filed under one account names that account's seat and the organisation-wide seat
-  // only, so an account's own trail never lists the member's other accounts (AC8, AC9); the row
+  // only, so an account's own trail never lists the member's other accounts (AX8, AX9); the row
   // with no account (an organisation-wide change) names every seat.
   const forAccount = (seats: ReturnType<typeof describe>, accountId: string | null) => (accountId === null
     ? seats
@@ -129,7 +129,7 @@ function auditAccessChange(
 
 export function registerUserAccessRoutes(app: FastifyInstance): void {
   /**
-   * GET /users/:id/access — the member's seats as the caller may see them (AC8), and
+   * GET /users/:id/access — the member's seats as the caller may see them (AX8), and
    * whether the caller may change them.
    */
   app.get<{ Params: { id: string } }>('/:id/access', {
@@ -147,7 +147,7 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
   });
 
   /**
-   * PUT /users/:id/access — replace the member's seats (AC4). Body
+   * PUT /users/:id/access — replace the member's seats (AX4). Body
    * `UpdateMemberAccessBody`; 200 with the access as `GET` reads it afterwards.
    *
    * A member the caller cannot see at all (no seat in a supervisor's account) is a 404,
@@ -206,10 +206,10 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     auditAccessChange(request, userId, seatsOf(result.before), seatsOf(result.after), accounts);
     log.info({ tenantId, userId, removed: result.removed.length }, 'Member account access changed');
 
-    // An agent who lost an account is unstaffed from its campaigns (AC9): the accounts
+    // An agent who lost an account is unstaffed from its campaigns (AX9): the accounts
     // they reached before and do not reach now (an organisation-wide seat reaches every
     // account).
-    // Staffing (AC9), as Remove and Change role tidy it: no agent seat left at all closes every
+    // Staffing (AX9), as Remove and Change role tidy it: no agent seat left at all closes every
     // staffing row of theirs in the organisation (whatever account it was made in, NULL
     // included); otherwise the rows on campaigns of the accounts they no longer reach close.
     const stillAgent = result.after.some((m) => m.role === 'agent');

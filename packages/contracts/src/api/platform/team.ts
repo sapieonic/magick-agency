@@ -63,7 +63,7 @@ export interface InviteUserInput {
    * `accounts`, the first account's role (each seat carries its own). */
   role: 'account_admin' | 'operator' | 'viewer' | 'agent';
   account_id?: string;
-  /** Several accounts at once (AC10), each with its role. */
+  /** Several accounts at once (AX10), each with its role. */
   accounts?: InviteAccountSeat[];
 }
 
@@ -134,7 +134,7 @@ export interface InviteUserResult {
    */
   sign_in_url?: string | null;
   /**
-   * An invitation to several accounts (AC10): the accounts whose seat could not be written
+   * An invitation to several accounts (AX10): the accounts whose seat could not be written
    * (the address changed hands while it was being written). Absent when every seat was.
    */
   accounts_not_added?: string[];
@@ -170,7 +170,7 @@ export interface TenantMembersResponse {
   >;
 }
 
-// ── Account access (docs/decisions.md AC4–AC12) ────────────────────────────────
+// ── Account access (docs/decisions.md AX4–AX12) ────────────────────────────────
 
 /** A role a member can hold in an account, or across every account. */
 export type AccessRole = 'tenant_admin' | 'account_admin' | 'operator' | 'viewer' | 'agent';
@@ -228,16 +228,16 @@ export type UpdateMemberAccessResponse = MemberAccessResponse;
 /**
  * The `code` of a refused access change, in `{ error, code, message }`:
  *  - `own_access` (403): nobody changes their own access, so nobody removes their own
- *    last account (AC6);
- *  - `owner_access_fixed` (403): the organisation owner's access cannot be changed (AC6);
+ *    last account (AX6);
+ *  - `owner_access_fixed` (403): the organisation owner's access cannot be changed (AX6);
  *  - `role_not_manageable` (403): a role the caller holds or is below, on either side of
  *    the change;
- *  - `agents_only` (403): a supervisor adds and removes agents only (AC5);
+ *  - `agents_only` (403): a supervisor adds and removes agents only (AX5);
  *  - `outside_your_account` (403): a caller with one account's seat changed another
- *    account, or asked for "All accounts" (AC5);
+ *    account, or asked for "All accounts" (AX5);
  *  - `account_not_found` (400): an account that is not this organisation's;
  *  - `no_accounts` (400): the change would leave the member with no account; Remove is
- *    the way to take someone out of the organisation (AC7);
+ *    the way to take someone out of the organisation (AX7);
  *  - `access_changed` (409): the member's access changed while the request was in flight.
  */
 export const MEMBER_ACCESS_ERROR_CODES = [
@@ -253,7 +253,7 @@ export const MEMBER_ACCESS_ERROR_CODES = [
 export type MemberAccessErrorCode = (typeof MEMBER_ACCESS_ERROR_CODES)[number];
 
 /**
- * `POST /users/invite` with several accounts (AC10): the same invitation, with a seat in
+ * `POST /users/invite` with several accounts (AX10): the same invitation, with a seat in
  * each listed account and the role given for it. Mutually exclusive with `account_id`;
  * one email and one join link cover every seat.
  */

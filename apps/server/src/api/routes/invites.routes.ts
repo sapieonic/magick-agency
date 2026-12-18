@@ -249,8 +249,8 @@ const BOUND_ADDRESS_CONFLICT = {
  * active role the invited person holds in the tenant, not only the invitation's own seat.
  *
  * Claiming binds the PERSON, and with it every seat they hold. An invitation to several
- * accounts (AC10) is issued on one seat, and an admin may add seats to someone who has not
- * claimed yet (AC4): judged on the token's seat alone, an agent seat's flexible claim would
+ * accounts (AX10) is issued on one seat, and an admin may add seats to someone who has not
+ * claimed yet (AX4): judged on the token's seat alone, an agent seat's flexible claim would
  * hand an `account_admin` seat elsewhere to whoever holds a forwarded link.
  */
 async function claimNeedsInvitedAddress(
@@ -608,10 +608,8 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
      * (`user.invite_claimed` records an identity being bound, and the catalog
      * has no refusal action): the warn and `invite_claims_total` are the record.
      */
-    if (
-      !addressMatches(decoded.email, invite.email)
-      && await claimNeedsInvitedAddress(membership)
-    ) {
+    const claimantAddressMatches = addressMatches(decoded.email, invite.email);
+    const refuseAddress = () => {
       log.warn(
         { tenantId: invite.tenant_id, inviteId: invite.id, role: membership.role },
         'Invite claim refused: this role must be claimed with the invited email address',
@@ -625,6 +623,9 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         status: 'address_required' satisfies InviteClaimRefusalStatus,
         email: invite.email,
       });
+    };
+    if (!claimantAddressMatches && await claimNeedsInvitedAddress(membership)) {
+      return refuseAddress();
     }
 
     /**
@@ -653,7 +654,12 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
        */
       tenantId: invite.tenant_id,
       identity: decoded,
+      // Judged again under the user-row lock (AX13): a seat added since the check above
+      // (an Account access save) would otherwise be bound by the wrong address.
+      addressMatches: claimantAddressMatches,
     });
+
+    if (!claimed.ok && claimed.reason === 'address_required') return refuseAddress();
 
     if (!claimed.ok && claimed.reason === 'already_claimed') {
       // The loser of a concurrent double-claim. Exactly one caller can win the

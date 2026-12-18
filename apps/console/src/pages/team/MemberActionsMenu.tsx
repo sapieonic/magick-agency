@@ -29,7 +29,7 @@ export interface MemberActionsMenuProps {
   onRoleChangeFailed: (message: string) => void;
   onRemoveClick: (member: TenantMember) => void;
   onResendClick: (member: TenantMember) => void;
-  /** Open the member's Account access panel (AC4). Absent: the item is not offered. */
+  /** Open the member's Account access panel (AX4). Absent: the item is not offered. */
   onAccessClick?: (member: TenantMember) => void;
 }
 
@@ -51,7 +51,7 @@ export function MemberActionsMenu({
      than the route would 403 on arrival. */
   const canResend = usePermission('user.invite') && invitationIsResendable(member);
   /* `user.manage_access` floors at supervisor; a supervisor is offered it for agents only,
-     as the server allows (AC5). The panel itself says when nothing can be changed. */
+     as the server allows (AX5). The panel itself says when nothing can be changed. */
   const canManageAccess = usePermission('user.manage_access')
     && onAccessClick !== undefined
     && (currentRole !== 'account_admin' || member.membership.role === 'agent');

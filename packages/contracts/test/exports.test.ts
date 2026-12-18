@@ -165,7 +165,7 @@ describe('package surface', () => {
     expect(ACCOUNT_NAME_MAX_LENGTH).toBe(100);
   });
 
-  it('declares the account-access refusals, distinct (SNAPSHOT, written out by hand; AC4–AC9)', () => {
+  it('declares the account-access refusals, distinct (SNAPSHOT, written out by hand; AX4–AX9)', () => {
     expect([...MEMBER_ACCESS_ERROR_CODES]).toEqual([
       'own_access',
       'owner_access_fixed',

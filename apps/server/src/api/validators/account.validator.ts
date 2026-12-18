@@ -28,7 +28,7 @@ export const createAccountSchema = z.object({
   name: visibleNameSchema(ACCOUNT_NAME_MAX_LENGTH, 'Account name'),
 }) satisfies z.ZodType<CreateAccountBody>;
 
-/** The body of `PUT /accounts/:id` (`RenameAccountBody`, AC1): the create's name rule. */
+/** The body of `PUT /accounts/:id` (`RenameAccountBody`, AX1): the create's name rule. */
 export const renameAccountSchema = z.object({
   name: visibleNameSchema(ACCOUNT_NAME_MAX_LENGTH, 'Account name'),
 }) satisfies z.ZodType<RenameAccountBody>;
