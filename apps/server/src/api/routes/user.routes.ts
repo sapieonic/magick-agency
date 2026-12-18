@@ -116,11 +116,16 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     /**
      * The seats this invitation writes (AX10): `accounts` lists several, each with its
      * role; otherwise one, in `account_id` or organisation-wide. The first seat is the
-     * one the invitation (token, email) is issued on; the others are seats on the same
-     * person, so one claim opens them all (a claim binds the user, not a seat).
+     * one the invitation (token, email) is issued on, so they are ordered strongest role
+     * first: the invitation's role is what the mail and the join page show, and whether the
+     * invited address is required is judged on that seat (AX13). The others are seats on
+     * the same person, so one claim opens them all (a claim binds the user, not a seat).
      */
     const seats: Array<{ account_id: string | null; role: MembershipRole }> = accounts
-      ? accounts.map((a) => ({ account_id: a.account_id, role: a.role as MembershipRole }))
+      ? accounts
+        .map((a) => ({ account_id: a.account_id, role: a.role as MembershipRole }))
+        // Stable: seats of equal role keep the order they were given in.
+        .sort((a, b) => (ROLE_HIERARCHY[b.role] ?? 0) - (ROLE_HIERARCHY[a.role] ?? 0))
       : [{ account_id: parsed.data.account_id ?? null, role: parsed.data.role as MembershipRole }];
     const { account_id, role } = seats[0]!;
 

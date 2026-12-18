@@ -549,6 +549,25 @@ describe('account rename and member access through the real middleware (integrat
       expect(invites).toHaveLength(1);
     });
 
+    it('issues the invitation on the strongest seat, whatever order the accounts came in', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+
+      const res = await as(admin, 'POST', '/users/invite', {
+        email: 'meera@example.test',
+        role: 'viewer',
+        accounts: [
+          { account_id: north.id, role: 'viewer' },
+          { account_id: south.id, role: 'account_admin' },
+        ],
+      });
+
+      expect(res.statusCode, res.body).toBe(201);
+      const { rows } = await getPool().query<{ role: string; account_id: string }>(
+        `SELECT i.role, m.account_id FROM membership_invites i JOIN memberships m ON m.id = i.membership_id
+          WHERE i.tenant_id = $1`, [tenant.id]);
+      expect(rows).toEqual([{ role: 'account_admin', account_id: south.id }]);
+    });
+
     it('refuses before writing anything when the person already holds one of the seats', async () => {
       const admin = await person([{ role: 'tenant_admin', account_id: null }]);
       const existing = await person([{ role: 'viewer', account_id: south.id }]);

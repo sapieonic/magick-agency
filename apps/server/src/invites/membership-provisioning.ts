@@ -3,6 +3,7 @@ import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { userRepository, type ProvenEmailResolution } from '@magick-agency/db/repositories/user.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
+import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/membership.model';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
 import { createChildLogger } from '@magick-agency/observability';
@@ -214,20 +215,28 @@ export async function inviteMember(input: {
    * recheck passed and this INSERT landed on the claimant's row — the same
    * takeover, through the one arm the flag cannot see.
    */
-  const membership = matching
-    ? await membershipRepository.reactivateWithRole(
-      matching.id,
-      role,
-      tenantId,
-      { requireProvenEmail: email },
-    )
-    : await membershipRepository.create({
-      user_id: user.id,
-      tenant_id: tenantId,
-      account_id: accountId || null,
-      role,
-      invited_by: input.invitedBy,
-    }, { requireProvenEmail: email });
+  let membership;
+  try {
+    membership = matching
+      ? await membershipRepository.reactivateWithRole(
+        matching.id,
+        role,
+        tenantId,
+        { requireProvenEmail: email },
+      )
+      : await membershipRepository.create({
+        user_id: user.id,
+        tenant_id: tenantId,
+        account_id: accountId || null,
+        role,
+        invited_by: input.invitedBy,
+      }, { requireProvenEmail: email });
+  } catch (err) {
+    // A seat written for this person meanwhile (a concurrent invite or Account access save)
+    // holds the unique key: the answer is that they already have it, not a masked 500.
+    if (isUniqueViolation(err)) return { status: 'already_member' };
+    throw err;
+  }
 
   if (membership) return { status: 'invited', membership, user };
 

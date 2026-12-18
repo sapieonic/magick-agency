@@ -7,7 +7,9 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: mocks.error, debug: vi.fn() }),
 }));
 
+import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import {
+  inviteMember,
   isDemotionFromAgent,
   issueInviteReportingFailure,
   pendingStubUid,
@@ -69,5 +71,31 @@ describe('the shared refusals and predicates', () => {
     const a = pendingStubUid();
     expect(a).toMatch(new RegExp(`^${PENDING_UID_PREFIX}[0-9a-f-]{36}$`));
     expect(pendingStubUid()).not.toBe(a);
+  });
+});
+
+describe('inviteMember', () => {
+  const user = { id: 'u1', email: 'a@b.test' } as never;
+  const input = {
+    tenantId: 't1', email: 'a@b.test', role: 'agent' as const, accountId: 'acc-1', invitedBy: 'admin',
+    resolved: { status: 'found' as const, user },
+  };
+
+  it('answers already_member when a seat written meanwhile holds the unique key (23505)', async () => {
+    vi.spyOn(membershipRepository, 'findAnyByUserAndTenant').mockResolvedValue([]);
+    vi.spyOn(membershipRepository, 'create').mockRejectedValue(
+      Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
+    );
+
+    await expect(inviteMember(input)).resolves.toEqual({ status: 'already_member' });
+  });
+
+  it('still throws any other database error', async () => {
+    vi.spyOn(membershipRepository, 'findAnyByUserAndTenant').mockResolvedValue([]);
+    vi.spyOn(membershipRepository, 'create').mockRejectedValue(
+      Object.assign(new Error('deadlock detected'), { code: '40P01' }),
+    );
+
+    await expect(inviteMember(input)).rejects.toThrow('deadlock detected');
   });
 });
