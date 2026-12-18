@@ -262,6 +262,10 @@ describe('organisation phone numbers through the real middleware (integration)',
       expect(res.statusCode, res.body).toBe(200);
       expect(await liveRouteOf()).toEqual([]);
       expect(res.json().phone_number.inbound_route).toBeNull();
+      // The route's history names who took it off.
+      const { rows } = await getPool().query(
+        `SELECT detached_by, detached_reason FROM agency_inbound_route_numbers WHERE phone_number_id = $1`, [phoneNumberId]);
+      expect(rows).toEqual([{ detached_by: admin.id, detached_reason: 'number_unlinked' }]);
     });
 
     it('moves the number to a route of an account that keeps it', async () => {

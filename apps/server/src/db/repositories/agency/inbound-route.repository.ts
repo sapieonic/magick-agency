@@ -470,19 +470,21 @@ export class AgencyInboundRouteRepository {
    * (`number_unlinked`, actor none). Returns the route it was taken off, or null when none.
    * Called from the super-admin's unlink and from every path that makes a number unusable to the
    * route's account (untag, unassign, retire by sync, credential disable or revoke), in that
-   * path's transaction.
+   * path's transaction. `detachedBy` names the person whose edit took it off (an Organisation
+   * admin's change of the number's accounts, AN11), so the route's history says who; the
+   * cascades that no one person caused leave it null.
    */
   async detachNumberEverywhere(
     phoneNumberId: string,
-    deps: { client?: Db } = {},
+    deps: { client?: Db; detachedBy?: string | null } = {},
   ): Promise<{ routeId: string; tenantId: string; accountId: string } | null> {
     const { rows } = await (deps.client ?? getPool()).query<{ route_id: string; tenant_id: string; account_id: string }>(
       `UPDATE agency_inbound_route_numbers rn
-          SET detached_at = now(), detached_reason = 'number_unlinked'
+          SET detached_at = now(), detached_by = $2::uuid, detached_reason = 'number_unlinked'
          FROM agency_inbound_routes r
         WHERE rn.route_id = r.id AND rn.phone_number_id = $1::uuid AND rn.detached_at IS NULL
         RETURNING rn.route_id, r.tenant_id, r.account_id`,
-      [phoneNumberId],
+      [phoneNumberId, deps.detachedBy ?? null],
     );
     const row = rows[0];
     return row ? { routeId: row.route_id, tenantId: row.tenant_id, accountId: row.account_id } : null;

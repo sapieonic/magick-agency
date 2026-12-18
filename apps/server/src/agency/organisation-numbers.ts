@@ -176,7 +176,7 @@ export async function updateNumberAccounts(input: {
 
     let inbound: { routeId: string; action: 'detach' | 'move'; toRouteId?: string } | null = null;
     if (routeLoses && body.inbound) {
-      await agencyInboundRouteRepository.detachNumberEverywhere(locked.phone_number_id, { client });
+      await agencyInboundRouteRepository.detachNumberEverywhere(locked.phone_number_id, { client, detachedBy: input.userId });
       if (body.inbound.action === 'move') {
         const target = (await agencyInboundRouteRepository.liveRoutesOfAccounts(tenantId, wanted ?? [...input.tenantAccountIds]))
           .find((r) => r.route_id === (body.inbound as { route_id: string }).route_id);
