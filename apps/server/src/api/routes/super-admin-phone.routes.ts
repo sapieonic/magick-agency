@@ -547,6 +547,10 @@ export async function superAdminPhoneRoutes(
         request.superAdmin!.id,
       );
 
+      // A number the organisation now has: with the inventory check on (AN2) its service-account
+      // campaigns holding it may dial it from the next read, so every cached read is dropped, as
+      // an unassign drops them.
+      invalidateDialableCallerIds();
       log.info({ phoneNumberId: id, tenantId: tenant_id }, 'Phone number assigned to tenant');
       void recordSuperAdminAudit({
         admin_id: request.superAdmin!.id,

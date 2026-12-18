@@ -129,6 +129,33 @@ async function buildApp() {
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
+describe('POST /super-admin/phone-numbers/:id/assign — clears the dialable caller-ID cache (AN2)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('clears it after an assign, and not after a refused one', async () => {
+    const { onDialableCallerIdsInvalidated } = await import('../../../../src/agency/campaign-dialability.js');
+    const cleared = vi.fn();
+    const off = onDialableCallerIdsInvalidated(cleared);
+    try {
+      const app = await buildApp();
+      const tenantId = '00000000-0000-4000-8000-000000000001';
+      mocks.findPhoneById.mockResolvedValue({ id: 'pn-1', status: 'active' });
+      mocks.assign.mockResolvedValueOnce({ id: 'tpa-1' });
+      const ok = await app.inject({ method: 'POST', url: '/super-admin/phone-numbers/pn-1/assign', payload: { tenant_id: tenantId } });
+      expect(ok.statusCode, ok.body).toBe(201);
+      expect(cleared).toHaveBeenCalledTimes(1);
+
+      mocks.assign.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: '23505' }));
+      const dup = await app.inject({ method: 'POST', url: '/super-admin/phone-numbers/pn-1/assign', payload: { tenant_id: tenantId } });
+      expect(dup.statusCode).toBe(409);
+      expect(cleared).toHaveBeenCalledTimes(1);
+      await app.close();
+    } finally {
+      off();
+    }
+  });
+});
+
 describe('DELETE /super-admin/phone-numbers/:id/assign/:tenantId — cascade inbound cleanup', () => {
   beforeEach(() => vi.clearAllMocks());
 
