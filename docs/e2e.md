@@ -5,7 +5,9 @@ server, the built console and super-admin, Postgres and Redis. Everything outsid
 is simulated: the carrier, Firebase sign-in, mail, S3, the AI providers, the recording host and
 MagickVoice's v1 API.
 No vendor account and no service-code change is needed. It is the golden set: before a feature
-merges, the suite shows it works end to end and that nothing else broke.
+merges, the suite shows it works end to end and that nothing else broke. The machine needs the
+audio decoders the server uploads recordings through, `mpg123` and `sndfile-convert` (apt
+`mpg123 sndfile-programs`, brew `mpg123 libsndfile`); a run refuses to start without them (§3).
 
 It runs **on demand only**, never in regular CI:
 
@@ -250,6 +252,11 @@ there.
 A run holds a Postgres advisory lock on its database's name until it ends, so a second run on the
 same database refuses to start rather than drop it under the first. It refuses to flush Redis
 db 15 while another client is on it; the integration runs stop at db 14 (`tooling/test-env.ts`).
+
+A run also refuses to start unless `sndfile-convert` and `mpg123` are on PATH
+(`assertAudioDecoders` in `src/infra.ts`): the server decodes every uploaded recording with them,
+and without them each upload is refused as "could not be read as audio", which failed every
+`19-predictive` spec at its clip, far from the cause. The workflow installs them as `ci.yml` does.
 
 ## 4. What the golden set covers
 

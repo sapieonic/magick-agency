@@ -35,5 +35,7 @@ pnpm lint
   change there reaches this package's lint (CI runs it with the server's scope).
 - Ports 3031 / 5185 / 5186 / 3041, database `magick_agency_e2e`, Redis db 15; `assertSafeTargets`
   refuses anything else, and a run holds a lock on its database (a second one refuses to start).
+- The server decodes uploaded recordings with `sndfile-convert` and `mpg123` from its PATH;
+  `assertAudioDecoders` refuses a run without them (`.github/workflows/e2e.yml` installs them).
 - Output: `playwright-report/` (HTML), `test-results/` (traces, videos, `results.json`),
   `.run/server.log`. All git-ignored.

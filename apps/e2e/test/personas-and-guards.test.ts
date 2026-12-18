@@ -1,10 +1,13 @@
-/** The persona table, the mailbox, the preload's egress guard and the run's target guards. */
+/** The persona table, the mailbox, the preload's egress guard and the run's target and decoder guards. */
 import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { E2E_ROOT } from '../src/env.js';
+import { assertAudioDecoders } from '../src/infra.js';
 import { normaliseNumber, personaFor, type Persona } from '../src/sim/voicelink.js';
 import { LONG_RING_MS, planFor, runSeed } from '../src/sim/personas.js';
 import { Mailbox } from '../src/sim/vendors.js';
@@ -153,5 +156,42 @@ describe('target guards', () => {
     delete process.env['E2E_PG_HOST'];
     process.env['E2E_REDIS_HOST'] = '10.0.0.7';
     expect(await guard()).toThrow(/Redis host "10.0.0.7"/);
+  });
+});
+
+describe('audio decoder guard', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  /** A PATH entry holding the named files, executable or not. */
+  const binDir = (files: Record<string, { exec: boolean }>) => {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-decoders-'));
+    dirs.push(dir);
+    for (const [name, { exec }] of Object.entries(files)) {
+      writeFileSync(join(dir, name), '#!/bin/sh\n', { mode: exec ? 0o755 : 0o644 });
+    }
+    return dir;
+  };
+  const both = { 'sndfile-convert': { exec: true }, mpg123: { exec: true } };
+
+  it('accepts a PATH with both decoders, across its entries', () => {
+    expect(() => assertAudioDecoders(binDir(both))).not.toThrow();
+    const a = binDir({ 'sndfile-convert': { exec: true } });
+    const b = binDir({ mpg123: { exec: true } });
+    expect(() => assertAudioDecoders(['', a, b].join(delimiter))).not.toThrow();
+  });
+  it('names each missing decoder and the package that has it', () => {
+    expect(() => assertAudioDecoders(binDir({}))).toThrow(
+      'sndfile-convert and mpg123 not found on PATH: the server decodes uploaded recordings with them. Install sndfile-programs mpg123 (apt) or libsndfile mpg123 (brew).',
+    );
+    expect(() => assertAudioDecoders(binDir({ 'sndfile-convert': { exec: true } }))).toThrow(/^mpg123 not found on PATH.*Install mpg123 \(apt\)/);
+    expect(() => assertAudioDecoders('')).toThrow(/sndfile-convert and mpg123 not found/);
+  });
+  it('does not count a file that is not executable, or a directory of that name', () => {
+    expect(() => assertAudioDecoders(binDir({ 'sndfile-convert': { exec: false }, mpg123: { exec: true } }))).toThrow(/^sndfile-convert not found/);
+    const dir = binDir({ mpg123: { exec: true } });
+    mkdirSync(join(dir, 'sndfile-convert'));
+    expect(() => assertAudioDecoders(dir)).toThrow(/^sndfile-convert not found/);
   });
 });

@@ -11,14 +11,49 @@
  * (two worktrees, two terminals) cannot wipe each other: the second refuses to start.
  */
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import net from 'node:net';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import pg from 'pg';
 import { Redis } from 'ioredis';
 import { PG, REDIS, REPO_ROOT, RUN_DIR, databaseUrl } from './env.js';
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * The programs the server decodes an uploaded recording with (`apps/server/src/audio/decode.ts`:
+ * WAV and OGG through `sndfile-convert`, MP3 through `mpg123`), each with the package that has it.
+ * The server finds them on its PATH, the only part of the caller's environment it gets
+ * (`startServer` in `run.ts`). Without them every upload is refused as "could not be read as
+ * audio", which fails `19-predictive` at its clip, far from the cause.
+ */
+export const AUDIO_DECODERS = [
+  { bin: 'sndfile-convert', apt: 'sndfile-programs', brew: 'libsndfile' },
+  { bin: 'mpg123', apt: 'mpg123', brew: 'mpg123' },
+] as const;
+
+function onPath(bin: string, path: string): boolean {
+  return path.split(delimiter).some((dir) => {
+    if (dir === '') return false;
+    const file = join(dir, bin);
+    try {
+      accessSync(file, constants.X_OK);
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Refuses a run whose server could not decode an uploaded recording, saying what to install. */
+export function assertAudioDecoders(path = process.env['PATH'] ?? ''): void {
+  const missing = AUDIO_DECODERS.filter((d) => !onPath(d.bin, path));
+  if (missing.length === 0) return;
+  throw new Error(
+    `${missing.map((d) => d.bin).join(' and ')} not found on PATH: the server decodes uploaded recordings with them. ` +
+      `Install ${missing.map((d) => d.apt).join(' ')} (apt) or ${missing.map((d) => d.brew).join(' ')} (brew).`,
+  );
+}
 
 export function portOpen(port: number, host = '127.0.0.1', timeoutMs = 500): Promise<boolean> {
   return new Promise((resolve) => {
