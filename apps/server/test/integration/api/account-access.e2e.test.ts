@@ -511,6 +511,54 @@ describe('account rename and member access through the real middleware (integrat
       expect(await seatsOf(ravi.id)).toEqual([{ account_id: west.id, role: 'operator' }]);
     });
 
+    it('the repository refuses the owner under its lock, whatever the route judged', async () => {
+      const owner = await person([{ role: 'tenant_owner', account_id: null }]);
+      const judged = accessFingerprint([{ account_id: null, role: 'tenant_owner' }]);
+
+      const result = await membershipRepository.replaceAccess(tenant.id, owner.id, [{ account_id: north.id, role: 'viewer' }], judged);
+
+      expect(result).toEqual({ ok: false, reason: 'owner' });
+      expect(await seatsOf(owner.id)).toEqual([{ account_id: null, role: 'tenant_owner' }]);
+    });
+
+    it('the repository waits for the person\'s user row, so a concurrent invite queues behind it', async () => {
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      const judged = accessFingerprint([{ account_id: north.id, role: 'viewer' }]);
+      const holder = await getPool().connect();
+      try {
+        await holder.query('BEGIN');
+        await holder.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [ravi.id]);
+        let settled = false;
+        const save = membershipRepository
+          .replaceAccess(tenant.id, ravi.id, [{ account_id: south.id, role: 'viewer' }], judged)
+          .finally(() => { settled = true; });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(settled).toBe(false);
+        await holder.query('COMMIT');
+        await expect(save).resolves.toMatchObject({ ok: true });
+      } finally {
+        holder.release();
+      }
+      expect(await seatsOf(ravi.id)).toEqual([{ account_id: south.id, role: 'viewer' }]);
+    });
+
+    it('a unique-key collision on the save answers 409 access_changed, not a 500', async () => {
+      const admin = await person([{ role: 'tenant_admin', account_id: null }]);
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      const spy = vi.spyOn(membershipRepository, 'replaceAccess').mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key value violates unique constraint'), { code: '23505' }),
+      );
+      try {
+        const res = await as(admin, 'PUT', `/users/${ravi.id}/access`, {
+          scope: 'accounts', accounts: [{ account_id: south.id, role: 'viewer' }],
+        });
+        expect(res.statusCode).toBe(409);
+        expect(res.json().code).toBe('access_changed');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('the repository refuses a save judged against seats that changed meanwhile (access_changed)', async () => {
       const ravi = await person([{ role: 'viewer', account_id: north.id }]);
       const judged = accessFingerprint([{ account_id: north.id, role: 'viewer' }]);
