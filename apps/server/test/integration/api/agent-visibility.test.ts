@@ -538,6 +538,27 @@ describe('GET /proxy/agency/my-recordings/:callType/:callId (every gate)', () =>
     expect(res.json().code).toBe('capability_disabled');
   });
 
+  it('a call on a carrier whose recordings the supervisor\'s route redirects to (CR12): 404 recording_unavailable, never a redirect', async () => {
+    // The file's truncate empties the provider list; the credential's foreign key needs the row.
+    await pool().query(`INSERT INTO telephony_providers (name, display_name, status) VALUES ('voicelink', 'VoiceLink', 'active') ON CONFLICT (name) DO NOTHING`);
+    const { rows: [cred] } = await pool().query(
+      `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Own line', $2) RETURNING id`,
+      [floor.tenant, `vl-av-${randomUUID()}`],
+    );
+    const c = await contact(ONE(), { phone_e164: NUMBER });
+    const leg = await mediaLeg(ONE(), { provider: 'voicelink', telephony_credential_id: cred.id });
+    const id = await attempt(ONE(), c, await session(ONE(), A()), { webrtc_call_id: leg });
+    await setVisibility(ONE(), { recordings: 'own' });
+    const res = await play(A(), id);
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json().code).toBe('recording_unavailable');
+    expect(res.headers['location']).toBeUndefined();
+    expect(res.body).not.toContain('recordings.example.com');
+    // The service's own line (no credential) is streamed.
+    const own = await recorded(A());
+    expect((await play(A(), own.id)).statusCode).toBe(200);
+  });
+
   it('a purged media leg: 404 call_purged; none placed: 404 call_never_placed', async () => {
     const { id, leg } = await recorded(A());
     await setVisibility(ONE(), { recordings: 'own' });

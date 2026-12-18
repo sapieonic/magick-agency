@@ -16,10 +16,14 @@
  *  6. The account allows recording (`allow_recording`; else 403 `capability_disabled`, as the
  *     supervisor's route answers).
  *  7. The media leg still exists (else 404 `call_purged` / `call_never_placed`).
+ *  8. Its carrier's recordings can be streamed: a call on a carrier whose recordings are public
+ *     files that the supervisor's route REDIRECTS to (CR12, `recordingRedirectsToCarrier`) is
+ *     refused 404 `recording_unavailable`, since that redirect would hand the agent a lasting
+ *     public link to the file (review fix 2026-12-18).
  *
- * Then one platform audit row (`agency_call.recording_played_by_agent`) and the bytes, through
- * the authenticated proxy (`proxyCallRecording`): the carrier's URL never reaches a client and no
- * signed link is minted (`webrtc-recordings.routes.ts`).
+ * Then one platform audit row (`agency_call.recording_played_by_agent`) and the bytes, streamed
+ * through the authenticated proxy (`proxyCallRecording`): the carrier's URL never reaches an
+ * agent and no signed link is minted (`webrtc-recordings.routes.ts`).
  *
  * A GET: the tenant-access write allow-list does not apply. Part of `proxy-agency-call-lists.routes.ts`.
  */
@@ -36,6 +40,7 @@ import { DEFAULT_ALLOW_RECORDING } from '../../../settings/agency-account-settin
 import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { UUID_RE } from '../../../utils/uuid.js';
+import { recordingRedirectsToCarrier } from '../../../utils/recording-url-resolver.js';
 import { accountOrRefuse } from '../helpers/account-scope.js';
 
 const log = createChildLogger({ component: 'proxy-agency-my-recordings' });
@@ -47,7 +52,8 @@ export const MY_RECORDING_MESSAGES = {
   no_recording: 'This call was not recorded.',
   capability_disabled: 'Recording is turned off for this account.',
   call_purged: 'This recording is no longer available.',
-  call_never_placed: 'This call has no recording.',
+  call_never_placed: 'This call was not placed, so it has no recording.',
+  recording_unavailable: 'This recording cannot be played here. Ask your supervisor.',
 } as const;
 
 type RefusalCode = keyof typeof MY_RECORDING_MESSAGES;
@@ -98,6 +104,10 @@ export async function registerMyRecordingRoute(app: FastifyInstance): Promise<vo
         ? await webrtcCallRepository.findByIdScoped(call.webrtc_call_id, tenantId, accountId, 'agency')
         : null;
       if (!media) return refuse(reply, 404, call.webrtc_call_id ? 'call_purged' : 'call_never_placed');
+      // 8. Streamed only: never a redirect to the carrier's public file (CR12).
+      if (recordingRedirectsToCarrier(media.provider, media.telephony_credential_id)) {
+        return refuse(reply, 404, 'recording_unavailable');
+      }
 
       platformAuditLogger.log({
         tenant_id: tenantId,
