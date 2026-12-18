@@ -859,7 +859,7 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/super-admin.routes.test.ts` | 51 |
 | `apps/server/test/integration/api/tenant.routes.test.ts` | ~17 |
 | `apps/server/test/integration/api/user.routes.test.ts` | ~15 |
-| `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX14: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation) | 33 |
+| `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX15: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation, a revoked seat's invitation moved to a remaining seat and claimed, or revoked) | 38 |
 | `apps/server/test/unit/rbac/account-access.test.ts` (who may change whose account access, AX4–AX8, and the panel's `version`) | 28 |
 | `apps/server/test/integration/api/voice-routes.test.ts` | ~7 |
 | `apps/server/test/integration/api/webrtc-recordings.routes.test.ts` (with a Plivo recording on a regional media host, `aps1.media.plivo.com`, and the Plivo refusals: PL6 as amended 2026-11-18) | 17 |
@@ -2823,7 +2823,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 |---|---|
 | `apps/console/src/__tests__/pages/AccountsPage.test.tsx` | 29 |
 | `apps/console/src/__tests__/pages/AccountsPage.rename.test.tsx` (rename in place, AX1) | 13 |
-| `apps/console/src/__tests__/pages/InviteModal.account.test.tsx` (with "Several accounts…", AX10) | 17 |
+| `apps/console/src/__tests__/pages/InviteModal.account.test.tsx` (with "Several accounts…", AX10, and the hand-off read from the seat the invitation was issued on) | 19 |
 | `apps/console/src/__tests__/pages/MemberAccessModal.test.tsx` (Account access, AX4–AX9, AX14) | 19 |
 | `apps/console/src/__tests__/pages/AgencyAnalyticsPage.test.tsx` | 23 |
 | `apps/console/src/__tests__/pages/AgencyAttemptCallPage.test.tsx` (with Try again for supervisors only, docs/call-log.md §11) | 29 |
