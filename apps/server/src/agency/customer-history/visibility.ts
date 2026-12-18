@@ -151,7 +151,7 @@ export function agentPolicyFor(
   campaign: AgentVisibilityCampaign | null | undefined,
 ): AgentVisibilityPolicy | null {
   if (!campaign) return null;
-  if (hasPermission(roleFor(viewer, accountId), 'agency.campaigns.read')) return null;
+  if (readsCampaigns(viewer, accountId)) return null;
   return resolveAgentVisibility(campaign);
 }
 

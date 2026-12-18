@@ -19,8 +19,8 @@ import {
 } from '../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../agency-agent-identity.js';
 import { agentPolicyFor, buildViewer, isTenantWide, membershipAccountIds, readsCampaigns, rowHiddenFrom, type CustomerHistoryViewer } from './visibility.js';
-import { maySeeOutcomeOf } from '../visibility/policy.js';
 import {
+  agentMaySeeOutcome,
   buildSummary,
   buildTimeline,
   contactsAwaitingCallback,
@@ -254,9 +254,9 @@ export function agentSummaryRows<C extends { campaign_id: string; account_id?: s
   if (lastPlaced && hidden(lastPlaced.campaign_id, lastPlaced.account_id ?? null)) lastPlaced = null;
   if (lastPlaced && lastPlaced.campaign_id && lastPlaced.account_id) {
     const campaign = campaigns.get(lastPlaced.campaign_id);
-    const policy = agentPolicyFor(viewer, lastPlaced.account_id, campaign);
-    const byMe = lastPlaced.agent_user_id !== null && lastPlaced.agent_user_id === viewer.userId;
-    if (policy && !maySeeOutcomeOf(policy, byMe)) lastPlaced = { ...lastPlaced, disposition_code: null };
+    if (!agentMaySeeOutcome(viewer, lastPlaced.account_id, campaign, lastPlaced.agent_user_id)) {
+      lastPlaced = { ...lastPlaced, disposition_code: null };
+    }
   }
   // AV14: the filter's options are aggregates over every call. Where any campaign of the number's
   // calls is hidden from this agent, or hides other agents' outcomes, the outcome, outcome-code

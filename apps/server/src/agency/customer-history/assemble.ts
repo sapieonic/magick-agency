@@ -363,9 +363,9 @@ export function pageCampaignIds(rows: TimelineSourceRows): string[] {
 }
 
 /**
- * What agents can see (AV) of one call, by the policy of the campaign it belongs to: whether
- * "Search a number" hides it (`hidden`), whether its outcome, notes and promise are shown
- * (`outcomes`; the caller's own call always), and whether the caller may play its recording
+ * What agents can see (AV) of one call, by the policy of the campaign it belongs to (whether
+ * "Search a number" hides it is {@link visibleSourceRows}'): whether its outcome, notes and
+ * promise are shown (`outcomes`; the caller's own call always), and whether the caller may play its recording
  * through the agent's recording route (`play`). A caller not judged by a policy (a supervisor, a
  * viewer) or a call with no campaign: shown as before, `play` false (they open the call page).
  */
@@ -375,14 +375,13 @@ export function agentCallView(
   campaign: CustomerHistoryCampaignRow | null | undefined,
   agentUserId: string | null,
   recording: CustomerRecordingState,
-): { judged: boolean; hidden: boolean; outcomes: boolean; play: boolean } {
+): { judged: boolean; outcomes: boolean; play: boolean } {
   const policy = agentPolicyFor(viewer, accountId, campaign);
-  if (!policy || !campaign) return { judged: false, hidden: false, outcomes: true, play: false };
+  if (!policy || !campaign) return { judged: false, outcomes: true, play: false };
   const byMe = agentUserId !== null && agentUserId === viewer.userId;
   const staffed = viewer.staffedCampaignIds?.has(campaign.id) ?? false;
   return {
     judged: true,
-    hidden: campaignHiddenFrom(viewer, campaign),
     outcomes: maySeeOutcomeOf(policy, byMe),
     play: recording === 'available' && mayPlayRecording(policy, { byMe, staffed }),
   };
@@ -420,7 +419,7 @@ function callShown(
   if (rowHiddenFrom(j.viewer, row.account_id, row.campaign_id, j.campaigns)) return false;
   if (!j.dispositionFiltered) return true;
   const campaign = row.campaign_id ? j.campaigns.get(row.campaign_id) ?? null : null;
-  return agentCallView(j.viewer, row.account_id, campaign, row.agent_user_id, 'no_call').outcomes;
+  return agentMaySeeOutcome(j.viewer, row.account_id, campaign, row.agent_user_id);
 }
 
 /**
