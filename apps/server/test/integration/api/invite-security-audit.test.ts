@@ -602,6 +602,46 @@ describe('(f) an invite token is single use and expires', () => {
     expect((await userRow(stub.id)).firebase_uid.startsWith(PENDING_UID_PREFIX)).toBe(true);
     expect((await getTestPool().query(`SELECT claimed_at FROM membership_invites WHERE id = $1`, [invite.id])).rows[0].claimed_at).toBeNull();
   });
+
+  it('a seat added after the route judged the address is judged again under the claim\'s lock (AX13)', async () => {
+    // The route reads the seats, then claims. A supervisor seat added in between (an
+    // Account access save) must still require the invited address: the claim itself
+    // re-reads the person's seats after locking their user row.
+    const ws = await workspace('f5');
+    const { stub, invite } = await stubInvite(ws);
+    await insertMembership({ user_id: stub.id, tenant_id: ws.tenant.id, account_id: ws.accountB.id, role: 'account_admin' });
+
+    const refused = await membershipInviteRepository.claimWithIdentity({
+      inviteId: invite.id, userId: stub.id, tenantId: ws.tenant.id,
+      identity: { uid: 'fb-f5', email: 'someone-else@corp.test', email_verified: true },
+      addressMatches: false,
+    });
+
+    expect(refused).toEqual({ ok: false, reason: 'address_required' });
+    expect((await userRow(stub.id)).firebase_uid.startsWith(PENDING_UID_PREFIX)).toBe(true);
+    expect((await getTestPool().query(`SELECT claimed_at FROM membership_invites WHERE id = $1`, [invite.id])).rows[0].claimed_at).toBeNull();
+
+    // The invited address still claims it.
+    const claimed = await membershipInviteRepository.claimWithIdentity({
+      inviteId: invite.id, userId: stub.id, tenantId: ws.tenant.id,
+      identity: { uid: 'fb-f5', email: stub.email, email_verified: true },
+      addressMatches: true,
+    });
+    expect(claimed.ok).toBe(true);
+  });
+
+  it('an agent-only person may still claim with another address under the claim\'s re-check', async () => {
+    const ws = await workspace('f6');
+    const { stub, invite } = await stubInvite(ws);
+    await insertMembership({ user_id: stub.id, tenant_id: ws.tenant.id, account_id: ws.accountB.id, role: 'agent' });
+
+    const claimed = await membershipInviteRepository.claimWithIdentity({
+      inviteId: invite.id, userId: stub.id, tenantId: ws.tenant.id,
+      identity: { uid: 'fb-f6', email: 'personal@corp.test', email_verified: true },
+      addressMatches: false,
+    });
+    expect(claimed.ok).toBe(true);
+  });
 });
 
 // ═══ (g) the auth chain on every authenticated route ════════════════════════
@@ -613,16 +653,21 @@ describe('(g) every authenticated invite/user route runs session → tenant cont
     .map((r) => `${r.method} ${r.url}`)
     .sort();
 
-  it('the authenticated route set is exactly the four this audit covers (a new route fails here)', () => {
+  it('the authenticated route set is exactly the six this audit covers (a new route fails here)', () => {
     expect([...new Set(authenticated())]).toEqual([
       'DELETE /users/:id/membership',
+      'GET /users/:id/access',
       'POST /invites/resend',
       'POST /users/invite',
+      'PUT /users/:id/access',
       'PUT /users/:id/role',
     ]);
   });
 
-  const ROUTES: { method: 'POST' | 'PUT' | 'DELETE'; url: string; permission: string; payload?: object }[] = [
+  const ROUTES: { method: 'GET' | 'POST' | 'PUT' | 'DELETE'; url: string; permission: string; payload?: object }[] = [
+    // A member's account access (docs/decisions.md AX4–AX8).
+    { method: 'GET', url: `/users/${randomUUID()}/access`, permission: 'user.manage_access' },
+    { method: 'PUT', url: `/users/${randomUUID()}/access`, permission: 'user.manage_access', payload: { scope: 'all', role: 'viewer' } },
     { method: 'POST', url: '/users/invite', permission: 'user.invite', payload: { email: 'x@corp.test', role: 'agent' } },
     { method: 'PUT', url: `/users/${randomUUID()}/role`, permission: 'user.update_role', payload: { role: 'viewer' } },
     { method: 'DELETE', url: `/users/${randomUUID()}/membership`, permission: 'user.remove' },
@@ -775,6 +820,25 @@ describe('(h) the public routes disclose nothing beyond status, except for a pen
     });
     expect(res.body).not.toContain('not.them@gmail.test');
     // Nothing spent, nothing bound.
+    expect((await inviteRows(membership.id))[0]).toMatchObject({ id: invite.id, claimed_at: null, revoked_at: null });
+  });
+
+  it('an agent seat\'s invitation still needs the invited address when the same person holds a supervisor seat elsewhere (B25 with several seats, AX10)', async () => {
+    // Claiming binds the PERSON, so every seat opens: an invitation issued on an agent seat
+    // must not let whoever holds a forwarded link walk into an `account_admin` seat in another
+    // account (added by a multi-account invite, or by Account access before the claim).
+    const ws = await workspace('h-b25-seats');
+    const { token, email, membership, invite, stub } = await stubInvite(ws, { role: 'agent' });
+    await insertMembership({ user_id: stub.id, tenant_id: ws.tenant.id, account_id: ws.accountB.id, role: 'account_admin' });
+    identity('tok-h-b25-seats', { uid: 'fb-h-b25-seats', email: 'forwarded@gmail.test', email_verified: true });
+
+    const page = await app.inject({ method: 'GET', url: `/invites/${encodeURIComponent(token)}` });
+    expect(page.json().invite.requires_matching_address).toBe(true);
+
+    const res = await claim(token, 'tok-h-b25-seats');
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ status: 'address_required', email });
     expect((await inviteRows(membership.id))[0]).toMatchObject({ id: invite.id, claimed_at: null, revoked_at: null });
   });
 });

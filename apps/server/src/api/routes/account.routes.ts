@@ -4,11 +4,15 @@ import { tenantContextMiddleware } from '../middleware/tenant-context.middleware
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
-import type { CreateAccountErrorCode } from '@magick-agency/contracts/api/platform/auth';
-import { createAccountSchema } from '../validators/account.validator.js';
+import type { MembershipRole } from '@magick-agency/db/models/membership.model';
+import { hasPermission } from '@magick-agency/contracts/rbac';
+import type { CreateAccountErrorCode, RenameAccountErrorCode } from '@magick-agency/contracts/api/platform/auth';
+import { createAccountSchema, renameAccountSchema } from '../validators/account.validator.js';
+import { isUuid } from '../../utils/uuid.js';
+import { invalidateAccountRecordCache } from '../../services/tenant-name-resolver.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { sendRefusal } from './helpers/refusal.js';
-import { createTenantAccount } from './helpers/create-account.js';
+import { createTenantAccount, renameTenantAccount } from './helpers/create-account.js';
 import { tenantWideSeatRefused } from './helpers/tenant-wide-seat.js';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../audit/platform/audit-actor.js';
@@ -17,9 +21,9 @@ import { createChildLogger } from '@magick-agency/observability';
 const log = createChildLogger({ component: 'account-routes' });
 
 /*
- * Accounts of the caller's tenant: list, the caller's own, and create. There is no
- * update or delete route: renaming and removing accounts are not console acts (the
- * contract has no `account.update` or `account.delete`).
+ * Accounts of the caller's tenant: list, the caller's own, create and rename. There is
+ * no delete route: removing an account is not a console act (the contract has no
+ * `account.delete`).
  */
 
 export async function accountRoutes(app: FastifyInstance): Promise<void> {
@@ -98,19 +102,25 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
    * `account.read` proves the caller's ROLE only, and `findByTenantId` has no
    * account predicate — so without the confinement below an account-scoped
    * `viewer` would get every sibling account's full row (`name`, `slug`,
-   * `settings`, `status`): an enumeration surface. An account-scoped caller
-   * (`membership.account_id !== null`) is therefore confined to their own
-   * account; a tenant-wide caller is unaffected. `GET /accounts/mine` already
-   * applies this same rule for a caller with no `account.read` at all — this
-   * mirrors it for one who does.
+   * `settings`, `status`): an enumeration surface. A caller with a tenant-wide
+   * seat gets every live account; anyone else gets the accounts their OWN seats
+   * point at, and nothing more.
+   *
+   * ── Every seat, not the selected one (AX11) ─────────────────────────────
+   * The confinement used to key off `request.membership`, the ONE seat this
+   * request runs under. The console asks without `X-Account-Id`, so that seat is
+   * the caller's oldest (`selectMembership`), and a supervisor or viewer with
+   * seats in two accounts and no tenant-wide seat saw one account in the
+   * switcher and could never reach the other. The list is the set of accounts
+   * the caller holds a seat in, read from their memberships as `/accounts/mine`
+   * does; the selected seat still decides the permission check above.
    */
   app.get('/', {
     preHandler: [requirePermission('account.read')],
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const callerAccountId = request.membership?.account_id ?? null;
-    const accounts = callerAccountId !== null
-      ? await accountRepository.findByIdInTenant(callerAccountId, request.tenantId!).then((a) => (a ? [a] : []))
-      : await accountRepository.findByTenantId(request.tenantId!);
+    // Only the accounts where the caller's seat may read accounts: an agent seat elsewhere is
+    // named by `/accounts/mine` (id and name), never handed a full account row here.
+    const accounts = await accountsOfCaller(request, (role) => hasPermission(role, 'account.read'));
     return reply.send({ accounts });
   });
 
@@ -158,30 +168,95 @@ export async function accountRoutes(app: FastifyInstance): Promise<void> {
       return reply.send({ accounts: [] });
     }
 
-    const memberships = await membershipRepository.findByUserAndTenant(request.user.id, request.tenantId!);
-
-    const isTenantWide = memberships.some((m) => m.account_id === null);
-    const accounts = isTenantWide
-      ? await accountRepository.findByTenantId(request.tenantId!)
-      : await accountRepository.findByIds(
-          [
-            ...new Set(
-              memberships
-                .map((m) => m.account_id)
-                .filter((id): id is string => id !== null),
-            ),
-          ],
-          request.tenantId!,
-        );
+    const accounts = await accountsOfCaller(request);
 
     return reply.send({
       accounts: accounts.map((a) => ({ id: a.id, name: a.name, tenant_id: a.tenant_id })),
     });
   });
 
-  /*
-   * No `PUT /accounts/:id` (`account.update`) or `DELETE /accounts/:id`
-   * (`account.delete`): neither permission is in the contract and no console page
-   * calls them.
+  /**
+   * PUT /accounts/:id — rename an account (`account.update`, tenant_admin+, AX1;
+   * decided by Manas 2026-12-17: Organisation admins and owners).
+   *
+   * A tenant-wide seat only, as for create (AA1): an admin whose seat is one
+   * account's runs that account, not the organisation's names. Same name rule as
+   * create (AA2), judged under the same tenant lock (`renameTenantAccount`), the
+   * account's own name excepted. 404 for an account that is not this tenant's or
+   * is deleted (one answer for both, so ids elsewhere cannot be probed).
+   *
+   * The cached account record and name are dropped, so log lines and the
+   * request's `accountName` read the new name at once rather than after the
+   * five-minute cache. Generated reports keep the name they were made with: a
+   * report run stores its rendered file, not a live name (AX2).
+   *
+   * No `DELETE /accounts/:id`: `account.delete` is not in the contract.
    */
+  app.put<{ Params: { id: string } }>('/:id', {
+    preHandler: [requirePermission('account.update')],
+  }, async (request, reply) => {
+    if (tenantWideSeatRefused(
+      request,
+      reply,
+      'Your admin access covers one account, not the whole organisation, so you cannot rename accounts. Ask an admin with access to the whole organisation.',
+    )) return reply;
+
+    const accountId = request.params.id;
+    if (!isUuid(accountId)) {
+      return reply.code(404).send({ error: 'Not Found', message: 'Account not found' });
+    }
+    const parsed = parseOr400(renameAccountSchema, request.body, reply, 'platform');
+    if (!parsed) return reply;
+    const { name } = parsed.data;
+    const tenantId = request.tenantId!;
+
+    const result = await renameTenantAccount(tenantId, accountId, name);
+    if (result.status === 'not_found') {
+      return reply.code(404).send({ error: 'Not Found', message: 'Account not found' });
+    }
+    if (result.status === 'name_taken') {
+      return sendRefusal<RenameAccountErrorCode>(
+        reply,
+        409,
+        'account_name_taken',
+        `There is already an account called "${name}" in this organisation.`,
+      );
+    }
+    if (result.status === 'unchanged') return reply.send({ account: result.account });
+
+    await invalidateAccountRecordCache(accountId);
+    log.info({ tenantId, accountId }, 'Account renamed');
+    platformAuditLogger.log({
+      tenant_id: tenantId,
+      account_id: accountId,
+      ...requestAuditActor(request),
+      action: 'account.renamed',
+      resource_type: 'account',
+      resource_id: accountId,
+      details: { from: result.previousName, to: result.account.name },
+      ip_address: request.ip,
+    });
+    return reply.send({ account: result.account });
+  });
+}
+
+/**
+ * The live accounts the caller holds a seat in (those `seatCounts` keeps): every account of the
+ * tenant for a tenant-wide seat, else the accounts their seats point at (AX11). Read from the
+ * caller's own memberships, never from the one seat the request selected.
+ *
+ * `request.tenantId` is proven the caller's by `tenantContextMiddleware`, and
+ * `findByIds` filters by it again: nothing in the schema stops a membership's
+ * `account_id` from pointing at another tenant's account, so the membership scoping
+ * and the account scoping are two separate locks, not one.
+ */
+async function accountsOfCaller(request: FastifyRequest, seatCounts: (role: MembershipRole) => boolean = () => true) {
+  if (!request.user) return [];
+  const memberships = (await membershipRepository.findByUserAndTenant(request.user.id, request.tenantId!))
+    .filter((m) => seatCounts(m.role));
+  if (memberships.some((m) => m.account_id === null)) {
+    return accountRepository.findByTenantId(request.tenantId!);
+  }
+  const ids = [...new Set(memberships.map((m) => m.account_id).filter((id): id is string => id !== null))];
+  return accountRepository.findByIds(ids, request.tenantId!);
 }

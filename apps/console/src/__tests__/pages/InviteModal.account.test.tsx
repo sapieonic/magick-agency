@@ -32,7 +32,7 @@ vi.mock('../../contexts/FeatureFlagsContext', () => ({
 }));
 
 import { InviteModal } from '../../pages/team/InviteModal';
-import { ALL_ACCOUNTS, inviteAccountId, inviterScope } from '../../pages/team/inviteScope';
+import { ALL_ACCOUNTS, SEVERAL_ACCOUNTS, inviteAccountId, inviterScope } from '../../pages/team/inviteScope';
 
 const TENANT = 'tenant-1';
 
@@ -241,5 +241,89 @@ describe('inviteScope', () => {
     expect(inviterScope([{ ...seat(null), status: 'revoked' as const }, seat('acct-1')], TENANT, null)).toEqual(account('acct-1'));
     expect(inviterScope([{ ...seat(null), tenant_id: 'tenant-2' }, seat('acct-1')], TENANT, null)).toEqual(account('acct-1'));
     expect(inviterScope([{ ...seat(null), status: 'revoked' as const }], TENANT, 'acct-1')).toEqual(unknown);
+  });
+});
+
+describe('InviteModal — several accounts at once (AX10)', () => {
+  it('offers "Several accounts…" to an organisation admin and sends each ticked account with its role', async () => {
+    setup();
+    fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
+
+    // The one Role field gives way to a role per account.
+    expect(screen.queryByLabelText('Role')).toBeNull();
+    expect(submitButton().disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Default'));
+    fireEvent.click(screen.getByLabelText('Renewals'));
+    fireEvent.change(screen.getByLabelText('Role in Renewals'), { target: { value: 'viewer' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(mocks.inviteUser).toHaveBeenCalled());
+    expect(mocks.inviteUser).toHaveBeenCalledWith(TENANT, {
+      email: 'sup@example.com',
+      role: 'account_admin',
+      accounts: [
+        { account_id: 'acct-1', role: 'account_admin' },
+        { account_id: 'acct-2', role: 'viewer' },
+      ],
+    });
+  });
+
+  it('does not offer it to someone held to one account', () => {
+    setup({ memberships: [seat('acct-1')], currentAccountId: 'acct-1' });
+    const options = [...(screen.getByLabelText('Account') as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).not.toContain(SEVERAL_ACCOUNTS);
+  });
+});
+
+describe('InviteModal — the hand-off follows the seat the invitation was issued on (AX10)', () => {
+  /** An agent seat ticked first, a supervisor seat second: the server issues on the supervisor's. */
+  async function inviteAgentThenSupervisor() {
+    setup();
+    fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
+    fireEvent.click(screen.getByLabelText('Default'));
+    fireEvent.change(screen.getByLabelText('Role in Default'), { target: { value: 'agent' } });
+    fireEvent.click(screen.getByLabelText('Renewals'));
+    fireEvent.click(submitButton());
+    return screen.findByTestId('invite-handoff');
+  }
+
+  const notSent = {
+    invite_email: { sent: false, reason: 'not_configured' },
+    sign_in_url: 'https://app.example.com/join/tok-1',
+  };
+
+  it('reads the issued seat from the response: the exact-address line, no agent note', async () => {
+    mocks.inviteUser.mockResolvedValue({
+      ...notSent,
+      membership: { id: 'm-2', account_id: 'acct-2', role: 'account_admin' },
+    });
+    const lead = await inviteAgentThenSupervisor();
+
+    expect(lead.textContent).toContain('They have to accept it signed in as this exact address.');
+    expect(screen.queryByTestId('agent-dialer-note')).toBeNull();
+    expect(screen.queryByTestId('agent-dialer-gated-note')).toBeNull();
+  });
+
+  it('without the seat in the response, takes the strongest one ticked, as the server does', async () => {
+    mocks.inviteUser.mockResolvedValue(notSent);
+    const lead = await inviteAgentThenSupervisor();
+
+    expect(mocks.inviteUser).toHaveBeenCalledWith(TENANT, expect.objectContaining({ role: 'account_admin' }));
+    expect(lead.textContent).toContain('They have to accept it signed in as this exact address.');
+    expect(screen.queryByTestId('agent-dialer-note')).toBeNull();
+  });
+});
+
+describe('InviteModal — seats that could not be added (AX10)', () => {
+  it('says which accounts were not added, by name', async () => {
+    mocks.inviteUser.mockResolvedValue({ invite_email: { sent: true }, accounts_not_added: ['acct-2'] });
+    setup();
+    fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
+    fireEvent.click(screen.getByLabelText('Default'));
+    fireEvent.click(screen.getByLabelText('Renewals'));
+    fireEvent.click(submitButton());
+
+    expect((await screen.findByTestId('invite-accounts-not-added')).textContent)
+      .toBe('We couldn’t add them to Renewals. Add those from Account access once they’ve joined.');
   });
 });

@@ -295,6 +295,15 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // creation; `details` carry `{ name, slug }`. An account a super admin creates is
   // recorded in `super_admin_audit_log` (`create_account`), not here.
   'account.created',
+  // An organisation admin renamed an account (`PUT /accounts/:id`, AX1). Filed under the
+  // account; `details` carry `{ from, to }`.
+  'account.renamed',
+  // Who changed which accounts a member opens (`PUT /users/:id/access`, AX9). Filed under the
+  // member's seat set (`resource_type` `membership`, `resource_id` the member's user id), once
+  // per affected account (each account's admins read their own trail) and once with no account
+  // for an organisation-wide seat; `details` carry `{ user_id, from, to }`, each a list of
+  // `{ account_id, account_name, role }` (`account_id` null for "All accounts").
+  'user.access_changed',
   // Tenant access (docs/tenant-access.md TA12): a super admin put the tenant's account on hold,
   // changed the hold's text, or restored it. The SYSTEM actor (a super admin is not a platform
   // user), filed under the tenant (`resource_id` is the tenant id, no account); `details` carry
@@ -355,6 +364,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'membership_invite',
   // An account of the tenant (`accounts.id`).
   'account',
+  // A member's seats in the tenant, by their user id (`user.access_changed`, AX9).
+  'membership',
   // The tenant itself (`tenants.id`): its account access (docs/tenant-access.md TA12).
   'tenant',
 ] as const;

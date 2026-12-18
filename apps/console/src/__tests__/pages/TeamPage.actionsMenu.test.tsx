@@ -32,6 +32,15 @@ vi.mock('../../api/users', () => ({
   removeUserMembership: mocks.removeUserMembership,
 }));
 vi.mock('../../analytics/events', () => ({ trackSetupEvent: vi.fn() }));
+// The panel itself is MemberAccessModal.test.tsx's; here only that the menu opens it.
+vi.mock('../../pages/team/MemberAccessModal', () => ({
+  MemberAccessModal: ({ member, onSaved }: { member: TenantMember; onSaved: (m: string) => void }) => (
+    <div data-testid="access-panel">
+      Access for {member.user.email}
+      <button type="button" onClick={() => onSaved('Saved abhisek.d’s account access.')}>save stub</button>
+    </div>
+  ),
+}));
 
 import TeamPage from '../../pages/team/TeamPage';
 import { ROLE_DESCRIPTIONS } from '../../pages/team/teamRoles';
@@ -406,5 +415,41 @@ describe('TeamPage — roles say what they can do', () => {
     expect(screen.getByText(/viewers and operators see campaigns and results and can take calls too \(the two roles are the same today\)/)).toBeTruthy();
     expect(screen.getByText(/join your organisation/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/workspace/);
+  });
+});
+
+describe('TeamPage — Account access (AX4)', () => {
+  const openMenu = () => fireEvent.click(screen.getByRole('button', { name: 'Member actions' }));
+
+  it('offers Account access to an organisation admin and opens the panel for that member', () => {
+    render(<MemoryRouter><TeamPage /></MemoryRouter>);
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Account access' }));
+
+    expect(screen.getByTestId('access-panel').textContent).toContain('abhisek.d@example.com');
+  });
+
+  it('says it was saved, where the table is, once the panel saves', () => {
+    render(<MemoryRouter><TeamPage /></MemoryRouter>);
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Account access' }));
+    fireEvent.click(screen.getByRole('button', { name: 'save stub' }));
+
+    expect(screen.queryByTestId('access-panel')).toBeNull();
+    expect(screen.getByTestId('team-notice').textContent).toBe('Saved abhisek.d’s account access.');
+  });
+
+  it('offers a supervisor Account access for an agent, not for a viewer', () => {
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', role: 'account_admin', accounts: [] });
+    mocks.usePermission.mockImplementation((p: string) => p === 'user.manage_access');
+    mocks.useTeam.mockReturnValue({ members: [makeMember({ role: 'agent' })], loading: false, error: null, reload: vi.fn() });
+    const view = render(<MemoryRouter><TeamPage /></MemoryRouter>);
+    openMenu();
+    expect(screen.getByRole('menuitem', { name: 'Account access' })).toBeTruthy();
+    view.unmount();
+
+    mocks.useTeam.mockReturnValue({ members: [makeMember({ role: 'viewer' })], loading: false, error: null, reload: vi.fn() });
+    render(<MemoryRouter><TeamPage /></MemoryRouter>);
+    expect(screen.queryByRole('button', { name: 'Member actions' })).toBeNull();
   });
 });

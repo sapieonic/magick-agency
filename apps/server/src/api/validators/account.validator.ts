@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ACCOUNT_NAME_MAX_LENGTH, type CreateAccountBody } from '@magick-agency/contracts/api/platform/auth';
+import { ACCOUNT_NAME_MAX_LENGTH, type CreateAccountBody, type RenameAccountBody } from '@magick-agency/contracts/api/platform/auth';
 
 /**
  * A name people pick from a list (AA2): trimmed before its length is checked, so "   " is empty,
@@ -27,3 +27,8 @@ export function visibleNameSchema(max: number, what: string) {
 export const createAccountSchema = z.object({
   name: visibleNameSchema(ACCOUNT_NAME_MAX_LENGTH, 'Account name'),
 }) satisfies z.ZodType<CreateAccountBody>;
+
+/** The body of `PUT /accounts/:id` (`RenameAccountBody`, AX1): the create's name rule. */
+export const renameAccountSchema = z.object({
+  name: visibleNameSchema(ACCOUNT_NAME_MAX_LENGTH, 'Account name'),
+}) satisfies z.ZodType<RenameAccountBody>;

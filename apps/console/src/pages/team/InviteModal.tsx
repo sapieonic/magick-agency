@@ -11,13 +11,20 @@ import {
   useInviteSubmission,
   type InviteRole,
 } from './inviteForm';
+import { AccountSeatsPicker } from './AccountSeatsPicker';
+import type { AccessRole } from '../../types/team';
 import {
   ALL_ACCOUNTS,
+  SEVERAL_ACCOUNTS,
   inviteAccountId,
   inviterScope,
   type InviteAccountChoice,
 } from './inviteScope';
+import { INVITE_ROLES } from './teamRoles';
 import styles from './TeamPage.module.css';
+
+/** The roles an invite seat may carry, highest first (the server takes `account_admin` and below). */
+const INVITE_SEAT_ROLES = INVITE_ROLES.map((r) => r.value as AccessRole);
 
 export interface InviteModalProps {
   /** Dismiss without having created anything. */
@@ -78,11 +85,26 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
     if (!submitting) onClose();
   };
 
+  /** The accounts ticked under "Several accounts", each with its role (AX10). */
+  const [seats, setSeats] = useState<Record<string, AccessRole>>({});
+  const several = accountChoice === SEVERAL_ACCOUNTS;
+  const severalSeats = Object.entries(seats).map(([account_id, seatRole]) => ({
+    account_id,
+    role: seatRole as InviteRole,
+  }));
+
   const chosenAccountId = inviteAccountId(accountChoice);
-  const accountChosen = chosenAccountId !== null;
+  const accountChosen = several ? severalSeats.length > 0 : chosenAccountId !== null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (several) {
+      if (severalSeats.length === 0) return;
+      // The server issues the invitation on the strongest seat, not the first ticked; the
+      // submission takes that role (`strongestSeat`) and the hand-off the seat it answers with.
+      void submit({ email, role, accountId: undefined, accounts: severalSeats });
+      return;
+    }
     // Never sent without an explicit account: an absent `account_id` is every account.
     if (chosenAccountId === null) return;
     void submit({ email, role, accountId: chosenAccountId });
@@ -92,6 +114,13 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
     return (
       /* Overlay click, Escape and the close button all finish the hand-off. */
       <Modal open size="sm" onClose={onInvited} title={inviteHandoffTitle(created)}>
+        {(created.result.accounts_not_added?.length ?? 0) > 0 && (
+          <p className={styles.accessWarning} role="status" data-testid="invite-accounts-not-added">
+            We couldn’t add them to {created.result.accounts_not_added!
+              .map((id) => accounts.find((a) => a.id === id)?.name ?? 'one account')
+              .join(', ')}. Add those from Account access once they’ve joined.
+          </p>
+        )}
         <InviteHandoff created={created} />
         <div className={styles.modalFooter}>
           <button type="button" className="btn-primary" onClick={onInvited} data-autofocus="true">
@@ -117,10 +146,12 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
             data-autofocus="true"
           />
         </div>
-        <div className="form-group">
-          <label htmlFor="invite-role">Role</label>
-          <InviteRoleSelect id="invite-role" value={role} onChange={setRole} />
-        </div>
+        {!several && (
+          <div className="form-group">
+            <label htmlFor="invite-role">Role</label>
+            <InviteRoleSelect id="invite-role" value={role} onChange={setRole} />
+          </div>
+        )}
         <div className="form-group">
           <label htmlFor="invite-account">Account</label>
           <select
@@ -142,15 +173,31 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
               </option>
             ))}
             {scope.kind === 'tenant' && <option value={ALL_ACCOUNTS}>All accounts (whole organisation)</option>}
+            {scope.kind === 'tenant' && offeredAccounts.length > 1 && (
+              <option value={SEVERAL_ACCOUNTS}>Several accounts…</option>
+            )}
           </select>
           <p id="invite-account-hint" className={styles.fieldHint}>
             {scopeUnknown
               ? 'Your access covers particular accounts rather than the whole organisation, and this invite can’t tell which one it may use. Ask an admin with access to the whole organisation to send it.'
               : scopedTo
               ? 'You can invite people to your own account only.'
+              : several
+              ? 'Tick each account they’ll work in and choose their role there. One invitation covers them all.'
               : 'The account they’ll work in. Choose “All accounts” only for someone who should reach every account.'}
           </p>
         </div>
+        {several && (
+          <AccountSeatsPicker
+            idPrefix="invite-seat"
+            accounts={offeredAccounts}
+            seats={seats}
+            roles={INVITE_SEAT_ROLES}
+            defaultRole={role}
+            onChange={setSeats}
+            disabled={submitting}
+          />
+        )}
         {error && <p className="error-text">{error}</p>}
         <div className={styles.modalFooter}>
           <button type="button" className="btn-secondary" onClick={close} disabled={submitting}>

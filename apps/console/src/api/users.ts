@@ -1,5 +1,11 @@
 import { ENDPOINTS } from '../config';
-import type { InviteUserInput, InviteUserResult, UpdateRoleInput } from '../types/team';
+import type {
+  InviteUserInput,
+  InviteUserResult,
+  MemberAccessResponse,
+  UpdateMemberAccessBody,
+  UpdateRoleInput,
+} from '../types/team';
 import { apiFetch } from './client';
 
 /**
@@ -29,4 +35,25 @@ export function removeUserMembership(tenantId: string, userId: string): Promise<
   return apiFetch(ENDPOINTS.users.membership(userId), {
     method: 'DELETE',
   }, tenantId);
+}
+
+/**
+ * A member's account access as the caller may see it (`GET /users/:id/access`, AX8).
+ * Sent with the account in view, so a supervisor is judged on that account's seat.
+ */
+export function getMemberAccess(tenantId: string, accountId: string | null, userId: string): Promise<MemberAccessResponse> {
+  return apiFetch(ENDPOINTS.users.access(userId), {}, tenantId, accountId ?? undefined);
+}
+
+/** Replace a member's account access in one save (`PUT /users/:id/access`, AX4). */
+export function updateMemberAccess(
+  tenantId: string,
+  accountId: string | null,
+  userId: string,
+  body: UpdateMemberAccessBody,
+): Promise<MemberAccessResponse> {
+  return apiFetch(ENDPOINTS.users.access(userId), {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  }, tenantId, accountId ?? undefined);
 }

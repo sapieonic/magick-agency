@@ -307,3 +307,87 @@
     min-width: 140px;
   }
 }
+
+/* ── Account access (the panel and the invite's "Several accounts") ── */
+
+.scopeChoices {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  border: 0;
+  padding: 0;
+}
+
+.scopeChoice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.seatList {
+  display: grid;
+  margin: 0 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.seatRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.seatRow:last-child {
+  border-bottom: 0;
+}
+
+.seatName {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.seatNameOff {
+  color: var(--text-muted);
+}
+
+.seatRow select {
+  width: auto;
+  min-width: 150px;
+}
+
+.accessWarning {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--warning);
+  border-radius: 6px;
+  background: var(--bg-tertiary);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-primary);
+}
+
+.accessNote {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 480px) {
+  .seatRow {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .seatRow select {
+    grid-column: 2;
+    width: 100%;
+  }
+}

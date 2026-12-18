@@ -10,7 +10,6 @@ import { sendRevocationCacheUnavailable } from '../../cache/revocation-unavailab
 import { inviteUserSchema, updateRoleSchema } from '../validators/user.validator.js';
 import { canManageRole, ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
 import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/membership.model';
-import { agencyCampaignAgentRepository } from '@magick-agency/db/repositories/agency-campaign-agent.repository';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../audit/platform/audit-actor.js';
 // The invite's write, the guarded invitation and the shared refusals
@@ -25,24 +24,11 @@ import { settledValue } from './helpers/settled.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { ADDRESS_REBOUND_DURING_INVITE } from '../../auth/firebase-identity.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
-import { returnContactsOnUnstaff } from '../../agency/assignment/unstaff.js';
+import { closeAgencyStaffing } from './helpers/close-agency-staffing.js';
+import { registerUserAccessRoutes } from './user/access.js';
+import { canManageExistingRole } from '../../rbac/account-access.js';
 
 const log = createChildLogger({ component: 'user-routes' });
-
-/**
- * Whether the caller may act on a membership that already exists.
- *
- * Invite only checks the NEW role (`canManageRole`). Update and delete must
- * also check the CURRENT role, otherwise a tenant_admin assigning `viewer`
- * (below them) can demote a tenant_owner or a peer admin. Co-owners are the
- * one equal-role exception: `canManageRole` is strictly-higher and there is
- * no role above `tenant_owner`, so without it an owner could not step another
- * owner down or remove them. Last-owner and self-removal stay at the route.
- */
-function canManageExistingRole(callerRole: MembershipRole, targetRole: MembershipRole): boolean {
-  return canManageRole(callerRole, targetRole)
-    || (callerRole === 'tenant_owner' && targetRole === 'tenant_owner');
-}
 
 /**
  * The one membership `PUT /:id/role` and `DELETE /:id/membership` act on.
@@ -78,157 +64,6 @@ function primaryMembership(memberships: MembershipRecord[]): MembershipRecord | 
 }
 
 /**
- * Why an offboarding closes someone's agency staffing, and why it may fail.
- *
- * ── The leak ───────────────────────────────────────────────────────────────
- * Removing a membership and dropping a cache key does not touch
- * `agency_campaign_agents`, and nothing else calls a bulk unassign, so without
- * this a departed agent would stay on every supervisor's staffing list forever,
- * still resolving to a name and an email through
- * `GET /proxy/agency/campaigns/:id/agents` (which reads `users`, a table the
- * membership removal does not touch either). A role change away from `agent`
- * would leave the same residue.
- *
- * ── Closing a staffing row REVOKES NOTHING, which is what makes this safe to do
- *    automatically ─────────────────────────────────────────────────────────
- * Staffing is not authorization. The module header of
- * `proxy-agency-staffing.routes.ts` says so at length: whether a station join is
- * allowed at all is `agency.station.connect`'s, and the membership change is what
- * takes that away. A row here decides where an agent is SENT by default and narrows
- * which campaigns they may START a session on (`not_staffed`); it grants nothing, so
- * closing it takes nothing away. So this is tidying a staffing list on a
- * decision somebody already made, not an access change of its own, and it needs no
- * confirmation and no separate permission.
- *
- * Read the other way, that is also why the failure is survivable: a stale staffing
- * row cannot let anybody dial anything.
- *
- * ── Never throws ───────────────────────────────────────────────────────────
- * Every caller has already made the authoritative change. See the ordering
- * comments at each call site.
- */
-async function closeAgencyStaffing(
-  request: FastifyRequest,
-  targetUserId: string,
-  reason: 'membership_removed' | 'role_changed_from_agent',
-): Promise<void> {
-  try {
-    /**
-     * Scoped to the CALLER's account when they are account-scoped, so the side
-     * effect of an offboarding cannot reach further than the offboarding itself
-     * was allowed to. `PUT /:id/role` and `DELETE /:id/membership` already confine
-     * WHICH membership an account-scoped caller may change (filter-then-pick on
-     * `request.membership.account_id`, above); without this, the confinement was
-     * undermined by its own tidy-up — an account_admin scoped to account A could
-     * remove a user from A and, as a side effect nobody asked for, close that
-     * user's staffing on every campaign in sibling accounts B and C too. A
-     * tenant-wide caller (`callerAccountId === null`) is unrestricted, exactly as
-     * before this fix.
-     */
-    const callerAccountId = request.membership?.account_id ?? null;
-    const closed = callerAccountId !== null
-      ? await agencyCampaignAgentRepository.closeAllForUser(
-        request.tenantId!,
-        targetUserId,
-        callerAccountId,
-      )
-      : await agencyCampaignAgentRepository.closeAllForUser(
-        request.tenantId!,
-        targetUserId,
-      );
-    if (closed.length === 0) return;
-
-    log.info(
-      {
-        tenantId: request.tenantId,
-        targetUserId,
-        actingUserId: request.user?.id,
-        closed: closed.length,
-        reason,
-      },
-      'Closed agency campaign staffing on offboarding',
-    );
-
-    for (const row of closed) {
-      /**
-       * The SAME action a supervisor's manual unassign writes
-       * (`agency_campaign_agent.unassigned`), one row per closed assignment, so a
-       * staffing change has one shape in the trail however it was caused — and so
-       * the merged campaign activity view (`agency-activity.ts`) picks these up
-       * with no new vocabulary entry and no client change.
-       *
-       * `reason` in `details` is what distinguishes them. Without it a supervisor
-       * reading the trail sees their whole roster quietly unstaffed by an admin
-       * who was, as far as that screen could say, editing staffing — when in fact
-       * somebody left the workspace. The trail has to explain WHY staffing changed
-       * or it invites exactly the wrong conclusion.
-       *
-       * `resource_id` is the ASSIGNMENT id, not the campaign id — the mistake
-       * `unassign`'s docstring records, and the reason `closeAllForUser` returns
-       * rows rather than a count. `user_id` is the ACTOR (who offboarded them),
-       * matching every other audit row on this feature; the person unstaffed is in
-       * `details`.
-       *
-       * ── `account_id` is the ASSIGNMENT's, not the actor's ─────────────────
-       * A tenant-wide caller's close reaches assignments across EVERY account in
-       * the tenant (an account-scoped caller's close is narrowed above, but the
-       * closed row's OWN account is still what gets stamped, never the caller's),
-       * and `GET /audit-log` is account-scoped: `auditAccountScope` confines an
-       * account-scoped membership to rows stamped with its own account. Stamping
-       * `request.accountId` put a whole tenant's worth of rows under whichever
-       * account the offboarding admin happened to have selected, so the
-       * `account_admin` whose roster had just changed saw nothing — and this route
-       * floors at `tenant_admin`, for whom omitting `X-Account-Id` is entirely
-       * legal, in which case every row was account-less and no account-scoped
-       * admin saw any of it. The account travels back with each closed row so the
-       * trail lands where the change actually happened.
-       *
-       * A NULL is left NULL rather than back-filled from the actor. The column
-       * records the account context the assignment was MADE in and a tenant-level
-       * member writes NULL, so there is no account to file such a row under —
-       * inventing one would be the same wrong answer this fixes, one row at a time.
-       */
-      platformAuditLogger.log({
-        tenant_id: request.tenantId!,
-        ...(row.account_id ? { account_id: row.account_id } : {}),
-        ...requestAuditActor(request),
-        action: 'agency_campaign_agent.unassigned',
-        resource_type: 'agency_campaign_agent',
-        resource_id: row.id,
-        campaign_id: row.campaign_id,
-        details: { campaign_id: row.campaign_id, user_id: targetUserId, reason },
-      });
-    }
-
-    // CA6: their open contacts on those campaigns follow each campaign's `on_unstaff`, in one
-    // statement over every campaign closed above (so the same tenant/account scope). The
-    // history rows' actor is NULL (a membership change, not a supervisor's move); the audit
-    // rows name the admin. Never throws.
-    await returnContactsOnUnstaff({
-      tenantId: request.tenantId!,
-      userId: targetUserId,
-      campaignIds: closed.map((r) => r.campaign_id),
-      eventActorUserId: null,
-      actor: requestAuditActor(request),
-      cause: reason,
-    });
-  } catch (err) {
-    // Logged at ERROR — it is a real fault and leaves rows to clean up — but
-    // swallowed, because the caller's authoritative change has already committed
-    // and re-raising would report a failure for work that succeeded.
-    log.error(
-      {
-        tenantId: request.tenantId,
-        targetUserId,
-        reason,
-        err: err instanceof Error ? err.message : String(err),
-      },
-      'Could not close agency campaign staffing after an offboarding; membership change stands',
-    );
-  }
-}
-
-/**
  * Refuse when the caller's membership is account-scoped and disagrees with a
  * target account id.
  *
@@ -250,6 +85,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.addHook('preHandler', sessionMiddleware);
   app.addHook('preHandler', tenantContextMiddleware);
 
+  // A member's account access: GET and PUT /users/:id/access (AX4–AX9).
+  registerUserAccessRoutes(app);
+
   /**
    * POST /users/invite — invite user by email (account_admin+)
    * Creates a placeholder membership. User activates on first Firebase login.
@@ -260,12 +98,27 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const parsed = parseOr400(inviteUserSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
 
-    const { email, role, account_id } = parsed.data;
+    const { email, accounts } = parsed.data;
+    /**
+     * The seats this invitation writes (AX10): `accounts` lists several, each with its
+     * role; otherwise one, in `account_id` or organisation-wide. The first seat is the
+     * one the invitation (token, email) is issued on, so they are ordered strongest role
+     * first: the invitation's role is what the mail and the join page show, and whether the
+     * invited address is required is judged on that seat (AX13). The others are seats on
+     * the same person, so one claim opens them all (a claim binds the user, not a seat).
+     */
+    const seats: Array<{ account_id: string | null; role: MembershipRole }> = accounts
+      ? accounts
+        .map((a) => ({ account_id: a.account_id, role: a.role as MembershipRole }))
+        // Stable: seats of equal role keep the order they were given in.
+        .sort((a, b) => (ROLE_HIERARCHY[b.role] ?? 0) - (ROLE_HIERARCHY[a.role] ?? 0))
+      : [{ account_id: parsed.data.account_id ?? null, role: parsed.data.role as MembershipRole }];
+    const { account_id, role } = seats[0]!;
 
-    // Check that inviter can manage the target role
+    // Check that inviter can manage every role given.
     // Fails closed without a membership rather than relying on
     // `requirePermission` having run first.
-    if (!request.membership || !canManageRole(request.membership.role, role as MembershipRole)) {
+    if (!request.membership || seats.some((s) => !canManageRole(request.membership!.role, s.role))) {
       return reply.code(403).send({ error: 'Forbidden', message: 'Cannot invite with a role equal to or above your own' });
     }
 
@@ -277,7 +130,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * `account_admin` hand out access wider than their own, which
      * `canManageRole` alone cannot catch (it only compares ROLES).
      */
-    if (accountScopeMismatch(request, account_id ?? null)) {
+    if (seats.some((s) => accountScopeMismatch(request, s.account_id))) {
       return reply.code(403).send({
         error: 'Forbidden',
         message: 'account_id must match your account-scoped membership',
@@ -315,13 +168,14 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
      * and are answered in this order (`settledValue`): an account refusal still
      * comes before anything the address lookup found or threw.
      */
+    const seatAccountIds = seats.map((s) => s.account_id).filter((id): id is string => id !== null);
     const [accountRead, resolvedRead] = await Promise.allSettled([
-      account_id ? accountRepository.findByIdInTenant(account_id, request.tenantId!) : Promise.resolve(null),
+      Promise.all(seatAccountIds.map((id) => accountRepository.findByIdInTenant(id, request.tenantId!))),
       userRepository.resolveByProvenEmail(email),
     ]);
-    if (account_id) {
-      const targetAccount = settledValue(accountRead);
-      if (!targetAccount) {
+    if (seatAccountIds.length > 0) {
+      const found = settledValue(accountRead);
+      if (found.some((a) => !a)) {
         return reply.code(400).send({
           error: 'Bad Request',
           message: 'account_id does not belong to this organisation.',
@@ -396,6 +250,15 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send(unverifiedAddressHolderBody('send the invitation again'));
     }
 
+    // Several seats: refuse before writing any if the person already holds one of them,
+    // so a 409 never leaves half an invitation behind.
+    if (seats.length > 1 && resolved.status === 'found') {
+      const held = await membershipRepository.findByUserAndTenant(resolved.user.id, request.tenantId!);
+      if (seats.some((s) => held.some((m) => m.account_id === s.account_id))) {
+        return reply.code(409).send({ error: 'Conflict', message: 'User already has a membership in one of these accounts' });
+      }
+    }
+
     // The write itself — find-or-stub, then create or reactivate, each write guarded
     // against a concurrent claim (`requireProvenEmail`) — is `inviteMember`'s; it
     // carries the reasoning. Every refusal below means nothing was written.
@@ -429,6 +292,35 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(409).send({ error: 'Conflict', message: 'User already has a membership in this context' });
     }
     const { membership, user } = invited;
+
+    /**
+     * The other seats (AX10), on the person the first seat resolved or created, so a
+     * fresh invitee gets one stub user and not one per account. Each is written as the
+     * first was (`inviteMember`, guarded against a concurrent claim); one that lands on a
+     * seat someone added meanwhile is skipped, and one refused for a rebound address
+     * stops here: the seats already written stand, as the first one does, and the
+     * invitation below still covers them.
+     */
+    const extraSeats = [];
+    const seatsNotAdded: Array<string | null> = [];
+    for (const seat of seats.slice(1)) {
+      const more = await inviteMember({
+        tenantId: request.tenantId!,
+        email,
+        role: seat.role,
+        accountId: seat.account_id,
+        invitedBy: request.user?.id,
+        resolved: { status: 'found', user },
+      });
+      if (more.status === 'invited') extraSeats.push(more.membership);
+      else if (more.status !== 'already_member') seatsNotAdded.push(seat.account_id);
+    }
+    if (seatsNotAdded.length > 0) {
+      log.warn(
+        { tenantId: request.tenantId, missing: seatsNotAdded.length },
+        'Invite to several accounts: some seats were not written (the address changed hands meanwhile)',
+      );
+    }
 
     // A new account-scoped seat for someone already in the tenant (a tenant-wide admin invited as
     // an account's viewer) is the membership the tenant context now picks in that account: the
@@ -515,6 +407,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       details: {
         membership_id: membership.id,
         role,
+        ...(extraSeats.length > 0
+          ? { seats: [membership, ...extraSeats].map((m) => ({ account_id: m.account_id, role: m.role })) }
+          : {}),
         resend: false,
         email_sent: inviteEmail.sent,
         ...(inviteEmail.sent ? {} : { email_reason: inviteEmail.reason }),
@@ -528,6 +423,10 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       // which reads `user.email` and the role it sent) are unaffected; a client
       // that ignores the two new keys behaves exactly as it does today.
       membership,
+      /** Every seat written, the first included (AX10). */
+      memberships: [membership, ...extraSeats],
+      /** Accounts asked for whose seat could not be written; absent when every seat was. */
+      ...(seatsNotAdded.length > 0 ? { accounts_not_added: seatsNotAdded } : {}),
       user: { id: user.id, email: user.email },
       /**
        * Whether the invitee was actually told. This is the field the customer UI

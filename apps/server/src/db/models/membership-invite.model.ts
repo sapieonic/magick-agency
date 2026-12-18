@@ -9,7 +9,10 @@ import type { MembershipRole } from '@magick-agency/db/models/membership.model';
  * unauthenticated recipient ("this invitation is for you@example.com, as an
  * Agent"), and a join would silently rewrite the page somebody is reading to
  * match a role change made after the mail left. The membership is the live fact;
- * this row is the record of what was offered.
+ * this row is the record of what was offered. One exception: when an access save revokes the
+ * seat of someone who has never signed in, the invitation moves to a seat that remains and
+ * takes its role (`membershipRepository.replaceAccess`, AX15), so the page names the seat the
+ * link now opens.
  *
  * ── `email` is NOT the claim key, and that is the whole point ───────────────
  * The claim resolves the user through `membership_id → memberships.user_id`.
@@ -78,6 +81,15 @@ export type ClaimInviteResult =
    * for each.
    */
   | { ok: false; reason: 'already_claimed' }
+  /**
+   * The person now holds a seat whose role must be claimed with the invited address (B25,
+   * AX13), and the claimant signed in with another. Judged again INSIDE the claim's
+   * transaction, after the person's user row is locked: the route's own check reads the
+   * seats before that lock, and an Account access save (AX4, which locks the same row
+   * first) could add a supervisor seat in between. The claim is rolled back, so the
+   * invitation stays outstanding.
+   */
+  | { ok: false; reason: 'address_required' }
   /**
    * The conditional UPDATE matched nothing because the invite was REVOKED —
    * in practice a `POST /invites/resend` that landed between this route's read

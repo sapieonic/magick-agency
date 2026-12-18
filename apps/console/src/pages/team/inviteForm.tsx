@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { inviteRequiresMatchingAddress } from '@magick-agency/contracts/rbac';
+import { ROLE_HIERARCHY, inviteRequiresMatchingAddress } from '@magick-agency/contracts/rbac';
 import { useGovernance } from '../../contexts/GovernanceContext';
 import { useFeatureFlags } from '../../contexts/FeatureFlagsContext';
 import { dialerOn } from '../../utils/consoleNav';
@@ -49,6 +49,29 @@ export interface InviteRequest {
   role: InviteRole;
   /** The account to put them in; `undefined` for every account (a tenant-wide seat). */
   accountId: string | undefined;
+  /** Several accounts, each with its role (AX10); `accountId` is ignored then. */
+  accounts?: InviteUserInput['accounts'];
+}
+
+/**
+ * The seat an invitation to several accounts is issued on: the strongest, as `POST /users/invite`
+ * picks it (sorted by `ROLE_HIERARCHY`, stable, so equal roles keep the order given). Only the
+ * fallback for a response that does not name its seat: the hand-off reads `result.membership`.
+ */
+export function strongestSeat<T extends { role: InviteRole }>(seats: readonly T[]): T | undefined {
+  return [...seats].sort((a, b) => ROLE_HIERARCHY[b.role] - ROLE_HIERARCHY[a.role])[0];
+}
+
+const INVITE_ROLE_VALUES = new Set<string>(INVITE_ROLES.map((r) => r.value));
+
+/**
+ * The role the invitation was issued on: the server's answer when it names one an invite may
+ * carry, else the role asked for. With several accounts that is not the first ticked: the server
+ * issues on the strongest seat, and the hand-off's address rule and agent note follow that role.
+ */
+function issuedRole(result: InviteUserResult | undefined, asked: InviteRole): InviteRole {
+  const role = result?.membership?.role;
+  return role && INVITE_ROLE_VALUES.has(role) ? role as InviteRole : asked;
 }
 
 /**
@@ -62,14 +85,22 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
 
-  const submit = async ({ email, role, accountId }: InviteRequest): Promise<void> => {
+  const submit = async ({ email, role, accountId, accounts }: InviteRequest): Promise<void> => {
     const invitedEmail = email.trim();
     if (!tenantId || !invitedEmail || submitting) return;
     setSubmitting(true);
     setError(null);
+    const several = accounts && accounts.length > 0 ? accounts : null;
+    // With several accounts, `role` is the strongest seat's, the one the server issues on.
+    const askedRole = several ? strongestSeat(several)!.role : role;
     try {
-      const result = await inviteUser(tenantId, { email: invitedEmail, role, account_id: accountId });
-      trackSetupEvent('team_invite_sent', { role, account_scoped: Boolean(accountId) });
+      const result = await inviteUser(
+        tenantId,
+        several
+          ? { email: invitedEmail, role: askedRole, accounts: several }
+          : { email: invitedEmail, role, account_id: accountId },
+      );
+      trackSetupEvent('team_invite_sent', { role: askedRole, account_scoped: Boolean(accountId) || Boolean(accounts?.length) });
       onCreated?.();
       /*
         `result ?? {}` because `apiFetch` returns `undefined` for a 204 and this
@@ -79,11 +110,11 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
         page down AFTER the membership had been written, which is the one moment
         the inviter most needs to be told what happened.
       */
-      setCreated({ email: invitedEmail, role, result: result ?? {} });
+      setCreated({ email: invitedEmail, role: issuedRole(result, askedRole), result: result ?? {} });
     } catch (err) {
       trackSetupEvent('team_invite_failed', {
-        role,
-        account_scoped: Boolean(accountId),
+        role: askedRole,
+        account_scoped: Boolean(accountId) || Boolean(accounts?.length),
         reason: getInviteFailureReason(err),
       });
       setError(err instanceof Error ? err.message : 'Failed to send invite');

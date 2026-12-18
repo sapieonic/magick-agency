@@ -113,6 +113,28 @@ export const CREATE_ACCOUNT_ERROR_CODES = [
 export type CreateAccountErrorCode = (typeof CREATE_ACCOUNT_ERROR_CODES)[number];
 
 /**
+ * `PUT /accounts/:id` (floor `account.update`, a tenant-wide membership): rename one of
+ * the caller's tenant's accounts (decision AX1). The same name rules as a create (AA2):
+ * trimmed, 1..{@link ACCOUNT_NAME_MAX_LENGTH} characters, unlike every OTHER live
+ * account's name in the tenant. Renaming an account to its own name (in another case)
+ * is allowed. Reports already generated keep the name they were made with (AX2).
+ */
+export interface RenameAccountBody {
+  name: string;
+}
+
+/** The 200 body: the renamed account row. */
+export interface RenameAccountResponse {
+  account: Account;
+}
+
+/**
+ * The `code` of a refused rename, in `{ error, code, message }`: the create's two
+ * codes, with the same meanings. A missing or deleted account is a plain 404.
+ */
+export type RenameAccountErrorCode = CreateAccountErrorCode;
+
+/**
  * `GET /accounts/mine`. Authentication
  * only, NO permission check, membership-scoped (every account in the tenant for
  * a tenant-wide membership), three fields per row, refused for a platform API

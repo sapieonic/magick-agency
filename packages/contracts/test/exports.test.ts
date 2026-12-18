@@ -73,6 +73,7 @@ import {
   type AgencyStationServerFrame,
 } from '../src/agency';
 import { ACCOUNT_NAME_MAX_LENGTH, CREATE_ACCOUNT_ERROR_CODES, SESSION_REFUSAL_CODES } from '../src/api/platform/auth';
+import { MEMBER_ACCESS_ERROR_CODES, type MemberAccessErrorCode } from '../src/api/platform/team';
 import {
   TELEPHONY_CREDENTIAL_ERROR_CODES,
   TELEPHONY_CREDENTIAL_MAX_CONCURRENT_CALLS,
@@ -162,6 +163,24 @@ describe('package surface', () => {
     expect(new Set(CREATE_ACCOUNT_ERROR_CODES).size).toBe(CREATE_ACCOUNT_ERROR_CODES.length);
     // The server's schema and both UIs' inputs read this one number (decision AA2).
     expect(ACCOUNT_NAME_MAX_LENGTH).toBe(100);
+  });
+
+  it('declares the account-access refusals, distinct (SNAPSHOT, written out by hand; AX4–AX9)', () => {
+    expect([...MEMBER_ACCESS_ERROR_CODES]).toEqual([
+      'own_access',
+      'owner_access_fixed',
+      'role_not_manageable',
+      'agents_only',
+      'outside_your_account',
+      'account_not_found',
+      'no_accounts',
+      'access_changed',
+    ]);
+    expect(new Set(MEMBER_ACCESS_ERROR_CODES).size).toBe(MEMBER_ACCESS_ERROR_CODES.length);
+    // Two-sided: every listed code is in the union, and every union member is listed.
+    const listed: readonly MemberAccessErrorCode[] = MEMBER_ACCESS_ERROR_CODES;
+    const all: Record<MemberAccessErrorCode, true> = Object.fromEntries(listed.map((c) => [c, true])) as Record<MemberAccessErrorCode, true>;
+    expect(Object.keys(all)).toHaveLength(8);
   });
 
   it('declares the telephony credential refusals, distinct (SNAPSHOT, written out by hand)', () => {

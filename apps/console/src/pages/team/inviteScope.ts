@@ -17,15 +17,23 @@ import type { Membership } from '../../types/auth';
 /** The select's value for "every account": `account_id` is left out of the request. */
 export const ALL_ACCOUNTS = '__all_accounts__';
 
-/** What the account select holds: nothing picked yet, every account, or one account's id. */
-export type InviteAccountChoice = '' | typeof ALL_ACCOUNTS | (string & {});
+/**
+ * The select's value for "Several accounts": the accounts are ticked below it, each with
+ * its role, and sent as `accounts` (AX10). Offered only to an inviter who reaches every
+ * account, since the server holds anyone else to their own.
+ */
+export const SEVERAL_ACCOUNTS = '__several_accounts__';
+
+/** What the account select holds: nothing picked yet, every account, several, or one account's id. */
+export type InviteAccountChoice = '' | typeof ALL_ACCOUNTS | typeof SEVERAL_ACCOUNTS | (string & {});
 
 /**
  * The `account_id` to send for a choice: the id, `undefined` for every account, and
- * `null` when nothing was picked (the caller must not send the invite).
+ * `null` when nothing was picked or several are (the caller sends `accounts` then, or
+ * nothing).
  */
 export function inviteAccountId(choice: InviteAccountChoice): string | undefined | null {
-  if (choice === '') return null;
+  if (choice === '' || choice === SEVERAL_ACCOUNTS) return null;
   if (choice === ALL_ACCOUNTS) return undefined;
   return choice;
 }

@@ -61,7 +61,9 @@ const mocks = vi.hoisted(() => ({
     claimWithIdentity: vi.fn(),
     createSupersedingOutstanding: vi.fn(),
   },
-  membershipRepository: { findByIdInTenant: vi.fn() },
+  // `findByUserAndTenant`: the person's other seats, for the address rule on several seats
+  // (B25, AX10); none by default, so the invitation's own seat decides.
+  membershipRepository: { findByIdInTenant: vi.fn(), findByUserAndTenant: vi.fn(async () => []) },
   tenantRepository: { findById: vi.fn(), listByUserId: vi.fn() },
   userRepository: { findById: vi.fn() },
   membershipListRepository: { findAllByUserId: vi.fn() },
@@ -113,6 +115,7 @@ vi.mock('../../../../src/db/repositories/membership-invite.repository.js', async
 vi.mock('@magick-agency/db/repositories/membership.repository', () => ({
   membershipRepository: {
     findByIdInTenant: mocks.membershipRepository.findByIdInTenant,
+    findByUserAndTenant: mocks.membershipRepository.findByUserAndTenant,
     findAllByUserId: mocks.membershipListRepository.findAllByUserId,
   },
 }));
@@ -462,6 +465,8 @@ describe('POST /invites/:token/claim', () => {
       userId: STUB_USER,
       tenantId: TENANT,
       identity: expect.objectContaining({ uid: 'fb-real' }),
+      // The signed-in address is the invited one, so the claim's own re-check (AX13) is a no-op.
+      addressMatches: true,
     });
     await app.close();
   });
@@ -580,6 +585,18 @@ describe('POST /invites/:token/claim', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json().status).toBe('revoked');
     expect(res.json().message).toContain('Check your inbox');
+    await app.close();
+  });
+
+  it('answers address_required when the claim\'s own re-check refuses (a seat added meanwhile, AX13)', async () => {
+    mocks.membershipInviteRepository.claimWithIdentity
+      .mockResolvedValue({ ok: false, reason: 'address_required' });
+    const app = await buildApp();
+
+    const res = await claim(app);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().status).toBe('address_required');
     await app.close();
   });
 
@@ -948,6 +965,8 @@ describe('the claim flow is the same for EVERY role', () => {
       userId: STUB_USER,
       tenantId: TENANT,
       identity: expect.objectContaining({ uid: 'fb-real' }),
+      // The signed-in address is the invited one, so the claim's own re-check (AX13) is a no-op.
+      addressMatches: true,
     });
     expect(mocks.redisCache.del).toHaveBeenCalledWith(`cache:membership:${STUB_USER}:${TENANT}`);
     expect(mocks.auditLog.mock.calls[0]![0]).toMatchObject({

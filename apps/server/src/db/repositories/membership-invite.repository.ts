@@ -1,5 +1,6 @@
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { seatsRequireInvitedAddress, type MembershipRole } from '@magick-agency/contracts';
 import {
   adoptFirebaseIdentity,
   isFirebaseUidCollision,
@@ -383,6 +384,14 @@ export class MembershipInviteRepository {
      * pass the token's own answer, so the contract has to say so.
      */
     identity: Pick<DecodedFirebaseToken, 'uid' | 'name' | 'picture' | 'email' | 'email_verified'>;
+    /**
+     * Whether the signed-in address is the invited one. When it is not, the person's
+     * strongest active seat in the tenant is judged again under the user-row lock
+     * (`address_required`, AX13): the route judged it before the lock. The claim route
+     * always passes it; left out, nothing is judged here (repository tests that bind
+     * directly).
+     */
+    addressMatches?: boolean;
   }): Promise<ClaimInviteResult> {
     // `withTransaction` destroys a client whose ROLLBACK failed instead of
     // returning it to the pool: it may still hold an open transaction. Same
@@ -425,6 +434,18 @@ export class MembershipInviteRepository {
          * this later should have to reason about it.
          */
         await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [input.userId]);
+
+        if (input.addressMatches === false) {
+          const seats = await client.query<{ role: MembershipRole }>(
+            `SELECT role FROM memberships
+              WHERE user_id = $1 AND tenant_id = $2 AND status = 'active'`,
+            [input.userId, input.tenantId],
+          );
+          if (seatsRequireInvitedAddress(seats.rows.map((seat) => seat.role))) {
+            await tx.rollback();
+            return { ok: false, reason: 'address_required' };
+          }
+        }
 
         /**
          * Both options are load-bearing security, and they close different halves

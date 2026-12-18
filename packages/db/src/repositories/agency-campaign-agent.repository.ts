@@ -328,6 +328,34 @@ export class AgencyCampaignAgentRepository {
   }
 
   /**
+   * Close the user's staffing on every campaign whose ACCOUNT is one of `accountIds` (an access
+   * change that took those accounts away, or left them there as something other than an agent,
+   * AX9). Keyed on the campaign's account, not the staffing
+   * row's own `account_id`, which is the context the row was made in and NULL when an
+   * organisation-wide member made it.
+   */
+  async closeForUserOnAccountsCampaigns(
+    tenantId: string,
+    userId: string,
+    accountIds: readonly string[],
+  ): Promise<Array<{ id: string; campaign_id: string; account_id: string | null }>> {
+    if (accountIds.length === 0) return [];
+    const result = await getPool().query<{ id: string; campaign_id: string; account_id: string | null }>(
+      `UPDATE agency_campaign_agents ca
+          SET unassigned_at = NOW()
+         FROM agency_campaigns c
+        WHERE ca.campaign_id = c.id
+          AND ca.tenant_id = $1
+          AND ca.user_id = $2
+          AND c.account_id = ANY($3::uuid[])
+          AND ca.unassigned_at IS NULL
+      RETURNING ca.id, ca.campaign_id, c.account_id`,
+      [tenantId, userId, [...accountIds]],
+    );
+    return result.rows;
+  }
+
+  /**
    * Close EVERY open assignment this user holds in this tenant. Returns the rows
    * it closed — id, campaign and account — or an empty array when there were none.
    *

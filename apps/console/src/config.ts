@@ -52,6 +52,8 @@ export const ENDPOINTS = {
      * account to activate, and returns `{id, name, tenant_id}` and nothing else.
      */
     mine: `${API_BASE}/accounts/mine`,
+    /** One account: `PUT` renames it (`account.update`, AX1). */
+    one: (id: string) => `${API_BASE}/accounts/${id}`,
   },
   /**
    * The single-use invite, looked up and claimed from `/agency/join/:token` (an
@@ -91,6 +93,8 @@ export const ENDPOINTS = {
     invite: `${API_BASE}/users/invite`,
     role: (id: string) => `${API_BASE}/users/${id}/role`,
     membership: (id: string) => `${API_BASE}/users/${id}/membership`,
+    /** A member's account access, GET and PUT (docs/decisions.md AX4–AX9). */
+    access: (id: string) => `${API_BASE}/users/${id}/access`,
   },
   proxy: {
     // Only the two getters `api/calls.ts` needs (the shared call-detail

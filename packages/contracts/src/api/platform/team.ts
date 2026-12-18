@@ -59,8 +59,12 @@ export interface TenantMember {
  */
 export interface InviteUserInput {
   email: string;
+  /** The role of the organisation-wide seat or the single account's seat. With
+   * `accounts`, the first account's role (each seat carries its own). */
   role: 'account_admin' | 'operator' | 'viewer' | 'agent';
   account_id?: string;
+  /** Several accounts at once (AX10), each with its role. */
+  accounts?: InviteAccountSeat[];
 }
 
 export interface UpdateRoleInput {
@@ -129,6 +133,18 @@ export interface InviteUserResult {
    * works with no `CONSOLE_BASE_URL` at all.
    */
   sign_in_url?: string | null;
+  /**
+   * An invitation to several accounts (AX10): the accounts whose seat could not be written
+   * (the address changed hands while it was being written). Absent when every seat was.
+   */
+  accounts_not_added?: string[];
+  /**
+   * The seat the invitation was issued on: with several accounts (AX10), the strongest one
+   * (`ROLE_HIERARCHY`), whatever order they were sent in. Its `role` is what the mail, the join
+   * link and the invited-address rule read, so the hand-off reads it too. Absent on an older
+   * public API layer.
+   */
+  membership?: Pick<Membership, 'id' | 'account_id' | 'role'>;
 }
 
 /**
@@ -159,4 +175,105 @@ export interface TenantMembersResponse {
       invite_state: 'active' | 'pending';
     }
   >;
+}
+
+// ── Account access (docs/decisions.md AX4–AX12) ────────────────────────────────
+
+/** A role a member can hold in an account, or across every account. */
+export type AccessRole = 'tenant_admin' | 'account_admin' | 'operator' | 'viewer' | 'agent';
+
+/** One account seat on a member. */
+export interface AccountSeat {
+  account_id: string;
+  /** The account's current name, for display. */
+  account_name: string;
+  role: AccessRole | 'tenant_owner';
+}
+
+/**
+ * `GET /users/:id/access` (floor `user.manage_access`).
+ *
+ * - `all_accounts`: the member's organisation-wide seat ("All accounts, now and future")
+ *   and its role, or `null` when they have none.
+ * - `accounts`: their seats in single accounts. A member with an organisation-wide seat
+ *   may still hold a seat in one account, with a role of its own there.
+ *
+ * A caller whose own seat is in one account sees only the seats in that account, and
+ * `other_accounts` counts the rest (never their names), so a supervisor learns that an
+ * agent also works elsewhere without learning where.
+ *
+ * `editable` says whether the caller may change anything; when false, `reason` is the
+ * refusal a `PUT` would get.
+ */
+export interface MemberAccessResponse {
+  user_id: string;
+  all_accounts: { role: AccessRole | 'tenant_owner' } | null;
+  accounts: AccountSeat[];
+  other_accounts: number;
+  editable: boolean;
+  reason?: MemberAccessErrorCode;
+  /**
+   * A short tag of the seats this answer shows (opaque). Sent back on the `PUT`, it is
+   * refused 409 `access_changed` when the member's access, as the caller sees it, changed
+   * since this was read (another admin's save in between).
+   */
+  version: string;
+}
+
+/**
+ * `PUT /users/:id/access`: replace the member's seats in one transaction.
+ *
+ * - `{ scope: 'all', role }`: one organisation-wide seat; every single-account seat is
+ *   removed.
+ * - `{ scope: 'accounts', accounts }`: exactly these accounts, each with its role; any
+ *   organisation-wide seat is removed.
+ *
+ * From a caller whose own seat is in one account, `accounts` is that account's part only
+ * (empty to remove the member from it), and seats elsewhere are left as they are.
+ *
+ * `version`, when sent, is the `GET`'s: the save is refused 409 `access_changed` if the
+ * access the caller was shown has changed since.
+ */
+export type UpdateMemberAccessBody =
+  | { scope: 'all'; role: AccessRole; version?: string }
+  | { scope: 'accounts'; accounts: Array<{ account_id: string; role: AccessRole }>; version?: string };
+
+/** The 200 body: the member's access after the save, as `GET` reads it. */
+export type UpdateMemberAccessResponse = MemberAccessResponse;
+
+/**
+ * The `code` of a refused access change, in `{ error, code, message }`:
+ *  - `own_access` (403): nobody changes their own access, so nobody removes their own
+ *    last account (AX6);
+ *  - `owner_access_fixed` (403): the organisation owner's access cannot be changed (AX6);
+ *  - `role_not_manageable` (403): a role the caller holds or is below, on either side of
+ *    the change;
+ *  - `agents_only` (403): a supervisor adds and removes agents only (AX5);
+ *  - `outside_your_account` (403): a caller with one account's seat changed another
+ *    account, or asked for "All accounts" (AX5);
+ *  - `account_not_found` (400): an account that is not this organisation's;
+ *  - `no_accounts` (400): the change would leave the member with no account; Remove is
+ *    the way to take someone out of the organisation (AX7);
+ *  - `access_changed` (409): the member's access changed while the request was in flight.
+ */
+export const MEMBER_ACCESS_ERROR_CODES = [
+  'own_access',
+  'owner_access_fixed',
+  'role_not_manageable',
+  'agents_only',
+  'outside_your_account',
+  'account_not_found',
+  'no_accounts',
+  'access_changed',
+] as const;
+export type MemberAccessErrorCode = (typeof MEMBER_ACCESS_ERROR_CODES)[number];
+
+/**
+ * `POST /users/invite` with several accounts (AX10): the same invitation, with a seat in
+ * each listed account and the role given for it. Mutually exclusive with `account_id`;
+ * one email and one join link cover every seat.
+ */
+export interface InviteAccountSeat {
+  account_id: string;
+  role: InviteUserInput['role'];
 }

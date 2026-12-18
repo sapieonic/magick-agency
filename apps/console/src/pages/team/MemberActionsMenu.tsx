@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useId, useRef, useLayoutEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, MoreVertical, Send, Shield, Trash2 } from 'lucide-react';
+import { Building2, ChevronDown, MoreVertical, Send, Shield, Trash2 } from 'lucide-react';
 import { canManageRole } from '@magick-agency/contracts/rbac';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
@@ -29,6 +29,8 @@ export interface MemberActionsMenuProps {
   onRoleChangeFailed: (message: string) => void;
   onRemoveClick: (member: TenantMember) => void;
   onResendClick: (member: TenantMember) => void;
+  /** Open the member's Account access panel (AX4). Absent: the item is not offered. */
+  onAccessClick?: (member: TenantMember) => void;
 }
 
 export function MemberActionsMenu({
@@ -38,6 +40,7 @@ export function MemberActionsMenu({
   onRoleChangeFailed,
   onRemoveClick,
   onResendClick,
+  onAccessClick,
 }: MemberActionsMenuProps) {
   const { tenantId } = useTenant();
   const canUpdateRole = usePermission('user.update_role');
@@ -47,6 +50,11 @@ export function MemberActionsMenu({
      invitation is the same act as issuing one. A menu item behind a looser check
      than the route would 403 on arrival. */
   const canResend = usePermission('user.invite') && invitationIsResendable(member);
+  /* `user.manage_access` floors at supervisor; a supervisor is offered it for agents only,
+     as the server allows (AX5). The panel itself says when nothing can be changed. */
+  const canManageAccess = usePermission('user.manage_access')
+    && onAccessClick !== undefined
+    && (currentRole !== 'account_admin' || member.membership.role === 'agent');
   const [open, setOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -152,7 +160,7 @@ export function MemberActionsMenu({
     }
   };
 
-  if (!canActOn || (!canUpdateRole && !canRemove && !canResend)) {
+  if (!canActOn || (!canUpdateRole && !canRemove && !canResend && !canManageAccess)) {
     return null;
   }
 
@@ -226,6 +234,17 @@ export function MemberActionsMenu({
                   </div>
                 )}
               </div>
+            )}
+            {canManageAccess && (
+              <button
+                type="button"
+                className={styles.actionsItem}
+                role="menuitem"
+                onClick={() => { onAccessClick?.(member); closeMenu(); }}
+              >
+                <Building2 size={14} />
+                Account access
+              </button>
             )}
             {canResend && (
               /* Above Remove, and deliberately: deleting the membership was the

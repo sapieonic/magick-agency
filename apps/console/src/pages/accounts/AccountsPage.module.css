@@ -65,6 +65,36 @@
 
 .actionsCell {
   text-align: right;
+  white-space: nowrap;
+}
+
+.actionsCell :global(.btn-secondary) + :global(.btn-secondary) {
+  margin-left: 8px;
+}
+
+/* ── Rename in place (AX1) ── */
+
+.renameCell {
+  background: var(--bg-tertiary);
+}
+
+.renameForm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.renameForm input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.renameHint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 
 /* ── Notes and modal ─────────────────────────── */

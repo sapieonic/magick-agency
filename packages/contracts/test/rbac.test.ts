@@ -6,6 +6,7 @@ import {
   ROLE_HIERARCHY,
   canManageRole,
   inviteRequiresMatchingAddress,
+  seatsRequireInvitedAddress,
   hasPermission,
   type Permission,
   type Role,
@@ -48,6 +49,9 @@ const FLOORS: ReadonlyArray<{
   { permission: 'account.read', floor: 'viewer', masterName: 'account.read', masterLine: 83 },
   // Accounts created from the console and super-admin: a tenant-level act.
   { permission: 'account.create', floor: 'tenant_admin', masterName: null, masterLine: null },
+  // Renaming an account (AX1) and editing a member's account access (AX4).
+  { permission: 'account.update', floor: 'tenant_admin', masterName: null, masterLine: null },
+  { permission: 'user.manage_access', floor: 'account_admin', masterName: null, masterLine: null },
   { permission: 'user.invite', floor: 'account_admin', masterName: 'user.invite', masterLine: 86 },
   { permission: 'user.update_role', floor: 'tenant_admin', masterName: 'user.update_role', masterLine: 87 },
   { permission: 'user.remove', floor: 'tenant_admin', masterName: 'user.remove', masterLine: 88 },
@@ -189,6 +193,18 @@ const MATCHING_ADDRESS: Record<Role, boolean> = {
   tenant_admin: true,
   tenant_owner: true,
 };
+
+describe('seatsRequireInvitedAddress', () => {
+  it('is true when any seat needs the invited address, whichever comes first', () => {
+    expect(seatsRequireInvitedAddress(['agent', 'account_admin'])).toBe(true);
+    expect(seatsRequireInvitedAddress(['tenant_admin', 'agent'])).toBe(true);
+  });
+
+  it('is false for seats below account_admin, and for none', () => {
+    expect(seatsRequireInvitedAddress(['agent', 'viewer', 'operator'])).toBe(false);
+    expect(seatsRequireInvitedAddress([])).toBe(false);
+  });
+});
 
 describe('inviteRequiresMatchingAddress', () => {
   it.each(ROLES)('%s', (role) => {

@@ -4,7 +4,7 @@ import { verifyIdToken } from '../../auth/firebase.js';
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
-import { canManageRole, inviteRequiresMatchingAddress } from '@magick-agency/contracts/rbac';
+import { canManageRole, seatsRequireInvitedAddress } from '@magick-agency/contracts/rbac';
 import type { InviteClaimRefusalStatus } from '@magick-agency/contracts/api/platform/invite';
 import { buildSessionPayload } from '../../auth/session-payload.js';
 import {
@@ -244,6 +244,23 @@ const BOUND_ADDRESS_CONFLICT = {
   status: 'identity_already_bound',
 } as const;
 
+/**
+ * Whether claiming this invitation needs the invited address (B25), judged on every active
+ * seat the invited person holds in the tenant (`seatsRequireInvitedAddress`), not only the
+ * invitation's own.
+ *
+ * Claiming binds the PERSON, and with it every seat they hold. An invitation to several
+ * accounts (AX10) is issued on one seat, and an admin may add seats to someone who has not
+ * claimed yet (AX4): judged on the token's seat alone, an agent seat's flexible claim would
+ * hand an `account_admin` seat elsewhere to whoever holds a forwarded link.
+ */
+async function claimNeedsInvitedAddress(
+  membership: { user_id: string; tenant_id: string; role: MembershipRole },
+): Promise<boolean> {
+  const seats = await membershipRepository.findByUserAndTenant(membership.user_id, membership.tenant_id);
+  return seatsRequireInvitedAddress([membership, ...seats].map((seat) => seat.role));
+}
+
 export async function inviteRoutes(app: FastifyInstance): Promise<void> {
   /**
    * GET /invites/:token — what is this invitation? (PUBLIC)
@@ -364,14 +381,15 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         product_name: productNameFor(invite.role),
         expires_at: invite.expires_at,
         /**
-         * Off the MEMBERSHIP's role, which this handler has just read, rather
-         * than `invite.role` — the same value the claim decides on, so the page
-         * cannot promise a flexible claim that the button then refuses (or the
-         * reverse) for somebody whose role changed after the mail went out. No
-         * new disclosure: it is a function of a role the caller can already see
-         * one field up, give or take that change.
+         * Off every active seat the invited person holds in the tenant
+         * (`claimNeedsInvitedAddress`, AX13), rather than `invite.role` — the same
+         * rule the claim decides on, so the page cannot promise a flexible claim
+         * that the button then refuses (or the reverse) for somebody whose seats
+         * changed after the mail went out. It discloses one bit: that the person
+         * holds a supervisor's seat or above somewhere in this organisation, which
+         * the role one field up already says in the ordinary case.
          */
-        requires_matching_address: inviteRequiresMatchingAddress(membership.role),
+        requires_matching_address: await claimNeedsInvitedAddress(membership),
       },
     });
   });
@@ -549,7 +567,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
      * about to be turned away.
      *
      * ── The MEMBERSHIP's role, not the invitation's ───────────────────────────
-     * `invite.role` is the role the mail was ISSUED for and never changes;
+     * `invite.role` is the role the mail was ISSUED for (or of the seat it moved to, AX15);
      * `membership.role` is the seat this claim is about to activate, and
      * `PUT /users/:id/role` can move it in between. Deciding on the invitation
      * would let somebody invited as an `operator` and promoted to `tenant_admin`
@@ -588,10 +606,8 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
      * (`user.invite_claimed` records an identity being bound, and the catalog
      * has no refusal action): the warn and `invite_claims_total` are the record.
      */
-    if (
-      inviteRequiresMatchingAddress(membership.role)
-      && !addressMatches(decoded.email, invite.email)
-    ) {
+    const claimantAddressMatches = addressMatches(decoded.email, invite.email);
+    const refuseAddress = () => {
       log.warn(
         { tenantId: invite.tenant_id, inviteId: invite.id, role: membership.role },
         'Invite claim refused: this role must be claimed with the invited email address',
@@ -605,6 +621,9 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
         status: 'address_required' satisfies InviteClaimRefusalStatus,
         email: invite.email,
       });
+    };
+    if (!claimantAddressMatches && await claimNeedsInvitedAddress(membership)) {
+      return refuseAddress();
     }
 
     /**
@@ -633,7 +652,12 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
        */
       tenantId: invite.tenant_id,
       identity: decoded,
+      // Judged again under the user-row lock (AX13): a seat added since the check above
+      // (an Account access save) would otherwise be bound by the wrong address.
+      addressMatches: claimantAddressMatches,
     });
+
+    if (!claimed.ok && claimed.reason === 'address_required') return refuseAddress();
 
     if (!claimed.ok && claimed.reason === 'already_claimed') {
       // The loser of a concurrent double-claim. Exactly one caller can win the

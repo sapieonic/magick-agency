@@ -1,5 +1,10 @@
 import { ENDPOINTS } from '../config';
-import type { CreateAccountBody, CreateAccountResponse } from '@magick-agency/contracts/api/platform/auth';
+import type {
+  CreateAccountBody,
+  CreateAccountResponse,
+  RenameAccountBody,
+  RenameAccountResponse,
+} from '@magick-agency/contracts/api/platform/auth';
 import type { Account, TenantAccount } from '../types/auth';
 import { apiFetch } from './client';
 
@@ -53,5 +58,20 @@ export async function createAccount(tenantId: string, name: string): Promise<Acc
   return res.account;
 }
 
-// There is no `updateAccount` or `deleteAccount` (`PUT|DELETE /accounts/:id`): the
-// contract has no `account.update|delete` permission.
+/**
+ * Rename an account (`PUT /accounts/:id`, `account.update`, AX1). Sent without
+ * `X-Account-Id`, as create is, so the server judges the caller's organisation-wide seat.
+ * 409 `account_name_taken` when another account has the name.
+ */
+export async function renameAccount(tenantId: string, accountId: string, name: string): Promise<Account> {
+  const body: RenameAccountBody = { name };
+  const res = await apiFetch<RenameAccountResponse>(
+    ENDPOINTS.accounts.one(accountId),
+    { method: 'PUT', body: JSON.stringify(body) },
+    tenantId,
+  );
+  return res.account;
+}
+
+// There is no `deleteAccount` (`DELETE /accounts/:id`): the contract has no
+// `account.delete` permission.
