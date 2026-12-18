@@ -3467,6 +3467,12 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Tenant access (2026-12-13) | Phase 1 built and reviewed; every ruling is decided. Open for Manas: whether VoiceLink can withdraw a queued lead (`tenant-access.md` §10, "Accepted as they are"). Phases 2–4 (§11) are not started; phase 4's IP allow-list needs its three questions settled first |
 | Numbers per account (2026-12-17) | Ratify the **default, pending Manas** AN rows (`decisions.md`, "Numbers per account (AN)"), by name: **AN2**, the service caller-ID switch (`AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK`, off by default; on, a service-account campaign takes and dials only the organisation's numbers on its carrier's service account) and its rollout (run the report, fix what it lists, then switch on, `operations.md`); **AN3**, super admins have no route or screen to set a number's accounts in this build although decision 2 names them too: build it or confirm it can wait |
 
+What agents can see (Ticket 3), a block of its own:
+
+| Item | What is needed |
+|---|---|
+| What agents can see (2026-12-17/18) | Ratify the **default, pending Manas** AV rows (`decisions.md`, "What agents can see (AV)"), in particular AV4 (default "The full history", where the brief says "The last 3 calls"; dialler calls only), AV7 ("All calls with this customer" plays any call of a campaign the agent is on now), AV8 (the outcome filter offered only while past outcomes are on), AV14 (no digits in a word search where numbers are masked), AV20 (My customers' bucket and due time kept under past outcomes off) and AV22 (the agent's report copy masked by AV3's rule) |
+
 ## Deployment invariants
 
 Properties the running system needs that the code cannot enforce on its own. Config details are

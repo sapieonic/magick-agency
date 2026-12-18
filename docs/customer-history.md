@@ -213,6 +213,12 @@ kind after it (`sourceBound`), so a page never skips or repeats an entry. A page
 per source, plus the index entries of the number's own rows where a source has no index in
 timeline order (campaign attempts: a top-N sort over the attempts of the covered roster rows,
 found by contact; CH14 bounds those rows at 2,000 whatever the number's roster).
+**What agents can see (AV17, 2026-12-18):** the page is cut from the rows the caller is shown
+(`visibleSourceRows`, the same rules `buildTimeline` applies), never from the rows as read, so no
+`next_cursor` names a call or row an agent is not shown; where rows were left out the sources are
+read on, each from its own last row, in batches doubling up to 1,000, until the page is known
+full or every source is read out. The page's campaigns are read with each batch (the enrichment
+reuses them). A caller shown every row is answered from the first read, as before.
 Entries' `at` is sent at millisecond precision; the cursor keeps the microseconds.
 
 **The export** is one keyset page as large as the cap (`AGENCY_CUSTOMER_EXPORT_MAX_ROWS`, default

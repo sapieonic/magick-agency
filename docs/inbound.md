@@ -570,6 +570,14 @@ modelled on the soft phone (`softphone.md` §4):
 Supervisor floor: a queue tile per route (waiting, longest wait, eligible agents) and live inbound
 calls marked.
 
+**What agents can see (`decisions.md` AV).** The inbound frame's matched contact is sent to its
+agent as the matched campaign lets its agents see it: `context` cut to the customer details it
+shows (AV2), phone values masked where it masks numbers (AV3), earlier calls as many as it shows,
+each judged by its own campaign (AV4, AV5, AV21). The policy is resolved per frame for the agent
+offered the call; with no campaign read the match is sent with `context: {}` and no history (AV1,
+AV16). The caller's own `from_e164` stays in full (AV10, a known gap in AV15). A supervisor's
+on-behalf answer carries the contact whole.
+
 **Who the tile counts (P2 review fixes).** `eligible_agents` uses the search's own rules. With
 callers waiting on the route, it counts the agents free now (`available`, holding nothing) who may
 take at least one of them, each caller judged by ITS account. The cross-account case (IQ21): a

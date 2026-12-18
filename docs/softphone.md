@@ -600,7 +600,8 @@ manual-call actions (not the account-wide settings one) and the reaper's `audit_
   agent station AS19, `docs/agent-station.md`; a phone-typed fact follows the tagged campaign's own
   `phone_display`, `AgencySoftphoneCampaign.phone_display` on `taggable_campaigns` and
   `call_campaign`, whatever campaign the station is on, while the dialled number shows as typed,
-  AS19 S3(b)), the SP3 warning while ringing, Mute ring and End
+  AS19 S3(b); since AV2 and AV3 the server sends an agent the contact's `context` and earlier
+  calls already cut and masked by the tagged campaign's "What agents can see", `decisions.md` AV), the SP3 warning while ringing, Mute ring and End
   call held (or `E` twice); **On call** adds Last calls, the note and the call details; **What
   happened?** is the station's outcome tiles and follow-ups with Save bottom right, faded until it
   can save, and Don't call again asked first. The keys are the soft phone's. The ordinary End break
@@ -735,7 +736,7 @@ for it. Rulings M2–M6 (`decisions.md`, 2026-11-01).
   calls' Soft phone chip (the agent's own calls from `GET /proxy/agency/my-calls`, which carries
   no media; [`call-log.md`](call-log.md) §7); the contact's card on a
   tagged call, by the tagged campaign's `context_display` and its own `phone_display` (agent
-  station AS19 S3(b), S4); Need help and supervisors' messages on the Phone tab and the station's
+  station AS19 S3(b), S4; the server strips and masks the contact for an agent since AV2, AV3); Need help and supervisors' messages on the Phone tab and the station's
   soft phone alike, as on `/dialer/phone` (LF39 (a); [`mobile.md`](mobile.md) "Floor assist").
 - **Every call must belong to a campaign** in the app ([`call-log.md`](call-log.md) §5): with
   `campaign_required` the picker reads "Log to (required)", "Not logged to a campaign" is not
