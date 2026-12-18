@@ -275,6 +275,45 @@ describe('InviteModal — several accounts at once (AX10)', () => {
   });
 });
 
+describe('InviteModal — the hand-off follows the seat the invitation was issued on (AX10)', () => {
+  /** An agent seat ticked first, a supervisor seat second: the server issues on the supervisor's. */
+  async function inviteAgentThenSupervisor() {
+    setup();
+    fireEvent.change(screen.getByLabelText('Account'), { target: { value: SEVERAL_ACCOUNTS } });
+    fireEvent.click(screen.getByLabelText('Default'));
+    fireEvent.change(screen.getByLabelText('Role in Default'), { target: { value: 'agent' } });
+    fireEvent.click(screen.getByLabelText('Renewals'));
+    fireEvent.click(submitButton());
+    return screen.findByTestId('invite-handoff');
+  }
+
+  const notSent = {
+    invite_email: { sent: false, reason: 'not_configured' },
+    sign_in_url: 'https://app.example.com/join/tok-1',
+  };
+
+  it('reads the issued seat from the response: the exact-address line, no agent note', async () => {
+    mocks.inviteUser.mockResolvedValue({
+      ...notSent,
+      membership: { id: 'm-2', account_id: 'acct-2', role: 'account_admin' },
+    });
+    const lead = await inviteAgentThenSupervisor();
+
+    expect(lead.textContent).toContain('They have to accept it signed in as this exact address.');
+    expect(screen.queryByTestId('agent-dialer-note')).toBeNull();
+    expect(screen.queryByTestId('agent-dialer-gated-note')).toBeNull();
+  });
+
+  it('without the seat in the response, takes the strongest one ticked, as the server does', async () => {
+    mocks.inviteUser.mockResolvedValue(notSent);
+    const lead = await inviteAgentThenSupervisor();
+
+    expect(mocks.inviteUser).toHaveBeenCalledWith(TENANT, expect.objectContaining({ role: 'account_admin' }));
+    expect(lead.textContent).toContain('They have to accept it signed in as this exact address.');
+    expect(screen.queryByTestId('agent-dialer-note')).toBeNull();
+  });
+});
+
 describe('InviteModal — seats that could not be added (AX10)', () => {
   it('says which accounts were not added, by name', async () => {
     mocks.inviteUser.mockResolvedValue({ invite_email: { sent: true }, accounts_not_added: ['acct-2'] });

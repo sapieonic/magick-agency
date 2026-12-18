@@ -100,8 +100,9 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
     e.preventDefault();
     if (several) {
       if (severalSeats.length === 0) return;
-      // The invitation is issued on the first seat, so the hand-off speaks of its role.
-      void submit({ email, role: severalSeats[0]!.role, accountId: undefined, accounts: severalSeats });
+      // The server issues the invitation on the strongest seat, not the first ticked; the
+      // submission takes that role (`strongestSeat`) and the hand-off the seat it answers with.
+      void submit({ email, role, accountId: undefined, accounts: severalSeats });
       return;
     }
     // Never sent without an explicit account: an absent `account_id` is every account.
