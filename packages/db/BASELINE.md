@@ -2427,7 +2427,7 @@ catalog-only add on a small table after `SET LOCAL lock_timeout = '10s'`. **Down
 **Tests**: `test/integration/db/campaign-call-tones-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
-### 0105 — `migrations/0105_campaign_agent_visibility.sql`
+### 0104 — `migrations/0104_campaign_agent_visibility.sql`
 
 What agents can see, per campaign (docs/decisions.md AV). **`agent_visibility`** `JSONB NOT NULL
 DEFAULT '{}'` on `agency_campaigns`, with `chk_agency_campaign_agent_visibility_object` (an object,
@@ -2435,7 +2435,7 @@ never an array, a scalar or JSON null): optional keys `customer_details`, `call_
 `past_outcomes`, `recordings`, `outcome_filter`, `outcome_filter_codes`, `number_search`, each read
 as its default (today's behaviour) when absent. The number stays `phone_display` (0056). A
 catalog-only add on a small table after `SET LOCAL lock_timeout = '10s'`; the CHECK reads the
-existing rows once under the same lock. 0104 is another branch's number and is not used here.
+existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
 

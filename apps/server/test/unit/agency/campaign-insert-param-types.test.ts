@@ -212,7 +212,7 @@ describe('AgencyCampaignRepository.create — parameter typing inside COALESCE',
     expect(types['template_source']).toBe('jsonb');
     // From 0103: the campaign's call tones (AS24), beside an explicit `::boolean` in the INSERT.
     expect(types['call_tones']).toBe('boolean');
-    // From 0105: what agents can see (AV), beside an explicit `::jsonb` in the INSERT.
+    // From 0104: what agents can see (AV), beside an explicit `::jsonb` in the INSERT.
     expect(types['agent_visibility']).toBe('jsonb');
     for (const { column } of pairs) {
       expect(types[column], `no declared type found for ${column}`).toBeTruthy();

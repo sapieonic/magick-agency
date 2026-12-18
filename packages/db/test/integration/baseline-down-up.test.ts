@@ -143,7 +143,7 @@ const ALL_MIGRATIONS = [
   '0101_tenant_access',
   '0102_unreachable_outcome',
   '0103_campaign_call_tones',
-  '0105_campaign_agent_visibility',
+  '0104_campaign_agent_visibility',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

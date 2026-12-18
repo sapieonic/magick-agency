@@ -15,7 +15,7 @@ import {
 } from '../../../src/agency/visibility/policy.js';
 
 describe('readAgentVisibility', () => {
-  it('reads {} (every campaign before 0105) as today\'s behaviour, key by key', () => {
+  it('reads {} (every campaign before 0104) as today\'s behaviour, key by key', () => {
     expect(readAgentVisibility({})).toEqual({
       customer_details: 'all',
       call_history: 'full',

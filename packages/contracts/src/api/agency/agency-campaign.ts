@@ -818,7 +818,7 @@ export interface AgencyCampaign {
    */
   call_tones?: boolean;
   /**
-   * What agents can see (docs/decisions.md AV, `agency_campaigns.agent_visibility`, 0105,
+   * What agents can see (docs/decisions.md AV, `agency_campaigns.agent_visibility`, 0104,
    * `NOT NULL DEFAULT '{}'`): customer details, call history, past outcomes and notes,
    * recordings, the My customers outcome filter and "Search a number". Every key optional, a
    * missing key reads as its default (`AGENCY_AGENT_VISIBILITY_DEFAULTS`, today's behaviour).

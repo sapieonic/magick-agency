@@ -1,5 +1,5 @@
--- 0105_campaign_agent_visibility.sql — what agents can see, per campaign (docs/decisions.md AV).
--- 0103 is the last migration applied on this branch and is not edited; 0104 is another branch's.
+-- 0104_campaign_agent_visibility.sql — what agents can see, per campaign (docs/decisions.md AV).
+-- 0103 is the last migration before it and is not edited.
 --
 -- ── agency_campaigns (new column) ─────────────────────────────────────────────
 -- agent_visibility JSONB NOT NULL      What the campaign's agents may see of its customers, one

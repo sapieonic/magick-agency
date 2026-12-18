@@ -1,9 +1,9 @@
 /**
  * What agents can see (docs/decisions.md "What agents can see (AV)"). One campaign setting,
- * `agency_campaigns.agent_visibility` (JSONB, 0105, `NOT NULL DEFAULT '{}'`), that a supervisor
+ * `agency_campaigns.agent_visibility` (JSONB, 0104, `NOT NULL DEFAULT '{}'`), that a supervisor
  * sets in campaign Settings → What agents can see. Every key is optional: a key the object does
  * not hold reads as its default ({@link AGENCY_AGENT_VISIBILITY_DEFAULTS}), and the defaults are
- * today's behaviour, so a campaign nobody has touched (and every campaign saved before 0105) sends
+ * today's behaviour, so a campaign nobody has touched (and every campaign saved before 0104) sends
  * agents exactly what it sent before.
  *
  * The customer's number is the existing `phone_display` (AS9, 0056), kept in its own column: since

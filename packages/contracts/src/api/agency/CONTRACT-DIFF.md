@@ -336,7 +336,7 @@ no dialer twin. The campaign object (`AgencyCampaign`, served by the internal ha
 `phone_display?: AgencyPhoneDisplay` (AS9), columns of 0056; the last two reach the station on the
 dialer's bootstrap, the target only through My day. `call_tones?: boolean` (AS24, column of 0103,
 default `true`) also reaches the station on the bootstrap. `agent_visibility?: AgencyAgentVisibility`
-(docs/decisions.md AV, column of 0105, `NOT NULL DEFAULT '{}'`, every key optional and read as its
+(docs/decisions.md AV, column of 0104, `NOT NULL DEFAULT '{}'`, every key optional and read as its
 default) is enforced by the server on what it sends agents; it reaches no client as a setting
 except the campaign object itself. The dialer's `AgencyPriorAttempt` gains optional `attempt_id`,
 `call_type`, `agent_name`, `by_me` and `can_play` (AV4, AV6); the console's `AgencyMyContactsSummary`

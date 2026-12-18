@@ -715,7 +715,7 @@ export function validateAgencyCampaignConfig(body: unknown): ConfigIssue[] {
   // Agent station (BE-13, AS9, AS24): the outcomes' and break reasons' icons, `phone_display` and
   // `call_tones`: the internal handler's rules, imported (`station-tiles.ts`).
   issues.push(...stationTileIssues(record));
-  // What agents can see (AV, 0105): every key one of its choices (`visibility/policy.ts`).
+  // What agents can see (AV, 0104): every key one of its choices (`visibility/policy.ts`).
   issues.push(...agentVisibilityIssues(record));
   // Predictive dialling (0096, docs/predictive.md §5): the six settings' bounds, the internal
   // handler's rule, imported. This layer holds no stored campaign (`null`), so the target is held

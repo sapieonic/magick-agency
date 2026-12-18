@@ -127,7 +127,7 @@ export interface CustomerHistoryCampaignRow {
   /** As stored: `hero` and `hidden`, and with AS19's `facts` the `name` role and each fact's column. */
   context_display: { hero?: unknown; order?: unknown; hidden?: unknown; roles?: unknown; facts?: unknown } | null;
   disposition_catalog: unknown;
-  /** What agents can see (AV, 0105), as stored; absent on a row built by hand (the defaults). */
+  /** What agents can see (AV, 0104), as stored; absent on a row built by hand (the defaults). */
   agent_visibility?: unknown;
   /** AS9 / AV3: how agents see the number; absent reads as `full`. */
   phone_display?: string | null;

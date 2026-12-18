@@ -474,7 +474,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
           // Agent station (0103, AS24): the parent's call tones, copied as the station's other
           // settings are (not a `config_overrides` key; edited on the child afterwards).
           input.parent.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
-          // What agents can see (0105, AV): the parent's, copied as the station's other settings
+          // What agents can see (0104, AV): the parent's, copied as the station's other settings
           // are (not a `config_overrides` key; edited on the child afterwards).
           JSON.stringify(input.parent.agent_visibility ?? {}),
         ],

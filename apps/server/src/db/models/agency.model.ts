@@ -165,7 +165,7 @@ export interface AgencyCampaignRecord {
    */
   call_tones: boolean;
   /**
-   * What agents can see (docs/decisions.md AV, 0105): an object of optional keys, each read as its
+   * What agents can see (docs/decisions.md AV, 0104): an object of optional keys, each read as its
    * default when absent (`src/agency/visibility/policy.ts` resolves it, the one reader). Written by
    * the create and the PATCH (`agentVisibilityIssues` checks it); `{}` on every older campaign.
    */

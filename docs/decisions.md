@@ -1360,7 +1360,7 @@ its customers: campaign Settings › Customers › "What agents can see", beside
 the customer card". **Hidden means not sent:** the server resolves each campaign's policy in one
 module (`apps/server/src/agency/visibility/policy.ts`) and strips what an agent may not see before
 a frame or a read leaves it (`visibility/strip.ts`). Stored in `agency_campaigns.agent_visibility`
-(`0105_campaign_agent_visibility.sql`, JSONB `NOT NULL DEFAULT '{}'`, every key optional; contract
+(`0104_campaign_agent_visibility.sql`, JSONB `NOT NULL DEFAULT '{}'`, every key optional; contract
 `AgencyAgentVisibility`); the number stays `phone_display` (AS9, 0056). Manas decided AV1, AV6's
 rule and AV9's default on 17 Dec 2026; the rest are the build's defaults.
 

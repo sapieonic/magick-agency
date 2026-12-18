@@ -882,7 +882,7 @@ export function validateAgencyCampaignConfig(
   // Agent station (BE-13, AS9, AS24): the outcomes' and break reasons' icons, `phone_display` and
   // `call_tones`.
   issues.push(...stationTileIssues(record));
-  // What agents can see (AV, 0105): every key one of its choices (`visibility/policy.ts`).
+  // What agents can see (AV, 0104): every key one of its choices (`visibility/policy.ts`).
   issues.push(...agentVisibilityIssues(record));
   // Predictive dialling (0096): the six settings' bounds, and the target under the pause limit on
   // the campaign as it will be (`base`). The conditions a predictive campaign needs beyond its own

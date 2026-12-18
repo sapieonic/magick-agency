@@ -145,7 +145,7 @@ const CAMPAIGN_PATCHABLE_COLUMNS: ReadonlySet<string> = new Set([
   // Agent station (AS24, 0103): whether the campaign's call tones play; an operator setting
   // patchable at any status, read by a session at join (the bootstrap).
   'call_tones',
-  // What agents can see (AV, 0105): an operator setting patchable at any status, replaced whole,
+  // What agents can see (AV, 0104): an operator setting patchable at any status, replaced whole,
   // read when an agent's frame or read is built (`src/agency/visibility/policy.ts`).
   'agent_visibility',
   // Predictive dialling (0096, docs/predictive.md §5): operator settings. `dialling_mode` changes
@@ -272,7 +272,7 @@ export class AgencyCampaignRepository {
     phone_display?: AgencyPhoneDisplay;
     /** Agent station (0103, AS24). Omitted ⇒ `true`, the column DEFAULT (`AGENCY_CALL_TONES_DEFAULT`). */
     call_tones?: boolean;
-    /** What agents can see (0105, AV), already checked. Omitted ⇒ `{}`, the column DEFAULT (every key its default). */
+    /** What agents can see (0104, AV), already checked. Omitted ⇒ `{}`, the column DEFAULT (every key its default). */
     agent_visibility?: AgencyAgentVisibility;
     /** Agent station (0056, BE-8), already normalised (`normalizeAgentScript`). Omitted ⇒ `{}`, no script. */
     agent_script?: unknown;
@@ -390,7 +390,7 @@ export class AgencyCampaignRepository {
         // Agent station (0103, AS24): outside the shared column list like the station's other
         // settings. Omitted ⇒ `true`, the column DEFAULT, from the contract's one constant.
         input.call_tones ?? AGENCY_CALL_TONES_DEFAULT,
-        // What agents can see (0105, AV): outside the shared column list like the station's other
+        // What agents can see (0104, AV): outside the shared column list like the station's other
         // settings. Omitted ⇒ `{}`, the column DEFAULT: every key its default.
         input.agent_visibility !== undefined ? JSON.stringify(input.agent_visibility) : null,
       ],
