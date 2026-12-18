@@ -33,7 +33,7 @@ import { stationDeviceSchema } from './helpers/station-device.js';
 import { parseClientHeader } from '../../utils/client-header.js';
 import { isUuid } from '../../utils/uuid.js';
 import { agencyAttemptRepository, agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
-import { resolveReservedAgentUserId } from './agency/helpers.js';
+import { resolveReservedAgentUserId, sendActionError } from './agency/helpers.js';
 import { masksNumbersFor } from '../../agency/visibility/policy.js';
 import { agentPhone } from '../../agency/visibility/strip.js';
 
@@ -869,17 +869,19 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
       return reply.code(400).send({ error: 'Bad Request', code: actor.code, message: actor.message });
     }
 
-    // What agents can see (AV3, review fix 2026-12-18). A caller without `agency.supervise` marks
-    // only a call they took (the station's own attempt, the one they are on or wrapping up): any
-    // other attempt is unknown to them (404, as an attempt of another account is), so the answer
-    // cannot be used to read another call's number. Their answer's number follows the campaign's
-    // `phone_display`, as everything else they are sent does.
+    // What agents can see (AV18, review fix 2026-12-18). A caller without `agency.supervise` marks
+    // only a call they took (the station's own attempt, the one they are on or wrapping up):
+    // another agent's attempt is 403 `not_your_attempt` (as a disposition or a note on it is), an
+    // unknown one 404, both before anything is written, so the answer cannot be used to read
+    // another call's number. Their answer's number follows the campaign's `phone_display`, as
+    // everything else they are sent does.
     const role = request.membership?.role;
     const supervises = role ? hasPermission(role, 'agency.supervise') : false;
     let maskAnswer = false;
     if (!supervises) {
       const own = await agentOwnAttempt(request.params.id, request.tenantId!, request.accountId, actor.actor.agent_user_id);
-      if (!own) return reply.code(404).send({ error: 'Not Found', message: 'Attempt not found' });
+      if (own === 'unknown') return reply.code(404).send({ error: 'Not Found', message: 'Attempt not found' });
+      if (own === 'not_yours') return sendActionError(reply, 403, 'not_your_attempt');
       maskAnswer = masksNumbersFor(own.campaign, { supervises: false, userId: actor.actor.agent_user_id });
     }
 
@@ -933,20 +935,21 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
 
 /**
  * The attempt `attemptId` when it is this tenant's and account's and `userId` took it (its
- * reserved session is theirs), with its campaign's `phone_display`; else null.
+ * reserved session is theirs), with its campaign's `phone_display`; `not_yours` when another
+ * agent's; `unknown` otherwise.
  */
 async function agentOwnAttempt(
   attemptId: string,
   tenantId: string,
   accountId: string | null | undefined,
   userId: string,
-): Promise<{ campaign: { phone_display: unknown } } | null> {
-  if (!isUuid(attemptId)) return null;
+): Promise<{ campaign: { phone_display: unknown } } | 'not_yours' | 'unknown'> {
+  if (!isUuid(attemptId)) return 'unknown';
   const attempt = await agencyAttemptRepository.findById(attemptId);
-  if (!attempt || attempt.tenant_id !== tenantId || (accountId != null && attempt.account_id !== accountId)) return null;
-  if ((await resolveReservedAgentUserId(attempt.reserved_agent_id)) !== userId) return null;
+  if (!attempt || attempt.tenant_id !== tenantId || (accountId != null && attempt.account_id !== accountId)) return 'unknown';
+  if ((await resolveReservedAgentUserId(attempt.reserved_agent_id)) !== userId) return 'not_yours';
   const campaign = await agencyCampaignRepository.findById(attempt.campaign_id);
-  if (!campaign) return null;
+  if (!campaign) return 'unknown';
   return { campaign };
 }
 

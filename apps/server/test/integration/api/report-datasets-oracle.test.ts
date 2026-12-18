@@ -550,7 +550,7 @@ describe('agent review, self audience (RP5, RP7)', () => {
     expect(built.dataset.definitions.map((d) => d.key)).not.toContain('floor_comparison');
   });
 
-  it('the calls sheet masks every number to its last four digits and has no recording or sentiment column', async () => {
+  it('the calls sheet masks every number by the station\'s rule (AV22) and has no recording or sentiment column', async () => {
     const callsSrc = built.details.find((d) => d.sheet === 'calls')!;
     const keys = callsSrc.columns.map((c) => c.key);
     expect(keys).not.toContain('recorded');
@@ -560,7 +560,8 @@ describe('agent review, self audience (RP5, RP7)', () => {
     const phone = keys.indexOf('phone');
     for (const r of rows) {
       expect(r).toHaveLength(keys.length);
-      expect(r[phone]).toMatch(/^\*{4}\d{4}$/);
+      // RP7 as amended by AV22: the station's mask, never more digits than AV3 shows.
+      expect(r[phone]).toMatch(/^\d{2}••• ••\d{3}$/);
     }
   });
 });

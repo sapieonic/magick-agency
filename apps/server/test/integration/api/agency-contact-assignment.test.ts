@@ -251,8 +251,8 @@ describe('the agent\'s own contacts', () => {
   });
 
   it('AS19 S3(d): a phone-typed hero is masked on a masked campaign, server-side; q does not search it there (AV14)', async () => {
-    const { rows } = await getTestPool().query<{ id: string; context: Record<string, unknown> }>(
-      `SELECT id, context FROM agency_contacts WHERE campaign_id = $1 AND assigned_user_id = $2 ORDER BY csv_line_number LIMIT 1`,
+    const { rows } = await getTestPool().query<{ id: string; context: Record<string, unknown>; phone_e164: string }>(
+      `SELECT id, context, phone_e164 FROM agency_contacts WHERE campaign_id = $1 AND assigned_user_id = $2 ORDER BY csv_line_number LIMIT 1`,
       [A(), agent(0).id]);
     const before = (await getTestPool().query<{ context_display: unknown }>('SELECT context_display FROM agency_campaigns WHERE id = $1', [A()])).rows[0];
     const mine = rows[0]!;
@@ -264,10 +264,14 @@ describe('the agent\'s own contacts', () => {
     try {
       // What agents can see AV14: where numbers are hidden, q does not search a phone column, or
       // the digits an agent typed would tell them the hidden ones.
+      // (Since the second review, a q with a digit in it is refused outright there: a text column
+      // may hold a number the rows mask.)
       const probe = await search('98765-432');
-      expect(probe.statusCode, probe.body).toBe(200);
-      expect(probe.json().rows).toEqual([]);
-      const masked = await search(String(mine.context['Name']));
+      expect(probe.statusCode, probe.body).toBe(400);
+      expect(probe.body).not.toContain('43210');
+      // The seeded names hold digits ("Customer 12"), which a word search may not carry there:
+      // the row is found by its whole number.
+      const masked = await call(app(), 'GET', `/proxy/agency/my-contacts?campaign_id=${A()}&phone=${encodeURIComponent(mine.phone_e164)}`, agent(0), floor);
       expect(masked.json().rows.map((r: { id: string }) => r.id)).toContain(mine.id);
       expect(masked.json().rows.find((r: { id: string }) => r.id === mine.id).hero).toEqual([
         { name: 'Name', value: mine.context['Name'] },

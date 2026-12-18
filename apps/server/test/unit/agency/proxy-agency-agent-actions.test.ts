@@ -73,7 +73,8 @@ vi.mock('../../../src/db/repositories/agency.repository.js', async (importOrigin
   },
   agencyCampaignRepository: { findById: vi.fn(async () => ({ id: 'campaign-1', phone_display: dncAttempt.phoneDisplay })) },
 }));
-vi.mock('../../../src/api/routes/agency/helpers.js', () => ({
+vi.mock('../../../src/api/routes/agency/helpers.js', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   resolveReservedAgentUserId: vi.fn(async () => dncAttempt.owner),
 }));
 // The station-token route imports this for its URL rewrite; irrelevant here.
@@ -1152,9 +1153,11 @@ describe('mark-DNC — what agents can see (AV3)', () => {
     return res;
   };
 
-  it('an agent marking another agent\'s attempt, an unknown one or a malformed id is answered 404, and nothing is forwarded', async () => {
+  it('an agent marking another agent\'s attempt is 403 not_your_attempt; an unknown one or a malformed id 404; nothing is forwarded', async () => {
     dncAttempt.owner = 'someone-else';
-    expect((await mark({ role: 'agent' })).statusCode).toBe(404);
+    const theirs = await mark({ role: 'agent' });
+    expect(theirs.statusCode).toBe(403);
+    expect(theirs.json().code).toBe('not_your_attempt');
     dncAttempt.owner = AGENT_USER;
     dncAttempt.found = false;
     expect((await mark({ role: 'agent' })).statusCode).toBe(404);

@@ -455,11 +455,12 @@ describe('Mark DNC from the station (AV3)', () => {
     await setVisibility(ONE(), {}, { phone_display: 'masked' });
     const c1 = await contact(ONE(), { phone_e164: NUMBER, state: 'connected' });
     const mine = await attempt(ONE(), c1, await session(ONE(), A()));
-    // Another agent's attempt: unknown to A (404), and nothing is marked.
+    // Another agent's attempt: refused (403 not_your_attempt, as a disposition on it is), and nothing is marked.
     const c2 = await contact(ONE(), { phone_e164: '+919811122233', state: 'connected' });
     const theirs = await attempt(ONE(), c2, await session(ONE(), B()));
     const refused = await call(app(), 'POST', `/proxy/agency/attempts/${theirs}/dnc`, A(), floor, { scope: 'campaign' });
-    expect(refused.statusCode, refused.body).toBe(404);
+    expect(refused.statusCode, refused.body).toBe(403);
+    expect(refused.json().code).toBe('not_your_attempt');
     expect(refused.body).not.toContain('9811122233');
     const after = await pool().query('SELECT state FROM agency_contacts WHERE id = $1', [c2]);
     expect(after.rows[0].state).toBe('connected');
