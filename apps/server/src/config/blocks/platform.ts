@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { envBoolean, type Env } from '../env.js';
+import { blankAsUnset, envBoolean, type Env } from '../env.js';
 import { DEFAULT_RATE_LIMIT_USER_MAX } from '../../api/middleware/rate-limit-defaults.js';
 import { APNS_ENVIRONMENTS, parseApnsKey, parseFcmServiceAccount } from '../../notifications/push/credentials.js';
 import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email.layout.js';
@@ -20,6 +20,8 @@ import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email
  *  - `push` (`PUSH_*`): the carriers that ring an away agent's phone (Mode B; `docs/seams.md`
  *    §3.6): `fcm` (Android) and `apns` (iOS VoIP), each present only when its keys are set and
  *    parsed into keys at load, so a broken credential fails boot, not the first ring.
+ *  - `sessions` (`AUTH_SESSION_MAX_AGE_HOURS`, `FIREBASE_AUTH_EMULATOR_HOST`): the server's own
+ *    session rules (SEC20, SEC24); see the schema.
  *  - There are no peer-service, encryption, service-token, webhook, LLM, scheduler, SQS or
  *    credit blocks (no peer service, no API keys, no credits).
  */
@@ -28,6 +30,41 @@ const firebaseSchema = z.object({
   projectId: z.string(),
   authEmulatorHost: z.string().optional(),
 });
+
+/**
+ * `sessions`: what the server enforces on a signed-in person's Firebase ID token beyond its
+ * signature and expiry (docs/security.md §2).
+ *
+ *  - `maxAgeHours` (`AUTH_SESSION_MAX_AGE_HOURS`, default 720 = 30 days, 1–8760): a token whose
+ *    sign-in (`auth_time`) is older is refused 401 `session_too_old` (SEC24). Longer than the
+ *    console's own 6 h cap on purpose: the console signs itself out first, and the agent app,
+ *    which stays signed in on a phone with no cap of its own, is sent back to sign-in once a
+ *    month rather than once a shift.
+ *  - `firebaseAuthEmulatorHost` (`FIREBASE_AUTH_EMULATOR_HOST`), read whether or not the
+ *    `firebase` block is on, because firebase-admin reads it from the environment itself: with it
+ *    set, ID tokens are accepted UNSIGNED. Refused at boot when `NODE_ENV=production` (SEC20).
+ *  - `production`: set by the env reader when `NODE_ENV=production`.
+ */
+export const SESSION_MAX_AGE_HOURS_DEFAULT = 720;
+const sessionsSchema = z.object({
+  maxAgeHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(8760).default(SESSION_MAX_AGE_HOURS_DEFAULT)),
+  firebaseAuthEmulatorHost: z.preprocess(blankAsUnset, z.string().optional()),
+  production: z.boolean().default(false),
+}).superRefine((data, ctx) => {
+  if (data.production && data.firebaseAuthEmulatorHost !== undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['firebaseAuthEmulatorHost'],
+      message: FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE,
+    });
+  }
+});
+
+/** The refusal's words, shared by the config check and the runtime check in `auth/firebase.ts` (SEC20). */
+export const FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE =
+  'FIREBASE_AUTH_EMULATOR_HOST is set with NODE_ENV=production: firebase-admin would then accept '
+  + 'unsigned sign-in tokens, so anyone could sign in as anyone. It is for tests and the e2e stack '
+  + 'only; unset it in production (SEC20)';
 
 const superAdminSchema = z.object({
   jwtSecret: z.string().min(16, 'SUPER_ADMIN_JWT_SECRET must be at least 16 characters'),
@@ -203,6 +240,7 @@ export const platformConfigSchema = z.object({
   userRateLimit: userRateLimitSchema.default({}),
   mobile: mobileSchema.default({}),
   push: pushSchema.default({}),
+  sessions: sessionsSchema.default({}),
 });
 
 /** Drop unset values so `.default({})` blocks see an absent key, not `{ x: undefined }`. */
@@ -257,6 +295,11 @@ export function readPlatformEnv(env: Env): Record<string, unknown> {
       iosStoreUrl: env['MOBILE_IOS_STORE_URL'],
       androidStoreUrl: env['MOBILE_ANDROID_STORE_URL'],
     }),
+    sessions: {
+      maxAgeHours: env['AUTH_SESSION_MAX_AGE_HOURS'],
+      firebaseAuthEmulatorHost: env['FIREBASE_AUTH_EMULATOR_HOST'],
+      production: env['NODE_ENV'] === 'production',
+    },
     push: {
       fcm: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64']
         ? { serviceAccountJsonB64: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64'] }
