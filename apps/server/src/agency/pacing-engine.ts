@@ -1957,6 +1957,11 @@ export class PacingEngine {
       // was created for, an advertised host on the bridge webhook URLs, and those
       // three pieces of state moved out of process. Separate work, not a comment.
       if (!this.stations.isLocallyOwned(s.id)) continue;
+      // SEC30: an agent removed from the organisation (or the session's account) is dialled for no
+      // more. Their session may linger while a live call finishes or until the station guard ends it
+      // (SEC29); the row says whether a seat still reaches it, read in this same statement. Only an
+      // explicit `false` skips: a row without the column (a test double) dials as before.
+      if (s.seat_active === false) continue;
       local.push(s.id);
       userOf.set(s.id, s.agent_user_id);
     }

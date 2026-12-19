@@ -5,6 +5,7 @@ import { redisCache } from '../cache/redis-cache.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { authAttemptsTotal } from '@magick-agency/observability/metrics/platform';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
+import { sessionRefusal } from './session-rules.js';
 
 const log = createChildLogger({ component: 'session-middleware' });
 
@@ -21,6 +22,22 @@ export async function invalidateUserCache(userId: string, firebaseUid?: string |
   const keys = [`cache:user:id:${userId}`];
   if (firebaseUid) keys.push(`cache:user:fb:${firebaseUid}`);
   await redisCache.del(...keys);
+}
+
+function userCacheKeys(userId: string, firebaseUid?: string | null): string[] {
+  const keys = [`cache:user:id:${userId}`];
+  if (firebaseUid) keys.push(`cache:user:fb:${firebaseUid}`);
+  return keys;
+}
+
+/**
+ * {@link invalidateUserCache} for a change that REDUCES access (SEC21: a sign-out everywhere, a
+ * removal from the last seat): the delete is retried (`delForRevocation`, Q5) and its outcome
+ * returned, so the caller can answer 503 rather than a 2xx while the cached row, which does not
+ * carry the revocation, keeps the old sign-ins working for up to 20 minutes.
+ */
+export async function invalidateUserCacheForRevocation(userId: string, firebaseUid?: string | null): Promise<boolean> {
+  return redisCache.delForRevocation(...userCacheKeys(userId, firebaseUid));
 }
 
 declare module 'fastify' {
@@ -76,6 +93,15 @@ export async function sessionMiddleware(request: FastifyRequest, reply: FastifyR
     if (user.status !== 'active') {
       authAttemptsTotal.inc({ method: 'firebase', status: 'inactive' });
       return reply.code(403).send({ error: 'Forbidden', message: 'User account is inactive' });
+    }
+
+    // The server's own session rules (docs/security.md SEC21–SEC24): a sign-in from before the
+    // person was signed out everywhere, or older than the maximum session age, is over. A 401 with
+    // its own code, which both clients already read as "sign in again".
+    const refusal = sessionRefusal(decoded, user);
+    if (refusal) {
+      authAttemptsTotal.inc({ method: 'firebase', status: refusal.code });
+      return reply.code(401).send({ error: 'Unauthorized', code: refusal.code, message: refusal.message });
     }
 
     request.user = user;

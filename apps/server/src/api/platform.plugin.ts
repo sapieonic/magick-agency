@@ -3,6 +3,7 @@ import type { AppContext } from '../app-context.js';
 import { config as loadedConfig } from '../config/index.js';
 import { redisCache } from '../cache/redis-cache.js';
 import { initFirebase } from '../auth/firebase.js';
+import { configureSessionRules } from '../auth/session-rules.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { tenantRoutes } from './routes/tenant.routes.js';
 import { accountRoutes } from './routes/account.routes.js';
@@ -61,6 +62,7 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
       throw new Error('FIREBASE_PROJECT_ID is required in production (platform config block)');
     }
     await initFirebase(config);
+    configureSessionRules(config.sessions);
   }
 
   /*

@@ -534,6 +534,13 @@
       "reason": "platform route (platform.plugin.ts)"
     },
     {
+      "method": "POST",
+      "path": "/auth/sign-out-everywhere",
+      "source": "apps/console/src/api/auth.ts",
+      "status": "served",
+      "reason": "platform route (platform.plugin.ts)"
+    },
+    {
       "method": "GET",
       "path": "/accounts",
       "source": "apps/console/src/api/accounts.ts",
@@ -606,6 +613,13 @@
     {
       "method": "DELETE",
       "path": "/users/:id/membership",
+      "source": "apps/console/src/api/users.ts",
+      "status": "served",
+      "reason": "platform route (platform.plugin.ts)"
+    },
+    {
+      "method": "POST",
+      "path": "/users/:id/sign-out-everywhere",
       "source": "apps/console/src/api/users.ts",
       "status": "served",
       "reason": "platform route (platform.plugin.ts)"

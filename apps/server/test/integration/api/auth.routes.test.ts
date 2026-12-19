@@ -52,6 +52,8 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 vi.mock('../../../src/auth/session.middleware.js', () => ({
   sessionMiddleware: mocks.sessionMiddleware,
   invalidateUserCache: vi.fn(),
+  // SEC22: the cached user row's drop after Sign out of all devices (the cache is not this file's).
+  invalidateUserCacheForRevocation: vi.fn().mockResolvedValue(true),
 }));
 
 // A spy that runs the REAL settings-map builder unless a test makes it throw.
@@ -798,6 +800,49 @@ describe('auth routes (integration)', () => {
       const after = await app.inject({ method: 'GET', url: '/auth/me', headers: { 'x-test-user-id': user.id } });
       await app.close();
       expect(after.json().access).toEqual({});
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────────
+  // SEC21–SEC23: Sign out of all devices, and the sign-ins it ends
+  // ────────────────────────────────────────────────────────────────────────
+
+  describe('POST /sign-out-everywhere then POST /session (SEC21–SEC23)', () => {
+    it('records the instant; an older sign-in cannot open a session, a newer one can', async () => {
+      const tenant = await insertTenant();
+      const user = await insertUser({ firebase_uid: 'fb-sign-out-1', email: 'agent-so@example.com' });
+      await insertMembership({ user_id: user.id, tenant_id: tenant.id, account_id: null, role: 'agent' });
+      mocks.sessionMiddleware.mockImplementation(async (request: any) => {
+        const result = await getTestPool().query('SELECT * FROM users WHERE id = $1', [request.headers['x-test-user-id']]);
+        request.user = result.rows[0];
+      });
+
+      const app = Fastify();
+      await app.register(authRoutes, { prefix: '/auth' });
+      await app.ready();
+      const signedInAt = Math.floor(Date.now() / 1000) - 60;
+
+      const out = await app.inject({
+        method: 'POST', url: '/auth/sign-out-everywhere', headers: { 'x-test-user-id': user.id },
+      });
+      expect(out.statusCode).toBe(200);
+      const { rows } = await getTestPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [user.id]);
+      expect(out.json()).toEqual({ signed_out_at: (rows[0].sessions_revoked_at as Date).toISOString() });
+
+      mocks.verifyIdToken.mockResolvedValue({
+        uid: 'fb-sign-out-1', email: 'agent-so@example.com', email_verified: true, auth_time: signedInAt,
+      });
+      const stale = await app.inject({ method: 'POST', url: '/auth/session', payload: { id_token: 'old' } });
+      expect(stale.statusCode).toBe(401);
+      expect(stale.json()).toMatchObject({ code: 'session_revoked' });
+
+      mocks.verifyIdToken.mockResolvedValue({
+        uid: 'fb-sign-out-1', email: 'agent-so@example.com', email_verified: true,
+        auth_time: Math.floor(Date.now() / 1000) + 1,
+      });
+      const fresh = await app.inject({ method: 'POST', url: '/auth/session', payload: { id_token: 'new' } });
+      expect(fresh.statusCode).toBe(200);
+      await app.close();
     });
   });
 });

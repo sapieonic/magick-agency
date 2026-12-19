@@ -47,7 +47,7 @@ const mocks = vi.hoisted(() => ({
     create: vi.fn(),
     reactivateWithRole: vi.fn(),
     updateRoleGuardingLastOwner: vi.fn(),
-    removeGuardingLastOwner: vi.fn(),
+    revokeSeatsGuardingLastOwner: vi.fn(),
   },
   userRepository: {
     findByProvenEmail: vi.fn(),
@@ -82,6 +82,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../../src/auth/session.middleware.js', () => ({
   sessionMiddleware: async () => {},
+  invalidateUserCacheForRevocation: async () => true,
 }));
 vi.mock('../../../../src/api/middleware/tenant-context.middleware.js', () => ({
   tenantContextMiddleware: async () => {},
@@ -159,6 +160,11 @@ import { userRoutes } from '../../../../src/api/routes/user.routes.js';
 // structural case below is worthless against a fixture of it.
 import { ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
 
+/** What `revokeSeatsGuardingLastOwner` answers for a removal that went through (SEC25). */
+function removed(...seats: Array<ReturnType<typeof membership>>) {
+  return { ok: true, value: { removed: seats, sessionsRevoked: null } };
+}
+
 function membership(overrides: Record<string, unknown> = {}) {
   return {
     id: 'm-1',
@@ -207,13 +213,14 @@ beforeEach(() => {
   mocks.closeAllForUser.mockResolvedValue(CLOSED_ROWS);
   mocks.redisCache.del.mockResolvedValue(undefined);
   mocks.revocation.cleared = true;
+  mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([]);
   mocks.sendInviteEmail.mockResolvedValue({ sent: false, reason: 'not_configured' });
 });
 
 describe('DELETE /users/:id/membership closes agency staffing', () => {
   beforeEach(() => {
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([membership()]);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: membership() });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removed(membership()));
   });
 
   it('closes every open assignment for that user in that tenant', async () => {
@@ -342,7 +349,7 @@ describe('DELETE /users/:id/membership closes agency staffing', () => {
   it('does not touch staffing when the removal itself was refused', async () => {
     // Nothing was offboarded, so nothing should be unstaffed. Closing rows on a
     // refused request would unstaff the last owner of a tenant for nothing.
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({
       ok: false,
       reason: 'last_owner',
     });
@@ -589,10 +596,9 @@ describe('the staffing tidy-up is scoped to an account-scoped caller’s own acc
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
       membership({ account_id: CALLER_ACCOUNT }),
     ]);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({
-      ok: true,
-      value: membership({ account_id: CALLER_ACCOUNT }),
-    });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(
+      removed(membership({ account_id: CALLER_ACCOUNT })),
+    );
     const app = await buildApp('tenant_admin', CALLER_ACCOUNT);
 
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
@@ -624,7 +630,7 @@ describe('the staffing tidy-up is scoped to an account-scoped caller’s own acc
     // i.e. `request.membership.account_id === null`. Restated here explicitly
     // because it is the case the fix must not narrow.
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([membership()]);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: membership() });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removed(membership()));
     const app = await buildApp('tenant_admin', null);
 
     await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
@@ -647,15 +653,15 @@ describe('a staffing-close failure does not undo the offboarding', () => {
    */
   it('still removes the membership, and still answers 200', async () => {
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([membership()]);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: membership() });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removed(membership()));
     mocks.closeAllForUser.mockRejectedValue(new Error('connection terminated unexpectedly'));
     const app = await buildApp();
 
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ message: 'Membership removed' });
-    expect(mocks.membershipRepository.removeGuardingLastOwner).toHaveBeenCalled();
+    expect(res.json()).toEqual({ message: 'Membership removed', removed: 1 });
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalled();
     // The revocation broadcast still happened — it runs before the tidy-up, which
     // is the ordering that makes this survivable.
     expect(mocks.redisCache.del).toHaveBeenCalledWith(`cache:membership:${TARGET_USER}:${TENANT}`);
@@ -891,8 +897,9 @@ describe('POST /users/invite — the mail seam is additive and cannot fail the i
 /**
  * Q5: when the revocation's Redis DEL still fails
  * after its retries, the role change (idempotent on retry) answers 503 — AFTER the role write
- * and the staffing close, so the retry has nothing left undone — while the membership removal
- * (not idempotent: a retry 404s before reaching the delete) keeps its 200.
+ * and the staffing close, so the retry has nothing left undone. SEC28 (finding F32): the
+ * membership removal now answers 503 too, AFTER the removal and the staffing close; its retry
+ * drops the caches again and answers 200 `already_removed` (`user.routes.test.ts`).
  */
 describe('Q5: a revocation whose cache delete failed', () => {
   it('PUT /users/:id/role answers 503 cache_invalidation_failed, with the role written and staffing closed first', async () => {
@@ -921,21 +928,25 @@ describe('Q5: a revocation whose cache delete failed', () => {
     const res = await app.inject({ method: 'PUT', url: `/users/${TARGET_USER}/role`, payload: { role: 'viewer' } });
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.membershipRepository.updateRoleGuardingLastOwner).toHaveBeenCalledWith('m-1', TENANT, 'viewer', 'viewer');
+    expect(mocks.membershipRepository.updateRoleGuardingLastOwner).toHaveBeenCalledWith('m-1', TENANT, 'viewer', 'viewer', expect.any(Function));
     expect(mocks.closeAllForUser).not.toHaveBeenCalled();
     await app.close();
   });
 
-  it('DELETE /users/:id/membership keeps its 200 (a retry could not reach the delete)', async () => {
+  it('DELETE /users/:id/membership answers 503 too, with the seat removed and staffing closed first (SEC28)', async () => {
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([membership()]);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: membership() });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removed(membership()));
     mocks.revocation.cleared = false;
     const app = await buildApp();
 
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
-    expect(res.statusCode).toBe(200);
+    // Before SEC28 this answered 200 while the cached membership still granted access.
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe('cache_invalidation_failed');
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalled();
     expect(mocks.redisCache.del).toHaveBeenCalledWith(`cache:membership:${TARGET_USER}:${TENANT}`);
+    expect(mocks.closeAllForUser).toHaveBeenCalledWith(TENANT, TARGET_USER);
     await app.close();
   });
 });

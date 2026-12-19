@@ -5,7 +5,9 @@ import { EMAIL_UNVERIFIED_CODE, sessionLinkEmail } from '../../auth/session-emai
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
-import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
+import { sessionMiddleware, invalidateUserCache, invalidateUserCacheForRevocation } from '../../auth/session.middleware.js';
+import { sessionRefusal } from '../../auth/session-rules.js';
+import { sendRevocationCacheUnavailable } from '../../cache/revocation-unavailable.js';
 import { adoptFirebaseIdentity, PENDING_UID_PREFIX } from '../../auth/firebase-identity.js';
 import {
   buildAccessMap,
@@ -14,7 +16,7 @@ import {
 } from '../../auth/session-payload.js';
 import { getPool } from '@magick-agency/db';
 import { createChildLogger } from '@magick-agency/observability';
-import type { SessionRefusal } from '@magick-agency/contracts/api/platform/auth';
+import type { SessionEnded, SessionRefusal, SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
 import { parseOr400 } from './helpers/parse-or-400.js';
 
 const log = createChildLogger({ component: 'auth-routes' });
@@ -79,6 +81,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const existingUser = await userRepository.findByFirebaseUid(decoded.uid);
 
     if (existingUser) {
+      // The session rules (SEC21–SEC24) hold here too: a sign-in from before the person was signed
+      // out everywhere, or past the maximum age, cannot open a session either.
+      const ended = sessionRefusal(decoded, existingUser);
+      if (ended) {
+        const body: SessionEnded = { error: 'Unauthorized', code: ended.code, message: ended.message };
+        return reply.code(401).send(body);
+      }
       // Update phone if provided and currently placeholder
       if (phone_number && existingUser.phone_number === '0000000000') {
         await userRepository.update(existingUser.id, { phone_number });
@@ -247,6 +256,30 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    * The preHandler is `sessionMiddleware` alone: there are no platform API keys
    * in v1, so every caller here is a person and "me" is always a human.
    */
+  /**
+   * POST /auth/sign-out-everywhere — the person signs themselves out of every device (SEC22).
+   *
+   * Firebase cannot be asked to revoke a refresh token here (there is no service account, by
+   * design), so the server records the instant (`users.sessions_revoked_at`) and refuses every
+   * sign-in that began at or before it (`session_revoked`, SEC23), this one included: the client
+   * signs out locally after the answer. The cached user row is dropped with retries; when that
+   * fails the answer is 503 (the row is saved; re-sending records a later instant and drops the
+   * cache again), never a 2xx while the old sign-ins still work from the cache.
+   *
+   * Not tenant-scoped (a person's sign-in is theirs, in every organisation), so the tenant access
+   * gate does not see it.
+   */
+  app.post('/sign-out-everywhere', { preHandler: [sessionMiddleware] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!request.user) return reply.code(401).send({ error: 'Unauthorized' });
+    const revoked = await userRepository.revokeSessions(request.user.id);
+    if (!revoked) return reply.code(401).send({ error: 'Unauthorized', message: 'User not found.' });
+    const cleared = await invalidateUserCacheForRevocation(revoked.id, revoked.firebase_uid);
+    log.info({ userId: revoked.id }, 'Signed out everywhere by the person (SEC22)');
+    if (!cleared) return sendRevocationCacheUnavailable(request, reply);
+    const body: SignOutEverywhereResponse = { signed_out_at: new Date(revoked.sessions_revoked_at).toISOString() };
+    return reply.send(body);
+  });
+
   app.get('/me', { preHandler: [sessionMiddleware] }, async (request: FastifyRequest, reply: FastifyReply) => {
     if (!request.user) {
       return reply.code(401).send({ error: 'Unauthorized' });

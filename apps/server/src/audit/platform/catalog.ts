@@ -310,6 +310,23 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // for an organisation-wide seat; `details` carry `{ user_id, from, to }`, each a list of
   // `{ account_id, account_name, role }` (`account_id` null for "All accounts").
   'user.access_changed',
+  // Remove (`DELETE /users/:id/membership`, docs/security.md SEC25, SEC27): one row per seat
+  // revoked, written in the removal's own transaction, so a removal is never without its row nor a
+  // row without its removal. Filed under the seat's account (none for an organisation-wide seat);
+  // `resource_type` `membership`, `resource_id` the person's user id (as `user.access_changed`);
+  // `details` carry `{ user_id, membership_id, role, account_id, sessions_revoked }` (`sessions_revoked`: the person had no seat left anywhere, so
+  // their sign-ins ended too, SEC21).
+  'user.membership_removed',
+  // Change role (`PUT /users/:id/role`, SEC27): in the change's own transaction. Filed under the
+  // seat's account (none for an organisation-wide seat); `resource_type` `membership`, `resource_id`
+  // the person's user id; `details` carry `{ user_id, membership_id, from, to, account_id }`.
+  'user.role_changed',
+  // Sign out everywhere by an admin for someone they manage (`POST /users/:id/sign-out-everywhere`,
+  // SEC22). Filed with no account; `resource_type` `membership`, `resource_id` the person's user id;
+  // `details` carry
+  // `{ user_id, signed_out_at }`. A person signing themselves out writes no row (the route is not an
+  // organisation's; the log line records it).
+  'user.signed_out_everywhere',
   // An Organisation admin changed which accounts may use one of the organisation's numbers
   // (`PUT /phone-numbers/organisation/:assignmentId/accounts`, AN12). Resource `phone_number`
   // (`phone_numbers.id`), filed under each account that gained or lost it, or once with no

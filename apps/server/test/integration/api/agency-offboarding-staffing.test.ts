@@ -169,6 +169,8 @@ vi.mock('../../../src/auth/session.middleware.js', () => ({
     const userId = request.headers['x-user-id'];
     if (userId) request.user = { id: userId };
   },
+  // SEC21: the cached user row's drop when the removal leaves the person with no seat.
+  invalidateUserCacheForRevocation: async () => true,
 }));
 
 vi.mock('../../../src/api/middleware/tenant-context.middleware.js', async () => {
@@ -397,7 +399,7 @@ describe('offboarding closes agency staffing (integration)', () => {
       // The request SUCCEEDS: re-raising would report failure for work that
       // committed, and would invite an operator to retry a removal already done.
       expect(seen(res)).toMatchObject({ status: 200 });
-      expect(res.json()).toEqual({ message: 'Membership removed' });
+      expect(res.json()).toEqual({ message: 'Membership removed', removed: 1 });
       expect(spy).toHaveBeenCalledWith(tenant.id, agent.id);
 
       // The authoritative write survived. Note it is a REVOCATION, not a delete:
@@ -493,7 +495,8 @@ describe('offboarding closes agency staffing (integration)', () => {
        * because the audit write is the caller's and it is the audit rows that must
        * not double. The second DELETE 404s (the membership is gone) — which is its
        * own useful fact: the guard that stops it is the missing membership, not the
-       * staffing table.
+       * staffing table. SEC28: the second DELETE is now a 200 `already_removed` (it drops the caches
+       * again, so a retry after a 503 finishes the job), and it still closes nothing.
        */
       await seedAssignment({ campaignId: CAMPAIGN_A });
       await seedAssignment({ campaignId: CAMPAIGN_B });
@@ -508,7 +511,7 @@ describe('offboarding closes agency staffing (integration)', () => {
       const second = await app.inject({
         method: 'DELETE', url: `/users/${agent.id}/membership`, headers: headers(),
       });
-      expect(seen(second)).toMatchObject({ status: 404 });
+      expect(seen(second)).toMatchObject({ status: 200, body: { removed: 0, already_removed: true } });
       await flushAudit();
 
       // Still two. Not four, and not three.
@@ -910,25 +913,29 @@ describe('offboarding closes agency staffing (integration)', () => {
     it('closes staffing even though ANOTHER membership in the tenant survives', async () => {
       /**
        * The case that makes the question real rather than theoretical. This person
-       * still has a membership in this tenant after the request — a tenant-level
-       * one — so they are still a member, and their staffing is closed regardless.
+       * still has a membership in this tenant after the request — a seat in another
+       * account — so they are still a member, and their staffing is closed regardless.
        *
        * Note what is deliberately NOT asserted: that this is right. Only that it
        * is what happens today.
+       *
+       * SEC25: an organisation-wide admin's Remove now takes every seat, so the seat
+       * that survives is one an account-scoped caller cannot reach: an admin whose seat
+       * is scoped to accountA removes the accountA seat, and the accountB seat stays.
        */
       await insertMembership({
-        user_id: agent.id, tenant_id: tenant.id, account_id: null, role: 'agent',
+        user_id: agent.id, tenant_id: tenant.id, account_id: accountB.id, role: 'agent',
+      });
+      const accountAdmin = await insertUser({ display_name: 'Ash Scoped Admin' });
+      await insertMembership({
+        user_id: accountAdmin.id, tenant_id: tenant.id, account_id: accountA.id, role: 'tenant_admin',
       });
       const a = await seedAssignment({ campaignId: CAMPAIGN_A, accountId: accountA.id });
 
-      /**
-       * `primaryMembership` picks the strongest role and breaks ties on the oldest
-       * row, so with two `agent` memberships it removes the older one — the
-       * account-scoped row seeded in `beforeEach`. Either way one survives, which
-       * is the precondition this case needs.
-       */
       const res = await app.inject({
-        method: 'DELETE', url: `/users/${agent.id}/membership`, headers: headers(),
+        method: 'DELETE',
+        url: `/users/${agent.id}/membership`,
+        headers: headers({ 'x-user-id': accountAdmin.id, 'x-account-id': accountA.id }),
       });
       expect(seen(res)).toMatchObject({ status: 200 });
       await flushAudit();

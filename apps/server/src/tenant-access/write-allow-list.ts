@@ -89,6 +89,12 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   // Retry an on-demand report export that failed.
   'POST /proxy/agency/reports/:id/retry',
 
+  // ── Ending a person's sign-ins (docs/security.md SEC22) ──
+  // An admin signs someone they manage out everywhere: it only takes access away and writes no
+  // organisation data, and a departing employee's sign-in must be endable whatever the account's
+  // standing. (Remove itself stays refused on hold: it changes the organisation's team.)
+  'POST /users/:id/sign-out-everywhere',
+
   // ── Own settings (TA3: one's own notification preferences and push-device registration) ──
   'PUT /notifications/preferences',
   // The agent app's push device: register on sign-in.

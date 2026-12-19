@@ -2439,6 +2439,17 @@ existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
 
+### 0113 — `migrations/0113_user_sessions_revoked_at.sql`
+
+The server's per-person sign-out (docs/security.md SEC21). **`sessions_revoked_at`** `TIMESTAMPTZ`
+NULL on `users`: every sign-in whose `auth_time` is at or before it is refused 401
+`session_revoked` by the session middleware and `POST /auth/session`. Set by Sign out of all
+devices (the person, or an admin who manages them), by a removal that leaves the person no active
+seat in any organisation (in the removal's transaction) and by deactivating the user row. NULL:
+never revoked. A catalog-only add after `SET LOCAL lock_timeout = '10s'`. **Down** drops the
+column. **Tests**: `test/integration/db/user-sessions-revoked-at-migration.test.ts` and the down →
+up suite in `baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

@@ -112,6 +112,7 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
  */
 export const NOT_TENANT_SCOPED: ReadonlyMap<string, string> = new Map([
   ['POST /auth/session', 'sign in (TA3); answers `access` (TA14)'],
+  ['POST /auth/sign-out-everywhere', 'the person ends their own sign-ins (SEC22): theirs in every organisation, no organisation data'],
   ['POST /invites/:token/claim', 'refused 423 by its own check off the invite\'s tenant (TA17)'],
   ['POST /client-config/uplink-probe', 'the mobile pre-flight upload probe: a body sink, writes nothing'],
   ['POST /proxy/agency/inbound/calls/:id/ring/answering', 'native ring Answer, token only: no ring reaches a held tenant (TA9)'],

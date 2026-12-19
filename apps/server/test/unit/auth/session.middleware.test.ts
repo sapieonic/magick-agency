@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   cacheGet: vi.fn(),
   cacheSet: vi.fn(),
   cacheDel: vi.fn(),
+  cacheDelForRevocation: vi.fn(async () => true),
+  authInc: vi.fn(),
 }));
 
 vi.mock('../../../src/auth/firebase.js', () => ({
@@ -19,16 +21,17 @@ vi.mock('@magick-agency/db/repositories/user.repository', () => ({
   },
 }));
 vi.mock('../../../src/cache/redis-cache.js', () => ({
-  redisCache: { get: mocks.cacheGet, set: mocks.cacheSet, del: mocks.cacheDel },
+  redisCache: { get: mocks.cacheGet, set: mocks.cacheSet, del: mocks.cacheDel, delForRevocation: mocks.cacheDelForRevocation },
 }));
 vi.mock('@magick-agency/observability', () => ({
   createChildLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }),
 }));
 vi.mock('@magick-agency/observability/metrics/platform', () => ({
-  authAttemptsTotal: { inc: vi.fn() },
+  authAttemptsTotal: { inc: mocks.authInc },
 }));
 
-import { sessionMiddleware, invalidateUserCache } from '../../../src/auth/session.middleware.js';
+import { sessionMiddleware, invalidateUserCache, invalidateUserCacheForRevocation } from '../../../src/auth/session.middleware.js';
+import { configureSessionRules } from '../../../src/auth/session-rules.js';
 
 const activeUser = {
   id: 'u-1', firebase_uid: 'fb-uid-1', email: 'a@b.com', phone_number: '0000000000',
@@ -190,5 +193,79 @@ describe('invalidateUserCache', () => {
   it('should clear only the id namespace when no firebase uid is given', async () => {
     await invalidateUserCache('u-1');
     expect(mocks.cacheDel).toHaveBeenCalledWith('cache:user:id:u-1');
+  });
+});
+
+/** SEC21/SEC23/SEC24: the server's own rules on a sign-in, beyond the token's signature. */
+describe('sessionMiddleware — a revoked or too-old sign-in', () => {
+  const nowSecs = (): number => Math.floor(Date.now() / 1000);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.cacheGet.mockResolvedValue(null);
+    configureSessionRules({ maxAgeHours: 720 });
+  });
+
+  it('refuses 401 session_revoked a sign-in that began before the person was signed out everywhere', async () => {
+    mocks.verifyIdToken.mockResolvedValue({ uid: 'fb-uid-1', auth_time: nowSecs() - 3600 });
+    mocks.findByFirebaseUid.mockResolvedValue({ ...activeUser, sessions_revoked_at: new Date(Date.now() - 60_000) });
+    const req = makeRequest({ headers: { authorization: 'Bearer t' } });
+    const reply = makeReply();
+
+    await sessionMiddleware(req, reply);
+
+    expect(reply.code).toHaveBeenCalledWith(401);
+    expect(reply.send).toHaveBeenCalledWith({
+      error: 'Unauthorized', code: 'session_revoked', message: 'You have been signed out. Please sign in again.',
+    });
+    expect(req.user).toBeUndefined();
+    expect(mocks.authInc).toHaveBeenCalledWith({ method: 'firebase', status: 'session_revoked' });
+  });
+
+  it('applies the revocation to a CACHED user row too (the cache carries the column)', async () => {
+    mocks.verifyIdToken.mockResolvedValue({ uid: 'fb-uid-1', auth_time: nowSecs() - 3600 });
+    mocks.cacheGet.mockResolvedValueOnce({ ...activeUser, sessions_revoked_at: new Date(Date.now() - 60_000).toISOString() });
+    const reply = makeReply();
+
+    await sessionMiddleware(makeRequest({ headers: { authorization: 'Bearer t' } }), reply);
+
+    expect(reply.code).toHaveBeenCalledWith(401);
+    expect(mocks.findByFirebaseUid).not.toHaveBeenCalled();
+  });
+
+  it('lets a sign-in made after the revocation through', async () => {
+    mocks.verifyIdToken.mockResolvedValue({ uid: 'fb-uid-1', auth_time: nowSecs() });
+    const user = { ...activeUser, sessions_revoked_at: new Date(Date.now() - 60_000) };
+    mocks.findByFirebaseUid.mockResolvedValue(user);
+    const req = makeRequest({ headers: { authorization: 'Bearer t' } });
+    const reply = makeReply();
+
+    await sessionMiddleware(req, reply);
+
+    expect(reply.code).not.toHaveBeenCalled();
+    expect(req.user).toEqual(user);
+  });
+
+  it('refuses 401 session_too_old a sign-in older than the configured maximum', async () => {
+    configureSessionRules({ maxAgeHours: 24 });
+    mocks.verifyIdToken.mockResolvedValue({ uid: 'fb-uid-1', auth_time: nowSecs() - 25 * 3600 });
+    mocks.findByFirebaseUid.mockResolvedValue(activeUser);
+    const reply = makeReply();
+
+    await sessionMiddleware(makeRequest({ headers: { authorization: 'Bearer t' } }), reply);
+
+    expect(reply.code).toHaveBeenCalledWith(401);
+    expect(reply.send).toHaveBeenCalledWith(expect.objectContaining({ code: 'session_too_old' }));
+  });
+});
+
+describe('invalidateUserCacheForRevocation (SEC21)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('drops both keys with retries and reports whether it could', async () => {
+    mocks.cacheDelForRevocation.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(invalidateUserCacheForRevocation('u-1', 'fb-uid-1')).resolves.toBe(true);
+    expect(mocks.cacheDelForRevocation).toHaveBeenCalledWith('cache:user:id:u-1', 'cache:user:fb:fb-uid-1');
+    await expect(invalidateUserCacheForRevocation('u-1', 'fb-uid-1')).resolves.toBe(false);
   });
 });

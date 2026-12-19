@@ -414,7 +414,16 @@ export async function handleStationSocket(
     //
     // 4404 is the console's existing "dead session, do not retry" close code,
     // the same one the upgrade path uses for a session that had already left.
-    const current = await agencyAgentSessionRepository.findById(sessionId)
+    //
+    // SEC29: where the seat guard runs (every process that holds stations), the same read also
+    // says whether the agent still holds a seat reaching the session, at no extra round trip: the
+    // backstop for a removal whose notification was lost. A seat gone ends the station (once
+    // nothing is in flight; until then pacing offers it nothing, SEC30).
+    const seats = runtime.seats;
+    const read = seats
+      ? agencyAgentSessionRepository.findByIdWithSeat(sessionId)
+      : agencyAgentSessionRepository.findById(sessionId);
+    const current = await read
       .catch((err) => {
         // A failed read must not evict a live agent — presence is the
         // heartbeat, and a database blip is not an absence.
@@ -425,6 +434,9 @@ export async function handleStationSocket(
       log.info({ sessionId }, 'Station socket ping on a session that has left — closing');
       try { socket.close(AGENCY_STATION_CLOSE.SESSION_GONE, 'session_not_found'); } catch { /* ignore */ }
       return false;
+    }
+    if (seats && current && 'seat_active' in current && current.seat_active === false) {
+      if ((await seats.seatGone(current)) === 'ended') return false;
     }
 
     // The heartbeat is what renews a present agent's lease — it IS presence: an idle agent's,
