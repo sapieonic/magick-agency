@@ -184,9 +184,14 @@ describe('every auditLogger.log call site derives its actor', () => {
     // no person; the owner stayed away and the campaign's setting moved the callbacks.
     // The roster upload's outcome row (IN8): written when the detached ingest run ends, read
     // back from the job row. No request is in flight by then; the started row names the uploader.
+    // The station a removed agent held, ended by the seat guard (docs/security.md SEC29): from the
+    // revocation's subscriber, a retry timer once a live call is over, or the station's presence
+    // renewal; no request of the admin's is in flight by then, and the removal's own row
+    // (`user.membership_removed`) names the admin.
     expect([...new Set(systemSites)].sort()).toEqual([
       'agency/agency-ingest-audit.ts',
       'agency/pacing/callback-fallback.ts',
+      'agency/station-seat-guard.ts',
     ]);
   });
 

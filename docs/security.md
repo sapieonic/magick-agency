@@ -85,7 +85,7 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `apps/server/src/auth/firebase.ts`.
 - **SEC21. A person's sign-ins can be ended on the server.** There is no Firebase service account
   to revoke a refresh token, so the server records the instant (`users.sessions_revoked_at`,
-  migration 0113) and refuses every sign-in that began at or before it. Set by Sign out of all
+  `0113_user_sessions_revoked_at.sql`) and refuses every sign-in that began at or before it. Set by Sign out of all
   devices (SEC22), by a removal that leaves the person no active seat in any organisation (in the
   removal's transaction, SEC25) and by deactivating the user row (`userRepository.update`). The
   cached user row is dropped with retries (`invalidateUserCacheForRevocation`); the cache carries
