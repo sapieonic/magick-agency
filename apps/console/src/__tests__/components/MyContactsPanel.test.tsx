@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { ReactNode } from 'react';
 import { ApiError } from '../../api/client';
 import type {
   AgencyMyContact,
@@ -85,6 +87,8 @@ function renderPanel(over: Partial<Parameters<typeof MyContactsPanel>[0]> = {}) 
       now={() => NOW}
       {...over}
     />,
+    // "See calls" is a router link (CL65): the panel renders inside the station's router.
+    { wrapper: ({ children }: { children: ReactNode }) => <MemoryRouter>{children}</MemoryRouter> },
   );
 }
 
@@ -541,5 +545,19 @@ describe('What agents can see, after the review (AV3, AV8, AV14)', () => {
     }));
     renderPanel();
     expect(await screen.findByText(MY_CONTACTS_SEARCH_COPY.maskedDigits)).toBeTruthy();
+  });
+});
+
+describe('See calls (CL65)', () => {
+  it('each row opens that customer\'s calls on My calls in a new tab, by id, never by number', async () => {
+    renderPanel();
+    await screen.findByTestId('my-row-c-due');
+    const link = screen.getByTestId('my-see-calls-c-due') as HTMLAnchorElement;
+    expect(link.textContent).toBe('See calls');
+    expect(link.getAttribute('href')).toBe('/dialer/attempts?contact_id=c-due&campaign_id=camp-1&from_list=my_customers');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(link.getAttribute('href')).not.toContain('9800000001');
+    expect(link.getAttribute('aria-label')).toBe('See calls with +91 98000 00001 (opens in a new tab)');
   });
 });

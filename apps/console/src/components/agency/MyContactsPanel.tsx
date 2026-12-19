@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { PhoneOutgoing, RotateCcw, Search, X } from 'lucide-react';
+import { History, PhoneOutgoing, RotateCcw, Search, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { myCustomerCallsLink } from '../../utils/agencyStationExit';
 import { useTenant } from '../../contexts/TenantContext';
 import { useDialogFocus } from '@magick-agency/web-ui/hooks/useDialogFocus';
 import { getMyContactsSummary, listMyContacts } from '../../api/agencyAssignment';
@@ -61,6 +63,12 @@ import styles from './MyContactsPanel.module.css';
  *
  * Every refusal is an `AgencyAgentRetryErrorCode`, worded by
  * `agentRetryRefusal`.
+ *
+ * ── "See calls" (CL65) ──────────────────────────────────────────────────────
+ * Each row offers the customer's calls: My calls filtered to them (`contact_id`) and their
+ * campaign, with their recordings where the campaign lets the agent play them. In a NEW tab, as
+ * the station's own My calls link is (`myCustomerCallsLink`, `utils/agencyStationExit.ts`), so
+ * the station keeps its socket and its place in the queue.
  */
 
 const PAGE_SIZE = 25;
@@ -600,6 +608,8 @@ export function MyContactsPanel({
                   : contactCallGate(contact, station, nowMs);
                 const badge = overrideBadge(contact.override);
                 const reasonId = `my-call-reason-${contact.id}`;
+                const calls = myCustomerCallsLink(contact);
+                const who = phoneForDisplay(contact.phone_e164, contact.phone_display ?? 'full');
                 return (
                   <li key={contact.id} className={styles.row} data-testid={`my-row-${contact.id}`}>
                     {retryOffered ? (
@@ -651,6 +661,18 @@ export function MyContactsPanel({
                       {!gate.ok ? (
                         <span id={reasonId} className={styles.callReason}>{gate.reason}</span>
                       ) : null}
+                      <Link
+                        to={calls.to}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`btn-secondary ${styles.seeCalls}`}
+                        title={calls.hint}
+                        aria-label={`See calls with ${who} (opens in a new tab)`}
+                        data-testid={`my-see-calls-${contact.id}`}
+                      >
+                        <History size={14} aria-hidden="true" />
+                        {calls.label}
+                      </Link>
                     </div>
                   </li>
                 );

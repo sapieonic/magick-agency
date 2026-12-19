@@ -10,10 +10,14 @@
  *  - `GET /proxy/agency/my-calls` (`agency.station.connect`): the caller's own calls. The
  *    subject is the session's user and nothing in the query can name another. The customer's
  *    number is masked here where the row's campaign hides numbers from agents (AS9), and the
- *    rows carry no media (`agency/call-lists.ts` `toMyCallRow`). To follow up
+ *    rows carry no media (`agency/call-lists.ts` `toMyCallRow`), only a play hint (`can_play`,
+ *    CL62) judged by each call's own campaign. To follow up
  *    (`type=to_follow_up`) is the caller's open Missed rows (the Missed list's own rule, by its
  *    own index), then `callbacks_due`: the callbacks they booked that are due today or late,
- *    My day's call-later read on each campaign they are on.
+ *    My day's call-later read on each campaign they are on. `disposition_code` filters by the
+ *    call's saved outcome on one campaign that offers it (CL61, AV8's rule; refused 400
+ *    otherwise), `contact_id` by one of the agent's own customers in My customers (CL64; any
+ *    other is a 404).
  *
  *  - `GET /proxy/agency/my-recordings/:callType/:callId` (`agency.station.connect`): an agent
  *    plays a call's recording where its campaign allows it (docs/decisions.md AV6; its own file,
@@ -26,10 +30,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   AGENCY_CALLS_NO_CAMPAIGN,
+  AGENCY_MY_CALLS_FILTER_MESSAGES,
+  AGENCY_MY_CALLS_QUERY_PARAMS,
   type AgencyAccountCallsPage,
   type AgencyMyCallbackDue,
+  type AgencyMyCallsOutcomeFilter,
   type AgencyMyCallsPage,
 } from '@magick-agency/contracts/api/agency/call-log';
+import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { AGENCY_MY_CALL_LATER_ROWS_MAX } from '@magick-agency/contracts/api/agency/my-day';
 import { createChildLogger } from '@magick-agency/observability';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
@@ -62,9 +70,17 @@ import {
   unfiledInboundIds,
   contactNameMap,
   mergeCallbacksDue,
+  myCallsContact,
+  myCallsOutcomeFilter,
+  myCallsOutcomeIssue,
   parseCallLogQuery,
+  playCandidates,
   toMyCallRow,
 } from '../../agency/call-lists.js';
+import { DEFAULT_ALLOW_RECORDING } from '../../settings/agency-account-settings.js';
+import { multiParam } from '../../agency/spine-filters.js';
+import { sendRefusal } from './helpers/refusal.js';
+import { assignmentEnabledFor } from './proxy-agency-assignment/shared.js';
 import { myCallLater, myDayWindow, type MyCallLaterRead } from '../../agency/my-day.js';
 import { ownerModeOf } from '../../agency/pacing/agent-queue.js';
 import { clampLimit } from '../../agency/spine-filters.js';
@@ -83,8 +99,11 @@ const log = createChildLogger({ component: 'proxy-agency-call-lists' });
 /** `GET /calls`'s own query key beside the Call log's. */
 const ACCOUNT_CALLS_QUERY_PARAMS = ['campaign_id'] as const;
 
-/** Everything `GET /my-calls` takes. No `agent_user_id`: the subject is the session's user. */
-export const MY_CALLS_QUERY_PARAMS = ['type', 'campaign_id', 'from', 'to', 'include_counts', 'cursor', 'limit'] as const;
+/**
+ * Everything `GET /my-calls` takes. No `agent_user_id`: the subject is the session's user. No
+ * number either (CL36): the customer filter is `contact_id`, one of the agent's own customers (CL64).
+ */
+export const MY_CALLS_QUERY_PARAMS = AGENCY_MY_CALLS_QUERY_PARAMS;
 
 /** What the routes read; injectable for the route tests. */
 export interface CallListsRouteDeps {
@@ -239,8 +258,10 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
 
   /**
    * GET /proxy/agency/my-calls — the caller's own calls: `{ rows, next_cursor, limit, counts?,
-   * callbacks_due? }`. `counts` with `include_counts=1`; `callbacks_due` on the first page of
-   * `type=to_follow_up`, narrowed by `campaign_id` as the rows are (the counts are not). A label read that fails is a 500, never rows served unmasked.
+   * callbacks_due?, outcome_filter?, contact? }`. `counts` with `include_counts=1`; `callbacks_due` on the first page of
+   * `type=to_follow_up`, narrowed by `campaign_id` and `contact_id` as the rows are (the counts are not).
+   * `outcome_filter` with a campaign named (null where it offers none), `contact` with `contact_id`.
+   * A label read that fails is a 500, never rows served unmasked.
    */
   app.get('/my-calls', { preHandler: requirePermission('agency.station.connect') }, async (request, reply) => {
     const userId = resolveMyAgentId(request, reply);
@@ -252,16 +273,46 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
 
     const forwarded = forwardAllowedQuery(request.query, MY_CALLS_QUERY_PARAMS);
     if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
-    const { type: rawType, campaign_id: rawCampaign, from, to, include_counts: rawCounts } = forwarded.query;
+    const {
+      type: rawType, campaign_id: rawCampaign, from, to, include_counts: rawCounts,
+      disposition_code: rawCodes, contact_id: rawContact,
+    } = forwarded.query;
     const typed = parseCallLogType(rawType, reply);
     if (!typed) return reply;
+    if (rawContact !== undefined && !UUID_RE.test(rawContact)) {
+      return replyValidationFailed(reply, [{ param: 'contact_id', message: 'must be a customer id' }]);
+    }
+    // CL61: the outcome filter, offered on one campaign at a time by My customers' rule (AV8).
+    let outcomeFilter: AgencyMyCallsOutcomeFilter | null | undefined;
     if (rawCampaign !== undefined && rawCampaign !== AGENCY_CALLS_NO_CAMPAIGN) {
       if (!UUID_RE.test(rawCampaign)) {
         return replyValidationFailed(reply, [{ param: 'campaign_id', message: `must be a campaign id or ${AGENCY_CALLS_NO_CAMPAIGN}` }]);
       }
       // The read keys two of its branches on the campaign alone, so the campaign is checked to be
       // this account's first; another account's or tenant's is as unknown as one that does not exist.
-      if (!(await accountCampaignOrRefuse(reply, deps.campaign, rawCampaign, tenantId, accountId))) return reply;
+      const campaign = await accountCampaignOrRefuse(reply, deps.campaign, rawCampaign, tenantId, accountId);
+      if (!campaign) return reply;
+      outcomeFilter = myCallsOutcomeFilter(campaign);
+    }
+    const codes = [...new Set(multiParam(rawCodes) ?? [])];
+    const outcomeIssue = myCallsOutcomeIssue(codes, {
+      campaign: rawCampaign === AGENCY_CALLS_NO_CAMPAIGN ? 'none' : outcomeFilter,
+      toFollowUp: typed.source === 'to_follow_up',
+    });
+    if (outcomeIssue !== null) return replyValidationFailed(reply, [{ param: 'disposition_code', message: outcomeIssue }]);
+    // CL64: the customer filter, one of the agent's own customers in My customers (its flag, its
+    // owner predicate, the agent staffed on the contact's campaign); any other is one 404, so
+    // nothing is told about a contact that is not theirs.
+    let contact: Awaited<ReturnType<typeof agencyCallListRepository.myContact>> = null;
+    if (rawContact !== undefined) {
+      const [enabled, found] = await Promise.all([
+        assignmentEnabledFor(tenantId, accountId),
+        agencyCallListRepository.myContact(tenantId, accountId, userId, rawContact.toLowerCase()),
+      ]);
+      if (!enabled || !found) {
+        return sendRefusal(reply, 404, 'contact_not_found', AGENCY_MY_CALLS_FILTER_MESSAGES.contactNotFound);
+      }
+      contact = found;
     }
     const parsed = parseCallLogQuery({
       ...(from !== undefined ? { from } : {}),
@@ -280,10 +331,17 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
     const toFollowUp = parsed.value.source === 'to_follow_up';
     const now = deps.now();
     const wantsCallbacks = parsed.value.includeCounts || (toFollowUp && !cursor);
+    // CL61: the call's own saved outcome (`disposition_code`) on every type; CL64: the calls tied to
+    // the contact (the attempt's contact, the soft-phone call's and the inbound call's matched one).
+    const filters = {
+      ...parsed.value.filters,
+      ...(codes.length > 0 ? { dispositionCodes: codes } : {}),
+      ...(contact ? { contactId: contact.id } : {}),
+    };
     const [page, callbacks, missed] = await Promise.all([
       agencyAttemptRepository.listCallLog({
         scope,
-        filters: parsed.value.filters,
+        filters,
         source: parsed.value.source,
         ...(cursor ? { after: cursor } : {}),
         limit: clampLimit((request.query as { limit?: unknown } | undefined)?.limit),
@@ -307,11 +365,28 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
         campaigns: await agencyCallListRepository.campaigns(tenantId, accountId, [...new Set([...ids.campaignIds, ...matched.values()])]),
       };
     };
-    const [{ matchedCampaignIds, campaigns }, contacts] = await Promise.all([
+    // CL62: the play hint's inputs. The account's recording switch (a failed read offers no Play:
+    // the route would refuse it too) and which placed rows asked for a recording.
+    const candidates = playCandidates(page.rows);
+    const playInputs = async () => {
+      const [settings, requested] = await Promise.all([
+        accountSettingsRepository.findByTenantAndAccount(tenantId, accountId).catch((err: unknown) => {
+          log.warn({ tenantId, err: err instanceof Error ? err.message : String(err) }, 'my calls: the account settings read failed; no Play');
+          return undefined;
+        }),
+        agencyCallListRepository.recordingRequested(tenantId, accountId, candidates),
+      ]);
+      return { allowRecording: settings !== undefined && (settings?.allow_recording ?? DEFAULT_ALLOW_RECORDING) === true, requested };
+    };
+    const noPlay = candidates.softPhone.length === 0 && candidates.inbound.length === 0 && !page.rows.some((r) => r.source === 'dialler' && r.webrtc_call_id !== null);
+    const [{ matchedCampaignIds, campaigns }, contacts, play] = await Promise.all([
       campaignLabels(),
       agencyCallListRepository.contactNames(tenantId, accountId, ids.contactIds),
+      noPlay ? Promise.resolve(undefined) : playInputs(),
     ]);
-    const labels = { campaigns, contactNames: contactNameMap(contacts), matchedCampaignIds };
+    const labels = { campaigns, contactNames: contactNameMap(contacts), matchedCampaignIds, viewerUserId: userId, ...(play ? { play } : {}) };
+    // A callback is booked on a contact: under the customer filter, that customer's alone.
+    const callbacksShown = callbacks && contact ? callbacks.rows.filter((c) => c.contact_id === contact.id) : callbacks?.rows;
     const body: AgencyMyCallsPage = {
       rows: page.rows.map((row) => toMyCallRow(row, labels)),
       next_cursor: page.next_cursor,
@@ -319,7 +394,9 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
       ...(missed && callbacks
         ? { counts: { to_follow_up: missed.open + callbacks.total, missed_open: missed.open, callbacks_due: callbacks.total } }
         : {}),
-      ...(toFollowUp && !cursor && callbacks ? { callbacks_due: callbacks.rows } : {}),
+      ...(toFollowUp && !cursor && callbacksShown ? { callbacks_due: callbacksShown } : {}),
+      ...(outcomeFilter !== undefined ? { outcome_filter: outcomeFilter } : {}),
+      ...(contact ? { contact: myCallsContact(contact) } : {}),
     };
     return reply.send(body);
   });

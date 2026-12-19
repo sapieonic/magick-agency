@@ -223,6 +223,22 @@
   align-items: flex-end;
 }
 
+/* "See calls" (CL65): a button-sized link, a full finger's height on a phone. */
+.seeCalls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .seeCalls {
+    min-height: 44px;
+  }
+}
+
 .phone {
   font-variant-numeric: tabular-nums;
   font-weight: 500;

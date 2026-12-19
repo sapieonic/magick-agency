@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   getMyCampaigns: vi.fn(),
   getMissedInboundCall: vi.fn(),
   markMissedInboundCallHandled: vi.fn(),
+  fetchMyRecording: vi.fn(),
   refreshMissedCallsCount: vi.fn(),
   softphone: true,
   missed: true,
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('../../api/myCalls', () => ({ getMyCalls: mocks.getMyCalls }));
 vi.mock('../../api/agencyStats', () => ({ getMyCampaigns: mocks.getMyCampaigns }));
+vi.mock('../../api/myRecordings', () => ({ fetchMyRecording: mocks.fetchMyRecording }));
 vi.mock('../../api/inbound', () => ({
   getMissedInboundCall: mocks.getMissedInboundCall,
   markMissedInboundCallHandled: mocks.markMissedInboundCallHandled,
@@ -164,11 +166,11 @@ describe('My calls: one list with chips', () => {
     expect(mocks.getMissedInboundCall).not.toHaveBeenCalled();
   });
 
-  it('offers no way to a recording or a call page: an agent does not hear recordings', async () => {
+  it('offers no call page, no summary, and no Play on a row the server did not mark playable', async () => {
     await renderPage();
     const table = screen.getByRole('table');
     expect(within(table).queryAllByRole('link')).toEqual([]);
-    expect(table.textContent).not.toMatch(/Open call|Recording|Summary/);
+    expect(table.textContent).not.toMatch(/Open call|Recording|Summary|Play/);
   });
 
   it('a chip asks for that type and is kept in the URL', async () => {
@@ -464,5 +466,142 @@ describe('My calls: who it serves', () => {
     await renderPage();
     expect(await screen.findByText(/couldn’t open your account/i)).toBeTruthy();
     expect(mocks.getMyCalls).not.toHaveBeenCalled();
+  });
+});
+
+describe('My calls: Play (CL62)', () => {
+  it('offers Play only on a row the server marked playable, through the agent\'s own recording route', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([{ ...ANSWERED, can_play: true }, SOFT, { ...DIALLER, can_play: false }]));
+    mocks.fetchMyRecording.mockResolvedValue({ status: 'ready', url: 'blob:rec' });
+    await renderPage();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toContain('Recording');
+    expect(screen.queryByTestId('my-call-s-1-play')).toBeNull();
+    expect(screen.queryByTestId('my-call-d-1-play')).toBeNull();
+    fireEvent.click(screen.getByTestId('my-call-i-1-play'));
+    await screen.findByTestId('my-call-i-1-audio');
+    expect(mocks.fetchMyRecording).toHaveBeenCalledWith('inbound', 'i-1', 'tenant-1', 'account-1');
+  });
+
+  it('says in its own words why a recording cannot be played', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([{ ...DIALLER, can_play: true }]));
+    mocks.fetchMyRecording.mockResolvedValue({ status: 'unavailable', message: 'This recording cannot be played here. Ask your supervisor.' });
+    await renderPage();
+    fireEvent.click(screen.getByTestId('my-call-d-1-play'));
+    expect((await screen.findByTestId('my-call-d-1-play-error')).textContent).toBe('This recording cannot be played here. Ask your supervisor.');
+  });
+});
+
+describe('My calls: the outcome filter (CL61)', () => {
+  const FILTER = { campaign_id: 'c-1', outcomes: [{ code: 'will_pay', label: 'Will pay' }, { code: 'refused', label: 'Refused to pay' }] };
+
+  it('is not offered until one campaign is chosen, and says how to get it', async () => {
+    await renderPage();
+    expect(screen.queryByTestId('my-calls-outcome-filter')).toBeNull();
+    expect(screen.getByTestId('my-calls-outcome-hint').textContent).toBe('Choose one campaign to filter by its outcomes, where your supervisor allows it.');
+  });
+
+  it('offers the campaign\'s allowed outcomes once it is applied, and keeps the one chosen in the URL', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { outcome_filter: FILTER }));
+    await renderPage('/dialer/attempts?campaign_id=c-1');
+    const select = screen.getByTestId('my-calls-outcome-filter') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Every outcome', 'Will pay', 'Refused to pay']);
+    fireEvent.change(select, { target: { value: 'refused' } });
+    fireEvent.click(screen.getByTestId('my-calls-apply'));
+    await waitFor(() => expect(lastQuery()).toMatchObject({ campaign: 'c-1', outcome: 'refused' }));
+    expect(screen.getByTestId('where').textContent).toBe('/dialer/attempts?campaign_id=c-1&outcome=refused');
+    // Choosing another campaign in the form hides the first one's outcomes until it is applied.
+    fireEvent.change(screen.getByTestId('my-calls-campaign-filter'), { target: { value: 'none' } });
+    expect(screen.queryByTestId('my-calls-outcome-filter')).toBeNull();
+  });
+
+  it('is not offered where the campaign does not offer it', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { outcome_filter: null }));
+    await renderPage('/dialer/attempts?campaign_id=c-1');
+    expect(screen.queryByTestId('my-calls-outcome-filter')).toBeNull();
+    expect(screen.queryByTestId('my-calls-outcome-hint')).toBeNull();
+  });
+
+  it('is not sent under To follow up, and says why', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([], { outcome_filter: FILTER }));
+    await renderPage('/dialer/attempts?type=to_follow_up&campaign_id=c-1&outcome=will_pay');
+    expect(lastQuery()).toMatchObject({ type: 'to_follow_up', campaign: 'c-1' });
+    expect(lastQuery()['outcome']).toBeUndefined();
+    expect((screen.getByTestId('my-calls-outcome-filter') as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.getByTestId('my-calls-outcome-off').textContent).toBe('To follow up shows everyone you still owe a call, whatever the outcome.');
+  });
+
+  it('an outcome the server no longer allows is cleared and said in plain words, and every outcome is shown', async () => {
+    const refused = Object.assign(new Error('Validation failed'), {
+      statusCode: 400, details: { error: 'Validation failed', details: [{ param: 'disposition_code', message: 'You can filter only by the outcomes your supervisor has chosen.' }] },
+    });
+    mocks.getMyCalls.mockImplementation(async (o: { outcome?: string }) => {
+      if (o.outcome) throw refused;
+      return page([DIALLER], { outcome_filter: FILTER });
+    });
+    await renderPage('/dialer/attempts?campaign_id=c-1&outcome=gone');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/dialer/attempts?campaign_id=c-1'));
+    expect(screen.getByTestId('my-calls-notice').textContent).toBe('Your supervisor has changed the outcome filter, so every outcome is shown.');
+    expect(await screen.findByTestId('my-call-row-d-1')).toBeTruthy();
+  });
+});
+
+describe('My calls: one customer\'s calls (CL64, CL65)', () => {
+  const CONTACT = { contact_id: 'k-1', campaign_id: 'c-1', campaign_name: 'Diwali EMI Collections', name: 'Anjali Verma', phone: '98••• ••210', phone_masked: true };
+  const FROM_MY_CUSTOMERS = '/dialer/attempts?contact_id=k-1&campaign_id=c-1&from_list=my_customers';
+  const closeSpy = () => vi.spyOn(window, 'close').mockImplementation(() => undefined);
+
+  it('asks for that customer\'s calls, and says who they are in a chip the agent can remove', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { contact: CONTACT }));
+    await renderPage(FROM_MY_CUSTOMERS);
+    expect(lastQuery()).toMatchObject({ contact: 'k-1', campaign: 'c-1' });
+    expect(screen.getByTestId('my-calls-contact-chip').textContent).toBe('Calls with Anjali Verma');
+    const remove = screen.getByTestId('my-calls-contact-remove');
+    expect(remove.getAttribute('aria-label')).toBe('Remove “Calls with Anjali Verma” and show all your calls');
+    fireEvent.click(remove);
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/dialer/attempts?campaign_id=c-1'));
+    await waitFor(() => expect(lastQuery()['contact']).toBeUndefined());
+    expect(screen.queryByTestId('my-calls-contact-chip')).toBeNull();
+  });
+
+  it('names a customer with no name by the number as the server sent it, masked where hidden', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { contact: { ...CONTACT, name: null } }));
+    await renderPage(FROM_MY_CUSTOMERS);
+    expect(screen.getByTestId('my-calls-contact-chip').textContent).toBe('Calls with 98••• ••210');
+  });
+
+  it('goes back to My customers by closing this tab, and says where the station is when the browser keeps it open', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { contact: CONTACT }));
+    const close = closeSpy();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await renderPage(FROM_MY_CUSTOMERS);
+      fireEvent.click(screen.getByTestId('my-calls-back'));
+      expect(close).toHaveBeenCalled();
+      await act(async () => { vi.advanceTimersByTime(400); });
+      expect(screen.getByTestId('my-calls-back-hint').textContent).toBe('My customers is open in your station’s tab. Switch to that tab to go back.');
+    } finally {
+      vi.useRealTimers();
+      close.mockRestore();
+    }
+  });
+
+  it('offers no way back when the list was not opened from My customers', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { contact: CONTACT }));
+    await renderPage('/dialer/attempts?contact_id=k-1');
+    expect(screen.getByTestId('my-calls-contact-chip')).toBeTruthy();
+    expect(screen.queryByTestId('my-calls-back')).toBeNull();
+  });
+
+  it('a customer who is not theirs any more: said in plain words, with every call one press away', async () => {
+    mocks.getMyCalls.mockImplementation(async (o: { contact?: string }) => {
+      if (o.contact) throw Object.assign(new Error('Not Found'), { statusCode: 404, details: { code: 'contact_not_found', message: 'This customer is not in your list.' } });
+      return page([DIALLER]);
+    });
+    await renderPage(FROM_MY_CUSTOMERS);
+    const gone = await screen.findByTestId('my-calls-contact-gone');
+    expect(gone.textContent).toContain('This customer is not in your list any more, so their calls cannot be shown here.');
+    fireEvent.click(within(gone).getByRole('button', { name: 'Show all my calls' }));
+    expect(await screen.findByTestId('my-call-row-d-1')).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/dialer/attempts?campaign_id=c-1');
   });
 });

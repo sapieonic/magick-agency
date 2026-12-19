@@ -15,6 +15,10 @@ import {
   myCallsParamsForFilters,
   myCallsParamsForType,
   myCallsTypeFromParams,
+  myCallsContactChip,
+  myCallsParamsWithoutContact,
+  myCallsRefusedFilter,
+  MY_CALLS_CONTACT_COPY,
 } from '../../utils/agency/myCalls';
 
 /** The agent's own My calls (`docs/call-log.md` §7): what the URL means, the chips and each row's words. */
@@ -60,7 +64,7 @@ describe('the chip in the URL', () => {
 
   it('reads and writes the two filters beside it', () => {
     const params = new URLSearchParams('type=dialler&campaign_id=none&from=2026-11-20T18:30:00.000Z&to=garbage');
-    expect(myCallsFiltersFromParams(params)).toEqual({ campaign: 'none', from: '2026-11-20T18:30:00.000Z', to: null });
+    expect(myCallsFiltersFromParams(params)).toEqual({ campaign: 'none', from: '2026-11-20T18:30:00.000Z', to: null, outcome: null, contact: null });
     expect(myCallsParamsForFilters(params, { campaign: null, from: null, to: null }).toString()).toBe('type=dialler');
   });
 });
@@ -161,5 +165,40 @@ describe('an empty list', () => {
       title: 'Nobody matches that campaign',
       description: 'Clear the campaign filter to see everyone you still owe a call.',
     });
+  });
+});
+
+describe('the outcome and customer filters (CL61, CL64)', () => {
+  it('reads an outcome only with one campaign chosen, and the customer by id', () => {
+    expect(myCallsFiltersFromParams(new URLSearchParams('campaign_id=c-1&outcome=will_pay&contact_id=k-1')))
+      .toMatchObject({ campaign: 'c-1', outcome: 'will_pay', contact: 'k-1' });
+    expect(myCallsFiltersFromParams(new URLSearchParams('outcome=will_pay'))).toMatchObject({ campaign: null, outcome: null });
+    expect(myCallsFiltersFromParams(new URLSearchParams('campaign_id=none&outcome=will_pay'))).toMatchObject({ outcome: null });
+  });
+
+  it('drops an outcome when the campaign changes, and keeps the customer whatever the form does', () => {
+    const params = new URLSearchParams('campaign_id=c-1&outcome=will_pay&contact_id=k-1&from_list=my_customers');
+    expect(myCallsParamsForFilters(params, { campaign: 'c-2', from: null, to: null }).toString())
+      .toBe('campaign_id=c-2&contact_id=k-1&from_list=my_customers');
+    expect(myCallsParamsForFilters(params, { campaign: 'c-1', from: null, to: null, outcome: 'refused' }).toString())
+      .toBe('campaign_id=c-1&outcome=refused&contact_id=k-1&from_list=my_customers');
+    expect(myCallsParamsWithoutContact(params).toString()).toBe('campaign_id=c-1&outcome=will_pay');
+  });
+
+  it('labels the customer chip with the name, else the number as the server sent it', () => {
+    expect(myCallsContactChip({ name: 'Asha Rao', phone: '97••• ••821', phone_masked: true })).toBe('Calls with Asha Rao');
+    expect(myCallsContactChip({ name: null, phone: '97••• ••821', phone_masked: true })).toBe('Calls with 97••• ••821');
+    expect(myCallsContactChip({ name: null, phone: '+919876543210', phone_masked: false })).toBe('Calls with +91 98765 43210');
+    expect(myCallsContactChip(null)).toBe('Calls with this customer');
+    expect(MY_CALLS_CONTACT_COPY.remove('Calls with Asha Rao')).toBe('Remove “Calls with Asha Rao” and show all your calls');
+  });
+
+  it('tells which of its filters the server refused', () => {
+    const err = (statusCode: number, details: unknown) => Object.assign(new Error('x'), { statusCode, details });
+    expect(myCallsRefusedFilter(err(400, { error: 'Validation failed', details: [{ param: 'disposition_code', message: 'no' }] }))).toBe('outcome');
+    expect(myCallsRefusedFilter(err(404, { code: 'contact_not_found', message: 'no' }))).toBe('contact');
+    expect(myCallsRefusedFilter(err(400, { error: 'Validation failed', details: [{ param: 'from', message: 'no' }] }))).toBeNull();
+    expect(myCallsRefusedFilter(err(404, { code: 'campaign_not_found' }))).toBeNull();
+    expect(myCallsRefusedFilter(null)).toBeNull();
   });
 });

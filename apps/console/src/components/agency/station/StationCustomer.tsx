@@ -551,13 +551,18 @@ export function LastCallsCard({ rows }: { rows: LastCallRow[] }) {
  * (the route judges again and logs the play), then an `<audio>` with its controls; the blob URL
  * is revoked when the row goes. Loading, and why it cannot play, are said in place.
  */
-export function PlayRecording({ callType, callId }: { callType: MyRecordingCallType; callId: string }) {
+export function PlayRecording({ callType, callId, testIdPrefix = 'last-call' }: {
+  callType: MyRecordingCallType;
+  callId: string;
+  /** The test ids' prefix (`<prefix>-play`, `-audio`, `-play-error`): Last calls' by default; My calls names its row. */
+  testIdPrefix?: string;
+}) {
   const { tenantId, accountId } = useTenant();
   const { state, load } = useLazyBlobAudio(() =>
     tenantId ? fetchMyRecording(callType, callId, tenantId, accountId ?? undefined) : null,
   );
   if (state.status === 'ready') {
-    return <audio controls autoPlay src={state.url} data-testid="last-call-audio" aria-label={STATION_COPY.playRecording} />;
+    return <audio controls autoPlay src={state.url} data-testid={`${testIdPrefix}-audio`} aria-label={STATION_COPY.playRecording} />;
   }
   return (
     <>
@@ -566,11 +571,11 @@ export function PlayRecording({ callType, callId }: { callType: MyRecordingCallT
         className="btn-secondary"
         disabled={state.status === 'loading' || !tenantId}
         onClick={() => void load()}
-        data-testid="last-call-play"
+        data-testid={`${testIdPrefix}-play`}
       >
         {state.status === 'loading' ? STATION_COPY.loadingRecording : STATION_COPY.playRecording}
       </button>
-      {state.status === 'unavailable' ? <span role="status" data-testid="last-call-play-error">{state.message}</span> : null}
+      {state.status === 'unavailable' ? <span role="status" data-testid={`${testIdPrefix}-play-error`}>{state.message}</span> : null}
     </>
   );
 }

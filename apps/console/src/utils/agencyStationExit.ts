@@ -58,6 +58,24 @@ export const STATION_HISTORY_LINKS: readonly StationHistoryLink[] = [
 ];
 
 /**
+ * ── A customer's calls, from My customers (CL65) ────────────────────────────
+ * My customers is a panel over the station, so its "See calls" is the same exception as
+ * {@link STATION_HISTORY_LINKS}, for the same reason: My calls opens in a NEW tab
+ * (`target="_blank"`, `rel="noopener noreferrer"`) and the station keeps its socket and its
+ * place in the queue. The list opens on the customer (`contact_id`, never their number, AV14) and
+ * their campaign (so its outcome filter is offered, CL61), and knows it came from My customers
+ * (`from_list`), which is what its "Back to My customers" answers.
+ */
+export function myCustomerCallsLink(contact: { id: string; campaign_id: string }): StationHistoryLink {
+  const query = new URLSearchParams({ contact_id: contact.id, campaign_id: contact.campaign_id, from_list: 'my_customers' });
+  return {
+    to: `/dialer/attempts?${query.toString()}`,
+    label: 'See calls',
+    hint: 'Opens this customer’s calls in a new tab. Your station stays open and you keep your place in the queue.',
+  };
+}
+
+/**
  * ── The agent-landing arrival ───────────────────────────────────────────────
  *
  * `/dialer` normally resolves an agent's assignments and, when there is exactly

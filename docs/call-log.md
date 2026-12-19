@@ -11,7 +11,8 @@ The decisions are CL1–CL42 in [`decisions.md`](decisions.md) ("One call log pe
 all **default, pending Manas**: he accepted CL1–CL12 with the proposal as a whole, not one by one,
 CL13–CL16 are P2's build rulings, CL17–CL24 are P3's, CL25–CL30 are P4's, CL31–CL38 are P5's and
 CL39–CL42 are P6's. Export with fields, added on 2026-11-27, is §10 (CL43–CL52). Retrying a
-call's summary, added on 2026-12-12, is §11 (CL53–CL60).
+call's summary, added on 2026-12-12, is §11 (CL53–CL60). My calls for agents (an outcome filter,
+Play, and one customer's calls from My customers), added on 2026-12-19, is §12 (CL61–CL65).
 
 ## 1. The model
 
@@ -54,6 +55,7 @@ campaign's missed inbound calls that are still open (§4).
 | P5 | The agent's My calls as one list (console and app), and the account's All calls in place of Soft-phone calls | **Built 2026-11-22** (§7) |
 | P6 | Inbound calls in customer history: the calls a number made to us in its timeline, filed under a campaign or not | **Built 2026-11-22** (§8) |
 | — | Export with fields: the call analysis, custom dimensions and the agent's call details added to the campaign call export. No migration | **Built 2026-11-27** (§10) |
+| — | My calls for agents: an outcome filter on one campaign, Play on the agent's own recorded calls, and one customer's calls opened from My customers. No migration | **Built 2026-12-19** (§12) |
 
 Not in any phase (needs Manas): filing old calls with no campaign under one by hand, and a
 "Customers reached" figure.
@@ -983,8 +985,10 @@ is not a parameter the route takes (a 400).
   `campaign_id`: a row written while an older server ran) is masked by that campaign's setting;
   the row still says it has no campaign. The setting is read when the list is read, so a campaign
   that starts hiding numbers hides them on the calls already made.
-- **The row carries no media**: no leg id, no recording, no summary, no other agent's name
-  (`toMyCallRow` builds it field by field, never by spreading the read's row).
+- **The row carries no media**: no leg id, no recording link, no summary, no other agent's name
+  (`toMyCallRow` builds it field by field, never by spreading the read's row). Since §12 it
+  carries a play hint (`can_play`, CL62), and the open Missed rows, which are not the agent's
+  own calls, lose their outcome and notes where their campaign hides other agents' (CL63).
 - **To follow up (CL33)** (`type=to_follow_up`) is the caller's open Missed rows, whatever the
   dates (CL14), then `callbacks_due` on the first page: the callbacks they booked that are due
   today or already late, soonest first. The callbacks are My day's call-later read
@@ -999,7 +1003,8 @@ is not a parameter the route takes (a 400).
   everything owed, whichever campaign is chosen. So the console and the app ask for them on the
   first page, on Refresh, after Mark handled and when the Missed calls badge moves; a chip or a
   filter change reads the rows again and keeps the counts held.
-- **Filters:** `type`, `campaign_id` (a campaign or `none`), `from`, `to`. A campaign that is
+- **Filters:** `type`, `campaign_id` (a campaign or `none`), `from`, `to`; since §12 also
+  `disposition_code` (CL61) and `contact_id` (CL64). A campaign that is
   not the account's is a 404: with a campaign named, the dialler branch is the campaign Call
   log's own agent filter and the answered inbound calls are read on the campaign's index, so the
   campaign is checked first. There is no search by number: on a campaign that hides numbers it would let the hidden digits be found a few at a
@@ -1109,7 +1114,7 @@ was switched on.
 | Route | Floor | What |
 |---|---|---|
 | `GET /proxy/agency/calls` | `agency.supervise` | The account's calls: the Call log's query and `campaign_id` (a campaign or `none`); `counts` with `include_counts=1`; `rule` |
-| `GET /proxy/agency/my-calls` | `agency.station.connect` | The caller's own calls: `type`, `campaign_id`, `from`, `to`, `cursor`, `limit`, `include_counts`; numbers masked where the campaign hides them; `callbacks_due` with To follow up |
+| `GET /proxy/agency/my-calls` | `agency.station.connect` | The caller's own calls: `type`, `campaign_id`, `from`, `to`, `cursor`, `limit`, `include_counts`, and since §12 `disposition_code` and `contact_id`; numbers masked where the campaign hides them; `callbacks_due` with To follow up; `outcome_filter` with a campaign, `contact` with a customer |
 | `GET /proxy/agency/inbound/missed/:id` | `agency.inbound.read` | One Missed row (the list's row shape) under the list's rules; My calls' Call back reads the number from it |
 
 The first two read the repositories from the public route (`proxy-agency-call-lists.routes.ts`),
@@ -1121,8 +1126,10 @@ as My day does: neither touches per-session runtime state. The third is the Miss
 - **The Missed list still carries numbers in full** to the agent it is assigned to, on the
   console and in the app (above). Masking it needs a Call back that does not need the number.
 - **All calls has no stats strip and no Summary column**, which the Soft-phone calls list had.
-- **My calls has no filter by what happened, by outcome or by number**, which the Campaign calls
-  tab had (CL36), and the app's My calls has no filters and no detail sheet (CL38).
+- **My calls has no filter by what happened or by number**, which the Campaign calls tab had
+  (CL36), and the app's My calls has no filters and no detail sheet (CL38). (The filter by
+  outcome came back on 2026-12-19, on one campaign at a time and only where the campaign offers
+  it: §12, CL61.)
 - **A soft-phone row on My calls no longer shows "DNC override" and "Hours override"**, the
   badges the console's Soft-phone calls tab put on a call placed over a refusal (CL36). The row
   the agent reads does not carry the two flags; a supervisor still sees them on the call's page
@@ -1407,7 +1414,7 @@ otherwise. In full in [`decisions.md`](decisions.md):
 | CL6 | Do Not Call from a filing-only campaign is written for the whole account | **P3, built** |
 | CL7 | "All calls connect rate" becomes "Outbound connect rate"; inbound is never blended into a rate | **P4, built** |
 | CL8 | A catch-all campaign is an ordinary campaign. An empty campaign does complete itself, so a campaign a live route files unknown callers under may start with nothing to dial and is not completed when its list runs out; drained, it is quiescent in pacing | **P3, built** |
-| CL9 | The agent's My calls tabs merge into one list with chips | **P5, built** |
+| CL9 | The agent's My calls tabs merge into one list with chips; since 2026-12-19 with an outcome filter, Play and one customer's calls (§12, CL61–CL65) | **P5, built**; §12 built |
 | CL10 | No backfill of old calls with no campaign; they show as "No campaign" | **P3 and P5, built** |
 | CL11 | The campaign Call log's JSON view is one combined source (amends SR6 and IN14) | **P1, built** |
 | CL12 | An inbound route's own outcome catalog stays for calls with no campaign | **P3, built** |
@@ -1795,3 +1802,169 @@ server's role floor and dialler flag, the console's four role gates, its flag ga
 count guard.
 
 Nothing here has been used against a real server in a browser, or on real failed summaries.
+
+## 12. My calls for agents: an outcome filter, Play and a customer's calls (built)
+
+QA (Reshma, 19 Dec 2026) found three gaps in what an agent can do with their own calls: My calls
+had no outcome filter (only My customers had one, AV8); a customer's full call history could not
+be reached from My customers; and a recording could be played only during a live call, from the
+station's Last calls box. The agreed build: pressing a customer in My customers opens My calls
+showing only that customer's calls, with their details and recordings. Rulings CL61–CL65 in
+[`decisions.md`](decisions.md), each a **default, pending Manas**. No migration; the read is the
+P5 read (§7), with two of the Call log's own filters (§4 "How a filter reads on each type") fixed
+by the route.
+
+What an agent sees:
+
+- In **My customers** (the station's panel), each row has **See calls** beside Call. It opens My
+  calls in a new tab, on that customer and their campaign; the station stays open and keeps its
+  place in the queue.
+- **My calls** shows a chip, **Calls with Asha Rao** (or the number, masked where the campaign
+  hides numbers), with a ✕ that shows every call again, and **Back to My customers**.
+- With one campaign chosen, an **Outcome** filter, where the supervisor turned on "Filter My
+  customers by outcome" for that campaign, with the same outcomes and words.
+- **Play** on a call whose campaign lets the agent play their own calls' recordings.
+
+### The outcome filter (CL61)
+
+`GET /proxy/agency/my-calls?campaign_id=<id>&disposition_code=<code>[,<code>]`. Offered **only
+once one campaign is chosen** in My calls' Campaign filter, and only where that campaign offers
+My customers' filter (AV8: "Filter My customers by outcome" on with its outcomes chosen, and only
+while "Past outcomes and notes" is on; AV16: an unknown value hides). One rule for both lists, so
+a supervisor's choice means the same thing on both. My calls lists only the agent's own calls, so
+another agent's outcome could not leak through it; gating by AV8 anyway is a choice for one
+consistent rule (**pending Manas**: he may prefer My calls' filter always on).
+
+- **What "outcome" means on a row:** the call's own saved outcome code (`disposition_code`):
+  the dialler call's write-up, the soft-phone call's outcome, the inbound call's outcome (CL13's
+  "Outcome code" row). Not the automatic outcome, and not what happened on the line (`outcome`).
+  A missed call has none, so it is never under an outcome.
+- **The page says what to offer:** with `campaign_id` naming a campaign, `outcome_filter` is
+  `{ campaign_id, outcomes: [{ code, label }] }` in the catalog's order and words (a code the
+  catalog has since dropped is not offered), or `null`. No counts: they would be a second read
+  for a number the agent does not need to filter.
+- **Refused 400, never ignored** (`details: [{ param: 'disposition_code', message }]`, words in
+  `AGENCY_MY_CALLS_FILTER_MESSAGES`): without a campaign or under "No campaign" ("Choose one
+  campaign first to filter your calls by outcome."), under To follow up ("To follow up is not
+  filtered by outcome."; its missed calls have none), on a campaign that does not offer it, and
+  with a code it does not allow. The console clears an outcome the server refuses and says "Your
+  supervisor has changed the outcome filter, so every outcome is shown."
+- **No staffing check:** the filter is about the agent's own calls on a campaign of the account,
+  whether or not they are still on it. The counts (`include_counts`) are not narrowed.
+
+### Play (CL62)
+
+Each row carries `can_play`, a hint judged by **the call's own campaign** (AV6, AV7): true when
+its "Playing recordings" is "Their own calls" or "All calls with this customer" and the call is
+the agent's own (they took it), the call asked for a recording (a dialler call: its campaign
+records, else the setting resolves to off; a soft-phone or inbound call: its own
+`recording_requested`), a call was placed (a media leg), and the account allows recording (a
+failed read of the setting offers no Play). A call with no campaign, or whose campaign was not
+read, offers none. Staffing is not looked up, so an open Missed call (nobody's call) offers none
+even under "All calls"; nothing there was recorded anyway.
+
+Play is the station's own player (`PlayRecording`, as Last calls and customer history use it)
+over the agent's recording route, `GET /proxy/agency/my-recordings/:callType/:callId`, which is
+unchanged and **judges every play again** (AV6's gates, the audit row, streaming only). A call on
+a carrier whose recordings the route will not stream (AV19) still shows Play; the press says
+"This recording cannot be played here. Ask your supervisor." The integration test plays every
+row of the list and checks the route answers 200 exactly where the hint offers Play.
+
+### Outcome and notes on each row (CL63)
+
+AV5 keeps the agent's own calls' outcomes and notes, and My calls is the agent's own calls: the
+dials of their sessions, the soft-phone calls they placed and the inbound calls they answered all
+keep theirs. The one row that is not theirs is an **open Missed call assigned to them** (nobody
+answered it): its outcome code, its label, the automatic outcome, its notes, its call-later time
+and its promise are sent only where its campaign shows other agents' outcomes. A row naming a
+campaign the read did not return hides them (fail closed, AV16). The call's own result
+(`outcome`: answered, missed, …) stays. Stripped on the server in `toMyCallRow`, not in the UI.
+
+AV3 on every new field: the customer chip's number is masked by the customer's campaign, and a
+name that looks like a number is masked on the chip and on every row (`agentCustomerName`, the
+card's rule for the name), where it was not before.
+
+### A customer's calls (CL64)
+
+`GET /proxy/agency/my-calls?contact_id=<id>`, never a number (AV14, CL36: a number would let
+hidden digits be probed). The contact must be **one of the agent's own customers in My
+customers**: in the tenant and account, given to them (`assigned_user_id`), on a campaign they
+are actively staffed on, with My customers on for the account (`agency_contact_assignment_enabled`).
+Anything else, a contact that does not exist, another agent's, another account's or tenant's, one
+on a campaign they have left, is one **404 `contact_not_found`** ("This customer is not in your
+list."), so nothing is told about a contact that is not theirs. A malformed id is a 400.
+
+- **"With that customer"** is the Call log's own Contact filter (CL13): the dialler call's
+  contact, the soft-phone call's matched contact, the inbound call's matched contact, among the
+  agent's own calls. The simplest honest rule: the calls tied to that customer. A call to or from
+  the same number that was not tied to them (a soft-phone call to a typed number that matched no
+  roster contact, an inbound call matched to another campaign's contact) is not listed; customer
+  history, by number, is where those are.
+- It goes with the other filters (AND): a campaign other than the customer's leaves nothing. To
+  follow up keeps their open Missed calls, and `callbacks_due` that customer's callback alone; the
+  counts stay whole.
+- **The page says who it is for:** `contact`: `{ contact_id, campaign_id, campaign_name, name,
+  phone, phone_masked }`, masked by the customer's campaign (above), so the chip is labelled
+  without another read.
+
+### From My customers (CL65)
+
+My customers is a panel over the station, which never navigates away (leaving drops the station
+socket: `utils/agencyStationExit.ts`). So **See calls** is a link that opens in a **new tab**
+(`target="_blank"`, `rel="noopener noreferrer"`), as the station's own My calls link does, at
+`/dialer/attempts?contact_id=<id>&campaign_id=<its campaign>&from_list=my_customers` (written
+without the URL scope prefix: the router adds it). It opens on the customer's campaign so its
+outcome filter is offered; clearing the campaign shows the customer's calls on every campaign.
+Button-sized, and a full finger's height on a phone.
+
+- **The chip**, "Calls with <name or number>", is from the page's `contact`; its ✕ ("Remove …
+  and show all your calls") clears `contact_id` and the way back.
+- **The way back:** "Back to My customers" closes this tab, which returns to the station's tab
+  where the panel is; a browser that will not close it is told "My customers is open in your
+  station’s tab. Switch to that tab to go back." Shown only when opened from My customers.
+- **Everything is in the URL** (`contact_id`, `campaign_id`, `outcome`, `from_list`), so a
+  refresh keeps it. `from_list`, not `from`: `from` is the dates'.
+- A customer who is no longer the agent's (404): "This customer is not in your list any more, so
+  their calls cannot be shown here." with **Show all my calls**.
+
+### The routes
+
+| Route | Floor | What |
+|---|---|---|
+| `GET /proxy/agency/my-calls` | `agency.station.connect` | New: `disposition_code` (with one campaign that offers it, CL61), `contact_id` (one of the agent's customers, CL64); the page's `outcome_filter` and `contact`; each row's `can_play` |
+| `GET /proxy/agency/my-recordings/:callType/:callId` | `agency.station.connect` | Unchanged (AV6): judges every play |
+
+Both are GETs: the tenant-access write allow-list is untouched. Contract:
+`packages/contracts/src/api/agency/call-log.ts` (`AgencyMyCallRow.can_play`,
+`AgencyMyCallsPage.outcome_filter` and `.contact`, `AgencyMyCallsOutcomeFilter`,
+`AgencyMyCallsContact`, `AGENCY_MY_CALLS_QUERY_PARAMS`, `AGENCY_MY_CALLS_FILTER_MESSAGES`), all
+optional on the wire, so the app's decoder and older builds are untouched.
+
+### Files and tests
+
+Server: `apps/server/src/agency/call-lists.ts` (`toMyCallRow`'s strip and hint, `myCallCanPlay`,
+`myCallsOutcomeFilter`, `myCallsOutcomeIssue`, `myCallsContact`), `visibility/strip.ts`
+(`agentCustomerName`), `db/repositories/agency/call-list.repository.ts` (`myContact`,
+`recordingRequested`, the campaigns' policy columns), the route
+`api/routes/proxy-agency-call-lists.routes.ts`. Console: `components/agency/MyCallsList.tsx`
+(the outcome select, the chip, the way back, the Recording column), `utils/agency/myCalls.ts`,
+`api/myCalls.ts`, `components/agency/MyContactsPanel.tsx` (See calls),
+`utils/agencyStationExit.ts` (`myCustomerCallsLink`), `station/StationCustomer.tsx`
+(`PlayRecording`'s test ids).
+
+Tests: `apps/server/test/integration/api/my-calls-agent-filters.test.ts` (real Postgres, the real
+app: the outcome filter on every type and each refusal, the play hint per campaign and the route
+refusing every row the hint hides, the customer filter's scope and its one 404, masking of the
+chip), `test/unit/agency/call-lists.test.ts`; console `__tests__/pages/AgentAttemptsPage.test.tsx`,
+`__tests__/components/MyContactsPanel.test.tsx`, `__tests__/utils/myCalls.test.ts`.
+Mutation-checked: the 400 on an outcome not allowed, the play hint's campaign judgement, the
+customer filter's owner predicate, the masking of the chip's number.
+
+### What §12 left as it was
+
+- **The agent app** has none of this yet: no outcome filter, no Play and no "See calls" in its
+  My calls and My customers (AV13). Its decoder ignores the new optional keys.
+- **The Missed list and the station** still carry numbers in full where §7 says so.
+- **The outcome filter has no counts** on My calls (My customers' has).
+- Nothing here has been used in a real browser or on a phone; the tests are the evidence.
+

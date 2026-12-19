@@ -522,7 +522,14 @@ export interface AgencyMyCallFollowUp {
 /**
  * One call on the agent's own My calls (`GET /proxy/agency/my-calls`). One shape for the three
  * types, with what only one type has null on the others. It carries NO media: no leg id, no
- * recording, no summary (an agent does not hear recordings, their own included).
+ * recording link, no summary. Where the call's own campaign lets its agents play recordings
+ * (AV6), `can_play` says so, and the recording is fetched through the agent's own route
+ * (`GET /proxy/agency/my-recordings/:type/:id`), which judges every play again (CL62).
+ *
+ * **Outcome and notes (AV5, CL63).** Every row is the agent's own call (their dials, the soft-phone
+ * calls they placed, the inbound calls they answered), and keeps its outcome and notes. The one
+ * row that is not theirs, an open Missed call assigned to them that nobody answered, loses them
+ * where its campaign hides other agents' outcomes.
  *
  * **The number is as this agent may see it.** `phone` is the customer's number in full (E.164)
  * when the call's campaign shows numbers in full or the call has no campaign, and the masked
@@ -580,6 +587,13 @@ export interface AgencyMyCallRow {
   follow_up: AgencyMyCallFollowUp | null;
   /** Inbound: the latest soft-phone call dialled from its Call back. */
   called_back: { call_id: string; at: string } | null;
+  /**
+   * The agent may play this call's recording (CL62, AV6): its own campaign's "Playing recordings"
+   * lets them (their own calls under "Their own calls" or "All calls with this customer"), the
+   * call asked for a recording, a call was placed and the account allows recording. A hint: the
+   * agent's recording route judges each play. Absent from an older server: no Play.
+   */
+  can_play?: boolean;
 }
 
 /**
@@ -617,7 +631,55 @@ export interface AgencyMyCallsCounts {
 export interface AgencyMyCallsPage extends AgencyKeysetPage<AgencyMyCallRow> {
   counts?: AgencyMyCallsCounts;
   callbacks_due?: AgencyMyCallbackDue[];
+  /**
+   * With `campaign_id` naming one campaign: the outcomes My calls may be filtered by on it
+   * (CL61), by My customers' rule (AV8: its "Filter My customers by outcome" on, only while
+   * "Past outcomes and notes" is on), in the campaign's order and words; null where that
+   * campaign does not offer the filter. Absent without a campaign.
+   */
+  outcome_filter?: AgencyMyCallsOutcomeFilter | null;
+  /** With `contact_id`: who the list is narrowed to, as the agent may see them (CL64). */
+  contact?: AgencyMyCallsContact;
 }
+
+/** {@link AgencyMyCallsPage.outcome_filter}: the outcomes `disposition_code` takes on the chosen campaign. */
+export interface AgencyMyCallsOutcomeFilter {
+  campaign_id: string;
+  outcomes: Array<{ code: string; label: string }>;
+}
+
+/**
+ * {@link AgencyMyCallsPage.contact}: the customer My calls is narrowed to (`contact_id`, one of
+ * the agent's own customers in My customers), named as the agent may see them: the name by the
+ * station card's rule, and the number masked where the customer's campaign hides numbers (AV3).
+ * A name that looks like a number is masked there too.
+ */
+export interface AgencyMyCallsContact {
+  contact_id: string;
+  campaign_id: string;
+  campaign_name: string | null;
+  /** Null: the roster has no name for them. */
+  name: string | null;
+  phone: string;
+  phone_masked: boolean;
+}
+
+/** The query keys `GET /proxy/agency/my-calls` takes. */
+export const AGENCY_MY_CALLS_QUERY_PARAMS = [
+  'type', 'campaign_id', 'from', 'to', 'include_counts', 'cursor', 'limit', 'disposition_code', 'contact_id',
+] as const;
+
+/**
+ * The words of My calls' refusals of its two new filters (CL61, CL64), as the server sends them
+ * (a 400 naming `disposition_code`, a 404 `contact_not_found`).
+ */
+export const AGENCY_MY_CALLS_FILTER_MESSAGES = {
+  outcomeNeedsCampaign: 'Choose one campaign first to filter your calls by outcome.',
+  outcomeNotOnFollowUp: 'To follow up is not filtered by outcome. Choose another list to filter by outcome.',
+  outcomeFilterOff: 'Your supervisor has not turned on the outcome filter for this campaign.',
+  outcomeNotAllowed: 'You can filter only by the outcomes your supervisor has chosen.',
+  contactNotFound: 'This customer is not in your list.',
+} as const;
 
 /**
  * When a callback is due, in the words To follow up uses: "Due 4:00 PM" for one still to come
