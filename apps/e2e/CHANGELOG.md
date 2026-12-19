@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/sapieonic/magick-agency/compare/e2e-v0.5.1...e2e-v0.5.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **e2e:** install the audio decoders in the E2E workflow, and refuse a run without them ([#179](https://github.com/sapieonic/magick-agency/issues/179)) ([378117f](https://github.com/sapieonic/magick-agency/commit/378117f8bc4b1c4ee149fe6772fee44d6d6382bc))
+
 ## [0.5.1](https://github.com/sapieonic/magick-agency/compare/e2e-v0.5.0...e2e-v0.5.1) (2026-12-18)
 
 

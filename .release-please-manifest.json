@@ -3,7 +3,7 @@
   "apps/console": "0.46.0",
   "apps/super-admin": "0.12.0",
   "apps/report-renderer": "0.8.1",
-  "apps/e2e": "0.5.1",
+  "apps/e2e": "0.5.2",
   "packages/contracts": "0.42.0",
   "packages/db": "0.38.0",
   "packages/domain": "0.24.0",
