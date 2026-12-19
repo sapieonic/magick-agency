@@ -2813,7 +2813,7 @@ Agent station redesign, supervisor side: `useFloorAlerts.ts` (AS16: `GET /proxy/
 | `apps/console/src/__tests__/hooks/useAgencyStation.test.ts` | 84 |
 | `apps/console/src/__tests__/hooks/useAgentFloor.test.tsx` (and Retry while a tick's read is in flight reads at once, the older answer never landing) | 11 |
 | `apps/console/src/__tests__/hooks/useAgencyStation.dialActivity.test.ts` (the `dial_activity` frame: follows dials, cleared by `reserved`, restated by `ready`, a malformed or other-campaign frame dropped, the customer ringing in with the connector's real frames) | 8 |
-| `apps/console/src/__tests__/hooks/useAgencyStation.ringback.test.ts` (AS25 through the station's frame handlers: `dial_activity`, `ready`, `reserved`, `bridged` before connect, `released`, a wrap-up redial, predictive, inbound and soft-phone calls) | 21 |
+| `apps/console/src/__tests__/hooks/useAgencyStation.ringback.test.ts` (AS25 through the station's frame handlers: `dial_activity`, `ready`, `reserved`, `bridged` before connect, `released`, a wrap-up redial, predictive, inbound and soft-phone calls) | 27 |
 | `apps/console/src/__tests__/hooks/useDailyRead.test.tsx` (an older scope's answer never lands nor frees the newer read's slot; a 403 stops the asking only when asked; an answer with nothing honest to print) | 3 |
 | `apps/console/src/__tests__/hooks/useDialActivityDisplay.test.ts` (the 4 s gap hold between hidden dials, dropped on `reserved` or leaving the waiting slot) | 8 |
 | `apps/console/src/__tests__/hooks/useAudioCapture.test.ts` | 24 |
@@ -3026,7 +3026,7 @@ Campaign setup's rules (CS, `docs/campaign-setup.md`), pure, in `campaignSetup/`
 | `apps/console/src/__tests__/utils/agencyContext.test.ts` (the contact panel's reading of `context_display`; with AS19's facts the name and all four facts pinned (R2)) | 16 |
 | `apps/console/src/__tests__/utils/agencyCuePrefs.test.ts` | 6 |
 | `apps/console/src/__tests__/utils/agencyCues.test.ts` (with the inbound chime, and the get-ready hold of AS23) | 43 |
-| `apps/console/src/__tests__/utils/agencyRingback.test.ts` (AS25: the station's ringback controller and its Web Audio sink: start once, stop at once, late and early binding, Call tones off, volume 0, predictive, a rehydrate, the attempt a `released` is for, inbound and soft-phone calls, the 4 ms fade inside the cue lead, the graph taken apart) | 40 |
+| `apps/console/src/__tests__/utils/agencyRingback.test.ts` (AS25: the station's ringback controller and its Web Audio sink: start once, stop at once, late and early binding, Call tones off, volume 0, predictive, a rehydrate, the attempt a `released` is for, inbound and soft-phone calls, the 4 ms fade inside the cue lead, the graph taken apart) | 42 |
 | `apps/console/src/__tests__/utils/agencyDiagnostics.test.ts` | 4 |
 | `apps/console/src/__tests__/utils/agencyDispositionForm.test.ts` | 26 |
 | `apps/console/src/__tests__/utils/agencyDispositionSubmit.test.ts` | 36 |
@@ -3493,7 +3493,7 @@ Files: `station/call_autosave.dart`, `station/close_softphone.dart`, `station/co
 
 | Test file | Cases |
 |---|---|
-| `apps/mobile/test/core/audio/audio_orchestration_test.dart` (with AS25: a ring turning off ahead of a call's start, arm and uplink; the waiting ring) | 34 |
+| `apps/mobile/test/core/audio/audio_orchestration_test.dart` (with AS25: a ring turning off ahead of a call's start, arm and uplink; the waiting ring) | 35 |
 | `apps/mobile/test/core/lifecycle/lifecycle_test.dart` | ~23 |
 | `apps/mobile/test/core/station/call_autosave_test.dart` (restored text kept over the server's older copy, `outcomeRefused`, `flushNow`) | ~6 |
 | `apps/mobile/test/core/station/clock_and_liveness_test.dart` | ~18 |
@@ -3511,7 +3511,7 @@ Files: `station/call_autosave.dart`, `station/close_softphone.dart`, `station/co
 | `apps/mobile/test/core/station/station_floor_assist_test.dart` (LF34–LF38: `FloorAssistState` pure, a request matched by `raised_at`, each cleared reason's notice, a null name's words, `ready`'s restatement, a stale `ready.help` for a request seen to end (shown or not) ignored, a raise in flight whose request ends before its reply, a cancel that lost the race to an answer (its frames before, around and after the cancel's `help: null`: who answered is said), the expiry's minutes from `agencyHelpExpiryMs`, messages once per id, bounded; the refusals' words; through the controller from the server's frames and the help routes: the capability, raise, answer by a listen and by a message (then raised again), cancel, a cancel that lost the race (`help_answered` before the reply, `help_cleared` too, both after it), expiry, a late frame for another request, a slow raise reply after the answer and `help_cleared` (with and without a reconnect's `ready` between), `help_cleared` with nothing shown then a `ready` still naming it, `ready.help`, every refusal of the raise and the cancel, messages on the shell's seam for a campaign and a soft-phone session, forgotten on leave; a call arriving on the shell's seam (LF36, decided 2026-11-26), from the server's frames: a campaign call as it comes and as it connects, keyed by its attempt, nothing for wrap-up; an inbound call offered and connected, nothing while its outcome is owed; a soft-phone call only once it connects; a break's limit by its code, none on a reserved code) | 38 |
 | `apps/mobile/test/core/station/station_floor_assist_events_test.dart` (LF39: the Phone tab's help through `sessionHelpProvider`; each Need help event once per request, in the server's real orders only; `on_call` on the soft phone; the message vibration once per id and per burst, gated by Vibration; `wait_bucket` under a real clock offset; the 60 s in-flight window; inbound `on_call` while offered and connected; the press on the server-aligned clock; every cancel remembered; an unreadable reply refused `other`, an offline token `network`) | 34 |
 | `apps/mobile/test/core/station/station_get_ready_tone_test.dart` (AS23: a campaign call's get-ready tone, the engine's chime, once per attempt on `reserved`, in the server's frame orders only: early binding, back to back, a reconnect onto a bridged call or during the ring, Sounds off; AS24: a campaign's tones off silences it but not the inbound chime) | 9 |
-| `apps/mobile/test/core/station/station_ringback_test.dart` (AS25: the waiting ring in the server's frame orders only: late binding's hidden dial, consecutive dials, off ahead of `startCall`/arm/uplink, early binding after the chime, a resync never rings, predictive, Call tones off, Sounds off at once, the late-bound rule) | 21 |
+| `apps/mobile/test/core/station/station_ringback_test.dart` (AS25: the waiting ring in the server's frame orders only: late binding's hidden dial, consecutive dials, off ahead of `startCall`/arm/uplink, early binding after the chime, a resync never rings, predictive, Call tones off, Sounds off at once, the late-bound rule) | 26 |
 | `apps/mobile/test/core/station/station_agent_station_test.dart` (stream F's fields through the real core from the contract's samples: the script, the masked number and tile pictures on the bootstrap, a booked call-later and the typed facts on `reserved` and after `bridged`; none of them from an older server; an older server's `help_not_on_call` off a call narrowing Need help) | 5 |
 | `apps/mobile/test/core/speech/read_aloud_test.dart` (read aloud on `flutter_tts`'s channel, faked: `en-IN` where there is one, a stop before each read, nothing for nothing, a refusing engine swallowed; Android's `{text, focus}` form; `canSpeak`: an engine (Android) and a language) | 9 |
 | `apps/mobile/test/core/telemetry/log_print_test.dart` (a burst of log lines inside `fakeAsync` leaves no timer: `test/flutter_test_config.dart` prints synchronously) | 1 |
@@ -3867,11 +3867,11 @@ Files: `lib/src/actions.dart`, `lib/src/agent_station.dart`, `lib/src/assignment
 The native voice engine as a Flutter plugin: the Dart API and reference models (A-law codec,
 half-band filter, jitter buffer, loopback, the soft phone's ringback tone, the inbound chime), with
 the Kotlin (`android/`) and Swift (`ios/`) engines, the Android on-duty service and iOS CallKit.
-Kotlin tests on 2026-12-19, as Gradle printed them: 57, `RingbackTest.kt` 20 of them (the shared
+Kotlin tests on 2026-12-19, as Gradle printed them: 58, `RingbackTest.kt` 21 of them (the shared
 golden vectors in `test/support/ringback_vectors.dart`, and the plugin's `EngineSlot`: the ringback
 request is applied when an engine starts, never to a loopback, kept across a restart and cleared on
 stop; since AS25 the playout-only ring while waiting, `RingbackPlayer`: played alone only while prepared
-with no call set up, stopped before an arm and on stop, nothing alone after a refused arm). `ChimeTest.kt` (2026-11-10, 8 `@Test` methods: the vectors in
+with no call set up, stopped before an arm and on stop, nothing alone after a refused arm, a dead player replaced on the next ask). `ChimeTest.kt` (2026-11-10, 8 `@Test` methods: the vectors in
 `test/support/chime_vectors.dart`, played once frame by frame, mixed into playout saturating, a
 restart while playing, and through `EngineSlot` a chime asked for before the engine runs, played
 once, dropped by stop, never on a loopback) passed offline on a JVM during review. The Mobile workflow runs them
