@@ -96,10 +96,16 @@ class FakeAudioEngine implements AudioEngine {
   /// Chimes played ([playChime]), counted.
   int chimes = 0;
 
+  /// Set, [playChime] waits for it before it returns: a slow engine (iOS waits for CallKit's
+  /// session) still holding the chime while more frames arrive.
+  Completer<void>? holdChime;
+
   @override
-  Future<void> playChime() {
+  Future<void> playChime() async {
     chimes++;
-    return _record('chime');
+    await _record('chime');
+    final hold = holdChime;
+    if (hold != null) await hold.future;
   }
 
   @override

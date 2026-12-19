@@ -98,6 +98,20 @@ internal interface CallEngine {
 }
 
 /**
+ * Playout of the ringback alone, with no call engine: the agent's own power dial ringing hidden
+ * for them while the engine is only prepared (AS25). [RingbackPlayer] in the plugin (an
+ * `AudioTrack` and a thread: no `AudioRecord`, no effects, no proximity lock), a fake in
+ * `RingbackTest.kt`.
+ */
+internal interface TonePlayer {
+    /** Opens the output and starts the tone from the top of its cadence, or throws [EngineException]. */
+    fun start()
+
+    /** Idempotent. Returns once the output is released. */
+    fun stop()
+}
+
+/**
  * The plugin's running engine, its ringback request and a chime not yet played. Every engine
  * the plugin starts or stops goes through here, so the requests' rules hold for each one (and
  * `RingbackTest.kt` and `ChimeTest.kt` check them): Dart may ask before the engine runs, and the
@@ -106,8 +120,13 @@ internal interface CallEngine {
  * running; a loopback test never rings or chimes. A chime is one-shot: once handed to an engine
  * it is that engine's, and a restart does not play it again. Main thread only, except [engine],
  * which the downlink queue also reads.
+ *
+ * With no engine running, a ringback asked for while the plugin is prepared (`idle`) plays on its
+ * own [TonePlayer] from [newTone] (AS25). That player is stopped before anything else: before a
+ * call engine (or a loopback test) starts, and on every stop, so it never plays beside a call's
+ * audio, and the microphone is never opened for it.
  */
-internal class EngineSlot<E : CallEngine> {
+internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer? = { null }) {
     @Volatile var engine: E? = null
         private set
 
@@ -120,9 +139,30 @@ internal class EngineSlot<E : CallEngine> {
 
     private var loopback = false
 
-    /** Starts [e] with the requests applied. If [CallEngine.start] throws, the slot stays empty. */
+    /** The ringback playing with no engine (AS25), or null. */
+    var tone: TonePlayer? = null
+        private set
+
+    /**
+     * A call's audio has been asked for ([armRequested]) and not stopped since: the arm may have
+     * failed (no permission, the microphone busy with a cellular call) and left the plugin
+     * prepared, but this is a call's ring, never the waiting one, so nothing plays alone.
+     */
+    var callSetUp = false
+        private set
+
+    /** `armMicrophone` arrived: a call is being set up. A ringback playing alone stops at once,
+     * before anything of the call (its permission check included) can fail. */
+    fun armRequested() {
+        callSetUp = true
+        stopTone()
+    }
+
+    /** Starts [e] with the requests applied. If [CallEngine.start] throws, the slot stays empty.
+     * A ringback playing on its own stops first, before the call's devices open. */
     fun start(e: E, loopback: Loopback?) {
         check(engine == null) { "an engine is already running" }
+        stopTone()
         e.ringback = ringbackWanted && loopback == null
         e.start(loopback)
         this.loopback = loopback != null
@@ -139,10 +179,30 @@ internal class EngineSlot<E : CallEngine> {
         if (e != null && !loopback) e.playChime() else chimePending = true
     }
 
-    /** `setRingback`: kept until a stop that does not keep it, so a later engine gets it too. */
-    fun setRingback(on: Boolean) {
+    /**
+     * `setRingback`: kept until a stop that does not keep it, so a later engine gets it too. With
+     * no engine running, [idle] (the plugin prepared) and no call set up ([callSetUp]), it plays now on its own
+     * [TonePlayer]; asked for again while it plays, nothing changes. If the player cannot start,
+     * the exception is thrown and nothing plays.
+     */
+    fun setRingback(on: Boolean, idle: Boolean = false) {
         ringbackWanted = on
-        engine?.ringback = on && !loopback
+        val e = engine
+        if (e != null) {
+            e.ringback = on && !loopback
+            return
+        }
+        if (!on || !idle || callSetUp) {
+            stopTone()
+            return
+        }
+        if (tone == null) tone = newTone()?.also { it.start() }
+    }
+
+    private fun stopTone() {
+        val t = tone ?: return
+        tone = null
+        t.stop()
     }
 
     /**
@@ -151,7 +211,9 @@ internal class EngineSlot<E : CallEngine> {
      * (the call is over, so the next one starts silent).
      */
     fun stop(keepRingback: Boolean): E? {
+        stopTone()
         if (!keepRingback) {
+            callSetUp = false
             ringbackWanted = false
             chimePending = false
         }

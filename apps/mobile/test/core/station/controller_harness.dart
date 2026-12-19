@@ -154,6 +154,16 @@ Map<String, Object?> stateBody(String state, {String? breakReason, String? pendi
       'break_reason': breakReason,
     };
 
+/// Me → Sounds as the harness holds it, so a change reaches the station's listener (AS25).
+class _SoundsOn extends Notifier<bool> {
+  @override
+  bool build() => true;
+
+  void set(bool on) => state = on;
+}
+
+final _soundsOnProvider = NotifierProvider<_SoundsOn, bool>(_SoundsOn.new);
+
 /// The device id every [App] sends (OS3).
 const testDeviceId = 'phone-test-device-0001';
 
@@ -185,6 +195,7 @@ class App {
         }),
         stationUnauthorizedSinkProvider.overrideWithValue(unauthorized.add),
         stationSoundsProvider.overrideWithValue(() => sounds),
+        stationSoundsOnProvider.overrideWith((ref) => ref.watch(_soundsOnProvider)),
         // Me → Vibration, and the vibrations a supervisor's message asked for (LF39).
         stationHapticsProvider.overrideWithValue(() => haptics),
         stationVibrateProvider.overrideWithValue(() => vibrations++),
@@ -235,8 +246,18 @@ class App {
   int decodes = 0;
   int mints = 0;
 
-  /// Me → Sounds, as the inbound chime reads it.
-  bool sounds = true;
+  /// Me → Sounds, as the inbound chime reads it. Setting it is the agent flipping the switch:
+  /// the station hears of it at once.
+  bool get sounds => _sounds;
+  set sounds(bool on) {
+    _sounds = on;
+    container.read(_soundsOnProvider.notifier).set(on);
+    // Riverpod delivers the change on its own schedule: let it run.
+    async.elapse(Duration.zero);
+    async.flushMicrotasks();
+  }
+
+  bool _sounds = true;
 
   /// Me → Vibration, as a supervisor's message reads it; and how many times the phone vibrated.
   bool haptics = true;

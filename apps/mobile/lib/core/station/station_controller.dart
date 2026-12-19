@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:agency_wire/agency_wire.dart';
 import 'package:agent_audio/agent_audio.dart' as audio;
+import 'package:agent_audio/reference.dart' show chimeLength;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -224,6 +225,29 @@ class StationController extends Notifier<StationView?>
   /// campaign stopping or the socket dropping ([_dropDialGapHoldIfOver]).
   Timer? _dialGapTimer;
 
+  /// AS25, early binding: the attempt whose get-ready chime has played out, so its ringback
+  /// sounds until `bridged` ([_campaignRingback]), and the timer that waits out the chime.
+  String? _ringAfterChimeFor;
+  Timer? _ringAfterChimeTimer;
+
+  /// Bumped on every `reserved`, `released` and `ready` restating an attempt: a chime handed to
+  /// the engine under an older value arms no ring after it (AS25).
+  int _ringGeneration = 0;
+
+  /// This station's dials bind late: a `dial_activity` frame for its campaign (ringing or not),
+  /// or a `ready` carrying `dial_activity`, was seen in this station session. The console's rule
+  /// (`StationRingback.lateBound`): neither the join, `ready` nor `campaign_state` says how a
+  /// campaign binds, and the server does not announce every late-bound dial (not one answered
+  /// before the carrier took it), so once one is seen no `reserved` arms the ring after the chime
+  /// for the rest of the session. A reconnect's `ready` does not reset it; a new session does.
+  /// The cost: a wrap-up redial on a late-binding account rings no ring after its chime (AS25).
+  bool _lateBound = false;
+
+  /// A `ready` has come on the socket open now: until it does, what the station holds from
+  /// before a drop (a ringing dial, an attempt's ring) is not the server's word, and rings
+  /// nothing (AS25).
+  bool _readyOnThisSocket = false;
+
   /// The catalog rebuilt from a refusal's `allowed_codes`, for this call only.
   ({String callId, List<Disposition> catalog})? _inboundCatalog;
   ({String callId, String code})? _inboundSaved;
@@ -393,6 +417,11 @@ class StationController extends Notifier<StationView?>
     _ring = ref.read(stationRingProvider);
     _inboundApi = InboundCallApi(ref.read(apiClientProvider), onUnauthorized: _reportUnauthorized);
     // Access restored: a ring station's join, held back while on hold, is asked for again.
+    // Me → Sounds changed: a ringback playing stops at once, or starts again (AS25).
+    ref.listen<bool>(stationSoundsOnProvider, (was, now) {
+      final s = _s;
+      if (s != null && was != now) _syncAudio(s);
+    });
     ref.listen<bool>(tenantOnHoldProvider, (was, held) {
       if (was != true || held) return;
       _ringJoinRetryAt = null;
@@ -401,6 +430,7 @@ class StationController extends Notifier<StationView?>
     });
     ref.onDispose(() {
       _clearRingAnswerHold();
+      _cancelRingAfterChime();
       for (final w in List.of(_inboundWaiters)) {
         w.settle(false);
       }
@@ -767,6 +797,9 @@ class StationController extends Notifier<StationView?>
     _announceOnReturn = false;
     _upgradeRefused = false;
     _readySeen = false;
+    _readyOnThisSocket = false;
+    _lateBound = false;
+    _ringGeneration++;
     _readyCount = 0;
     _mapper = StationViewMapper();
     _ringMuted = false;
@@ -779,6 +812,7 @@ class StationController extends Notifier<StationView?>
     _inboundShown = null;
     _setInboundNotice(null);
     _cancelDialGapHold();
+    _cancelRingAfterChime();
     _inboundCatalog = null;
     _inboundSaved = null;
     _inboundDnc = null;
@@ -820,8 +854,15 @@ class StationController extends Notifier<StationView?>
         // Defensive: the server sends `reserved` once per attempt and restates a call only in
         // `ready.active_attempt`, so no `reserved` follows this for the same attempt today.
         if (active != null) _rememberBounded(_readied, active.attemptId);
+        // Nor its ringback (AS25): a `ready` restating an attempt never starts or resumes it.
+        if (active != null) {
+          _ringGeneration++;
+          _cancelRingAfterChime();
+        }
+        if (frame.dialActivity != null) _lateBound = true;
         final first = !_readySeen;
         _readySeen = true;
+        _readyOnThisSocket = true;
         _readyCount++;
         // Back from `away_ring`: this is the snapshot that says whether the server kept it.
         final check = _absence.ringOffCheck;
@@ -885,9 +926,12 @@ class StationController extends Notifier<StationView?>
         _countdown = null;
         _carryNotes(attempt);
         _calls.campaignReserved(attempt);
+        _ringGeneration++;
         _dispatch(ReservedAction(attempt));
         // After the dispatch, which has started the call's audio: the tone is queued behind it.
-        _getReadyFor(attempt.attemptId);
+        // On a late-binding station `reserved` comes at the customer's answer, so nothing is left
+        // to ring for after the chime (AS25).
+        _getReadyFor(attempt.attemptId, ringAfter: !_lateBound);
       case CountdownFrame(:final attemptId, :final secondsRemaining):
         if (_station.live?.attemptId == attemptId) {
           _countdown = (attemptId: attemptId, seconds: secondsRemaining);
@@ -898,6 +942,7 @@ class StationController extends Notifier<StationView?>
         _calls.campaignBridged(attemptId);
         _dispatch(BridgedAction(attemptId, bridgedAt));
       case ReleasedFrame():
+        _ringGeneration++;
         _countdown = null;
         _lastRelease = frame;
         if (!isKnownReleaseReason(frame.reason)) _log.warn('unknown release reason', {'reason': frame.reasonRaw});
@@ -933,6 +978,7 @@ class StationController extends Notifier<StationView?>
         // Started before the dispatch, so no view between one dial and the next says
         // "Waiting". The next dial ringing ends it in the dispatch ([_dropDialGapHoldIfOver]).
         if (!activity.ringing && (_station.dialActivity?.ringing ?? false)) _startDialGapHold();
+        _lateBound = true;
         _dispatch(DialActivityAction(activity));
       case TeamDialActivityFrame(:final campaignId, :final activity):
         // Ring first (AS21): the campaign's calls ringing for the team. This station's campaign only.
@@ -1047,6 +1093,7 @@ class StationController extends Notifier<StationView?>
     }
     final wasOpen = _station.connection == StationConnection.open;
     if (connection == StationConnection.open) _everOpened = true;
+    if (connection != StationConnection.open) _readyOnThisSocket = false;
     // A redial waiting for its call: the `ready` after the drop states what
     // happened, and Reconnect must not wait behind it.
     if (connection != StationConnection.open) _redialPlacedFor = null;
@@ -1118,6 +1165,14 @@ class StationController extends Notifier<StationView?>
     _afterChange();
   }
 
+  /// Tells the audio what it should be doing now ([_audioTarget]).
+  void _syncAudio(_Session s) {
+    final target = _audioTarget();
+    _lastTargetInbound = target.attemptId != null && _station.live == null && target.attemptId == _station.inboundCall?.id;
+    _lastTargetId = target.attemptId;
+    s.audio.sync(target);
+  }
+
   String? get _pendingBreakCode {
     final o = _breakOverride;
     return o != null && o.atStatement == _station.pendingBreakStatements ? o.code : _station.pendingBreakCode;
@@ -1154,10 +1209,7 @@ class StationController extends Notifier<StationView?>
       _ringMuted = false;
     }
 
-    final target = _audioTarget();
-    _lastTargetInbound = target.attemptId != null && _station.live == null && target.attemptId == _station.inboundCall?.id;
-    _lastTargetId = target.attemptId;
-    s.audio.sync(target);
+    _syncAudio(s);
     s.notes.attemptChanged(
       _station.currentAttemptId,
       accepting: _station.currentAttemptId != null && isCallPhase(_station.effectiveState),
@@ -1525,8 +1577,11 @@ class StationController extends Notifier<StationView?>
         endReason: endReason,
       );
     }
+    final s = _s;
     if (live == null) {
-      if (manual == null || !manual.isLive) return AudioTarget(endReason: endReason);
+      if (manual == null || !manual.isLive) {
+        return AudioTarget(endReason: endReason, waitingRingback: s != null && _waitingRingback(s));
+      }
       final name = _cachedName(manual.id, () => contactName(manual, _contextDisplayFor(manual)));
       return AudioTarget(
         attemptId: manual.id,
@@ -1545,6 +1600,7 @@ class StationController extends Notifier<StationView?>
       displayName: name ?? live.attempt.phoneE164,
       handle: live.attempt.phoneE164,
       endReason: endReason,
+      ringback: s != null && _campaignRingback(s, live),
     );
   }
 
@@ -3327,7 +3383,7 @@ class StationController extends Notifier<StationView?>
     if (!_rememberBounded(_chimed, key)) return;
     _calls.inboundOffered(call);
     // A call answered from a ring (Mode B) has rung already, as a phone call.
-    if (_soundsOn() && !call.isPushOffer) s.audio.chime();
+    if (_soundsOn() && !call.isPushOffer) unawaited(s.audio.chime());
   }
 
   /// How many offers ([_chimed]) and attempts ([_readied]) are remembered, oldest dropped first.
@@ -3353,13 +3409,77 @@ class StationController extends Notifier<StationView?>
   /// A campaign call's get-ready tone (AS23): the engine's chime, once per attempt on `reserved`,
   /// never on a resync, under Me → Sounds, and none when the campaign's tones are off (AS24). The
   /// connect plays no tone, so a back-to-back `bridged` cannot overlap it.
-  void _getReadyFor(String attemptId) {
+  ///
+  /// [ringAfter] (AS25, early binding: the call still rings): once the chime has played out, the
+  /// ringback sounds until `bridged` or `released`, as the console's get-ready → ring → connect.
+  void _getReadyFor(String attemptId, {bool ringAfter = false}) {
     final s = _s;
     if (s == null || _station.live?.attemptId != attemptId) return;
     if (!_rememberBounded(_readied, attemptId)) return;
     if (s.hosted.bootstrap?.callTones == false) return;
-    if (_soundsOn()) s.audio.chime();
+    if (!_soundsOn()) return;
+    final handed = s.audio.chime();
+    if (!ringAfter) return;
+    final generation = _ringGeneration;
+    unawaited(handed.then((ok) {
+      if (ok) _ringAfterChime(s, attemptId, generation);
+    }));
   }
+
+  /// How long the get-ready chime lasts (the engine's chime, about 0.84 s): the ringback of an
+  /// early-bound call waits it out, so the two never overlap (AS25).
+  static final getReadyChime = Duration(milliseconds: chimeLength(1000));
+
+  /// The chime for [attemptId] was handed to the engine: its ringback starts once it has played,
+  /// if the call still rings then.
+  /// [generation]: [_ringGeneration] when the chime was asked for; anything since (a `ready`
+  /// restating the attempt, a release, another call) means no ring.
+  void _ringAfterChime(_Session s, String attemptId, int generation) {
+    if (!identical(_s, s) || generation != _ringGeneration || !_ringsUnbridged(attemptId)) return;
+    _cancelRingAfterChime();
+    _ringAfterChimeTimer = Timer(getReadyChime, () {
+      _ringAfterChimeTimer = null;
+      if (!ref.mounted || !identical(_s, s) || generation != _ringGeneration || !_ringsUnbridged(attemptId)) return;
+      _ringAfterChimeFor = attemptId;
+      _syncAudio(s);
+    });
+  }
+
+  bool _ringsUnbridged(String attemptId) {
+    final live = _station.live;
+    return live != null && live.attemptId == attemptId && live.bridgedAt == null;
+  }
+
+  void _cancelRingAfterChime() {
+    _ringAfterChimeTimer?.cancel();
+    _ringAfterChimeTimer = null;
+    _ringAfterChimeFor = null;
+  }
+
+  /// AS25: a power campaign's ringback may sound for this agent now: the socket open and its
+  /// `ready` in ([_readyOnThisSocket]), not a predictive campaign (its calls ring for the team,
+  /// AS21, and reach the agent answered), the campaign's call tones on (AS24) and Me → Sounds on
+  /// (read last: only when a ring is due).
+  bool _campaignRingAllowed(_Session s) =>
+      !s.hosted.isSoftphone &&
+      _station.connection == StationConnection.open &&
+      _readyOnThisSocket &&
+      _station.teamDialActivity == null &&
+      s.hosted.bootstrap?.callTones != false &&
+      _soundsOn();
+
+  /// AS25, late binding: the agent's own power dial is ringing hidden for them, with nothing on
+  /// screen ([StationState.dialSlotOpen]: available, the socket open, the campaign dialling).
+  bool _waitingRingback(_Session s) {
+    final dial = _station.dialActivity;
+    if (dial == null || !dial.ringing || !_station.dialSlotOpen) return false;
+    if (_station.manualCall?.isLive ?? false) return false;
+    return _campaignRingAllowed(s);
+  }
+
+  /// AS25, early binding: [live] rings after its chime until `bridged`.
+  bool _campaignRingback(_Session s, LiveAttempt live) =>
+      _ringAfterChimeFor == live.attemptId && live.bridgedAt == null && _campaignRingAllowed(s);
 
   /// The catalog the outcome is saved against: the call's own, or the one rebuilt from a
   /// refusal's `allowed_codes` for this call.
