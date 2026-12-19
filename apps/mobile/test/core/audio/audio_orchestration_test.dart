@@ -224,6 +224,22 @@ void main() {
       });
     });
 
+    test('an interruption (a cellular call, another app) silences it until it ends', () {
+      fakeAsync((async) {
+        final r = _Rig(async);
+        r.orchestrator.open(_note);
+        r.sync(waiting);
+        expect(r.engine.ringback, isTrue);
+        r.event(const audio.AudioInterruptionBegan(reason: audio.InterruptionReason.phoneCall));
+        expect(r.engine.ringback, isFalse);
+        r.sync(waiting);
+        expect(r.engine.ringback, isFalse, reason: 'a station change does not bring it back');
+        r.event(const audio.AudioInterruptionEnded(reason: audio.InterruptionReason.phoneCall, shouldResume: true));
+        expect(r.engine.ringback, isTrue);
+        expect(r.engine.lifecycle.skip(2), ['ringback.on', 'ringback.off', 'ringback.on']);
+      });
+    });
+
     test('off duty while it rings: release clears it, nothing more is asked', () {
       fakeAsync((async) {
         final r = _Rig(async);

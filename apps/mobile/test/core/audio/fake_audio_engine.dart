@@ -96,8 +96,8 @@ class FakeAudioEngine implements AudioEngine {
   /// Chimes played ([playChime]), counted.
   int chimes = 0;
 
-  /// Set, [playChime] waits for it before it returns: a slow engine (iOS waits for CallKit's
-  /// session) still holding the chime while more frames arrive.
+  /// Set, [playChime] waits for it before it returns: an engine slow to answer the queued call
+  /// (Android's method channel), the chime not yet taken while more frames arrive.
   Completer<void>? holdChime;
 
   @override

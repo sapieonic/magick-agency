@@ -11,8 +11,9 @@ import kotlin.math.sin
  * full scale. A line-for-line port of the Dart reference `lib/src/tone/ringback.dart`, which
  * documents the formula; `RingbackTest.kt` asserts the same golden vectors as the Dart test.
  *
- * Owned by the playback thread: [VoiceEngine.playbackLoop] calls [process] on every frame it
- * pops from the jitter buffer, at the wire rate. No allocation.
+ * Each instance is owned by one playback thread: [VoiceEngine.playbackLoop] calls [process] on
+ * every frame it pops from the jitter buffer, and [RingbackPlayer]'s thread calls [mix] on every
+ * frame it writes with no call engine (AS25), both at the wire rate. No allocation.
  */
 internal class Ringback(private val sampleRate: Int) {
     /** The index of the next sample to mix. */
@@ -109,6 +110,9 @@ internal interface TonePlayer {
 
     /** Idempotent. Returns once the output is released. */
     fun stop()
+
+    /** False once its output failed on its own (a write error): stopped, it may start afresh. */
+    val alive: Boolean
 }
 
 /**
@@ -196,6 +200,8 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
             stopTone()
             return
         }
+        // A player whose output died on its own is replaced, so the next ask plays again.
+        if (tone?.alive == false) stopTone()
         if (tone == null) tone = newTone()?.also { it.start() }
     }
 

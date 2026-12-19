@@ -3223,6 +3223,8 @@ class StationController extends Notifier<StationView?>
   Future<LeaveOutcome> leave() async {
     var outcome = LeaveOutcome.stayed;
     await _run(StationBusy.leaving, (s) async {
+      // Leaving: a ringback stops now, not after the round trip (AS25).
+      _syncAudio(s);
       try {
         await _api.leave(s.id);
       } on ApiNetworkError catch (e) {
@@ -3250,6 +3252,9 @@ class StationController extends Notifier<StationView?>
       outcome = LeaveOutcome.left;
       await _closeSession();
     });
+    // Refused, or not sent: still on the station, so a dial still ringing rings again.
+    final s = _s;
+    if (s != null && outcome == LeaveOutcome.stayed) _syncAudio(s);
     return outcome;
   }
 
@@ -3456,12 +3461,18 @@ class StationController extends Notifier<StationView?>
     _ringAfterChimeFor = null;
   }
 
-  /// AS25: a power campaign's ringback may sound for this agent now: the socket open and its
-  /// `ready` in ([_readyOnThisSocket]), not a predictive campaign (its calls ring for the team,
-  /// AS21, and reach the agent answered), the campaign's call tones on (AS24) and Me → Sounds on
-  /// (read last: only when a ring is due).
+  /// AS25: a power campaign's ringback may sound for this agent now: the app on screen (the
+  /// device_away rule: hidden, the agent is leaving the pool), not leaving the station, no
+  /// cellular call (IQ51: its pause may not have landed), the socket open and its `ready` in
+  /// ([_readyOnThisSocket]), not a predictive campaign (its calls ring for the team, AS21, and
+  /// reach the agent answered), the campaign's call tones on (AS24) and Me → Sounds on (read
+  /// last: only when a ring is due). The audio's own interruption (another app or call holding
+  /// the audio) silences the waiting ring in the orchestrator.
   bool _campaignRingAllowed(_Session s) =>
       !s.hosted.isSoftphone &&
+      _foreground &&
+      !_inFlight.contains(StationBusy.leaving) &&
+      !_cellularCall &&
       _station.connection == StationConnection.open &&
       _readyOnThisSocket &&
       _station.teamDialActivity == null &&

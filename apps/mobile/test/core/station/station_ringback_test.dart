@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:agent_audio/agent_audio.dart' show AgentAudioErrorCode, AgentAudioException, PhoneCallChanged;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:magick_agency_agent/core/station/station_controller.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
 
@@ -127,7 +129,7 @@ void main() {
         app.reserved('att-1');
         _wait(app, const Duration(seconds: 4));
         expect(_ons(app), 1, reason: 'the customer answered: nothing is ringing');
-        app.releasedFrame('att-1', reason: 'bind_failed');
+        app.releasedFrame('att-1', reason: 'abandoned');
         expect(app.engine.ringback, isFalse);
         app.dispose();
       });
@@ -352,6 +354,94 @@ void main() {
     });
   });
 
+  group('stops at once (AS25 review)', () {
+    test('a cellular call starting mid-ring stops it; with its pause refused, later dials stay silent', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        app.routes['POST /proxy/agency/sessions/sess-1/break'] = (_) => json(503, {'message': 'down'});
+        _dial(app, ringing: true, unanswered: 0);
+        expect(app.engine.ringback, isTrue);
+        app.engine.emitEvent(const PhoneCallChanged(active: true));
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isFalse, reason: 'never over the agent\'s cellular call');
+        _wait(app, const Duration(seconds: 12));
+        _dial(app, ringing: false, unanswered: 1);
+        app.agentStateFrame('available');
+        // The pause never landed: the server keeps dialling for the agent.
+        _dial(app, ringing: true, unanswered: 1);
+        _wait(app, const Duration(seconds: 5));
+        expect(_ons(app), 1);
+        // The cellular call ends: the dial still ringing rings.
+        app.engine.emitEvent(const PhoneCallChanged(active: false));
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isTrue);
+        app.dispose();
+      });
+    });
+
+    test('the app going to the background stops it; back on screen, a dial still ringing rings', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        _dial(app, ringing: true, unanswered: 0);
+        expect(app.engine.ringback, isTrue);
+        app.lifecycle.hide();
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isFalse);
+        app.dispose();
+      });
+    });
+
+    test('an early-bound call ringing after its chime: the background stops it too', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        app.reserved('att-1');
+        _wait(app, const Duration(seconds: 2));
+        expect(app.engine.ringback, isTrue);
+        app.lifecycle.hide();
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isFalse);
+        app.dispose();
+      });
+    });
+
+    test('leaving: off before the server answers; a refused leave rings the dial again', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        final answer = Completer<http.Response>();
+        app.routes['POST /proxy/agency/sessions/sess-1/leave'] = (_) => answer.future;
+        _dial(app, ringing: true, unanswered: 0);
+        expect(app.engine.ringback, isTrue);
+        final leaving = app.controller.leave();
+        async.flushMicrotasks();
+        expect(app.requests('POST', '/proxy/agency/sessions/sess-1/leave'), hasLength(1), reason: 'in flight');
+        expect(app.engine.ringback, isFalse, reason: 'off at once, not after the round trip');
+        answer.complete(json(409, {'code': 'call_in_progress', 'message': 'A call is ringing.'}));
+        expect(app.run(leaving), LeaveOutcome.stayed);
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isTrue, reason: 'still on the station, the dial still ringing');
+        app.dispose();
+      });
+    });
+
+    test('the engine refused the ring: no crash, not retried on every heartbeat, and the next dial asks again', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        app.engine.fail['ringback.on'] = const AgentAudioException(AgentAudioErrorCode.deviceBusy, 'Playback could not start');
+        _dial(app, ringing: true, unanswered: 0);
+        _wait(app, const Duration(seconds: 20));
+        expect(_ons(app), 1);
+        expect(app.view!.fatal, isNull);
+        _dial(app, ringing: false, unanswered: 1);
+        app.agentStateFrame('available');
+        _wait(app, const Duration(seconds: 1));
+        _dial(app, ringing: true, unanswered: 1);
+        expect(_ons(app), 2);
+        expect(app.engine.ringback, isTrue);
+        app.dispose();
+      });
+    });
+  });
+
   group('never', () {
     test('a ready restating the attempt before the engine took the chime: no ring after it', () {
       fakeAsync((async) {
@@ -359,8 +449,9 @@ void main() {
         final hold = Completer<void>();
         app.engine.holdChime = hold;
         app.reserved('att-1');
-        // The socket drops and comes back while the engine still holds the chime (iOS waiting for
-        // CallKit's session): the server restates the ringing attempt.
+        // The socket drops and comes back while the engine has not yet taken the chime (an Android
+        // engine slow to answer the queued call; iOS returns at once and only keeps the request,
+        // a known gap): the server restates the ringing attempt.
         final first = app.socket;
         first.serverClose(1006);
         async.elapse(const Duration(seconds: 5));

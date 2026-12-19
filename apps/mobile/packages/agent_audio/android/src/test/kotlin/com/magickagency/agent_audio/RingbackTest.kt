@@ -256,6 +256,10 @@ class RingbackTest {
     private inner class FakeTone(private val failStart: Boolean = false) : TonePlayer {
         var playing = false
 
+        /** Set by a test: the output failed on its own (the player's thread left). */
+        var died = false
+        override val alive: Boolean get() = playing && !died
+
         override fun start() {
             if (failStart) throw EngineException("device_busy", "Playback could not start")
             playing = true
@@ -395,5 +399,17 @@ class RingbackTest {
         slot.setRingback(true, idle = true)
         assertTrue(made.last().playing)
         assertEquals(2, made.size)
+    }
+
+    @Test
+    fun aPlayerWhoseOutputDiedIsReplacedOnTheNextAsk() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        made.single().died = true
+        slot.setRingback(true, idle = true)
+        assertEquals(2, made.size, "a fresh player")
+        assertFalse(made.first().playing, "the dead one released")
+        assertTrue(made.last().playing)
+        assertSame(made.last(), slot.tone)
     }
 }
