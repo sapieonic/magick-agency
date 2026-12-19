@@ -10,7 +10,7 @@ import {
   trackAuthFailed,
   trackEmailVerificationRequired,
 } from '../../analytics/events';
-import { SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE } from '../../utils/session';
+import { SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE } from '../../utils/session';
 import { RETURN_PATH_PARAM, safeReturnPath } from '../../utils/returnPath';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { Logo } from '../../components/common/Logo';
@@ -221,11 +221,13 @@ export default function AgencyLoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const sessionParam = searchParams.get('session');
-  // Why the last sign-in ended (`utils/returnPath`'s `sessionExpiredLoginUrl`): timed out, or
-  // ended on purpose (SEC21).
+  // Why the last sign-in ended (`utils/returnPath`'s `sessionExpiredLoginUrl`): timed out, ended
+  // on purpose (SEC21), or older than the server allows (SEC24, SEC33).
   const sessionNotice = sessionParam === 'expired'
     ? SESSION_EXPIRED_MESSAGE
-    : sessionParam === 'signed_out' ? SESSION_SIGNED_OUT_MESSAGE : null;
+    : sessionParam === 'signed_out'
+      ? SESSION_SIGNED_OUT_MESSAGE
+      : sessionParam === 'too_old' ? SESSION_TOO_OLD_MESSAGE : null;
 
   /**
    * Where to go once signed in: the URL they originally asked for, or `/agency`.

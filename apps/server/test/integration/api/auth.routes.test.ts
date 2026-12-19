@@ -844,5 +844,35 @@ describe('auth routes (integration)', () => {
       expect(fresh.statusCode).toBe(200);
       await app.close();
     });
+
+    it('neither session body sends when the sign-ins were last ended (SEC33)', async () => {
+      const tenant = await insertTenant();
+      const user = await insertUser({ firebase_uid: 'fb-sign-out-2', email: 'agent-so2@example.com' });
+      await insertMembership({ user_id: user.id, tenant_id: tenant.id, account_id: null, role: 'agent' });
+      await getTestPool().query(`UPDATE users SET sessions_revoked_at = now() - interval '1 hour' WHERE id = $1`, [user.id]);
+      mocks.sessionMiddleware.mockImplementation(async (request: any) => {
+        const result = await getTestPool().query('SELECT * FROM users WHERE id = $1', [request.headers['x-test-user-id']]);
+        request.user = result.rows[0];
+      });
+      mocks.verifyIdToken.mockResolvedValue({
+        uid: 'fb-sign-out-2', email: 'agent-so2@example.com', email_verified: true,
+        auth_time: Math.floor(Date.now() / 1000),
+      });
+
+      const app = Fastify();
+      await app.register(authRoutes, { prefix: '/auth' });
+      await app.ready();
+
+      const session = await app.inject({ method: 'POST', url: '/auth/session', payload: { id_token: 'new' } });
+      expect(session.statusCode).toBe(200);
+      expect(session.json().user.id).toBe(user.id);
+      expect(session.json().user).not.toHaveProperty('sessions_revoked_at');
+
+      const me = await app.inject({ method: 'GET', url: '/auth/me', headers: { 'x-test-user-id': user.id } });
+      expect(me.statusCode).toBe(200);
+      expect(me.json().user.id).toBe(user.id);
+      expect(me.json().user).not.toHaveProperty('sessions_revoked_at');
+      await app.close();
+    });
   });
 });

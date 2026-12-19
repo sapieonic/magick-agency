@@ -109,11 +109,31 @@ export async function resolveSettingsSafe(
  * which has no invite and no single tenant to filter to.
  */
 export async function buildSessionPayload(
-  user: unknown,
+  user: object | null,
   userId: string,
 ): Promise<SessionPayload> {
   const memberships = await membershipRepository.findAllByUserId(userId);
   const tenants = await tenantRepository.listByUserId(userId);
   const settings = await resolveSettingsSafe(memberships);
-  return { user, tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false };
+  return { user: user === null ? null : sessionUser(user), tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false };
+}
+
+/**
+ * The columns of a `users` row that stay on the server: they are read with `SELECT *`, but no
+ * client reads them and the contract's `User` does not carry them (docs/security.md SEC33).
+ * `sessions_revoked_at` is when the person's sign-ins were last ended (SEC21): a session body
+ * that echoed it would tell a client, and anything that logs its responses, when an admin
+ * signed this person out.
+ */
+const SERVER_ONLY_USER_COLUMNS = ['sessions_revoked_at'] as const;
+
+/**
+ * The user row as the session bodies send it (`POST /auth/session`, the invite claim,
+ * `GET /auth/me`): the row without {@link SERVER_ONLY_USER_COLUMNS}. A copy; the row passed in
+ * is not changed (the middleware's `request.user` is read again later in the request).
+ */
+export function sessionUser<T extends object>(user: T): Omit<T, (typeof SERVER_ONLY_USER_COLUMNS)[number]> {
+  const copy = { ...user } as Record<string, unknown>;
+  for (const column of SERVER_ONLY_USER_COLUMNS) delete copy[column];
+  return copy as Omit<T, (typeof SERVER_ONLY_USER_COLUMNS)[number]>;
 }

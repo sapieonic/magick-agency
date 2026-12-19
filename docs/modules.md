@@ -878,10 +878,10 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/notification.routes.test.ts` | 6 |
 | `apps/server/test/integration/api/phone-number.routes.test.ts` | ~4 |
 | `apps/server/test/integration/api/platform-onboarding.e2e.test.ts` | ~2 |
-| `apps/server/test/integration/api/super-admin.routes.test.ts` | 51 |
+| `apps/server/test/integration/api/super-admin.routes.test.ts` (with a removal that leaves no seat revoking the sign-ins, SEC33) | 54 |
 | `apps/server/test/integration/api/tenant.routes.test.ts` | ~17 |
 | `apps/server/test/integration/api/user.routes.test.ts` | ~15 |
-| `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX15: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation, a revoked seat's invitation moved to a remaining seat and claimed, or revoked) | 38 |
+| `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX15: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation, a revoked seat's invitation moved to a remaining seat and claimed, or revoked; a save that leaves no seat revoking the sign-ins, SEC33) | 40 |
 | `apps/server/test/unit/rbac/account-access.test.ts` (who may change whose account access, AX4–AX8, and the panel's `version`) | 28 |
 | `apps/server/test/integration/api/voice-routes.test.ts` | ~7 |
 | `apps/server/test/integration/api/webrtc-recordings.routes.test.ts` (with a Plivo recording on a regional media host, `aps1.media.plivo.com`, and the Plivo refusals: PL6 as amended 2026-11-18) | 17 |
@@ -998,7 +998,7 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/api/routes/super-admin-account-settings.test.ts` | 24 |
 | `apps/server/test/unit/api/routes/super-admin-accounts.test.ts` | 46 |
 | `apps/server/test/unit/api/routes/super-admin-feature-flags.test.ts` (with `agency_live_listen_enabled`'s handling policy: on the catalog and the detail read, a reason to turn it on, the bulk and global refusals, LS20; with `agency_predictive_enabled`'s handling policy) | 45 |
-| `apps/server/test/unit/api/routes/super-admin-memberships.test.ts` (with the role change and removal re-checking listens, LS10, without waiting for it, LS22 w) | 65 |
+| `apps/server/test/unit/api/routes/super-admin-memberships.test.ts` (with the role change and removal re-checking listens, LS10, without waiting for it, LS22 w; a removal of the last seat revoking the sign-ins, SEC33) | 66 |
 | `apps/server/test/unit/api/routes/super-admin-phone.test.ts` | 22 |
 | `apps/server/test/unit/api/routes/super-admin-telephony-credentials.test.ts` | 99 |
 | `apps/server/test/unit/api/routes/super-admin-usage-counts.test.ts` | 23 |
@@ -1146,7 +1146,7 @@ Files: `audit-actor.ts`, `audit-buffer.ts`, `audit-logger.ts`, `catalog.ts`, `vo
 
 Firebase initialisation and identity, the session middleware and session payload, session email rules, the super-admin JWT middleware.
 
-Files: `firebase-identity.ts`, `firebase.ts`, `session-email.ts`, `session-payload.ts`, `session-rules.ts` (a revoked or too-old sign-in, docs/security.md SEC23, SEC24), `session.middleware.ts`, `super-admin.middleware.ts`, `super-admin-mfa-seal.ts` (what a super-admin's sealed TOTP secret is bound to, config-free for the key move, SEC53), `super-admin-mfa-secret.ts` (the TOTP secret sealed with the server's credential sealer, KMS included, SEC42, SEC53)
+Files: `firebase-identity.ts`, `firebase.ts`, `session-email.ts`, `session-payload.ts` (the session body; `sessionUser` keeps `sessions_revoked_at` out of it, SEC33), `session-rules.ts` (a revoked or too-old sign-in, docs/security.md SEC23, SEC24), `session.middleware.ts`, `super-admin.middleware.ts`, `super-admin-mfa-seal.ts` (what a super-admin's sealed TOTP secret is bound to, config-free for the key move, SEC53), `super-admin-mfa-secret.ts` (the TOTP secret sealed with the server's credential sealer, KMS included, SEC42, SEC53)
 
 | Test file | Cases |
 |---|---|
@@ -1156,6 +1156,7 @@ Files: `firebase-identity.ts`, `firebase.ts`, `session-email.ts`, `session-paylo
 | `apps/server/test/unit/auth/invite-claim-session-composition.test.ts` | 11 |
 | `apps/server/test/unit/auth/session-email.test.ts` | 6 |
 | `apps/server/test/unit/auth/session.middleware.test.ts` | 11 |
+| `apps/server/test/unit/auth/session-user.test.ts` (the session body's user row without `sessions_revoked_at`, SEC33) | 2 |
 
 ### `apps/server/src/bootstrap/`
 
@@ -2899,7 +2900,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AgencyContactDetailPage.test.tsx` | 31 |
 | `apps/console/src/__tests__/pages/AgencyHomeRedirect.test.tsx` | 7 |
 | `apps/console/src/__tests__/pages/AgencyJoinPage.test.tsx` | 57 |
-| `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` | 38 |
+| `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` (with the notice after `session_too_old`, SEC33) | 40 |
 | `apps/console/src/__tests__/pages/AgentAttemptsPage.test.tsx` (My calls as one list, docs/call-log.md §7: the chips and what each asks for, the old `?view=softphone` URL, a hidden number shown as it arrived, no way to a recording, To follow up's two parts and its empty words, with a campaign chosen too, Mark handled, Call back reading a hidden number's Missed row by its id only when pressed, the To follow up badge following the live Missed count) | 26 |
 | `apps/console/src/__tests__/pages/AllCallsPage.test.tsx` (the account's All calls: the Campaign column, "No campaign" and "Before the rule", the Campaign filter, each row's own page, To follow up's words, no export, the floor, `/agency/softphone` landing on it) | 12 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.assignment.test.tsx` | 10 |
@@ -3144,7 +3145,7 @@ Scenario, flow, guard and setup tests that span several modules.
 | `apps/console/src/__tests__/analysisProfileForm.test.ts` | 15 |
 | `apps/console/src/__tests__/branding/noAiVendor.test.ts` (no AI vendor or model name in shipped source) | 2 |
 | `apps/console/src/__tests__/branding/noParentBrand.test.ts` | 5 |
-| `apps/console/src/__tests__/client.test.ts` | 26 |
+| `apps/console/src/__tests__/client.test.ts` | 28 |
 | `apps/console/src/__tests__/colourLiterals.test.ts` (B29: no colour literal in shipped source but the allow-list, exact both ways with reasons; no fixed corner of 4px or more; scanned once per run) | 7 |
 | `apps/console/src/__tests__/devProxyPrefixes.test.ts` | 2 |
 | `apps/console/src/__tests__/registration/agency-login-registration.test.ts` | 13 |

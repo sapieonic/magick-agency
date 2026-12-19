@@ -161,7 +161,8 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   to revoke a refresh token, so the server records the instant (`users.sessions_revoked_at`,
   `0113_user_sessions_revoked_at.sql`) and refuses every sign-in that began at or before it. Set by Sign out of all
   devices (SEC22), by a removal that leaves the person no active seat in any organisation (in the
-  removal's transaction, SEC25) and by deactivating the user row (`userRepository.update`). The
+  removal's transaction, SEC25; a super-admin's removal and an access save too, SEC33) and by
+  deactivating the user row (`userRepository.update`). The
   cached user row is dropped with retries (`invalidateUserCacheForRevocation`); the cache carries
   the column, so a cached row is judged too. Where: `packages/db/src/repositories/user.repository.ts`,
   `membership.repository.ts`, `apps/server/src/auth/session.middleware.ts`.
@@ -277,14 +278,39 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   not wait for the mail. Where: `apps/server/src/notifications/invite-claimed-other-address.ts`,
   `notifications/templates/invite-claimed-other-address.template.ts`, `notifications/engine/catalog.ts`.
 
-### Open items
+### Follow-ups to the offboarding rulings
 
-- A super-admin's removal of a member (`super-admin/tenants.ts`, §3's surface) and an access save
-  that leaves a person no seat end their station (SEC29) and their access (the cache drop), but do
-  not revoke their sign-ins (SEC21); a person with no seat reaches no organisation data, so this is
-  defence in depth only.
-- `users.sessions_revoked_at` is in the user row the session payload returns (`SELECT *`, as
-  `email_unverified` is); it is not in the `User` wire contract and no client reads it.
+- **SEC33. Every path that leaves a person seatless ends their sign-ins; the session says why it
+  ended, and the session body keeps the revocation to itself.** Four gaps left by SEC21–SEC30:
+  - A super-admin's removal of a member (`DELETE /super-admin/tenants/:id/memberships/:membershipId`)
+    goes through `revokeSeatsGuardingLastOwner` as SEC25's Remove does (the person's row, the
+    owner rows and the seat locked, the last owner refused 400, a moved role 409), so a removal
+    that leaves no active seat anywhere sets `sessions_revoked_at` in its transaction (SEC21) and
+    drops the cached user row with retries. The audit row says whether it did
+    (`sessions_revoked`). The answer stays 200 when a cache drop finally fails (logged at ERROR),
+    as the route already answered for the membership cache (Q5): the super-admin console has no
+    retry for it, and a re-sent removal 404s before reaching the drop.
+  - An access save (`PUT /users/:id/access`, `replaceAccess`) that leaves no active seat anywhere
+    does the same in its transaction, and the route drops the cached user row with the membership
+    one (503 `cache_invalidation_failed` when either cannot be dropped, SEC28). The route refuses
+    an empty save (`no_accounts`) and a save keeps the person's seats in other organisations, so
+    this cannot happen through the route today: defence in depth, kept in the repository so a
+    later caller cannot skip it.
+  - The console's sign-in page fits the message to the cause. A 401 `session_too_old` (SEC24) goes
+    to `?session=too_old`: "It has been too long since you last signed in. Please sign in again."
+    It names no number, because the age is the server's setting (`AUTH_SESSION_MAX_AGE_HOURS`) and
+    is not the six hours the plain expiry message names. `session_revoked` keeps "You have been
+    signed out" (SEC23); any other 401 keeps the six-hour message.
+  - `users.sessions_revoked_at` stays on the server. The session bodies (`POST /auth/session`, the
+    invite claim, `GET /auth/me`) send the user row without it (`sessionUser`); the `User` wire
+    contract and the agent app's `User` never had it, so no contract changes. The row is still
+    read with `SELECT *`, because the session middleware judges it (SEC23).
+
+  Where: `apps/server/src/api/routes/super-admin/tenants.ts`, `apps/server/src/api/routes/user/access.ts`,
+  `packages/db/src/repositories/membership.repository.ts` (`revokeSignInsIfSeatless`),
+  `apps/server/src/auth/session-payload.ts` (`sessionUser`), `apps/server/src/api/routes/auth.routes.ts`,
+  `apps/console/src/api/client.ts` (`sessionEndReason`), `apps/console/src/utils/session.ts`,
+  `apps/console/src/pages/agency/AgencyLoginPage.tsx`.
 
 ## §3 Super-admin sign-in (SEC40–SEC59)
 
