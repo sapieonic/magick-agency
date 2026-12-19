@@ -150,16 +150,20 @@ The inline policy allows exactly what `apps/server/src/storage/s3.ts` calls:
 |---|---|---|
 | `s3:PutObject` | `<bucket>/*` | `uploadFile`: CSV uploads, rejected-row exports |
 | `s3:GetObject` | `<bucket>/*` | `getFile`, `getFileStream`, presigned GETs, and `headFile` (HeadObject is authorised by GetObject) |
+| `s3:DeleteObject` | `<bucket>/*` | `deleteFile` and the batch `DeleteObjects` of `deleteByPrefix`: the retention purge's roster uploads and voicemails |
+| `s3:DeleteObjectVersion` | `<bucket>/*` | `deleteAllVersions`: an erased voicemail goes with every version the bucket keeps (`docs/security.md` SEC117) |
 | `s3:ListBucket` | `<bucket>` | A missing object answers 404 instead of 403 |
+| `s3:ListBucketVersions` | `<bucket>` | `deleteAllVersions` lists the versions of the key it erases |
 | `sqs:SendMessage` | the `report-jobs` queue (only with `enable_reports`) | Sending render jobs |
 
 Reports add no S3 grant: `PutObject` covers the datasets the server writes under
 `report-datasets/`, and `GetObject` covers the presigned downloads of `reports/` and the
 check for rendered files before a re-send.
 
-There is no delete permission, because nothing calls `deleteFile` or
-`deleteByPrefix` today. The first caller adds `s3:DeleteObject` in
-`terraform/iam.tf`; it also authorises the batch `DeleteObjects` call.
+The delete grants came with the retention purge and the erasure (SEC117): a deployment
+applied before them has a policy with no delete at all, so its purge's file steps and an
+erasure's voicemails fail and alert until the next `terraform apply`. The bound key
+(`bind_access_key_to_server`) carries the same actions, from the VM's addresses only.
 
 ## Server credentials
 
@@ -208,8 +212,9 @@ providers' hashes.
   still holds objects. Set true only for a throwaway dev bucket.
 - `noncurrent_version_expiration_days`: 30 by default (it was 0; SEC126), which turns
   versioning on and keeps replaced or deleted versions 30 days: an overwritten or deleted
-  upload can be restored, at the cost of keeping old contact lists, and anything erased,
-  up to 30 days longer. The first apply after this change turns versioning on for an
+  upload can be restored, at the cost of keeping old contact lists and purged files up to
+  30 days longer. An erasure's voicemails are the exception: the erasure deletes every
+  version (SEC117). The first apply after this change turns versioning on for an
   existing bucket; nothing else changes. 0 leaves versioning off.
   Going back to 0 later only **suspends** versioning and drops the expiry rule: the
   versions already kept stay forever. Delete them first (expire them with a positive

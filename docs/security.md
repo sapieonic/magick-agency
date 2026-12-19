@@ -823,6 +823,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 | SEC114 | **Stored files go after the commit.** An erased inbound call's voicemail is deleted from the bucket once the rows are gone. A file the bucket refuses is counted in `files_not_deleted`, logged with its key (an id, never the number) and counted in `retention_step_failures_total{step="erasure_files"}`, which alerts; an operator deletes it by hand (docs/operations.md "Retention purge"). |
 | SEC115 | **An erasure is allowed while an account is on hold.** `POST /proxy/agency/customers/erase` is on the tenant-access write allow-list (`write-allow-list.ts`) as a legal obligation; the super-admin route is not tenant-scoped. |
 | SEC116 | **What an erasure does not reach**, and why: audit rows (they hold hashes, ids and counts; a customer-history search row records the search, with the number, until its audit partition is dropped); a roster import's uploaded files (not rewritten; they go with their import at the retention period); recordings held at the carrier (no delete API is wired; they age out at the carrier); report artefacts already rendered (the bucket's lifecycle rule); listen sessions (no number); the search store's Redis entry (its TTL); and data MagickVoice holds (an erasure there is requested in MagickVoice). |
+| SEC117 | **An erased voicemail goes with every version the bucket keeps.** With versioning on (SEC126, 30-day noncurrent expiry), deleting the key only adds a delete marker and leaves the bytes as a noncurrent version for 30 days. The erasure's file step deletes every version and delete marker of each voicemail's key by its VersionId (`deleteAllVersions`, `storage/s3.ts`: lists by the key as a prefix and keeps exactly that key, page by page); on a bucket without versioning the one version is `null` and the same calls delete the object. A version the bucket refuses is counted as SEC114 says. The server's grants gain `s3:DeleteObject` and `s3:DeleteObjectVersion` on the objects and `s3:ListBucketVersions` on the bucket (`aws/terraform/iam.tf`, on the role, the unbound key and each bound statement; `tests/server-credentials.tftest.hcl` pins them). `s3:DeleteObject` was missing from the Terraform grants, which the retention purge's file steps (SEC100) also need; an apply adds both. The retention purge still deletes only the current version: its files go behind a delete marker and their old versions expire with the bucket's rule. |
 
 ### Audit trails
 
@@ -837,7 +838,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 |---|---|
 | SEC110 | **A logged error never carries a database row's values.** A pg error's `detail` (for a unique violation, the duplicate key: a phone number), `where`, `internalQuery` and `parameters` are dropped by the app logger's `err`/`error` serializer at every depth (`cause`, aggregate errors, a field holding another error). The code, constraint, table and message stay, so the error can still be diagnosed. |
 
-SEC117–SEC119 are unused.
+SEC118–SEC119 are unused.
 
 ## §7 Infrastructure and supply chain (SEC120–SEC139)
 
@@ -866,7 +867,7 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 | ID | Ruling |
 |---|---|
 | SEC125 | **The server can run without a long-lived AWS key.** With neither `AWS_ACCESS_KEY_ID` nor `AWS_SECRET_ACCESS_KEY` set, S3, SQS and KMS use the AWS SDK's default chain: on the Terraform VM, the instance role's short-lived credentials from IMDSv2 (`server_storage_via_instance_role`, which also raises the IMDS hop limit to 2 so the container reaches it). Half a key is refused at boot. The key stays the default, so nothing changes until the two-apply move in `aws/README.md` "Server credentials" |
-| SEC126 | **What a leaked key can reach is narrowed.** `bind_access_key_to_server` (off by default, so an apply changes no deployment's reach) makes the static key work only from the VM's Elastic IP or private IP, except for presigned GETs (a browser fetches those, and they expire in 5 minutes). The bucket keeps replaced and deleted versions 30 days (`noncurrent_version_expiration_days`, default 30, was 0), so an overwritten or deleted upload can be restored; it means an erased object's old version lasts up to 30 days more, and S3 can only suspend versioning, never turn it off |
+| SEC126 | **What a leaked key can reach is narrowed.** `bind_access_key_to_server` (off by default, so an apply changes no deployment's reach) makes the static key work only from the VM's Elastic IP or private IP, except for presigned GETs (a browser fetches those, and they expire in 5 minutes). The bucket keeps replaced and deleted versions 30 days (`noncurrent_version_expiration_days`, default 30, was 0), so an overwritten or deleted upload can be restored; it means a deleted object's old version lasts up to 30 days more (not an erased voicemail's: SEC117), and S3 can only suspend versioning, never turn it off |
 
 ### Images, dev stack and backups (F31)
 

@@ -1673,15 +1673,22 @@ period. Before that release:
 3. Set `RETENTION_PURGE_DRY_RUN=false` and restart. The next run deletes, many short transactions;
    `retention_rows_deleted_total{source="purge"}` shows the progress.
 
-The bucket needs `s3:DeleteObject` for the roster uploads and voicemails (and an erasure's
-voicemails). Without it each file step fails, keeps its rows for the next run, and alerts.
+The bucket needs `s3:DeleteObject` for the roster uploads and voicemails, and an erasure's
+voicemails also `s3:DeleteObjectVersion` and `s3:ListBucketVersions`: the erasure deletes every
+version the bucket keeps, so no copy waits out the 30-day noncurrent expiry (docs/security.md
+SEC117). `aws/terraform/iam.tf` grants all three; a deployment whose policy predates them needs a
+`terraform apply` (aws/README.md "The server's permissions"). Without them each file step fails, keeps
+its rows for the next run, and alerts.
 
 **`agy-retention-step-failed`** fires when a step (`retention_step_failures_total{step}`) failed in
 the last 25 hours. Read the server log for `component: retention-purge` (or `customer-erasure`):
 each failure names its step and, for a file, its key, never a number. A file step usually means a
 missing bucket permission. `step="run"` is the whole run failing (the database). `step="erasure_files"`
-is an erased voicemail the bucket refused: the rows are already gone, so delete the object by
-hand with the key from the log (`aws s3 rm s3://<bucket>/<key>`). The next run (daily, and 60 s after
+is an erased voicemail the bucket refused: the rows are already gone, so delete the object and
+every version of it by hand with the key from the log: list them with
+`aws s3api list-object-versions --bucket <bucket> --prefix <key>`, then
+`aws s3api delete-object --bucket <bucket> --key <key> --version-id <id>` for each version and
+delete marker of exactly that key (`aws s3 rm` alone only adds a delete marker on a versioned bucket). The next run (daily, and 60 s after
 a restart) retries everything else.
 
 ### Erasing a number on request
@@ -1690,7 +1697,7 @@ A customer's request to erase their data is answered from the console (customer 
 the number, **Erase this number**; account admins in their accounts, organisation admins and
 owners across the organisation) or by a super-admin (the tenant page's **Data** tab, the number in
 E.164). Both delete every row with the number in one go, keep the number on the Do Not Call list,
-and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC116). A call with the
+and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC117). A call with the
 number in progress or in wrap-up refuses it: try again once it has ended. What it does not reach
 (SEC116): recordings at the carrier, report files already rendered, and data at MagickVoice, which
 is erased there.
