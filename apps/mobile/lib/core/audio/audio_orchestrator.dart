@@ -113,8 +113,13 @@ class AudioOrchestrator {
   /// screen) before the app hung it up: see [reportCallAgain].
   bool _systemEnded = false;
 
-  /// The ringback was asked for and not yet turned off (or cleared by `stop`).
+  /// The ringback was asked for and not yet turned off (or cleared by `stop`). A failed ask
+  /// stays asked: the same ring is not retried on every station change, and the next one (an
+  /// off, then an on) asks again.
   bool _ringback = false;
+
+  /// The last target [sync] was given, so an interruption can be applied to it.
+  AudioTarget? _target;
   /// A `prepare` is queued or done (cleared when one fails).
   bool _prepared = false;
   bool _opened = false;
@@ -198,8 +203,13 @@ class AudioOrchestrator {
 
   void sync(AudioTarget target) {
     if (!_opened) return;
+    _target = target;
     final previous = _callId;
-    final ring = target.attemptId != null ? target.ringback && !target.bridged : target.waitingRingback;
+    // The waiting ring (AS25) never sounds while the audio is interrupted: a cellular call or
+    // another app holds it.
+    final ring = target.attemptId != null
+        ? target.ringback && !target.bridged
+        : target.waitingRingback && _view.interruption == AudioInterruption.none;
     // A ring going off goes first, ahead of anything this target queues (AS25): a call's start
     // and arm (playout begins at arm), its uplink. So no ringback is left on under a call's audio.
     // Not when the call it rang for is ending: `stop` clears it.
@@ -371,6 +381,7 @@ class AudioOrchestrator {
     _callId = null;
     _systemEnded = false;
     _ringback = false;
+    _target = null;
     _opened = false;
     _prepared = false;
     _serviceUp = false;
@@ -408,12 +419,14 @@ class AudioOrchestrator {
       case audio.AudioInterruptionBegan(:final reason):
         final kind = reason == audio.InterruptionReason.phoneCall ? AudioInterruption.phoneCall : AudioInterruption.otherApp;
         _setView(_copy(interruption: kind));
+        _resync();
         if (kind == AudioInterruption.phoneCall && _callId != null && !_view.muted) {
           // The customer must not hear the agent's other call.
           unawaited(_autoMute());
         }
       case audio.AudioInterruptionEnded():
         _setView(_copy(interruption: AudioInterruption.none));
+        _resync();
         if (_autoMuted) {
           _autoMuted = false;
           unawaited(setMuted(false));
@@ -454,6 +467,12 @@ class AudioOrchestrator {
       case audio.AudioSessionActivation() || audio.InputLevel() || audio.JitterStats():
         break;
     }
+  }
+
+  /// The interruption changed: the last target again, for the waiting ring's sake.
+  void _resync() {
+    final t = _target;
+    if (t != null) sync(t);
   }
 
   // ─── Plumbing ───────────────────────────────────────────────────────────

@@ -17,6 +17,11 @@ import android.util.Log
  */
 internal class RingbackPlayer(private val format: WireFormat) : TonePlayer {
     @Volatile private var running = false
+
+    /** The thread left on its own (a write failed): [EngineSlot] replaces it on the next ask. */
+    @Volatile private var died = false
+
+    override val alive: Boolean get() = track != null && !died
     private var track: AudioTrack? = null
     private var thread: Thread? = null
 
@@ -30,6 +35,7 @@ internal class RingbackPlayer(private val format: WireFormat) : TonePlayer {
             throw EngineException("device_busy", "Playback could not start: ${e.message}")
         }
         track = trk
+        died = false
         running = true
         thread = Thread({ loop(trk) }, "agent-audio-ringback").also { it.start() }
     }
@@ -59,12 +65,18 @@ internal class RingbackPlayer(private val format: WireFormat) : TonePlayer {
                 tone.mix(out)
                 val w = trk.write(out, 0, out.size)
                 if (w < 0) {
-                    if (running) Log.w(TAG, "Ringback write failed ($w)")
+                    if (running) {
+                        Log.w(TAG, "Ringback write failed ($w)")
+                        died = true
+                    }
                     return
                 }
             }
         } catch (e: Exception) {
-            if (running) Log.w(TAG, "Ringback stopped: ${e.message}")
+            if (running) {
+                Log.w(TAG, "Ringback stopped: ${e.message}")
+                died = true
+            }
         }
     }
 
