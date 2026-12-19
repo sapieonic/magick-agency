@@ -344,6 +344,7 @@ export async function sendInviteEmail(input: SendInviteEmailInput): Promise<Invi
       subject,
       textBody,
       htmlBody,
+      tenantId: input.tenantId,
     });
 
     if (!delivered) {

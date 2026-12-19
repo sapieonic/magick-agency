@@ -635,7 +635,7 @@ export async function sendAgencyCampaignCompletionEmail(
       claimedRecipients,
       SEND_CONCURRENCY,
       async ({ id, address }) => {
-        const ok = await sendEmail({ to: [{ email: address }], subject, textBody, htmlBody });
+        const ok = await sendEmail({ to: [{ email: address }], subject, textBody, htmlBody, tenantId: completion.tenantId });
         // Per recipient, because this mailer sends per recipient and therefore
         // HAS a per-recipient answer to record. Never
         // awaited into the result: the mail has already gone, and a row left

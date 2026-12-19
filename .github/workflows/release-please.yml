@@ -12,10 +12,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
-  issues: write
+# Nothing by default (SEC122): each job asks for what it needs.
+permissions: {}
 
 # One run at a time, and a running one is never cancelled: a cancelled run can leave a
 # release tagged without its GitHub Release, or the release PR half updated. (A run still
@@ -28,6 +26,11 @@ jobs:
   release-please:
     name: Release PR and releases
     runs-on: ubuntu-26.04
+    # The release PR, its labels (issues) and the tags and Releases.
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
     timeout-minutes: 10
     outputs:
       mobile_released: ${{ steps.release.outputs['apps/mobile--release_created'] }}
@@ -37,7 +40,7 @@ jobs:
       # pull-requests write) is optional. With the default GITHUB_TOKEN the release PR
       # is opened, but GitHub does not run CI or the PR title check on it, and tags it
       # pushes do not trigger other workflows.
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}

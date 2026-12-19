@@ -108,7 +108,9 @@ services:
     logging: *logging
 
   redis:
-    image: redis:7-alpine
+    # Pinned by digest (SEC127): a `pull` or a new host gets the Redis this stack was tested on.
+    # Move the pin on purpose (docs/operations.md "Pinned images").
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     # AOF persistence (fsync every second) and no eviction (invariant 4). No
     # maxmemory is set, so Redis grows rather than evicts; size the host for it.
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]

@@ -193,13 +193,78 @@ describe('docker/Dockerfile and docker/entrypoint.sh', () => {
     expect(offenders).toEqual([]);
   });
 
+  // SEC120: pnpm refuses to install without every patch pnpm-workspace.yaml names, even one for
+  // a package the filtered install leaves out.
+  it('copies the dependency patches before each image installs', () => {
+    for (const name of ['Dockerfile', 'web.Dockerfile']) {
+      const file = read(name);
+      const copy = file.search(/^COPY patches\/ patches\/$/m);
+      expect(copy, `${name} copies patches/`).toBeGreaterThan(-1);
+      expect(copy, `${name} copies patches/ before its install`).toBeLessThan(file.search(/^RUN pnpm install /m));
+    }
+  });
+
+  // SEC127: a tag such as `node:22-slim` is moved by its publisher; a digest is not. The server
+  // image and the production Redis are rebuilt and pulled from exactly what was tested.
+  it('pins the server image base and the production Redis by digest', () => {
+    const froms = [...read('Dockerfile').matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
+    expect(froms.length).toBeGreaterThan(0);
+    for (const ref of froms) expect(ref, `Dockerfile FROM ${ref}`).toMatch(/@sha256:[0-9a-f]{64}$/);
+    expect(service('redis')).toMatch(/^ {4}image: redis:\S+@sha256:[0-9a-f]{64}$/m);
+  });
+
+  it('binds the dev Postgres and Redis to loopback only (well-known password, no password)', () => {
+    const dev = read('docker-compose.dev.yml');
+    const ports = [...dev.matchAll(/^ {6}- "([^"]+)"$/gm)].map((m) => m[1]);
+    expect(ports).toEqual(['127.0.0.1:5436:5432', '127.0.0.1:6383:6379']);
+  });
+
   it('runs migrations, then execs the server, failing the start if migrations fail', () => {
     const entrypoint = read('entrypoint.sh');
     expect(entrypoint).toMatch(/^set -e$/m);
     const migrate = entrypoint.indexOf('node dist/migrate.js migrations');
-    const start = entrypoint.indexOf('exec node');
+    const start = entrypoint.indexOf('exec env -u DATABASE_MIGRATION_URL node ');
     expect(migrate).toBeGreaterThan(-1);
     expect(start).toBeGreaterThan(migrate);
+  });
+
+  /** Runs the entrypoint with `node` replaced by a stub that records its args and the migration URL it saw. */
+  function runEntrypoint(env: Record<string, string>, failMigrate = false): { status: number | null; calls: string[] } {
+    const dir = mkdtempSync(join(tmpdir(), 'entrypoint-'));
+    try {
+      const log = join(dir, 'calls.log');
+      writeFileSync(join(dir, 'node'), [
+        '#!/bin/sh',
+        'echo "$* DATABASE_MIGRATION_URL=${DATABASE_MIGRATION_URL-<unset>}" >> "$NODE_LOG"',
+        'case "$*" in *migrate.js*) [ "$NODE_FAIL" = 1 ] && exit 1 ;; esac',
+        'exit 0',
+        '',
+      ].join('\n'));
+      chmodSync(join(dir, 'node'), 0o755);
+      const res = spawnSync('sh', [DOCKER + 'entrypoint.sh'], {
+        env: { PATH: `${dir}:${process.env['PATH'] ?? ''}`, NODE_LOG: log, NODE_FAIL: failMigrate ? '1' : '0', ...env },
+      });
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
+      return { status: res.status, calls };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // SEC129: the schema owner's URL reaches the migration step and never the running server.
+  it('hands DATABASE_MIGRATION_URL to the migration step only, not to the server', () => {
+    const owner = 'postgresql://owner:p@db:5432/magick_agency';
+    const { status, calls } = runEntrypoint({ DATABASE_MIGRATION_URL: owner });
+    expect(status).toBe(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toBe(`dist/migrate.js migrations DATABASE_MIGRATION_URL=${owner}`);
+    expect(calls[1]).toMatch(/ dist\/index\.js DATABASE_MIGRATION_URL=<unset>$/);
+  });
+
+  it('does not start the server when the migration step fails', () => {
+    const { status, calls } = runEntrypoint({}, true);
+    expect(status).not.toBe(0);
+    expect(calls).toEqual(['dist/migrate.js migrations DATABASE_MIGRATION_URL=<unset>']);
   });
 });
 

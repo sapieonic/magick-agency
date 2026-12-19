@@ -26,6 +26,11 @@ on:
   schedule:
     - cron: '17 3 * * 1'
 
+# Read-only token for every job (SEC122, docs/security.md §7): nothing here writes to the
+# repository; the caches and artifacts use the runner's own token, not this one.
+permissions:
+  contents: read
+
 # A newer push (or label) to the same pull request replaces the run in progress. Pushes to
 # main are grouped by commit, so none of them is cancelled.
 concurrency:
@@ -48,10 +53,10 @@ jobs:
       grafana: ${{ steps.scope.outputs.grafana }}
       release: ${{ steps.scope.outputs.release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the diff is against the merge base with the target branch
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Pick the scope
@@ -83,9 +88,9 @@ jobs:
     steps:
       - if: needs.changes.result != 'success'
         run: echo "::error::The CI scope job did not succeed, so nothing here can be trusted to pass." && exit 1
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -102,7 +107,7 @@ jobs:
           echo "key=apt-audio-$ImageOS-$ImageVersion-v1" >> "$GITHUB_OUTPUT"
       - if: needs.changes.outputs.server == 'true' && steps.apt.outputs.installed != 'true'
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-debs
           key: ${{ steps.apt.outputs.key }}
@@ -120,17 +125,25 @@ jobs:
           sudo dpkg -i "$DEBS"/*.deb || { sudo apt-get update && sudo apt-get install -y --fix-broken --no-install-recommends $PKGS; }
       - if: needs.changes.outputs.server == 'true' && steps.apt.outputs.installed != 'true' && steps.apt-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-debs
           key: ${{ steps.apt.outputs.key }}
       - run: pnpm install --frozen-lockfile
+      # Known advisories in production dependencies, high and above (SEC121, docs/security.md §7;
+      # the reasoned exceptions are pnpm-workspace.yaml's auditConfig). On a full run only: one is
+      # every change to the lockfile, package.json or pnpm-workspace.yaml (tooling/ci-scope.mjs
+      # GLOBAL_FILES), and the weekly run catches advisories published since, so a new advisory
+      # does not fail an unrelated pull request.
+      - if: needs.changes.outputs.full == 'true'
+        name: Dependency audit (production, high and above)
+        run: pnpm audit --prod --audit-level=high
       # Each package's lint keeps its incremental type-check state in node_modules/.cache/tsc
       # (tsc compares file contents, not times, so a restored state is safe on a fresh checkout):
       # an unchanged package checks in seconds. Restored after the install, so pnpm never finds
       # files it did not put in node_modules. Saved per commit; the newest one is restored.
       - if: needs.changes.outputs.any == 'true'
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/*/node_modules/.cache/tsc
@@ -145,7 +158,7 @@ jobs:
       # fails later still keeps it.
       - if: ${{ !cancelled() && steps.lint.outcome != 'skipped' }}
         continue-on-error: true
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             apps/*/node_modules/.cache/tsc
@@ -224,9 +237,9 @@ jobs:
           docker restart "$PG"
           until docker exec "$PG" pg_isready -q -U magick_agency -d magick_agency_test; do sleep 1; done
           docker exec "$PG" psql -U magick_agency -d magick_agency_test -tAc "SHOW max_connections"
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -243,7 +256,7 @@ jobs:
           echo "key=apt-audio-$ImageOS-$ImageVersion-v1" >> "$GITHUB_OUTPUT"
       - if: env.PACKAGE_DIR == 'apps/server' && steps.apt.outputs.installed != 'true'
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-debs
           key: ${{ steps.apt.outputs.key }}
@@ -261,7 +274,7 @@ jobs:
           sudo dpkg -i "$DEBS"/*.deb || { sudo apt-get update && sudo apt-get install -y --fix-broken --no-install-recommends $PKGS; }
       - if: env.PACKAGE_DIR == 'apps/server' && steps.apt.outputs.installed != 'true' && steps.apt-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-debs
           key: ${{ steps.apt.outputs.key }}

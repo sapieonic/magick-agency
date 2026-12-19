@@ -44,6 +44,15 @@ export const GLOBAL_FILES = new Set([
 ]);
 
 /**
+ * Directories whose every file counts as a GLOBAL_FILES one: patches/ holds the dependency
+ * patches pnpm-workspace.yaml names (SEC120), which every install applies.
+ */
+export const GLOBAL_PREFIXES = ['patches/'];
+
+/** Whether a changed file runs everything (GLOBAL_FILES or under a GLOBAL_PREFIXES directory). */
+export const isGlobalFile = (f) => GLOBAL_FILES.has(f) || GLOBAL_PREFIXES.some((p) => f.startsWith(p));
+
+/**
  * Files outside a package that a package's own suites read: changing one counts as changing
  * the package (so it reaches the integration lanes too, when the package is a backend one).
  * tooling/ci-scope.test.mjs finds these reads in every package and fails on one not listed
@@ -226,7 +235,7 @@ export function computeScope({ files: allFiles, full = false, fullReason = 'full
   const mobile = full || code.some((f) => MOBILE_PREFIXES.some((p) => f.startsWith(p)));
   const android = full || code.some((f) => ANDROID_INPUTS.some((r) => r.test(f)));
   const ios = full || code.some((f) => IOS_INPUTS.some((r) => r.test(f)));
-  const globals = files.filter((f) => GLOBAL_FILES.has(f));
+  const globals = files.filter(isGlobalFile);
   if (full || globals.length > 0) {
     return {
       full: true,

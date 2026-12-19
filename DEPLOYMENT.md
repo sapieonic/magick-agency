@@ -183,6 +183,11 @@ terraform output -raw server_env
 The server talks to AWS S3 itself (there is no custom endpoint setting), so keep the bucket on AWS
 even if you run the rest on another cloud.
 
+**Without a long-lived key** (recommended once the VM runs; SEC125–SEC126): with the VM from
+`aws/terraform`, the server can use the VM's instance role instead of the access key, and a key
+that stays can be bound to the VM's addresses. Both are off by default and turned on in the order
+in [`aws/README.md`](aws/README.md), "Server credentials".
+
 ### 3.5 Reports renderer (optional)
 
 Agent, campaign and account reports ([`docs/reports.md`](docs/reports.md)) render PDF and Excel
@@ -348,6 +353,62 @@ expects):
 ```bash
 printf "DB_SSL_CA='%s'\n" "$(awk 'NF {printf "%s\\n", $0}' ~/supabase-ca.pem)" >> docker/.env
 ```
+
+**A database role for the server (recommended; SEC129, [`docs/security.md`](docs/security.md) §7).**
+With `DATABASE_URL` as the project's `postgres` user, the running server can alter or drop any
+table, so a flaw in it reaches the schema. Give it a role that reads and writes rows only, and let
+the migrations alone run as `postgres`. Both settings are optional: with only `DATABASE_URL` set,
+everything runs as that role, as before.
+
+1. Apply this release's migrations first (start the stack once, or step 12's deploy), so the
+   tables exist. Then, in the SQL editor (it runs as `postgres`), once, with a password of your own:
+
+   ```sql
+   -- Rows only, on every table and sequence there is now ...
+   create role magick_app login password '<a long random password>';
+   grant connect on database postgres to magick_app;
+   grant usage on schema public to magick_app;
+   grant select, insert, update, delete on all tables in schema public to magick_app;
+   grant usage, select, update on all sequences in schema public to magick_app;
+   -- ... and on what later migrations create (they run as postgres).
+   alter default privileges in schema public grant select, insert, update, delete on tables to magick_app;
+   alter default privileges in schema public grant usage, select, update on sequences to magick_app;
+   -- The audit log's monthly partitions: the server creates the coming months' and drops aged ones,
+   -- which needs it to own the two audit tables. postgres stays a member, so migrations can still
+   -- alter them.
+   grant create on schema public to magick_app;
+   grant magick_app to postgres;
+   do $$
+   declare t regclass;
+   begin
+     for t in
+       select c.oid::regclass from pg_class c
+       where c.relnamespace = 'public'::regnamespace
+         and (c.relname in ('audit_logs', 'platform_audit_log')
+              or c.oid in (select inhrelid from pg_inherits
+                           where inhparent in ('public.audit_logs'::regclass, 'public.platform_audit_log'::regclass)))
+     loop
+       execute format('alter table %s owner to magick_app', t);
+     end loop;
+   end $$;
+   ```
+
+2. In `docker/.env`, move the `postgres` URL to `DATABASE_MIGRATION_URL` and point `DATABASE_URL`
+   at the new role (on the session pooler its user is `magick_app.<project ref>`):
+
+   ```ini
+   DATABASE_MIGRATION_URL='postgresql://postgres.<project ref>:<password>@<pooler host>:5432/postgres'
+   DATABASE_URL='postgresql://magick_app.<project ref>:<its password>@<pooler host>:5432/postgres'
+   ```
+
+3. Recreate the server. The entrypoint runs the migrations as `DATABASE_MIGRATION_URL`, then starts
+   the server without it in its environment. Check `/readyz`, place a test call, and look for
+   `permission denied` in the log; a table a migration created *before* step 1's `alter default
+   privileges` needs the `grant ... on all tables` line run again.
+
+What it leaves: the role can still create new tables in `public` (the audit partitions need it)
+and can delete the audit rows it owns. It cannot alter, drop or truncate any other table. To go
+back, set `DATABASE_URL` to the `postgres` URL again and remove `DATABASE_MIGRATION_URL`.
 
 ### 6.2 Domain-dependent values
 
@@ -711,6 +772,10 @@ PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo
 
 - Back the keyring up apart from the database: losing it makes every stored credential unreadable,
   and storing it with the database backups defeats the sealing.
+- Better, keep the master key in AWS KMS instead (SEC128): `TELEPHONY_CREDENTIAL_KMS_KEY_ID` with
+  the key `aws/terraform` makes (`enable_credential_kms_key`), so `docker/.env` no longer holds a
+  key that opens the database's secrets. On a new deployment set it instead of the two keyring
+  lines; on a running one, follow `docs/operations.md`, "Moving the credential key to KMS".
 - `PLIVO_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/plivo` (the API name
   with step 7.3). Plivo fetches each call's answer XML and posts its callbacks there, and opens the
   media socket on that host (under the same path prefix, if any). It must be an absolute `https:`
@@ -1269,6 +1334,18 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   ```bash
   docker run --rm -v ~/supabase-ca.pem:/ca.pem:ro -v ~/backups:/out postgres:17-alpine pg_dump "host=<host> port=5432 dbname=postgres user=<user> sslmode=verify-full sslrootcert=/ca.pem" -Fc -f /out/pre-<tag>.dump
   ```
+
+  The dump holds every customer's number, notes and call analysis, and the sealed carrier secrets.
+  Encrypt it before it leaves the VM, to a key kept off the VM (SEC127): with
+  `age` (the file encryption tool, `apt-get install age`) and the public key of whoever keeps the backups,
+
+  ```bash
+  age -r <age1… public key> -o ~/backups/pre-<tag>.dump.age ~/backups/pre-<tag>.dump && shred -u ~/backups/pre-<tag>.dump
+  ```
+
+  and decrypt with `age -d -i <identity file>` only where you restore. Keep the dumps for a fixed
+  time (a release's rollback window), not for ever. Dump as the owner (`postgres`), not the
+  server's own role (6.1), which can only read the tables granted to it.
 - Redis holds leases and call tokens, not business data. Its volume (`redisdata`) matters across
   restarts during live calls; it does not need backups.
 - Disk: after each deploy, clear old images and build cache, which otherwise fill a 20 GB disk in a
@@ -1280,7 +1357,8 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 
 ### Rotating secrets
 
-- S3 key: `aws/README.md` ("The state holds the server's secret access key").
+- S3 key: `aws/README.md` ("The state holds the server's secret access key"). On the instance role
+  there is no key to rotate ("Server credentials").
 - `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out (and voids any sign-in
   half-way through its two steps); nothing else depends on it. Set a new value of 32 characters or
   more (`openssl rand -base64 48`) in `docker/.env` and recreate the server; admins sign in again
@@ -1294,6 +1372,8 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 - Database password: reset it in Supabase (*Database settings → Reset database password*), update
   `DATABASE_URL`, recreate the server. The old password stops working at once, so do both
   together, outside calling hours.
+  With the server's own role (6.1), reset its password with `alter role magick_app password '…'`
+  and update `DATABASE_URL`; the `postgres` password goes in `DATABASE_MIGRATION_URL`.
 - `PUSH_FCM_SERVICE_ACCOUNT_JSON_B64`: generate a new key for the service account, replace the
   value, recreate the server, then delete the old key in the Firebase console (8.7). Nothing an agent
   holds changes: their phones' tokens are the app's, not the key's.

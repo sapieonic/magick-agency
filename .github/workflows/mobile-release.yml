@@ -15,6 +15,11 @@ name: Mobile release APK
 # ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. The job fails, and says what is wrong, rather
 # than publish an APK that cannot sign in, points at nowhere or is debug-signed (a debug key
 # differs per runner, so one such APK cannot be installed over another).
+#
+# Two jobs (SEC123, docs/security.md §7): `apk` runs the third-party build code next to the
+# signing key with a read-only token; only `publish`, which runs nothing but `gh`, may write to
+# the release. The Dart code is obfuscated (SEC124); its symbols and obfuscation map go to a
+# workflow artifact for whoever reads a crash, never to the public Release.
 
 on:
   workflow_call:
@@ -42,6 +47,7 @@ on:
         type: string
         required: true
 
+# The most any job here gets; each job narrows it (`apk` reads only).
 permissions:
   contents: write
 
@@ -52,6 +58,8 @@ jobs:
   apk:
     name: Release APK (staging)
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
     # A release build takes 10-20 minutes; a hung one stops here, not at the 6-hour default.
     timeout-minutes: 45
     # One build per tag; a second request for the same tag waits rather than racing the upload.
@@ -110,7 +118,7 @@ jobs:
           done
 
       # No token left in .git/config while third-party build code runs; `gh` uses GH_TOKEN.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
@@ -156,12 +164,12 @@ jobs:
             || echo "::warning::MOBILE_ENV_STAGING has no GOOGLE_SERVER_CLIENT_ID: no Google sign-in (email still works)."
           set_ POSTHOG_KEY || echo "::warning::MOBILE_ENV_STAGING has no POSTHOG_KEY: the APK sends no telemetry."
 
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 17
           cache: gradle
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           flutter-version: ${{ steps.tag.outputs.flutter }}
           channel: stable
@@ -196,12 +204,17 @@ jobs:
             echo "keyPassword=$(esc "$KEY_PASSWORD")"
           } > android/key.properties
 
+      # Obfuscated (SEC124): class and member names in the Dart snapshot are renamed, the debug
+      # symbols are split out to build/symbols and the rename map is saved beside them; both are
+      # needed to read a stack trace or an error type the app logs (docs/mobile.md "The release APK").
       - name: Build the APK
         run: >-
           flutter build apk --release --flavor "$FLAVOR"
           --dart-define-from-file=env/release.local.json
           --build-name=${{ steps.version.outputs.name }}
           --build-number=${{ steps.version.outputs.code }}
+          --obfuscate --split-debug-info=build/symbols
+          --extra-gen-snapshot-options=--save-obfuscation-map=build/symbols/obfuscation-map.json
 
       - name: Remove the signing key
         if: always()
@@ -227,6 +240,8 @@ jobs:
           (cd "$RUNNER_TEMP/out" && sha256sum "$name" > "$name.sha256")
           echo "dir=$RUNNER_TEMP/out" >> "$GITHUB_OUTPUT"
           echo "name=$name" >> "$GITHUB_OUTPUT"
+          ls build/symbols/*.symbols > /dev/null 2>&1 || { echo "::error::No debug symbols in build/symbols."; exit 1; }
+          [ -s build/symbols/obfuscation-map.json ] || { echo "::error::No obfuscation map in build/symbols."; exit 1; }
           {
             echo "### Mobile release APK"
             echo
@@ -236,7 +251,7 @@ jobs:
             echo "- Signing certificate SHA-256 (App Links): \`$(grep -m1 'certificate SHA-256 digest' <<< "$certs" | sed 's/.*: //')\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.apk.outputs.name }}
           path: ${{ steps.apk.outputs.dir }}
@@ -246,11 +261,42 @@ jobs:
           overwrite: true
           compression-level: 0
 
+      # The symbols and obfuscation map: a workflow artifact only (readable by whoever can read
+      # this repository's Actions), never attached to the Release. Kept as long as the APK.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.apk.outputs.name }}-symbols
+          path: apps/mobile/build/symbols
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+    outputs:
+      name: ${{ steps.apk.outputs.name }}
+
+  # The only job with a token that can write: it runs no build code, only `gh` on the APK the
+  # `apk` job checked and uploaded.
+  publish:
+    name: Attach the APK to the release
+    needs: apk
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: mobile-release-publish-${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.apk.outputs.name }}
+          path: ${{ runner.temp }}/out
       # --clobber: a rebuild of the same tag replaces the release's APK.
       - name: Attach to the GitHub Release
-        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-          DIR: ${{ steps.apk.outputs.dir }}
-        run: gh release upload "$TAG" "$DIR"/* --clobber --repo "$GITHUB_REPOSITORY"
+          DIR: ${{ runner.temp }}/out
+        run: |
+          (cd "$DIR" && sha256sum -c ./*.sha256)
+          gh release upload "$TAG" "$DIR"/* --clobber --repo "$GITHUB_REPOSITORY"

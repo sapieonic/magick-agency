@@ -4,8 +4,8 @@
 // sealed with AES-256-GCM under a master key (KEK) from the keyring. Both layers bind
 // the same context as additional authenticated data, so a ciphertext copied to another
 // row, tenant, provider or secret version fails to open. The KEK sits behind
-// `KeyWrapper`, which is async so a KMS-backed wrapper can replace the env keyring
-// without touching callers or the schema (rows record the key id).
+// `KeyWrapper`, which is async so a KMS-backed wrapper (`kms-key-wrapper.ts`, SEC128) can
+// replace the env keyring without touching callers or the schema (rows record the key id).
 import crypto from 'node:crypto';
 import { keyringEntries } from '../../config/blocks/voice.js';
 
@@ -162,6 +162,23 @@ export class CredentialSealer {
     } finally {
       dek.fill(0);
       plaintext.fill(0);
+    }
+  }
+
+  /**
+   * The same secret's data key wrapped under the active master key instead of the one it names,
+   * or null when it is already there (the rewrap script, SEC128). The ciphertext is untouched:
+   * only `kekId` and `wrappedDek` change, and the data key is never held longer than the call.
+   */
+  async rewrap(sealed: Pick<SealedSecret, 'kekId' | 'wrappedDek'>, ctx: SealContext): Promise<{ kekId: string; wrappedDek: Buffer } | null> {
+    if (sealed.kekId === this.wrapper.activeKeyId) return null;
+    const aad = sealAad(ctx, 'dek');
+    const dek = await this.wrapper.unwrap(sealed.kekId, sealed.wrappedDek, aad);
+    try {
+      const { kekId, wrapped } = await this.wrapper.wrap(dek, aad);
+      return { kekId, wrappedDek: wrapped };
+    } finally {
+      dek.fill(0);
     }
   }
 

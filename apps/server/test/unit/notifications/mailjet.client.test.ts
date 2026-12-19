@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../../src/config/index.js', () => ({ config: mocks.config }));
 vi.mock('@magick-agency/observability', () => ({ createChildLogger: () => mocks.log }));
+const usage = vi.hoisted(() => ({ emails: vi.fn() }));
+vi.mock('@magick-agency/observability/metrics/platform', () => ({ trackTenantEmailsSent: usage.emails }));
 
 import { sendEmail, sendEmailWithOutcome } from '../../../src/notifications/mailjet.client.js';
 
@@ -180,5 +182,19 @@ describe('sendEmail bounds the request', () => {
 
     await expect(sendEmail(params)).resolves.toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+// SEC130: the recipients Mailjet accepted count toward the tenant the mail was sent for.
+describe('per-tenant usage', () => {
+  it('counts an accepted send per recipient for the named tenant, and nothing else', async () => {
+    const two = { ...params, to: [{ email: 'a@example.com' }, { email: 'b@example.com' }] };
+    expect(await sendEmail({ ...two, tenantId: 't1' })).toBe(true);
+    expect(usage.emails.mock.calls).toEqual([['t1', 2]]);
+
+    expect(await sendEmail(two)).toBe(true); // no tenant named
+    fetchSpy.mockResolvedValueOnce(new Response('{}', { status: 400, headers: { 'content-type': 'application/json' } }));
+    expect(await sendEmail({ ...two, tenantId: 't1' })).toBe(false); // refused
+    expect(usage.emails).toHaveBeenCalledTimes(1);
   });
 });

@@ -26,6 +26,19 @@ export const agencyCampaignNotificationsTotal = counter<'tenant_id' | 'result'>(
   { description: 'Agency campaign-completion notifications, by outcome' },
 );
 
+// Per-tenant usage (SEC130, docs/security.md §7): mails Mailjet accepted, one per recipient, for
+// the tenant the sender named (`SendEmailParams.tenantId`). `tenant_id` is bounded by the tenant
+// count; the `tenant-usage` alert group reads it.
+const tenantUsageEmailsTotal = counter<'tenant_id'>(meter, 'tenant_usage_emails_total', {
+  description: 'Email recipients Mailjet accepted, by the tenant the mail was sent for (invites, campaign completion, report ready)',
+});
+
+/** Count the recipients of one accepted send. Never throws: the mail is already sent. */
+export function trackTenantEmailsSent(tenantId: string, recipients: number): void {
+  if (!(recipients > 0)) return;
+  try { tenantUsageEmailsTotal.inc({ tenant_id: tenantId }, recipients); } catch { /* a lost count */ }
+}
+
 // `result` mirrors `InviteEmailResult`; no `tenant_id`.
 export const inviteEmailsTotal = counter<'role' | 'result'>(meter, 'invite_emails_total', {
   description: 'Invite emails attempted, by role and outcome',

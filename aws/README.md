@@ -13,7 +13,8 @@ the only pieces it does not manage.
 | Path | What it is |
 |---|---|
 | [`terraform/s3.tf`](terraform/s3.tf) | The bucket: owner-enforced (no ACLs), public access blocked, SSE-S3, TLS-only bucket policy, a lifecycle rule that aborts stale multipart uploads, optional versioning |
-| [`terraform/iam.tf`](terraform/iam.tf) | The server's IAM user, its inline policy, and its access key |
+| [`terraform/iam.tf`](terraform/iam.tf) | The server's IAM user, its inline policy (bound to the VM with `bind_access_key_to_server`), its access key, and the instance role's storage grants (`server_storage_via_instance_role`) |
+| [`terraform/kms.tf`](terraform/kms.tf) | Optional (`enable_credential_kms_key`): the KMS key for the server's credential master key, its alias and key policy (SEC128) |
 | [`terraform/ec2.tf`](terraform/ec2.tf) | Optional (`create_server`): the EC2 instance, its security group, an Elastic IP, a Session Manager role and an optional key pair |
 | [`terraform/cloud-init.yaml.tftpl`](terraform/cloud-init.yaml.tftpl) | The VM's first-boot setup: Docker with the compose and buildx plugins, Caddy, git, a swap file |
 | [`terraform/reports.tf`](terraform/reports.tf) | Optional (`enable_reports`): the `report-jobs` queue and its dead-letter queue, the `report-renderer` Lambda, its `live` alias, role, log group and the queue's event source mapping, the Chromium layer, and the callback secret (generated, in SSM) |
@@ -79,8 +80,9 @@ secret in state, which is why state, plans and `*.tfvars` are all gitignored, an
 access to the state bucket is read access to that key. To
 rotate the key: `terraform apply -replace='aws_iam_access_key.server[0]' -var-file=…` (quoted: zsh
 reads the brackets as a glob),
-update the server's env, restart. With `create_access_key = false` no key is made;
-create one outside Terraform and give it to the server yourself.
+update the server's env, restart. With `create_access_key = false` no key is made: the
+server then uses the instance role ("Server credentials"), or a key you create outside
+Terraform and give it yourself.
 
 ## State
 
@@ -159,13 +161,56 @@ There is no delete permission, because nothing calls `deleteFile` or
 `deleteByPrefix` today. The first caller adds `s3:DeleteObject` in
 `terraform/iam.tf`; it also authorises the batch `DeleteObjects` call.
 
+## Server credentials
+
+SEC125–SEC128 (`docs/security.md` §7). Every switch here is off by default, so an apply
+of this version changes nothing a running server needs; turn each on in this order.
+
+**From the access key to the instance role** (with `create_server`). Two applies, with the
+server switched in between, so it never runs without a way in:
+
+1. Apply with `server_storage_via_instance_role = true`. The role gets the same S3 and SQS
+   grants as the key, and the IMDS hop limit goes to 2 (the server runs in a container,
+   one hop further than the VM). The key still works.
+2. On the VM, remove `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from `docker/.env` (both:
+   half a key is refused at boot) and recreate the server. It logs `S3 client initialized`
+   with `credentials: "default chain"`. Upload a roster and download a report to check.
+3. Apply with `create_access_key = false`. The key, and its secret in this state, are
+   deleted; `server_env` no longer prints the two lines.
+
+To go back, apply with `create_access_key = true`, put the new key in `docker/.env` and
+recreate the server. The hop limit of 2 lets every container on the VM read the role's
+credentials, which is why the role holds only the server's own grants.
+
+**Binding the key to the VM** (`bind_access_key_to_server`, with `create_server` and the
+key). For a deployment that keeps the key: its S3, SQS and KMS grants then hold only from the
+VM's Elastic IP (or its private IP, through a VPC endpoint). Presigned GETs stay unbound
+(a browser fetches them, valid 5 minutes). Turn it on once nothing else uses the key (a
+laptop, a script): from anywhere else it is refused with 403.
+
+**The credential master key in KMS** (`enable_credential_kms_key`). Creates a rotating
+symmetric key (`alias/<prefix>-<environment>-credentials`, protected from destroy) whose
+policy lets the server's identity (the role, the key, or both) encrypt and decrypt only with
+the server's encryption context. `terraform output -raw credential_kms_key_arn` is the value
+of `TELEPHONY_CREDENTIAL_KMS_KEY_ID`; moving the sealed secrets onto it is
+`docs/operations.md`, "Moving the credential key to KMS". A key scheduled for deletion makes
+every secret sealed under it unreadable: the policy's 30-day window is the time to cancel.
+
+**Provider lock files.** None are committed yet (`.terraform.lock.hcl` is in
+`.gitignore`). From a machine that reaches the Terraform registry, run
+`terraform providers lock -platform=linux_amd64 -platform=darwin_arm64` in `terraform/` and
+`state/`, commit the lock files and remove the ignore line, so every apply checks the
+providers' hashes.
+
 ## Settings worth deciding per environment
 
 - `force_destroy`: false by default, so `terraform destroy` refuses a bucket that
   still holds objects. Set true only for a throwaway dev bucket.
-- `noncurrent_version_expiration_days`: 0 leaves versioning off. A positive value
-  turns it on and keeps replaced or deleted versions that many days, which protects
-  against an accidental overwrite at the cost of keeping old contact lists longer.
+- `noncurrent_version_expiration_days`: 30 by default (it was 0; SEC126), which turns
+  versioning on and keeps replaced or deleted versions 30 days: an overwritten or deleted
+  upload can be restored, at the cost of keeping old contact lists, and anything erased,
+  up to 30 days longer. The first apply after this change turns versioning on for an
+  existing bucket; nothing else changes. 0 leaves versioning off.
   Going back to 0 later only **suspends** versioning and drops the expiry rule: the
   versions already kept stay forever. Delete them first (expire them with a positive
   value until they are gone, or purge them in the console), then set 0.
@@ -183,7 +228,7 @@ that DEPLOYMENT.md (section 3.2) describes:
 | EC2 instance | Ubuntu 26.04 LTS (latest at first apply, for the instance type's architecture), `t3.medium` (2 vCPU / 4 GB) by default, 20 GB encrypted gp3 root, IMDSv2 only. First boot installs Docker with the compose and buildx plugins, Caddy and git, and makes a 2 GB swap file |
 | Security group | TCP 80 and 443 from anywhere, TCP 22 only from `ssh_cidrs` (none by default) and, with `enable_instance_connect`, from AWS's EC2 Instance Connect range. All outbound. Never 8080, 8081 or 3021 |
 | Elastic IP | Associated with the instance. Point the DNS `A` record at it, and give it to VoiceLink if your account allow-lists API callers |
-| Instance role | `AmazonSSMManagedInstanceCore` only (`enable_ssm`), for Session Manager. No S3 access: the server uses the access key above |
+| Instance role | `AmazonSSMManagedInstanceCore` (`enable_ssm`), for Session Manager. With `server_storage_via_instance_role`, also the server's S3 and SQS grants, and the IMDS hop limit goes from 1 to 2 so the server's container can read the role's credentials ("Server credentials") |
 | Key pair | Only when `ssh_public_key` is set; `key_name` uses an existing one instead |
 
 It goes in the default VPC's default subnet unless `subnet_id` names a public

@@ -73,8 +73,9 @@ run "off_by_default" {
     condition     = length(random_password.reports_callback) == 0 && length(aws_ssm_parameter.reports_callback_secret) == 0
     error_message = "callback secret made while disabled"
   }
+  # The incomplete-upload rule and the noncurrent-version expiry (versioning on by default, SEC126).
   assert {
-    condition     = length(aws_s3_bucket_lifecycle_configuration.media.rule) == 1
+    condition     = length(aws_s3_bucket_lifecycle_configuration.media.rule) == 2
     error_message = "lifecycle rules changed while disabled"
   }
   assert {

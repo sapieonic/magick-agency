@@ -72,6 +72,13 @@ describe('runMigrations', () => {
     expect(opts.clientConfig).toEqual({ connectionString: URL, application_name: 'magick-agency-migrate', ssl: { rejectUnauthorized: false } });
   });
 
+  // SEC129: the schema owner migrates; the server's own role holds only row rights.
+  it('connects as DATABASE_MIGRATION_URL when it is set, with the same TLS', async () => {
+    const OWNER = 'postgresql://owner:p@db.example.com:5432/magick_agency';
+    const opts = await optionsFor(cfg('production', { migrationUrl: OWNER }));
+    expect(opts.clientConfig).toEqual({ connectionString: OWNER, application_name: 'magick-agency-migrate', ssl: { rejectUnauthorized: true } });
+  });
+
   it('connects without TLS outside production', async () => {
     const opts = await optionsFor(cfg('development', { sslCa: PEM }));
     expect(opts.clientConfig).toEqual({ connectionString: URL, application_name: 'magick-agency-migrate' });

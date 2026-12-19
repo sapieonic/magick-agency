@@ -42,10 +42,12 @@ vi.mock('@aws-sdk/lib-storage', () => ({
   }),
 }));
 
+import { S3Client } from '@aws-sdk/client-s3';
 import {
   attachmentDisposition,
   getPresignedUrl,
   initS3Client,
+  staticAwsCredentials,
   UPLOAD_STREAM_PART_BYTES,
   uploadJson,
   uploadStream,
@@ -162,5 +164,27 @@ describe('S3 helpers for reports', () => {
       expect(attachmentDisposition('report')).toBe("attachment; filename=\"report\"; filename*=UTF-8''report");
       expect(attachmentDisposition('a.b c')).toBe("attachment; filename=\"a.b c\"; filename*=UTF-8''a.b%20c");
     });
+  });
+});
+
+/*
+ * SEC125 (docs/security.md §7): the static key when there is one, else the SDK's default chain
+ * (the instance role). Mutation-checked: always passing `credentials` reds the chain case.
+ */
+describe('the S3 client\'s credentials', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('builds the client with the static key when both halves are set', () => {
+    initS3Client({ audioBucket: 'b', region: 'ap-south-1', accessKeyId: 'AKIA', secretAccessKey: 'secret' });
+    expect(vi.mocked(S3Client).mock.calls[0]?.[0]).toEqual({
+      region: 'ap-south-1', credentials: { accessKeyId: 'AKIA', secretAccessKey: 'secret' },
+    });
+  });
+
+  it('leaves credentials out without a key, so the SDK walks its default chain', () => {
+    initS3Client({ audioBucket: 'b', region: 'ap-south-1' });
+    expect(vi.mocked(S3Client).mock.calls[0]?.[0]).toEqual({ region: 'ap-south-1' });
+    expect(staticAwsCredentials(undefined)).toEqual({});
+    expect(staticAwsCredentials({ accessKeyId: 'AKIA' })).toEqual({});
   });
 });

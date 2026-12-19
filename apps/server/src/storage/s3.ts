@@ -22,20 +22,33 @@ let audioBucket = '';
 export interface S3Config {
   audioBucket: string;
   region: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  /** With `secretAccessKey`, a static key; both absent, the SDK's default chain (SEC125). */
+  accessKeyId?: string | undefined;
+  secretAccessKey?: string | undefined;
+}
+
+/**
+ * The credentials an AWS client of this server is built with (SEC125): the static key when the
+ * config holds one, else nothing, so the SDK walks its default chain (env, shared config, SSO,
+ * the EC2 instance role through IMDSv2). The S3 and SQS clients both use it.
+ */
+export function staticAwsCredentials(
+  config: Pick<S3Config, 'accessKeyId' | 'secretAccessKey'> | undefined,
+): { credentials: { accessKeyId: string; secretAccessKey: string } } | Record<string, never> {
+  return config?.accessKeyId && config.secretAccessKey
+    ? { credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey } }
+    : {};
 }
 
 export function initS3Client(config: S3Config): void {
   audioBucket = config.audioBucket;
-  s3Client = new S3Client({
+  const credentials = staticAwsCredentials(config);
+  s3Client = new S3Client({ region: config.region, ...credentials });
+  log.info({
+    bucket: audioBucket,
     region: config.region,
-    credentials: {
-      accessKeyId: config.accessKeyId,
-      secretAccessKey: config.secretAccessKey,
-    },
-  });
-  log.info({ bucket: audioBucket, region: config.region }, 'S3 client initialized');
+    credentials: 'credentials' in credentials ? 'static key' : 'default chain',
+  }, 'S3 client initialized');
 }
 
 /** Whether object storage is configured in this process (`S3_AUDIO_BUCKET`): what a caller checks before promising to store a file. */
