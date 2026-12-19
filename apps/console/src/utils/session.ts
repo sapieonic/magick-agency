@@ -22,6 +22,13 @@ export const SESSION_EXPIRED_MESSAGE =
   'Your session expired after 6 hours. Please sign in again.';
 
 /**
+ * Shown on the sign-in page when the server ended the sign-in on purpose (`session_revoked`,
+ * SEC21): the person signed out of every device, or was removed from their last organisation.
+ */
+export const SESSION_SIGNED_OUT_MESSAGE =
+  'You have been signed out. Please sign in again.';
+
+/**
  * Record the start of an authenticated session.
  *
  * Idempotent: only writes when no timestamp exists yet, so silent re-syncs

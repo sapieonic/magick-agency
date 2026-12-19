@@ -1,5 +1,5 @@
 import { ENDPOINTS } from '../config';
-import type { MeResponse, SessionResponse } from '../types/auth';
+import type { MeResponse, SessionResponse, SignOutEverywhereResponse } from '../types/auth';
 import { apiFetch } from './client';
 
 export function createSession(idToken: string, phoneNumber?: string): Promise<SessionResponse> {
@@ -11,4 +11,12 @@ export function createSession(idToken: string, phoneNumber?: string): Promise<Se
 
 export function getMe(): Promise<MeResponse> {
   return apiFetch(ENDPOINTS.auth.me);
+}
+
+/**
+ * End every sign-in of yours, on every device, this one included (SEC22). The caller signs this
+ * browser out afterwards; the server refuses the old sign-ins from now on (`session_revoked`).
+ */
+export function signOutEverywhere(): Promise<SignOutEverywhereResponse> {
+  return apiFetch(ENDPOINTS.auth.signOutEverywhere, { method: 'POST' });
 }

@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, LogOut, Moon, Sun } from 'lucide-react';
+import { Check, ChevronDown, Copy, LogOut, MonitorSmartphone, Moon, Sun } from 'lucide-react';
+import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
+import { signOutEverywhere } from '../../api/auth';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -9,7 +11,8 @@ import styles from './ProfileMenu.module.css';
 
 /**
  * The signed-in person's menu, at the right of the console's top bar: who you are, the tenant
- * and account ids to quote to support, the theme, and sign out. It is in the one shell every
+ * and account ids to quote to support, the theme, sign out, and sign out of every device (SEC22:
+ * a lost phone or a shared computer is ended from here). It is in the one shell every
  * signed-in page uses, so sign-out is reachable everywhere (it used to live only in the `/app`
  * shell's top bar).
  *
@@ -27,6 +30,10 @@ export function ProfileMenu() {
   const { theme, toggleTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<'tenant' | 'account' | null>(null);
+  /** Sign out of all devices: asked, then sent (SEC22). */
+  const [confirmEverywhere, setConfirmEverywhere] = useState(false);
+  const [signingOutEverywhere, setSigningOutEverywhere] = useState(false);
+  const [everywhereError, setEverywhereError] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   /** The copy tick's timer: one at a time, so an earlier copy cannot clear a later one's tick. */
@@ -59,6 +66,27 @@ export function ProfileMenu() {
   }, [open]);
 
   async function handleLogout() {
+    setOpen(false);
+    await logout();
+  }
+
+  /**
+   * Every sign-in of this person ends on the server, this browser's included, then this browser
+   * signs out as Sign out does. A failure keeps them signed in here and says so.
+   */
+  async function handleSignOutEverywhere() {
+    setSigningOutEverywhere(true);
+    setEverywhereError(null);
+    try {
+      await signOutEverywhere();
+    } catch {
+      setSigningOutEverywhere(false);
+      setConfirmEverywhere(false);
+      setOpen(true);
+      setEverywhereError('Could not sign you out of your other devices. Please try again.');
+      return;
+    }
+    setConfirmEverywhere(false);
     setOpen(false);
     await logout();
   }
@@ -155,8 +183,29 @@ export function ProfileMenu() {
             <LogOut size={14} aria-hidden="true" />
             Sign out
           </button>
+          <button
+            className={styles.dropdownItem}
+            onClick={() => { setEverywhereError(null); setConfirmEverywhere(true); }}
+            type="button"
+            data-testid="profile-menu-sign-out-everywhere"
+          >
+            <MonitorSmartphone size={14} aria-hidden="true" />
+            Sign out of all devices
+          </button>
+          {everywhereError && (
+            <p className="error-text" role="alert" data-testid="profile-menu-everywhere-error">{everywhereError}</p>
+          )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmEverywhere}
+        title="Sign out of all devices"
+        message="You will be signed out everywhere you are signed in, including this browser and the agent app. You can sign in again straight away."
+        confirmLabel={signingOutEverywhere ? 'Signing out...' : 'Sign out everywhere'}
+        onConfirm={handleSignOutEverywhere}
+        onCancel={() => setConfirmEverywhere(false)}
+      />
     </div>
   );
 }
