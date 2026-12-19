@@ -51,6 +51,13 @@ const log = createChildLogger({ component: 'agency-station-seat-guard' });
  * station is attached anywhere and nothing is in flight (OS7's rule, `nothingInFlight`); otherwise
  * the process holding the station ends it. A media worker never ends a station it does not hold.
  *
+ * ── Signed out of every device (SEC34) ──────────────────────────────────────
+ * "Sign out of all devices" (the person's own, or an admin's for someone they manage) ends the
+ * person's stations the same way, through the same three paths: the routes tell the subscribers for
+ * each organisation the person holds a seat in (`signInsRevoked`), pacing skips a session whose
+ * agent was signed out since it began (`signed_out`), and the presence renewal reads the same
+ * column. The close is 4404 with reason `signed_out`, the audit row's reason the same.
+ *
  * Total: never throws; a failure is logged and the next renewal tries again.
  */
 
@@ -59,6 +66,29 @@ export const SEAT_GONE_RETRY_MS = 2_000;
 
 /** The close reason sent with 4404 when a station is ended because its seat went (SEC29). */
 export const ACCESS_REMOVED_CLOSE_REASON = 'access_removed';
+
+/**
+ * The close reason sent with 4404 when a station is ended because its agent was signed out of every
+ * device (SEC34). Both clients stop on 4404 whatever the reason; their next request is refused
+ * `401 session_revoked`, which signs them out with "You have been signed out. Please sign in again."
+ */
+export const SIGNED_OUT_CLOSE_REASON = 'signed_out';
+
+/** Why the guard ends a station: also the 4404's reason and the audit row's. */
+export type StationEndReason = typeof ACCESS_REMOVED_CLOSE_REASON | typeof SIGNED_OUT_CLOSE_REASON;
+
+/**
+ * Why a live session may no longer go on (null: it may): its seat gone (SEC29), else its agent
+ * signed out everywhere since it began (SEC34). Only an explicit value counts, so a row read
+ * without the columns (a test double, the plain read) is never ended.
+ */
+export function stationAccessGone(
+  session: { seat_active?: boolean; signed_out?: boolean },
+): StationEndReason | null {
+  if (session.seat_active === false) return ACCESS_REMOVED_CLOSE_REASON;
+  if (session.signed_out === true) return SIGNED_OUT_CLOSE_REASON;
+  return null;
+}
 
 /** What the guard reads of the runtime: ending a session (as Leave does) and the local station's socket. */
 export interface StationSeatRuntime extends SessionEndRuntime {
@@ -107,16 +137,18 @@ export class StationSeatGuard {
   }
 
   /**
-   * A person's membership in `tenantId` was revoked or narrowed: end their live session there if no
-   * seat reaches it any more. Never throws.
+   * A person's membership in `tenantId` was revoked or narrowed, or their sign-ins were revoked
+   * (SEC34): end their live session there if no seat reaches it any more, or it began before they
+   * were signed out everywhere. Never throws.
    */
   async recheckUser(tenantId: string, userId: string): Promise<SeatGoneOutcome> {
     try {
       const live = await this.repo.findLiveForAgent(tenantId, userId);
       if (!live) return 'kept';
       const session = await this.repo.findByIdWithSeat(live.id);
-      if (!session || session.left_at || session.seat_active) return 'kept';
-      return await this.seatGone(session);
+      const reason = session && !session.left_at ? stationAccessGone(session) : null;
+      if (!session || !reason) return 'kept';
+      return await this.seatGone(session, reason);
     } catch (err) {
       log.warn({ err, tenantId, userId }, 'Could not re-check an agent\'s station after a membership change — the presence renewal will');
       return 'kept';
@@ -124,13 +156,14 @@ export class StationSeatGuard {
   }
 
   /**
-   * The session's seat is gone (the caller read `seat_active: false`): end it now when nothing is in
-   * flight, else look again shortly. One end at a time per session. Never throws.
+   * The session's seat is gone (the caller read `seat_active: false`), or its agent was signed out
+   * everywhere (`signed_out`, `reason` {@link SIGNED_OUT_CLOSE_REASON}): end it now when nothing is
+   * in flight, else look again shortly. One end at a time per session. Never throws.
    */
-  seatGone(session: AgencyAgentSessionRecord): Promise<SeatGoneOutcome> {
+  seatGone(session: AgencyAgentSessionRecord, reason: StationEndReason = ACCESS_REMOVED_CLOSE_REASON): Promise<SeatGoneOutcome> {
     const running = this.inProgress.get(session.id);
     if (running) return running;
-    const run = this.end(session)
+    const run = this.end(session, reason)
       .catch((err: unknown) => {
         log.warn({ err, sessionId: session.id }, 'Could not end a station whose seat was removed — the next renewal tries again');
         return 'kept' as const;
@@ -166,7 +199,7 @@ export class StationSeatGuard {
     return Boolean(await this.runtime.agents.inboundCallOf?.(sessionId));
   }
 
-  private async end(session: AgencyAgentSessionRecord): Promise<SeatGoneOutcome> {
+  private async end(session: AgencyAgentSessionRecord, reason: StationEndReason): Promise<SeatGoneOutcome> {
     const { runtime } = this;
     const id = session.id;
     const socket = runtime.stations.socketFor(id);
@@ -179,7 +212,7 @@ export class StationSeatGuard {
       if (lease && lease.state !== 'offline' && lease.state !== 'break') return 'kept';
     } else if (await this.busy(id, lease)) {
       this.retryLater(id);
-      log.info({ sessionId: id }, 'Seat removed while a call is live: the station ends once the call is over (SEC29)');
+      log.info({ sessionId: id, reason }, 'Seat removed or signed out while a call is live: the station ends once the call is over (SEC29)');
       return 'deferred';
     }
     this.clearRetry(id);
@@ -193,7 +226,7 @@ export class StationSeatGuard {
       runtime.awayRing?.sendRingOff(session.agent_user_id, session.station_device_id ?? null, id, 'left', awaySince);
     }
     if (socket) {
-      try { socket.close(AGENCY_STATION_CLOSE.SESSION_GONE, ACCESS_REMOVED_CLOSE_REASON); } catch { /* already gone */ }
+      try { socket.close(AGENCY_STATION_CLOSE.SESSION_GONE, reason); } catch { /* already gone */ }
     }
     platformAuditLogger.log({
       tenant_id: session.tenant_id,
@@ -204,13 +237,13 @@ export class StationSeatGuard {
       resource_id: id,
       ...(session.campaign_id ? { campaign_id: session.campaign_id } : {}),
       details: {
-        reason: ACCESS_REMOVED_CLOSE_REASON,
+        reason,
         agent_user_id: session.agent_user_id,
         ...(session.campaign_id ? { campaign_id: session.campaign_id } : {}),
       },
     });
-    log.info({ sessionId: id, tenantId: session.tenant_id, agentUserId: session.agent_user_id },
-      'Ended the session of an agent whose seat was removed (SEC29)');
+    log.info({ sessionId: id, tenantId: session.tenant_id, agentUserId: session.agent_user_id, reason },
+      'Ended the session of an agent whose seat was removed or who was signed out everywhere (SEC29, SEC34)');
     return 'ended';
   }
 
@@ -234,11 +267,12 @@ export class StationSeatGuard {
     if (this.stopped) return;
     try {
       const session = await this.repo.findByIdWithSeat(sessionId);
-      // Left meanwhile, or a seat reaches it again: nothing to do.
-      if (!session || session.left_at || session.seat_active) return;
+      // Left meanwhile, or a seat reaches it again (and its agent was not signed out): nothing to do.
+      const reason = session && !session.left_at ? stationAccessGone(session) : null;
+      if (!session || !reason) return;
       // The station went from this process meanwhile: whoever holds it (or the sweep) decides.
       if (!this.runtime.stations.socketFor(sessionId)) return;
-      await this.seatGone(session);
+      await this.seatGone(session, reason);
     } catch (err) {
       log.warn({ err, sessionId }, 'Could not look again at a station whose seat was removed — the presence renewal will');
     }

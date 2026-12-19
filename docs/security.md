@@ -550,6 +550,58 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `apps/console/src/api/client.ts` (`sessionEndReason`), `apps/console/src/utils/session.ts`,
   `apps/console/src/pages/agency/AgencyLoginPage.tsx`.
 
+- **SEC34. "Sign out of all devices" ends open stations and listens too.** SEC22 refused every
+  request of a revoked sign-in, but an open station socket and a listen socket are not requests:
+  a stolen phone with a live station kept being put through to customers. Now:
+  - Both routes (`POST /auth/sign-out-everywhere` and `POST /users/:id/sign-out-everywhere`) tell
+    the membership-change subscribers, as a revocation, once for each organisation the person holds
+    an active seat in (`signInsRevoked`, `rbac/membership-changed.ts`; no membership cache is
+    dropped, nothing changed there). With media workers that is the primary's existing
+    `listen.revoke` relay to each worker.
+  - The station side is SEC29's guard, with a second reason. A session is **signed out** when its
+    agent's `users.sessions_revoked_at` is at or after the session's `joined_at`
+    (`STATION_SIGNED_OUT_SQL`, read as `signed_out` beside `seat_active` by the presence renewal's
+    `findByIdWithSeat` and pacing's `findLiveForCampaign`). Sign out of all devices ends every
+    session that existed when it was pressed, so judging the session rather than the socket also
+    covers a socket opened afterwards with a token minted before (a token lives two minutes). A
+    session joined after signing in again is not touched. The guard ends a signed-out session as it
+    ends a seatless one: a live call finishes first (looked at again every 2 seconds), then the
+    lease is cleared, the row left and the socket closed **4404 `signed_out`**; the
+    `agency_session.left` row says `reason: signed_out`. A session whose seat is also gone is
+    closed `access_removed`. Pacing offers a signed-out session nothing from the next tick, so the
+    deferred end is not kept busy by new calls (as SEC30 does for a seat).
+  - The clients need nothing new: both stop on 4404 whatever the reason (the console shows its
+    "work ended" band, the app closes the station and says so), and their next request is refused
+    `401 session_revoked`, which signs them out with "You have been signed out. Please sign in
+    again." (SEC23, SEC145).
+  - Listens: the listen access check also reads `users.sessions_revoked_at` (from the row, never
+    the cache) and refuses an open listen admitted at or before it, so the re-check the
+    notification runs (`revokeUser`) ends it `permission_revoked`, and the periodic re-check is the
+    backstop. A listen token granted before the sign-out is refused by the revocation generation
+    `revokeUser` bumps, as for a removal (LS22).
+  - The admin's audit row (`user.signed_out_everywhere`) is written with
+    `platformAuditLogger.logInTransaction` in the revocation's own transaction (a critical action,
+    SEC104): a row that cannot be written answers 500 and nothing is revoked or ended. It is filed
+    in the caller's organisation and names it again in `details` with the caller's account
+    (`actor_tenant_id`, `actor_account_id`, null for an organisation-wide seat), since the sign-out
+    reaches the person's other organisations too.
+  - _Known limits._ Who may sign whom out is unchanged (SEC22): an admin of one organisation signs
+    a person out of every organisation they work in, stations and listens included, and the other
+    organisations' admins see no row of their own (the person sees the sign-in page). A nuisance,
+    not a breach: the person signs in again and keeps every seat. Whether that reach should be
+    narrowed is for Manas. A failed notification is caught by the presence renewal (about every
+    10 s) and the listens' periodic re-check.
+
+  Where: `apps/server/src/rbac/membership-changed.ts` (`signInsRevoked`),
+  `api/routes/auth.routes.ts`, `api/routes/user.routes.ts`, `agency/station-seat-guard.ts`
+  (`stationAccessGone`, `SIGNED_OUT_CLOSE_REASON`), `agency/station-socket.ts`,
+  `agency/pacing-engine.ts`, `db/repositories/agency/agent-session.repository.ts`
+  (`STATION_SIGNED_OUT_SQL`), `agency/listen/listen-access.ts`, `audit/audit-spill.ts`. Tests:
+  `test/integration/agency/sign-out-everywhere-station.test.ts`, `test/integration/agency/station-seat.test.ts`,
+  `test/unit/agency/station-seat-guard.test.ts`, `test/unit/agency/left-session-guards.test.ts`,
+  `test/unit/agency/pacing-engine-assignment.test.ts`, `test/unit/agency/listen/listen-registry.test.ts`,
+  `test/unit/api/routes/user.routes.test.ts` (SEC34's cases).
+
 ## §3 Super-admin sign-in (SEC40–SEC59)
 
 Answers F6. A super-admin manages every tenant, user, number, limit and carrier credential, and
@@ -969,7 +1021,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 
 | ID | Ruling |
 |---|---|
-| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the agent surfaces' public routes write none of these rows. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
+| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased`, (SEC19c) `agency_call_settings.calling_window_updated` and (SEC34) `user.signed_out_everywhere` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the agent surfaces' public routes write none of these rows. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
 | SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs

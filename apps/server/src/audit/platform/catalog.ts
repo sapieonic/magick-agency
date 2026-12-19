@@ -339,10 +339,12 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // the person's user id; `details` carry `{ user_id, membership_id, from, to, account_id }`.
   'user.role_changed',
   // Sign out everywhere by an admin for someone they manage (`POST /users/:id/sign-out-everywhere`,
-  // SEC22). Filed with no account; `resource_type` `membership`, `resource_id` the person's user id;
-  // `details` carry
-  // `{ user_id, signed_out_at }`. A person signing themselves out writes no row (the route is not an
-  // organisation's; the log line records it).
+  // SEC22). Filed with no account, in the caller's organisation, in the revocation's own
+  // transaction (SEC34, a critical action); `resource_type` `membership`, `resource_id` the
+  // person's user id; `details` carry `{ user_id, signed_out_at, actor_tenant_id, actor_account_id }`
+  // (the caller's organisation and account, null for an organisation-wide seat: the sign-out reaches
+  // the person's other organisations too). A person signing themselves out writes no row (the route
+  // is not an organisation's; the log line records it).
   'user.signed_out_everywhere',
   // An Organisation admin changed which accounts may use one of the organisation's numbers
   // (`PUT /phone-numbers/organisation/:assignmentId/accounts`, AN12). Resource `phone_number`

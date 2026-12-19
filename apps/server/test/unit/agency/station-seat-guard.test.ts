@@ -13,7 +13,12 @@ vi.mock('@magick-agency/observability', () => ({
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { StationSeatGuard, ACCESS_REMOVED_CLOSE_REASON } from '../../../src/agency/station-seat-guard.js';
+import {
+  StationSeatGuard,
+  ACCESS_REMOVED_CLOSE_REASON,
+  SIGNED_OUT_CLOSE_REASON,
+  stationAccessGone,
+} from '../../../src/agency/station-seat-guard.js';
 
 const SESSION = {
   id: 'sess-1',
@@ -242,5 +247,57 @@ describe('StationSeatGuard — a session with no station here', () => {
 
     await expect(guard.seatGone(SESSION)).resolves.toBe('kept');
     expect(repo.leave).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * SEC34: "Sign out of all devices" ends the person's stations the same way: the row says
+ * `signed_out` (their sign-ins were revoked at or after the session began), and the close and the
+ * audit row say `signed_out`.
+ */
+describe('StationSeatGuard — signed out of every device (SEC34)', () => {
+  it('reads why a session may not go on: the seat first, then the sign-out, and only explicit values', () => {
+    expect(stationAccessGone({ seat_active: true, signed_out: false })).toBeNull();
+    expect(stationAccessGone({ seat_active: true, signed_out: true })).toBe(SIGNED_OUT_CLOSE_REASON);
+    expect(stationAccessGone({ seat_active: false, signed_out: true })).toBe(ACCESS_REMOVED_CLOSE_REASON);
+    expect(stationAccessGone({ seat_active: false })).toBe(ACCESS_REMOVED_CLOSE_REASON);
+    // A row read without the columns (the plain read, a double) is never ended.
+    expect(stationAccessGone({})).toBeNull();
+  });
+
+  it('recheckUser ends a session whose agent was signed out though their seat stands, closing 4404 `signed_out`', async () => {
+    const { guard, repo, socket } = harness();
+    repo.findByIdWithSeat.mockResolvedValue({ ...SESSION, seat_active: true, signed_out: true });
+
+    await expect(guard.recheckUser('tenant-1', 'user-1')).resolves.toBe('ended');
+
+    expect(repo.leave).toHaveBeenCalledWith('sess-1');
+    expect(socket.close).toHaveBeenCalledWith(4404, 'signed_out');
+    expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'agency_session.left', details: expect.objectContaining({ reason: 'signed_out' }),
+    }));
+  });
+
+  it('keeps a session whose agent was not signed out and still holds a seat', async () => {
+    const { guard, repo } = harness();
+    repo.findByIdWithSeat.mockResolvedValue({ ...SESSION, seat_active: true, signed_out: false });
+
+    await expect(guard.recheckUser('tenant-1', 'user-1')).resolves.toBe('kept');
+    expect(repo.leave).not.toHaveBeenCalled();
+  });
+
+  it('a live call finishes first, then the station ends `signed_out`', async () => {
+    vi.useFakeTimers();
+    const { guard, repo, socket, inFlight } = harness();
+    repo.findByIdWithSeat.mockResolvedValue({ ...SESSION, seat_active: true, signed_out: true });
+    inFlight.attempt = true;
+
+    await expect(guard.recheckUser('tenant-1', 'user-1')).resolves.toBe('deferred');
+    expect(repo.leave).not.toHaveBeenCalled();
+
+    inFlight.attempt = false;
+    await vi.advanceTimersByTimeAsync(60);
+    expect(repo.leave).toHaveBeenCalledWith('sess-1');
+    expect(socket.close).toHaveBeenCalledWith(4404, 'signed_out');
   });
 });

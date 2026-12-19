@@ -1968,6 +1968,8 @@ export class PacingEngine {
       // (SEC29); the row says whether a seat still reaches it, read in this same statement. Only an
       // explicit `false` skips: a row without the column (a test double) dials as before.
       if (s.seat_active === false) continue;
+      // SEC34: nor one whose agent was signed out of every device since the session began.
+      if (s.signed_out === true) continue;
       local.push(s.id);
       userOf.set(s.id, s.agent_user_id);
     }
