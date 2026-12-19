@@ -152,8 +152,22 @@ internal class RingStore(context: Context) {
             e.apply()
         }
 
+    /**
+     * The ring's outstanding launch tickets ([RingLaunchTickets.encode]: digests only, never a
+     * nonce or a call id). commit, not apply: the launch a ticket is for may be a cold start that
+     * reads it in a new process (the away notification outlives the process that posted it).
+     */
+    var launchTickets: String?
+        get() = prefs.getString(KEY_TICKETS, null)
+        set(value) {
+            val e = prefs.edit()
+            if (value.isNullOrEmpty()) e.remove(KEY_TICKETS) else e.putString(KEY_TICKETS, value)
+            e.commit()
+        }
+
     private companion object {
         const val FILE = "magick_agency_ring"
+        const val KEY_TICKETS = "launch_tickets"
         const val KEY_TOKEN = "fcm_token"
         const val KEY_STOP_RINGING = "stop_ringing_pending"
         const val KEY_STOP_SESSION = "stop_ringing_session_id"
@@ -172,5 +186,28 @@ internal class RingStore(context: Context) {
         const val KEY_OFF_REASON = "ring_off_reason"
         const val KEY_OFF_SESSION = "ring_off_session_id"
         const val KEY_OFF_SINCE = "ring_off_away_since"
+    }
+}
+
+/** The ring's launch tickets (SEC140) over [RingStore]: one per process, for whoever issues or checks one. */
+internal object RingLaunchTicketsHolder {
+    @Volatile
+    private var tickets: RingLaunchTickets? = null
+
+    fun get(context: Context): RingLaunchTickets {
+        tickets?.let { return it }
+        synchronized(this) {
+            tickets?.let { return it }
+            val store = RingStore(context.applicationContext)
+            return RingLaunchTickets(
+                object : RingTicketStore {
+                    override fun load() = RingLaunchTickets.decodeRecords(store.launchTickets)
+
+                    override fun save(records: List<RingTicketRecord>) {
+                        store.launchTickets = RingLaunchTickets.encode(records)
+                    }
+                },
+            ).also { tickets = it }
+        }
     }
 }
