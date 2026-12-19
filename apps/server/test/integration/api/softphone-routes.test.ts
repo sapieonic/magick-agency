@@ -778,6 +778,44 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, boss)).statusCode).toBe(200);
   }, 30_000);
 
+  it('an override whose audit row cannot be written is not placed: the call rolls back with it (SEC104)', async () => {
+    const boss = await user(tenant, account, 'account_admin');
+    await getTestPool().query(
+      `INSERT INTO dnc_entries (tenant_id, account_id, campaign_id, phone_e164, source, reason)
+       VALUES ($1, $2, NULL, '+919811200022', 'import', 'asked') RETURNING id`, [tenant, account]);
+    const { sessionId, station } = await openSoftphone(boss);
+    const note = 'The customer wrote in asking us to call back today.';
+    // The audit insert refused by the database, for this action only (this worker's own copy).
+    await getTestPool().query(`
+      CREATE FUNCTION refuse_override_audit() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        IF NEW.action = 'agency_manual_call.dnc_overridden' THEN RAISE EXCEPTION 'audit refused'; END IF;
+        RETURN NEW;
+      END $f$;
+      CREATE TRIGGER refuse_override_audit BEFORE INSERT ON platform_audit_log
+        FOR EACH ROW EXECUTE FUNCTION refuse_override_audit();`);
+    try {
+      const failed = await post('/proxy/agency/softphone/calls', boss, { session_id: sessionId, to: '+919811200022', overrides: { dnc_note: note } });
+      expect(failed.statusCode).toBe(500);
+      // No call row: it rolled back with the audit row it could not write.
+      expect((await getTestPool().query(
+        `SELECT count(*)::int AS n FROM agency_manual_calls WHERE session_id = $1`, [sessionId])).rows[0].n).toBe(0);
+    } finally {
+      await getTestPool().query(`DROP TRIGGER refuse_override_audit ON platform_audit_log; DROP FUNCTION refuse_override_audit();`);
+    }
+
+    // Nothing was left behind (not the call, not the number's lock): the same dial now goes through.
+    const placed = await post('/proxy/agency/softphone/calls', boss, { session_id: sessionId, to: '+919811200022', overrides: { dnc_note: note } });
+    expect(placed.statusCode, placed.body).toBe(201);
+    const callId = placed.json().id as string;
+    const [override] = await auditRows('agency_manual_call.dnc_overridden', callId);
+    expect(override).toMatchObject({ user_id: boss.id, resource_type: 'agency_manual_call' });
+    ringOut(await legOf(callId));
+    await waitFor('settled', async () => (await manualRow(callId)).settled_at);
+    await waitFor('settled frame', () => lastCall(station)?.settled_at);
+    expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, boss)).statusCode).toBe(200);
+  }, 30_000);
+
   it('the switch from a campaign session: queued, applied, return refused while unsettled, return — audited and on the campaign trail', async () => {
     const agent = await user(tenant, account, 'agent');
     const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: tenant, account_id: account, disposition_catalog: CATALOG });

@@ -64,6 +64,7 @@ import { submittedCallFields, validateCallFieldValues } from './call-fields.js';
 import { runManualPredial, softphoneCarrier, type ManualDialPlan } from './manual-predial.js';
 import { manualDispositionDecision, prepareManualDisposition, resolveManualCatalog } from './manual-disposition.js';
 import { untaggedOutcomesTemplate } from './untagged-outcomes.js';
+import { auditManualCallOverrides, softphoneDncEntryCreated } from './softphone-audit.js';
 import { promiseZoneFor, resolveDisposition } from '../disposition.js';
 import { contactPromiseWrite, promiseFollowUpAt } from '../promise-to-pay.js';
 import { todayIn } from '@magick-agency/domain/promise-to-pay';
@@ -490,6 +491,13 @@ export class SoftphoneService {
             ? refuse(await this.unsettledRefusal(created.existing))
             : refuse({ code: 'not_on_softphone' });
         }
+        // SEC104: a DNC or calling-hours override's audit row in this transaction, so the call
+        // and the row saying it went through a block commit or roll back together.
+        await auditManualCallOverrides(client, {
+          tenantId: actor.tenantId, accountId: actor.accountId, userId: actor.userId,
+          callId: created.call.id, campaignId: tag?.id ?? null,
+          dncOverride: plan.dncOverride, hoursOverrideNote: plan.hoursOverrideNote,
+        });
         await client.query('COMMIT');
         call = created.call;
       } catch (err) {
@@ -768,7 +776,13 @@ export class SoftphoneService {
             phoneE164: row.destination_e164,
             reason: `disposition:${entry.code}`,
             addedBy: actor.userId,
-          }, { client });
+          }, {
+            client,
+            auditCreated: softphoneDncEntryCreated({
+              tenantId: actor.tenantId, accountId: actor.accountId, userId: actor.userId, callId: row.id,
+              scope: manualDncScope(row), campaignId: row.campaign_id, onBehalf: found.onBehalf, dispositionCode: entry.code,
+            }),
+          });
           if (marked.written) dncEntry = { id: marked.written.id, created: !marked.alreadyPresent, scope: manualDncScope(row) };
         }
         const settled = await agencyContactRepository.settleFromManual({
@@ -878,7 +892,13 @@ export class SoftphoneService {
         phoneE164: row.destination_e164,
         ...(req.reason !== undefined ? { reason: req.reason } : {}),
         addedBy: actor.userId,
-      }, { client });
+      }, {
+        client,
+        auditCreated: softphoneDncEntryCreated({
+          tenantId: actor.tenantId, accountId: actor.accountId, userId: actor.userId, callId: row.id,
+          scope: manualDncScope(row), campaignId: row.campaign_id, onBehalf: found.onBehalf,
+        }),
+      });
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK').catch(() => undefined);

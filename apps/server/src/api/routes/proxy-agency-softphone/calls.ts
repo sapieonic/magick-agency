@@ -5,7 +5,8 @@
  * Each validates its body (unknown keys stripped, the actor among them), sends the actor
  * the route derived (`shared.ts`), and writes its `platform_audit_log` rows from the
  * internal handler's envelope: the real actor, `on_behalf` when the call was another
- * agent's, and for a placed call the DNC / calling-hours override with the agent's note.
+ * agent's. A placed call's DNC / calling-hours override rows, with the agent's note, are the
+ * runtime's, written in the call's transaction (`agency/softphone/softphone-audit.ts`, SEC104).
  * Free text an agent typed about a customer (notes, field values) never goes in `details`;
  * the override notes do, because the override IS the audited act (SP1, SP2).
  */
@@ -20,7 +21,6 @@ import type {
   SoftphoneCallActAudit,
   SoftphoneDispositionAudit,
   SoftphoneDncAudit,
-  SoftphoneDncEntryAudit,
   SoftphoneHangupAudit,
   SoftphonePlaceAudit,
 } from '../agency/softphone-answer.js';
@@ -110,36 +110,6 @@ function campaignOf(campaignId: string | null): { campaign_id: string } | Record
   return campaignId ? { campaign_id: campaignId } : {};
 }
 
-/**
- * The DNC trail's own row for a soft-phone mark (Mark DNC, or a `suppress` outcome), as
- * the station's mark writes it (`proxy-agency-agent.routes.ts`): `dnc_entry.created` on
- * the entry, so the DNC audit trail lists every suppression whatever surface made it.
- * Only when a NEW row was recorded: a number already listed at that scope, or a replayed
- * outcome, created nothing. No phone number in `details`.
- */
-function logDncEntryCreated(
-  request: FastifyRequest,
-  actor: SoftphoneRequestActor,
-  facts: { entry: SoftphoneDncEntryAudit | null; campaignId: string | null; onBehalf: boolean; dispositionCode?: string },
-): void {
-  if (!facts.entry?.created) return;
-  platformAuditLogger.log({
-    ...softphoneAuditTenancy(request),
-    ...resolvedUserAuditActor(request, actor.agent_user_id),
-    action: 'dnc_entry.created',
-    resource_type: 'dnc_entry',
-    resource_id: facts.entry.id,
-    ...campaignOf(facts.campaignId),
-    details: {
-      manual_call_id: (request.params as { id: string }).id,
-      scope: facts.entry.scope,
-      ...campaignOf(facts.campaignId),
-      ...(facts.dispositionCode ? { disposition_code: facts.dispositionCode } : {}),
-      ...(facts.onBehalf ? { on_behalf: true } : {}),
-    },
-  });
-}
-
 export async function registerSoftphoneCallRoutes(app: FastifyInstance): Promise<void> {
   const dial = [requirePermission('agency.softphone.dial'), requireSoftphoneEnabled];
   // Finishing a call already placed is never refused by the flag (`shared.ts`,
@@ -176,30 +146,9 @@ export async function registerSoftphoneCallRoutes(app: FastifyInstance): Promise
         ...(audit.hours_override_note !== null ? { hours_overridden: true } : {}),
       },
     });
-    if (audit.dnc_override) {
-      platformAuditLogger.log({
-        ...softphoneAuditTenancy(request),
-        ...resolvedUserAuditActor(request, actor.agent_user_id),
-        ...about,
-        action: 'agency_manual_call.dnc_overridden',
-        details: {
-          note: audit.dnc_override.note,
-          dnc_entry_id: audit.dnc_override.entry_id,
-          // SEC1: whether a supervisor placed it, or an agent the account's setting let through.
-          ...(audit.dnc_override.by ? { allowed_by: audit.dnc_override.by } : {}),
-          ...campaignOf(audit.campaign_id),
-        },
-      });
-    }
-    if (audit.hours_override_note !== null) {
-      platformAuditLogger.log({
-        ...softphoneAuditTenancy(request),
-        ...resolvedUserAuditActor(request, actor.agent_user_id),
-        ...about,
-        action: 'agency_manual_call.hours_overridden',
-        details: { note: audit.hours_override_note, ...campaignOf(audit.campaign_id) },
-      });
-    }
+    // The override rows (`dnc_overridden`, `hours_overridden`) are written by the runtime in the
+    // call's own transaction (`auditManualCallOverrides`, SEC104), not here: a buffered row could
+    // be lost after the call was placed.
     return reply.code(201).send(answer);
   });
 
@@ -263,10 +212,8 @@ export async function registerSoftphoneCallRoutes(app: FastifyInstance): Promise
           ...(audit.replay ? { replay: true } : {}),
         },
       });
-      logDncEntryCreated(request, actor, {
-        entry: audit.dnc_entry, campaignId: audit.campaign_id, onBehalf: audit.on_behalf,
-        dispositionCode: audit.disposition_code,
-      });
+      // A suppress outcome's `dnc_entry.created` is the runtime's, in the outcome's transaction
+      // (`softphoneDncEntryCreated`, SEC104).
     });
   });
 
@@ -296,7 +243,7 @@ export async function registerSoftphoneCallRoutes(app: FastifyInstance): Promise
           ...onBehalf(audit),
         },
       });
-      logDncEntryCreated(request, actor, { entry: audit.dnc_entry, campaignId: audit.campaign_id, onBehalf: audit.on_behalf });
+      // The entry's `dnc_entry.created` is the runtime's, in the mark's transaction (SEC104).
     });
   });
 }

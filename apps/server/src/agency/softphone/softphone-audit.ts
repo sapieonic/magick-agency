@@ -19,9 +19,11 @@
  *
  * The caller states the actor: the route's resolved user, or `SYSTEM_AUDIT_ACTOR`.
  */
+import type { PoolClient } from 'pg';
 import type { AgencyAgentState } from '@magick-agency/contracts/agency';
-import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
+import { platformAuditLogger, type PlatformCreateAuditLogInput } from '../../audit/platform/audit-logger.js';
 import type { AuditActorFields } from '../../audit/platform/audit-actor.js';
+import type { ManualDialPlan } from './manual-predial.js';
 
 /** Which control took the session off the `soft_phone` break (or withdrew the queued switch). */
 export type SoftphoneEndedVia = 'return' | 'available' | 'break' | 'force_available' | 'break_cancel';
@@ -73,6 +75,94 @@ export function auditSoftphoneEnded(
       withdrawn: input.withdrawn,
       via: input.via,
       ...(input.breakReason ? { break_reason: input.breakReason } : {}),
+    },
+  });
+}
+
+/**
+ * A placed call's overrides (SP1, SP2, docs/security.md SEC104): `agency_manual_call.dnc_overridden`
+ * and `agency_manual_call.hours_overridden`, written on `client`, `placeCall`'s step-3 transaction,
+ * after the call's row and before its commit. The row and the call commit or roll back together:
+ * a call placed through a block or outside the hours whose audit row cannot be written is not
+ * placed. The actor is the agent who placed it (`agent_user_id`, as the call row records it).
+ * The notes go in `details` because the override is the audited act; the number never does.
+ */
+export async function auditManualCallOverrides(
+  client: Pick<PoolClient, 'query'>,
+  input: {
+    tenantId: string;
+    accountId: string;
+    userId: string;
+    callId: string;
+    campaignId: string | null;
+    dncOverride: ManualDialPlan['dncOverride'];
+    hoursOverrideNote: string | null;
+  },
+): Promise<void> {
+  const campaign: { campaign_id?: string } = input.campaignId ? { campaign_id: input.campaignId } : {};
+  const about = {
+    actor_type: 'human' as const,
+    user_id: input.userId,
+    tenant_id: input.tenantId,
+    account_id: input.accountId,
+    resource_type: 'agency_manual_call' as const,
+    resource_id: input.callId,
+    ...campaign,
+  };
+  if (input.dncOverride) {
+    await platformAuditLogger.logInTransaction(client, {
+      ...about,
+      action: 'agency_manual_call.dnc_overridden',
+      details: {
+        note: input.dncOverride.note,
+        dnc_entry_id: input.dncOverride.entryId,
+        // SEC1: whether a supervisor placed it, or an agent the account's setting let through.
+        ...(input.dncOverride.by ? { allowed_by: input.dncOverride.by } : {}),
+        ...campaign,
+      },
+    });
+  }
+  if (input.hoursOverrideNote !== null) {
+    await platformAuditLogger.logInTransaction(client, {
+      ...about,
+      action: 'agency_manual_call.hours_overridden',
+      details: { note: input.hoursOverrideNote, ...campaign },
+    });
+  }
+}
+
+/**
+ * The DNC trail's own row for a soft-phone mark (Mark DNC, or a `suppress` outcome):
+ * `dnc_entry.created` on the entry, built for `markDnc`'s `auditCreated`, so it is written in the
+ * mark's transaction (SEC104) and only when the mark created the entry. No phone number in
+ * `details`: the row records that a suppression happened and how far it reaches.
+ */
+export function softphoneDncEntryCreated(input: {
+  tenantId: string;
+  accountId: string;
+  userId: string;
+  callId: string;
+  scope: 'campaign' | 'account';
+  campaignId: string | null;
+  onBehalf: boolean;
+  dispositionCode?: string;
+}): (written: { id: string }) => PlatformCreateAuditLogInput {
+  const campaign: { campaign_id?: string } = input.campaignId ? { campaign_id: input.campaignId } : {};
+  return (written) => ({
+    actor_type: 'human',
+    user_id: input.userId,
+    tenant_id: input.tenantId,
+    account_id: input.accountId,
+    action: 'dnc_entry.created',
+    resource_type: 'dnc_entry',
+    resource_id: written.id,
+    ...campaign,
+    details: {
+      manual_call_id: input.callId,
+      scope: input.scope,
+      ...campaign,
+      ...(input.dispositionCode ? { disposition_code: input.dispositionCode } : {}),
+      ...(input.onBehalf ? { on_behalf: true } : {}),
     },
   });
 }

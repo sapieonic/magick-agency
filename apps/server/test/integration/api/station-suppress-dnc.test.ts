@@ -299,3 +299,48 @@ describe('a station outcome that suppresses puts the number on the account\'s Do
     expect(await dncAudits()).toEqual([]);
   });
 });
+
+describe('the DNC trail row is written in the entry’s transaction (SEC104)', () => {
+  async function refusingAudit<T>(run: () => Promise<T>): Promise<T> {
+    // The audit insert refused by the database, for this action only (this worker's own copy).
+    await getTestPool().query(`
+      CREATE FUNCTION refuse_dnc_audit() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        IF NEW.action = 'dnc_entry.created' THEN RAISE EXCEPTION 'audit refused'; END IF;
+        RETURN NEW;
+      END $f$;
+      CREATE TRIGGER refuse_dnc_audit BEFORE INSERT ON platform_audit_log
+        FOR EACH ROW EXECUTE FUNCTION refuse_dnc_audit();`);
+    try {
+      return await run();
+    } finally {
+      await getTestPool().query(`DROP TRIGGER refuse_dnc_audit ON platform_audit_log; DROP FUNCTION refuse_dnc_audit();`);
+    }
+  }
+
+  it('a suppress outcome whose row cannot be written saves neither the outcome nor the entry', async () => {
+    const c = await parked();
+    const failed = await refusingAudit(() => dispose(c, { disposition_code: 'do_not_call' }));
+    expect(failed.statusCode).toBeGreaterThanOrEqual(500);
+    expect(await dncRows()).toEqual([]);
+    const { rows } = await getTestPool().query('SELECT disposition_code FROM agency_call_attempts WHERE id = $1', [c.attempt]);
+    expect(rows[0]!.disposition_code).toBeNull();
+  });
+
+  it('Mark DNC: the row names the entry and its scope, never the number; one that cannot be written lists nothing', async () => {
+    const c = await parked();
+    const failed = await refusingAudit(() => post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { reason: 'asked' }));
+    expect(failed.statusCode).toBeGreaterThanOrEqual(500);
+    expect(await dncRows()).toEqual([]);
+
+    const marked = await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { reason: 'asked' });
+    expect(marked.statusCode, marked.body).toBe(200);
+    const { rows: [entry] } = await getTestPool().query('SELECT id FROM dnc_entries WHERE tenant_id = $1', [tenant]);
+    const audits = await dncAudits();
+    expect(audits).toEqual([{
+      resource_id: entry!.id, user_id: agent.id, campaign_id: c.campaign,
+      details: { attempt_id: c.attempt, scope: 'account', campaign_id: c.campaign },
+    }]);
+    expect(JSON.stringify(audits)).not.toContain(PHONE);
+  });
+});

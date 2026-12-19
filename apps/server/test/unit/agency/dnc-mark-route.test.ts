@@ -154,6 +154,15 @@ vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
 const { markDncSpy } = vi.hoisted(() => ({ markDncSpy: vi.fn() }));
 vi.mock('../../../src/agency/dnc-mark.js', () => ({ markDnc: markDncSpy }));
 
+// The compliance row is written on the route's client, in its transaction (SEC104): recorded in
+// the statement log as `AUDIT <action>`, where the INSERT would run.
+const auditInTx = vi.hoisted(() => vi.fn(async (c: { query: (sql: string) => Promise<unknown> }, event: { action: string }) => {
+  await c.query(`AUDIT ${event.action}`);
+}));
+vi.mock('../../../src/audit/platform/audit-logger.js', () => ({
+  platformAuditLogger: { log: vi.fn(), logInTransaction: auditInTx },
+}));
+
 // The ONE transaction (B8): every write on this route goes through this client.
 const { pool, client, txLog } = vi.hoisted(() => {
   const txLog: string[] = [];
@@ -442,7 +451,10 @@ describe('the suppression EFFECT — the number stops being dialable', () => {
     await markDnc(app);
     // If `markDnc` ran first and the roster write then failed, the response
     // would claim a suppression that never happened.
-    expect(order).toEqual(['BEGIN', 'suppress', 'markDnc', 'COMMIT']);
+    expect(order).toEqual(['BEGIN', 'suppress', 'markDnc', 'AUDIT dnc_entry.created', 'COMMIT']);
+    // The row: the entry's scope, never the number.
+    expect(auditInTx.mock.calls[0]![1]).toMatchObject({ action: 'dnc_entry.created', resource_type: 'dnc_entry' });
+    expect(JSON.stringify(auditInTx.mock.calls[0]![1])).not.toContain('+14155550100');
     await app.close();
   });
 
@@ -793,7 +805,8 @@ describe('when the DNC write does not land (decision B8)', () => {
     expect(repos.contact.suppressByPhone).toHaveBeenCalledTimes(1);
     expect(repos.contact.suppressByPhone.mock.calls[0]![3])
       .toMatchObject({ alwaysContactId: 'contact-1' });
-    expect(txLog).toEqual(['BEGIN', 'COMMIT']);
+    // The mark is still audited (no entry to name) in the transaction.
+    expect(txLog).toEqual(['BEGIN', 'AUDIT dnc_entry.created', 'COMMIT']);
     await app.close();
   });
 });
@@ -955,7 +968,7 @@ describe('the optional disposition_code', () => {
     expect(res.statusCode).toBe(200);
     expect(repos.attempt.recordDisposition.mock.calls[0]![1]).toEqual({ client });
     expect(runtime.wrapup.noteDisposition).toHaveBeenCalledWith('sess-1', 'att-1');
-    expect(order).toEqual(['BEGIN', 'COMMIT', 'noteDisposition']);
+    expect(order).toEqual(['BEGIN', 'AUDIT dnc_entry.created', 'COMMIT', 'noteDisposition']);
     await app.close();
   });
 });

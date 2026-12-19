@@ -294,8 +294,8 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/disposition-route.test.ts` | 43 |
 | `apps/server/test/unit/agency/disposition.test.ts` | 21 |
 | `apps/server/test/unit/agency/dnc-availability.test.ts` | 6 |
-| `apps/server/test/unit/agency/dnc-mark-route.test.ts` | 37 |
-| `apps/server/test/unit/agency/dnc-mark.test.ts` | 18 |
+| `apps/server/test/unit/agency/dnc-mark-route.test.ts` (with the `dnc_entry.created` row in the mark's transaction, SEC104) | 38 |
+| `apps/server/test/unit/agency/dnc-mark.test.ts` (with `auditCreated`: the row on the caller's client, a new entry only, a failure rethrown, SEC104) | 22 |
 | `apps/server/test/unit/agency/dnc-registry.test.ts` | 9 |
 | `apps/server/test/unit/agency/dnc-resurrection.test.ts` | 12 |
 | `apps/server/test/unit/agency/exhaustion-completion.test.ts` | 21 |
@@ -322,7 +322,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/pre-dial-gates.test.ts` | 20 |
 | `apps/server/test/unit/agency/presence-resilience.test.ts` | 14 |
 | `apps/server/test/unit/agency/profile-in-use-reference-check.test.ts` | 25 |
-| `apps/server/test/unit/agency/proxy-agency-agent-actions.test.ts` | 63 |
+| `apps/server/test/unit/agency/proxy-agency-agent-actions.test.ts` | 68 |
 | `apps/server/test/unit/agency/proxy-agency-agent-audit.test.ts` (and force-available's `agency_inbound_call.closed` row) | 13 |
 | `apps/server/test/unit/agency/proxy-agency-call-log.routes.test.ts` (the Call log's public JSON route, CL11: `type` to the internal `source`, the rows as the contract's union, the counts passed through, unknown keys and types refused; an inbound row's facts on the wire row and its assignee named, a call back's link, `type=inbound` and `to_follow_up`, What happened split into its two vocabularies, the caller's path) | 15 |
 | `apps/server/test/unit/agency/proxy-agency-calls.routes.test.ts` (the inbound call of a campaign, docs/call-log.md §4: the `agency.supervise` floor, the wire row and names, the media strip, the recording's gate and its refusals as JSON, an unrecognised envelope withheld; SEC81 a pointer to the carrier refused 502; SEC83 the recording-played audit row, none on a refusal) | 103 |
@@ -414,7 +414,7 @@ Files: `contact-settlement.ts`, `live-attempt.ts`
 
 ### `apps/server/src/agency/softphone/`
 
-The soft phone's runtime (docs/softphone.md §4, §5): `softphone-service.ts` (`SoftphoneService`, `AgencyRuntime.softphone`: place, hang up, details, outcome, DNC, switch and return, reads; typed refusals, no HTTP), `manual-dialer.ts` (`ManualDialer`: dials a committed row agent-first through the bridge with a `manual` correlation, applies lifecycle events in order, settles unanswered calls, re-attaches on reconnect, takes the sweeps' closed rows), `manual-predial.ts` (number, caller ID, roster match, calling window, DNC, overrides), `manual-disposition.ts` (catalog, outcome and roster decision, and the retry-policy decision for a call closed with no outcome), `manual-settlement.ts` (that decision read and written for the dialer and the reaper), `softphone-audit.ts` (the one writer of `agency_session.softphone_started` / `.softphone_ended`), `call-fields.ts` (call-field values against the set in force), `session-guard.ts` (`setAvailableGuarded`: the `available` write and its `manual_call_live` refusal; `onSoftphoneBreak`, the one "on the soft phone" rule), `types.ts` (the refusal union and actor).
+The soft phone's runtime (docs/softphone.md §4, §5): `softphone-service.ts` (`SoftphoneService`, `AgencyRuntime.softphone`: place, hang up, details, outcome, DNC, switch and return, reads; typed refusals, no HTTP), `manual-dialer.ts` (`ManualDialer`: dials a committed row agent-first through the bridge with a `manual` correlation, applies lifecycle events in order, settles unanswered calls, re-attaches on reconnect, takes the sweeps' closed rows), `manual-predial.ts` (number, caller ID, roster match, calling window, DNC, overrides), `manual-disposition.ts` (catalog, outcome and roster decision, and the retry-policy decision for a call closed with no outcome), `manual-settlement.ts` (that decision read and written for the dialer and the reaper), `softphone-audit.ts` (the one writer of `agency_session.softphone_started` / `.softphone_ended`; and, in the call's or the mark's transaction, a placed call's override rows and a mark's `dnc_entry.created`, SEC104), `call-fields.ts` (call-field values against the set in force), `session-guard.ts` (`setAvailableGuarded`: the `available` write and its `manual_call_live` refusal; `onSoftphoneBreak`, the one "on the soft phone" rule), `types.ts` (the refusal union and actor).
 
 Files: `call-fields.ts`, `manual-dialer.ts`, `manual-disposition.ts`, `manual-predial.ts`, `manual-settlement.ts`, `session-guard.ts`, `softphone-audit.ts`, `softphone-service.ts`, `taggable-campaign.ts`, `types.ts`, `untagged-outcomes.ts` (CT11, under `apps/server/src/agency/campaign-templates/`)
 
@@ -427,6 +427,7 @@ Files: `call-fields.ts`, `manual-dialer.ts`, `manual-disposition.ts`, `manual-pr
 | `apps/server/test/unit/agency/softphone/manual-dialer-rules.test.ts` | 11 |
 | `apps/server/test/unit/agency/softphone/manual-disposition.test.ts` | 21 |
 | `apps/server/test/unit/agency/softphone/manual-predial.test.ts` (with the account's `allow_recording` as the recording ceiling) | 52 |
+| `apps/server/test/unit/agency/softphone/softphone-audit.test.ts` (the override rows and a mark's `dnc_entry.created` as the route wrote them, on the transaction given; a failed write rejects, SEC104) | 4 |
 
 ### `apps/server/src/agency/pacing/`
 
@@ -1013,7 +1014,7 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/agency/device-away-break.test.ts` | 77 |
 | `apps/server/test/unit/agency/softphone-internal-routes.test.ts` (with AS19 S3(b): each campaign the bootstrap describes carries its own `phone_display`, an unknown or missing one `full`) | 59 |
 | `apps/server/test/integration/api/promise-to-pay-routes.test.ts` | 23 |
-| `apps/server/test/integration/api/softphone-routes.test.ts` (CL1: a call back placed over HTTP keeps its link to the missed call, and a link that does not hold is dropped with the call still placed) | 26 |
+| `apps/server/test/integration/api/softphone-routes.test.ts` (CL1: a call back placed over HTTP keeps its link to the missed call, and a link that does not hold is dropped with the call still placed; an override whose audit row cannot be written is not placed, SEC104) | 31 |
 | `apps/server/test/integration/api/agency-call-log-inbound.test.ts` (inbound calls in the campaign Call log, docs/call-log.md §4, real Postgres through the real app: the three types on one keyset and a tie across two tables, what is and is not a row, an inbound row's facts, a missed call and its call back, the chips' counts, To follow up and the dates and that it follows Mark handled and Reopen, every filter on an inbound call, the export's rows and columns, the Call page's read with its 404s and its floor, the arrival filing a matched call, `isMissedCallFrom`, the inbound branch planned on 0070's index; mutation-checked) | 21 |
 | `apps/server/test/integration/api/agency-calls-by-type.test.ts` (Calls by type, docs/call-log.md §6, real Postgres through the real app: a campaign's inbound figures on Insights, `/stats` and the report dataset beside the Call log's chip counts for the same campaign and window; a missed call and its call back, a call back that never dialled, Mark handled, the dial the customer's call stopped; a call counted under the campaign it is filed under; the dialler's figures untouched; the table the renderer draws; the statement's plan) | 15 |
 | `apps/server/test/unit/agency/insights-outcomes-by-type.test.ts` (the outcomes of the three call types merged into one table, and the inbound figures' statement held to the Call log's SQL fragments) | 7 |
@@ -1417,7 +1418,7 @@ Files: `dnc.repository.ts`, `dnc.service.ts`
 | Test file | Cases |
 |---|---|
 | `apps/server/test/integration/api/dnc-page-scope.test.ts` (the page's scopes through the real app, then the dial-time check on what landed; DS1–DS6) | 15 |
-| `apps/server/test/integration/api/station-suppress-dnc.test.ts` (a station `suppress` outcome writes the campaign's Do Not Call entry, by whoever filed it, once, decided on the locked row, with its audit row and the sweep of the campaign's other rows; the dial-time check blocks that campaign only; `dnc_recorded` on the answer, false for a number the list cannot hold; DS8) | 9 |
+| `apps/server/test/integration/api/station-suppress-dnc.test.ts` (a station `suppress` outcome writes the campaign's Do Not Call entry, by whoever filed it, once, decided on the locked row, with its audit row and the sweep of the campaign's other rows; the dial-time check blocks that campaign only; `dnc_recorded` on the answer, false for a number the list cannot hold; DS8; the audit row in the entry's transaction for the outcome and Mark DNC, a row that cannot be written listing nothing, SEC104) | 11 |
 | `apps/server/test/integration/dnc/dnc-campaign-scope.test.ts` | ~10 |
 | `apps/server/test/integration/dnc/dnc-index-usage.test.ts` | ~5 |
 | `apps/server/test/integration/dnc/dnc-list-search.test.ts` (what each typed form finds, and the plan) | 22 |

@@ -1032,17 +1032,12 @@ describe('mark-DNC — attribution, continued', () => {
 });
 
 describe('mark-DNC — platform audit trail', () => {
-  it('audits the suppression on a 2xx from the internal handler, with scope but NO phone number', async () => {
+  it('leaves the suppression’s row to the runtime, written in the mark’s transaction (SEC104): none buffered here', async () => {
+    // The row itself (scope, on_behalf, no phone number) is pinned against the database in
+    // `test/integration/api/station-suppress-dnc.test.ts`.
     mocks.proxyToCore.mockResolvedValue({
       status: 200,
-      body: {
-        attempt_id: '0a77e000-0000-4000-8000-000000000001',
-        contact_id: 'contact-1',
-        phone_e164: '+15551230001',
-        contact_state: 'suppressed',
-        dnc_recorded: true,
-        entry_id: 'entry-9',
-      },
+      body: { attempt_id: '0a77e000-0000-4000-8000-000000000001', phone_e164: '+15551230001', dnc_recorded: true },
     });
     const app = await buildApp({ role: 'agent' });
     const res = await app.inject({
@@ -1052,57 +1047,7 @@ describe('mark-DNC — platform audit trail', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.auditLog).toHaveBeenCalledTimes(1);
-    expect(mocks.auditLog).toHaveBeenCalledWith({
-      tenant_id: TENANT,
-      account_id: 'account-1',
-      actor_type: 'human',
-      user_id: AGENT_USER,
-      action: 'dnc_entry.created',
-      resource_type: 'dnc_entry',
-      resource_id: 'entry-9',
-      details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: 'campaign' },
-    });
-    // The number the internal handler echoed back must never reach the audit row.
-    expect(JSON.stringify(mocks.auditLog.mock.calls[0]![0])).not.toContain('+15551230001');
-    await app.close();
-  });
-
-  it('omits resource_id when the internal handler\'s response carries no entry_id', async () => {
-    mocks.proxyToCore.mockResolvedValue({
-      status: 200,
-      body: { attempt_id: '0a77e000-0000-4000-8000-000000000001', dnc_recorded: true },
-    });
-    const app = await buildApp({ role: 'agent' });
-    await app.inject({ method: 'POST', url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc` });
-
-    expect(mocks.auditLog).toHaveBeenCalledWith({
-      tenant_id: TENANT,
-      account_id: 'account-1',
-      actor_type: 'human',
-      user_id: AGENT_USER,
-      action: 'dnc_entry.created',
-      resource_type: 'dnc_entry',
-      // An absent scope is audited as where the row landed: the account (SEC5).
-      details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: 'account' },
-    });
-    await app.close();
-  });
-
-  it('records on_behalf on the tenant-wide escalation path', async () => {
-    const app = await buildApp({ role: 'account_admin', userId: 'user-supervisor' });
-    await app.inject({
-      method: 'POST',
-      url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
-      payload: { reason: 'never call again', scope: 'tenant' },
-    });
-
-    expect(mocks.auditLog).toHaveBeenCalledWith(
-      expect.objectContaining({
-        user_id: 'user-supervisor',
-        details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: 'tenant', on_behalf: true },
-      }),
-    );
+    expect(mocks.auditLog).not.toHaveBeenCalled();
     await app.close();
   });
 

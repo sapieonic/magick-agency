@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { createChildLogger } from '@magick-agency/observability';
 import { normalizeE164 } from './dnc-registry.js';
 import { dncRepository, dncScopeLabel, SCOPE_SENTINEL } from '../dnc/dnc.repository.js';
+import { platformAuditLogger, type PlatformCreateAuditLogInput } from '../audit/platform/audit-logger.js';
 
 const log = createChildLogger({ component: 'agency-dnc-mark' });
 
@@ -173,6 +174,14 @@ export interface DncMarkDeps {
    * COMMIT / ROLLBACK and release; failures propagate (see the module header).
    */
   client?: PoolClient;
+  /**
+   * The `dnc_entry.created` row for a NEW entry, written on `client` in the same transaction
+   * (docs/security.md SEC104): the entry and the row saying who listed the number commit or roll
+   * back together. The caller builds it (each surface says what it was about: the attempt, the
+   * soft-phone call, the inbound call); called only with `client` and only when this mark created
+   * the entry, never for a number already listed at that scope.
+   */
+  auditCreated?: (written: NonNullable<DncMarkResult['written']>) => PlatformCreateAuditLogInput;
 }
 
 /**
@@ -238,6 +247,11 @@ export async function markDnc(
       deps.client ? { client: deps.client } : {},
     );
     const row = results[0]!;
+    if (deps.client && deps.auditCreated && row.created) {
+      await platformAuditLogger.logInTransaction(deps.client, deps.auditCreated({
+        id: row.entry.id, campaign_id: row.entry.campaign_id, account_id: row.entry.account_id,
+      }));
+    }
     log.info(
       {
         tenantId: req.tenantId, campaignId: row.entry.campaign_id, entryId: row.entry.id,

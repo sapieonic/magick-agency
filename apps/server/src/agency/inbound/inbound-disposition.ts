@@ -379,7 +379,10 @@ export class InboundCallService {
       }
       if (!result.replay) {
         if (entry.suppress === true && row.from_e164) {
-          dncEntry = (await markCallerDnc(row, row.from_e164, actor.userId, `disposition:${entry.code}`, client)).entry;
+          dncEntry = (await markCallerDnc(row, row.from_e164, actor.userId, `disposition:${entry.code}`, client, {
+            actor, onBehalf: found.onBehalf, dispositionCode: entry.code,
+            campaignId: (filing ? filing.campaign.id : row.campaign_id) ?? row.matched_campaign_id,
+          })).entry;
         }
         const settled = await agencyContactRepository.settleFromInbound({
           inboundCallId: row.id, settlement, lastDisposition: entry.code, callbackBooker,
@@ -553,7 +556,9 @@ export class InboundCallService {
           { client },
         );
       }
-      return markCallerDnc(row, fromE164, actor.userId, req.reason, client);
+      return markCallerDnc(row, fromE164, actor.userId, req.reason, client, {
+        actor, onBehalf: found.onBehalf, campaignId: row.campaign_id ?? row.matched_campaign_id,
+      });
     }, { pool: getPool() });
     const contact = row.matched_contact_id ? await agencyContactRepository.findById(row.matched_contact_id).catch(() => null) : null;
     return {
@@ -684,8 +689,10 @@ async function settleLapsedContact(call: AgencyInboundCallRecord, client: Pick<P
 /**
  * Mark the caller's number (`fromE164`, the call's own) Do Not Call for the call's account
  * (SEC5, docs/security.md §1.1: every campaign of the account, matched or not; until SEC5 a
- * matched call marked its campaign only); never tenant-wide. In the caller's transaction.
- * `entry`: the DNC row it landed on, for the audit (null when nothing was written).
+ * matched call marked its campaign only); never tenant-wide. In the caller's transaction, with
+ * the entry's `dnc_entry.created` row when the mark created it (SEC104, `audit`: who, on behalf
+ * or not, the campaign the call is filed under, the outcome when it was one).
+ * `entry`: the DNC row it landed on, for the answer (null when nothing was written).
  */
 async function markCallerDnc(
   row: AgencyInboundCallRecord,
@@ -693,7 +700,9 @@ async function markCallerDnc(
   addedBy: string,
   reason: string | undefined,
   client: PoolClient,
+  audit: { actor: InboundCallActor; onBehalf: boolean; campaignId: string | null; dispositionCode?: string },
 ): Promise<{ result: DncMarkResult; entry: InboundDncEntryWritten | null }> {
+  const campaign: { campaign_id?: string } = audit.campaignId ? { campaign_id: audit.campaignId } : {};
   const result = await markDnc({
     tenantId: row.tenant_id,
     // A call the actor can see is in their account; the matched campaign is only a fallback for
@@ -708,7 +717,27 @@ async function markCallerDnc(
     phoneE164: fromE164,
     ...(reason !== undefined ? { reason } : {}),
     addedBy,
-  }, { client });
+  }, {
+    client,
+    // The mark is the account's (SEC5): the scope the answer names too.
+    auditCreated: (written) => ({
+      actor_type: 'human',
+      user_id: audit.actor.userId,
+      tenant_id: audit.actor.tenantId,
+      account_id: audit.actor.accountId,
+      action: 'dnc_entry.created',
+      resource_type: 'dnc_entry',
+      resource_id: written.id,
+      ...campaign,
+      details: {
+        inbound_call_id: row.id,
+        scope: 'account',
+        ...campaign,
+        ...(audit.dispositionCode ? { disposition_code: audit.dispositionCode } : {}),
+        ...(audit.onBehalf ? { on_behalf: true } : {}),
+      },
+    }),
+  });
   return { result, entry: result.written ? { id: result.written.id, created: !result.alreadyPresent } : null };
 }
 
