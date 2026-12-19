@@ -1,12 +1,12 @@
 // The KMS-backed master key (SEC128, docs/security.md §7) against a fake KMS: a data key wraps
 // and unwraps only under the context it was sealed for, env-sealed rows stay readable while the
 // keyring is set, the rewrap moves them across, and a KMS outage is not mistaken for a bad seal.
-// Mutation-checked: dropping the encryption context from wrap/unwrap reds "binds the AAD";
+// Mutation-checked: replacing the encryption context with a constant reds "binds the AAD";
 // making ChainedKeyWrapper unwrap only with the active wrapper reds the env-row cases.
 import { describe, it, expect } from 'vitest';
 import crypto from 'node:crypto';
 import {
-  CredentialSealer, CredentialSealError, EnvKeyringWrapper, type SealContext,
+  CredentialSealer, CredentialSealError, EnvKeyringWrapper, sealAad, type SealContext,
 } from '../../../src/telephony/credentials/credential-sealer.js';
 import {
   ChainedKeyWrapper, KMS_CONTEXT_KEY, KmsKeyWrapper, sealerFor, type KmsLike,
@@ -78,7 +78,12 @@ describe('KmsKeyWrapper', () => {
     const { kms, calls } = fakeKms();
     const s = new CredentialSealer(new KmsKeyWrapper(ARN, kms));
     const sealed = await s.seal(SECRET, CTX);
-    expect(Object.keys(calls[0]!.EncryptionContext)).toEqual([KMS_CONTEXT_KEY]);
+    expect(calls[0]!.EncryptionContext).toEqual({ [KMS_CONTEXT_KEY]: sealAad(CTX, 'dek').toString('base64') });
+    // At the wrapper itself: the data key unwraps only under the AAD it was wrapped with.
+    const w = new KmsKeyWrapper(ARN, kms);
+    const { kekId, wrapped } = await w.wrap(Buffer.alloc(32, 7), sealAad(CTX, 'dek'));
+    expect(await w.unwrap(kekId, wrapped, sealAad(CTX, 'dek'))).toEqual(Buffer.alloc(32, 7));
+    await expect(w.unwrap(kekId, wrapped, sealAad({ ...CTX, secretVersion: 2 }, 'dek'))).rejects.toBeInstanceOf(CredentialSealError);
     for (const other of [{ ...CTX, tenantId: '33333333-3333-4333-8333-333333333333' }, { ...CTX, secretVersion: 2 }, { ...CTX, provider: 'twilio' }]) {
       await expect(s.open(sealed, other)).rejects.toBeInstanceOf(CredentialSealError);
     }
