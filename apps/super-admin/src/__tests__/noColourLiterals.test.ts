@@ -34,12 +34,7 @@ interface Allowed {
   reason: string;
 }
 
-const SCRIM = 'A scrim behind a dialog or the phone menu: translucent black dims the page in either theme and any palette.';
-
-const ALLOWED: readonly Allowed[] = [
-  { file: 'components/super-admin/feature-flags/featureFlags.module.css', literal: 'rgba(0, 0, 0, 0.45)', reason: SCRIM },
-  { file: 'components/layout/SuperAdminLayout.module.css', literal: 'rgba(0, 0, 0, 0.6)', reason: SCRIM },
-];
+const ALLOWED: readonly Allowed[] = [];
 
 const HEX = /(?<![\w&-])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
 const FN = /\b(?:rgba?|hsla?)\([^)]*\)/gi;

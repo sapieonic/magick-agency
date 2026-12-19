@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--scrim);
   backdrop-filter: blur(4px);
   animation: fadeIn 150ms ease-out;
 }
@@ -102,17 +102,15 @@
   transform: translateY(-1px);
 }
 
-/* The label is the card colour knocked out of the fill, not a white: white on
-   the light danger of a dark theme is about 3:1, while `--bg-secondary` reads
-   4.6:1 or better on `--danger` and on `--danger-hover` in every palette and
-   theme. */
+/* The palette's danger fill and its label, which reads 4.5:1 or better on the
+   fill and on its hover in every palette and theme. */
 .confirmDanger {
-  background: var(--danger);
-  color: var(--bg-secondary);
+  background: var(--danger-fill);
+  color: var(--on-danger);
 }
 
 .confirmDanger:hover {
-  background: var(--danger-hover);
+  background: var(--danger-fill-hover);
   transform: translateY(-1px);
 }
 

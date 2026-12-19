@@ -1,6 +1,6 @@
 // GENERATED — do not edit; source packages/web-ui/src/theme/palettes
 // Regenerate from the repository root: node tooling/palette-dart.mjs
-// The mapping, the derived fields and the AA rule are documented there (docs/theming.md §7).
+// The mapping, the overrides and the contrast check are documented there (docs/theming.md §7).
 
 import 'dart:ui' show Color;
 
@@ -36,6 +36,7 @@ const classicPalette = AppPalette(
     warningSubtle: Color(0x1FE8A63F), // warning-subtle
     danger: Color(0xFFEF6B6B), // danger
     dangerDeep: Color(0xFFC83C3C), // override
+    onDanger: Color(0xFFFFFFFF), // override
     dangerSubtle: Color(0x1FEF6B6B), // danger-subtle
     info: Color(0xFF56B8F0), // info
     infoSubtle: Color(0x1F56B8F0), // info-subtle
@@ -66,6 +67,7 @@ const classicPalette = AppPalette(
     warningSubtle: Color(0x1AB8801C), // warning-subtle
     danger: Color(0xFFBE3440), // override
     dangerDeep: Color(0xFFBE3440), // override
+    onDanger: Color(0xFFFFFFFF), // on-danger
     dangerSubtle: Color(0x17D03F4B), // danger-subtle
     info: Color(0xFF0B8FD4), // info
     infoSubtle: Color(0x1A0B8FD4), // info-subtle
@@ -132,8 +134,8 @@ const classicPalette = AppPalette(
     goEdge: Color(0xFF05574A), // st-go-shadow
     stop: Color(0xFFBE3440), // st-stop
     stopEdge: Color(0xFF942631), // st-stop-shadow
-    // derived: st-ready-ink
-    onAction: Color(0xFFFFFFFF),
+    onGo: Color(0xFFFFFFFF), // st-go-ink
+    onStop: Color(0xFFFFFFFF), // st-stop-ink
     recording: Color(0xFFFF6B6B), // override
   ),
   lightStates: StateTokens(
@@ -195,8 +197,8 @@ const classicPalette = AppPalette(
     goEdge: Color(0xFF05574A), // st-go-shadow
     stop: Color(0xFFBE3440), // st-stop
     stopEdge: Color(0xFF942631), // st-stop-shadow
-    // derived: st-ready-ink
-    onAction: Color(0xFFFFFFFF),
+    onGo: Color(0xFFFFFFFF), // st-go-ink
+    onStop: Color(0xFFFFFFFF), // st-stop-ink
     recording: Color(0xFFFF6B6B), // override
   ),
 );
@@ -229,8 +231,8 @@ const newsprintPalette = AppPalette(
     warning: Color(0xFFF0B13C), // warning
     warningSubtle: Color(0x1FF0B13C), // warning-subtle
     danger: Color(0xFFFF5A6A), // danger
-    // derived: danger, deepened until on-accent reads 4.5:1 on it
-    dangerDeep: Color(0xFFCC4855),
+    dangerDeep: Color(0xFFD7193A), // danger-fill
+    onDanger: Color(0xFFFFFFFF), // on-danger
     dangerSubtle: Color(0x1FFF5A6A), // danger-subtle
     info: Color(0xFF5CB6FF), // info
     infoSubtle: Color(0x1F5CB6FF), // info-subtle
@@ -255,15 +257,13 @@ const newsprintPalette = AppPalette(
     liveSubtle: Color(0x1F3F5F00), // live-subtle
     liveFill: Color(0xFF0D0D0D), // live-fill
     onLive: Color(0xFFC5FF2E), // on-live
-    // success; AA: #127a45 deepened for 4.5:1 on successSubtle
-    success: Color(0xFF117542),
-    successSubtle: Color(0x1A127A45), // success-subtle
-    // warning; AA: #946000 deepened for 4.5:1 on warningSubtle
-    warning: Color(0xFF8D5B00),
-    warningSubtle: Color(0x1A946000), // warning-subtle
+    success: Color(0xFF117542), // success
+    successSubtle: Color(0x1A117542), // success-subtle
+    warning: Color(0xFF8D5B00), // warning
+    warningSubtle: Color(0x1A8D5B00), // warning-subtle
     danger: Color(0xFFC8102E), // danger
-    // derived: danger, deepened until on-accent reads 4.5:1 on it
-    dangerDeep: Color(0xFFC8102E),
+    dangerDeep: Color(0xFFC8102E), // danger-fill
+    onDanger: Color(0xFFFFFFFF), // on-danger
     dangerSubtle: Color(0x14C8102E), // danger-subtle
     info: Color(0xFF0A6AA8), // info
     infoSubtle: Color(0x1A0A6AA8), // info-subtle
@@ -330,10 +330,9 @@ const newsprintPalette = AppPalette(
     goEdge: Color(0xFF05574A), // st-go-shadow
     stop: Color(0xFFBE3440), // st-stop
     stopEdge: Color(0xFF942631), // st-stop-shadow
-    // derived: st-ready-ink
-    onAction: Color(0xFFFFFFFF),
-    // derived: the dark theme's st-problem-deep
-    recording: Color(0xFFEF6B6B),
+    onGo: Color(0xFFFFFFFF), // st-go-ink
+    onStop: Color(0xFFFFFFFF), // st-stop-ink
+    recording: Color(0xFFFF8F8F), // st-recording
   ),
   lightStates: StateTokens(
     start: StateColors(
@@ -394,10 +393,9 @@ const newsprintPalette = AppPalette(
     goEdge: Color(0xFF05574A), // st-go-shadow
     stop: Color(0xFFBE3440), // st-stop
     stopEdge: Color(0xFF942631), // st-stop-shadow
-    // derived: st-ready-ink
-    onAction: Color(0xFFFFFFFF),
-    // derived: the dark theme's st-problem-deep
-    recording: Color(0xFFEF6B6B),
+    onGo: Color(0xFFFFFFFF), // st-go-ink
+    onStop: Color(0xFFFFFFFF), // st-stop-ink
+    recording: Color(0xFFFF8F8F), // st-recording
   ),
 );
 

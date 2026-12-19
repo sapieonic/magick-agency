@@ -132,7 +132,7 @@ a.tile:focus-visible {
   padding: 0 24px;
   border-radius: var(--radius-lg);
   background: var(--st-go);
-  color: var(--st-ready-ink);
+  color: var(--st-go-ink);
   box-shadow: 0 4px 0 var(--st-go-shadow);
   font-family: var(--font-display);
   font-size: 20px;

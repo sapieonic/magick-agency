@@ -158,8 +158,10 @@ most 50 per supervisor per account.
 | A split of the shift | 100% stacked bar per agent; waiting in grey |
 
 Drawn in SVG in the console, as `AgentBucketChart` is; no chart library. Agent colours are the
-first three categorical slots; activity colours are a separate set, so a colour never means both a
-person and an activity. The band and median are the roster benchmark's method
+first three categorical slots, held by every palette as the tokens `series-1`, `series-2` and
+`series-3` (blue, orange, aqua; `docs/theming.md` §2), with CP1's validated values copied whole, so
+a palette never retunes one of them alone; activity colours are a separate set, so a colour never
+means both a person and an activity. The band and median are the roster benchmark's method
 (`cohortPercentiles`, `percentile_cont`, which the roster's benchmark calls too), over the
 campaign's agents who clear the metric's floor, not a second percentile implementation.
 

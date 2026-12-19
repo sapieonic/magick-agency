@@ -255,8 +255,8 @@
   justify-content: center;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--danger);
-  color: var(--bg-secondary);
+  background: var(--danger-fill);
+  color: var(--on-danger);
   font-size: 12px;
   font-weight: 700;
 }
@@ -386,8 +386,8 @@
 }
 
 .attentionRow[data-tone='danger'] .rowIcon {
-  background: var(--danger);
-  color: var(--bg-secondary);
+  background: var(--danger-fill);
+  color: var(--on-danger);
 }
 
 .attentionRow[data-tone='warning'] .rowIcon {
@@ -886,8 +886,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  background: var(--danger);
-  color: var(--bg-secondary);
+  background: var(--danger-fill);
+  color: var(--on-danger);
 }
 
 /* The message dialog and the hand-off dialog. */

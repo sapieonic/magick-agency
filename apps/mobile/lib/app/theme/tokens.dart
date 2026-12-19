@@ -24,10 +24,10 @@ export 'palette.dart';
 /// accent text is lighter than its fill), so a fill never takes the text colour.
 ///
 /// Contrast (WCAG AA, 4.5:1 for text): each status colour, and [live], is read as text on its own
-/// tint (the call bands, the queued break, the banners), so the generator deepens the text colour
-/// where the web's pair would fall short on a phone; the tints keep the web's values. White on
-/// a filled [danger] can fall short too, so filled destructive buttons use [dangerDeep]. The app's
-/// contrast test checks every palette in both themes.
+/// tint (the call bands, the queued break, the banners), and each label on its fill; the palette
+/// source meets every such pair (the generator refuses one that does not). [danger] is tuned as
+/// text, so filled destructive buttons use [dangerDeep] with [onDanger] on it. The app's contrast
+/// test checks every palette in both themes.
 @immutable
 class AppTokens extends ThemeExtension<AppTokens> {
   const AppTokens({
@@ -53,6 +53,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.warningSubtle,
     required this.danger,
     required this.dangerDeep,
+    required this.onDanger,
     required this.dangerSubtle,
     required this.info,
     required this.infoSubtle,
@@ -77,7 +78,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// A filled accent control (the primary button, the avatar); [onAccent] on it.
   final Color accentFill;
 
-  /// Text and icons on [accentFill] and on [dangerDeep].
+  /// Text and icons on [accentFill].
   final Color onAccent;
 
   /// What is live, as a dot, line or text on the page.
@@ -93,9 +94,12 @@ class AppTokens extends ThemeExtension<AppTokens> {
   final Color warningSubtle;
   final Color danger;
 
-  /// The danger FILL, for [onAccent] on it: [danger] is tuned as text on the background and can
-  /// be too light a ground for white.
+  /// The danger FILL (the web's `danger-fill`), with [onDanger] on it: [danger] is tuned as text
+  /// on the background and can be too light a ground for a label.
   final Color dangerDeep;
+
+  /// Text and icons on [dangerDeep] (the web's `on-danger`).
+  final Color onDanger;
   final Color dangerSubtle;
   final Color info;
   final Color infoSubtle;
@@ -133,6 +137,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       warningSubtle: c(warningSubtle, other.warningSubtle),
       danger: c(danger, other.danger),
       dangerDeep: c(dangerDeep, other.dangerDeep),
+      onDanger: c(onDanger, other.onDanger),
       dangerSubtle: c(dangerSubtle, other.dangerSubtle),
       info: c(info, other.info),
       infoSubtle: c(infoSubtle, other.infoSubtle),
@@ -221,7 +226,8 @@ class StateTokens extends ThemeExtension<StateTokens> {
     required this.goEdge,
     required this.stop,
     required this.stopEdge,
-    required this.onAction,
+    required this.onGo,
+    required this.onStop,
     required this.recording,
   });
 
@@ -239,8 +245,11 @@ class StateTokens extends ThemeExtension<StateTokens> {
   final Color stop;
   final Color stopEdge;
 
-  /// Text on [go] and [stop], and the ink fallback for anything drawn on a band.
-  final Color onAction;
+  /// Text and icons on [go] (the web's `st-go-ink`).
+  final Color onGo;
+
+  /// Text and icons on [stop] (the web's `st-stop-ink`).
+  final Color onStop;
 
   /// The "Recorded" dot on the call band (the same in both themes, as the band is).
   final Color recording;

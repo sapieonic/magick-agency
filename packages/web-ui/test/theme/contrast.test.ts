@@ -17,6 +17,8 @@ import { contrast } from './colour';
 interface Pair {
   fg: TokenName;
   bg: TokenName;
+  /** The opaque ground a translucent `bg` is laid over (default `bg-secondary`). */
+  over?: TokenName;
 }
 
 const GROUNDS: TokenName[] = ['bg-primary', 'bg-secondary', 'bg-tertiary', 'bg-elevated'];
@@ -30,7 +32,20 @@ const PAIRS: Pair[] = [
   { fg: 'live', bg: 'bg-primary' },
   { fg: 'live', bg: 'bg-secondary' },
   ...(['success', 'warning', 'danger', 'info'] as TokenName[]).map((fg) => ({ fg, bg: 'bg-secondary' as TokenName })),
+  // Each status as text on its own tint (a badge, a banner, the app's call bands), the tint laid
+  // over the page and over a card.
+  ...(['success', 'warning', 'danger', 'info'] as TokenName[]).flatMap((fg) =>
+    (['bg-primary', 'bg-secondary'] as TokenName[]).map((over) => ({ fg, bg: `${fg}-subtle` as TokenName, over })),
+  ),
+  // Labels on the filled status controls and the station's buttons.
+  { fg: 'on-danger', bg: 'danger-fill' },
+  { fg: 'on-danger', bg: 'danger-fill-hover' },
+  { fg: 'on-success', bg: 'success-fill' },
+  { fg: 'st-go-ink', bg: 'st-go' },
+  { fg: 'st-stop-ink', bg: 'st-stop' },
 ];
+
+const pairKey = ({ fg, bg, over }: Pair) => `${fg} on ${bg}${over ? ` over ${over}` : ''}`;
 
 const MIN = 4.5;
 
@@ -52,6 +67,16 @@ const KNOWN_SHORTFALLS: Record<string, readonly string[]> = {
     'light: success on bg-secondary',
     'light: warning on bg-secondary',
     'light: info on bg-secondary',
+    // The same three, and danger, on their own tints: 2.86 to 4.12. (The app's classic keeps
+    // deeper values of its own for these, `OVERRIDES` in tooling/palette-dart.mjs.)
+    'light: success on success-subtle over bg-primary',
+    'light: success on success-subtle over bg-secondary',
+    'light: warning on warning-subtle over bg-primary',
+    'light: warning on warning-subtle over bg-secondary',
+    'light: danger on danger-subtle over bg-primary',
+    'light: danger on danger-subtle over bg-secondary',
+    'light: info on info-subtle over bg-primary',
+    'light: info on info-subtle over bg-secondary',
   ],
 };
 
@@ -59,9 +84,9 @@ function failures(palette: Palette): Array<{ key: string; ratio: number }> {
   const out: Array<{ key: string; ratio: number }> = [];
   for (const mode of THEME_MODES as readonly ThemeMode[]) {
     const t = palette[mode];
-    for (const { fg, bg } of PAIRS) {
-      const ratio = contrast(t[fg], t[bg], t['bg-secondary']);
-      if (ratio < MIN) out.push({ key: `${mode}: ${fg} on ${bg}`, ratio: Math.round(ratio * 100) / 100 });
+    for (const pair of PAIRS) {
+      const ratio = contrast(t[pair.fg], t[pair.bg], t[pair.over ?? 'bg-secondary']);
+      if (ratio < MIN) out.push({ key: `${mode}: ${pairKey(pair)}`, ratio: Math.round(ratio * 100) / 100 });
     }
   }
   return out;

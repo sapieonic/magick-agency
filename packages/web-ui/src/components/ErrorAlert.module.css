@@ -39,10 +39,9 @@
   transition: all var(--transition);
 }
 
-/* Filled on hover, the label knocked out in the card colour: 4.6:1 or better on
-   `--danger` in every palette and theme, where white is about 3:1 in dark. */
+/* Filled on hover: the palette's danger fill and its own label (4.5:1 or better). */
 .retryButton:hover {
-  background: var(--danger);
-  color: var(--bg-secondary);
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border-color: var(--danger-fill);
 }

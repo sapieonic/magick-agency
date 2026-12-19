@@ -297,14 +297,12 @@ a:focus-visible,
   border: 1px solid var(--danger-border);
 }
 
-/* Filled on hover. The label is the card colour knocked out of the fill, not a
-   white: white on the light danger of a dark theme is about 3:1, while
-   `--bg-secondary` on `--danger` is 4.6:1 or better in every palette and theme
-   (ink on coral in dark, paper on red in light). */
+/* Filled on hover: the palette's danger fill and its own label (4.5:1 or better,
+   test/theme/contrast.test.ts). `--danger` is tuned as text, not as a ground. */
 .btn-danger:hover:not(:disabled) {
-  background: var(--danger);
-  color: var(--bg-secondary);
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border-color: var(--danger-fill);
 }
 
 .btn-danger:active:not(:disabled) {

@@ -8,26 +8,19 @@
   activity set, so a colour never means both a person and an activity. The team is never a
   colour: a grey band (the middle half) and a grey line (the median).
 
-  ── Palette tokens, except the three agent slots ───────────────────────────
-  The team, the band, the whisker and the activity set are palette tokens (B29, docs/theming.md),
-  so they follow the palette and the theme with no block of their own. The activity set is the
-  ink: on a call the full ink, choosing an outcome the muted ink, waiting a pale grey, and a
-  break the station's own break colour (with its ink), so it reads as the station showed it.
-
-  The three agent slots are the one literal set left in this sheet (allow-listed in
-  `__tests__/colourLiterals.test.ts`): they were checked as a set for colour blindness (CP1), and
-  the contract has no blue or aqua chart series to hold them yet. Until it does they are defined
-  three times, as before:
-    1. bare `:root`: this app's `:root` is DARK, so it holds the dark steps;
-    2. `prefers-color-scheme: light` guarded by `:root:not([data-theme='dark'])`, the frame
-       before ThemeProvider stamps the attribute;
-    3. `[data-theme='light']`, the reader's choice (AS14: light unless they chose dark).
+  ── Palette tokens only ─────────────────────────────────────────────────────
+  Every colour here is a palette token (B29, docs/theming.md), so it follows the palette and the
+  theme with no block of its own. The three agent slots are the palette's `--series-1..3`, the
+  CP1-validated set (copied whole into every palette, never retuned one by one). The team, the
+  band, the whisker and the activity set are the ink: on a call the full ink, choosing an outcome
+  the muted ink, waiting a pale grey, and a break the station's own break colour (with its ink),
+  so it reads as the station showed it.
 */
 
 :root {
-  --cmp-agent-1: #3987e5;
-  --cmp-agent-2: #d95926;
-  --cmp-agent-3: #199e70;
+  --cmp-agent-1: var(--series-1);
+  --cmp-agent-2: var(--series-2);
+  --cmp-agent-3: var(--series-3);
   --cmp-team: var(--text-muted);
   --cmp-band: color-mix(in srgb, var(--text-muted) 16%, transparent);
   --cmp-whisker: color-mix(in srgb, var(--text-primary) 60%, transparent);
@@ -39,20 +32,6 @@
   --cmp-act-choose-ink: var(--bg-secondary);
   --cmp-act-break-ink: var(--st-break-ink);
   --cmp-act-wait-ink: var(--text-primary);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) {
-    --cmp-agent-1: #2a78d6;
-    --cmp-agent-2: #eb6834;
-    --cmp-agent-3: #1baf7a;
-  }
-}
-
-[data-theme='light'] {
-  --cmp-agent-1: #2a78d6;
-  --cmp-agent-2: #eb6834;
-  --cmp-agent-3: #1baf7a;
 }
 
 /* ── Page ─────────────────────────────────────────────────────────────────── */

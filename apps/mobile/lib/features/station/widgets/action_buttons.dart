@@ -37,8 +37,8 @@ class MainActionButton extends StatelessWidget {
     final s = context.stateTokens;
     final t = context.tokens;
     final (Color bg, Color fg) = switch (kind) {
-      ActionKind.go => (s.go, s.onAction),
-      ActionKind.stop => (s.stop, s.onAction),
+      ActionKind.go => (s.go, s.onGo),
+      ActionKind.stop => (s.stop, s.onStop),
       ActionKind.rest => (s.onBreak.band, s.onBreak.ink),
       ActionKind.plain => (t.bgTertiary, t.textPrimary),
     };

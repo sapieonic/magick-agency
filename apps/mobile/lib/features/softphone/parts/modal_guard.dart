@@ -79,7 +79,7 @@ Future<bool> softphoneConfirm(
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: Text(cancel)),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            style: danger ? FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onAccent) : null,
+            style: danger ? FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onDanger) : null,
             child: Text(confirm),
           ),
         ],

@@ -33,44 +33,12 @@ interface Allowed {
   reason: string;
 }
 
-const SCRIM = 'A modal scrim: black at 60% darkens the page under a dialog in either theme. No `--scrim` token yet.';
-
 const ALLOWED: readonly Allowed[] = [
   ...['#4285F4', '#34A853', '#FBBC05', '#EA4335'].map((literal) => ({
     file: 'components/agency/GoogleMark.tsx',
     literal,
     reason: 'Google’s own four-colour mark on “Continue with Google”: another company’s logo, never themed.',
   })),
-  ...['#3987e5', '#d95926', '#199e70', '#2a78d6', '#eb6834', '#1baf7a'].map((literal) => ({
-    file: 'components/agency/compare/Compare.module.css',
-    literal,
-    reason:
-      'The three agent slots of Compare agents, checked as a set for colour blindness (CP1) in each theme. '
-      + 'The contract has no blue or aqua chart series to hold them (proposed: chart tokens).',
-  })),
-  {
-    file: 'components/agency/station/Station.module.css',
-    literal: '#ff8f8f',
-    reason: 'The recording dot on the on-call band, which is one colour in both themes; no token is a light red for a band (proposed: `st-recording`).',
-  },
-  {
-    file: 'components/agency/station/Station.module.css',
-    literal: 'black',
-    reason: 'Shades `--accent-fill` for the brand button’s pressed edge (`color-mix(… black)`), as `st-go-shadow` is st-go’s; a shade is not a hue (proposed: `accent-fill-shadow`).',
-  },
-  {
-    file: 'pages/campaigns/agency/CampaignBuilderPage.module.css',
-    literal: 'black',
-    reason: 'Deepens `--success` into a fill white reads on (CS15, `color-mix(… black)`); a shade is not a hue (proposed: `success-fill`).',
-  },
-  ...[
-    'components/common/GlobalSearch.module.css',
-    'components/layout/ConsoleLayout.module.css',
-    'components/agency/AgencyRetryDialog.module.css',
-    'components/agency/MyContactsPanel.module.css',
-    'components/agency/station/Station.module.css',
-    'pages/settings/AnalysisProfilesPage.module.css',
-  ].map((file) => ({ file, literal: 'rgba(0, 0, 0, 0.6)', reason: SCRIM })),
   {
     file: 'pages/auth/LoginPage.module.css',
     literal: 'rgba(0, 0, 0, 0.18)',

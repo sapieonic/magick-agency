@@ -19,7 +19,8 @@ packages/web-ui/src/theme/
   palettes/classic.ts  one palette per file: { id, name, description, shape, dark, light }.
   palettes/newsprint.ts    Only `import type`, so Node loads them without a bundler.
   palettes/index.ts    the registry: PALETTES, DEFAULT_PALETTE_ID ('newsprint'), getPalette().
-  derive.ts            what is derived, not stored: the radius scale, the accent glow, withAlpha.
+  derive.ts            what is derived, not stored: the radius scale, the accent glow, withAlpha,
+                       shade (a brand accent's pressed edge).
   css.ts               paletteCss(palette) → CSS text; applyPalette(id) → <style id="palette">.
   index.ts             the public entry, `@magick-agency/web-ui/theme`.
 ```
@@ -54,13 +55,13 @@ colour it is (the chart series are the one exception, named by hue as a legend n
 |---|---|---|
 | ground | `bg-primary`, `bg-secondary`, `bg-tertiary`, `bg-elevated`, `page-wash` | the page, cards, trays, hover rows and popovers; `page-wash` an image over the page (`none` for plain) |
 | text | `text-primary`, `text-secondary`, `text-muted` | body, labels, hints; each 4.5:1 on every ground |
-| accent | `accent`, `accent-hover`, `accent-subtle`, `accent-glow`, `accent-fill`, `on-accent`, `accent-gradient`, `button-primary-bg`, `wordmark-gradient`, `gradient-surface` | what the product is CALLED. `accent` is the accent as text or a line (links, active nav, focus; 4.5:1 on surfaces); `accent-fill` the colour of a filled control with `on-accent` its label; `accent-gradient` the accent as an image behind `on-accent`; `wordmark-gradient` the product name clipped to text |
+| accent | `accent`, `accent-hover`, `accent-subtle`, `accent-glow`, `accent-fill`, `on-accent`, `accent-fill-shadow`, `accent-gradient`, `button-primary-bg`, `wordmark-gradient`, `gradient-surface` | what the product is CALLED. `accent` is the accent as text or a line (links, active nav, focus; 4.5:1 on surfaces); `accent-fill` the colour of a filled control with `on-accent` its label; `accent-fill-shadow` the pressed edge under a raised accent button (the fill a shade darker, as `st-go-shadow` is `st-go`'s); `accent-gradient` the accent as an image behind `on-accent`; `wordmark-gradient` the product name clipped to text |
 | live | `live`, `live-subtle`, `live-faint`, `live-glow`, `live-gradient`, `live-fill`, `on-live` | what the platform is DOING: live dots, progress while dialling, live rows, the listen meter. `live` as a dot or text on the page; `live-fill` with `on-live` a live chip |
-| status | `success`, `warning`, `danger`, `info` and their `-subtle`; `danger-hover`, `danger-border` | status, validation, errors; luminance-matched, each 4.5:1 on a card |
+| status | `success`, `warning`, `danger`, `info` and their `-subtle`; `danger-border`; `danger-fill`, `danger-fill-hover`, `on-danger`; `success-fill`, `on-success` | status, validation, errors; luminance-matched. Each status colour is TEXT: 4.5:1 on a card, and on its own `-subtle` tint over the page and over a card (badges, banners, the app's call bands). A filled status control never takes the text colour: `danger-fill` (and its hover) with `on-danger` for a filled destructive control or count, `success-fill` with `on-success` for a filled go-ahead (Start campaign) |
 | border | `border`, `border-light`, `border-strong`, `border-focus` | rules, row lines, strong edges, focus |
-| chart | `teal`, `orange` | categorical series and categories |
-| elevation | `shadow-sm`, `shadow-md`, `shadow-lg` | neutral shadows for what floats |
-| station | `st-<state>`, `-ink`, `-soft`, `-deep` for nine states; `st-go`, `st-stop` and their `-shadow`s; `st-break-shadow` | the agent station's states (AS1); today the same in every palette |
+| chart | `series-1`, `series-2`, `series-3`; `teal`, `orange` | `series-1..3` an ordered set for up to three things side by side (Compare agents' agent slots: blue, orange, aqua), checked together for colour blindness (CP1, `compare-agents.md`): a palette copies the set whole or validates a new set of three, never retunes one; `teal` and `orange` named categories and series |
+| elevation | `shadow-sm`, `shadow-md`, `shadow-lg`, `scrim` | neutral shadows for what floats; `scrim` the wash over the page behind a dialog, a drawer or the phone menu (a lighter one is `color-mix(in srgb, var(--scrim) 75%, transparent)`) |
+| station | `st-<state>`, `-ink`, `-soft`, `-deep` for nine states; `st-go`, `st-stop` with their `-ink` (the label) and `-shadow` (the pressed edge); `st-break-shadow`; `st-recording` | the agent station's states (AS1); `st-recording` the "Recorded" dot on the on-call band, one colour in both themes as the band is. Today the same in every palette |
 
 Derived by the emitter, not stored: `--radius`, `--radius-lg`, `--radius-xl`, `--radius-2xl` (from
 `shape.radius`, ×1, ×1.5, ×2, ×2.5) and `--shadow-glow`, `--shadow-glow-strong` (from
@@ -73,24 +74,54 @@ Rules a value must keep:
   image: a solid is `linear-gradient(c, c)`, nothing is `none`.
 - A value may read another contract token, `var(--accent-fill)`; tooling resolves it.
 - No `;` or braces in a value.
-- `on-accent` should be white or near it: the checkbox tick is a white SVG.
+- `on-accent` need not be white: the checkbox tick and dash are SVG masks painted in
+  `on-accent`, so any colour that reads 4.5:1 on `accent-fill` works.
 
-Consumers: a filled control uses `accent-fill` with `on-accent`, never `accent` with a literal
-white (the two are one colour in classic and two in Newsprint, where the text blue is lighter than
-the fill blue). Accent text and outlines use `accent` / `accent-hover`.
+Consumers: a filled control uses a fill token with its own label, never a text colour with a
+literal white, nor the ground knocked out as the label:
+
+- `accent-fill` with `on-accent` (the two accent tokens are one colour in classic and two in
+  Newsprint, where the text blue is lighter than the fill blue). Accent text and outlines use
+  `accent` / `accent-hover`.
+- `danger-fill` with `on-danger`, `danger-fill-hover` on hover: `.btn-danger` on hover, the confirm
+  dialog's danger button, the error alert's Retry on hover, hold-to-end, the soft phone's hang-up,
+  the live floor's help counts and badges. `danger` is coral text in dark themes, too light a ground
+  for white; classic keeps it as its fill with the card colour as the label, Newsprint fills a
+  pigment red under white.
+- `success-fill` with `on-success`: Start campaign (CS15).
+- `st-go` with `st-go-ink`, `st-stop` with `st-stop-ink`: the station's buttons (console and app).
+
+A darker edge or a lighter scrim is a token or a `color-mix()` of one with `transparent`, never a
+`color-mix()` with `black`: a mix with a named colour is a literal the guards refuse.
 
 ## 3. The guards
 
+No app paints a colour of its own. Each guard below fails a change that does:
+
+- **Colour literals, one guard per web package**, each over its own `src/` (CI scopes a suite by
+  what it reads): `packages/web-ui/test/noColourLiterals.test.ts` (the palettes themselves left
+  out), `apps/super-admin/src/__tests__/noColourLiterals.test.ts` and
+  `apps/console/src/__tests__/colourLiterals.test.ts` (which also refuses a fixed `border-radius`
+  of 4px or more). A hex, `rgb()`/`hsl()`, or a named colour in a colour property fails, and so a
+  gradient or a `color-mix()` built with one. Each has an `ALLOWED` list, exact both ways, with a
+  reason per entry; what is left is not a palette's: the India tricolour and its hairline, the
+  black of an SVG or `mask-image` used only for its alpha, and Google's own logo. The super-admin
+  console's list is empty.
+- **The app's generated colours**: `node tooling/palette-dart.mjs --check` (the Mobile workflow)
+  fails when `palettes.g.dart` is stale, and the generator refuses a palette whose pairs the app
+  draws text with fall under 4.5:1 (§7).
 - `pnpm lint`: `Tokens` is a closed record, so a palette missing a token, or with one the contract
   does not have, does not compile.
 - `packages/web-ui/test/theme/palettes.test.ts`: every palette × theme has every token and nothing
   else (at run time too); image tokens stay images; `var()` reads only contract tokens; live is not
   the orange series; every file in `palettes/` is registered under its own id; Newsprint is flat and
   keeps AS1's station colours; the palette files import only types, and plain `node` loads the
-  registry to the same values.
+  registry to the same values; Newsprint keeps classic's CP1 chart series.
 - `test/theme/contrast.test.ts`: WCAG contrast for the pairs that carry meaning (text on every
   ground, accent text on the surfaces, `on-accent` on `accent-fill`, `on-live` on `live-fill`,
-  live on the page, each status on a card) at 4.5:1. A palette meets them all unless the test's
+  live on the page, each status on a card and on its own tint over the page and over a card,
+  `on-danger` on `danger-fill` and `danger-fill-hover`, `on-success` on `success-fill`,
+  `st-go-ink` on `st-go`, `st-stop-ink` on `st-stop`) at 4.5:1. A palette meets them all unless the test's
   `KNOWN_SHORTFALLS` lists the pair, and that list is exact both ways. Only classic has entries.
 - `test/theme/css.test.ts`: the emitted CSS (both blocks, every token, order, radius, glow),
   `applyPalette` (idempotent, before the brand's `<style>`, refuses an unknown id), and that
@@ -102,6 +133,8 @@ the fill blue). Accent text and outlines use `accent` / `accent-hover`.
 
 1. Copy `palettes/newsprint.ts` to `palettes/<id>.ts`; set `id`, `name`, `description`, `shape`,
    and every value in `dark` and `light`. Import only `type Palette`.
+   Keep `series-1..3` as they are unless you validate a new set of three for colour blindness
+   (CP1), and the station's `st-*` as AS1 rules them.
 2. Add it to `PALETTES` in `palettes/index.ts`.
 3. Run `pnpm test` in `packages/web-ui`: the contrast test names any pair under 4.5:1. Fix the
    values; a new palette gets no `KNOWN_SHORTFALLS` entry.
@@ -123,8 +156,10 @@ else (`apps/console/src/brand/index.ts`, `brandCss`).
   the build.
 - `colors` (optional): `accent`, `accentHover`, and optional light-theme pair. When set they
   replace the accent family in both themes: `accent`, `accent-hover`, `accent-subtle`,
-  `accent-glow`, `border-focus` (alpha-derived), `accent-fill` (the accent), `accent-gradient`
-  (accent to hover, at `style.gradientAngle`), and the glow, tinted from the accent. The accent is
+  `accent-glow`, `border-focus` (alpha-derived), `accent-fill` (the accent),
+  `accent-fill-shadow` (the accent 72% mixed with black, `shade()` in `derive.ts`, as the palettes'
+  own were made), `accent-gradient` (accent to hover, at `style.gradientAngle`), and the glow,
+  tinted from the accent. The accent is
   then used as both text and fill, so it must read at 4.5:1 both ways.
 - `style` (optional): `radius` replaces the palette's radius scale; `elevation` its glow;
   `flatButtons` sets `button-primary-bg` to `var(--accent-fill)`; `gradientAngle` applies only to
@@ -173,39 +208,34 @@ workflow's path filter and `MOBILE_PREFIXES` (`tooling/ci-scope.mjs`) include
 
 **The mapping** is one table in the script: `APP_TOKEN_FIELDS` (each `AppTokens` field and the
 token it is), `STATE_TONES` and `STATE_FIELDS` (`st-<state>`, `-ink`, `-soft`, `-deep` into
-`StateColors`; `st-go`, `st-stop` and their `-shadow`s into `go`, `goEdge`, `stop`, `stopEdge`).
-Tokens no Dart field names are not emitted: the images (`*-gradient`, `page-wash`,
-`gradient-surface`, `button-primary-bg`, `wordmark-gradient`), the glows, `live-faint`,
-`danger-hover`, `danger-border`, `border-light`, the chart series, the shadows and
+`StateColors`; `st-go`, `st-go-ink`, `st-go-shadow`, `st-stop`, `st-stop-ink`, `st-stop-shadow`
+and `st-recording` into `go`, `onGo`, `goEdge`, `stop`, `onStop`, `stopEdge`, `recording`). Every
+Dart field has a token of its own: the script derives nothing and writes no colour of its own.
+The fills the app labels are the web's: `dangerDeep` is `danger-fill` with `onDanger` (`on-danger`)
+on it, Material's `error` / `onError`. Tokens no Dart field names are not emitted: the images
+(`*-gradient`, `page-wash`, `gradient-surface`, `button-primary-bg`, `wordmark-gradient`), the
+glows, `live-faint`, `danger-border`, `danger-fill-hover`, `success-fill`, `on-success`,
+`accent-fill-shadow`, `border-light`, the chart series, the shadows, `scrim` and
 `st-break-shadow`. A mapped value must be one colour (hex, `rgb()`/`rgba()`, a solid
 `linear-gradient(c, c)`, or `var(--token)`), or the run fails naming the token. Every generated
-line says where its value came from.
+line says where its value came from (the token, or `override`).
 
 The app keeps the contract's text/fill split: `accent` (text, lines, focus) and `accentFill` with
 `onAccent` (filled controls; Material's `primary`), `live` (dots, text) and `liveFill` with
 `onLive` (the soft phone's Call button). A filled surface never takes the text colour.
 
-**Fields with no token of their own** come from documented rules on the palette's own values
-(`DERIVED` in the script), never from a literal:
-
-| Dart field | Rule |
-|---|---|
-| `dangerDeep` | the danger fill under `on-accent`: `danger` itself when `on-accent` reads 4.5:1 on it, else `danger` moved away from `on-accent` in 1% steps until it does |
-| `StateTokens.onAction` | text on the go and stop buttons: `st-ready-ink` |
-| `StateTokens.recording` | the "Recorded" dot on the call band: the dark theme's `st-problem-deep`, in both themes (a band is the same in both) |
-
 **AA on a phone.** The app draws each status colour, and live, as text on its own `-subtle` tint
-(the call bands, banners, pills). Where that pair is under 4.5:1 over the page or a card, the
-script deepens the text colour (towards black on a light ground, white on a dark one, in 1%
-steps) and keeps the tint; the line says `AA: <source value> deepened`. Newsprint's light
-`success` and `warning` move by a shade this way. Then the script checks every pair the app fills
-(`onAccent` on `accentFill` and `dangerDeep`, `onLive` on `liveFill`, `onAction` on go and stop,
-each status on its tint) and refuses a palette that fails, naming the pair. The app's
-`test/features/station/station_contrast_test.dart` checks the same pairs and the station's states
-for every palette in the registry, in both themes.
+(the call bands, banners, pills), and each label on its fill. The palette source meets every such
+pair (the web's contrast test checks the same status-on-tint pairs), so the script moves no value:
+it checks every pair the app fills (`onAccent` on `accentFill`, `onDanger` on `dangerDeep`,
+`onLive` on `liveFill`, `onGo` on go and `onStop` on stop, each status and live on its tint over
+the page and over a card) and refuses a palette that fails, naming the pair; fix the palette. The
+app's `test/features/station/station_contrast_test.dart` checks the same pairs and the station's
+states for every palette in the registry, in both themes.
 
 **Overrides.** `OVERRIDES` in the script holds exact values per palette and theme, applied last.
-Only classic has any: the app's colours before B29 (some deeper than the web's), so classic
+Only classic has any: the app's colours before B29 (some deeper than the web's: light `success`,
+`warning`, `danger` and `live`, the danger fill under white, the "Recorded" dot), so classic
 generates the old app value for value. A new palette gets none; fix its source instead.
 
 **Shape.** `Radii` is the palette's radius scale, as on the web: `sm`, `md`, `lg`, `xl` are ×1,

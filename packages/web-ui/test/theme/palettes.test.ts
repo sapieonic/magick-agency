@@ -124,6 +124,14 @@ describe('newsprint', () => {
     }
   });
 
+  it('keeps the CP1-validated chart series exactly as classic has them (a set, never retuned alone)', () => {
+    for (const mode of THEME_MODES) {
+      for (const name of ['series-1', 'series-2', 'series-3'] as const) {
+        expect(newsprint[mode][name], `${mode} --${name}`).toBe(PALETTES.classic[mode][name]);
+      }
+    }
+  });
+
   it('keeps the agent station states exactly as AS1 rules them (same as classic)', () => {
     for (const mode of THEME_MODES) {
       for (const name of TOKEN_GROUPS.station) {

@@ -44,7 +44,7 @@ class SoftphoneStatusBand extends ConsumerWidget {
       action = FilledButton(
         key: const Key('softphone-reconnect'),
         onPressed: s.busy != SoftphoneSessionBusy.none ? null : () => ref.read(softphoneActionsProvider).reconnect(),
-        style: FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onAccent),
+        style: FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onDanger),
         child: const Text(SoftphoneCopy.reconnect),
       );
     } else if (s.link == StationLink.superseded) {

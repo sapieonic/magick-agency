@@ -104,7 +104,7 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.help[data-open='true'] { background: var(--st-stop); color: var(--st-problem-ink); }
+.help[data-open='true'] { background: var(--st-stop); color: var(--st-stop-ink); }
 .help[aria-disabled='true'] { cursor: progress; }
 
 .moreButton {
@@ -195,9 +195,8 @@
   background: color-mix(in srgb, currentColor 20%, transparent);
   white-space: nowrap;
 }
-/* The recording dot sits on the on-call band, which is one colour in both themes; no token is a
-   light red for a band yet (allow-listed in colourLiterals.test.ts). */
-.recDot { width: 10px; height: 10px; border-radius: 50%; background: #ff8f8f; box-shadow: 0 0 0 3px color-mix(in srgb, #ff8f8f 35%, transparent); flex: none; }
+/* The recording dot sits on the on-call band, which is one colour in both themes, as the dot is. */
+.recDot { width: 10px; height: 10px; border-radius: 50%; background: var(--st-recording); box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-recording) 35%, transparent); flex: none; }
 .dots { display: inline-flex; gap: 6px; margin-left: 8px; }
 .dots i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; animation: stDots 1.2s infinite ease-in-out; }
 .dots i:nth-child(1) { animation-delay: 0s; }
@@ -331,13 +330,12 @@
 }
 .btn small { font-family: inherit; font-weight: 600; color: var(--text-muted); }
 .btnBig { min-height: 68px; padding: 0 30px; font-size: 22px; font-weight: 800; border-radius: var(--radius-xl); border: 0; }
-.btnGo { background: var(--st-go); color: var(--st-ready-ink); box-shadow: 0 4px 0 var(--st-go-shadow); }
-.btnStop { background: var(--st-stop); color: var(--st-problem-ink); box-shadow: 0 4px 0 var(--st-stop-shadow); }
+.btnGo { background: var(--st-go); color: var(--st-go-ink); box-shadow: 0 4px 0 var(--st-go-shadow); }
+.btnStop { background: var(--st-stop); color: var(--st-stop-ink); box-shadow: 0 4px 0 var(--st-stop-shadow); }
 .btnStopOutline { border-color: var(--st-stop); color: var(--st-problem-deep); }
 .btnBreak { background: var(--st-break); color: var(--st-break-ink); box-shadow: 0 4px 0 var(--st-break-shadow); }
-/* Its pressed edge is the fill a shade darker, as st-go-shadow is st-go's: `--accent-hover` is a
-   lighter blue in Newsprint's dark theme and drew a pale lip under a dark button. */
-.btnBrand { background: var(--accent-fill); color: var(--on-accent); box-shadow: 0 4px 0 color-mix(in srgb, var(--accent-fill) 72%, black); }
+/* Its pressed edge is the fill a shade darker, as st-go-shadow is st-go's. */
+.btnBrand { background: var(--accent-fill); color: var(--on-accent); box-shadow: 0 4px 0 var(--accent-fill-shadow); }
 .btnQuiet { border-color: transparent; background: transparent; color: var(--text-secondary); font-weight: 600; }
 .btnOn { background: var(--st-break-soft); border-color: var(--st-break); color: var(--st-break-deep); }
 .chipClose { display: inline-grid; place-items: center; width: 48px; height: 48px; margin: -6px -14px -6px 0; border: 0; border-radius: var(--radius); background: transparent; color: inherit; cursor: pointer; }
@@ -362,7 +360,7 @@
 .btnBreak .key { background: color-mix(in srgb, var(--st-break-ink) 14%, transparent); color: var(--st-break-ink); }
 
 /* The hold-to-end button: HoldToConfirmButton's mechanism, this station's size and words. */
-.endCall { min-height: 68px !important; height: 68px !important; min-width: 260px; padding: 0 30px !important; font-family: var(--font-display); font-size: 22px !important; font-weight: 800 !important; border-radius: var(--radius-xl) !important; background: var(--st-stop) !important; box-shadow: 0 4px 0 var(--st-stop-shadow); }
+.endCall { min-height: 68px !important; height: 68px !important; min-width: 260px; padding: 0 30px !important; font-family: var(--font-display); font-size: 22px !important; font-weight: 800 !important; border-radius: var(--radius-xl) !important; background: var(--st-stop) !important; color: var(--st-stop-ink) !important; box-shadow: 0 4px 0 var(--st-stop-shadow); }
 .endCallWrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 
 /* ── Customer card ── */
@@ -534,8 +532,8 @@
 .pick[aria-pressed='true'], .pick[aria-checked='true'] { border: 3px solid var(--st-go); background: var(--st-ready-soft); }
 .pick[aria-pressed='true'] .pickIcon, .pick[aria-checked='true'] .pickIcon { background: var(--bg-secondary); }
 .pick[aria-pressed='true'][data-stop='true'] { border-color: var(--st-stop); background: var(--st-problem-soft); }
-.tick { position: absolute; top: -12px; right: -12px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--st-go); color: var(--st-ready-ink); border: 3px solid var(--bg-secondary); }
-.pick[data-stop='true'] .tick { background: var(--st-stop); }
+.tick { position: absolute; top: -12px; right: -12px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--st-go); color: var(--st-go-ink); border: 3px solid var(--bg-secondary); }
+.pick[data-stop='true'] .tick { background: var(--st-stop); color: var(--st-stop-ink); }
 .pick[aria-disabled='true'] { opacity: 0.55; cursor: default; }
 .pick[data-icon='rupee'] { --st-soft-c: var(--st-ready-soft); --st-deep-c: var(--st-ready-deep); }
 .pick[data-icon='clock'], .pick[data-icon='calendar'] { --st-soft-c: var(--st-coming-soft); --st-deep-c: var(--st-coming-deep); }
@@ -663,7 +661,7 @@
 .clock[data-over='true'] .num { color: var(--st-over-deep); }
 
 /* ── Dialogs ── */
-.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; padding: 24px; }
+.scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: grid; place-items: center; padding: 24px; }
 .dialog { width: 100%; max-width: 880px; background: var(--bg-secondary); color: var(--text-primary); border-radius: var(--radius-2xl); padding: 32px; box-shadow: var(--shadow-lg); max-height: calc(100vh - 48px); overflow: auto; }
 .dialogSm { max-width: 600px; }
 .dialog h2 { display: flex; align-items: center; gap: 14px; font-family: var(--font-display); font-size: 32px; font-weight: 800; margin: 0 0 8px; letter-spacing: -0.01em; }
@@ -792,7 +790,7 @@
 .scriptStep[data-state='done'] .scriptText { text-decoration: line-through; color: var(--text-muted); }
 .scriptNumber { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 800; font-size: 15px; }
 .scriptStep[data-state='current'] .scriptNumber { background: var(--st); color: var(--st-ink-c); }
-.scriptStep[data-state='done'] .scriptNumber { background: var(--st-go); color: var(--st-ready-ink); }
+.scriptStep[data-state='done'] .scriptNumber { background: var(--st-go); color: var(--st-go-ink); }
 .scriptText { padding-top: 3px; min-width: 0; overflow-wrap: anywhere; }
 /*
   AS19: a key this customer has no value for, "Due date not given": set apart on its own grey

@@ -45,6 +45,7 @@ describe('brand module', () => {
     expect(css).toContain('--accent-subtle:rgba(17, 34, 51, 0.12);');
     expect(css).toContain('--border-focus:rgba(17, 34, 51, 0.5);');
     expect(css).toContain('--accent-fill:#112233;');
+    expect(css).toContain('--accent-fill-shadow:#0c1825;');
 
     // Light block uses the light accent + light alphas (proves the cascade fix).
     expect(css).toContain("[data-theme='light']{");
@@ -94,7 +95,7 @@ describe('brand module', () => {
     const css = brandCss(classicBrand);
     const { dark, light } = PALETTES.classic;
     for (const [mode, tokens] of [['dark', dark], ['light', light]] as const) {
-      for (const name of ['accent', 'accent-hover', 'accent-subtle', 'accent-glow', 'border-focus', 'accent-fill'] as const) {
+      for (const name of ['accent', 'accent-hover', 'accent-subtle', 'accent-glow', 'border-focus', 'accent-fill', 'accent-fill-shadow'] as const) {
         expect(css, `${mode} --${name}`).toContain(`--${name}:${tokens[name]};`);
       }
     }

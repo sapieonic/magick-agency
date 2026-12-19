@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  APP_TOKEN_FIELDS, DERIVED, OVERRIDES, STATE_FIELDS, STATE_TONES, alphaBlend, buildTheme, contrast, cssHex,
-  dartColor, loadRegistry, parseColor, renderDart, separate,
+  APP_TOKEN_FIELDS, OVERRIDES, STATE_FIELDS, STATE_TONES, TINT_TEXT_PAIRS, alphaBlend, buildTheme, contrast, cssHex,
+  dartColor, loadRegistry, parseColor, renderDart,
 } from './palette-dart.mjs';
 
 const { PALETTES, DEFAULT_PALETTE_ID } = await loadRegistry();
@@ -32,58 +32,61 @@ test('contrast and blending match WCAG and Flutter', () => {
   assert.equal(cssHex(alphaBlend(parseColor('rgba(0, 0, 0, 0.5)'), parseColor('#ffffff'))), '#7f7f7f');
 });
 
-test('separate: a passing colour is kept; a failing one moves away from the ground until it passes', () => {
-  const white = parseColor('#ffffff');
-  const dark = parseColor('#0d0d0d');
-  const ok = parseColor('#1f3bd6');
-  assert.equal(separate(ok, [white], 4.5), ok);
-  const light = parseColor('#ff5a6a');
-  const deeper = separate(light, [white], 4.5);
-  assert.ok(contrast(deeper, white) >= 4.5);
-  assert.ok(deeper.r <= light.r && deeper.g <= light.g && deeper.b <= light.b, 'darker on a light ground');
-  assert.ok(contrast(separate(parseColor('#3352ff'), [dark], 4.5), dark) >= 4.5);
-  const lifted = separate(parseColor('#3352ff'), [dark], 4.5);
-  assert.ok(lifted.r >= 0x33 && lifted.g >= 0x52, 'lighter on a dark ground');
-});
-
 test('every palette builds in both themes, and the mapping names only tokens the contract has', () => {
   for (const [id, palette] of Object.entries(PALETTES)) {
     for (const mode of ['dark', 'light']) {
       const tokens = new Set(Object.keys(palette[mode]));
-      for (const [, src] of APP_TOKEN_FIELDS) if (typeof src === 'string') assert.ok(tokens.has(src), `${id}.${mode}: ${src}`);
-      for (const [, src] of STATE_FIELDS) if (typeof src === 'string') assert.ok(tokens.has(src), `${id}.${mode}: ${src}`);
+      for (const [, src] of APP_TOKEN_FIELDS) assert.ok(tokens.has(src), `${id}.${mode}: ${src}`);
+      for (const [, src] of STATE_FIELDS) assert.ok(tokens.has(src), `${id}.${mode}: ${src}`);
       for (const [, stem] of STATE_TONES) assert.ok(tokens.has(`st-${stem}`), `${id}.${mode}: st-${stem}`);
       const { app, state } = buildTheme(palette, mode);
       assert.equal(Object.keys(app).length, APP_TOKEN_FIELDS.length);
       assert.equal(Object.keys(state).length, STATE_TONES.length + STATE_FIELDS.length);
     }
   }
-  for (const [, src] of [...APP_TOKEN_FIELDS, ...STATE_FIELDS]) if (typeof src !== 'string') assert.ok(DERIVED[src.derive], src.derive);
+  // Every Dart field has a token of its own: nothing is derived in the script.
+  for (const [field, src] of [...APP_TOKEN_FIELDS, ...STATE_FIELDS]) assert.equal(typeof src, 'string', field);
 });
 
-test('a value comes from the source unless a rule or an override says otherwise, and says so', () => {
+test('a value comes from its token unless an override says otherwise, and says so', () => {
+  for (const [id, palette] of Object.entries(PALETTES)) {
+    for (const mode of ['dark', 'light']) {
+      const { app, state } = buildTheme(palette, mode);
+      const overridden = OVERRIDES[id]?.[mode] ?? {};
+      for (const [field, token] of APP_TOKEN_FIELDS) {
+        if (field in overridden) {
+          assert.deepEqual([cssHex(app[field].color), app[field].from], [cssHex(parseColor(overridden[field])), 'override']);
+        } else {
+          assert.deepEqual([cssHex(app[field].color), app[field].from], [cssHex(parseColor(palette[mode][token], palette[mode])), token]);
+        }
+      }
+      for (const [field, token] of STATE_FIELDS) {
+        if (!(field in overridden)) assert.equal(state[field].from, token, `${id}.${mode}.${field}`);
+      }
+    }
+  }
   const np = buildTheme(PALETTES.newsprint, 'dark');
-  assert.deepEqual([cssHex(np.app.accent.color), np.app.accent.from], ['#8fa2ff', 'accent']);
-  assert.deepEqual([cssHex(np.app.accentFill.color), np.app.accentFill.from], ['#3352ff', 'accent-fill']);
-  // Newsprint's dark danger is too light for white: the derived fill is deeper and passes.
-  assert.match(np.app.dangerDeep.from, /^derived/);
-  assert.ok(contrast(np.app.onAccent.color, np.app.dangerDeep.color) >= 4.5);
-  assert.ok(contrast(np.app.onAccent.color, parseColor(PALETTES.newsprint.dark.danger)) < 4.5);
-  // The recording dot is the same in both themes.
+  // Newsprint's dark danger is coral text; its fill is a pigment red that carries its own label.
+  assert.deepEqual([cssHex(np.app.dangerDeep.color), np.app.dangerDeep.from], ['#d7193a', 'danger-fill']);
+  assert.ok(contrast(np.app.onDanger.color, np.app.dangerDeep.color) >= 4.5);
+  // The recording dot is the same in both themes, as the band is.
   assert.equal(cssHex(np.state.recording.color), cssHex(buildTheme(PALETTES.newsprint, 'light').state.recording.color));
 });
 
-test('the AA rule deepens a status text colour that falls short on its tint, and leaves the tint', () => {
-  const light = PALETTES.newsprint.light;
-  const { app } = buildTheme(PALETTES.newsprint, 'light');
-  for (const [text, tint] of [['warning', 'warning-subtle'], ['success', 'success-subtle']]) {
-    const page = alphaBlend(parseColor(light[tint]), parseColor(light['bg-primary']));
-    if (contrast(parseColor(light[text]), page) < 4.5) {
-      assert.match(app[text].from, /AA:/, text);
-      assert.ok(contrast(app[text].color, page) >= 4.5, text);
+test('every palette passes on a phone as it stands: status text on its tint needs no deepening', () => {
+  for (const palette of Object.values(PALETTES)) {
+    for (const mode of ['dark', 'light']) {
+      const { app } = buildTheme(palette, mode);
+      for (const [text, tint] of TINT_TEXT_PAIRS) {
+        for (const ground of [app.bgPrimary.color, app.bgSecondary.color]) {
+          assert.ok(contrast(app[text].color, alphaBlend(app[tint].color, ground)) >= 4.5, `${palette.id}.${mode}: ${text} on ${tint}`);
+        }
+      }
     }
   }
-  assert.equal(cssHex(app.warningSubtle.color), cssHex(parseColor(light['warning-subtle'])));
+  // Newsprint's light success and warning are the source's own values, not a generator's shade.
+  const { app } = buildTheme(PALETTES.newsprint, 'light');
+  assert.deepEqual([app.success.from, app.warning.from], ['success', 'warning']);
 });
 
 test('overrides name real fields, and only classic has any', () => {
@@ -98,13 +101,16 @@ test('overrides name real fields, and only classic has any', () => {
   }
 });
 
-test('a palette whose fill fails is refused, naming the pair', () => {
-  const broken = {
-    ...PALETTES.newsprint,
-    id: 'broken',
-    dark: { ...PALETTES.newsprint.dark, 'accent-fill': '#8fa2ff' },
-  };
-  assert.throws(() => buildTheme(broken, 'dark'), /broken\.dark: onAccent on accentFill/);
+test('a palette whose fill or tint pair fails is refused, naming the pair', () => {
+  const broken = (patch) => ({ ...PALETTES.newsprint, id: 'broken', light: { ...PALETTES.newsprint.light, ...patch } });
+  assert.throws(() => buildTheme(broken({ 'accent-fill': '#8fa2ff' }), 'light'), /broken\.light: onAccent on accentFill/);
+  assert.throws(() => buildTheme(broken({ 'danger-fill': '#ff5a6a' }), 'light'), /broken\.light: onDanger on dangerDeep/);
+  assert.throws(() => buildTheme(broken({ 'st-stop-ink': '#c8102e' }), 'light'), /broken\.light: onStop on stop/);
+  // Newsprint's light success before it was fixed at the source: 4.25:1 on its tint over the page.
+  assert.throws(
+    () => buildTheme(broken({ success: '#127a45', 'success-subtle': 'rgba(18, 122, 69, 0.1)' }), 'light'),
+    /broken\.light: success on successSubtle is 4\.2\d:1/,
+  );
 });
 
 test('the Dart source registers every palette, the default, and picks the active one as a constant', () => {

@@ -16,6 +16,20 @@ export function withAlpha(color: string, alpha: number): string {
   return `rgba(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255}, ${alpha})`;
 }
 
+/**
+ * `#rrggbb` mixed with black, `keep` (0..1) of the colour kept: CSS's
+ * `color-mix(in srgb, c keep%, black)`, rounded to `#rrggbb`. How a brand accent gets its
+ * `accent-fill-shadow` (the palettes' own were made the same way, at 0.72). Any other value is
+ * passed through as it is.
+ */
+export function shade(color: string, keep: number): string {
+  const m = HEX.exec(color);
+  if (!m || m[1] === undefined) return color;
+  const int = parseInt(m[1], 16);
+  const ch = (shift: number) => Math.round(((int >> shift) & 255) * keep).toString(16).padStart(2, '0');
+  return `#${ch(16)}${ch(8)}${ch(0)}`;
+}
+
 /** The radius tokens for a base radius: `--radius` and its ×1.5, ×2 and ×2.5 steps. */
 export function radiusScale(base: number): Record<'radius' | 'radius-lg' | 'radius-xl' | 'radius-2xl', string> {
   return {

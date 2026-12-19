@@ -34,7 +34,7 @@ ThemeData buildTheme(AppPalette palette, Brightness brightness) {
     secondary: t.liveFill,
     onSecondary: t.onLive,
     error: t.dangerDeep,
-    onError: t.onAccent,
+    onError: t.onDanger,
     errorContainer: t.dangerSubtle,
     onErrorContainer: t.danger,
     surface: t.bgPrimary,

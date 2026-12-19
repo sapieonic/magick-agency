@@ -52,11 +52,12 @@ void main() {
           });
         }
 
-        for (final (fill, color) in [('dangerDeep', t.dangerDeep), ('accentFill', t.accentFill)]) {
-          test('onAccent on $fill is at least 4.5:1', () {
-            expect(ratio(t.onAccent, color), greaterThanOrEqualTo(4.5));
-          });
-        }
+        test('onAccent on accentFill is at least 4.5:1', () {
+          expect(ratio(t.onAccent, t.accentFill), greaterThanOrEqualTo(4.5));
+        });
+        test('onDanger on dangerDeep is at least 4.5:1', () {
+          expect(ratio(t.onDanger, t.dangerDeep), greaterThanOrEqualTo(4.5));
+        });
 
         // The redesign's state colours (AS1, design-spec §6.7): the band's ink on its fill, the
         // state's deep colour as text on the card and on its own tint, and the go / stop buttons'
@@ -71,9 +72,9 @@ void main() {
             expect(ratio(c.deep, c.soft), greaterThanOrEqualTo(4.5), reason: 'on its tint');
           });
         }
-        for (final (fill, color) in [('go', s.go), ('stop', s.stop)]) {
+        for (final (fill, ink, color) in [('go', s.onGo, s.go), ('stop', s.onStop, s.stop)]) {
           test('button text on $fill is at least 4.5:1', () {
-            expect(ratio(s.onAction, color), greaterThanOrEqualTo(4.5));
+            expect(ratio(ink, color), greaterThanOrEqualTo(4.5));
           });
         }
       });

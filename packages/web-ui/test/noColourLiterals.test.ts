@@ -68,16 +68,6 @@ const ALLOWED: readonly Allowed[] = [
       'The stroke of the checkbox tick and dash SVGs, used only as a CSS mask: only its alpha is read; ' +
       'the colour painted is `background-color: var(--on-accent)`.',
   },
-  {
-    file: 'components/Modal.module.css',
-    literal: 'rgba(0, 0, 0, 0.6)',
-    reason: 'The scrim behind a modal: translucent black dims the page in either theme and any palette.',
-  },
-  {
-    file: 'components/ConfirmDialog.module.css',
-    literal: 'rgba(0, 0, 0, 0.6)',
-    reason: 'The scrim behind a dialog: translucent black dims the page in either theme and any palette.',
-  },
 ];
 
 const HEX = /(?<![\w&-])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;

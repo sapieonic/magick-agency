@@ -786,8 +786,8 @@
   height: 56px;
   border: none;
   border-radius: var(--radius);
-  background: var(--danger);
-  color: var(--bg-primary);
+  background: var(--danger-fill);
+  color: var(--on-danger);
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;

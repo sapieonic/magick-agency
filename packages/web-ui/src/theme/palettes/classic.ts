@@ -36,6 +36,8 @@ export const classic: Palette = {
     'accent-glow': 'rgba(124, 92, 252, 0.25)',
     'accent-fill': '#7c5cfc',
     'on-accent': '#ffffff',
+    /* The pressed edge under a raised accent button: the fill mixed 72% with black. */
+    'accent-fill-shadow': '#5942b5',
     'accent-gradient': 'linear-gradient(135deg, #7c5cfc, #b982ff)',
     /* Primary-button fill: the accent gradient; a brand's `style.flatButtons` overrides it to a
        solid fill. */
@@ -80,18 +82,30 @@ export const classic: Palette = {
        than red danger, so a row of status badges ranked itself by hue instead of by meaning. */
     'success': '#3fcf9e',
     'success-subtle': 'rgba(63, 207, 158, 0.12)',
+    /* Start campaign's green: success mixed 62% with black, so white reads on it (4.83). */
+    'success-fill': '#278062',
+    'on-success': '#ffffff',
     'warning': '#e8a63f',
     'warning-subtle': 'rgba(232, 166, 63, 0.12)',
     'danger': '#ef6b6b',
-    'danger-hover': '#e05252',
     'danger-subtle': 'rgba(239, 107, 107, 0.12)',
     'danger-border': 'rgba(239, 107, 107, 0.22)',
+    /* A filled danger control is the coral itself with the card colour knocked out of it as the
+       label (6.16; 4.85 on the hover): white on this coral is about 3:1. */
+    'danger-fill': '#ef6b6b',
+    'danger-fill-hover': '#e05252',
+    'on-danger': '#131318',
     'info': '#56b8f0',
     'info-subtle': 'rgba(86, 184, 240, 0.12)',
     'border': 'rgba(255, 255, 255, 0.08)',
     'border-light': 'rgba(255, 255, 255, 0.045)',
     'border-strong': 'rgba(255, 255, 255, 0.14)',
     'border-focus': 'rgba(124, 92, 252, 0.5)',
+    /* Compare agents' three agent slots (CP1): checked together for colour blindness in each
+       theme; copy the set whole, never retune one. */
+    'series-1': '#3987e5',
+    'series-2': '#d95926',
+    'series-3': '#199e70',
     'teal': '#14b8a6',
     'orange': '#f97316',
     /* Two-layer shadows: a tight contact shadow plus a wide, offset ambient. A single soft blur
@@ -100,6 +114,7 @@ export const classic: Palette = {
     'shadow-sm': '0 1px 2px rgba(0, 0, 0, 0.4)',
     'shadow-md': '0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 20px -6px rgba(0, 0, 0, 0.45)',
     'shadow-lg': '0 4px 8px rgba(0, 0, 0, 0.3), 0 20px 40px -12px rgba(0, 0, 0, 0.55)',
+    'scrim': 'rgba(0, 0, 0, 0.6)',
     'st-start': '#2d3047', 'st-start-ink': '#ffffff', 'st-start-soft': '#23253a', 'st-start-deep': '#c9cbe0',
     'st-ready': '#077461', 'st-ready-ink': '#ffffff', 'st-ready-soft': '#0e2b26', 'st-ready-deep': '#3fcf9e',
     'st-coming': '#0a6fae', 'st-coming-ink': '#ffffff', 'st-coming-soft': '#0d2636', 'st-coming-deep': '#56b8f0',
@@ -109,9 +124,12 @@ export const classic: Palette = {
     'st-over': '#c2410c', 'st-over-ink': '#ffffff', 'st-over-soft': '#36190c', 'st-over-deep': '#ff9a6b',
     'st-problem': '#be3440', 'st-problem-ink': '#ffffff', 'st-problem-soft': '#371418', 'st-problem-deep': '#ef6b6b',
     'st-quiet': '#4a5165', 'st-quiet-ink': '#ffffff', 'st-quiet-soft': '#1f2128', 'st-quiet-deep': '#b4b4c2',
-    'st-go': '#077461', 'st-go-shadow': '#05574a',
-    'st-stop': '#be3440', 'st-stop-shadow': '#942631',
+    'st-go': '#077461', 'st-go-ink': '#ffffff', 'st-go-shadow': '#05574a',
+    'st-stop': '#be3440', 'st-stop-ink': '#ffffff', 'st-stop-shadow': '#942631',
     'st-break-shadow': '#c98f22',
+    /* The "Recorded" dot on the on-call band: a light red that stands out on every band, the same
+       in both themes as the band is. */
+    'st-recording': '#ff8f8f',
   },
   light: {
     /* De-blued: #f3f5fb / #e9edf6 read as cold paper. These sit near-neutral so white cards
@@ -133,6 +151,7 @@ export const classic: Palette = {
     'accent-glow': 'rgba(106, 77, 228, 0.14)',
     'accent-fill': '#6a4de4',
     'on-accent': '#ffffff',
+    'accent-fill-shadow': '#4c37a4',
     'accent-gradient': 'linear-gradient(135deg, #7255ea, #9a7cff)',
     'button-primary-bg': 'var(--accent-gradient)',
     'wordmark-gradient': 'var(--accent-gradient)',
@@ -152,21 +171,28 @@ export const classic: Palette = {
        info whispered while danger shouted. */
     'success': '#0f9b80',
     'success-subtle': 'rgba(15, 155, 128, 0.1)',
+    'success-fill': '#09604f',
+    'on-success': '#ffffff',
     'warning': '#b8801c',
     'warning-subtle': 'rgba(184, 128, 28, 0.1)',
     /* Kept at >=4.5:1 on white (4.67). An earlier softening to #d64550 measured 4.35 and quietly
        dropped danger below AA: the most-used semantic in the app, so the softening is not worth
        the contrast. */
     'danger': '#d03f4b',
-    'danger-hover': '#bf3742',
     'danger-subtle': 'rgba(208, 63, 75, 0.09)',
     'danger-border': 'rgba(208, 63, 75, 0.22)',
+    'danger-fill': '#d03f4b',
+    'danger-fill-hover': '#bf3742',
+    'on-danger': '#ffffff',
     'info': '#0b8fd4',
     'info-subtle': 'rgba(11, 143, 212, 0.1)',
     'border': 'rgba(84, 94, 126, 0.16)',
     'border-light': 'rgba(84, 94, 126, 0.08)',
     'border-strong': 'rgba(84, 94, 126, 0.24)',
     'border-focus': 'rgba(106, 77, 228, 0.36)',
+    'series-1': '#2a78d6',
+    'series-2': '#eb6834',
+    'series-3': '#1baf7a',
     'teal': '#0d9488',
     'orange': '#ea580c',
     /* Contact + ambient, same as dark. The old single wide blur with no contact layer left cards
@@ -174,6 +200,7 @@ export const classic: Palette = {
     'shadow-sm': '0 1px 2px rgba(28, 35, 60, 0.06), 0 2px 8px rgba(28, 35, 60, 0.04)',
     'shadow-md': '0 2px 6px rgba(28, 35, 60, 0.06), 0 12px 28px -8px rgba(28, 35, 60, 0.1)',
     'shadow-lg': '0 4px 10px rgba(28, 35, 60, 0.06), 0 24px 56px -16px rgba(28, 35, 60, 0.14)',
+    'scrim': 'rgba(0, 0, 0, 0.6)',
     'st-start': '#2d3047', 'st-start-ink': '#ffffff', 'st-start-soft': '#eceef4', 'st-start-deep': '#2d3047',
     'st-ready': '#077461', 'st-ready-ink': '#ffffff', 'st-ready-soft': '#e1f4ef', 'st-ready-deep': '#06614f',
     'st-coming': '#0a6fae', 'st-coming-ink': '#ffffff', 'st-coming-soft': '#e2f1fb', 'st-coming-deep': '#085c91',
@@ -183,8 +210,9 @@ export const classic: Palette = {
     'st-over': '#c2410c', 'st-over-ink': '#ffffff', 'st-over-soft': '#fde9df', 'st-over-deep': '#a33608',
     'st-problem': '#be3440', 'st-problem-ink': '#ffffff', 'st-problem-soft': '#fbe6e8', 'st-problem-deep': '#a82a36',
     'st-quiet': '#4a5165', 'st-quiet-ink': '#ffffff', 'st-quiet-soft': '#eceef2', 'st-quiet-deep': '#3d4356',
-    'st-go': '#077461', 'st-go-shadow': '#05574a',
-    'st-stop': '#be3440', 'st-stop-shadow': '#942631',
+    'st-go': '#077461', 'st-go-ink': '#ffffff', 'st-go-shadow': '#05574a',
+    'st-stop': '#be3440', 'st-stop-ink': '#ffffff', 'st-stop-shadow': '#942631',
     'st-break-shadow': '#c98f22',
+    'st-recording': '#ff8f8f',
   },
 };

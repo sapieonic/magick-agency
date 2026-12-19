@@ -6,6 +6,7 @@ import {
   getPalette,
   glowShadows,
   radiusScale,
+  shade,
   withAlpha,
   type Elevation,
   type Palette,
@@ -20,6 +21,9 @@ export const brand: Brand = __BRAND__;
 export function brandPaletteId(b: Brand = brand): string {
   return b.palette ?? DEFAULT_PALETTE_ID;
 }
+
+/** How much of the accent its pressed edge keeps (`accent-fill-shadow`): the fill a shade darker. */
+const FILL_SHADOW_KEEP = 0.72;
 
 /** Per-theme alphas for the accent tints derived from a brand accent. They reproduce the
  *  classic palette's accent family exactly from its accent (`brand/index.test.ts` pins it). */
@@ -61,6 +65,7 @@ function themeBlock(b: Brand, palette: Palette, mode: ThemeMode): string {
       'accent-glow': withAlpha(accent, a.glow),
       'border-focus': withAlpha(accent, a.focus),
       'accent-fill': accent,
+      'accent-fill-shadow': shade(accent, FILL_SHADOW_KEEP),
       'accent-gradient': `linear-gradient(${angle}deg, ${accent}, ${hover})`,
     });
     glowFrom = accent;

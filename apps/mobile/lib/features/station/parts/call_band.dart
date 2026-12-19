@@ -212,7 +212,7 @@ class _ConnectingDotsState extends State<_ConnectingDots> with SingleTickerProvi
 
   @override
   Widget build(BuildContext context) {
-    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.onAction;
+    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.onCall.ink;
     return ExcludeSemantics(
       child: DecoratedBox(
         decoration: BoxDecoration(color: ink.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(Radii.pill)),
@@ -405,7 +405,7 @@ class _TimeLeft extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.onAction;
+    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.happened.ink;
     final text = Theme.of(context).textTheme;
     final clock = formatClock(Duration(seconds: seconds), padMinutes: false);
     return Semantics(
