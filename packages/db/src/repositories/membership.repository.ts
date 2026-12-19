@@ -26,7 +26,7 @@ export interface RevokedSeats {
    * Set when the person was left with no active seat anywhere, so their sign-ins were revoked in
    * the same transaction (SEC21): their id, Firebase uid (for the cache eviction) and the instant.
    */
-  sessionsRevoked: { id: string; firebase_uid: string; sessions_revoked_at: Date } | null;
+  sessionsRevoked: SignInsRevoked | null;
 }
 
 /** Runs inside a guarded write's transaction, after the write: what it writes commits or rolls back with it. */
@@ -66,8 +66,33 @@ export type ReplaceAccessResult =
     after: MembershipRecord[];
     /** Account ids (null = organisation-wide) whose seat was revoked. */
     removed: Array<string | null>;
+    /**
+     * Set when the write left the person no active seat in any organisation: their sign-ins were
+     * revoked in the same transaction (`users.sessions_revoked_at`, SEC21, SEC33).
+     */
+    sessionsRevoked: SignInsRevoked | null;
   }
   | { ok: false; reason: 'not_member' | 'access_changed' | 'owner' };
+
+/** A person whose sign-ins a seat change revoked (SEC21): the user row's id, uid and the instant. */
+export interface SignInsRevoked { id: string; firebase_uid: string; sessions_revoked_at: Date }
+
+/**
+ * Revoke a person's sign-ins when they hold no active seat in any organisation (SEC21, SEC33): the
+ * one rule every seat change that can leave someone seatless applies, inside its own transaction,
+ * after its seat writes (Remove, a super-admin's revoke, an access save). Null when they still
+ * hold a seat somewhere.
+ */
+async function revokeSignInsIfSeatless(client: Pick<PoolClient, 'query'>, userId: string): Promise<SignInsRevoked | null> {
+  const revoked = await client.query<SignInsRevoked>(
+    `UPDATE users SET sessions_revoked_at = now()
+      WHERE id = $1
+        AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.status = 'active')
+      RETURNING id, firebase_uid, sessions_revoked_at`,
+    [userId],
+  );
+  return revoked.rows[0] ?? null;
+}
 
 /**
  * Declared here rather than imported from a feature module, for the reason
@@ -799,14 +824,8 @@ export class MembershipRepository {
         [ids],
       );
       if (afterWrite) await afterWrite(client, rows);
-      const revoked = await client.query<{ id: string; firebase_uid: string; sessions_revoked_at: Date }>(
-        `UPDATE users SET sessions_revoked_at = now()
-          WHERE id = $1
-            AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.status = 'active')
-          RETURNING id, firebase_uid, sessions_revoked_at`,
-        [userId],
-      );
-      return { ok: true, value: { removed: rows, sessionsRevoked: revoked.rows[0] ?? null } };
+      const sessionsRevoked = await revokeSignInsIfSeatless(client, userId);
+      return { ok: true, value: { removed: rows, sessionsRevoked } };
     }, { pool: getPool() });
   }
 
@@ -975,7 +994,10 @@ export class MembershipRepository {
           [row.id, tenantId],
         );
       }
-      return { ok: true, before, after: after.rows, removed };
+      // No seat left anywhere (the route refuses an empty save, `no_accounts`, so today only a
+      // caller of this repository could get here; the rule is kept with the write all the same).
+      const sessionsRevoked = await revokeSignInsIfSeatless(client, userId);
+      return { ok: true, before, after: after.rows, removed, sessionsRevoked };
     }, { pool: getPool() });
   }
 

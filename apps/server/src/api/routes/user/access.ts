@@ -10,6 +10,7 @@ import type { AccountRecord } from '@magick-agency/db/models/account.model';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { membershipRevoked } from '../../../rbac/membership-changed.js';
+import { invalidateUserCacheForRevocation } from '../../../auth/session.middleware.js';
 import { sendRevocationCacheUnavailable } from '../../../cache/revocation-unavailable.js';
 import { accessEditRefusal, accessVersion, judgeAccessChange, visibleSeats, type Seat } from '../../../rbac/account-access.js';
 import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
@@ -34,8 +35,10 @@ const log = createChildLogger({ component: 'user-access-routes' });
  *
  * Removal takes effect on the member's next request: the membership cache is cleared
  * (`membershipRevoked`), so the tenant context reads the new seats and refuses an
- * account they lost (403). A call already live finishes: nothing here touches a station
- * session, as Remove does not.
+ * account they lost (403); their station in an account they lost ends once any live call has
+ * finished (SEC29). Should a save ever leave them no seat in any organisation, their sign-ins
+ * are revoked in the write's transaction and the cached user row dropped, as Remove does
+ * (SEC21, SEC33); the route refuses an empty save (`no_accounts`), so today it cannot.
  */
 
 const MESSAGES: Record<MemberAccessErrorCode, string> = {
@@ -237,7 +240,14 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
       return refuse(reply, 409, 'access_changed');
     }
 
-    const cacheCleared = await membershipRevoked(tenantId, userId);
+    const membershipCacheCleared = await membershipRevoked(tenantId, userId);
+    const userCacheCleared = result.sessionsRevoked
+      ? await invalidateUserCacheForRevocation(userId, result.sessionsRevoked.firebase_uid)
+      : true;
+    const cacheCleared = membershipCacheCleared && userCacheCleared;
+    if (result.sessionsRevoked) {
+      log.info({ tenantId, userId }, 'Access save left no seat anywhere: sign-ins revoked (SEC21, SEC33)');
+    }
     auditAccessChange(request, userId, seatsOf(result.before), seatsOf(result.after), accounts);
     log.info({ tenantId, userId, removed: result.removed.length }, 'Member account access changed');
 

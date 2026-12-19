@@ -35,6 +35,7 @@ import type { CreateAccountErrorCode } from '@magick-agency/contracts/api/platfo
 import { returnContactsOnUnstaff } from '../../../agency/assignment/unstaff.js';
 import { SYSTEM_AUDIT_ACTOR } from '../../../audit/platform/audit-actor.js';
 import { membershipAdded, membershipRevoked } from '../../../rbac/membership-changed.js';
+import { invalidateUserCacheForRevocation } from '../../../auth/session.middleware.js';
 
 const log = createChildLogger({ component: 'super-admin-routes' });
 
@@ -506,10 +507,13 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
    * Contract `RevokeMembershipResponse`. The tenant-side `DELETE /users/:id/membership`
    * (`user.routes.ts`) minus the caller checks (no self, no caller-role
    * comparison — a super admin is not a member), naming the membership by id.
-   * The same as it: `removeGuardingLastOwner` and its refusals, the cache `del`,
-   * and the UNCONDITIONAL staffing close afterwards (revoking a membership closes
-   * the agent's campaign staffing in the same place), tenant-wide because a super
-   * admin is never account-scoped.
+   * The same as it: `revokeSeatsGuardingLastOwner` (the person's row, the owner rows and the seat
+   * locked, the role re-checked, the last owner refused) and its refusals, and, when the person
+   * is left with no seat in any organisation, their sign-ins revoked in that transaction
+   * (`users.sessions_revoked_at`, SEC21, SEC33) and the cached user row dropped; the membership
+   * cache `del` (which also ends their station, SEC29), and the UNCONDITIONAL staffing close
+   * afterwards (revoking a membership closes the agent's campaign staffing in the same place),
+   * tenant-wide because a super admin is never account-scoped.
    */
   authApp.delete('/tenants/:id/memberships/:membershipId', async (
     request: FastifyRequest<{ Params: { id: string; membershipId: string } }>,
@@ -526,7 +530,9 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
 
-    const result = await membershipRepository.removeGuardingLastOwner(target.id, tenantId, target.role);
+    const result = await membershipRepository.revokeSeatsGuardingLastOwner(
+      tenantId, target.user_id, [{ id: target.id, role: target.role }],
+    );
     if (!result.ok) {
       if (result.reason === 'last_owner') {
         return reply.code(400).send({ error: 'Bad Request', message: 'Cannot remove the last tenant owner' });
@@ -546,12 +552,18 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     // The subscribers are told too (live call listening, LS10: their open listens end now, unless
     // another membership they keep in the tenant still clears the floor).
     await membershipRevoked(tenantId, target.user_id);
+    // Their last seat anywhere: the cached user row goes too, so the revoked sign-ins are refused
+    // at once rather than after the cache's TTL (retried; a final failure is logged at ERROR).
+    const { sessionsRevoked } = result.value;
+    if (sessionsRevoked) {
+      log.info({ tenantId, userId: target.user_id }, 'Super admin removed their last seat: sign-ins revoked (SEC21, SEC33)');
+      await invalidateUserCacheForRevocation(target.user_id, sessionsRevoked.firebase_uid);
+    }
 
     const staffingClosed = await closeStaffingTenantWide(tenantId, target.user_id, 'membership_removed');
 
-    // The row after the write (contract: `status` is `'revoked'`).
-    // `removeGuardingLastOwner` returns no row, and `findByIdInTenant` reads
-    // active rows only, so the revoked row is read back by user + tenant.
+    // The row after the write (contract: `status` is `'revoked'`): read back by user + tenant,
+    // since `findByIdInTenant` reads active rows only.
     const after = (await membershipRepository.findAnyByUserAndTenant(target.user_id, tenantId))
       .find((m) => m.id === target.id) ?? { ...target, status: 'revoked' as const };
 
@@ -565,6 +577,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
         account_id: target.account_id,
         role: target.role,
         staffing_closed: staffingClosed.map((row) => ({ id: row.id, campaign_id: row.campaign_id })),
+        sessions_revoked: sessionsRevoked !== null,
       },
     });
 

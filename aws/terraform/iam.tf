@@ -18,28 +18,36 @@ resource "aws_iam_user" "server" {
 }
 
 # Only what the server calls: PutObject (uploadFile), GetObject (getFile,
-# getFileStream, presigned GETs; it also authorises HeadObject for headFile) and
-# ListBucket, without which a missing object reads as 403 instead of 404. No
-# delete: nothing calls deleteFile or deleteByPrefix today. Add s3:DeleteObject
-# here when something does.
+# getFileStream, presigned GETs; it also authorises HeadObject for headFile),
+# DeleteObject (deleteFile, and the batch DeleteObjects of deleteByPrefix: the retention
+# purge's roster uploads and voicemails), DeleteObjectVersion and ListBucketVersions
+# (deleteAllVersions: an erased voicemail goes with every version the bucket keeps,
+# docs/security.md SEC117), and ListBucket, without which a missing object reads as 403
+# instead of 404.
 #
 # Reports need no new S3 grant: the bucket-wide PutObject covers the datasets the server
 # writes under report-datasets/, and GetObject covers the 5-minute presigned downloads of
 # reports/ and the tick's HeadObject check for rendered files (RP13). Expiry is S3's
-# lifecycle (s3.tf), so still no delete. With enable_reports, the server also sends the
+# lifecycle (s3.tf), not the server's deletes. With enable_reports, the server also sends the
 # render jobs: sqs:SendMessage on report-jobs, and nothing else on SQS.
+locals {
+  # The same actions on the role, the unbound key and each bound statement.
+  server_object_actions = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]
+  server_list_actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+}
+
 data "aws_iam_policy_document" "server_s3" {
   statement {
     sid       = "ObjectReadWrite"
     effect    = "Allow"
-    actions   = ["s3:PutObject", "s3:GetObject"]
+    actions   = local.server_object_actions
     resources = ["${aws_s3_bucket.media.arn}/*"]
   }
 
   statement {
     sid       = "ListForNotFound"
     effect    = "Allow"
-    actions   = ["s3:ListBucket"]
+    actions   = local.server_list_actions
     resources = [aws_s3_bucket.media.arn]
   }
 
@@ -77,7 +85,7 @@ data "aws_iam_policy_document" "server_key" {
     content {
       sid       = "ObjectReadWrite${statement.key}"
       effect    = "Allow"
-      actions   = ["s3:PutObject", "s3:GetObject"]
+      actions   = local.server_object_actions
       resources = ["${aws_s3_bucket.media.arn}/*"]
       condition {
         test     = "IpAddress"
@@ -92,7 +100,7 @@ data "aws_iam_policy_document" "server_key" {
     content {
       sid       = "ListForNotFound${statement.key}"
       effect    = "Allow"
-      actions   = ["s3:ListBucket"]
+      actions   = local.server_list_actions
       resources = [aws_s3_bucket.media.arn]
       condition {
         test     = "IpAddress"

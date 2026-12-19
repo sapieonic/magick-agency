@@ -12,7 +12,6 @@ import { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-ac
 import { initTenantAccessService } from '../tenant-access/index.js';
 import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
 import { superAdminBootProblems } from '../auth/super-admin-session.js';
-import { keyringEntries } from '../config/blocks/voice.js';
 import { setDiallingPolicyReader } from '../seams/dialling-policy.js';
 import { getDiallingPolicyService } from '../dialling-policy/dialling-policy.service.js';
 
@@ -63,7 +62,7 @@ export async function startPlatform(ctx: AppContext): Promise<() => Promise<void
   warnOfEnvDefaultsPastPolicy();
   for (const problem of superAdminBootProblems({
     superAdmin: config.superAdmin,
-    mfaKeyringConfigured: keyringEntries(config.telephonyCredentials.keyring).length > 0,
+    telephonyCredentials: config.telephonyCredentials,
   })) {
     logger.error({ component: 'super-admin-auth' }, problem);
   }

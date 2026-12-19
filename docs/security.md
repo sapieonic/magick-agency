@@ -351,7 +351,8 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   to revoke a refresh token, so the server records the instant (`users.sessions_revoked_at`,
   `0113_user_sessions_revoked_at.sql`) and refuses every sign-in that began at or before it. Set by Sign out of all
   devices (SEC22), by a removal that leaves the person no active seat in any organisation (in the
-  removal's transaction, SEC25) and by deactivating the user row (`userRepository.update`). The
+  removal's transaction, SEC25; a super-admin's removal and an access save too, SEC33) and by
+  deactivating the user row (`userRepository.update`). The
   cached user row is dropped with retries (`invalidateUserCacheForRevocation`); the cache carries
   the column, so a cached row is judged too. Where: `packages/db/src/repositories/user.repository.ts`,
   `membership.repository.ts`, `apps/server/src/auth/session.middleware.ts`.
@@ -467,14 +468,39 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   not wait for the mail. Where: `apps/server/src/notifications/invite-claimed-other-address.ts`,
   `notifications/templates/invite-claimed-other-address.template.ts`, `notifications/engine/catalog.ts`.
 
-### Open items
+### Follow-ups to the offboarding rulings
 
-- A super-admin's removal of a member (`super-admin/tenants.ts`, §3's surface) and an access save
-  that leaves a person no seat end their station (SEC29) and their access (the cache drop), but do
-  not revoke their sign-ins (SEC21); a person with no seat reaches no organisation data, so this is
-  defence in depth only.
-- `users.sessions_revoked_at` is in the user row the session payload returns (`SELECT *`, as
-  `email_unverified` is); it is not in the `User` wire contract and no client reads it.
+- **SEC33. Every path that leaves a person seatless ends their sign-ins; the session says why it
+  ended, and the session body keeps the revocation to itself.** Four gaps left by SEC21–SEC30:
+  - A super-admin's removal of a member (`DELETE /super-admin/tenants/:id/memberships/:membershipId`)
+    goes through `revokeSeatsGuardingLastOwner` as SEC25's Remove does (the person's row, the
+    owner rows and the seat locked, the last owner refused 400, a moved role 409), so a removal
+    that leaves no active seat anywhere sets `sessions_revoked_at` in its transaction (SEC21) and
+    drops the cached user row with retries. The audit row says whether it did
+    (`sessions_revoked`). The answer stays 200 when a cache drop finally fails (logged at ERROR),
+    as the route already answered for the membership cache (Q5): the super-admin console has no
+    retry for it, and a re-sent removal 404s before reaching the drop.
+  - An access save (`PUT /users/:id/access`, `replaceAccess`) that leaves no active seat anywhere
+    does the same in its transaction, and the route drops the cached user row with the membership
+    one (503 `cache_invalidation_failed` when either cannot be dropped, SEC28). The route refuses
+    an empty save (`no_accounts`) and a save keeps the person's seats in other organisations, so
+    this cannot happen through the route today: defence in depth, kept in the repository so a
+    later caller cannot skip it.
+  - The console's sign-in page fits the message to the cause. A 401 `session_too_old` (SEC24) goes
+    to `?session=too_old`: "It has been too long since you last signed in. Please sign in again."
+    It names no number, because the age is the server's setting (`AUTH_SESSION_MAX_AGE_HOURS`) and
+    is not the six hours the plain expiry message names. `session_revoked` keeps "You have been
+    signed out" (SEC23); any other 401 keeps the six-hour message.
+  - `users.sessions_revoked_at` stays on the server. The session bodies (`POST /auth/session`, the
+    invite claim, `GET /auth/me`) send the user row without it (`sessionUser`); the `User` wire
+    contract and the agent app's `User` never had it, so no contract changes. The row is still
+    read with `SELECT *`, because the session middleware judges it (SEC23).
+
+  Where: `apps/server/src/api/routes/super-admin/tenants.ts`, `apps/server/src/api/routes/user/access.ts`,
+  `packages/db/src/repositories/membership.repository.ts` (`revokeSignInsIfSeatless`),
+  `apps/server/src/auth/session-payload.ts` (`sessionUser`), `apps/server/src/api/routes/auth.routes.ts`,
+  `apps/console/src/api/client.ts` (`sessionEndReason`), `apps/console/src/utils/session.ts`,
+  `apps/console/src/pages/agency/AgencyLoginPage.tsx`.
 
 ## §3 Super-admin sign-in (SEC40–SEC59)
 
@@ -505,8 +531,8 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   real time must not open a second session. *Where:* `apps/server/src/auth/totp.ts`,
   `superAdminRepository.acceptTotpStep`.
 - **SEC42. The secret is sealed at rest.** The TOTP secret is sealed with the credential sealer
-  (envelope AES-256-GCM under `TELEPHONY_CREDENTIAL_KEYS`, the keyring of carrier credentials and
-  MagickVoice keys), its context bound to the purpose (`super_admin_totp`, tenant `platform`), the
+  (envelope AES-256-GCM under the credential master key of carrier credentials and MagickVoice
+  keys: the env keyring `TELEPHONY_CREDENTIAL_KEYS`, or KMS by SEC53), its context bound to the purpose (`super_admin_totp`, tenant `platform`), the
   admin's id and the secret's version, so a sealed secret copied to another admin, purpose or
   enrolment does not open. *Why:* a database dump alone must not yield working codes. *Where:*
   `apps/server/src/auth/super-admin-mfa-secret.ts`.
@@ -576,16 +602,38 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   tunnel, a VPN, or a domain behind an IP allow-list; the "open to everyone" Caddy block is gone.
   *Why:* even with two steps, an open login page is a target and shares one rate-limit bucket for
   every admin.
-- **SEC52. Two-step sign-in needs the keyring, and fails closed without it.** With
-  `TELEPHONY_CREDENTIAL_KEYS` unset, a right password answers 503 `mfa_unavailable` (no
+- **SEC52. Two-step sign-in needs a credential key, and fails closed without it.** With neither
+  `TELEPHONY_CREDENTIAL_KEYS` nor `TELEPHONY_CREDENTIAL_KMS_KEY_ID` set, a right password answers 503 `mfa_unavailable` (no
   challenge), and boot logs an error. A secret that will not open (a key id dropped from the
   keyring) answers 503 with "Ask your operator to reset it": the fix is SEC46's reset. *Why:* a
   second factor that silently turns itself off is none. *Where:* `super-admin-mfa-secret.ts`,
   `login.ts`.
+- **SEC53. The TOTP secrets move to KMS with the other sealed secrets.** The MFA sealer is the
+  server's own (`buildSealerFromConfig`, `telephony/credentials/configured-sealer.ts`), not one of
+  its own over the env keyring: with `TELEPHONY_CREDENTIAL_KMS_KEY_ID` set (SEC128), a new or
+  re-enrolled secret is wrapped by KMS and one sealed before still opens while the keyring is set.
+  `dist/rewrap-telephony-credentials.js` re-wraps every `super_admins` row's data key too (enabled
+  or pending), under the context the sign-in binds (`mfaSealContext`, `auth/super-admin-mfa-seal.ts`),
+  fenced on the row's key id and `mfa_secret_version`, so a re-enrolment meanwhile is left alone;
+  `--dry-run` counts them. Boot's SEC52 error is not logged when a KMS key is set without a keyring.
+  *Why:* before, the MFA sealer read the keyring alone and the rewrap left these rows on it, so
+  removing the keyring after the move, as the operations guide said, would have locked every
+  super-admin out. *Where:* `super-admin-mfa-secret.ts`, `super-admin-session.ts`
+  (`superAdminBootProblems`), `apps/server/scripts/rewrap-telephony-credentials.ts`; guards
+  `test/unit/auth/super-admin-mfa-secret.test.ts`, `test/integration/scripts/rewrap-telephony-credentials.test.ts`.
+- **SEC54. A wrong current password in Change password is a 422, not a 401.**
+  `PUT /super-admin/change-password` answers a wrong current password 422
+  `{ code: 'current_password_wrong', message: 'Your current password is wrong.' }`; the form shows
+  it inline and the admin stays signed in. It was a 401, which the console (`saFetch`) reads as
+  "the session has ended": it cleared the token and sent the admin to sign in, a mistyped password
+  costing a whole sign-in with two steps. The admins' re-auth passwords were already 422 for the
+  same reason. Nothing else read that 401. *Where:* `api/routes/super-admin/account.ts`;
+  guards `test/integration/api/super-admin.routes.test.ts`,
+  `apps/super-admin/src/__tests__/components/SuperAdminLayout.changePassword.test.tsx`.
 
 **Rollout.** `0117_super_admin_mfa.sql` adds the columns and the recovery-code table; every admin starts
 without two-step sign-in and every session signed before it ends. Set `TELEPHONY_CREDENTIAL_KEYS`
-before deploying (SEC52). Each admin sets up two-step sign-in at their next sign-in.
+(or `TELEPHONY_CREDENTIAL_KMS_KEY_ID`, SEC53) before deploying (SEC52). Each admin sets up two-step sign-in at their next sign-in.
 
 ## §4 Web edge and browser privacy (SEC60–SEC79)
 
@@ -670,7 +718,8 @@ F31's nginx part (the web image's base).
   station, the agent picker) renders only an https URL on `lh3`–`lh6.googleusercontent.com` (no
   userinfo, no port) and shows the initials otherwise; the CSP's `img-src` allows the same hosts
   and no others, so a component that skipped the check is still refused. The two lists are held
-  equal by `web-edge.test.ts`. Where: `apps/console/src/utils/avatarUrl.ts`.
+  equal by `web-edge.test.ts`. Where: `packages/domain/src/avatar-url.ts` (since SEC75),
+  `apps/console/src/components/common/UserAvatar.tsx`.
 - **SEC69. No element text or attributes go to PostHog.** The console starts PostHog with
   `mask_all_text` and `mask_all_element_attributes`, so autocapture, rage clicks and dead clicks
   send the event, its (redacted) page and the clicked element's tag and position, never its text,
@@ -686,7 +735,7 @@ F31's nginx part (the web image's base).
   The super-admin has no PostHog. The mobile app sends named events and errors only (no
   autocapture, no replay), so it has nothing to mask.
 
-### Access log and the web image (F9, F31)
+### nginx logs and the web image (F9, F31)
 
 - **SEC70. nginx's only access log has no query strings and no token path segments.** Both
   server blocks log with the JSON format `magick_edge`: time, client and forwarded addresses,
@@ -706,32 +755,62 @@ F31's nginx part (the web image's base).
 - **SEC72. nginx's error log is unchanged.** It is not formatted, and an upstream failure line
   names the request line, query string included (for example while the server restarts). It is
   kept at `error` because those lines are how an outage is diagnosed; the access log's 502 with
-  its masked path says which request failed. Open item: ship the web container's stderr only to
-  storage cleared on the same terms as the server's logs.
+  its masked path says which request failed. Superseded by SEC74: the level is now `crit`.
 - **SEC73. The web image runs nginx's stable branch, pinned by digest.** `nginx:1.30-alpine`
   (1.30.9 when pinned, the stable branch since 1.28 was superseded) by its multi-arch index
   digest; the tag and digest are bumped together. 1.27.3 or later is needed for `server …
   resolve`; the config was checked with `nginx -t` on the pinned image. Where:
   `docker/web.Dockerfile`; guard `web-edge.test.ts` (stable branch, digest present).
+- **SEC74. nginx's error log is at `crit`; the access log says which upstream failed.** nginx
+  cannot format its error log, and every line written while a request is handled ends with its
+  request line, query string included (`request: "GET /proxy/agency/station/s-1?token=…"`). The
+  commonest such lines (a refused or timed-out upstream, no live upstream, a missing static file)
+  are at `error`, so the http context of `docker/nginx.conf` sets `error_log … crit` once for both
+  blocks (no block or location sets its own). The trade-off: those `error` lines are gone, and an
+  outage is read from the access log instead, which now also carries `upstream_status` and
+  `upstream_addr` beside the status, `upstream_time` and the masked path (a 502 with
+  `upstream_status` 502 and the server's address is "the server refused or dropped the
+  connection"; a 504 is a timeout); the server's own logs say why it was down. Kept: nginx's
+  start-up and worker lines (the image's main-context `error_log`, `notice`, no request), and
+  the rare `crit` and above (a file the worker cannot open for a reason other than not found or no
+  permission, running out of memory), which can still carry a request line; at that level they
+  are worth the residue. Checked on nginx 1.24 with the block's upstream pointed at a closed port:
+  at `error` the line holds `?token=`, at `crit` the error log stays empty and the access log has
+  the 502 with `upstream_status` and `upstream_addr`. Supersedes SEC72's level and its open item.
+  Where: `docker/nginx.conf`; guard `web-edge.test.ts`.
+- **SEC75. The server keeps a profile picture only from Google's photo hosts.** SEC68's rule now
+  runs where `users.avatar_url` is written too: `adoptFirebaseIdentity` (both `POST /auth/session`
+  and the invite claim) stores the token's `picture` only when it is an https URL on
+  `lh3`–`lh6.googleusercontent.com` (no userinfo, no port), and stores none otherwise, so the
+  column stays empty and a later Google sign-in may still fill it (`COALESCE`). One list and one
+  check for both sides, `allowedAvatarUrl` in `packages/domain` (as SEC66's CSV guard is shared),
+  so the console's display check and the server's write cannot drift; the console keeps its check
+  for rows written before this. `docker/web-headers.mjs` keeps a copy for the CSP (it runs in
+  plain Node at image build), held equal to the shared list by `web-edge.test.ts`. Rows already
+  holding a picture off the list are not rewritten: the console does not show them, and the
+  server sends them as stored. Where: `packages/domain/src/avatar-url.ts`,
+  `apps/server/src/auth/firebase-identity.ts`.
 
 ### Open items
 
 - PostHog's project is in the US region (`https://us.i.posthog.com` by default). A project is
   bound to its region, so moving to EU hosting is a new project and a change of
   `VITE_POSTHOG_HOST` and the key, not a setting here. The CSP follows the host.
-- The server still stores whatever `picture` a token carries (`auth/firebase-identity.ts`); the
-  console no longer shows one off the allow-list. Dropping it at write time is left to the
-  sign-in work in §2, which owns that file.
+- Rows written before SEC75 may still hold a picture off the list (not shown by the console;
+  sent by the server as stored). Clearing them is a one-off `UPDATE` the operator can run, not a
+  migration: `allowedAvatarUrl`'s parse is not one SQL expression.
 - Insights, actions or dashboards in PostHog that matched autocapture by element text or
   selector (SEC69) need rebuilding on named events.
-- SEC72's error-log residue.
+- SEC74's residue: an nginx line at `crit` or above written while a request is handled still
+  names its request line. Ship the web container's stderr only to storage cleared on the same
+  terms as the server's logs.
 
 ## §5 Calls, recordings, uploads and analysis (SEC80–SEC99)
 
-Answers F8, F10, F19, F23 and F24. SEC84–SEC86, SEC97–SEC99 are unused; of the migration numbers reserved for
+Answers F8, F10, F19, F23 and F24. SEC85, SEC86, SEC97–SEC99 are unused; of the migration numbers reserved for
 this section, `0121` and `0122` were not needed.
 
-### §5.1 Recordings (F8: SEC80–SEC83)
+### §5.1 Recordings (F8: SEC80–SEC84)
 
 VoiceLink stores every recording as a public file: anyone with its URL can play it, for ever. We
 handed that URL out ourselves. A call on the service's VoiceLink account came back to the client
@@ -745,16 +824,15 @@ back, and nobody could tell it had been played.
 | SEC81 | **The proxy streams every recording.** A call pinned to a tenant credential still has its credential resolved for `recording` first (B21: revoked or disabled is 404 `recording_unavailable`); then the stored URL is checked against the carrier's hosts and the bytes are fetched and streamed, VoiceLink included. CR12's `302` and `{ redirect_url }` are gone, and `RecordingRedirectBody` is removed from the contract. A public route that still receives a pointer (a 3xx, or JSON on a 2xx) from the internal handler refuses it 502 and logs an error. The agent's own-recording route (AV19) no longer refuses a tenant's VoiceLink call: it is streamed like any other. The console asks for audio only and treats any JSON 2xx as unreachable. Supersedes CR12; amends AV19 | One path to the audio, which checks who is asking every time. The cost: our egress must reach VoiceLink's recording host for playback, as it always had to for analysis (docs/operations.md "Recordings that will not play") | `apps/server/src/utils/recording-proxy.ts`, `api/routes/proxy-agency-calls.routes.ts` (`sendRecordingPointer`), `proxy-agency-softphone/reads.ts`, `proxy-agency-call-lists/my-recordings.ts`; `apps/console/src/api/agencySpine.ts` (`readyRecording`, `RECORDING_FETCH_ACCEPT`) |
 | SEC82 | **A signed playback link lives 15 minutes** (`SIGNED_RECORDING_TTL_SECONDS`), down from an hour. | The signed link is itself a bearer credential for the audio. Its one minter is the campaign route's `/recording-url`, whose answer is used at once | `apps/server/src/utils/recording-url.ts` |
 | SEC83 | **A supervisor or admin playing or saving a recording is audited**: one platform audit row `agency_call.recording_played` ("Call recording played or saved") per request for the bytes, written only when bytes go out (200 or 206), never on a refusal or a refused pointer. It names the actor, the call (`agency_attempt`, `agency_inbound_call` or `agency_manual_call` and its id), the campaign when there is one, and `details: { call_type, partial }`. No number, no name, no URL. The agent's own plays keep `agency_call.recording_played_by_agent` | A recording is the most sensitive thing we keep; who heard it must be answerable. The console fetches a recording once to play or save it, so one row is one play | `apps/server/src/api/routes/helpers/recording-played-audit.ts`, its three callers; `audit/platform/catalog.ts`, `vocabulary.ts`, `agency/agency-activity-actions.ts` |
+| SEC84 | **Every recording streams through the server, never held whole, and is capped.** The public recording routes (a campaign call's, an inbound call's, a soft-phone call's) reach the internal handler through `callCoreStream`, light-my-request's `payloadAsStream` (`callCore` with `rawResponse` held the whole recording in memory); the bytes pass to the viewer as the carrier sends them, with back-pressure, and a viewer who goes away cancels the carrier's body. Status, `Content-Type`, `Content-Length`, and on the soft phone's route `Range`/`206`/`Content-Range`, are passed on as before; a refusal is read back (at most 64 KiB) and decoded to JSON as before, a pointer refused 502 as SEC81 says, and every permission, grant, signature and audit check is unchanged. The proxy streams at most 256 MiB (`RECORDING_PROXY_MAX_BYTES`): a declared length over it is a 502 before any byte, a body that runs past it is cut off there, both `too_large` in the log and `recording_fetch_failures_total`. `callCoreStream` runs on this process only (the media-worker injector forwards one buffered message), so it throws for a route `core-owners.ts` does not classify `none`; the three recording routes are `none` | One process serves every floor: a few supervisors playing long recordings, or one forged URL that answers without end, held that much in memory each. 256 MiB is over two hours of the largest format a carrier records in and is a bound on one answer's egress, not on memory | `apps/server/src/api/core-dispatch.ts` (`callCoreStream`), `api/routes/proxy-agency-calls.routes.ts` (`sendRecordingStream`), `proxy-agency-softphone/reads.ts`, `apps/server/src/utils/recording-proxy.ts` (`cappedRecordingBody`); guard `test/unit/api/core-dispatch-stream.test.ts` |
 
 Open (F8): VoiceLink's dial request (`voicelink.types.ts`) has no recording option, so a
 campaign or account that records nothing cannot ask VoiceLink not to record; we discard the URL
 of a recording nobody asked for (RC1), but the file still exists at VoiceLink. VoiceLink offers no
 API to delete a recording, so our retention purge (§6) forgets the URL but cannot delete the
 file. Both need VoiceLink. No copy of a recording is stored by us, so §6 has nothing new to purge.
-The public recording routes reach the proxy through `callCore` with `rawResponse`, which holds the
-whole recording in memory while it is passed on, with no size cap of its own: not new, but now
-every VoiceLink recording takes that path. Streaming it is a separate change to the in-process
-dispatch.
+(The public recording routes held each recording in memory while passing it on; SEC84 streams
+them.)
 
 ### §5.2 Customer file uploads (F10: SEC87–SEC89)
 
@@ -837,12 +915,13 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 | SEC114 | **Stored files go after the commit.** An erased inbound call's voicemail is deleted from the bucket once the rows are gone. A file the bucket refuses is counted in `files_not_deleted`, logged with its key (an id, never the number) and counted in `retention_step_failures_total{step="erasure_files"}`, which alerts; an operator deletes it by hand (docs/operations.md "Retention purge"). |
 | SEC115 | **An erasure is allowed while an account is on hold.** `POST /proxy/agency/customers/erase` is on the tenant-access write allow-list (`write-allow-list.ts`) as a legal obligation; the super-admin route is not tenant-scoped. |
 | SEC116 | **What an erasure does not reach**, and why: audit rows (they hold hashes, ids and counts; a customer-history search row records the search, with the number, until its audit partition is dropped); a roster import's uploaded files (not rewritten; they go with their import at the retention period); recordings held at the carrier (no delete API is wired; they age out at the carrier); report artefacts already rendered (the bucket's lifecycle rule); listen sessions (no number); the search store's Redis entry (its TTL); and data MagickVoice holds (an erasure there is requested in MagickVoice). |
+| SEC117 | **An erased voicemail goes with every version the bucket keeps.** With versioning on (SEC126, 30-day noncurrent expiry), deleting the key only adds a delete marker and leaves the bytes as a noncurrent version for 30 days. The erasure's file step deletes every version and delete marker of each voicemail's key by its VersionId (`deleteAllVersions`, `storage/s3.ts`: lists by the key as a prefix and keeps exactly that key, page by page); on a bucket without versioning the one version is `null` and the same calls delete the object. A version the bucket refuses is counted as SEC114 says. The server's grants gain `s3:DeleteObject` and `s3:DeleteObjectVersion` on the objects and `s3:ListBucketVersions` on the bucket (`aws/terraform/iam.tf`, on the role, the unbound key and each bound statement; `tests/server-credentials.tftest.hcl` pins them). `s3:DeleteObject` was missing from the Terraform grants, which the retention purge's file steps (SEC100) also need; an apply adds both. The retention purge still deletes only the current version: its files go behind a delete marker and their old versions expire with the bucket's rule. |
 
 ### Audit trails
 
 | ID | Ruling |
 |---|---|
-| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes and the erasure do this; a critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
+| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the agent surfaces' public routes write none of these rows. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
 | SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs
@@ -851,7 +930,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 |---|---|
 | SEC110 | **A logged error never carries a database row's values.** A pg error's `detail` (for a unique violation, the duplicate key: a phone number), `where`, `internalQuery` and `parameters` are dropped by the app logger's `err`/`error` serializer at every depth (`cause`, aggregate errors, a field holding another error). The code, constraint, table and message stay, so the error can still be diagnosed. |
 
-SEC117–SEC119 are unused.
+SEC118–SEC119 are unused.
 
 ## §7 Infrastructure and supply chain (SEC120–SEC139)
 
@@ -880,7 +959,7 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 | ID | Ruling |
 |---|---|
 | SEC125 | **The server can run without a long-lived AWS key.** With neither `AWS_ACCESS_KEY_ID` nor `AWS_SECRET_ACCESS_KEY` set, S3, SQS and KMS use the AWS SDK's default chain: on the Terraform VM, the instance role's short-lived credentials from IMDSv2 (`server_storage_via_instance_role`, which also raises the IMDS hop limit to 2 so the container reaches it). Half a key is refused at boot. The key stays the default, so nothing changes until the two-apply move in `aws/README.md` "Server credentials" |
-| SEC126 | **What a leaked key can reach is narrowed.** `bind_access_key_to_server` (off by default, so an apply changes no deployment's reach) makes the static key work only from the VM's Elastic IP or private IP, except for presigned GETs (a browser fetches those, and they expire in 5 minutes). The bucket keeps replaced and deleted versions 30 days (`noncurrent_version_expiration_days`, default 30, was 0), so an overwritten or deleted upload can be restored; it means an erased object's old version lasts up to 30 days more, and S3 can only suspend versioning, never turn it off |
+| SEC126 | **What a leaked key can reach is narrowed.** `bind_access_key_to_server` (off by default, so an apply changes no deployment's reach) makes the static key work only from the VM's Elastic IP or private IP, except for presigned GETs (a browser fetches those, and they expire in 5 minutes). The bucket keeps replaced and deleted versions 30 days (`noncurrent_version_expiration_days`, default 30, was 0), so an overwritten or deleted upload can be restored; it means a deleted object's old version lasts up to 30 days more (not an erased voicemail's: SEC117), and S3 can only suspend versioning, never turn it off |
 
 ### Images, dev stack and backups (F31)
 
@@ -892,7 +971,7 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 
 | ID | Ruling |
 |---|---|
-| SEC128 | **The credential master key can live in KMS** (`TELEPHONY_CREDENTIAL_KMS_KEY_ID`, a key ARN; Terraform `enable_credential_kms_key`). Set, each new seal's data key is wrapped by KMS with the sealed row's AAD as the encryption context (`magick-agency:aad`), and the key policy lets the server's identity use the key only with that context key. The env keyring, while still set, opens what it sealed before; `dist/rewrap-telephony-credentials.js` moves every row's data key across (fenced per row on its old key id), after which the keyring leaves the env, so the database URL and the key to its secrets are no longer in one file. A KMS refusal of a bad seal is `CredentialSealError`; an outage propagates and is not read as a bad seal. Off by default: the env keyring is unchanged. Guards: `test/unit/telephony/kms-key-wrapper.test.ts` (fake KMS), `test/integration/scripts/rewrap-telephony-credentials.test.ts` |
+| SEC128 | **The credential master key can live in KMS** (`TELEPHONY_CREDENTIAL_KMS_KEY_ID`, a key ARN; Terraform `enable_credential_kms_key`). Set, each new seal's data key is wrapped by KMS with the sealed row's AAD as the encryption context (`magick-agency:aad`), and the key policy lets the server's identity use the key only with that context key. The env keyring, while still set, opens what it sealed before; `dist/rewrap-telephony-credentials.js` moves every row's data key across (carrier secrets, MagickVoice keys and signing secrets, super-admins' TOTP secrets by SEC53; fenced per row on its old key id), after which the keyring leaves the env, so the database URL and the key to its secrets are no longer in one file. A KMS refusal of a bad seal is `CredentialSealError`; an outage propagates and is not read as a bad seal. Off by default: the env keyring is unchanged. Guards: `test/unit/telephony/kms-key-wrapper.test.ts` (fake KMS), `test/integration/scripts/rewrap-telephony-credentials.test.ts` |
 
 ### Database role (F26)
 

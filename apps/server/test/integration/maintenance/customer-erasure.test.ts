@@ -22,7 +22,7 @@ import { insertRow, insertTenant } from '../../../../../packages/db/test/integra
  */
 const bucket = vi.hoisted(() => ({ deleted: [] as string[], failOn: null as string | null }));
 vi.mock('../../../src/storage/s3.js', () => ({
-  deleteFile: async (key: string) => {
+  deleteAllVersions: async (key: string) => {
     if (key === bucket.failOn) throw new Error('AccessDenied');
     bucket.deleted.push(key);
   },

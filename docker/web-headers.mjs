@@ -33,8 +33,9 @@ export const DEFAULT_VOICELINK_RECORDING_HOST = 'recording.app.voicelink.co.in';
 export const SHARED_HEADERS = '/etc/nginx/snippets/security-headers.conf';
 
 /**
- * Google's profile-photo hosts: the only pictures the console shows
- * (apps/console/src/utils/avatarUrl.ts, SEC68). The two lists are held equal by a test.
+ * Google's profile-photo hosts: the only pictures the server keeps and the console shows
+ * (packages/domain/src/avatar-url.ts, SEC68, SEC75). A copy, because this script runs in plain Node
+ * at image build; the two lists are held equal by apps/server/test/unit/deploy/web-edge.test.ts.
  */
 export const AVATAR_IMAGE_HOSTS = [
   'lh3.googleusercontent.com',

@@ -42,6 +42,8 @@ import type {
 } from '@magick-agency/contracts/agency';
 import { AGENCY_DNC_DEFAULT_SCOPE } from '@magick-agency/contracts/agency';
 import { requireOwnedAttempt, resolveCallbackDialTime, resolveReservedAgentUserId, sendActionError } from './helpers.js';
+import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
+import { SYSTEM_AUDIT_ACTOR } from '../../../audit/platform/audit-actor.js';
 
 const log = createChildLogger({ component: 'agency-routes' });
 
@@ -262,7 +264,28 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             phoneE164: dncPhone,
             reason: `disposition:${resolved.entry.code}`,
             addedBy: actor.actorUserId,
-          }, { client });
+          }, {
+            client,
+            // The DNC trail's own row, in this transaction (SEC104), as the station's mark writes it.
+            auditCreated: (written) => ({
+              actor_type: 'human',
+              user_id: actor.actorUserId,
+              tenant_id: attempt.tenant_id,
+              ...(attempt.account_id ? { account_id: attempt.account_id } : {}),
+              action: 'dnc_entry.created',
+              resource_type: 'dnc_entry',
+              resource_id: written.id,
+              campaign_id: campaign.id,
+              details: {
+                attempt_id: attempt.id,
+                // A suppress outcome's entry is the account's (SEC5), as the station's mark defaults to.
+                scope: 'account',
+                disposition_code: resolved.entry.code,
+                campaign_id: campaign.id,
+                ...(actor.onBehalf ? { on_behalf: true } : {}),
+              },
+            }),
+          });
         }
         if (updated && automationGate) await enqueueOutcomeRuns(client, attempt.id, 'disposition');
         await client.query('COMMIT');
@@ -768,6 +791,28 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
             ? { addedBy: body.agent_user_id }
             : {})),
       }, { client });
+      // The compliance row, in this transaction (SEC104): on every mark, as the public route wrote
+      // it before, with the entry when one was written. No phone number in `details`: the row
+      // records that a suppression happened and its scope, not whom it suppressed.
+      const markedBy = disposition?.actorUserId
+        ?? (typeof body.agent_user_id === 'string' && body.agent_user_id ? body.agent_user_id : null);
+      const markedOnBehalf = disposition ? disposition.onBehalf : (body as { on_behalf?: unknown }).on_behalf === true;
+      await platformAuditLogger.logInTransaction(client, {
+        ...(markedBy ? { actor_type: 'human' as const, user_id: markedBy } : SYSTEM_AUDIT_ACTOR),
+        tenant_id: attempt.tenant_id,
+        ...(attempt.account_id ? { account_id: attempt.account_id } : {}),
+        action: 'dnc_entry.created',
+        resource_type: 'dnc_entry',
+        ...(forwarded.written ? { resource_id: forwarded.written.id } : {}),
+        campaign_id: campaign.id,
+        details: {
+          attempt_id: attempt.id,
+          // Where the row landed: the scope asked for, else the default (SEC5).
+          scope,
+          campaign_id: campaign.id,
+          ...(markedOnBehalf ? { on_behalf: true } : {}),
+        },
+      });
       // On every write that asked for an outcome, as the disposition route enqueues on every write:
       // the attempt's outcome now, whether this request saved it or it was there already. The
       // de-dup key (MV31) makes a replay write nothing.

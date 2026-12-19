@@ -56,6 +56,16 @@ run "bucket_only_keeps_the_key" {
     condition     = length(aws_s3_bucket_versioning.media) == 1 && aws_s3_bucket_versioning.media[0].versioning_configuration[0].status == "Enabled"
     error_message = "versioning is on by default"
   }
+  # The purge's and the erasure's deletes, every version of an erased voicemail included (SEC117).
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.server_s3.statement :
+      s.sid == "ObjectReadWrite" ? s.actions == toset(["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]) : (
+        s.sid == "ListForNotFound" ? s.actions == toset(["s3:ListBucket", "s3:ListBucketVersions"]) : true
+      )
+    ]) && length([for s in data.aws_iam_policy_document.server_s3.statement : s if contains(["ObjectReadWrite", "ListForNotFound"], s.sid)]) == 2
+    error_message = "the server may delete objects and their versions, and list the versions"
+  }
 }
 
 # The VM with today's settings: the key unbound, as before (an apply changes no running deployment's reach).
@@ -95,6 +105,15 @@ run "vm_binds_the_key" {
       )
     ])
     error_message = "each grant bound to the Elastic IP or the private IP; presigned GETs only by auth type"
+  }
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.server_key.statement :
+      startswith(s.sid, "ObjectReadWrite") ? s.actions == toset(["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]) : (
+        startswith(s.sid, "ListForNotFound") ? s.actions == toset(["s3:ListBucket", "s3:ListBucketVersions"]) : true
+      )
+    ])
+    error_message = "the bound key deletes and lists versions as the role does (SEC117)"
   }
   assert {
     condition     = length(data.aws_iam_policy_document.server_key.source_policy_documents) == 0

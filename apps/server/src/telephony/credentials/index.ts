@@ -4,9 +4,7 @@ import { tenantRepository } from '@magick-agency/db/repositories/tenant.reposito
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { getPool } from '@magick-agency/db';
-import type { CredentialSealer } from './credential-sealer.js';
-import { sdkKms, sealerFor, type KmsLike } from './kms-key-wrapper.js';
-import { staticAwsCredentials } from '../../storage/s3.js';
+import { buildSealerFromConfig } from './configured-sealer.js';
 import { TelephonyCredentialService } from './credential-service.js';
 import { TelephonyInboundService } from './inbound-service.js';
 import { agencyInboundCallRepository, agencyInboundRouteRepository } from '../../db/repositories/agency.repository.js';
@@ -16,21 +14,9 @@ import { recordSuperAdminAudit } from '../../audit/super-admin-audit.js';
 let service: TelephonyCredentialService | null = null;
 let inboundService: TelephonyInboundService | null = null;
 
-/**
- * The sealer for the configured master key (the KMS key, else the env keyring), or null when
- * neither is set: no `TELEPHONY_CREDENTIAL_KMS_KEY_ID` and `TELEPHONY_CREDENTIAL_KEYS` has no
- * entries. "No entries" is the config schema's own test (`keyringEntries`), so a blank,
- * whitespace or comma-only value the schema accepts as "store off" is off here too,
- * instead of reaching `EnvKeyringWrapper` and throwing on the first call (which
- * `startVoice` makes unconditionally).
- */
-export function buildSealerFromConfig(
-  cfg: { keyring: string; activeKeyId: string; kmsKeyId?: string | undefined },
-  kms: (keyArn: string) => KmsLike = (keyArn) => sdkKms(keyArn, staticAwsCredentials(config.s3)),
-): CredentialSealer | null {
-  // SEC128: with a KMS key, new seals are wrapped by KMS (`sealerFor`).
-  return sealerFor(cfg, kms);
-}
+// The configured sealer's builder lives in `configured-sealer.ts` (shared with the super-admin
+// two-step sign-in, SEC42); re-exported here for the callers that already import it from here.
+export { buildSealerFromConfig } from './configured-sealer.js';
 
 export function getTelephonyCredentialService(): TelephonyCredentialService {
   if (!service) {

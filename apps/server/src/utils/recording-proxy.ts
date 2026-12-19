@@ -1,3 +1,5 @@
+import { Readable, Transform, pipeline } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
 import { trackRecordingFetchFailure, type RecordingFetchFailureReason } from '@magick-agency/observability/metrics/voice';
@@ -255,6 +257,53 @@ export function recordingUpstreamStatusReason(status: number): RecordingFetchFai
  */
 export const RECORDING_PROXY_HEADERS_TIMEOUT_MS = 20_000;
 
+/**
+ * The most bytes one playback answer streams (docs/security.md SEC84). The proxy never holds a
+ * recording in memory (it streams, and so do the public routes in front of it), so the cap is
+ * not a memory bound: it bounds what a forged or runaway carrier answer can make this one
+ * process send. 256 MiB is over two hours of the largest format a carrier records in (Twilio's
+ * two-channel 8 kHz WAV, about 115 MB an hour) and twenty hours of 128 kbit/s MP3. A declared
+ * `Content-Length` over it is refused 502 before any byte; a body that runs past it is cut off
+ * there (the answer's headers are already out, so the client sees a truncated download).
+ */
+export const RECORDING_PROXY_MAX_BYTES = 256 * 1024 * 1024;
+
+/** The carrier's body ran past {@link RECORDING_PROXY_MAX_BYTES} while streaming. */
+export class RecordingTooLargeError extends Error {
+  constructor(public readonly maxBytes: number) {
+    super(`Recording exceeded the playback cap of ${maxBytes} bytes while streaming`);
+    this.name = 'RecordingTooLargeError';
+  }
+}
+
+/**
+ * The upstream body as a Node stream that passes chunks through as they arrive (nothing
+ * accumulated) and fails with {@link RecordingTooLargeError} the moment the running count passes
+ * `maxBytes`. `pipeline` ties the two together both ways: when Fastify releases the returned
+ * stream (the viewer went away) the carrier's body is cancelled, and when the cap trips the
+ * carrier's body is cancelled too. A body that is not a web stream (a test double's string) is
+ * returned as is.
+ */
+export function cappedRecordingBody(body: unknown, maxBytes: number, onTooLarge: () => void): unknown {
+  if (body === null || typeof body !== 'object' || typeof (body as { getReader?: unknown }).getReader !== 'function') return body;
+  const source = Readable.fromWeb(body as NodeWebReadableStream<Uint8Array>);
+  let total = 0;
+  const cap = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        onTooLarge();
+        done(new RecordingTooLargeError(maxBytes));
+        return;
+      }
+      done(null, chunk);
+    },
+  });
+  // Errors are the reader's to see (Fastify ends the answer on one); nothing more to do here.
+  pipeline(source, cap, () => undefined);
+  return cap;
+}
+
 /** The call-row fields the proxy reads. */
 export type ProxiedRecordingCall = RecordingCallRef & {
   id: string;
@@ -295,7 +344,11 @@ export type ProxiedRecordingCall = RecordingCallRef & {
  *    first request to the carrier. Resolving the access before it is not timed here: it is our
  *    database and keyring, not the carrier, so a stall there is not "the recording host did not
  *    answer" (the pool's timeouts bound it, db-hygiene.md §5) and a failure is `access_error`;
- *  - 502 `network`: the fetch failed (DNS, refused, reset, TLS).
+ *  - 502 `network`: the fetch failed (DNS, refused, reset, TLS);
+ *  - 502 `too_large`: the carrier declared a `Content-Length` over
+ *    {@link RECORDING_PROXY_MAX_BYTES} (refused before any byte), or its body ran past it while
+ *    streaming (logged and counted the same; the answer is cut off, its headers already sent).
+ * The body is streamed to the client as it arrives, never held whole (SEC84).
  * The 404s (`access_refused`, a call with no recording) read as "not recorded".
  */
 export async function proxyCallRecording(
@@ -303,7 +356,7 @@ export async function proxyCallRecording(
   request: FastifyRequest,
   reply: FastifyReply,
   resolveAccess: RecordingAccessResolver,
-  opts: { headersTimeoutMs?: number } = {},
+  opts: { headersTimeoutMs?: number; maxBytes?: number } = {},
 ): Promise<FastifyReply> {
   // RC1: a call that did not ask for a recording has none, whatever the row still holds.
   if (!callRecord.recording_url || callRecord.recording_requested === false) {
@@ -373,8 +426,19 @@ export async function proxyCallRecording(
         .send({ error: 'Bad Gateway', message: 'Failed to fetch recording from provider' });
     }
 
-    const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+    const maxBytes = opts.maxBytes ?? RECORDING_PROXY_MAX_BYTES;
     const contentLength = upstream.headers.get('content-length');
+    if (contentLength !== null && Number(contentLength) > maxBytes) {
+      failed('too_large');
+      await discardResponseBody(upstream);
+      log.warn(
+        { callId: callRecord.id, provider, reason: 'too_large', declaredBytes: Number(contentLength), maxBytes, host },
+        'Recording is larger than the playback cap; not proxying',
+      );
+      return reply.code(502).send({ error: 'Bad Gateway', message: 'The recording is too large to play here' });
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
     const contentRange = upstream.headers.get('content-range');
     const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
 
@@ -385,7 +449,10 @@ export async function proxyCallRecording(
     if (contentRange) reply.header('Content-Range', contentRange);
     reply.header('Cache-Control', 'private, max-age=3600');
 
-    return reply.send(upstream.body);
+    return reply.send(cappedRecordingBody(upstream.body, maxBytes, () => {
+      failed('too_large');
+      log.warn({ callId: callRecord.id, provider, reason: 'too_large', maxBytes, host }, 'Recording ran past the playback cap while streaming; cut off');
+    }));
   } catch (err) {
     const reason = recordingFetchErrorReason(err, headersTimeout.signal.aborted);
     failed(reason);

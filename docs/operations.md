@@ -94,8 +94,10 @@ X-Content-Type-Options, Referrer-Policy, Permissions-Policy and, over https, HST
 
 nginx's access log (the web container's stdout) is one JSON line per request with the path only:
 no query string, no Referer, and each token segment (invites, join pages, media streams) written
-as `:token` (SEC70–SEC72). Its error log (stderr) is nginx's own and can name a request line with
-its query string when the server is unreachable.
+as `:token` (SEC70–SEC72), with `upstream_status` and `upstream_addr`. Its error log (stderr) is
+at `crit` (SEC74), so a server that is down or restarting writes nothing there: read the access
+log's 502 and 504 lines (`upstream_status`, `upstream_addr`, `upstream_time`) and the server's own
+logs instead.
 
 ### Mobile app links
 
@@ -169,7 +171,8 @@ strangers out of the bucket. The per-address lockout (SEC45) does not depend on 
 
 `apps/server/test/unit/deploy/web-edge.test.ts` checks the web edge: every location of both blocks
 includes its UI's header snippet, `docker/web-headers.mjs` writes the policy from the built pages
-and refuses bad hosts, the access log's format and its masks, and the pinned nginx image.
+and refuses bad hosts, the access log's format and its masks, the error log's `crit` level, and the
+pinned nginx image.
 
 nginx re-resolves `server` through Docker's DNS while it runs (`resolver 127.0.0.11`,
 `server … resolve`, nginx 1.27.3 or later), so a recreated server container is followed without
@@ -215,7 +218,7 @@ production.
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
 | `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19), accounts' MagickVoice integration keys (MV5) and super-admins' two-step sign-in (docs/security.md SEC42) | Master keyring that seals the credentials super-admins add, the MagickVoice keys account admins paste and each super-admin's authenticator secret (`v1:<base64 32 bytes>,…`). Needed wherever super-admins sign in: unset, a right password answers 503 `mfa_unavailable` and boot logs an error (SEC52). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
-| `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals are wrapped by KMS and the keyring above, while set, opens only what it sealed before; the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
+| `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals (super-admins' two-step secrets included) are wrapped by KMS and the keyring above, while set, opens only what it sealed before; once the rewrap script has run the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
@@ -1570,7 +1573,8 @@ Every recording reaches the console through our proxy, VoiceLink's included (the
 detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier. A
 call on a tenant's own VoiceLink login is fetched by our egress too since docs/security.md SEC81
 (it used to be redirected to the viewer's browser, CR12), so `network` to VoiceLink's host now
-stops its playback as well as its analysis.
+stops its playback as well as its analysis. The bytes are streamed through to the browser as the
+carrier sends them, never held whole in the server's memory (SEC84).
 The server's answers that land there (RC3):
 
 | Status | `reason` in the log and in `recording_fetch_failures_total{surface="playback"}` | What it means |
@@ -1584,6 +1588,7 @@ The server's answers that land there (RC3):
 | 504 | `timeout` | No response headers within 20 s of the first request to the carrier; before RC3 the request hung until the browser gave up. Resolving the access before it is ours (database and keyring), not timed here: a failure there is `access_error`, a stall is bounded by the pool's timeouts (`db-hygiene.md` §5) |
 | 502 | `network` | DNS, refused, reset or TLS failure: our egress cannot reach the host (VoiceLink's host has been unreachable from some clouds) |
 | 502 | `access_error` | Resolving the call's access threw (database or credential store) |
+| 502 | `too_large` | The carrier declared a length over the playback cap (256 MiB, `RECORDING_PROXY_MAX_BYTES`, docs/security.md SEC84): refused before any byte. Also logged and counted when a body without a length runs past the cap while streaming; that answer is already 200, so the browser sees a download cut off there. A real recording is far below it: look at what the stored URL points at |
 
 `access_refused` (a 404) is counted too, though the console shows it as not recorded. Also
 "unreachable" to the console, with no proxy log: a 401 (the viewer's session expired), a 429 (the
@@ -1617,8 +1622,8 @@ by default: none followed). Whether `api.twilio.com` redirects a recording, and 
 
 ## Moving the credential key to KMS
 
-SEC128 (`docs/security.md` §7). Tenant carrier credentials and MagickVoice keys are sealed under a
-master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
+SEC128 (`docs/security.md` §7). Tenant carrier credentials, MagickVoice keys and super-admins'
+two-step sign-in secrets (SEC42, SEC53) are sealed under a master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
 `docker/.env` beside `DATABASE_URL`: one file opens both. With a KMS key, the master key never
 leaves AWS, and each use is in CloudTrail. The move keeps every secret readable throughout:
 
@@ -1636,16 +1641,19 @@ leaves AWS, and each use is in CloudTrail. The move keeps every secret readable 
    ```
 
    It re-wraps each sealed data key (tenant credential secrets, MagickVoice keys and signing
-   secrets) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
-   rotation wrote it. Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
+   secrets, and each super-admin's two-step sign-in secret, enrolled or still being set up) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
+   rotation wrote it (and a super-admin who re-enrolled meanwhile keeps the new secret). Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
    the output; run it again. Run it again until the dry run reports nothing to move.
 4. Remove `TELEPHONY_CREDENTIAL_KEYS` and `TELEPHONY_CREDENTIAL_ACTIVE_KEY` from `docker/.env`,
    recreate the server, and check that boot logs no missing key ids and that
-   `telephony_credential_missing_key_ids` reads 0 (`agy-credential-keyring-missing-keys`). Keep the
-   keyring backup until a credential check passes on each tenant's account.
+   `telephony_credential_missing_key_ids` reads 0 (`agy-credential-keyring-missing-keys`). Sign in
+   to the super-admin console once (password and code) to confirm two-step sign-in opens under KMS
+   alone. Keep the keyring backup until a credential check passes on each tenant's account and
+   every super-admin has signed in.
 
 A KMS outage makes sealed secrets unreadable while it lasts (calls on tenant accounts fail closed,
-as with a missing key); it is not mistaken for a bad seal. Never schedule the key for deletion
+as with a missing key, and super-admin sign-in answers 503 at the second step); it is not mistaken
+for a bad seal. Never schedule the key for deletion
 while anything is sealed under it.
 
 ## Retention purge
@@ -1665,15 +1673,22 @@ period. Before that release:
 3. Set `RETENTION_PURGE_DRY_RUN=false` and restart. The next run deletes, many short transactions;
    `retention_rows_deleted_total{source="purge"}` shows the progress.
 
-The bucket needs `s3:DeleteObject` for the roster uploads and voicemails (and an erasure's
-voicemails). Without it each file step fails, keeps its rows for the next run, and alerts.
+The bucket needs `s3:DeleteObject` for the roster uploads and voicemails, and an erasure's
+voicemails also `s3:DeleteObjectVersion` and `s3:ListBucketVersions`: the erasure deletes every
+version the bucket keeps, so no copy waits out the 30-day noncurrent expiry (docs/security.md
+SEC117). `aws/terraform/iam.tf` grants all three; a deployment whose policy predates them needs a
+`terraform apply` (aws/README.md "The server's permissions"). Without them each file step fails, keeps
+its rows for the next run, and alerts.
 
 **`agy-retention-step-failed`** fires when a step (`retention_step_failures_total{step}`) failed in
 the last 25 hours. Read the server log for `component: retention-purge` (or `customer-erasure`):
 each failure names its step and, for a file, its key, never a number. A file step usually means a
 missing bucket permission. `step="run"` is the whole run failing (the database). `step="erasure_files"`
-is an erased voicemail the bucket refused: the rows are already gone, so delete the object by
-hand with the key from the log (`aws s3 rm s3://<bucket>/<key>`). The next run (daily, and 60 s after
+is an erased voicemail the bucket refused: the rows are already gone, so delete the object and
+every version of it by hand with the key from the log: list them with
+`aws s3api list-object-versions --bucket <bucket> --prefix <key>`, then
+`aws s3api delete-object --bucket <bucket> --key <key> --version-id <id>` for each version and
+delete marker of exactly that key (`aws s3 rm` alone only adds a delete marker on a versioned bucket). The next run (daily, and 60 s after
 a restart) retries everything else.
 
 ### Erasing a number on request
@@ -1682,7 +1697,7 @@ A customer's request to erase their data is answered from the console (customer 
 the number, **Erase this number**; account admins in their accounts, organisation admins and
 owners across the organisation) or by a super-admin (the tenant page's **Data** tab, the number in
 E.164). Both delete every row with the number in one go, keep the number on the Do Not Call list,
-and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC116). A call with the
+and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC117). A call with the
 number in progress or in wrap-up refuses it: try again once it has ended. What it does not reach
 (SEC116): recordings at the carrier, report files already rendered, and data at MagickVoice, which
 is erased there.

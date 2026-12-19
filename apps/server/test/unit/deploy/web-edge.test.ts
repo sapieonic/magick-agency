@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_VOICELINK_RECORDING_HOST } from '../../../src/config/blocks/analysis.js';
 import { CREDENTIAL_PATH_LITERALS, redactUrl } from '../../../src/utils/redact-url.js';
+import { AVATAR_IMAGE_HOSTS } from '@magick-agency/domain/avatar-url';
 
 /**
  * The web edge in `docker/` (docs/security.md §4): the browser security headers on every response
- * of both UIs (SEC60–SEC65) and an access log with no secrets in it (SEC70–SEC72). Both fail
+ * of both UIs (SEC60–SEC65) and logs with no secrets in them (SEC70–SEC72, SEC74). Both fail
  * silently in production: an nginx location with an `add_header` of its own inherits none from its
  * server block, so one location without the include serves pages with no policy at all; and a
  * log line written with `$request` holds every token a URL carried.
@@ -222,10 +223,9 @@ describe('docker/web-headers.mjs writes each UI’s policy from its build (SEC61
     expect(generate(html(SCRIPT), html(SCRIPT), { ...PROD, [key]: value }).ok).toBe(false);
   });
 
-  it("allows the console's avatar hosts as images, and only those (SEC68)", () => {
-    const avatarSrc = readFileSync(new URL('../../../../console/src/utils/avatarUrl.ts', import.meta.url), 'utf8');
-    const list = avatarSrc.match(/AVATAR_IMAGE_HOSTS: readonly string\[\] = \[([\s\S]*?)\];/)?.[1] ?? '';
-    const hosts = [...list.matchAll(/'([a-z0-9.-]+)'/g)].map((m) => `https://${m[1]}`);
+  it('allows the shared avatar hosts as images, and only those (SEC68, SEC75)', () => {
+    // The one list the server's write and the console's avatar both run (`@magick-agency/domain/avatar-url`).
+    const hosts = AVATAR_IMAGE_HOSTS.map((h) => `https://${h}`);
     expect(hosts.length).toBeGreaterThan(0);
     const a = generate(html(SCRIPT), html(SCRIPT), PROD);
     if (!a.ok) throw new Error(a.error);
@@ -263,7 +263,7 @@ describe('docker/web.Dockerfile builds and installs the header snippets', () => 
   });
 });
 
-describe('docker/nginx.conf logs no secrets (SEC70–SEC72)', () => {
+describe('docker/nginx.conf logs no secrets (SEC70–SEC72, SEC74)', () => {
   const format = NGINX.match(/log_format magick_edge escape=json([\s\S]*?);\n/)?.[1] ?? '';
 
   it('has the one masked format', () => {
@@ -283,6 +283,18 @@ describe('docker/nginx.conf logs no secrets (SEC70–SEC72)', () => {
 
   it('sets no access_log anywhere else (a location would override the block)', () => {
     expect(NGINX.match(/^\s*access_log\s/gm)).toHaveLength(2);
+  });
+
+  it('logs requests’ errors at crit and above only, once for both blocks, so an upstream failure writes no request line (SEC74)', () => {
+    // At `error`, a refused upstream writes `request: "GET /proxy/agency/station/s-1?token=… HTTP/1.1"`.
+    const lines = [...NGINX.matchAll(/^(\s*)error_log\s+([^;]+);/gm)];
+    expect(lines.map(([, indent, value]) => [indent, value])).toEqual([['', '/var/log/nginx/error.log crit']]);
+    for (const { port } of UIS) expect(serverBlock(port)).not.toMatch(/error_log/);
+  });
+
+  it('says in the access log which upstream failed and what it answered, for the error log’s missing lines (SEC74)', () => {
+    expect(format).toContain('"upstream_status":"$upstream_status"');
+    expect(format).toContain('"upstream_addr":"$upstream_addr"');
   });
 
   /** nginx's two maps, applied as nginx applies them: the first matching regex wins. */

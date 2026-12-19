@@ -365,6 +365,20 @@ describe('adoptFirebaseIdentity — what the bind writes', () => {
     expect(sql()).toContain('avatar_url = COALESCE(avatar_url, $3)');
   });
 
+  it.each([
+    ['https://lh3.googleusercontent.com/a/ACg8ocK=s96-c', 'https://lh3.googleusercontent.com/a/ACg8ocK=s96-c'],
+    ['https://x.test/a.png', null],
+    ['http://lh3.googleusercontent.com/a/x', null],
+    ['https://evil.example@lh5.googleusercontent.com/a', null],
+    [undefined, null],
+  ])('stores the picture %j as %j: Google’s photo hosts only (SEC75)', async (picture, stored) => {
+    const { db, params } = recordingDb();
+
+    await adoptFirebaseIdentity(db, USER, { ...IDENTITY, picture });
+
+    expect(params()[2]).toBe(stored);
+  });
+
   it('moves a phone number only off the signup placeholder', async () => {
     // `'0000000000'` is what path 4 writes when no number is supplied, so it
     // means "unset" rather than a real value.

@@ -13,6 +13,7 @@ import {
   buildAccessMap,
   buildSessionPayload,
   resolveSettingsSafe,
+  sessionUser,
 } from '../../auth/session-payload.js';
 import { getPool } from '@magick-agency/db';
 import { createChildLogger } from '@magick-agency/observability';
@@ -292,7 +293,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const settings = await resolveSettingsSafe(memberships);
 
     return reply.send({
-      user: request.user,
+      // Without the server-only columns (SEC33), as the session body sends it.
+      user: sessionUser(request.user),
       tenants,
       memberships,
       settings,

@@ -294,8 +294,8 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/disposition-route.test.ts` | 43 |
 | `apps/server/test/unit/agency/disposition.test.ts` | 21 |
 | `apps/server/test/unit/agency/dnc-availability.test.ts` | 6 |
-| `apps/server/test/unit/agency/dnc-mark-route.test.ts` | 37 |
-| `apps/server/test/unit/agency/dnc-mark.test.ts` | 18 |
+| `apps/server/test/unit/agency/dnc-mark-route.test.ts` (with the `dnc_entry.created` row in the mark's transaction, SEC104) | 38 |
+| `apps/server/test/unit/agency/dnc-mark.test.ts` (with `auditCreated`: the row on the caller's client, a new entry only, a failure rethrown, SEC104) | 22 |
 | `apps/server/test/unit/agency/dnc-registry.test.ts` | 9 |
 | `apps/server/test/unit/agency/dnc-resurrection.test.ts` | 12 |
 | `apps/server/test/unit/agency/exhaustion-completion.test.ts` | 21 |
@@ -322,7 +322,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/pre-dial-gates.test.ts` | 20 |
 | `apps/server/test/unit/agency/presence-resilience.test.ts` | 14 |
 | `apps/server/test/unit/agency/profile-in-use-reference-check.test.ts` | 25 |
-| `apps/server/test/unit/agency/proxy-agency-agent-actions.test.ts` | 63 |
+| `apps/server/test/unit/agency/proxy-agency-agent-actions.test.ts` | 68 |
 | `apps/server/test/unit/agency/proxy-agency-agent-audit.test.ts` (and force-available's `agency_inbound_call.closed` row) | 13 |
 | `apps/server/test/unit/agency/proxy-agency-call-log.routes.test.ts` (the Call log's public JSON route, CL11: `type` to the internal `source`, the rows as the contract's union, the counts passed through, unknown keys and types refused; an inbound row's facts on the wire row and its assignee named, a call back's link, `type=inbound` and `to_follow_up`, What happened split into its two vocabularies, the caller's path) | 15 |
 | `apps/server/test/unit/agency/proxy-agency-calls.routes.test.ts` (the inbound call of a campaign, docs/call-log.md §4: the `agency.supervise` floor, the wire row and names, the media strip, the recording's gate and its refusals as JSON, an unrecognised envelope withheld; SEC81 a pointer to the carrier refused 502; SEC83 the recording-played audit row, none on a refusal) | 103 |
@@ -414,7 +414,7 @@ Files: `contact-settlement.ts`, `live-attempt.ts`
 
 ### `apps/server/src/agency/softphone/`
 
-The soft phone's runtime (docs/softphone.md §4, §5): `softphone-service.ts` (`SoftphoneService`, `AgencyRuntime.softphone`: place, hang up, details, outcome, DNC, switch and return, reads; typed refusals, no HTTP), `manual-dialer.ts` (`ManualDialer`: dials a committed row agent-first through the bridge with a `manual` correlation, applies lifecycle events in order, settles unanswered calls, re-attaches on reconnect, takes the sweeps' closed rows), `manual-predial.ts` (number, caller ID, roster match, calling window, DNC, overrides), `manual-disposition.ts` (catalog, outcome and roster decision, and the retry-policy decision for a call closed with no outcome), `manual-settlement.ts` (that decision read and written for the dialer and the reaper), `softphone-audit.ts` (the one writer of `agency_session.softphone_started` / `.softphone_ended`), `call-fields.ts` (call-field values against the set in force), `session-guard.ts` (`setAvailableGuarded`: the `available` write and its `manual_call_live` refusal; `onSoftphoneBreak`, the one "on the soft phone" rule), `types.ts` (the refusal union and actor).
+The soft phone's runtime (docs/softphone.md §4, §5): `softphone-service.ts` (`SoftphoneService`, `AgencyRuntime.softphone`: place, hang up, details, outcome, DNC, switch and return, reads; typed refusals, no HTTP), `manual-dialer.ts` (`ManualDialer`: dials a committed row agent-first through the bridge with a `manual` correlation, applies lifecycle events in order, settles unanswered calls, re-attaches on reconnect, takes the sweeps' closed rows), `manual-predial.ts` (number, caller ID, roster match, calling window, DNC, overrides), `manual-disposition.ts` (catalog, outcome and roster decision, and the retry-policy decision for a call closed with no outcome), `manual-settlement.ts` (that decision read and written for the dialer and the reaper), `softphone-audit.ts` (the one writer of `agency_session.softphone_started` / `.softphone_ended`; and, in the call's or the mark's transaction, a placed call's override rows and a mark's `dnc_entry.created`, SEC104), `call-fields.ts` (call-field values against the set in force), `session-guard.ts` (`setAvailableGuarded`: the `available` write and its `manual_call_live` refusal; `onSoftphoneBreak`, the one "on the soft phone" rule), `types.ts` (the refusal union and actor).
 
 Files: `call-fields.ts`, `manual-dialer.ts`, `manual-disposition.ts`, `manual-predial.ts`, `manual-settlement.ts`, `session-guard.ts`, `softphone-audit.ts`, `softphone-service.ts`, `taggable-campaign.ts`, `types.ts`, `untagged-outcomes.ts` (CT11, under `apps/server/src/agency/campaign-templates/`)
 
@@ -427,6 +427,7 @@ Files: `call-fields.ts`, `manual-dialer.ts`, `manual-disposition.ts`, `manual-pr
 | `apps/server/test/unit/agency/softphone/manual-dialer-rules.test.ts` | 11 |
 | `apps/server/test/unit/agency/softphone/manual-disposition.test.ts` | 21 |
 | `apps/server/test/unit/agency/softphone/manual-predial.test.ts` (with the account's `allow_recording` as the recording ceiling) | 52 |
+| `apps/server/test/unit/agency/softphone/softphone-audit.test.ts` (the override rows and a mark's `dnc_entry.created` as the route wrote them, on the transaction given; a failed write rejects, SEC104) | 4 |
 
 ### `apps/server/src/agency/pacing/`
 
@@ -841,7 +842,7 @@ Files: `client.ts`, `llm-observability.ts`, `posthog.ts`
 
 ### `apps/server/src/api/`
 
-The HTTP surface: the four area plugins (`platform`, `agency`, `voice`, `analysis`), `callCore` and `forwardCore` (`core-dispatch.ts`; `forwardCore` answers the public request with the internal handler's status and body) and the internal handler instance (`core-handlers.ts`), which process each internal agency route runs in (`core-owners.ts`: every route classified, an unclassified one refused at boot; with media workers a session-owned one is forwarded to its worker, B16 amended), the id guard for agency routes, and profile-route auth.
+The HTTP surface: the four area plugins (`platform`, `agency`, `voice`, `analysis`), `callCore` and `forwardCore` (`core-dispatch.ts`; `forwardCore` answers the public request with the internal handler's status and body; `callCoreStream`, the same call with the answer's body as a stream, for recordings, docs/security.md SEC84) and the internal handler instance (`core-handlers.ts`), which process each internal agency route runs in (`core-owners.ts`: every route classified, an unclassified one refused at boot; with media workers a session-owned one is forwarded to its worker, B16 amended), the id guard for agency routes, and profile-route auth.
 
 Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dispatch.ts`, `core-handlers.ts`, `core-owners.ts`, `platform.plugin.ts`, `profile-route-auth.ts`, `voice.plugin.ts`
 
@@ -878,10 +879,10 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/notification.routes.test.ts` | 6 |
 | `apps/server/test/integration/api/phone-number.routes.test.ts` | ~4 |
 | `apps/server/test/integration/api/platform-onboarding.e2e.test.ts` | ~2 |
-| `apps/server/test/integration/api/super-admin.routes.test.ts` | 51 |
+| `apps/server/test/integration/api/super-admin.routes.test.ts` (with a removal that leaves no seat revoking the sign-ins, SEC33) | 54 |
 | `apps/server/test/integration/api/tenant.routes.test.ts` | ~17 |
 | `apps/server/test/integration/api/user.routes.test.ts` | ~15 |
-| `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX15: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation, a revoked seat's invitation moved to a remaining seat and claimed, or revoked) | 38 |
+| `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX15: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation, a revoked seat's invitation moved to a remaining seat and claimed, or revoked; a save that leaves no seat revoking the sign-ins, SEC33) | 40 |
 | `apps/server/test/unit/rbac/account-access.test.ts` (who may change whose account access, AX4–AX8, and the panel's `version`) | 28 |
 | `apps/server/test/integration/api/voice-routes.test.ts` | ~7 |
 | `apps/server/test/integration/api/webrtc-recordings.routes.test.ts` (with a Plivo recording on a regional media host, `aps1.media.plivo.com`, and the Plivo refusals: PL6 as amended 2026-11-18) | 17 |
@@ -890,6 +891,7 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/unit/api/agency-station-route.test.ts` | 2 |
 | `apps/server/test/unit/api/listen-route.test.ts` (the listener socket's route: once, its `wsOwner` and handoff label `listen`, the refusals before the token (a token given twice among them), the station rate-limit bucket, the token redacted in spans and in the handoff's own log line) | 5 |
 | `apps/server/test/unit/api/core-dispatch.test.ts` | 14 |
+| `apps/server/test/unit/api/core-dispatch-stream.test.ts` (a recording streamed through the proxy, the dispatch and a public route, never held whole: first bytes before the carrier ends, a reader that leaves cancels the carrier, the 256 MiB cap cut-off and the declared-length 502, `too_large`; the dispatch rules, a session-owned route refused; SEC84) | 8 |
 | `apps/server/test/unit/api/core-route-owners.test.ts` | 6 |
 | `apps/server/test/unit/api/platform-agent-reach.test.ts` | 4 |
 | `apps/server/test/unit/api/profile-route-auth.test.ts` | 13 |
@@ -997,7 +999,7 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/api/routes/super-admin-account-settings.test.ts` | 24 |
 | `apps/server/test/unit/api/routes/super-admin-accounts.test.ts` | 46 |
 | `apps/server/test/unit/api/routes/super-admin-feature-flags.test.ts` (with `agency_live_listen_enabled`'s handling policy: on the catalog and the detail read, a reason to turn it on, the bulk and global refusals, LS20; with `agency_predictive_enabled`'s handling policy) | 45 |
-| `apps/server/test/unit/api/routes/super-admin-memberships.test.ts` (with the role change and removal re-checking listens, LS10, without waiting for it, LS22 w) | 65 |
+| `apps/server/test/unit/api/routes/super-admin-memberships.test.ts` (with the role change and removal re-checking listens, LS10, without waiting for it, LS22 w; a removal of the last seat revoking the sign-ins, SEC33) | 66 |
 | `apps/server/test/unit/api/routes/super-admin-phone.test.ts` | 22 |
 | `apps/server/test/unit/api/routes/super-admin-telephony-credentials.test.ts` | 99 |
 | `apps/server/test/unit/api/routes/super-admin-usage-counts.test.ts` | 23 |
@@ -1012,7 +1014,7 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/agency/device-away-break.test.ts` | 77 |
 | `apps/server/test/unit/agency/softphone-internal-routes.test.ts` (with AS19 S3(b): each campaign the bootstrap describes carries its own `phone_display`, an unknown or missing one `full`) | 59 |
 | `apps/server/test/integration/api/promise-to-pay-routes.test.ts` | 23 |
-| `apps/server/test/integration/api/softphone-routes.test.ts` (CL1: a call back placed over HTTP keeps its link to the missed call, and a link that does not hold is dropped with the call still placed) | 26 |
+| `apps/server/test/integration/api/softphone-routes.test.ts` (CL1: a call back placed over HTTP keeps its link to the missed call, and a link that does not hold is dropped with the call still placed; an override whose audit row cannot be written is not placed, SEC104) | 31 |
 | `apps/server/test/integration/api/agency-call-log-inbound.test.ts` (inbound calls in the campaign Call log, docs/call-log.md §4, real Postgres through the real app: the three types on one keyset and a tie across two tables, what is and is not a row, an inbound row's facts, a missed call and its call back, the chips' counts, To follow up and the dates and that it follows Mark handled and Reopen, every filter on an inbound call, the export's rows and columns, the Call page's read with its 404s and its floor, the arrival filing a matched call, `isMissedCallFrom`, the inbound branch planned on 0070's index; mutation-checked) | 21 |
 | `apps/server/test/integration/api/agency-calls-by-type.test.ts` (Calls by type, docs/call-log.md §6, real Postgres through the real app: a campaign's inbound figures on Insights, `/stats` and the report dataset beside the Call log's chip counts for the same campaign and window; a missed call and its call back, a call back that never dialled, Mark handled, the dial the customer's call stopped; a call counted under the campaign it is filed under; the dialler's figures untouched; the table the renderer draws; the statement's plan) | 15 |
 | `apps/server/test/unit/agency/insights-outcomes-by-type.test.ts` (the outcomes of the three call types merged into one table, and the inbound figures' statement held to the Call log's SQL fragments) | 7 |
@@ -1146,15 +1148,17 @@ Files: `audit-actor.ts`, `audit-buffer.ts`, `audit-logger.ts`, `catalog.ts`, `vo
 
 Firebase initialisation and identity, the session middleware and session payload, session email rules, the super-admin JWT middleware.
 
-Files: `firebase-identity.ts`, `firebase.ts`, `session-email.ts`, `session-payload.ts`, `session-rules.ts` (a revoked or too-old sign-in, docs/security.md SEC23, SEC24), `session.middleware.ts`, `super-admin.middleware.ts`
+Files: `firebase-identity.ts`, `firebase.ts`, `session-email.ts`, `session-payload.ts` (the session body; `sessionUser` keeps `sessions_revoked_at` out of it, SEC33), `session-rules.ts` (a revoked or too-old sign-in, docs/security.md SEC23, SEC24), `session.middleware.ts`, `super-admin.middleware.ts`, `super-admin-mfa-seal.ts` (what a super-admin's sealed TOTP secret is bound to, config-free for the key move, SEC53), `super-admin-mfa-secret.ts` (the TOTP secret sealed with the server's credential sealer, KMS included, SEC42, SEC53)
 
 | Test file | Cases |
 |---|---|
 | `apps/server/test/unit/auth/auth-session-email-verified.test.ts` | 6 |
-| `apps/server/test/unit/auth/firebase-identity.test.ts` | 20 |
+| `apps/server/test/unit/auth/super-admin-mfa-secret.test.ts` (with a KMS key the MFA sealer seals under KMS and still opens env-sealed secrets, SEC53) | 2 |
+| `apps/server/test/unit/auth/firebase-identity.test.ts` (with the picture kept only on Google's photo hosts, SEC75) | 25 |
 | `apps/server/test/unit/auth/invite-claim-session-composition.test.ts` | 11 |
 | `apps/server/test/unit/auth/session-email.test.ts` | 6 |
 | `apps/server/test/unit/auth/session.middleware.test.ts` | 11 |
+| `apps/server/test/unit/auth/session-user.test.ts` (the session body's user row without `sessions_revoked_at`, SEC33) | 2 |
 
 ### `apps/server/src/bootstrap/`
 
@@ -1167,7 +1171,7 @@ Files: `agency.ts`, `analysis.ts`, `platform.ts`, `voice.ts`
 | `apps/server/test/unit/bootstrap/agency-reaper-wiring.test.ts` | 4 |
 | `apps/server/test/unit/bootstrap/agency-idle-session-sweep-wiring.test.ts` (OS9: the sweep built, started, stopped, its pass awaited before the runtime stops) | 2 |
 | `apps/server/test/unit/bootstrap/agency-reports-wiring.test.ts` | 3 |
-| `apps/server/test/unit/bootstrap/platform.test.ts` (and the push senders: unwired when unconfigured, registered and cleared when configured) | 8 |
+| `apps/server/test/unit/bootstrap/platform.test.ts` (and the push senders: unwired when unconfigured, registered and cleared when configured; the super-admin boot problems, a KMS key alone not reported, SEC53) | 13 |
 | `apps/server/test/unit/bootstrap/voice-credential-housekeeping.test.ts` | 6 |
 
 ### `apps/server/src/cache/`
@@ -1415,7 +1419,7 @@ Files: `dnc.repository.ts`, `dnc.service.ts`
 | Test file | Cases |
 |---|---|
 | `apps/server/test/integration/api/dnc-page-scope.test.ts` (the page's scopes through the real app, then the dial-time check on what landed; DS1–DS6) | 15 |
-| `apps/server/test/integration/api/station-suppress-dnc.test.ts` (a station `suppress` outcome writes the campaign's Do Not Call entry, by whoever filed it, once, decided on the locked row, with its audit row and the sweep of the campaign's other rows; the dial-time check blocks that campaign only; `dnc_recorded` on the answer, false for a number the list cannot hold; DS8) | 9 |
+| `apps/server/test/integration/api/station-suppress-dnc.test.ts` (a station `suppress` outcome writes the campaign's Do Not Call entry, by whoever filed it, once, decided on the locked row, with its audit row and the sweep of the campaign's other rows; the dial-time check blocks that campaign only; `dnc_recorded` on the answer, false for a number the list cannot hold; DS8; the audit row in the entry's transaction for the outcome and Mark DNC, a row that cannot be written listing nothing, SEC104) | 11 |
 | `apps/server/test/integration/dnc/dnc-campaign-scope.test.ts` | ~10 |
 | `apps/server/test/integration/dnc/dnc-index-usage.test.ts` | ~5 |
 | `apps/server/test/integration/dnc/dnc-list-search.test.ts` (what each typed form finds, and the plan) | 22 |
@@ -1460,14 +1464,14 @@ links of calls that did not ask for one (RC5: every run, keyset batches on 0046'
 failure its own), and the Live floor's supervisor messages past 90 days (LF5: every run, whatever the windows,
 batches on 0052's index, its failure its own).
 
-Since docs/security.md SEC100–SEC109, customer data past each tenant's period (180 days by default, or the tenant's own): `retention-periods.ts` (the periods and per-tenant cutoffs, the `magick.retention_purge` setting that keeps the Insights rollup, SEC107), `retention-tenant-rows.ts` (one tenant's calls, attempts, soft-phone and inbound calls, contacts, settled DNC messages and removed DNC entries, in bounded batches, SEC103). "Erase this number" is `apps/server/src/agency/customer-erasure.ts` (SEC111–SEC116), its routes `api/routes/proxy-agency-customers/erase.ts` and `api/routes/super-admin/customer-data.ts` (with a tenant's retention period).
+Since docs/security.md SEC100–SEC109, customer data past each tenant's period (180 days by default, or the tenant's own): `retention-periods.ts` (the periods and per-tenant cutoffs, the `magick.retention_purge` setting that keeps the Insights rollup, SEC107), `retention-tenant-rows.ts` (one tenant's calls, attempts, soft-phone and inbound calls, contacts, settled DNC messages and removed DNC entries, in bounded batches, SEC103). "Erase this number" is `apps/server/src/agency/customer-erasure.ts` (SEC111–SEC117), its routes `api/routes/proxy-agency-customers/erase.ts` and `api/routes/super-admin/customer-data.ts` (with a tenant's retention period).
 
 Files: `retention-purge.ts`, `retention-periods.ts`, `retention-tenant-rows.ts`
 
 | Test file | Cases |
 |---|---|
 | `apps/server/test/integration/maintenance/customer-data-retention.test.ts` (SEC100, SEC103, SEC107: every customer table past the period, a running campaign's contacts kept, a tenant's own period, the rollup kept, a backlog past a batch, the dry run) | — |
-| `apps/server/test/integration/maintenance/customer-erasure.test.ts` (SEC111–SEC116: every table, another number's, account's and tenant's rows kept, the DNC entry, a live call's refusal, the audit in the transaction, idempotent, the files, the 0129 plan) | — |
+| `apps/server/test/integration/maintenance/customer-erasure.test.ts` (SEC111–SEC117: every table, another number's, account's and tenant's rows kept, the DNC entry, a live call's refusal, the audit in the transaction, idempotent, the files with every version, the 0129 plan) | — |
 | `apps/server/test/integration/api/customer-erasure-routes.test.ts` and `super-admin-customer-data.test.ts` (who may erase and where, the search binding, the 409; the retention route's bounds and audit) | — |
 | `apps/server/test/integration/maintenance/agency-retention-purge.test.ts` (the RC5 step: recording links of calls that did not ask for one cleared on every run, any age, and nothing else; a row another transaction holds skipped, never waited on, and cleared next run; a cleared campaign call's Insights mark; and the inbound voicemail step: an aged voicemail's object deleted and forgotten, a recent one kept, the dry run; supervisor messages past 90 days deleted on every run, dry run counted (LF5)) | 10 |
 | `apps/server/test/unit/maintenance/retention-purge.test.ts` (the RC5 recording step every run, counted in a dry run, its `MATERIALIZED` + `SKIP LOCKED` batch walked by id until a short batch, its failure its own (the later steps run, the report and Slack say so); and the voicemail step, last: delete then forget, a failed delete counted and the rest gone on with, no bucket skipped, the keyset past a batch, the dry run; the supervisor messages step every run, its batches, its failure its own, its dry run (LF5)) | 28 |
@@ -1572,6 +1576,7 @@ Files: `s3.ts`
 |---|---|
 | `apps/server/test/unit/storage/s3-ingest-reads.test.ts` | 9 |
 | `apps/server/test/unit/storage/s3-report-helpers.test.ts` | 10 |
+| `apps/server/test/unit/storage/s3-delete-all-versions.test.ts` (SEC117: every version and delete marker of exactly the key, by VersionId, page by page; an unversioned bucket's `null`; a refused version throws) | 5 |
 | `apps/server/test/unit/storage/s3-upload-stream-abort.test.ts` (the real lib-storage `Upload` over a faked HTTP handler) | 4 |
 
 ### `apps/server/src/telephony/`
@@ -1628,9 +1633,9 @@ Files: `carrier-catalog.ts`, `carrier-dial-readiness.ts`, `carrier-errors.ts`, `
 
 ### `apps/server/src/telephony/credentials/`
 
-Per-tenant carrier credentials (BYOC, decisions B18–B22). `credential-sealer.ts`: AES-256-GCM envelope encryption under the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), bound to tenant, credential, provider and version. `credential-specs.ts`: the `CredentialSpec` interface and the list of specs, one per carrier taking tenant accounts, each in its carrier's folder (Plivo's in `plivo/plivo.credential-spec.ts`, re-exported here); a spec may reserve account refs (`reservedAccountRefs`, CR3: the service's own account, refused at create and rotate as `account_ref_reserved`, case-insensitively); Plivo's number rule `plivoNumberToE164` lives in `packages/domain/src/plivo-number.ts`, shared with the inbound webhooks, and is re-exported here. `credential-service.ts`: create, rotate, verify, disable, enable, revoke, the hourly sweep (shred revoked once their calls are past the 2 h post-end hold, prune retired versions), `peek(id, purpose)` (row checks only, nothing opened) and `resolve(id, purpose)` (grace versions opened best effort) for the registry; `CredentialUnavailableError` carries a `kind`, and `verify` opens only the current secret and answers `invalid_transition` or `version_conflict` when its version-pinned write does not land. `secret.ts`: a box that never prints its value. `safe-issues.ts`: validation messages with no submitted value. `index.ts`: the process's one service, built from config; a keyring with no entries after trim (`keyringEntries`) is no store. `syncNumbers` copies an `active` credential's numbers from the carrier (`CredentialSpec.listNumbers`; Plivo: paged, fixed host, Basic auth, no redirects, at most 50 pages) into `phone_numbers`, pinned to the credential and assigned to its tenant untagged: a number registered elsewhere is a conflict, never taken over, and a number gone from the account is retired, never deleted. `revoke` is refused while inbound is enabled (`inbound_enabled`). `inbound-service.ts` (`TelephonyInboundService`, `getTelephonyInboundService` in `index.ts`): inbound on a tenant credential of any inbound carrier (Plivo, Twilio; carrier-neutral since TW19, its client, settings, error reading and copy from the registry in `telephony/inbound/`) (docs/inbound.md §8.1, §8.2, IB6): Enable (the Application made, or adopted by its name `inbound-<credential id>`), Disable, Health (the Application's URLs, and the linked numbers read at the carrier, the first `INBOUND_HEALTH_NUMBERS_MAX` (25): `numbers_on_trunk`, `numbers_off_app`), Re-point (a missing Application recreated and the linked numbers moved; one still there: each linked number found off it, not on a SIP trunk, put back, named in the answer's `repoint` and the audit row, a carrier failure there naming the rest not checked without failing the Re-point), Link / Unlink a number (its previous app kept and restored), and the §8.2 cascade (`reconcileNumber`, `reconcileCredential` after a sync: route detached and link cleared in one transaction, then the previous app restored at the carrier; never throws; a credential disable runs none and keeps every link). Each carrier call runs inside the transaction that records it, the credential row locked; every write audited in `super_admin_audit_log`. The credential's inbound state says whether this deployment connects agents (`connects_agents`, `MEDIA_WORKERS`); a number's carries its open tenant-default Missed rows (`unrouted_missed`). `inbound-monitor.ts` (`startInboundMonitor`, from `bootstrap/voice.ts`, main process): `agency_inbound_connect_available` at boot, the boot warnings (inbound enabled with media workers on; in production, per carrier, with no off-deployment fallback set: `PLIVO_INBOUND_FALLBACK_ANSWER_URL`, `TWILIO_INBOUND_FALLBACK_URL`) and the Application health check every 15 minutes over every inbound-enabled credential (`runInboundHealthPass`, `agency_inbound_applications{health}`; the linked numbers found on a SIP trunk, and those found off the inbound app, logged per credential with a remedy that works and totalled in `agency_inbound_numbers_on_trunk` and `agency_inbound_numbers_off_app`, TW33).
+Per-tenant carrier credentials (BYOC, decisions B18–B22). `credential-sealer.ts`: AES-256-GCM envelope encryption under the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), bound to tenant, credential, provider and version. `credential-specs.ts`: the `CredentialSpec` interface and the list of specs, one per carrier taking tenant accounts, each in its carrier's folder (Plivo's in `plivo/plivo.credential-spec.ts`, re-exported here); a spec may reserve account refs (`reservedAccountRefs`, CR3: the service's own account, refused at create and rotate as `account_ref_reserved`, case-insensitively); Plivo's number rule `plivoNumberToE164` lives in `packages/domain/src/plivo-number.ts`, shared with the inbound webhooks, and is re-exported here. `credential-service.ts`: create, rotate, verify, disable, enable, revoke, the hourly sweep (shred revoked once their calls are past the 2 h post-end hold, prune retired versions), `peek(id, purpose)` (row checks only, nothing opened) and `resolve(id, purpose)` (grace versions opened best effort) for the registry; `CredentialUnavailableError` carries a `kind`, and `verify` opens only the current secret and answers `invalid_transition` or `version_conflict` when its version-pinned write does not land. `secret.ts`: a box that never prints its value. `safe-issues.ts`: validation messages with no submitted value. `index.ts`: the process's one service, built from config; a keyring with no entries after trim (`keyringEntries`) is no store. `configured-sealer.ts` (`buildSealerFromConfig`, re-exported by `index.ts`): the one sealer builder (KMS when `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set, else the keyring), shared with the super-admin two-step sign-in without the service's repositories (SEC53). `syncNumbers` copies an `active` credential's numbers from the carrier (`CredentialSpec.listNumbers`; Plivo: paged, fixed host, Basic auth, no redirects, at most 50 pages) into `phone_numbers`, pinned to the credential and assigned to its tenant untagged: a number registered elsewhere is a conflict, never taken over, and a number gone from the account is retired, never deleted. `revoke` is refused while inbound is enabled (`inbound_enabled`). `inbound-service.ts` (`TelephonyInboundService`, `getTelephonyInboundService` in `index.ts`): inbound on a tenant credential of any inbound carrier (Plivo, Twilio; carrier-neutral since TW19, its client, settings, error reading and copy from the registry in `telephony/inbound/`) (docs/inbound.md §8.1, §8.2, IB6): Enable (the Application made, or adopted by its name `inbound-<credential id>`), Disable, Health (the Application's URLs, and the linked numbers read at the carrier, the first `INBOUND_HEALTH_NUMBERS_MAX` (25): `numbers_on_trunk`, `numbers_off_app`), Re-point (a missing Application recreated and the linked numbers moved; one still there: each linked number found off it, not on a SIP trunk, put back, named in the answer's `repoint` and the audit row, a carrier failure there naming the rest not checked without failing the Re-point), Link / Unlink a number (its previous app kept and restored), and the §8.2 cascade (`reconcileNumber`, `reconcileCredential` after a sync: route detached and link cleared in one transaction, then the previous app restored at the carrier; never throws; a credential disable runs none and keeps every link). Each carrier call runs inside the transaction that records it, the credential row locked; every write audited in `super_admin_audit_log`. The credential's inbound state says whether this deployment connects agents (`connects_agents`, `MEDIA_WORKERS`); a number's carries its open tenant-default Missed rows (`unrouted_missed`). `inbound-monitor.ts` (`startInboundMonitor`, from `bootstrap/voice.ts`, main process): `agency_inbound_connect_available` at boot, the boot warnings (inbound enabled with media workers on; in production, per carrier, with no off-deployment fallback set: `PLIVO_INBOUND_FALLBACK_ANSWER_URL`, `TWILIO_INBOUND_FALLBACK_URL`) and the Application health check every 15 minutes over every inbound-enabled credential (`runInboundHealthPass`, `agency_inbound_applications{health}`; the linked numbers found on a SIP trunk, and those found off the inbound app, logged per credential with a remedy that works and totalled in `agency_inbound_numbers_on_trunk` and `agency_inbound_numbers_off_app`, TW33).
 
-Files: `credential-sealer.ts`, `credential-service.ts`, `credential-specs.ts`, `inbound-monitor.ts`, `inbound-service.ts`, `index.ts`, `safe-issues.ts`, `secret.ts`
+Files: `configured-sealer.ts`, `credential-sealer.ts`, `credential-service.ts`, `credential-specs.ts`, `inbound-monitor.ts`, `inbound-service.ts`, `index.ts`, `safe-issues.ts`, `secret.ts`
 
 | Test file | Cases |
 |---|---|
@@ -2216,7 +2221,7 @@ Campaign templates (`docs/campaign-templates.md` §5): `campaign-templates.ts` (
 
 Predictive dialling (`docs/predictive.md` §4, §8; phase 1, nothing wired into dialling but `powerPacing`): `predictive/` (imported by path, `@magick-agency/domain/predictive/<module>`): `pacing-strategy.ts` (`PacingStrategy`, `powerPacing`, `loneCampaignDials`), `predictive-pacing.ts` (`PredictivePacing`, PR11), `brake.ts` (PD8, PD9: `adjustBrake`, `checkBrake`, `brakeRatio`, the defaults of §5, PR6–PR10), `seeded-random.ts` (mulberry32), `simulator.ts` (`simulate`, `compare`: power and predictive on the same figures, seeds and dial draws), `figures.ts` (`CampaignFigures`), `estimates.ts` (the live estimates' window, `estimateCampaign`, the residual of a busy agent's time, `buildCampaignFigures`, PR12), `histogram-figures.ts` (figures from bucketed histograms, PR13), `no-agent-action.ts` (the no-agent action kinds, what each needs, whether it is abandoned; PD2, PD7).
 
-Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `auto-disposition.ts`, `automation-rules.ts`, `break-manager.ts`, `campaign-templates.ts`, `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `customer-search-number.ts`, `dnc-search.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`, `inbound-schedule.ts`, `index.ts`, `keyset-cursor.ts`, `more-details.ts`, `plivo-number.ts`, `promise-to-pay.ts`, `rates.ts`, `unreachable-retry.ts` (`ownUnreachableRule`: an unset `unreachable` retry row follows the campaign's own busy / no-answer rule, SO2; read by the server's retry engine and the console; tested by `test/unit/agency/unreachable-retry.test.ts`), `retry-campaign-bounds.ts`, `retry-summary.ts`, `success-disposition.ts`, `timers.ts`, `zone-clock.ts`
+Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `auto-disposition.ts`, `avatar-url.ts` (`allowedAvatarUrl`, the profile pictures kept and shown: https on Google's photo hosts only; the server's write and the console's avatar, docs/security.md SEC68, SEC75), `csv-formula-guard.ts` (SEC66), `automation-rules.ts`, `break-manager.ts`, `campaign-templates.ts`, `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `customer-search-number.ts`, `dnc-search.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`, `inbound-schedule.ts`, `index.ts`, `keyset-cursor.ts`, `more-details.ts`, `plivo-number.ts`, `promise-to-pay.ts`, `rates.ts`, `unreachable-retry.ts` (`ownUnreachableRule`: an unset `unreachable` retry row follows the campaign's own busy / no-answer rule, SO2; read by the server's retry engine and the console; tested by `test/unit/agency/unreachable-retry.test.ts`), `retry-campaign-bounds.ts`, `retry-summary.ts`, `success-disposition.ts`, `timers.ts`, `zone-clock.ts`
 
 | Test file | Cases |
 |---|---|
@@ -2242,6 +2247,7 @@ Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `a
 | `packages/domain/test/unit/agency/inbound-schedule.test.ts` | 62 |
 | `packages/domain/test/unit/agency/keyset-cursor.test.ts` | 9 |
 | `packages/domain/test/unit/agency/plivo-number.test.ts` | 29 |
+| `packages/domain/test/unit/avatar-url.test.ts` (the four hosts kept, case ignored; http, look-alike hosts, userinfo, a port, other schemes and junk refused, SEC75) | 19 |
 | `packages/domain/test/unit/agency/retry-campaign-bounds.test.ts` | 4 |
 | `packages/domain/test/unit/agency/retry-summary.test.ts` | 19 |
 | `packages/domain/test/unit/agency/station-liveness-timers.test.ts` | 3 |
@@ -2912,7 +2918,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AgencyContactDetailPage.test.tsx` | 31 |
 | `apps/console/src/__tests__/pages/AgencyHomeRedirect.test.tsx` | 7 |
 | `apps/console/src/__tests__/pages/AgencyJoinPage.test.tsx` | 57 |
-| `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` | 38 |
+| `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` (with the notice after `session_too_old`, SEC33) | 40 |
 | `apps/console/src/__tests__/pages/AgentAttemptsPage.test.tsx` (My calls as one list, docs/call-log.md §7: the chips and what each asks for, the old `?view=softphone` URL, a hidden number shown as it arrived, no way to a recording, To follow up's two parts and its empty words, with a campaign chosen too, Mark handled, Call back reading a hidden number's Missed row by its id only when pressed, the To follow up badge following the live Missed count) | 26 |
 | `apps/console/src/__tests__/pages/AllCallsPage.test.tsx` (the account's All calls: the Campaign column, "No campaign" and "Before the rule", the Campaign filter, each row's own page, To follow up's words, no export, the floor, `/agency/softphone` landing on it) | 12 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.assignment.test.tsx` | 10 |
@@ -3157,7 +3163,7 @@ Scenario, flow, guard and setup tests that span several modules.
 | `apps/console/src/__tests__/analysisProfileForm.test.ts` | 15 |
 | `apps/console/src/__tests__/branding/noAiVendor.test.ts` (no AI vendor or model name in shipped source) | 2 |
 | `apps/console/src/__tests__/branding/noParentBrand.test.ts` | 5 |
-| `apps/console/src/__tests__/client.test.ts` | 26 |
+| `apps/console/src/__tests__/client.test.ts` | 28 |
 | `apps/console/src/__tests__/colourLiterals.test.ts` (B29: no colour literal in shipped source but the allow-list, exact both ways with reasons; no fixed corner of 4px or more; scanned once per run) | 7 |
 | `apps/console/src/__tests__/devProxyPrefixes.test.ts` | 2 |
 | `apps/console/src/__tests__/registration/agency-login-registration.test.ts` | 13 |
@@ -3206,6 +3212,7 @@ Files: `auth/RequireSuperAdmin.tsx`, `common/AdvancedSection.module.css`, `commo
 | `apps/super-admin/src/__tests__/components/FlagDialog.test.tsx` | 10 |
 | `apps/super-admin/src/__tests__/components/Logo.test.tsx` | 3 |
 | `apps/super-admin/src/__tests__/components/OverrideReasonDialog.test.tsx` | 6 |
+| `apps/super-admin/src/__tests__/components/SuperAdminLayout.changePassword.test.tsx` (a wrong current password: shown inline, still signed in, SEC54) | 1 |
 | `apps/super-admin/src/__tests__/components/SuperAdminSidebar.version.test.tsx` | 2 |
 | `apps/super-admin/src/__tests__/components/TalkingStyleFlags.test.tsx` (the three talking style flags as the catalog serves them: greyed with "Set for the whole tenant only" at Account scope, the policy warning and the reason, the number flags' contract ranges, "Per tenant only. Cannot be rolled out in bulk." with no bulk action on the global page, the dependency hint while call analysis resolves off; all from `scopes`, `policy` and the contract's tables, never the key; mutation-checked) | — |
 | `apps/super-admin/src/__tests__/components/TenantFeatureFlags.test.tsx` | 45 |

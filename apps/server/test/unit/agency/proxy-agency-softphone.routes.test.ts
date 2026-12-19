@@ -562,7 +562,7 @@ describe('the recording route — the recording-played audit row (SEC83)', () =>
 describe('the audit rows', () => {
   const base = { tenant_id: TENANT, account_id: ACCOUNT, actor_type: 'human' };
 
-  it('a placed call: placed, and each override with its note (and the DNC entry)', async () => {
+  it('a placed call: placed only; the override rows are the runtime’s, in the call’s transaction (SEC104)', async () => {
     mocks.callCore.mockResolvedValue(envelope(wireCall(), {
       session_id: SESSION, campaign_id: CAMPAIGN,
       dnc_override: { note: 'Customer asked for a callback today.', entry_id: ENTRY },
@@ -574,10 +574,6 @@ describe('the audit rows', () => {
     expect(mocks.auditLog.mock.calls.map((c) => c[0])).toEqual([
       { ...about, action: 'agency_manual_call.placed',
         details: { session_id: SESSION, campaign_id: CAMPAIGN, dnc_overridden: true, hours_overridden: true } },
-      { ...about, action: 'agency_manual_call.dnc_overridden',
-        details: { note: 'Customer asked for a callback today.', dnc_entry_id: ENTRY, campaign_id: CAMPAIGN } },
-      { ...about, action: 'agency_manual_call.hours_overridden',
-        details: { note: 'Customer is in another timezone.', campaign_id: CAMPAIGN } },
     ]);
   });
 
@@ -615,37 +611,19 @@ describe('the audit rows', () => {
     expect(JSON.stringify(mocks.auditLog.mock.calls)).not.toContain('private');
   });
 
-  it('a soft-phone DNC write is on the DNC trail too (dnc_entry.created), only when a new row was recorded', async () => {
+  it('a soft-phone DNC write leaves dnc_entry.created to the runtime, in the mark’s transaction (SEC104)', async () => {
     const app = await appAs('account_admin');
-    const entry = { id: ENTRY, created: true, scope: 'campaign' };
-    // Mark DNC on a tagged call, on behalf.
     mocks.callCore.mockResolvedValue(envelope({ call_id: CALL }, {
-      on_behalf: true, campaign_id: CAMPAIGN, scope: 'campaign', dnc_recorded: true, dnc_entry: entry,
+      on_behalf: true, campaign_id: CAMPAIGN, scope: 'campaign', dnc_recorded: true, dnc_entry: { id: ENTRY, created: true, scope: 'campaign' },
     }));
     await app.inject({ method: 'POST', url: `${P}/softphone/calls/${CALL}/dnc`, payload: {} });
-    // A suppress outcome on an untagged call: account scope.
     mocks.callCore.mockResolvedValue(envelope({ call: wireCall({ tag: null }) }, {
       on_behalf: false, campaign_id: null, disposition_code: 'do_not_call', replay: false,
       dnc_entry: { id: ENTRY, created: true, scope: 'account' },
     }));
     await app.inject({ method: 'POST', url: `${P}/softphone/calls/${CALL}/disposition`, payload: { code: 'do_not_call' } });
-    // Already listed, and a replay: nothing new was recorded, so no DNC-trail row.
-    mocks.callCore.mockResolvedValue(envelope({ call_id: CALL }, {
-      on_behalf: false, campaign_id: null, scope: 'account', dnc_recorded: true, dnc_entry: { ...entry, created: false },
-    }));
-    await app.inject({ method: 'POST', url: `${P}/softphone/calls/${CALL}/dnc`, payload: {} });
-    mocks.callCore.mockResolvedValue(envelope({ call: wireCall() }, {
-      on_behalf: false, campaign_id: CAMPAIGN, disposition_code: 'do_not_call', replay: true, dnc_entry: null,
-    }));
-    await app.inject({ method: 'POST', url: `${P}/softphone/calls/${CALL}/disposition`, payload: { code: 'do_not_call' } });
 
-    const created = mocks.auditLog.mock.calls.map((c) => c[0]).filter((r) => r.action === 'dnc_entry.created');
-    expect(created).toEqual([
-      { ...base, user_id: SUPERVISOR, action: 'dnc_entry.created', resource_type: 'dnc_entry', resource_id: ENTRY,
-        campaign_id: CAMPAIGN, details: { manual_call_id: CALL, scope: 'campaign', campaign_id: CAMPAIGN, on_behalf: true } },
-      { ...base, user_id: SUPERVISOR, action: 'dnc_entry.created', resource_type: 'dnc_entry', resource_id: ENTRY,
-        details: { manual_call_id: CALL, scope: 'account', disposition_code: 'do_not_call' } },
-    ]);
+    expect(mocks.auditLog.mock.calls.map((c) => c[0].action)).toEqual(['agency_manual_call.dnc_marked', 'agency_manual_call.dispositioned']);
   });
 
   it('a hang-up on a call that had already ended writes no hung_up row', async () => {
