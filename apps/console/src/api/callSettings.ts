@@ -5,6 +5,7 @@ import type {
   AgencyCallSettingsResponse,
   AgencyCallSettingsRouteRef,
   AgencyCampaignInboundDefaultRoutesResponse,
+  AgencyDiallingLimitsResponse,
 } from '../types/call-settings';
 
 /**
@@ -13,6 +14,7 @@ import type {
  *   GET /proxy/agency/call-settings                          → AgencyCallSettingsResponse
  *   PUT /proxy/agency/call-settings                          → AgencyCallSettingsResponse
  *   GET /proxy/agency/campaigns/:id/inbound-default-routes   → AgencyCampaignInboundDefaultRoutesResponse
+ *   GET /proxy/agency/dialling-limits                        → AgencyDiallingLimitsResponse (SEC19b)
  *
  * The read throws like the rest of the console's clients (its failure is a page state). The
  * write resolves to a result: switching the setting on is refused (`422
@@ -21,6 +23,14 @@ import type {
  */
 
 const CALL_SETTINGS = `${API_BASE}/proxy/agency/call-settings`;
+
+/**
+ * The organisation's calling ceiling and highest pause limit (docs/security.md SEC19b), for the
+ * hours and pause-limit controls (`useDiallingLimits`). Throws like the reads above.
+ */
+export function getDiallingLimits(tenantId?: string, accountId?: string): Promise<AgencyDiallingLimitsResponse> {
+  return apiFetch<AgencyDiallingLimitsResponse>(`${API_BASE}/proxy/agency/dialling-limits`, {}, tenantId, accountId);
+}
 
 export function getCallSettings(tenantId?: string, accountId?: string): Promise<AgencyCallSettingsResponse> {
   return apiFetch<AgencyCallSettingsResponse>(CALL_SETTINGS, {}, tenantId, accountId);

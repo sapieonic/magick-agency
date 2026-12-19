@@ -19,6 +19,7 @@ import {
   ceilingSummary,
   ceilingValueText,
   clampCeiling,
+  editableScaleMaxPct,
   insightsScaleMaxPct,
   meterPosition,
   rateAboveCeiling,
@@ -335,5 +336,39 @@ describe('a rate against the ceiling', () => {
     expect(rateOverCeilingText(3, 3)).toBe('3%');
     expect(rateOverCeilingText(2.96, 3)).toBe('3%');
     expect(rateOverCeilingText(3.03, null)).toBe('3%');
+  });
+});
+
+describe('a raised organisation maximum (docs/security.md SEC19b)', () => {
+  it('grows the editable scale to the next multiple of 5 only above 10%', () => {
+    expect(editableScaleMaxPct()).toBe(10);
+    expect(editableScaleMaxPct(10)).toBe(10);
+    expect(editableScaleMaxPct(8)).toBe(10);
+    expect(editableScaleMaxPct(12)).toBe(15);
+    expect(editableScaleMaxPct(20)).toBe(20);
+    expect(editableScaleMaxPct(Number.NaN)).toBe(10);
+  });
+
+  it('lets every input reach the maximum, and no further', () => {
+    expect(clampCeiling(15, 20)).toBe(15);
+    expect(clampCeiling(25, 20)).toBe(20);
+    expect(clampCeiling(15)).toBe(10);
+    expect(ceilingFromTrackFraction(1, 20)).toBe(20);
+    expect(ceilingFromTrackFraction(0.5, 20)).toBe(10);
+    expect(ceilingFromTrackFraction(1, 12)).toBe(12);
+    expect(ceilingAfterKey(10, 'ArrowUp', 20)).toBe(10.1);
+    expect(ceilingAfterKey(10, 'ArrowUp')).toBe(10);
+    expect(ceilingAfterKey(3, 'End', 20)).toBe(20);
+    expect(ceilingAfterKey(25, 'ArrowDown', 20)).toBe(20);
+    expect(ceilingSliderBounds(3, 20)).toEqual({ min: ABANDONMENT_CEILING_MIN_PCT, max: 20 });
+  });
+
+  it('checks a new value against the maximum, and still takes the stored one as loaded', () => {
+    expect(abandonmentCeilingError(15, 20)).toBeNull();
+    expect(abandonmentCeilingError(20, 20)).toBeNull();
+    expect(abandonmentCeilingError(20.5, 20)).toBe('Set the limit between 0.5% and 20%.');
+    expect(abandonmentCeilingError(15)).toBe('Set the limit between 0.5% and 10%.');
+    expect(ceilingFieldError(25, 25, 20)).toBeNull();
+    expect(ceilingFieldError(24, 25, 20)).toBe('Set the limit between 0.5% and 20%.');
   });
 });

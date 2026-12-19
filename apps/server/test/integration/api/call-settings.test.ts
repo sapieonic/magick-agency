@@ -22,7 +22,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
  *     matched caller's campaign is fixed; a call that arrived before the switch finishes as it is;
  *  5. "Change" at wrap-up: the campaigns offered, the new campaign's outcomes (without those that
  *     ask for a promise), the audit row;
- *  6. Do Not Call from a call that is only FILED under a campaign is written for the account.
+ *  6. Do Not Call from a call that is only FILED under a campaign is written for the account;
+ *  7. the organisation's dialling limits for the console (SEC19b): the tenant's ceiling and highest
+ *     pause limit as a super admin set them, over the platform's.
  */
 
 const mocks = vi.hoisted(() => {
@@ -40,6 +42,8 @@ import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { getPacingInvalidationBus } from '../../../src/agency/pacing/invalidation-bus.js';
 import { agencyCallSettingsRepository, agencyInboundCallRepository } from '../../../src/db/repositories/agency.repository.js';
 import { insertAgencyContact } from '../agency/agency-factories.js';
+import { getDiallingPolicyService } from '../../../src/dialling-policy/dialling-policy.service.js';
+import { setDiallingPolicyReader } from '../../../src/seams/dialling-policy.js';
 
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
 
@@ -810,5 +814,43 @@ describe('a call is filed under a campaign of its own account', () => {
       expect(bySource.get(source)?.calls ?? 0, source).toBeGreaterThan(0);
       expect(bySource.get(source)?.elsewhere, source).toBe(0);
     }
+  });
+});
+
+describe('GET /dialling-limits: the organisation\'s limits for the console (SEC19b)', () => {
+  beforeEach(async () => {
+    setDiallingPolicyReader(getDiallingPolicyService());
+    await q('DELETE FROM tenant_dialling_policy');
+    for (const f of [floor, other]) getDiallingPolicyService().invalidate(f.tenant);
+  });
+
+  it('answers the platform\'s with no row, and the tenant\'s own once a super admin set them; never another tenant\'s', async () => {
+    const none = await request('GET', '/dialling-limits', sup());
+    expect(none.statusCode, none.body).toBe(200);
+    // The test env's platform ceiling is the whole day (test/setup/integration-env.ts).
+    expect(none.json()).toEqual({
+      calling_ceiling: { start: '00:00', end: '24:00' },
+      platform_calling_ceiling: { start: '00:00', end: '24:00' },
+      max_abandonment_ceiling_pct: 10,
+    });
+
+    await q(
+      `INSERT INTO tenant_dialling_policy (tenant_id, calling_ceiling_start, calling_ceiling_end, max_abandonment_ceiling_pct)
+       VALUES ($1, '09:00', '21:00', 20)`, [floor.tenant]);
+    getDiallingPolicyService().invalidate(floor.tenant);
+    const own = await request('GET', '/dialling-limits', sup());
+    expect(own.json()).toEqual({
+      calling_ceiling: { start: '09:00', end: '21:00' },
+      platform_calling_ceiling: { start: '00:00', end: '24:00' },
+      max_abandonment_ceiling_pct: 20,
+    });
+    const theirs = await request('GET', '/dialling-limits', other.supervisors[0]!, undefined, other);
+    expect(theirs.json().max_abandonment_ceiling_pct).toBe(10);
+  });
+
+  it('needs agency.campaigns.read: an agent is refused', async () => {
+    const res = await request('GET', '/dialling-limits', agent(0));
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe('Insufficient permissions. Required: agency.campaigns.read');
   });
 });

@@ -11,6 +11,9 @@
  *  - `GET /campaigns/:id/inbound-default-routes`   `agency.supervise` →
  *    {@link AgencyCampaignInboundDefaultRoutesResponse}: the live routes that file unknown callers
  *    under the campaign, asked before it is stopped or archived.
+ *  - `GET /dialling-limits`   `agency.campaigns.read` → {@link AgencyDiallingLimitsResponse}: the
+ *    limits every call of the organisation is held to (docs/security.md SEC19b), for the screens
+ *    that set hours or a pause limit.
  *
  * None is behind the soft phone's or inbound's flag: the rule is the account's, over both.
  */
@@ -85,4 +88,23 @@ export interface AgencyCallSettingsUpdateRequest {
 export interface AgencyCampaignInboundDefaultRoutesResponse {
   /** The account's live inbound routes whose campaign for unknown callers is this campaign, by name. */
   routes: AgencyCallSettingsRouteRef[];
+}
+
+/**
+ * `GET /dialling-limits` (docs/security.md SEC19b): the organisation's dialling limits as a super
+ * admin set them, over the platform's, for the console's hours and pause-limit controls. The
+ * server enforces both whatever the console shows (SEC10, SEC17); this read only lets the screens
+ * say and offer the same.
+ */
+export interface AgencyDiallingLimitsResponse {
+  /**
+   * The organisation's calling ceiling, `HH:MM` in the customer's local time (`end` may be
+   * `24:00`): no call outside it, whatever a window says. The platform's 8 AM–7 PM unless a super
+   * admin set another, inside 8 AM–9 PM (SEC19a).
+   */
+  calling_ceiling: { start: string; end: string };
+  /** The platform's own ceiling, so a screen can say when the organisation's differs. */
+  platform_calling_ceiling: { start: string; end: string };
+  /** The most a campaign's pause limit (`abandonment_ceiling_pct`) may be set to: 10 unless a super admin raised it (SEC17). */
+  max_abandonment_ceiling_pct: number;
 }

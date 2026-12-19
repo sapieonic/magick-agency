@@ -263,9 +263,25 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   and refused at 9:05 PM on pacing, the soft phone and the bridge; a tenant with no row refused at
   8:30 PM), `test/unit/config/dialling-ceiling-config.test.ts`.
 
+- **SEC19b. The console shows and offers the organisation's own limits.** `GET
+  /proxy/agency/dialling-limits` (`agency.campaigns.read`; a GET, so the tenant-access gate does
+  not apply) answers the tenant's calling ceiling, the platform's, and its highest pause limit,
+  read through the seam's reader; a read that fails answers 8 AM–7 PM and 10%, the narrower side.
+  The console reads it once per tenant, only when a screen that sets hours or a pause limit asks
+  (`DiallingLimitsProvider`, `useDiallingLimits`; an agent's station never asks), and until then,
+  or when it cannot, uses the platform's. "When to call" (New campaign, campaign Settings, a
+  template's Calling hours) names the organisation's ceiling when the window reaches outside it;
+  the pause limit's meter, box, keys and check go up to the organisation's maximum (the meter's
+  scale grows to the next multiple of 5 above 10%), and the hint names it. The server still
+  enforces both (SEC10, SEC17): this only lets the screens say and offer the same. _Where:_
+  `proxy-agency-call-settings.routes.ts`, `AgencyDiallingLimitsResponse`
+  (`packages/contracts/src/api/agency/call-settings.ts`), console
+  `contexts/DiallingLimitsContext.tsx`, `utils/agency/abandonmentCeiling.ts` (`maxPct`,
+  `editableScaleMaxPct`), `utils/campaignSetup/hoursPresets.ts` (`ceilingNote`). Closes the open
+  item that the console offered at most 10% where a super admin raised the maximum.
+
 Open with Manas: whether a contact's outcome-granted hours override should also need a
-supervisor (SEC13 keeps it, inside the ceiling); the console offers a pause limit up to 10% even where a super admin raised the
-tenant's maximum (the server accepts up to the maximum); and an account's own calling window is
+supervisor (SEC13 keeps it, inside the ceiling); and an account's own calling window is
 stored and enforced (SEC13) but has no settings screen yet, so it is all day until one is built.
 
 ## §2 Sign-in, sessions and offboarding (SEC20–SEC39)

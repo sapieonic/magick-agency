@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDiallingLimits } from '../../../contexts/DiallingLimitsContext';
 import { useRulesRefusal } from '../../../hooks/useRulesRefusal';
 import { Link, useNavigate } from 'react-router-dom';
 import { AGENCY_CALL_TONES_DEFAULT, AGENCY_PHONE_DISPLAY_DEFAULT, type AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
@@ -373,7 +374,11 @@ export default function CampaignBuilderPage() {
     met.
   */
   // `undefined` is dropped from the JSON body, so the server's default applies.
-  const ceilingForCreate = ceilingStateError(config) === null ? config.abandonmentCeilingPct : undefined;
+  // The organisation's highest pause limit (SEC19b): a value up to it is the supervisor's to send.
+  const diallingLimits = useDiallingLimits();
+  const ceilingForCreate = ceilingStateError(config, diallingLimits.maxAbandonmentCeilingPct) === null
+    ? config.abandonmentCeilingPct
+    : undefined;
 
   /*
     Campaign templates (`docs/campaign-templates.md` §7). With the flag on and the right to create
@@ -392,8 +397,12 @@ export default function CampaignBuilderPage() {
     agent is free (the form's `abandonClipId`; the server's 400 `predictive_needs_clip`).
   */
   const ruleChecks = useMemo(
-    () => (predictiveEnabled ? { ...automationGate.checks, dialling: {} } : automationGate.checks),
-    [automationGate.checks, predictiveEnabled],
+    () => ({
+      ...automationGate.checks,
+      ...(predictiveEnabled ? { dialling: {} } : {}),
+      maxAbandonmentCeilingPct: diallingLimits.maxAbandonmentCeilingPct,
+    }),
+    [automationGate.checks, predictiveEnabled, diallingLimits.maxAbandonmentCeilingPct],
   );
   /** The rules listed (the flag on, linked or not): what a save and the create send (MV93). */
   const rulesListed = automationGate.listed;

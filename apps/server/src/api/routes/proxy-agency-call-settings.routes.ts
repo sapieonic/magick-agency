@@ -10,7 +10,9 @@ import {
   type AgencyCallSettingsResponse,
   type AgencyCallSettingsRouteRef,
   type AgencyCampaignInboundDefaultRoutesResponse,
+  type AgencyDiallingLimitsResponse,
 } from '@magick-agency/contracts/api/agency/call-settings';
+import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
@@ -28,6 +30,9 @@ import { inboundRefusalBody } from './agency/inbound-answer.js';
 import { accountCampaignOrRefuse, accountOrRefuse } from './helpers/account-scope.js';
 import { noStoreHook } from './helpers/no-store.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
+import { getDiallingPolicyReader } from '../../seams/dialling-policy.js';
+import { platformDiallingPolicy } from '../../dialling-policy/policy.js';
+import { createChildLogger } from '@magick-agency/observability';
 
 /*
  * The account's call settings (docs/call-log.md §5; contracts `api/agency/call-settings.ts`),
@@ -48,6 +53,11 @@ import { parseOr400 } from './helpers/parse-or-400.js';
  *    route could not be fixed, and a call filed under no campaign is still refused its outcome.
  *    Switching it off, or saving what it already is, is never refused. Audited
  *    `agency_call_settings.updated` when the switch changed.
+ *  - `GET /dialling-limits` (`agency.campaigns.read`): the organisation's calling ceiling and its
+ *    highest pause limit, as a super admin set them over the platform's (docs/security.md SEC19b),
+ *    for the console's hours and pause-limit controls. Read through the dialling-policy seam (its
+ *    30 s cache); a read that fails answers the platform's 8 AM–7 PM and 10%, the narrower side:
+ *    the screens then offer less, never more, and the server enforces either way.
  *  - `GET /campaigns/:id/inbound-default-routes` (`agency.supervise`): the live inbound routes
  *    that file unknown callers under the campaign, for the warning before it is stopped or
  *    archived (CL21). A campaign of another tenant or account is a 404.
@@ -55,6 +65,8 @@ import { parseOr400 } from './helpers/parse-or-400.js';
  * The setting is ENFORCED where calls are made and saved, not here: `SoftphoneService.placeCall`,
  * `InboundCallService.submitDisposition`, the inbound route writes.
  */
+
+const log = createChildLogger({ component: 'agency-call-settings' });
 
 const updateSchema = z.object({ require_campaign: z.boolean() }).strip();
 
@@ -160,6 +172,28 @@ export async function proxyAgencyCallSettingsRoutes(app: FastifyInstance): Promi
       });
     }
     const body: AgencyCallSettingsResponse = { settings: toSettings(written.row), readiness: await readiness(tenantId, accountId) };
+    return reply.send(body);
+  });
+
+  // ── GET /dialling-limits ──────────────────────────────────────────────────
+  app.get('/dialling-limits', { preHandler: [requirePermission('agency.campaigns.read')] }, async (request, reply) => {
+    const tenantId = request.tenantId!;
+    const platform = platformDiallingPolicy();
+    const body: AgencyDiallingLimitsResponse = await getDiallingPolicyReader().forTenant(tenantId).then(
+      (policy) => ({
+        calling_ceiling: { ...policy.callingCeiling },
+        platform_calling_ceiling: { ...platform.callingCeiling },
+        max_abandonment_ceiling_pct: policy.maxAbandonmentCeilingPct,
+      }),
+      (err: unknown) => {
+        log.warn({ err, tenantId }, 'Dialling limits read failed — answering the platform\'s narrowest');
+        return {
+          calling_ceiling: { ...AGENCY_PLATFORM_CALLING_CEILING },
+          platform_calling_ceiling: { ...platform.callingCeiling },
+          max_abandonment_ceiling_pct: platform.maxAbandonmentCeilingPct,
+        };
+      },
+    );
     return reply.send(body);
   });
 

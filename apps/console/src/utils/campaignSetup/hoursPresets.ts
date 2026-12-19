@@ -74,20 +74,23 @@ function minutesOf(value: string): number {
 
 /**
  * The note under "When to call" when the window reaches outside the hours every call is held to
- * (docs/security.md SEC10, SEC11): the platform's 8 AM – 7 PM in the customer's time. Those hours
- * of the window are not used; nothing is refused, as a wider stored window is simply clipped.
- * Null when the window lies inside them. An organisation a super admin gave narrower hours is held
- * to those too; the console does not know them, so the note names the platform's.
+ * (docs/security.md SEC10, SEC11): the organisation's calling ceiling in the customer's time, the
+ * platform's 8 AM – 7 PM unless a super admin set another (SEC19a; `useDiallingLimits`, SEC19b).
+ * Those hours of the window are not used; nothing is refused, as a wider stored window is simply
+ * clipped. Null when the window lies inside them.
  */
-export function ceilingNote(window: Pick<CallingWindowState, 'start' | 'end'>): string | null {
+export function ceilingNote(
+  window: Pick<CallingWindowState, 'start' | 'end'>,
+  ceiling: { start: string; end: string } = AGENCY_PLATFORM_CALLING_CEILING,
+): string | null {
   const start = minutesOf(window.start);
   const end = minutesOf(window.end);
-  const ceilingStart = minutesOf(AGENCY_PLATFORM_CALLING_CEILING.start);
-  const ceilingEnd = minutesOf(AGENCY_PLATFORM_CALLING_CEILING.end);
+  const ceilingStart = minutesOf(ceiling.start);
+  const ceilingEnd = minutesOf(ceiling.end);
   if (Number.isNaN(start) || Number.isNaN(end)) return null;
   // An overnight window (start after end) always reaches outside a daytime ceiling.
   if (start <= end && start >= ceilingStart && end <= ceilingEnd) return null;
-  return `Calls are only made between ${windowLabel(AGENCY_PLATFORM_CALLING_CEILING.start, AGENCY_PLATFORM_CALLING_CEILING.end)} in the customer’s time, so hours outside that are not used.`;
+  return `Calls are only made between ${windowLabel(ceiling.start, ceiling.end)} in the customer’s time, so hours outside that are not used.`;
 }
 
 const ISO_WEEKDAY_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;

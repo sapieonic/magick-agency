@@ -1,7 +1,9 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
+  ABANDONMENT_CEILING_MAX_PCT,
   ABANDONMENT_SCALE_MAX_PCT,
   DEFAULT_ABANDONMENT_CEILING_PCT,
+  editableScaleMaxPct,
   abandonmentScaleTicks,
   ceilingAfterKey,
   ceilingFromTrackFraction,
@@ -27,7 +29,8 @@ import styles from './AbandonmentMeter.module.css';
  * fill. Same scale, same line, same tint: the line the supervisor drags is the
  * line they later watch the rate approach, in the same spot. Only the read-only
  * meter's scale can grow (`scaleMaxPct`, from `insightsScaleMaxPct`), when the
- * ceiling or the rate is above 10%; the editable one stays on 0–10%. Every number the
+ * ceiling or the rate is above 10%; the editable one stays on 0–10%, unless a super admin raised
+ * the organisation's maximum (`editable.maxPct`, SEC19b), when it takes that in. Every number the
  * meter shows goes through `utils/agency/abandonmentCeiling.ts`, so drag, keys and
  * typed value round and clamp alike and are tested there, not through pointer
  * events.
@@ -59,6 +62,11 @@ interface AbandonmentMeterEditable {
   label: string;
   /** Ids for the slider's `aria-describedby` (the field's hint, its error). */
   describedBy?: string;
+  /**
+   * The organisation's maximum pause limit (SEC19b): the most the drag and the keys go to, and
+   * the scale grows to take it in (`editableScaleMaxPct`). Absent: the platform's 10%.
+   */
+  maxPct?: number;
 }
 
 interface AbandonmentMeterProps {
@@ -110,21 +118,23 @@ export function AbandonmentMeter({
   const isActive = (event: PointerEvent<HTMLSpanElement>) =>
     activePointerRef.current !== null && event.pointerId === activePointerRef.current;
 
-  // The drag maps the track onto 0–10%, so an editable meter is never drawn on another scale.
-  const scaleMax = editable ? ABANDONMENT_SCALE_MAX_PCT : scaleMaxPct;
+  // The drag maps the track onto 0–10% (or the organisation's raised maximum, rounded up to a
+  // multiple of 5), so an editable meter is never drawn on another scale.
+  const maxPct = editable?.maxPct ?? ABANDONMENT_CEILING_MAX_PCT;
+  const scaleMax = editable ? editableScaleMaxPct(maxPct) : scaleMaxPct;
   const set = Number.isFinite(ceilingPct);
   // A cleared field still needs somewhere for the slider to sit (it must stay
   // focusable to be set again by key), so it sits at the default, drawn muted.
   const position = meterPosition(set ? ceilingPct : DEFAULT_ABANDONMENT_CEILING_PCT, scaleMax);
   const ratePosition = ratePct !== undefined && Number.isFinite(ratePct) ? meterPosition(ratePct, scaleMax) : null;
   const over = ratePct !== undefined && set && rateAboveCeiling(ratePct, ceilingPct);
-  const bounds = ceilingSliderBounds(ceilingPct);
+  const bounds = ceilingSliderBounds(ceilingPct, maxPct);
 
   /** The ceiling under the pointer, or `null` while the track has no width (not laid out). */
   function ceilingAt(clientX: number): number | null {
     const rect = trackRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return null;
-    return ceilingFromTrackFraction((clientX - rect.left) / rect.width);
+    return ceilingFromTrackFraction((clientX - rect.left) / rect.width, maxPct);
   }
 
   function moveTo(clientX: number) {
@@ -171,7 +181,7 @@ export function AbandonmentMeter({
 
   function onKeyDown(event: KeyboardEvent<HTMLSpanElement>) {
     if (!editable) return;
-    const next = ceilingAfterKey(ceilingPct, event.key);
+    const next = ceilingAfterKey(ceilingPct, event.key, maxPct);
     if (next === null) return;
     event.preventDefault(); // the arrows and Page keys would otherwise scroll the page
     if (!Object.is(next, ceilingPct)) editable.onChange(next);
