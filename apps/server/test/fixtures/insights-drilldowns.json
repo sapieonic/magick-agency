@@ -10,7 +10,7 @@
     { "id": "roster.exhausted", "number": "summary.roster.exhausted", "list": "contacts", "params": { "state": ["exhausted"] }, "console": { "roster": "exhausted" } },
     { "id": "roster.suppressed_dnc", "number": "summary.roster.suppressed_dnc", "list": "contacts", "params": { "state": ["suppressed"], "suppressed_reason": ["dnc"] }, "console": { "roster": "suppressed_dnc" } },
     { "id": "roster.suppressed_invalid", "number": "summary.roster.suppressed_invalid", "list": "contacts", "params": { "state": ["suppressed"], "suppressed_reason": ["invalid"] }, "console": { "roster": "suppressed_invalid" } },
-    { "id": "roster.suppressed_other", "number": "summary.roster.suppressed_other", "list": "contacts", "params": { "state": ["suppressed"], "suppressed_reason": ["max_attempts", "manual", "none"] }, "console": { "roster": "suppressed_other" } },
+    { "id": "roster.suppressed_other", "number": "summary.roster.suppressed_other", "list": "contacts", "params": { "state": ["suppressed"], "suppressed_reason": ["max_attempts", "manual", "destination_not_allowed", "none"] }, "console": { "roster": "suppressed_other" } },
     { "id": "roster.attempted", "number": "summary.roster.attempted", "list": "contacts", "params": { "attempted": ["1"] }, "console": { "roster": "attempted" } },
     { "id": "roster.never_attempted", "number": "summary.roster.total", "minus": "summary.roster.attempted", "list": "contacts", "params": { "attempted": ["0"] }, "console": { "roster": "never_attempted" } },
 
