@@ -80,11 +80,22 @@ input:where(:not([type='checkbox'], [type='radio'])), textarea, select {
   transition: border-color var(--transition), box-shadow var(--transition);
 }
 
+/* In light theme a field is the card colour (white paper) on the page, not the
+   page colour. The selector stays (0,1,1) on purpose: modules that restyle a
+   select in light theme already outweigh it (see Pagination.module.css). */
 [data-theme='light'] input:where(:not([type='checkbox'], [type='radio'])),
 [data-theme='light'] textarea,
 [data-theme='light'] select {
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  background-color: var(--bg-secondary);
+}
+
+/* A heavier rule under the pointer. Written to weigh (0,0,1), no more than the
+   bare field rule above (which it follows, so it wins), so any module's own
+   border, an invalid state's included, still outweighs it. */
+input:where(:not([type='checkbox'], [type='radio'])):where(:hover:not(:disabled, :focus)),
+textarea:where(:hover:not(:disabled, :focus)),
+select:where(:hover:not(:disabled, :focus)) {
+  border-color: var(--border-strong);
 }
 
 input::placeholder, textarea::placeholder {
@@ -135,7 +146,9 @@ input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, sele
   margin: 0;
   padding: 0;
   border: 1.5px solid var(--border-strong);
-  border-radius: 5px;
+  /* 5px in classic (radius 8), 2.5px in Newsprint (radius 4): the box follows the
+     palette's corners rather than one of its own. */
+  border-radius: calc(var(--radius) * 0.625);
   background-color: var(--bg-primary);
   background-repeat: no-repeat;
   background-position: center;
@@ -153,21 +166,32 @@ input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, sele
   border-color: var(--accent);
 }
 
-/* A filled control, so the fill colour, not the text one. The tick below is a
-   white SVG (a data URI cannot read a custom property), which is why a palette's
-   `--on-accent` should be white or near it. */
+/* A filled control, so the fill colour, not the text one. */
 :where(input[type='checkbox'], input[type='radio']):checked,
 :where(input[type='checkbox']):indeterminate {
   background-color: var(--accent-fill);
   border-color: var(--accent-fill);
 }
 
-:where(input[type='checkbox']):checked {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E");
+/* The tick and the dash are drawn by a pseudo-element painted `--on-accent` and
+   cut to shape by a mask, so they follow the palette like everything else. (A
+   data-URI SVG cannot read a custom property: the stroke colour in the two
+   URIs below is never painted, only its alpha is read as the mask.) A browser
+   that drew no pseudo-element on a checkbox would still show the box filled. */
+:where(input[type='checkbox']):checked::before,
+:where(input[type='checkbox']):indeterminate::before {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: var(--on-accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
 }
 
-:where(input[type='checkbox']):indeterminate {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+:where(input[type='checkbox']):indeterminate::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
 }
 
 :where(input[type='radio']):checked {
@@ -188,9 +212,15 @@ input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, sele
 select {
   cursor: pointer;
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%236b6b84' viewBox='0 0 16 16'%3E%3Cpath d='M8 11L3 6h10z'/%3E%3C/svg%3E");
+  /* The chevron, a down-pointing triangle 8px by 4px, drawn by a conic gradient
+     in the hint colour so it follows the palette and the theme (the SVG it
+     replaces had its colour baked in). One layer, so a module that sets only
+     `background-color` keeps it; one that sets the `background` shorthand
+     drops it (Pagination.module.css says how to keep it). */
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--text-muted) 90deg, transparent 0);
+  background-size: 8px 4px;
   background-repeat: no-repeat;
-  background-position: right 12px center;
+  background-position: right 14px center;
   padding-right: 32px;
 }
 
@@ -267,9 +297,13 @@ a:focus-visible,
   border: 1px solid var(--danger-border);
 }
 
+/* Filled on hover. The label is the card colour knocked out of the fill, not a
+   white: white on the light danger of a dark theme is about 3:1, while
+   `--bg-secondary` on `--danger` is 4.6:1 or better in every palette and theme
+   (ink on coral in dark, paper on red in light). */
 .btn-danger:hover:not(:disabled) {
   background: var(--danger);
-  color: white;
+  color: var(--bg-secondary);
   border-color: var(--danger);
 }
 

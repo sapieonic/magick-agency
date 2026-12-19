@@ -53,7 +53,7 @@
 }
 
 .segActive {
-  background: linear-gradient(135deg, rgba(124, 92, 252, 0.14), rgba(20, 184, 166, 0.07));
+  background: var(--accent-subtle);
   color: var(--text-primary);
 }
 

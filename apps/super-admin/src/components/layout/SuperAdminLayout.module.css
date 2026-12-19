@@ -145,7 +145,7 @@
   padding: 8px 12px;
   background: var(--danger-subtle);
   border-radius: var(--radius);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
 }
 
 .successMsg {

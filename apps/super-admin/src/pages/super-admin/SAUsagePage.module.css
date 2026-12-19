@@ -24,14 +24,14 @@
   display: inline-flex;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 3px;
 }
 
 .pill {
   padding: 6px 12px;
   border: none;
-  border-radius: 6px;
+  border-radius: calc(var(--radius) * 0.75);
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
@@ -71,7 +71,7 @@
   padding: 8px 12px;
   background: var(--danger-subtle);
   border-radius: var(--radius);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
   margin-bottom: 16px;
 }
 

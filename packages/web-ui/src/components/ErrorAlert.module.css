@@ -4,7 +4,7 @@
   gap: 12px;
   padding: 16px;
   background: var(--danger-subtle);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius-lg);
 }
 
@@ -32,15 +32,17 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--danger);
-  background: rgba(245, 101, 101, 0.1);
-  border: 1px solid rgba(245, 101, 101, 0.25);
+  background: var(--danger-subtle);
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius);
   cursor: pointer;
   transition: all var(--transition);
 }
 
+/* Filled on hover, the label knocked out in the card colour: 4.6:1 or better on
+   `--danger` in every palette and theme, where white is about 3:1 in dark. */
 .retryButton:hover {
   background: var(--danger);
-  color: white;
+  color: var(--bg-secondary);
   border-color: var(--danger);
 }
