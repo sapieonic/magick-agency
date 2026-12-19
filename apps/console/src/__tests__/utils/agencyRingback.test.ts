@@ -1,0 +1,460 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  RINGBACK_AFTER_RESERVED_MS,
+  RINGBACK_STOP_FADE_S,
+  STATION_RINGBACK_PEAK,
+  StationRingback,
+  WebAudioRingbackSink,
+  cueLengthMs,
+  type RingbackReadyState,
+} from '../../utils/agencyRingback';
+import { CUE_SPECS, CueDispatcher, GET_READY_HOLD_MS, type CueTimer } from '../../utils/agencyCues';
+import {
+  RINGBACK_CADENCE_S,
+  RINGBACK_CYCLE_MS,
+  RINGBACK_FREQUENCIES_HZ,
+  RINGBACK_PEAK,
+} from '../../utils/softphone/ringback';
+
+/**
+ * The station's ringback (AS25): which frames start it and stop it, and that it never sounds two
+ * at once, never on predictive, a rehydrate, tones off or volume 0, and never under connect. The
+ * sink and the timer are fakes driven by hand, so every rule is a call log, not an audio capture.
+ */
+
+/** A timer moved by hand: `advance(ms)` runs what is due, in order, including what that schedules. */
+class ManualTimer implements CueTimer {
+  now = 0;
+  private seq = 0;
+  private readonly due = new Map<number, { at: number; fn: () => void }>();
+  set = (fn: () => void, ms: number): unknown => {
+    const id = ++this.seq;
+    this.due.set(id, { at: this.now + ms, fn });
+    return id;
+  };
+  clear = (handle: unknown): void => {
+    this.due.delete(handle as number);
+  };
+  get pending(): number {
+    return this.due.size;
+  }
+  advance(ms: number): void {
+    const until = this.now + ms;
+    for (;;) {
+      let next: [number, { at: number; fn: () => void }] | null = null;
+      for (const entry of this.due) if (entry[1].at <= until && (!next || entry[1].at < next[1].at)) next = entry;
+      if (!next) break;
+      this.due.delete(next[0]);
+      this.now = next[1].at;
+      next[1].fn();
+    }
+    this.now = until;
+  }
+}
+
+interface Rig {
+  ringback: StationRingback;
+  timer: ManualTimer;
+  /** Everything the sinks were asked, in order: `ring@peak`, `stop`, and the cues' `cue:<name>`. */
+  calls: string[];
+  set: (s: Partial<{ volume: number; tones: boolean; audible: boolean }>) => void;
+  logs: string[];
+}
+
+function rig(): Rig {
+  const state = { volume: 100, tones: true, audible: true };
+  const calls: string[] = [];
+  const logs: string[] = [];
+  const timer = new ManualTimer();
+  const ringback = new StationRingback({
+    sink: {
+      audible: () => state.audible,
+      ring: (peak) => calls.push(`ring@${peak.toFixed(3)}`),
+      stop: () => calls.push('stop'),
+    },
+    volume: () => state.volume,
+    campaignTones: () => state.tones,
+    log: (event, detail) => logs.push(`${event} ${detail}`),
+    timer,
+  });
+  return { ringback, timer, calls, logs, set: (s) => Object.assign(state, s) };
+}
+
+const READY: RingbackReadyState = { activeAttempt: false, dialRinging: false, predictive: false, available: true };
+const rings = (calls: string[]) => calls.filter((c) => c.startsWith('ring')).length;
+const FULL = `ring@${STATION_RINGBACK_PEAK.toFixed(3)}`;
+
+describe('StationRingback — the tone', () => {
+  it('is the soft phone’s pair and cadence, a little softer', () => {
+    expect(RINGBACK_FREQUENCIES_HZ).toEqual([400, 450]);
+    expect(RINGBACK_CADENCE_S).toEqual([0.4, 0.2, 0.4, 2.0]);
+    expect(STATION_RINGBACK_PEAK).toBeLessThan(RINGBACK_PEAK);
+    // Two sines at this peak sit under connect's one (≈0.1 RMS), so connect is the louder.
+    expect(STATION_RINGBACK_PEAK).toBeLessThanOrEqual(0.08 + 1e-9);
+    expect(RINGBACK_STOP_FADE_S).toBeLessThanOrEqual(0.015);
+  });
+
+  it('starts after the hold and the knocks, as the cue sink schedules them', () => {
+    // 5 ms lead, three knocks of 8 + 55 + 25 ms, two gaps of 60 ms.
+    expect(cueLengthMs(CUE_SPECS.get_ready)).toBe(389);
+    expect(RINGBACK_AFTER_RESERVED_MS).toBeGreaterThan(GET_READY_HOLD_MS + cueLengthMs(CUE_SPECS.get_ready));
+  });
+});
+
+describe('StationRingback — late binding (dial_activity)', () => {
+  let r: Rig;
+  beforeEach(() => {
+    r = rig();
+    r.ringback.onReady(READY);
+  });
+
+  it('rings on ringing:true and stops on ringing:false', () => {
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([FULL]);
+    expect(r.ringback.ringing).toBe(true);
+    r.ringback.onDialActivity(false, true);
+    expect(r.calls).toEqual([FULL, 'stop']);
+    expect(r.ringback.ringing).toBe(false);
+    // The cycle is gone with it.
+    r.timer.advance(RINGBACK_CYCLE_MS * 3);
+    expect(rings(r.calls)).toBe(1);
+  });
+
+  it('rings once per cycle while the dial rings, one line in the diagnostics per ring', () => {
+    r.ringback.onDialActivity(true, true);
+    r.timer.advance(RINGBACK_CYCLE_MS * 3);
+    expect(rings(r.calls)).toBe(4);
+    expect(r.logs).toEqual(['ringback:start dial']);
+  });
+
+  it('a repeated ringing:true is nothing: never two tones at once', () => {
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReady({ ...READY, dialRinging: true });
+    expect(r.calls).toEqual([FULL]);
+    r.timer.advance(RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, FULL]);
+    expect(r.timer.pending).toBe(1);
+  });
+
+  it('consecutive dials: stop, then a fresh cycle 0.3–2 s later, one tone at a time', () => {
+    for (const gap of [300, 2000]) {
+      r.calls.length = 0;
+      r.ringback.onDialActivity(true, true);
+      r.timer.advance(1000);
+      r.ringback.onDialActivity(false, true);
+      r.timer.advance(gap);
+      r.ringback.onDialActivity(true, true);
+      expect(r.calls).toEqual([FULL, 'stop', FULL]);
+      expect(r.timer.pending).toBe(1);
+      r.ringback.onDialActivity(false, true);
+    }
+  });
+
+  it('rings only for an agent waiting for a call', () => {
+    r.ringback.onDialActivity(true, false);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('reserved after the hidden dial is its answer: stops, and rings no more', () => {
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReserved('att-1');
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + RINGBACK_CYCLE_MS * 2);
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('reserved after a hidden dial the agent could not hear is still its answer', () => {
+    r.set({ volume: 0 });
+    r.ringback.onDialActivity(true, true);
+    r.set({ volume: 100 });
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('bridged and released stop it', () => {
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onBridged();
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReleased();
+    expect(r.calls).toEqual([FULL, 'stop', FULL, 'stop']);
+  });
+});
+
+describe('StationRingback — never', () => {
+  it('on a predictive campaign, from ready or from the mode', () => {
+    const r = rig();
+    r.ringback.onReady({ ...READY, predictive: true, dialRinging: true });
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+
+    // Power again (campaign_state): it may ring; predictive again stops it.
+    r.ringback.setPredictive(false);
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([FULL]);
+    r.ringback.setPredictive(true);
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('on a rehydrate: ready with an active attempt stops it and never starts one', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReady({ ...READY, activeAttempt: true, dialRinging: true });
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('a rehydrate inside the early-binding hold drops the ring waiting for the knocks', () => {
+    const r = rig();
+    r.ringback.onReady(READY);
+    r.ringback.onReserved('att-1');
+    r.ringback.onReady({ ...READY, activeAttempt: true });
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('with the campaign’s call tones off (AS24)', () => {
+    const r = rig();
+    r.set({ tones: false });
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('at volume 0', () => {
+    const r = rig();
+    r.set({ volume: 0 });
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('into a context that is not running', () => {
+    const r = rig();
+    r.set({ audible: false });
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('after dispose', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.ringback.dispose();
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([]);
+  });
+});
+
+describe('StationRingback — a setting changed mid-ring', () => {
+  it('volume 0 or tones off stops it on recheck, at once', () => {
+    for (const change of [{ volume: 0 }, { tones: false }]) {
+      const r = rig();
+      r.ringback.onDialActivity(true, true);
+      r.set(change);
+      r.ringback.recheck();
+      expect(r.calls).toEqual([FULL, 'stop']);
+      expect(r.timer.pending).toBe(0);
+    }
+  });
+
+  it('and with no recheck, the next cycle does not sound', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.set({ tones: false });
+    r.timer.advance(RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('the volume is read at each cycle', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.set({ volume: 50 });
+    r.timer.advance(RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, `ring@${(STATION_RINGBACK_PEAK / 2).toFixed(3)}`]);
+  });
+
+  it('dispose stops a ring that is sounding', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.ringback.dispose();
+    expect(r.calls).toEqual([FULL, 'stop']);
+    expect(r.timer.pending).toBe(0);
+  });
+});
+
+describe('StationRingback — early binding (reserved seconds before bridged)', () => {
+  it('rings after the knocks, until bridged', () => {
+    const r = rig();
+    r.ringback.onReady(READY);
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS - 1);
+    expect(r.calls).toEqual([]);
+    r.timer.advance(1);
+    expect(r.calls).toEqual([FULL]);
+    expect(r.logs).toEqual(['ringback:start attempt=att-1']);
+    r.timer.advance(RINGBACK_CYCLE_MS);
+    r.ringback.onBridged();
+    expect(r.calls).toEqual([FULL, FULL, 'stop']);
+  });
+
+  it('released (no answer) stops it', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    r.ringback.onReleased();
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('a bridged inside the hold cancels the ring with the knocks', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.timer.advance(GET_READY_HOLD_MS - 1);
+    r.ringback.onBridged();
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([]);
+    expect(r.timer.pending).toBe(0);
+  });
+
+  it('a bridged after the knocks but before the ring also cancels it', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS - 50);
+    r.ringback.onBridged();
+    r.timer.advance(100);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('a stop (a break, the socket gone, an inbound offer) drops the held ring', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.ringback.stop();
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('a second reserved replaces the first: one ring, for the newer attempt', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.timer.advance(100);
+    r.ringback.onReserved('att-2');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    expect(r.calls).toEqual([FULL]);
+    expect(r.logs).toEqual(['ringback:start attempt=att-2']);
+  });
+});
+
+describe('StationRingback beside the cues: bridged stops the ring before connect plays', () => {
+  it('in the order the station hook calls them', () => {
+    const r = rig();
+    const dispatcher = new CueDispatcher({
+      sink: { audible: () => true, play: (cue) => r.calls.push(`cue:${cue}`) },
+      volume: () => 100,
+      escalated: () => false,
+      now: () => 0,
+      log: () => undefined,
+      timer: r.timer,
+    });
+    r.ringback.onReserved('att-1');
+    dispatcher.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    expect(r.calls).toEqual(['cue:get_ready', FULL]);
+    r.ringback.onBridged();
+    dispatcher.onBridged('att-1', 0);
+    expect(r.calls).toEqual(['cue:get_ready', FULL, 'stop', 'cue:connect']);
+  });
+});
+
+describe('WebAudioRingbackSink', () => {
+  interface Param {
+    events: string[];
+    value: number;
+    setValueAtTime: (v: number, t: number) => void;
+    linearRampToValueAtTime: (v: number, t: number) => void;
+    cancelScheduledValues: (t: number) => void;
+  }
+  const param = (): Param => {
+    const p: Param = {
+      events: [],
+      value: 0,
+      setValueAtTime: (v, t) => p.events.push(`set ${v}@${t}`),
+      linearRampToValueAtTime: (v, t) => p.events.push(`ramp ${v}@${t}`),
+      cancelScheduledValues: (t) => p.events.push(`cancel@${t}`),
+    };
+    return p;
+  };
+  function fakeContext(state: AudioContextState = 'running') {
+    const destination = { name: 'destination' } as unknown as AudioNode;
+    const oscillators: Array<{ hz: number; stoppedAt: number | null; to: unknown }> = [];
+    const gains: Array<{ gain: Param; to: unknown }> = [];
+    const ctx = {
+      state,
+      currentTime: 10,
+      destination,
+      createOscillator: () => {
+        const rec = { hz: 0, stoppedAt: null as number | null, to: null as unknown };
+        oscillators.push(rec);
+        return {
+          type: 'sine',
+          frequency: { setValueAtTime: (hz: number) => { rec.hz = hz; } },
+          connect: (node: unknown) => { rec.to = node; },
+          disconnect: () => undefined,
+          start: () => undefined,
+          stop: (t: number) => { rec.stoppedAt = t; },
+          onended: null,
+        } as unknown as OscillatorNode;
+      },
+      createGain: () => {
+        const rec = { gain: param(), to: null as unknown };
+        gains.push(rec);
+        return {
+          gain: rec.gain,
+          connect: (node: unknown) => { rec.to = node; },
+          disconnect: () => undefined,
+        } as unknown as GainNode;
+      },
+    };
+    return { ctx, oscillators, gains, destination };
+  }
+
+  it('plays the pair into the cue context’s destination, and stops with a short fade', () => {
+    const { ctx, oscillators, gains, destination } = fakeContext();
+    const sink = new WebAudioRingbackSink(() => ctx);
+    sink.ring(0.08);
+    expect(oscillators.map((o) => o.hz)).toEqual([400, 450]);
+    const [master, envelope] = gains;
+    expect(master!.to).toBe(destination);
+    expect(envelope!.to).not.toBe(destination);
+    // A second cycle reuses the tone: never two pairs at once.
+    sink.ring(0.08);
+    expect(oscillators).toHaveLength(2);
+    sink.stop();
+    expect(oscillators.every((o) => o.stoppedAt !== null && o.stoppedAt - 10 <= 0.015)).toBe(true);
+    expect(envelope!.gain.events).toContain('cancel@10');
+    expect(master!.gain.events.at(-1)).toBe(`ramp 0@${10 + RINGBACK_STOP_FADE_S}`);
+    // A new ring after the stop is a fresh pair.
+    sink.ring(0.08);
+    expect(oscillators).toHaveLength(4);
+  });
+
+  it('plays nothing into a context that is not running, or none at all', () => {
+    const { ctx, oscillators } = fakeContext('suspended');
+    const sink = new WebAudioRingbackSink(() => ctx);
+    expect(sink.audible()).toBe(false);
+    sink.ring(0.08);
+    expect(oscillators).toHaveLength(0);
+    const none = new WebAudioRingbackSink(() => null);
+    expect(none.audible()).toBe(false);
+    expect(() => {
+      none.ring(0.08);
+      none.stop();
+    }).not.toThrow();
+  });
+});
