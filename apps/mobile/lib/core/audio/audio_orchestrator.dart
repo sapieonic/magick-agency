@@ -18,6 +18,7 @@ final class AudioTarget {
     this.handle = '',
     this.endReason,
     this.ringback = false,
+    this.waitingRingback = false,
   });
 
   static const idle = AudioTarget();
@@ -39,10 +40,17 @@ final class AudioTarget {
   /// How the PREVIOUS call ended, for CallKit's record of it.
   final audio.CallEndReason? endReason;
 
-  /// Play the ringback: a soft-phone call is ringing and the agent has not
-  /// muted the ring. Never for a campaign attempt (pacing bridges an answered
-  /// call; there is nothing to ring).
+  /// Play the ringback for the call: a soft-phone call is ringing and the
+  /// agent has not muted the ring; or (AS25) an early-bound campaign attempt
+  /// between its get-ready chime and `bridged` (the carrier sends nothing on
+  /// the agent's leg before the answer).
   final bool ringback;
+
+  /// Play the ringback with no call on the audio ([attemptId] null): the
+  /// agent's own power dial ringing hidden for them (late binding's
+  /// `dial_activity`, AS25). Nothing of a call starts for it: no CallKit, no
+  /// microphone, no uplink. Ignored while there is a call.
+  final bool waitingRingback;
 }
 
 /// Drives the voice engine from the agent's state (the audio half of the
@@ -57,6 +65,7 @@ final class AudioTarget {
 /// | soft-phone call ringing   | `setRingback(true)` unless the ring is muted   |
 /// | inbound call offered      | as `reserved`, then `playChime` once ([chime])  |
 /// | campaign `reserved`       | the get-ready tone: `playChime` once ([chime])  |
+/// | own power dial ringing    | `setRingback(true)`, no call started (AS25)    |
 /// | leave                     | `release`, stop the on-duty service            |
 ///
 /// Lifecycle calls run strictly in order on one queue; [sync] records the
@@ -190,6 +199,15 @@ class AudioOrchestrator {
   void sync(AudioTarget target) {
     if (!_opened) return;
     final previous = _callId;
+    final ring = target.attemptId != null ? target.ringback && !target.bridged : target.waitingRingback;
+    // A ring going off goes first, ahead of anything this target queues (AS25): a call's start
+    // and arm (playout begins at arm), its uplink. So no ringback is left on under a call's audio.
+    // Not when the call it rang for is ending: `stop` clears it.
+    final ending = previous != null && target.attemptId != previous;
+    if (!ring && _ringback && !ending) {
+      _ringback = false;
+      _enqueue('ringback.off', () => _engine.setRingback(false));
+    }
     if (target.attemptId != previous) {
       if (previous != null) {
         final reason = target.endReason ?? audio.CallEndReason.remoteEnded;
@@ -237,11 +255,10 @@ class AudioOrchestrator {
       _enqueue('uplink', _engine.startUplink);
       _enqueue('connected', () => _engine.reportConnected(id));
     }
-    // After the call's own start, so a ring asked for at dial plays once the engine runs.
-    final ring = target.attemptId != null && target.ringback && !target.bridged;
-    if (ring != _ringback) {
-      _ringback = ring;
-      _enqueue(ring ? 'ringback.on' : 'ringback.off', () => _engine.setRingback(ring));
+    // On after the call's own start, so a ring asked for at dial plays once the engine runs.
+    if (ring && !_ringback) {
+      _ringback = true;
+      _enqueue('ringback.on', () => _engine.setRingback(true));
     }
   }
 
@@ -265,9 +282,22 @@ class AudioOrchestrator {
   /// `reserved` as its get-ready tone; the station decides when and whether): queued behind
   /// the call's own start and arm, so it plays once the engine runs (the native side keeps a
   /// request made before it does), and a later `stop` drops it.
-  void chime() {
-    if (!_opened || _callId == null) return;
-    _enqueue('chime', _engine.playChime);
+  ///
+  /// Completes once the chime was handed to the engine (true), or at once with false when there
+  /// is no call to chime for or the engine refused it.
+  Future<bool> chime() {
+    if (!_opened || _callId == null) return Future.value(false);
+    final handed = Completer<bool>();
+    _enqueue('chime', () async {
+      try {
+        await _engine.playChime();
+        handed.complete(true);
+      } catch (_) {
+        handed.complete(false);
+        rethrow;
+      }
+    });
+    return handed.future;
   }
 
   /// Downlink: one frame, straight to the engine.
