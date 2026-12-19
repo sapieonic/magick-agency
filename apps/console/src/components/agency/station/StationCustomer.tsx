@@ -571,6 +571,13 @@ export function PlayRecording({ callType, callId, testIdPrefix = 'last-call', ac
   useEffect(() => {
     if (!active) audioRef.current?.pause();
   }, [active]);
+  // A recording that cannot be had plays nothing, so it gives up the list's mark.
+  const unavailable = state.status === 'unavailable';
+  useEffect(() => {
+    if (unavailable) onStopped?.();
+    // Only on the change: `onStopped` is a fresh closure each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unavailable]);
   if (state.status === 'ready') {
     return (
       <audio
@@ -592,7 +599,12 @@ export function PlayRecording({ callType, callId, testIdPrefix = 'last-call', ac
         type="button"
         className="btn-secondary"
         disabled={state.status === 'loading' || !tenantId}
-        onClick={() => void load()}
+        onClick={() => {
+          // The press claims the list's mark at once (My calls), so this player mounts active and
+          // any other one pauses; waiting for `play` would pause this one as it mounts.
+          onPlaying?.();
+          void load();
+        }}
         data-testid={`${testIdPrefix}-play`}
       >
         {state.status === 'loading' ? STATION_COPY.loadingRecording : STATION_COPY.playRecording}

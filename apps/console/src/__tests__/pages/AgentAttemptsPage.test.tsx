@@ -750,7 +750,7 @@ describe('My calls: the final review\'s fixes (2026-12-19)', () => {
     }
   });
 
-  it('plays one recording at a time: starting one pauses the other', async () => {
+  it('plays one recording at a time: pressing Play on another row starts it and pauses the first', async () => {
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function noop() { /* jsdom has no media */ });
     const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function noop() { /* jsdom has no media */ });
     try {
@@ -760,11 +760,31 @@ describe('My calls: the final review\'s fixes (2026-12-19)', () => {
       fireEvent.click(screen.getByTestId('my-call-i-1-play'));
       const first = await screen.findByTestId('my-call-i-1-audio');
       fireEvent.play(first);
+      pause.mockClear();
+      // The press alone, with no synthetic `play` on the second player.
       fireEvent.click(screen.getByTestId('my-call-d-1-play'));
       const second = await screen.findByTestId('my-call-d-1-audio');
-      pause.mockClear();
-      fireEvent.play(second);
       await waitFor(() => expect(pause.mock.contexts).toContain(first));
+      expect(pause.mock.contexts).not.toContain(second);
+    } finally {
+      pause.mockRestore();
+      load.mockRestore();
+    }
+  });
+
+  it('a recording that cannot be had gives up the mark, so another row still plays', async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function noop() { /* jsdom has no media */ });
+    const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function noop() { /* jsdom has no media */ });
+    try {
+      mocks.getMyCalls.mockResolvedValue(page([{ ...ANSWERED, can_play: true }, { ...DIALLER, can_play: true }]));
+      mocks.fetchMyRecording.mockImplementation(async (_type: string, id: string) =>
+        id === 'i-1' ? { status: 'unavailable', message: 'gone' } : { status: 'ready', url: 'blob:rec' });
+      await renderPage();
+      fireEvent.click(screen.getByTestId('my-call-i-1-play'));
+      await screen.findByTestId('my-call-i-1-play-error');
+      pause.mockClear();
+      fireEvent.click(screen.getByTestId('my-call-d-1-play'));
+      const second = await screen.findByTestId('my-call-d-1-audio');
       expect(pause.mock.contexts).not.toContain(second);
     } finally {
       pause.mockRestore();
