@@ -131,6 +131,24 @@ describe('the template routes\' body checks (CT4)', () => {
     expect(grace?.sections).toEqual(['safety']);
     expect(Object.keys(grace!.details)).toEqual(['abandonment_grace_ms']);
   });
+
+  it('sectionConfigIssues: the pause limit held to the organisation\'s highest; a replace keeps its own value (SEC17, SEC19d)', () => {
+    const limits = { maxAbandonmentCeilingPct: 10 };
+    expect(sectionConfigIssues({ safety: { abandonment_ceiling_pct: 10 } }, undefined, limits)).toBeNull();
+    const over = sectionConfigIssues({ safety: { abandonment_ceiling_pct: 12 } }, undefined, limits);
+    expect(over).toEqual({
+      sections: ['safety'],
+      details: { abandonment_ceiling_pct: 'The pause limit can be at most 10% for your organisation. Ask your platform administrator if you need it higher.' },
+    });
+    // Without a maximum, the bound alone (the template route always reads one when the sections set it).
+    expect(sectionConfigIssues({ safety: { abandonment_ceiling_pct: 12 } })).toBeNull();
+    // A replace keeps the value it replaces, unchanged; another value above the highest is refused.
+    const kept = { safety: { abandonment_ceiling_pct: 15 } };
+    expect(sectionConfigIssues({ safety: { abandonment_ceiling_pct: 15 } }, kept, limits)).toBeNull();
+    expect(sectionConfigIssues({ safety: { abandonment_ceiling_pct: 14 } }, kept, limits)?.sections).toEqual(['safety']);
+    // Hours are never judged against the ceiling: a campaign's are clipped where calls are placed (SEC11).
+    expect(sectionConfigIssues({ hours: { calling_window_start: '22:00', calling_window_end: '06:00' } }, undefined, limits)).toBeNull();
+  });
 });
 
 describe('the apply\'s body and record (CT16)', () => {

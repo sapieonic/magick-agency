@@ -177,12 +177,21 @@ Build notes (step 1, the calls the rulings left open):
   override and contact assignment is off, the overrides then left out and the outcomes kept (CT20:
   filling in, apply and the soft phone all go through this, so none refuses a field its caller
   never sent). The server adds `analysis_profile_unavailable`,
-  `numbers_unavailable` and `carrier_unavailable`.
+  `numbers_unavailable`, `carrier_unavailable` and `pause_limit_lowered` (below).
 - `automation_codes_missing` (MV35) when the `automations` section holds `call.dispositioned` rules
   naming a code the filled-in catalog lacks (the outcomes came from another level of the chain, or
   are built-in): those rules are left out, the rest stay, and the note's `rules` names them by id.
   A template that sets its own outcomes has its rules' codes checked against them at its save (CT4);
   one that leaves them to the chain is checked for the rules' shape only.
+- The pause limit (docs/security.md SEC17, SEC19d): a template's save holds `abandonment_ceiling_pct`
+  to the organisation's highest, as a campaign create does (the same key and message; a replace
+  keeps the value it replaces, unchanged, as a campaign keeps its stored one). When a super admin
+  lowers the highest after a template was saved, the server's fill-in lowers the template's value
+  to it and notes `pause_limit_lowered` (section `safety`), so New campaign, a create that leaves
+  the section to the template and an apply never carry a value the campaign's save would refuse.
+  The calling hours are not judged against the organisation's calling ceiling, as a campaign's are
+  not: they are clipped where calls are placed (SEC11), and the editor's Calling hours names the
+  ceiling (SEC19b).
 - Extra helpers: `normaliseSection`, `sameTemplateValue`, `accountOnlyPartsIn` (what an
   organisation template may not hold, for the scope refusal) and `sectionKeysSet`.
 - The rules the server reuses rather than restating them (D13): `withBuiltinFields` (a set

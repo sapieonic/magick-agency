@@ -40,6 +40,7 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'station_media_formats': MediaFormat.values,
   'stats_bucket_units': StatsBucketUnit.values,
   'session_refusal_codes': SessionRefusalCode.values,
+  'session_ended_codes': SessionEndedCode.values,
   'user_statuses': UserStatus.values,
   'tenant_statuses': TenantStatus.values,
   'membership_statuses': MembershipStatus.values,

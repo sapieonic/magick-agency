@@ -56,6 +56,11 @@ export interface ConfigCheckOptions {
    * `abandonClipId` says.
    */
   dialling?: { clip?: boolean | null };
+  /**
+   * The organisation's highest pause limit (docs/security.md SEC19b, `useDiallingLimits`): a new
+   * `abandonment_ceiling_pct` may go up to it. Absent: the platform's 10%.
+   */
+  maxAbandonmentCeilingPct?: number;
 }
 
 /**
@@ -148,7 +153,7 @@ export function validateConfig(
     errors['wrapup_seconds'] = 'Wrap-up is 0–600 seconds. 0 means no wrap-up.';
   }
 
-  const ceiling = ceilingStateError(state);
+  const ceiling = ceilingStateError(state, opts.maxAbandonmentCeilingPct);
   if (ceiling !== null) errors['abandonment_ceiling_pct'] = ceiling;
   // The select offers only the five allowed values; a value from elsewhere is named, not sent.
   const grace = abandonmentGraceError(state.abandonmentGraceMs);
@@ -217,8 +222,8 @@ export function validateOutcomeDispositions(
  * "The range"). The one call `validateConfig`, the builder's create and its
  * summary share.
  */
-export function ceilingStateError(state: CampaignConfigState): string | null {
-  return ceilingFieldError(state.abandonmentCeilingPct, state.abandonmentCeilingStoredPct);
+export function ceilingStateError(state: CampaignConfigState, maxPct?: number): string | null {
+  return ceilingFieldError(state.abandonmentCeilingPct, state.abandonmentCeilingStoredPct, maxPct);
 }
 
 /**

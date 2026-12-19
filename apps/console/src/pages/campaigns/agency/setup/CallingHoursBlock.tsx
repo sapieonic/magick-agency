@@ -14,6 +14,7 @@ import {
 import { CUSTOM_HOURS_FIELDS } from '../../../../utils/campaignSetup/agentsTiming';
 import type { ConfigFieldErrors } from '../configFieldErrors';
 import { CallingHoursFields } from '../CallingHoursFields';
+import { useDiallingLimits } from '../../../../contexts/DiallingLimitsContext';
 import styles from './AgentsTimingStep.module.css';
 
 export interface CallingHoursBlockProps {
@@ -24,6 +25,11 @@ export interface CallingHoursBlockProps {
   readOnly?: boolean;
   /** Injectable for tests; the custom window's echo is clock-derived. */
   now?: Date;
+  /**
+   * The calling ceiling the note names (SEC10, SEC19a). Absent: the organisation's, from
+   * `useDiallingLimits` (the platform's until it is read).
+   */
+  ceiling?: { start: string; end: string };
 }
 
 /**
@@ -31,8 +37,10 @@ export interface CallingHoursBlockProps {
  * The body of Agents & timing's block, and of a campaign template's Calling hours section
  * (CS21): it edits the calling window and nothing else.
  */
-export function CallingHoursBlock({ window, onChange, errors, readOnly = false, now }: CallingHoursBlockProps) {
+export function CallingHoursBlock({ window, onChange, errors, readOnly = false, now, ceiling }: CallingHoursBlockProps) {
   const [customChosen, setCustomChosen] = useState(false);
+  const limits = useDiallingLimits();
+  const note = ceilingNote(window, ceiling ?? limits.callingCeiling);
   const hoursFinding = CUSTOM_HOURS_FIELDS.some((field) => errors.message(field) !== null);
   const hoursChoice: HoursChoice = customChosen || hoursFinding ? 'custom' : presetOfWindow(window);
   const hoursOptions = [
@@ -67,8 +75,8 @@ export function CallingHoursBlock({ window, onChange, errors, readOnly = false, 
           {`In each customer’s own time zone; ${window.timezone} when it is not known.`}
         </p>
       )}
-      {ceilingNote(window) && (
-        <p className={styles.hint} data-testid="hours-ceiling">{ceilingNote(window)}</p>
+      {note && (
+        <p className={styles.hint} data-testid="hours-ceiling">{note}</p>
       )}
       <PillGroup
         multiple

@@ -1738,6 +1738,60 @@ final class SoftphoneDncListedRefusal {
   int get hashCode => Object.hash(entry, message);
 }
 
+/// 403 `dnc_override_not_allowed` (SEC1): the number is on the DNC list and
+/// this caller may not call it anyway (only a supervisor may, unless the
+/// account lets agents). No note is offered: the server refuses one. [entry]
+/// is what matched, as `dnc_listed` shows it.
+///
+/// Contract: `AgencySoftphoneDncOverrideNotAllowedRefusal`.
+@immutable
+final class SoftphoneDncOverrideNotAllowedRefusal {
+  const SoftphoneDncOverrideNotAllowedRefusal({required this.entry, required this.message});
+
+  factory SoftphoneDncOverrideNotAllowedRefusal.fromJson(Map<String, Object?> j) =>
+      SoftphoneDncOverrideNotAllowedRefusal(entry: DncEntry.fromJson(j.obj('entry')), message: j.strOrNull('message') ?? '');
+
+  final DncEntry entry;
+  final String message;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SoftphoneDncOverrideNotAllowedRefusal && other.entry == entry && other.message == message;
+
+  @override
+  int get hashCode => Object.hash(entry, message);
+}
+
+/// 429 `dnc_override_limit_reached` (SEC3): the caller has placed [limit] DNC
+/// overrides in this account in the last [windowHours] hours. Nothing was
+/// dialled; someone else (a supervisor) may place the call.
+///
+/// Contract: `AgencySoftphoneDncOverrideLimitRefusal`.
+@immutable
+final class SoftphoneDncOverrideLimitRefusal {
+  const SoftphoneDncOverrideLimitRefusal({required this.limit, required this.windowHours, required this.message});
+
+  factory SoftphoneDncOverrideLimitRefusal.fromJson(Map<String, Object?> j) => SoftphoneDncOverrideLimitRefusal(
+    limit: j.integer('limit'),
+    windowHours: j.integer('window_hours'),
+    message: j.strOrNull('message') ?? '',
+  );
+
+  final int limit;
+  final int windowHours;
+  final String message;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SoftphoneDncOverrideLimitRefusal &&
+      other.limit == limit &&
+      other.windowHours == windowHours &&
+      other.message == message;
+
+  @override
+  int get hashCode => Object.hash(limit, windowHours, message);
+}
+
 /// 409 `outside_calling_hours` (SP2, SEC11, SEC13). A supervisor may redial
 /// with `overrides.hours_note` when [overridable]; nobody may when [limit] is
 /// the ceiling.

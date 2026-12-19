@@ -324,6 +324,8 @@ class StationViewMapper {
       },
       stickyIsYou: call.sticky?.isYou ?? false,
       callerDnc: call.callerDnc,
+      // SEC95, as the console's `callerNumberUnverified`: a number the carrier did not vouch for.
+      numberNotVerified: call.fromE164 != null && !call.isCallerIdVerified,
       recording: call.recording,
       waitedSeconds: call.waitedSeconds,
       campaignName: match?.campaignName,

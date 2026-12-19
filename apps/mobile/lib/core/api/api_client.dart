@@ -4,6 +4,7 @@ import 'dart:io' show SocketException, HandshakeException;
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:agency_wire/agency_wire.dart' show SessionEndedCode;
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:http/http.dart' as http;
 
@@ -197,9 +198,9 @@ class ApiClient {
     final header = response.headers[tenantAccessHeader];
     if (scopedTenant != null && header != null && status != 423) _tellAccess(TenantAccessSeen(tenantId: scopedTenant, header: header));
 
+    if (status == 401) throw ApiUnauthorized(code: _sessionEndedCode(response));
     final decoded = _decode(response, path);
     if (status >= 200 && status < 300) return decoded;
-    if (status == 401) throw const ApiUnauthorized();
 
     final map = decoded is Map<String, Object?> ? decoded : const <String, Object?>{};
     final code = map['code'];
@@ -227,6 +228,17 @@ class ApiClient {
       sink(seen);
     } catch (e) {
       _log.warn('tenant access sink failed', {'error': e.runtimeType.toString()});
+    }
+  }
+
+  /// A 401's `code` (SEC21–SEC24), read without ever failing: a body that does
+  /// not read is a 401 all the same.
+  SessionEndedCode _sessionEndedCode(http.Response response) {
+    try {
+      final body = _decode(response, '');
+      return body is Map<String, Object?> ? SessionEndedCode.fromWire(body['code'] as String?) : SessionEndedCode.unknown;
+    } catch (_) {
+      return SessionEndedCode.unknown;
     }
   }
 

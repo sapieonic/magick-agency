@@ -227,8 +227,11 @@ no media; it has no dialer-contract twin. The mobile app decodes it (`agency_wir
 The account's call settings (`call-settings.ts`, docs/call-log.md §5) are console-side only:
 `AgencyCallSettings` (`require_campaign`, the setting "Every call must belong to a campaign"),
 its readiness (`AgencyCallSettingsReadiness`: the inbound routes with no campaign for unknown
-callers, the agents on no running campaign, the calls filed under none) and the routes a campaign
-receives unknown callers on. The public API layer serves them from its own SQL; the dialer
+callers, the agents on no running campaign, the calls filed under none), the account's calling
+window for calls with no campaign with the organisation's ceiling beside it
+(`AgencyAccountCallingWindow`, `calling_ceiling`, docs/security.md SEC19c), the organisation's
+dialling limits (`AgencyDiallingLimitsResponse`, SEC19b) and the routes a campaign receives
+unknown callers on. The public API layer serves them from its own SQL; the dialer
 contract carries only what a client acts on: `campaign_required` on the soft phone's bootstrap
 and on the inbound call, the inbound call's `campaign` and `campaign_changeable`, and the route's
 `default_campaign_id`. The refusal `campaign_required` is a soft-phone code that the inbound

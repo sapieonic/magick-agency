@@ -176,7 +176,17 @@ final class InviteSignInPassword extends InviteCredentialRequest {
 }
 
 /// Shown on the sign-in screen after the server stopped accepting the sign-in.
-const sessionExpiredNotice = 'Your sign-in has expired. Please sign in again.';
+const sessionExpiredNotice = ApiUnauthorized.expiredMessage;
+
+/// Shown on the sign-in screen after the server ended the sign-in on purpose
+/// (`session_revoked`, SEC21: Sign out of all devices, or removed from their
+/// last seat), in the console's words.
+const sessionSignedOutNotice = ApiUnauthorized.signedOutMessage;
+
+/// The notice for a sign-out the server forced: [error]'s, or the expired one.
+String forcedSignOutNotice(ApiUnauthorized? error) => error?.userMessage ?? sessionExpiredNotice;
+
+bool _isForcedNotice(String? notice) => notice == sessionExpiredNotice || notice == sessionSignedOutNotice;
 
 /// The gate's state machine.
 ///
@@ -345,10 +355,10 @@ class AppGateNotifier extends Notifier<AppGate> {
             unawaited(_store.clearRecentSearches());
           }
       }
-    } on ApiUnauthorized {
+    } on ApiUnauthorized catch (e) {
       if (!_current(run)) return;
-      // The server would not accept Firebase's token (revoked, disabled).
-      await _signOutNow(notice: sessionExpiredNotice);
+      // The server would not accept Firebase's token (revoked, disabled, too old).
+      await _signOutNow(notice: forcedSignOutNotice(e));
     } on ApiError catch (e) {
       if (!_current(run)) return;
       if (interactive) rethrow;
@@ -577,29 +587,32 @@ class AppGateNotifier extends Notifier<AppGate> {
   }
 
   /// The hook for a 401 seen anywhere (after the API client's own forced
-  /// token refresh): the session is over.
-  void reportUnauthorized() {
+  /// token refresh): the session is over. [error] (its `code`) chooses the
+  /// notice: "signed out" for a sign-in the server ended on purpose, else
+  /// "expired".
+  void reportUnauthorized([ApiUnauthorized? error]) {
     final s = state;
     if (s is! GateReady && s is! GateNeedsAccount) return;
     // Already on its way out (leaving the station can itself answer 401).
     if (_signingOut) return;
+    final notice = forcedSignOutNotice(error);
     final held = _deferredSignOut;
     if (held != null) {
       // A sign-out is already waiting for a call: this one is forced, so it
       // says why, and goes the moment nothing is live.
-      _deferredSignOut = sessionExpiredNotice;
-      if (held != sessionExpiredNotice) _log.warn('The server no longer accepts this sign-in (sign-out already held)');
-      if (!_callActive) unawaited(Future.microtask(() => _signOutNow(notice: sessionExpiredNotice)));
+      _deferredSignOut = notice;
+      if (!_isForcedNotice(held)) _log.warn('The server no longer accepts this sign-in (sign-out already held)');
+      if (!_callActive) unawaited(Future.microtask(() => _signOutNow(notice: notice)));
       return;
     }
-    _log.warn('The server no longer accepts this sign-in');
-    unawaited(signOut(notice: sessionExpiredNotice));
+    _log.warn('The server no longer accepts this sign-in', {'code': error?.code.wire ?? ''});
+    unawaited(signOut(notice: notice));
   }
 
   /// Convenience for features: pass any caught API error; only an
   /// [ApiUnauthorized] does anything.
   void reportError(Object error) {
-    if (error is ApiUnauthorized) reportUnauthorized();
+    if (error is ApiUnauthorized) reportUnauthorized(error);
   }
 
   /// Whether a sign-out is waiting for the call to end.
@@ -612,7 +625,7 @@ class AppGateNotifier extends Notifier<AppGate> {
 
   void _deferSignOut(String? notice) {
     // A forced sign-out's notice is never replaced by a plain one.
-    _deferredSignOut = _deferredSignOut == sessionExpiredNotice ? sessionExpiredNotice : (notice ?? '');
+    _deferredSignOut = _isForcedNotice(_deferredSignOut) ? _deferredSignOut : (notice ?? '');
     _log.info('Sign-out held until the call and wrap-up end');
     _signalsSub ??= ref.listen<StationSignals>(stationSignalsProvider, (_, next) {
       if (!_holds(next)) _resumeDeferredSignOut();

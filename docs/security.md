@@ -174,8 +174,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   later, wrap-up redial and inbound follow-up callbacks. The platform's ceiling is 8 AM–7 PM
   (`AGENCY_PLATFORM_CALLING_CEILING`, config `dialling.ceiling`, env
   `DIALLING_DEFAULT_CEILING`; production refuses a wider one at start). A super admin may set a
-  tenant's own (SEC19), only inside the platform's. No campaign window, note, supervisor or
-  super admin can widen it. Inbound calls are not held to it: the customer called us. The zone
+  tenant's own (SEC19), narrower or wider than the platform's but never outside the absolute
+  bound, 8 AM–9 PM (SEC19a). No campaign window, note or supervisor can widen a tenant's ceiling. Inbound calls are not held to it: the customer called us. The zone
   is the contact's, else the campaign's (or, untagged, the account's) default, else
   `Asia/Kolkata`. A ceiling is a daytime span, `start < end`; `24:00` is allowed as an end.
 - **SEC11. The window under the ceiling.** The window a call is judged by is the campaign's (or
@@ -238,10 +238,101 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   the Access tab. The policy is stored in `tenant_dialling_policy` (`0109_tenant_dialling_policy.sql`); the cache in
   the serving process is dropped at once, any other within 30 s.
 
+- **SEC19a. A tenant's ceiling may be wider than the platform's, up to an absolute bound.**
+  Ruling SEC-B as Manas gave it: 8 AM–7 PM is the default; a super admin may set a different
+  ceiling per tenant (9 AM–9 PM for a client that is not a lender, say). The `PUT` takes any
+  daytime span inside `AGENCY_ABSOLUTE_CALLING_BOUND` (`packages/contracts`, 08:00 to 21:00, not
+  configurable) and refuses one outside it, 400 on `calling_ceiling` ("The calling hours must lie
+  between 08:00 and 21:00 …"); audited as before. The `GET` names the bound
+  (`calling_ceiling_bound`), which the Dialling tab's form and copy use. The platform's default
+  (`DIALLING_DEFAULT_CEILING`) still may not widen 8 AM–7 PM in production; its boot refusal now
+  names the per-tenant way and the bound. Every dial path (pacing's gates, the agent's own dial,
+  the wrap-up redial, My contacts, the soft phone's pre-dial, the bridge's leg guard) and every
+  reading that schedules or shows a time (a callback's dial time, the queue state, My contacts'
+  queue fallback, the stats strip's next opening, the soft phone's refusal) reads the TENANT's
+  ceiling through the seam's reader (`DiallingPolicyService`, cached 30 s per tenant: one Map
+  lookup on the pacing hot path). `AGENCY_PLATFORM_CALLING_CEILING` is used only as the default a
+  tenant with no row is held to (through `config.dialling`) and as the fallback of a display whose
+  read failed, never as a dial's ceiling. _Why:_ the platform's ceiling suits lenders and
+  collections; other clients may lawfully call later, and the bound keeps every tenant inside
+  hours no customer should be called outside. _Where:_ `insideAbsoluteCallingBound` in
+  `api/routes/super-admin/dialling-policy.ts`; `config/blocks/platform.ts`;
+  `apps/super-admin/src/pages/super-admin/tenant-dialling/`. _Tests:_
+  `test/integration/api/super-admin-dialling-policy.test.ts`,
+  `test/integration/agency/dialling-policy-paths.test.ts` (a 9 AM–9 PM tenant dialled at 8:30 PM
+  and refused at 9:05 PM on pacing, the soft phone and the bridge; a tenant with no row refused at
+  8:30 PM), `test/unit/config/dialling-ceiling-config.test.ts`.
+
+- **SEC19b. The console shows and offers the organisation's own limits.** `GET
+  /proxy/agency/dialling-limits` (`agency.campaigns.read`; a GET, so the tenant-access gate does
+  not apply) answers the tenant's calling ceiling, the platform's, and its highest pause limit,
+  read through the seam's reader; a read that fails answers 8 AM–7 PM and 10%, the narrower side.
+  The console reads it once per tenant, only when a screen that sets hours or a pause limit asks
+  (`DiallingLimitsProvider`, `useDiallingLimits`; an agent's station never asks), and until then,
+  or when it cannot, uses the platform's. "When to call" (New campaign, campaign Settings, a
+  template's Calling hours) names the organisation's ceiling when the window reaches outside it;
+  the pause limit's meter, box, keys and check go up to the organisation's maximum (the meter's
+  scale grows to the next multiple of 5 above 10%), and the hint names it. The server still
+  enforces both (SEC10, SEC17): this only lets the screens say and offer the same. _Where:_
+  `proxy-agency-call-settings.routes.ts`, `AgencyDiallingLimitsResponse`
+  (`packages/contracts/src/api/agency/call-settings.ts`), console
+  `contexts/DiallingLimitsContext.tsx`, `utils/agency/abandonmentCeiling.ts` (`maxPct`,
+  `editableScaleMaxPct`), `utils/campaignSetup/hoursPresets.ts` (`ceilingNote`). Closes the open
+  item that the console offered at most 10% where a super admin raised the maximum.
+
+- **SEC19c. An account admin sets the account's calling window, held inside the ceiling.**
+  `PUT /proxy/agency/call-settings/calling-window` (`agency.calls.manage`, the permission of the
+  rest of Settings › Calls) writes SEC13's window for calls filed under no campaign: start and end
+  (`HH:MM`, `24:00` for midnight, start ≠ end, overnight allowed), the days (ISO 1–7, at least one,
+  each once) and the time zone used when the customer's is not known (a full IANA name). Judged
+  against the organisation's ceiling, read through the reader (fails closed): hours **wholly
+  outside** it are refused 400 on `end`, naming the ceiling ("These hours are all outside your
+  organisation's calling hours, 9:00 AM to 9:00 PM …"), because no untagged call could ever be
+  placed; hours **partly outside** it are saved as typed and clipped at dial time, as a campaign's
+  are (SEC11), and the screen says those hours are not used. Refusing the partial case would
+  make every account's window break the day a super admin narrows the ceiling; accepting the
+  wholly-outside one would save a window that silently never opens. The write takes the account's
+  call-settings lock and writes `agency_call_settings.calling_window_updated` (before, after and
+  the ceiling judged against) in the same transaction (SEC104; it joins
+  `CRITICAL_PLATFORM_AUDIT_ACTIONS`), and only when the window changed. Not on the tenant-access
+  write allow-list: a settings change waits while the tenant is on hold. `GET` and `PUT
+  /call-settings` now answer the window (`settings.calling_window`, the default 00:00–24:00 every
+  day, Asia/Kolkata, when the account has no row) and the organisation's ceiling
+  (`calling_ceiling`). The console's Settings › Calls has the section "Calling hours for calls with
+  no campaign": "Any time within your organisation's calling hours" (00:00–24:00) or "Only between
+  these hours" (starting from the ceiling), the day pills and the time zone, with the ceiling named
+  above, the clipped note, and the wholly-outside finding before anything is sent. _Where:_
+  `proxy-agency-call-settings.routes.ts` (`windowMeetsCeiling`),
+  `AgencyCallSettingsRepository.setCallingWindowAudited`, console
+  `pages/settings/CallingWindowSection.tsx`, `utils/callSettings/accountCallingWindow.ts`.
+  _Tests:_ `test/integration/api/call-settings.test.ts` (SEC19c's describe), console
+  `pages/CallsSettingsPage.test.tsx`. Closes the open item that the window had no settings screen.
+
+- **SEC19d. Campaign templates are held to the organisation's limits as campaigns are.** A
+  template's create and replace (`POST`, `PUT /proxy/agency/campaign-templates`) read the
+  organisation's highest pause limit (SEC17) when the sections set one and refuse a value above it
+  with the campaign create's key and message (`400 campaign_template_section_invalid`,
+  `details.abandonment_ceiling_pct`); a replace keeps the value it replaces, unchanged, as a
+  campaign keeps its stored one. Organisation templates are held to it too. Before this a
+  template could hold any pause limit up to 100%, and a campaign filled in from it failed to save.
+  The calling hours are judged as a campaign's are: never refused against the organisation's
+  ceiling, clipped where calls are placed (SEC11), with the editor naming the ceiling (SEC19b);
+  refusing them would make templates stricter than the campaigns they fill in. New campaign's
+  fill-in (`GET /campaign-templates/effective`, the create's own fill-in and an apply, one
+  function) lowers a template's pause limit that is above the highest now (a super admin lowered
+  it after the template was saved) to that highest and notes `pause_limit_lowered` ("The
+  template's pause limit is higher than your organisation now allows, so this campaign starts at
+  your organisation's highest."), so the campaign it fills in saves. A fill-in whose policy read
+  fails uses the platform's highest, the narrower side. _Where:_
+  `proxy-agency-campaign-templates/validate.ts` (`sectionConfigIssues`' `limits`), `write.ts`,
+  `agency/campaign-templates/resolve-effective.ts` (`withServerNotes`), the note code in
+  `packages/contracts/src/agency/campaign-template-sections.ts`, console `templateCopy.ts`
+  (`noteSentence`). _Tests:_ `test/integration/api/campaign-templates-routes.test.ts` (SEC19d's
+  describe), `test/unit/agency/campaign-templates-server.test.ts`, console
+  `utils/campaignTemplateForm.test.ts`.
+
 Open with Manas: whether a contact's outcome-granted hours override should also need a
-supervisor (SEC13 keeps it, inside the ceiling); the console offers a pause limit up to 10% even where a super admin raised the
-tenant's maximum (the server accepts up to the maximum); and an account's own calling window is
-stored and enforced (SEC13) but has no settings screen yet, so it is all day until one is built.
+supervisor (SEC13 keeps it, inside the ceiling).
 
 ## §2 Sign-in, sessions and offboarding (SEC20–SEC39)
 
@@ -782,10 +873,11 @@ spoofed: an agent could be told "your customer" is calling when it is someone el
 |---|---|---|---|
 | SEC93 | **Each inbound call records whether the carrier vouched for the number**: `agency_inbound_calls.caller_id_verification` (`verified`, `unverified`, `unknown`; `0123_inbound_caller_id_verification.sql`, `0124_inbound_caller_id_verification_validate.sql`) and the wire's `caller_id_verification` (absent from an older server, read as `unknown`). Routing is unchanged | The agent can only be cautious if they know | `packages/db/migrations/0123_*`, `0124_*`; `apps/server/src/agency/inbound/inbound-call-router.ts`, `inbound-call-wire.ts`, `seams/inbound-call-router.ts`; `packages/contracts/src/agency/inbound.ts`; the Dart mirror in `apps/mobile/packages/agency_wire` |
 | SEC94 | **`verified` only on Twilio's full STIR/SHAKEN attestation** (`StirVerstat` `TN-Validation-Passed-A`); a failed check or partial or gateway attestation is `unverified`; nothing sent is `unknown`. Plivo's answer callback, as this repo reads it, carries no attestation, so a Plivo call is `unknown` | Only the carrier can vouch for a number | `apps/server/src/telephony/twilio/twilio-inbound.webhook.ts`, `api/routes/webhooks/plivo-inbound.ts` |
-| SEC95 | **Unless `verified`, the agent's panel says "Number not verified"** with "The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details." Most Indian calls carry no attestation, so the badge is a caution, not an alarm | Account details are shared only once the agent has checked who is calling | `apps/console/src/components/agency/inbound/InboundCallView.tsx`, `utils/agency/sideViewCopy.ts` |
+| SEC95 | **Unless `verified`, the agent's panel says "Number not verified"** with "The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details." Most Indian calls carry no attestation, so the badge is a caution, not an alarm | Account details are shared only once the agent has checked who is calling | `apps/console/src/components/agency/inbound/InboundCallView.tsx`, `utils/agency/sideViewCopy.ts`; the agent app's station, offered and on the call: `apps/mobile/lib/features/station/parts/inbound_views.dart` (`StationView.inbound.numberNotVerified`, mapped in `station_view_mapper.dart`) |
 
-Open (F24): the agent app shows no badge yet (the field is in its wire types; the Flutter screen
-is not this section's). Whether Plivo sends an attestation is unchecked live.
+Open (F24): whether Plivo sends an attestation is unchecked live. The Mode B ring (the phone rung
+while away, a notification and the lock-screen ring) names no caller at all, so it has no badge;
+the station shows it once the answered call is on screen.
 
 ### §5.5 Carrier call tokens while Redis is down (F19: SEC96)
 
@@ -829,7 +921,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 
 | ID | Ruling |
 |---|---|
-| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden` and `customer_data.erased` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes and the erasure do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the public routes write none of these. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
+| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the public routes write none of these. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
 | SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs
@@ -895,4 +987,77 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 
 ## §8 The agent app (SEC140–SEC159)
 
-_To be written with the change._
+Finding F28, and the app's side of §1, §2 and §5.4. Each ruling: the rule, why, where.
+
+### Ring launches (F28)
+
+`MainActivity` is the launcher, so it is exported and any app on the phone can start it with any
+action, extras and data. It used to act on the ring's extras (`EXTRA_RING`, `EXTRA_CALL_ID`,
+`EXTRA_STOP_RINGING`) whoever sent them: another app could answer a ring, decline one, or hold
+rings off, and hand Flutter its own route and engine flags.
+
+- **SEC140. A ring launch counts only with the ring's own ticket, used once.** Each launch the ring
+  makes (the notification's Answer, the lock-screen ring's Answer, a headset's answer, the
+  answered notification's tap, the away notification's "Stop ringing") carries a ticket
+  (`EXTRA_TICKET`) issued for that action and that call. `MainActivity` acts only when the
+  ticket matches a live one for the same action and call, and spends it; anything else just opens
+  the app. The tickets ride in `FLAG_IMMUTABLE` `PendingIntent`s or in this app's own
+  `startActivity`, so no other app can read one. A recreated activity, or one relaunched from
+  recents, acts on nothing. _Why:_ a launch from another app cannot be told apart by its sender;
+  only a secret the ring handed out can. _Where:_ `ring/RingLaunch.kt` (`RingLaunchTickets`,
+  `RingLaunchGate`), `ring/RingNotifications.kt` (`RingIntents`), `ring/RingActivity.kt`,
+  `ring/RingCoordinator.kt`, `MainActivity.kt`. Guards: `RingLaunchTest.kt`.
+- **SEC141. Before Flutter reads the launch, its extras and data are cut down.** The ring's extras
+  are taken off every launch, whatever they said. A release build (not debuggable) also drops
+  every other extra (Flutter reads its route, entry point, engine and shell flags from them) and
+  any data but an invite link (`https`, path `/agency/join/<token>`, the App Link the manifest
+  verifies), and a ring action becomes `MAIN`. A debug or profile build keeps the other extras,
+  which `flutter run` and the tools pass. _Why:_ another app must not pick the screen, the engine
+  or a deep link into the signed-in app. _Where:_ `MainActivity.kt` (`sanitise`), `LaunchRules.kt`.
+  Guards: `LaunchRulesTest.kt`.
+- **SEC142. What a ticket is.** 32 bytes from `SecureRandom` (base64url, 43 characters). The phone
+  keeps only a SHA-256 digest of the action, the ticket and the call id, in the ring's app-private
+  preferences (`RingStore`, `launch_tickets`, written with `commit`, so a cold start in a new
+  process finds it), and compares in constant time. A ring's Answer or Show ticket lives for the
+  ring window, the accept grace and a margin (38 s); a "Stop ringing" ticket lives while its
+  absence does, at most 24 hours, is replaced by the next one and is revoked when the away
+  notification goes. At most 16 are kept; one issued in the future by more than 5 minutes (a clock
+  set back) is dropped. _Why:_ short and single-use, so a ticket seen in a log or a bug report is
+  already spent or lapsed. _Where:_ `ring/RingLaunch.kt`, `ring/RingStore.kt`.
+- **SEC143. A launch never chooses the server, the sign-in or the session.** The server is the
+  build's `API_ORIGIN`, the sign-in is Firebase's, the session is the one the app holds. The only
+  thing a ring launch names is its call, and only the call its ticket was issued for; the offer
+  token comes from the ring the phone received, never from the launch. _Where:_
+  `RingCoordinator.answer`.
+
+Open (F28): the activity's handling of a forged launch has no JVM test (it needs a device or
+Robolectric); `docs/mobile.md` "Not verified yet" lists the device checks.
+
+### The app's side of the server's refusals (§1, §2)
+
+- **SEC144. The app never offers an override the server will refuse.** `dnc_override_not_allowed`
+  (SEC1), `dnc_override_limit_reached` (SEC3), `hours_override_not_allowed` (SEC13),
+  `customer_being_called` (SEC7) and `destination_not_allowed` (SEC14, SEC15) close any note
+  prompt and say the refusal on the pad; `outside_calling_hours` with `limit: 'ceiling'` or
+  `overridable: false` (SEC11, SEC13) shows no "Call anyway". The cap's sentence names its numbers
+  as the console does ("You have called 5 numbers on the Do Not Call list in the last 24 hours, the
+  most allowed. Ask your supervisor to place this call."). _Where:_
+  `lib/core/softphone/softphone_controller.dart` (`_onDialRefused`), `refusal_copy.dart`; the Dart
+  mirror's readers `ErrorBody.dncOverrideNotAllowed`, `dncOverrideLimit`.
+- **SEC145. A sign-in the server ended says why.** A 401 naming `session_revoked` (SEC21–SEC23)
+  signs the app out with "You have been signed out. Please sign in again."; `session_too_old`
+  (SEC24) and a bare 401 keep "Your sign-in has expired. Please sign in again." As for every 401,
+  never during a live call, wrap-up or an owed soft-phone outcome; a held sign-out keeps the
+  notice it was held with. _Where:_ `lib/core/api/api_client.dart`, `api_error.dart`
+  (`ApiUnauthorized.code`), `lib/core/auth/app_gate.dart`; `SessionEndedCode` in `agency_wire`,
+  checked through `literals.json` (`session_ended_codes`).
+- **SEC146. The app's Mark DNC says the mark is the account's** (SEC5): the soft phone's sheet names
+  the number, then "We will not call this number again for any work in this account. You cannot
+  change this later.", the station's and inbound's words. _Where:_
+  `lib/features/softphone/parts/dnc_sheet.dart`, `softphone_copy.dart`.
+- **SEC147. A station closed 4404 `access_removed` (SEC29) is over on this phone**, as any 4404:
+  no reconnect, the on-duty service stops, and the station says the work ended. _Where:_
+  `lib/core/station/station_socket.dart`, `station_controller.dart`; guard in
+  `test/core/station/station_controller_test.dart`.
+
+The app's "Number not verified" is SEC95 (§5.4).

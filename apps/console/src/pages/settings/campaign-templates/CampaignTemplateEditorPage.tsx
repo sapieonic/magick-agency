@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useDiallingLimits } from '../../../contexts/DiallingLimitsContext';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
@@ -57,7 +58,13 @@ export default function CampaignTemplateEditorPage({ scope }: { scope: AgencyCam
   const organisationVisible = useTemplateSectionKeys('organisation');
   // The automations section's rule editor (an account template's, MV34, CT24); a template has no roster.
   const automationEditor = useAutomationEditor({ enabled: allowed && scope === 'account' });
-  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, checks: automationEditor.checks });
+  // The organisation's highest pause limit (SEC19b): a template's pause limit may go up to it, as a campaign's.
+  const { maxAbandonmentCeilingPct } = useDiallingLimits();
+  const checks = useMemo(
+    () => ({ ...automationEditor.checks, maxAbandonmentCeilingPct }),
+    [automationEditor.checks, maxAbandonmentCeilingPct],
+  );
+  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, checks });
   const { template } = editor.data;
   const { readOnly, ownScope } = editor;
   /** The cards shown: those of the template's own scope. */

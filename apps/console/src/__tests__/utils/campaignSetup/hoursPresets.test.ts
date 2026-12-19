@@ -99,4 +99,16 @@ describe('ceilingNote (docs/security.md SEC10, SEC11)', () => {
     expect(ceilingNote({ start: '09:00', end: '18:00' })).toBeNull();
     expect(ceilingNote({ start: '08:00:00', end: '19:00:00' })).toBeNull();
   });
+
+  it('names the organisation\'s own ceiling when a super admin set one (SEC19a)', () => {
+    const wide = { start: '09:00', end: '21:00' };
+    expect(ceilingNote({ start: '09:00', end: '21:00' }, wide)).toBeNull();
+    expect(ceilingNote({ start: '09:00', end: '20:00' }, wide)).toBeNull();
+    expect(ceilingNote({ start: '08:00', end: '19:00' }, wide)).toBe(
+      'Calls are only made between 9 AM – 9 PM in the customer’s time, so hours outside that are not used.',
+    );
+    expect(ceilingNote({ start: '09:00', end: '18:00' }, { start: '10:00', end: '17:00' })).toBe(
+      'Calls are only made between 10 AM – 5 PM in the customer’s time, so hours outside that are not used.',
+    );
+  });
 });

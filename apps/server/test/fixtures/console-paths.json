@@ -2885,6 +2885,20 @@
       "reason": "the account’s call settings (“Every call must belong to a campaign”), served by the public API layer at the console path (docs/call-log.md §5, decision B16)"
     },
     {
+      "method": "PUT",
+      "path": "/proxy/agency/call-settings/calling-window",
+      "source": "apps/console/src/api/callSettings.ts",
+      "status": "served",
+      "reason": "the account’s own calling window for calls filed under no campaign, from Settings › Calls, served by the public API layer at the console path (docs/security.md SEC13, SEC19c, decision B16)"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/dialling-limits",
+      "source": "apps/console/src/api/callSettings.ts",
+      "status": "served",
+      "reason": "the organisation’s calling ceiling and highest pause limit for the console’s hours and pause-limit controls, served by the public API layer at the console path (docs/security.md SEC19b, decision B16)"
+    },
+    {
       "method": "POST",
       "path": "/proxy/agency/calls/:id/retry-analysis",
       "source": "apps/console/src/api/analysisRetry.ts",

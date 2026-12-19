@@ -5,8 +5,9 @@ const log = createChildLogger({ component: 'audit-spill' });
 
 /**
  * The platform audit actions that are security-critical (docs/security.md §6, SEC104): who blocked
- * or unblocked a number, who called one through a block or outside calling hours, and who erased a
- * customer's data. Each is written in the SAME database transaction as the change it records
+ * or unblocked a number, who called one through a block or outside calling hours, who changed the
+ * hours an account's calls with no campaign may be placed in (SEC19c), and who erased a customer's
+ * data. Each is written in the SAME database transaction as the change it records
  * (`platformAuditLogger.logInTransaction`), so the change and its row commit or roll back together;
  * none should ever reach the buffered writer. If one does (a call site that has not moved yet), the
  * buffer still never drops it: see {@link spillAuditEvents}, whose metric labels such a batch
@@ -21,6 +22,7 @@ export const CRITICAL_PLATFORM_AUDIT_ACTIONS: ReadonlySet<string> = new Set([
   'agency_manual_call.dnc_overridden',
   'agency_manual_call.hours_overridden',
   'customer_data.erased',
+  'agency_call_settings.calling_window_updated',
 ]);
 
 /** Whether `action` is one of {@link CRITICAL_PLATFORM_AUDIT_ACTIONS}. */

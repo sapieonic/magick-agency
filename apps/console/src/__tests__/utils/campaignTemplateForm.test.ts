@@ -198,6 +198,10 @@ describe('the words', () => {
     expect(noteSentence({ code: 'section_flag_off', section: 'assignment' })).toBe(
       'Contact assignment is not turned on for this account, so it starts with the built-in settings.',
     );
+    // SEC19d: a pause limit above the organisation's highest now fills in at that highest.
+    expect(noteSentence({ code: 'pause_limit_lowered', section: 'safety' })).toBe(
+      'The template’s pause limit is higher than your organisation now allows, so this campaign starts at your organisation’s highest.',
+    );
   });
 });
 

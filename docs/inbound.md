@@ -383,8 +383,8 @@ the wire's `caller_id_verification`): `verified` only on Twilio's full STIR/SHAK
 (`StirVerstat` `TN-Validation-Passed-A`), `unverified` on a failed check or a partial or gateway
 attestation, `unknown` when the carrier sent nothing (every Plivo call as this repo reads its
 answer callback, and calls from before the column). Unless it is `verified`, the agent's inbound
-panel shows **Number not verified** beside the caller and asks the agent to check who they are
-talking to before sharing any account details. Most Indian calls carry no attestation, so most
+panel, in the console and on the agent app's station, shows **Number not verified** beside the
+caller and asks the agent to check who they are talking to before sharing any account details. Most Indian calls carry no attestation, so most
 calls show the badge: it is a caution, not an alarm.
 
 ### 4.2 Modes

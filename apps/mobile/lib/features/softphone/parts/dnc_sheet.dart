@@ -6,8 +6,8 @@ import '../../../core/softphone/softphone_view.dart';
 import '../softphone_copy.dart';
 import 'modal_guard.dart';
 
-/// Mark DNC: a confirm sheet that states the number and where the mark reaches
-/// ("for Q4 Renewals" / "for this account") before the agent commits. It is
+/// Mark DNC: a confirm sheet that states the number and that the mark reaches
+/// every campaign of the account (SEC5) before the agent commits. It is
 /// rare, compliance-bearing and not undone from the app, so it asks.
 ///
 /// About the call it was opened on: the sheet closes when that call leaves the
@@ -39,7 +39,9 @@ Future<void> showDncSheet(BuildContext context) async {
             children: [
               Semantics(header: true, child: Text(SoftphoneCopy.dncTitle, style: text.titleLarge)),
               const SizedBox(height: Space.sm),
-              Text(SoftphoneCopy.dncMessage(number, view.dncScopeLabel), key: const Key('dnc-message'), style: text.bodyMedium),
+              Text(number, key: const Key('dnc-number'), style: text.titleMedium),
+              const SizedBox(height: Space.xs),
+              Text(SoftphoneCopy.dncMessage, key: const Key('dnc-message'), style: text.bodyMedium),
               const SizedBox(height: Space.lg),
               FilledButton(
                 key: const Key('dnc-confirm'),

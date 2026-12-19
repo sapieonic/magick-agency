@@ -5,7 +5,7 @@ import type { SuperAdminTenantDiallingPolicy } from '@magick-agency/contracts/ap
 
 /**
  * The tenant page's Dialling tab (docs/security.md SEC19): what the tenant dials under, the form's
- * rules (inside the platform's hours, codes, the pause limit, a reason), only what changed sent,
+ * rules (hours inside the absolute bound, 8 AM–9 PM, SEC19a; codes, the pause limit, a reason), only what changed sent,
  * and the saved policy shown with no second read.
  */
 
@@ -46,6 +46,7 @@ const DEFAULTS: SuperAdminTenantDiallingPolicy = {
   platform: PLATFORM,
   overrides: { calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: null },
   dialled_calling_codes: [],
+  calling_ceiling_bound: { start: '08:00', end: '21:00' },
   updated_at: null,
 };
 
@@ -110,13 +111,40 @@ describe('the form', () => {
     expect(mocks.getTenantDiallingPolicy).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses hours outside the platform’s, and sends nothing', async () => {
+  it('takes hours wider than the platform’s inside the bound, 9 AM–9 PM (SEC19a)', async () => {
+    await openTab(DEFAULTS);
+    mocks.updateTenantDiallingPolicy.mockResolvedValue({
+      ...DEFAULTS,
+      effective: { ...PLATFORM, calling_ceiling: { start: '09:00', end: '21:00' } },
+      overrides: { ...DEFAULTS.overrides, calling_ceiling: { start: '09:00', end: '21:00' } },
+      updated_at: '2026-12-19T10:00:00.000Z',
+    });
+    expect(screen.getByTestId('ceiling-hint').textContent).toMatch(/never outside 8:00 AM to 9:00 PM/);
+    fireEvent.click(screen.getByLabelText(/The platform’s \(8:00 AM to 7:00 PM\)/));
+    fireEvent.change(screen.getByLabelText('Calling hours from'), { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText('Calling hours to'), { target: { value: '21:00' } });
+    fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Retail client, evening calls agreed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(mocks.updateTenantDiallingPolicy).toHaveBeenCalledTimes(1));
+    expect(mocks.updateTenantDiallingPolicy).toHaveBeenCalledWith('t-1', {
+      calling_ceiling: { start: '09:00', end: '21:00' },
+      reason: 'Retail client, evening calls agreed',
+    });
+    expect(await screen.findByText('Changes saved.')).toBeTruthy();
+    expect(screen.getByTestId('tenant-dialling-summary').textContent).toMatch(/9:00 AM to 9:00 PM/);
+  });
+
+  it('refuses hours outside the bound, before 8 AM or after 9 PM, and sends nothing', async () => {
     await openTab(DEFAULTS);
     fireEvent.click(screen.getByLabelText(/The platform’s \(8:00 AM to 7:00 PM\)/));
     fireEvent.change(screen.getByLabelText('Calling hours from'), { target: { value: '07:00' } });
     fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText(/must lie inside the platform's, 08:00 to 19:00/)).toBeTruthy();
+    expect(await screen.findByText(/must lie between 8:00 AM and 9:00 PM/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Calling hours from'), { target: { value: '08:00' } });
+    fireEvent.change(screen.getByLabelText('Calling hours to'), { target: { value: '22:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/must lie between 8:00 AM and 9:00 PM/)).toBeTruthy();
     expect(mocks.updateTenantDiallingPolicy).not.toHaveBeenCalled();
   });
 });
