@@ -247,7 +247,11 @@ wall-clock dialler timers. Any spec runs alone.
 `/super-admin/login` allows 5 sign-ins a minute per IP, and every request of a run comes from
 127.0.0.1, so `src/run.ts` signs in once and hands the token to Playwright (and writes it in
 `.run/stack.json` for specs run against `pnpm e2e:stack`); the seed signs in only when neither is
-there.
+there. Super-admin sign-in has two steps (docs/security.md §3): that first sign-in sets up the
+admin's two-step sign-in, and the authenticator's secret is handed over the same way
+(`E2E_SUPER_ADMIN_TOTP_SECRET`, `stack.json`), so the browser sign-in (`src/pages/super-admin.ts`)
+types a code made by `src/fixtures/totp.ts`. A code works once: a sign-in in the same 30 seconds as
+another waits for the next code. The token lasts an hour and the seed refreshes it as the run goes.
 
 A run holds a Postgres advisory lock on its database's name until it ends, so a second run on the
 same database refuses to start rather than drop it under the first. It refuses to flush Redis
