@@ -3,8 +3,8 @@
 #
 # - An IAM user with a long-lived access key (create_access_key, on by default: what every
 #   deployment used before). The server reads it from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
-#   With the VM in this module, the key works only from the VM's addresses (bind_access_key_to_server),
-#   except for presigned GETs, which browsers fetch.
+#   With the VM in this module and bind_access_key_to_server (off by default), the key works only
+#   from the VM's addresses, except for presigned GETs, which browsers fetch.
 # - The VM's instance role (server_storage_via_instance_role): short-lived credentials from IMDSv2,
 #   used when the server has no static key (apps/server/src/storage/s3.ts, `staticAwsCredentials`).
 #

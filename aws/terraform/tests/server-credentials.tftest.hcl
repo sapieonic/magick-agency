@@ -58,11 +58,24 @@ run "bucket_only_keeps_the_key" {
   }
 }
 
-# The VM with today's settings: the key works from its addresses, and presigned GETs from anywhere.
+# The VM with today's settings: the key unbound, as before (an apply changes no running deployment's reach).
+run "vm_key_unbound_by_default" {
+  command = plan
+  variables {
+    create_server = true
+  }
+  assert {
+    condition     = length(data.aws_iam_policy_document.server_key.statement) == 0 && length(data.aws_iam_policy_document.server_key.source_policy_documents) == 1
+    error_message = "unbound unless asked"
+  }
+}
+
+# Bound: the key works from the VM's addresses, and presigned GETs from anywhere.
 run "vm_binds_the_key" {
   command = apply
   variables {
-    create_server = true
+    create_server             = true
+    bind_access_key_to_server = true
   }
   assert {
     condition = toset([for s in data.aws_iam_policy_document.server_key.statement : s.sid]) == toset([
@@ -101,8 +114,9 @@ run "vm_binds_the_key" {
 run "vm_with_reports_binds_the_send" {
   command = plan
   variables {
-    create_server  = true
-    enable_reports = true
+    create_server             = true
+    enable_reports            = true
+    bind_access_key_to_server = true
   }
   override_data {
     target = data.external.report_renderer_zip
@@ -182,6 +196,7 @@ run "credential_kms_key" {
     create_server                    = true
     server_storage_via_instance_role = true
     enable_credential_kms_key        = true
+    bind_access_key_to_server        = true
   }
   assert {
     condition     = aws_kms_key.credentials[0].enable_key_rotation && aws_kms_key.credentials[0].key_usage == "ENCRYPT_DECRYPT"

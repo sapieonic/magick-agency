@@ -57,8 +57,8 @@ variable "server_storage_via_instance_role" {
 
 variable "bind_access_key_to_server" {
   type        = bool
-  description = "With create_server and create_access_key: the static key works only from the VM's Elastic IP (or its private IP through a VPC endpoint), except for presigned GETs (SEC126). Set false only if the same key must work from elsewhere."
-  default     = true
+  description = "With create_server and create_access_key: the static key works only from the VM's Elastic IP (or its private IP through a VPC endpoint), except for presigned GETs (SEC126). Off by default so an apply changes no running deployment's reach; turn it on once nothing else uses the key (aws/README.md, \"Server credentials\")."
+  default     = false
 }
 
 variable "noncurrent_version_expiration_days" {
