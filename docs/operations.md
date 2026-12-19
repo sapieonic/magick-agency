@@ -13,8 +13,8 @@ Everything is in `docker/`, built from the repo root:
 
 | File | What it is |
 |---|---|
-| `docker/Dockerfile` | The server image: Node 22 (`node:22-slim`), the esbuild bundle plus the server's production `node_modules` (`pnpm deploy --prod`), `mpg123` and `sndfile-programs` for clip decoding, the migrations in `/app/migrations`. Runs as `node`, `NODE_ENV=production`, port 3021 |
-| `docker/entrypoint.sh` | Runs the migrations (`node dist/migrate.js migrations`), then `exec node … dist/index.js`. A failed migration stops the container |
+| `docker/Dockerfile` | The server image: Node 22 (`node:22-slim`, pinned by digest: "Pinned images"), the esbuild bundle plus the server's production `node_modules` (`pnpm deploy --prod`), `mpg123` and `sndfile-programs` for clip decoding, the migrations in `/app/migrations`. Runs as `node`, `NODE_ENV=production`, port 3021 |
+| `docker/entrypoint.sh` | Runs the migrations (`node dist/migrate.js migrations`, as `DATABASE_MIGRATION_URL` when set: "Migrations"), then `exec node … dist/index.js` without `DATABASE_MIGRATION_URL` in its environment. A failed migration stops the container |
 | `docker/web.Dockerfile`, `docker/nginx.conf` | nginx with both UIs: the console on :8080 and the super-admin on :8081. It is also the server's reverse proxy. The build copies the two apps and the source packages they import (`packages/contracts`, `packages/web-ui`) |
 | `docker/docker-compose.prod.yml` | `server`, `web` and `redis`, as compose project `magick-agency-prod`. No Postgres (see "Postgres TLS") |
 | `docker/.env.example` | The settings to fill in, copied to `docker/.env` (git-ignored) |
@@ -40,6 +40,24 @@ with the dev settings.
 ffmpeg. ffmpeg would add about 395 MB to the image for a format the server does not accept, so the
 image leaves it out. `apps/server/test/unit/audio/decoder-toolchain-packaging.test.ts` asserts the
 decoder packages and the absence of ffmpeg.
+
+### Pinned images
+
+SEC127 (`docs/security.md` §7). The server image's base (`docker/Dockerfile`, both stages) and the
+production Redis (`docker/docker-compose.prod.yml`) are pinned by digest (`image:tag@sha256:…`), so
+a rebuild or a new host gets exactly what was tested, not whatever the tag points at that day.
+Dependabot (`.github/dependabot.yml`, `docker` and `docker-compose` under `docker/`) opens a
+`deps:` pull request when a tag's digest moves, weekly; CI builds and tests it like any change.
+To move a pin by hand, read the tag's current digest and replace it:
+
+```bash
+docker buildx imagetools inspect node:22-slim | head -3      # Digest: sha256:…
+```
+
+Keep the tag beside the digest: it is what Dependabot and a reader go by. `production-packaging.test.ts`
+fails on a `FROM` or the Redis image without a digest. The dev stack (`docker-compose.dev.yml`) is
+not pinned, but publishes Postgres and Redis on `127.0.0.1` only: reach them from another machine
+through an SSH tunnel, not by opening the ports. `web.Dockerfile`'s bases are not pinned yet.
 
 ### What nginx serves
 
@@ -180,6 +198,7 @@ production.
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
 | `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19) and accounts' MagickVoice integration keys (MV5) | Master keyring that seals the credentials super-admins add and the MagickVoice keys account admins paste (`v1:<base64 32 bytes>,…`). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
+| `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals are wrapped by KMS and the keyring above, while set, opens only what it sealed before; the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
@@ -635,7 +654,13 @@ every start, before the server, through `dist/migrate.js` (`apps/server/src/migr
 node-pg-migrate's runner with the server's own config and Postgres TLS settings (the CLI cannot
 verify TLS, because Q1 keeps TLS parameters out of `DATABASE_URL`). An invalid environment or a
 failed migration stops the container before the server starts. Same table (`pgmigrations`) as
-`pnpm migrate:up`. `0003_agency_attempt_indexes.sql` and `0004_agency_contacts_in_flight_index.sql` build their indexes with plain `CREATE INDEX`
+`pnpm migrate:up`. `dist/migrate.js`
+connects as `DATABASE_MIGRATION_URL` when that is set (SEC129: the schema owner, while
+`DATABASE_URL` names a role with row rights only, `DEPLOYMENT.md` 6.1), else as `DATABASE_URL`;
+the server then starts without `DATABASE_MIGRATION_URL` in its environment. Outside the image,
+`pnpm migrate:up` reads `DATABASE_URL` only: give it the owner's URL
+(`DATABASE_URL="$DATABASE_MIGRATION_URL" pnpm migrate:up`).
+`0003_agency_attempt_indexes.sql` and `0004_agency_contacts_in_flight_index.sql` build their indexes with plain `CREATE INDEX`
 (a migration file runs in one transaction, where `CONCURRENTLY` is not allowed), so writes to
 `agency_call_attempts` and `agency_contacts` wait while it builds; that is safe only because the
 migrations run before the server starts. `0005_softphone.sql`'s Down section refuses (raises) while
@@ -1563,6 +1588,39 @@ Never list a host the logs did not name.
 by default: none followed). Whether `api.twilio.com` redirects a recording, and where, is step 1 of
 "Twilio: the staging check".
 
+## Moving the credential key to KMS
+
+SEC128 (`docs/security.md` §7). Tenant carrier credentials and MagickVoice keys are sealed under a
+master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
+`docker/.env` beside `DATABASE_URL`: one file opens both. With a KMS key, the master key never
+leaves AWS, and each use is in CloudTrail. The move keeps every secret readable throughout:
+
+1. Create the key: `aws/terraform` with `enable_credential_kms_key = true`, then
+   `terraform output -raw credential_kms_key_arn` (or your own symmetric key, whose policy lets the
+   server's identity call `kms:Encrypt` and `kms:Decrypt`).
+2. Add `TELEPHONY_CREDENTIAL_KMS_KEY_ID=<the ARN>` to `docker/.env`, **keeping**
+   `TELEPHONY_CREDENTIAL_KEYS` and `TELEPHONY_CREDENTIAL_ACTIVE_KEY`, and recreate the server. New
+   seals now go to KMS; the keyring still opens the old ones. An alias is refused at boot: use the ARN.
+3. Count what is left on the keyring, then move it (from the VM):
+
+   ```bash
+   docker compose -f docker/docker-compose.prod.yml exec server node dist/rewrap-telephony-credentials.js --dry-run
+   docker compose -f docker/docker-compose.prod.yml exec server node dist/rewrap-telephony-credentials.js
+   ```
+
+   It re-wraps each sealed data key (tenant credential secrets, MagickVoice keys and signing
+   secrets) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
+   rotation wrote it. Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
+   the output; run it again. Run it again until the dry run reports nothing to move.
+4. Remove `TELEPHONY_CREDENTIAL_KEYS` and `TELEPHONY_CREDENTIAL_ACTIVE_KEY` from `docker/.env`,
+   recreate the server, and check that boot logs no missing key ids and that
+   `telephony_credential_missing_key_ids` reads 0 (`agy-credential-keyring-missing-keys`). Keep the
+   keyring backup until a credential check passes on each tenant's account.
+
+A KMS outage makes sealed secrets unreadable while it lasts (calls on tenant accounts fail closed,
+as with a missing key); it is not mistaken for a bad seal. Never schedule the key for deletion
+while anything is sealed under it.
+
 ## Postgres TLS
 
 TLS is on only when `NODE_ENV=production`. Then the server certificate is verified
@@ -2291,6 +2349,27 @@ the same project's quota. Each analysis process logs INFO "AI vendor accepted di
 again" when a job of its own completes; the backlog (`dialer_analysis_queue_depth{status="queued"}`)
 then drains by itself.
 
+### Unusual tenant usage (`agy-tenant-*-unusual`)
+
+SEC130 (`docs/security.md` §7). Warnings. **Means:** one tenant's last 24 hours of dials
+(`tenant_usage_dials_total`), talk time (`tenant_usage_talk_seconds_total`), AI tokens
+(`tenant_usage_ai_tokens_total`), transcribed audio (`tenant_usage_transcription_seconds_total`) or
+email recipients (`tenant_usage_emails_total`) are more than three times its daily mean over the
+seven days before, and more than three times the rule's floor (dials 1,000; talk and transcription
+10 hours; tokens 2,000,000; emails 100), so a new or quiet tenant fires only on a large day. Spend
+the service pays for, or a stolen login using it, shows here before the invoice.
+
+**Check:** the tenant (`tenant_id` on the alert) in the super-admin console. A planned ramp-up (a
+new campaign, more agents, a new roster) explains it, and the alert stops once the day rolls past.
+Otherwise read, by tenant: the running campaigns and who started them, soft phone calls in All
+calls, sign-ins and invites in its audit log (`user.invited`), and for tokens whether audio analysis
+or talking style was just turned on.
+
+**Do:** pause the campaigns that should not be running; for a login that is not its owner's,
+remove the user and have the tenant's admin reset it; while you look, a super-admin can put the
+tenant on hold (read-only, `docs/tenant-access.md`). The floors are in
+`grafana/terraform/alert-rules.tf` (the `tenant-usage` group); raise one if it fires on normal days.
+
 ## What CI runs
 
 A pull request runs what its diff reaches, not everything: the full server unit suite alone is
@@ -2312,7 +2391,7 @@ everything twice per merge (once for the change, once for release-please's relea
 | The release-please config, the manifest, a `package.json` or `pubspec.yaml` | `pnpm test:release` |
 | `apps/mobile/`, `packages/contracts/`, the literal extractor, every domain rule `agency_wire` ports by hand (`customer-search-number.ts`; agent station AS19 S7: `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`), the web palettes the app's colours are generated from (`packages/web-ui/src/theme/`) and their generator (`tooling/palette-dart.*`, docs/theming.md §7), `mobile.yml` (prose aside) | the Mobile workflow's analyze and tests. These are also the workflow's path filter: a change outside them starts no Mobile run at all |
 | What the builds compile beyond Dart (`ANDROID_INPUTS`, `IOS_INPUTS`): `apps/mobile/android/` and each plugin's `android/` (or `ios/`), the pubspecs and `pubspec.lock`, `apps/mobile/env/`, `mobile.yml` | the Android build: on a pull request the debug build and the Kotlin unit tests, on `main` the release build; the iOS build (macOS) on `main` only |
-| A shared root file (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `.npmrc`, `.nvmrc`), `ci.yml` or `tooling/ci-scope.mjs` | everything in CI (not the Mobile workflow) |
+| A shared root file (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `.npmrc`, `.nvmrc`), anything under `patches/` (the dependency patches every install applies, SEC120), `ci.yml` or `tooling/ci-scope.mjs` | everything in CI (not the Mobile workflow) |
 | Anything else (`docs/`, `aws/`, the other workflows) | the repository guards only |
 
 The golden end-to-end suite (`apps/e2e`, [`e2e.md`](e2e.md)) is never in this scope: it runs
@@ -2336,6 +2415,18 @@ after lint, failed or not, per commit, and restores the newest (`tsc-<os>-<sha>`
 unchanged package type-checks in seconds. tsc compares file contents, not times, so a restored
 state cannot hide an error. To start a cache over, delete its entries under Actions, Caches (or
 bump the `-v1` in the apt key).
+
+**Dependency audit.** On a full run (any of the shared root files above, a manual or weekly run,
+`full-ci`), `lint-test` runs `pnpm audit --prod --audit-level=high` after the install (SEC121). It
+fails on a high or critical advisory in a production dependency that is not in
+`pnpm-workspace.yaml` `auditConfig.ignoreGhsas`, each entry there with its reason. Fix by upgrading
+(lockfile and `patches/` together); ignore only an advisory that does not reach this service, and
+say why beside it.
+
+**Actions and tokens.** Every `uses:` is pinned to a full commit with its version in a comment, and
+every workflow declares its token `permissions` (SEC122; `tooling/ci-scope.test.mjs` fails
+otherwise). Dependabot opens one `ci:` pull request a week moving the pins; read the actions'
+release notes before merging it.
 
 **Integration Postgres.** The integration jobs raise the service container's `max_connections`
 to 300 (`ALTER SYSTEM`, then a restart) before anything connects, as the dev compose file does:

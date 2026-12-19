@@ -183,6 +183,11 @@ terraform output -raw server_env
 The server talks to AWS S3 itself (there is no custom endpoint setting), so keep the bucket on AWS
 even if you run the rest on another cloud.
 
+**Without a long-lived key** (recommended once the VM runs; SEC125–SEC126): with the VM from
+`aws/terraform`, the server can use the VM's instance role instead of the access key, and a key
+that stays can be bound to the VM's addresses. Both are off by default and turned on in the order
+in [`aws/README.md`](aws/README.md), "Server credentials".
+
 ### 3.5 Reports renderer (optional)
 
 Agent, campaign and account reports ([`docs/reports.md`](docs/reports.md)) render PDF and Excel
@@ -748,6 +753,10 @@ PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo
 
 - Back the keyring up apart from the database: losing it makes every stored credential unreadable,
   and storing it with the database backups defeats the sealing.
+- Better, keep the master key in AWS KMS instead (SEC128): `TELEPHONY_CREDENTIAL_KMS_KEY_ID` with
+  the key `aws/terraform` makes (`enable_credential_kms_key`), so `docker/.env` no longer holds a
+  key that opens the database's secrets. On a new deployment set it instead of the two keyring
+  lines; on a running one, follow `docs/operations.md`, "Moving the credential key to KMS".
 - `PLIVO_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/plivo` (the API name
   with step 7.3). Plivo fetches each call's answer XML and posts its callbacks there, and opens the
   media socket on that host (under the same path prefix, if any). It must be an absolute `https:`
@@ -1307,6 +1316,18 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   ```bash
   docker run --rm -v ~/supabase-ca.pem:/ca.pem:ro -v ~/backups:/out postgres:17-alpine pg_dump "host=<host> port=5432 dbname=postgres user=<user> sslmode=verify-full sslrootcert=/ca.pem" -Fc -f /out/pre-<tag>.dump
   ```
+
+  The dump holds every customer's number, notes and call analysis, and the sealed carrier secrets.
+  Encrypt it before it leaves the VM, to a key kept off the VM (SEC127): with
+  `age` (the file encryption tool, `apt-get install age`) and the public key of whoever keeps the backups,
+
+  ```bash
+  age -r <age1… public key> -o ~/backups/pre-<tag>.dump.age ~/backups/pre-<tag>.dump && shred -u ~/backups/pre-<tag>.dump
+  ```
+
+  and decrypt with `age -d -i <identity file>` only where you restore. Keep the dumps for a fixed
+  time (a release's rollback window), not for ever. Dump as the owner (`postgres`), not the
+  server's own role (6.1), which can only read the tables granted to it.
 - Redis holds leases and call tokens, not business data. Its volume (`redisdata`) matters across
   restarts during live calls; it does not need backups.
 - Disk: after each deploy, clear old images and build cache, which otherwise fill a 20 GB disk in a
@@ -1318,7 +1339,8 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 
 ### Rotating secrets
 
-- S3 key: `aws/README.md` ("The state holds the server's secret access key").
+- S3 key: `aws/README.md` ("The state holds the server's secret access key"). On the instance role
+  there is no key to rotate ("Server credentials").
 - `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out.
 - `RECORDING_URL_SIGNING_SECRET`: changing it breaks recording links already handed out.
 - Database password: reset it in Supabase (*Database settings → Reset database password*), update

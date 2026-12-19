@@ -1914,6 +1914,16 @@ from the browser or file manager it was opened from.
   `docker/mobile-app-links.sh`) and the staging flavour's `appLinkHost`, which is still
   `staging.agency.example.invalid` (`android/app/build.gradle.kts`): until both are set, invite
   links open the browser, not this APK.
+- **Obfuscated** (SEC124, `docs/security.md` §7): the build passes `--obfuscate
+  --split-debug-info=build/symbols` and saves the obfuscation map there too, and so does `main`'s
+  release compile check in `mobile.yml`. The symbols and `obfuscation-map.json` go to a workflow
+  artifact (`<apk name>-symbols`, 90 days), never to the Release. A stack trace from a release
+  build is unreadable without them: download the artifact of that run and
+  `flutter symbolize -i trace.txt -d app.android-arm64.symbols`. Keep the artifact of any build
+  given to agents past 90 days (download it). `runtimeType` names in the app's own logs are
+  obfuscated too; read them against the map.
+- **Jobs:** the `apk` job builds with a read-only token; a separate `publish` job, which runs no
+  build code, checks the `.sha256` and attaches the APK to the Release (SEC123).
 - **Concurrency:** the build runs inside the release-please run and holds its concurrency group
   (10–20 minutes), so release-PR updates for pushes in that time wait for it.
 
