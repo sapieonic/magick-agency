@@ -36,7 +36,7 @@ import type { DigestFrequency } from './period.js';
  * is ever added.
  */
 
-// Two events today (see the note at the end of
+// Three events today (see the note at the end of
 // `packages/contracts/src/api/platform/notifications.ts`). A stored preference
 // row naming any other key is inert by `isLiveEventKey`'s rule below — never
 // served, never validated against, never deleted.
@@ -44,6 +44,7 @@ import type { DigestFrequency } from './period.js';
 export const NOTIFICATION_EVENT_KEYS = [
   'agency.campaign.completed',
   'agency.report.ready',
+  'team.member.joined_with_other_address',
 ] as const;
 
 export type NotificationEventKey = (typeof NOTIFICATION_EVENT_KEYS)[number];
@@ -86,7 +87,7 @@ export interface NotificationEventDefinition {
   /** One sentence, rendered under the label. Says what arrives and when. */
   description: string;
   /** Display grouping on the settings page. */
-  category: 'campaigns' | 'agency' | 'digests';
+  category: 'campaigns' | 'agency' | 'team' | 'digests';
   cadence: NotificationCadence;
   audience: NotificationAudience;
   /** Effective value when the user has no stored override. */
@@ -129,6 +130,19 @@ export const NOTIFICATION_EVENTS: readonly NotificationEventDefinition[] = [
     // request a report (an agent their own review), so every role sees the toggle.
     // `notifications/agency-report-ready.ts` applies the preference per user.
     audience: { kind: 'explicit' },
+    defaultEnabled: true,
+  },
+  {
+    key: 'team.member.joined_with_other_address',
+    label: 'Invitation accepted with another email address',
+    description: 'Sent to you when an agent you invited accepts the invitation signed in with a different email address, so you can check it is the right person.',
+    category: 'team',
+    cadence: 'immediate',
+    // Derived, never restated: the recipient is the invitation's sender, who held `user.invite`
+    // to send it; `notifications/invite-claimed-other-address.ts` re-checks that they still do on
+    // the claimed seat (docs/security.md SEC32). The settings page shows the toggle to the roles
+    // that can invite.
+    audience: { kind: 'role_floor', minimumRole: PERMISSION_MATRIX['user.invite'] },
     defaultEnabled: true,
   },
   // No digest event exists today. The `digest` cadence, `defaultFrequency` and

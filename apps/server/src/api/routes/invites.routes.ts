@@ -18,6 +18,7 @@ import { membershipAdded } from '../../rbac/membership-changed.js';
 import { hashInviteToken, isInviteExpired } from '../../notifications/invite-token.js';
 import { inviteProductName } from '../../notifications/templates/invite-email.js';
 import { issueInvite } from '../../invites/invite-issuer.js';
+import { notifyInviterOfOtherAddressClaim } from '../../notifications/invite-claimed-other-address.js';
 import { claimInviteSchema, resendInviteSchema } from '../validators/invite.validator.js';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
 import { requestAuditActor, resolvedUserAuditActor } from '../../audit/platform/audit-actor.js';
@@ -76,8 +77,8 @@ const log = createChildLogger({ component: 'invite-routes' });
  * it, and the session the claim answers with lists whatever memberships the user
  * holds. Two values are role-shaped: `product_name`, which names what the reader
  * is joining, and `requires_matching_address` — the one rule that changes what
- * the claim accepts. From `account_admin` up, the identity claiming must carry
- * the invited address (`inviteRequiresMatchingAddress`, decision B25); see the
+ * the claim accepts. For every role but `agent`, the identity claiming must carry
+ * the invited address (`inviteRequiresMatchingAddress`, decision B25, SEC31); see the
  * claim route for why the line is there and why it is read off the membership.
  *
  * ── Why a claim can never provision anything ───────────────────────────────
@@ -252,7 +253,7 @@ const BOUND_ADDRESS_CONFLICT = {
  * Claiming binds the PERSON, and with it every seat they hold. An invitation to several
  * accounts (AX10) is issued on one seat, and an admin may add seats to someone who has not
  * claimed yet (AX4): judged on the token's seat alone, an agent seat's flexible claim would
- * hand an `account_admin` seat elsewhere to whoever holds a forwarded link.
+ * hand a viewer's or an admin's seat elsewhere to whoever holds a forwarded link.
  */
 async function claimNeedsInvitedAddress(
   membership: { user_id: string; tenant_id: string; role: MembershipRole },
@@ -438,7 +439,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
    * `userRepository.findByProvenEmail`.
    *
    * ── A DIFFERENT address still binds, and the mismatch is AUDITED ───────────
-   * Below `account_admin`, when the addresses differ, the claim proceeds: the
+   * For an agent (docs/security.md SEC31), when the addresses differ, the claim proceeds: the
    * token is the authority, and the person who received the mail is entitled to
    * use whatever identity they have. Refusing here would recreate the original
    * defect one layer up — an agent whose only Google account is personal would
@@ -450,13 +451,15 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
    * addresses), which is the only place the question "who actually walked
    * through this door" can be answered later. That row is not optional
    * bookkeeping — it is the compensating control that makes accepting the
-   * mismatch safe.
+   * mismatch safe. The invitation's sender is mailed too (SEC32), so the row is
+   * not left for somebody to find.
    *
-   * ── From `account_admin` up, the address MUST match (decision B25) ─────────
+   * ── For every other role, the address MUST match (decision B25, SEC31) ──────
    * That flexibility makes the mail itself a bearer credential: forwarded to the
    * wrong person, or read off a shared inbox, it binds whoever opens it. For an
-   * agent that is a seat at a station; from `account_admin` up it is a seat that
-   * invites people, changes roles and supervises calls, and an audit row written
+   * agent that is a seat at a station; from `viewer` up it is a seat that reads the
+   * organisation's calls, contacts and reports (and from `account_admin` up one that
+   * invites people, changes roles and supervises calls), and an audit row written
    * after the fact does not undo that. So for those roles the claim is refused
    * (409 `address_required`) unless the signed-in email is the invited address —
    * see the check itself for what it reads, what it deliberately does not, and
@@ -560,7 +563,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     }
 
     /**
-     * The address rule for `account_admin` and above (decision B25), and it has
+     * The address rule for every role but `agent` (decision B25, SEC31), and it has
      * to sit exactly here: after the membership read, because that is where the
      * role comes from, and BEFORE `claimWithIdentity`, because the bind is the
      * thing being refused — nothing may be spent or bound by a claim that is
@@ -936,6 +939,24 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       'Invitation claimed',
     );
 
+    /**
+     * An agent's invitation accepted on another address (the one claim B25 still lets through,
+     * docs/security.md SEC31): the audit row above records it, and the invitation's sender is
+     * told, with both addresses, so a forwarded mail that let a stranger in is seen and removed
+     * (SEC32). Not awaited, and it never throws: a mail outage must not hold the agent at the door.
+     */
+    if (!emailMatched) {
+      void notifyInviterOfOtherAddressClaim({
+        inviteId: invite.id,
+        tenantId: invite.tenant_id,
+        accountId: membership.account_id ?? null,
+        invitedBy: invite.invited_by ?? null,
+        invitedEmail: invite.email,
+        claimedEmail: decoded.email ?? null,
+        claimantName: typeof decoded.name === 'string' ? decoded.name : null,
+      });
+    }
+
     return reply.send(await buildSessionPayload(user, user.id));
   });
 
@@ -1163,7 +1184,7 @@ function normaliseEmail(email: string | null | undefined): string {
  * Whether the identity presenting a claim carries the invited address.
  *
  * Two readers, one answer: the audit row's `email_matched`, and the address rule
- * that refuses an `account_admin`-or-above claim (decision B25). It compares
+ * that refuses any claim but an agent's (decision B25, SEC31). It compares
  * what the identity CARRIES with what the invitation was sent to; it does not
  * look anybody up, and it does not ask whether Firebase verified the address
  * (see the rule for why not).

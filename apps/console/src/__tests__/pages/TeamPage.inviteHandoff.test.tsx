@@ -273,10 +273,10 @@ describe('the panel reads what the API said about the email', () => {
     expect(screen.getAllByText('newbie@example.com').length).toBeGreaterThan(0);
   });
 
-  it('does not tell a supervisor the invitee must use the exact address once a token link was mailed', async () => {
+  it('does not tell a supervisor an agent must use the exact address once a token link was mailed', async () => {
     /*
-      Every role's mailed invitation is a token link now, and the join page
-      confirms a different address rather than refusing it. "They have to sign in
+      Every role's mailed invitation is a token link now, and for an agent the join
+      page confirms a different address rather than refusing it (B25, SEC31). "They have to sign in
       with this exact address" was true of the old match-by-address flow and is
       false here — false in the direction that sends somebody with only a personal
       Google account away believing they cannot join.
@@ -286,27 +286,30 @@ describe('the panel reads what the API said about the email', () => {
       sign_in_url: 'https://app.example.com/join/tok_ws',
     });
 
-    await invite('operator', 'op@example.com');
+    await invite('agent', 'agent@example.com');
 
     expect(screen.getByTestId('invite-emailed').textContent).not.toMatch(/exact address/i);
   });
 
-  it('DOES tell them about the exact address for an account admin (decision B25)', async () => {
-    /*
-      From `account_admin` up the claim refuses any account but the invited
-      address — the rule `inviteRequiresMatchingAddress` the server enforces — so
-      here the sentence is true again, and the supervisor is the one person who
-      can say it before the invitee tries with the wrong account.
-    */
-    mocks.inviteUser.mockResolvedValue({
-      invite_email: { sent: true },
-      sign_in_url: 'https://app.example.com/join/tok_admin',
-    });
+  it.each(['viewer', 'operator', 'account_admin'] as const)(
+    'DOES tell them about the exact address for a %s (decision B25, SEC31)',
+    async (role) => {
+      /*
+        For every role but agent the claim refuses any account but the invited
+        address — the rule `inviteRequiresMatchingAddress` the server enforces — so
+        here the sentence is true, and the supervisor is the one person who can say
+        it before the invitee tries with the wrong account.
+      */
+      mocks.inviteUser.mockResolvedValue({
+        invite_email: { sent: true },
+        sign_in_url: 'https://app.example.com/join/tok_admin',
+      });
 
-    await invite('account_admin', 'admin@example.com');
+      await invite(role, 'someone@example.com');
 
-    expect(screen.getByTestId('invite-emailed').textContent).toMatch(/accept it signed in as this exact address/i);
-  });
+      expect(screen.getByTestId('invite-emailed').textContent).toMatch(/accept it signed in as this exact address/i);
+    },
+  );
 
   it('says it on the hand-off too, when the mail did not go', async () => {
     mocks.inviteUser.mockResolvedValue({
@@ -321,13 +324,13 @@ describe('the panel reads what the API said about the email', () => {
     expect(lead).toMatch(/accept it signed in as this exact address/i);
   });
 
-  it('hands over a token link as the invitation, without the address rule', async () => {
+  it('hands over an agent\'s token link as the invitation, without the address rule', async () => {
     mocks.inviteUser.mockResolvedValue({
       invite_email: { sent: false, reason: 'failed' },
       sign_in_url: 'https://app.example.com/join/tok_ws',
     });
 
-    await invite('operator', 'op@example.com');
+    await invite('agent', 'agent@example.com');
 
     expect(screen.getByText('Invitation link')).toBeTruthy();
     expect(screen.queryByText('Sign-in link')).toBeNull();

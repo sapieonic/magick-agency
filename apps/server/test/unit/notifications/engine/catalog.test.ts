@@ -269,7 +269,7 @@ describe('catalog shape invariants', () => {
     // find — the row exists, the audience resolves, and the customer cannot
     // turn it off.
     for (const event of NOTIFICATION_EVENTS) {
-      expect(['campaigns', 'agency', 'digests'], event.key).toContain(event.category);
+      expect(['campaigns', 'agency', 'team', 'digests'], event.key).toContain(event.category);
     }
   });
 
@@ -297,17 +297,20 @@ describe('catalog shape invariants', () => {
     }
   });
 
-  it('has exactly the two events this build ships', () => {
+  it('has exactly the three events this build ships', () => {
     // A count, deliberately: adding an event is meant to be a catalog row plus
     // a renderer, and this is the line that makes the addition visible in a
     // diff rather than arriving as a silent fifth toggle on the settings page.
     //
     // The catalog keeps `agency.campaign.completed` and the report-ready email
-    // (`agency.report.ready`, docs/reports.md); this also pins the absence of
+    // (`agency.report.ready`, docs/reports.md), and the notice to an invitation's sender when an
+    // agent joins on another address (`team.member.joined_with_other_address`, docs/security.md
+    // SEC32); this also pins the absence of
     // `campaign.dispatched`, `campaign.completed` and `usage.digest`.
     expect(NOTIFICATION_EVENT_KEYS).toEqual([
       'agency.campaign.completed',
       'agency.report.ready',
+      'team.member.joined_with_other_address',
     ]);
     for (const retired of ['campaign.dispatched', 'campaign.completed', 'usage.digest']) {
       expect(findNotificationEvent(retired), retired).toBeUndefined();

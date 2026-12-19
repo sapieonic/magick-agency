@@ -178,6 +178,31 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `apps/server/src/db/repositories/agency/agent-session.repository.ts` (`STATION_SEAT_SQL`,
   `findLiveForCampaign`, `findByIdWithSeat`), `agency/pacing-engine.ts`.
 
+### Invitations (F20)
+
+- **SEC31. Only an agent's invitation may be accepted on another address.** An invitation for
+  `viewer` or above (`viewer`, `operator`, `account_admin`, `tenant_admin`, `tenant_owner`) is
+  claimed only by a sign-in whose email is the invited address (409 `address_required`
+  otherwise; the invitation stays outstanding). Before, viewers and operators kept the flexible
+  claim, so a forwarded or leaked invitation mail let anyone read the organisation's calls,
+  contacts and reports. The agent keeps it: a personal Google account must still get an agent in,
+  and an agent sees only their own work at a station. One rule, read by the claim, the claim's
+  re-check under the user's lock (AX13), `GET /invites/:token`'s `requires_matching_address` and
+  the console's invite panel ("They have to accept it signed in as this exact address"); the join
+  pages already show "Use the address this invitation was sent to" whenever that flag is set.
+  Amends B25. Where: `packages/contracts/src/rbac.ts` (`inviteRequiresMatchingAddress`),
+  `apps/server/src/api/routes/invites.routes.ts`, `apps/console/src/pages/team/inviteForm.tsx`.
+- **SEC32. The sender of an agent's invitation is told when it is accepted on another address.**
+  The claim still binds and is audited (`email_matched: false`); then the invitation's sender is
+  mailed "An agent invitation was accepted with a different email address", naming both addresses
+  and the name the sign-in carried, with a link to Team, so a stranger let in by a forwarded mail
+  is seen and removed (SEC25, SEC29) rather than left in an audit log nobody reads. Only while the
+  sender still holds an active seat that may invite onto the claimed seat; a notification
+  preference (`team.member.joined_with_other_address`, category Team, on by default, shown to the
+  roles that can invite); one delivery per invitation (the ledger, failing closed). The claim does
+  not wait for the mail. Where: `apps/server/src/notifications/invite-claimed-other-address.ts`,
+  `notifications/templates/invite-claimed-other-address.template.ts`, `notifications/engine/catalog.ts`.
+
 ### Open items
 
 - A super-admin's removal of a member (`super-admin/tenants.ts`, §3's surface) and an access save

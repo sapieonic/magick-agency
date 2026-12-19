@@ -307,15 +307,17 @@ describe('an operator invited by an account admin: issue, mail, read, claim', ()
         // The same noun the subject named.
         product_name: config.brand.name,
         expires_at: expect.any(String),
-        // Below `account_admin`: the flexible claim (decision B25).
-        requires_matching_address: false,
+        // Every role but agent: only the invited address (decision B25, SEC31).
+        requires_matching_address: true,
       },
     });
 
-    // ── the claim, with a different Google address (the token is the authority) ──
-    // Unchanged by decision B25: an operator's invitation still binds whatever
-    // identity presents it, and the mismatch is audited.
-    identity('tok-new-operator', { uid: 'fb-new-operator', email: 'personal@gmail.test', email_verified: true });
+    // ── a different Google address is refused (SEC31): a forwarded mail binds nobody ──
+    identity('tok-op-other', { uid: 'fb-op-other', email: 'personal@gmail.test', email_verified: true });
+    await expectAddressRequired(token, 'tok-op-other', body.membership.id, 'new.operator@corp.test');
+
+    // ── the claim, at the invited address ──
+    identity('tok-new-operator', { uid: 'fb-new-operator', email: 'new.operator@corp.test', email_verified: true });
     const claimed = await claim(token, 'tok-new-operator');
     expect(claimed.statusCode, claimed.body).toBe(200);
     const session = claimed.json();
@@ -376,7 +378,50 @@ describe('every role POST /users/invite can grant gets a token, a row and a mail
   });
 });
 
-describe('decision B25: account_admin and above must claim with the invited address', () => {
+describe('SEC32: an agent who joins on another address is told to the invitation\'s sender', () => {
+  async function inviteAgent(label: string) {
+    const ws = await workspace(label);
+    const admin = await member(ws, 'account_admin', ws.account.id);
+    const res = await app.inject({
+      method: 'POST', url: '/users/invite', headers: as(ws, admin.auth),
+      payload: { email: 'new.agent@corp.test', role: 'agent', account_id: ws.account.id },
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    sent.length = 0;
+    return { ws, admin, token: tokenOf(res.json().sign_in_url) };
+  }
+
+  it('mails the account admin who sent it, naming both addresses, once', async () => {
+    const { admin, token } = await inviteAgent('sec32-other');
+
+    identity('tok-sec32-other', { uid: 'fb-sec32-other', email: 'agent.personal@gmail.test', email_verified: true, name: 'Asha K' });
+    const claimed = await claim(token, 'tok-sec32-other');
+    expect(claimed.statusCode, claimed.body).toBe(200);
+
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const mail = sent[0]!;
+    expect(mail.To).toEqual([{ Email: admin.user.email }]);
+    expect(mail.Subject).toBe('An agent invitation was accepted with a different email address');
+    expect(mail.TextPart).toContain('you sent to new.agent@corp.test was accepted by Asha K, signed in with agent.personal@gmail.test.');
+    const { rows } = await getTestPool().query(
+      `SELECT event_key, recipient, status FROM notification_deliveries WHERE dedupe_key LIKE 'invite-claim:%'`,
+    );
+    expect(rows).toEqual([{ event_key: 'team.member.joined_with_other_address', recipient: admin.user.email.toLowerCase(), status: 'sent' }]);
+  });
+
+  it('tells nobody when the agent joins on the invited address', async () => {
+    const { token } = await inviteAgent('sec32-same');
+
+    identity('tok-sec32-same', { uid: 'fb-sec32-same', email: 'new.agent@corp.test', email_verified: true });
+    expect((await claim(token, 'tok-sec32-same')).statusCode).toBe(200);
+
+    // The notice is not awaited by the claim; give a stray send the chance to show up.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe('decision B25: every role but agent must claim with the invited address (SEC31)', () => {
   it('refuses an account admin claimed with a different Google address, then binds the invited one', async () => {
     const ws = await workspace('b25-admin');
     const res = await app.inject({

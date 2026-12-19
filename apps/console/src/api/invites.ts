@@ -318,7 +318,7 @@ export async function claimInvite(token: string, idToken: string): Promise<Sessi
     }
 
     /*
-      `address_required` is the other one: an `account_admin`-or-above invitation
+      `address_required` is the other one: an invitation for any role but agent
       claimed by an account that is not the invited address. The invitation is
       untouched, so this is not an unavailable invite either — the page keeps the
       card, signs the other account out and names the address it needs.

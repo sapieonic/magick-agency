@@ -336,7 +336,8 @@ describe('resolveEffectivePreferences leaves a retired row alone', () => {
       MASTER_EVENTS,
     );
     expect(effective.map((p) => p.eventKey)).toEqual([
-      'campaign.dispatched', 'campaign.completed', 'agency.campaign.completed', 'agency.report.ready', 'usage.digest',
+      'campaign.dispatched', 'campaign.completed', 'agency.campaign.completed', 'agency.report.ready',
+      'team.member.joined_with_other_address', 'usage.digest',
     ]);
   });
 
