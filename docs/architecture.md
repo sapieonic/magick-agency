@@ -341,8 +341,10 @@ every account the caller belongs to (CH2) where every internal handler is single
   per number in a tick (a roster deduped on a loan number can hold one borrower twice). Claims for
   one account's campaigns run one at a time in the engine, so the read probe is enough against
   other pacing ticks. The agent's own dial (`claimForAgentDial`) and the soft phone's pre-dial
-  check the account the same way but run outside that lock, a millisecond race `decisions.md` §5
-  keeps open.
+  check the account the same way but run outside that lock; that millisecond race, and an
+  untagged soft-phone call (which claims no contact), are closed where the call is placed: every
+  outbound dial takes the account's per-number dial lock first (`dial-lock.ts`, SEC7–SEC9 in
+  `docs/security.md` §1.1), and a dial that finds it held is let go before the carrier.
   `pre-dial-gates.ts` checks phone validity, then calling hours, then DNC (fail closed).
   `stop()` waits up to 5 s (`TICK_DRAIN_TIMEOUT_MS`) for ticks in flight, and every dial site
   re-checks `mayDial`, so no tick dials after shutdown begins.

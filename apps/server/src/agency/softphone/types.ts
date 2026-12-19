@@ -50,6 +50,8 @@ export type SoftphoneRefusal =
   | { code: 'override_note_invalid'; details: CallFieldIssue[] }
   | { code: 'fields_invalid'; details: CallFieldIssue[] }
   | { code: 'contact_in_flight'; campaign_id: string; contact_id: string }
+  /** SEC7: another call to this number in this account is live; one dial per number at a time. */
+  | { code: 'customer_being_called' }
   | { code: 'contact_assigned_elsewhere' }
   /** The number is on an inbound call to the account (docs/inbound.md §5.4, MC4). */
   | { code: 'customer_on_inbound_call'; inbound_call_id: string }
@@ -132,6 +134,7 @@ export function softphoneRefusalMessage(refusal: SoftphoneRefusal): string {
     case 'override_note_invalid': return 'An override note must be 10 to 500 characters.';
     case 'fields_invalid': return 'Some call details are invalid.';
     case 'contact_in_flight': return 'A campaign call to this contact is in progress.';
+    case 'customer_being_called': return 'This customer is being called right now. Try again when that call ends.';
     case 'contact_assigned_elsewhere': return 'This number belongs to another agent on this campaign.';
     case 'customer_on_inbound_call': return 'This customer is on a call to us right now.';
     case 'inbound_call_live': return 'Save the outcome of your inbound call first.';

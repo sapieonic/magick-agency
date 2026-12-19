@@ -640,6 +640,35 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, agent)).statusCode).toBe(200);
   }, 30_000);
 
+  it('one number, one dial at a time (SEC7): a second agent dialling a customer already being called is refused 409 customer_being_called, nothing written; free once the first call ends', async () => {
+    const first = await user(tenant, account, 'agent');
+    const second = await user(tenant, account, 'agent');
+    const a = await openSoftphone(first);
+    const b = await openSoftphone(second);
+    const to = '+919811300401';
+
+    const placed = await post('/proxy/agency/softphone/calls', first, { session_id: a.sessionId, to });
+    expect(placed.statusCode, placed.body).toBe(201);
+    const leg = await legOf(placed.json().id as string);
+
+    // The same customer, written another way, from another agent while it rings.
+    const refused = await post('/proxy/agency/softphone/calls', second, { session_id: b.sessionId, to: '+91 98113 00401' });
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json()).toMatchObject({ code: 'customer_being_called' });
+    const { rows: none } = await getTestPool().query('SELECT id FROM agency_manual_calls WHERE session_id = $1', [b.sessionId]);
+    expect(none).toEqual([]);
+
+    // The first call rings out: the number is free, and the second agent's dial is placed.
+    await carrierEnded(leg);
+    await waitFor('first call ended', async () => (await manualRow(placed.json().id as string))?.ended_at);
+    const again = await waitFor('second dial placed', async () => {
+      const res = await post('/proxy/agency/softphone/calls', second, { session_id: b.sessionId, to });
+      return res.statusCode === 201 ? res : null;
+    });
+    await carrierEnded(await legOf(again.json().id as string));
+    await waitFor('second call ended', async () => (await manualRow(again.json().id as string))?.ended_at);
+  });
+
   it('DNC over HTTP (SEC1): an agent is refused 403 dnc_override_not_allowed; with the account setting on, 409 dnc_listed, then placed with an override note, audited with note, entry and who allowed it', async () => {
     const agent = await user(tenant, account, 'agent');
     const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: tenant, account_id: account, disposition_catalog: CATALOG });

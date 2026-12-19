@@ -227,6 +227,7 @@ describe('soft-phone codes', () => {
       'outside_calling_hours',
       'override_note_invalid',
       'contact_in_flight',
+      'customer_being_called',
       'session_on_campaign',
       'session_on_softphone',
       'session_not_found',

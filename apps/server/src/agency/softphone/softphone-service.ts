@@ -75,6 +75,7 @@ import type { SoftphoneActor, SoftphoneRefusal, SoftphoneResult } from './types.
 import { callbackBookerOf } from '../call-later.js';
 import { findTaggableCampaign } from './taggable-campaign.js';
 import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
+import { DialLocks } from '../dial-lock.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -186,12 +187,21 @@ export interface SoftphoneServiceDeps {
   manual: ManualDialer;
   /** The tag's dedicated caller IDs (DN4), cached: `pacing/dedicated-caller-ids.ts`. */
   dedications: Pick<DedicatedCallerIdCache, 'read'>;
+  /**
+   * One number, one dial at a time (SEC7): the runtime's, shared with the dialer. Absent (a
+   * harness): a lock of this service's own, in this process.
+   */
+  dialLocks?: Pick<DialLocks, 'acquire'>;
 }
 
 const refuse = (refusal: SoftphoneRefusal): { ok: false; refusal: SoftphoneRefusal } => ({ ok: false, refusal });
 
 export class SoftphoneService {
-  constructor(private readonly deps: SoftphoneServiceDeps) {}
+  private readonly dialLocks: Pick<DialLocks, 'acquire'>;
+
+  constructor(private readonly deps: SoftphoneServiceDeps) {
+    this.dialLocks = deps.dialLocks ?? new DialLocks(null, '');
+  }
 
   // ─── Lookups ──────────────────────────────────────────────────────────────
 
@@ -360,123 +370,145 @@ export class SoftphoneService {
     }
     const plan = predial.plan;
 
-    // The call back's link (CL1): only to a Missed row of this account whose caller is the
-    // number being dialled, so "Call back · to the 3:12 PM missed call" is never said of a call
-    // to someone else (the agent may have changed the number on the pad). A link that does not
-    // hold, or cannot be read, is dropped: it is a marker, and never a reason to refuse a dial.
-    const callbackOfInboundCallId = req.callbackOfInboundCallId && UUID_RE.test(req.callbackOfInboundCallId)
-      && await agencyInboundCallRepository
-        .isMissedCallFrom(actor.tenantId, actor.accountId, req.callbackOfInboundCallId, plan.destinationE164)
-        .catch((err: unknown) => {
-          log.warn({ err, accountId: actor.accountId }, 'Could not check a call back\'s missed call — the call is placed without the link');
-          return false;
-        })
-      ? req.callbackOfInboundCallId
-      : null;
-
-    // ── Step 3: the row and the contact claim, in ONE transaction ────────────
-    // The session row is locked first, so two dials from one session serialise here
-    // and the second meets the first's committed row (manual_call_live), never a
-    // half-claimed contact.
-    const client = await getPool().connect();
-    let call: AgencyManualCallRecord;
+    // ── One number, one dial at a time (SEC7, docs/security.md §1.1) ───────────
+    // Another call is ringing or talking to this customer in this account (another agent's
+    // soft phone, a paced dial): refused before anything is written. The session's own call
+    // answers first, as after the pre-dial. Released on every way out below, unless the dial
+    // took it over. A Redis error takes nothing and lets the dial go (SEC8).
+    const numberLock = await this.dialLocks.acquire(
+      { tenantId: actor.tenantId, accountId: actor.accountId, phone: plan.destinationE164 },
+      `manual:${session.id}`,
+    );
+    if (!numberLock.ok) {
+      const own = await this.pendingRefusal(session.id);
+      return refuse(own ?? { code: 'customer_being_called' });
+    }
+    let numberHandedOver = false;
     try {
-      await client.query('BEGIN');
-      const locked = await client.query<{ break_reason: string | null }>(
-        'SELECT break_reason FROM agency_agent_sessions WHERE id = $1 FOR UPDATE', [session.id],
-      );
-      // Under the lock: a `/break` to another reason that committed after the read
-      // above has left the soft phone (`setBreakLeavingSoftphone`, the other side of
-      // this lock), and no call may start on the break it left.
-      if (locked.rows[0]?.break_reason !== SOFTPHONE_BREAK_REASON) {
-        await client.query('ROLLBACK');
-        return refuse({ code: 'not_on_softphone' });
-      }
-      const existing = await agencyManualCallRepository.findUnsettledForSession(session.id, { client });
-      if (existing) {
-        await client.query('ROLLBACK');
-        return refuse(await this.unsettledRefusal(existing));
-      }
-      // SEC3: a DNC override is capped per person per account over a rolling window, counted
-      // here under a per-person advisory lock so two overriding dials cannot both pass the cap.
-      // A count that cannot be read refuses the dial (fail closed): nothing has been written.
-      if (plan.dncOverride) {
-        const cap = await this.dncOverrideCap(actor, client);
-        if (cap !== null) {
+
+      // The call back's link (CL1): only to a Missed row of this account whose caller is the
+      // number being dialled, so "Call back · to the 3:12 PM missed call" is never said of a call
+      // to someone else (the agent may have changed the number on the pad). A link that does not
+      // hold, or cannot be read, is dropped: it is a marker, and never a reason to refuse a dial.
+      const callbackOfInboundCallId = req.callbackOfInboundCallId && UUID_RE.test(req.callbackOfInboundCallId)
+        && await agencyInboundCallRepository
+          .isMissedCallFrom(actor.tenantId, actor.accountId, req.callbackOfInboundCallId, plan.destinationE164)
+          .catch((err: unknown) => {
+            log.warn({ err, accountId: actor.accountId }, 'Could not check a call back\'s missed call — the call is placed without the link');
+            return false;
+          })
+        ? req.callbackOfInboundCallId
+        : null;
+
+      // ── Step 3: the row and the contact claim, in ONE transaction ────────────
+      // The session row is locked first, so two dials from one session serialise here
+      // and the second meets the first's committed row (manual_call_live), never a
+      // half-claimed contact.
+      const client = await getPool().connect();
+      let call: AgencyManualCallRecord;
+      try {
+        await client.query('BEGIN');
+        const locked = await client.query<{ break_reason: string | null }>(
+          'SELECT break_reason FROM agency_agent_sessions WHERE id = $1 FOR UPDATE', [session.id],
+        );
+        // Under the lock: a `/break` to another reason that committed after the read
+        // above has left the soft phone (`setBreakLeavingSoftphone`, the other side of
+        // this lock), and no call may start on the break it left.
+        if (locked.rows[0]?.break_reason !== SOFTPHONE_BREAK_REASON) {
           await client.query('ROLLBACK');
-          return refuse(cap);
+          return refuse({ code: 'not_on_softphone' });
         }
-      }
-      let contact: { contactId: string; claimed: boolean; priorState: AgencyManualCallRecord['contact_prior_state'] } | null = null;
-      if (tag && plan.contact) {
-        const claim = await agencyContactRepository.claimForManual(tag.id, plan.contact.id, { client });
-        if (claim.outcome === 'busy' || (claim.outcome === 'linked' && claim.state === 'in_flight')) {
+        const existing = await agencyManualCallRepository.findUnsettledForSession(session.id, { client });
+        if (existing) {
           await client.query('ROLLBACK');
-          return refuse({ code: 'contact_in_flight', campaign_id: tag.id, contact_id: plan.contact.id });
+          return refuse(await this.unsettledRefusal(existing));
         }
-        if (claim.outcome === 'claimed') contact = { contactId: plan.contact.id, claimed: true, priorState: claim.priorState };
-        else if (claim.outcome === 'linked') contact = { contactId: plan.contact.id, claimed: false, priorState: null };
+        // SEC3: a DNC override is capped per person per account over a rolling window, counted
+        // here under a per-person advisory lock so two overriding dials cannot both pass the cap.
+        // A count that cannot be read refuses the dial (fail closed): nothing has been written.
+        if (plan.dncOverride) {
+          const cap = await this.dncOverrideCap(actor, client);
+          if (cap !== null) {
+            await client.query('ROLLBACK');
+            return refuse(cap);
+          }
+        }
+        let contact: { contactId: string; claimed: boolean; priorState: AgencyManualCallRecord['contact_prior_state'] } | null = null;
+        if (tag && plan.contact) {
+          const claim = await agencyContactRepository.claimForManual(tag.id, plan.contact.id, { client });
+          if (claim.outcome === 'busy' || (claim.outcome === 'linked' && claim.state === 'in_flight')) {
+            await client.query('ROLLBACK');
+            return refuse({ code: 'contact_in_flight', campaign_id: tag.id, contact_id: plan.contact.id });
+          }
+          if (claim.outcome === 'claimed') contact = { contactId: plan.contact.id, claimed: true, priorState: claim.priorState };
+          else if (claim.outcome === 'linked') contact = { contactId: plan.contact.id, claimed: false, priorState: null };
+        }
+        const created = await agencyManualCallRepository.create({
+          tenantId: actor.tenantId,
+          accountId: actor.accountId,
+          sessionId: session.id,
+          agentUserId: actor.userId,
+          campaignId: tag?.id ?? null,
+          contact,
+          destinationE164: plan.destinationE164,
+          callerId: plan.callerId,
+          fields: fields.values,
+          recordingRequested: plan.recordingRequested,
+          analysisProfileId: plan.analysisProfileId,
+          dncOverride: plan.dncOverride,
+          hoursOverrideNote: plan.hoursOverrideNote,
+          callbackOfInboundCallId,
+        }, { client });
+        if (!created.ok) {
+          await client.query('ROLLBACK');
+          return created.existing
+            ? refuse(await this.unsettledRefusal(created.existing))
+            : refuse({ code: 'not_on_softphone' });
+        }
+        await client.query('COMMIT');
+        call = created.call;
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw err;
+      } finally {
+        client.release();
       }
-      const created = await agencyManualCallRepository.create({
-        tenantId: actor.tenantId,
-        accountId: actor.accountId,
-        sessionId: session.id,
-        agentUserId: actor.userId,
-        campaignId: tag?.id ?? null,
-        contact,
-        destinationE164: plan.destinationE164,
-        callerId: plan.callerId,
-        fields: fields.values,
-        recordingRequested: plan.recordingRequested,
-        analysisProfileId: plan.analysisProfileId,
+
+      // ── Step 1: the session claim in Redis ───────────────────────────────────
+      // After the commit, so the claim names a row that exists. An end-break that won
+      // the race leaves the session `available`: the row is closed undialled.
+      let claim = await this.deps.agents.claimManual(session.id, call.id);
+      if (!claim.ok && claim.reason === 'held') {
+        // This row is the session's only unsettled call (the insert proved it), so
+        // another id in the field is stale: clear it by its id and try once more.
+        log.warn({ sessionId: session.id, heldBy: claim.heldBy }, 'Stale soft-phone claim found at dial — clearing it');
+        await this.deps.agents.releaseManual(session.id, claim.heldBy);
+        claim = await this.deps.agents.claimManual(session.id, call.id);
+      }
+      if (!claim.ok) {
+        await this.deps.manual.abandonUndialled(call.id);
+        // Redis did not answer: nothing says the agent is off the soft phone, so say what
+        // happened (retry) rather than send them to a switch they already made.
+        return refuse({ code: claim.reason === 'unavailable' ? 'dial_failed' : 'not_on_softphone' });
+      }
+
+      // ── Step 4: dial, agent first ─────────────────────────────────────────────
+      // From here the manual dialer owns the number's lock: it lets it go when the call leaves it
+      // (`ManualDialer.untrack`), on every way out of the dial.
+      numberHandedOver = true;
+      const dialed = await this.deps.manual.dial(call, { dialLock: numberLock.handle, socket, ...softphoneCarrier(tag, available, plan.callerId) });
+      if (!dialed.ok) return refuse({ code: dialed.failure });
+
+      const fresh = await agencyManualCallRepository.findById(call.id, { tenantId: actor.tenantId, accountId: actor.accountId });
+      return {
+        ok: true,
+        call: await this.wire(fresh ?? call),
         dncOverride: plan.dncOverride,
         hoursOverrideNote: plan.hoursOverrideNote,
-        callbackOfInboundCallId,
-      }, { client });
-      if (!created.ok) {
-        await client.query('ROLLBACK');
-        return created.existing
-          ? refuse(await this.unsettledRefusal(created.existing))
-          : refuse({ code: 'not_on_softphone' });
-      }
-      await client.query('COMMIT');
-      call = created.call;
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      throw err;
+      };
     } finally {
-      client.release();
+      if (!numberHandedOver) await numberLock.handle.release();
     }
-
-    // ── Step 1: the session claim in Redis ───────────────────────────────────
-    // After the commit, so the claim names a row that exists. An end-break that won
-    // the race leaves the session `available`: the row is closed undialled.
-    let claim = await this.deps.agents.claimManual(session.id, call.id);
-    if (!claim.ok && claim.reason === 'held') {
-      // This row is the session's only unsettled call (the insert proved it), so
-      // another id in the field is stale: clear it by its id and try once more.
-      log.warn({ sessionId: session.id, heldBy: claim.heldBy }, 'Stale soft-phone claim found at dial — clearing it');
-      await this.deps.agents.releaseManual(session.id, claim.heldBy);
-      claim = await this.deps.agents.claimManual(session.id, call.id);
-    }
-    if (!claim.ok) {
-      await this.deps.manual.abandonUndialled(call.id);
-      // Redis did not answer: nothing says the agent is off the soft phone, so say what
-      // happened (retry) rather than send them to a switch they already made.
-      return refuse({ code: claim.reason === 'unavailable' ? 'dial_failed' : 'not_on_softphone' });
-    }
-
-    // ── Step 4: dial, agent first ─────────────────────────────────────────────
-    const dialed = await this.deps.manual.dial(call, { socket, ...softphoneCarrier(tag, available, plan.callerId) });
-    if (!dialed.ok) return refuse({ code: dialed.failure });
-
-    const fresh = await agencyManualCallRepository.findById(call.id, { tenantId: actor.tenantId, accountId: actor.accountId });
-    return {
-      ok: true,
-      call: await this.wire(fresh ?? call),
-      dncOverride: plan.dncOverride,
-      hoursOverrideNote: plan.hoursOverrideNote,
-    };
   }
 
   /**

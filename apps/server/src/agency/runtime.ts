@@ -39,6 +39,7 @@ import { notifyAgencyCampaignFinished } from './campaign-completion-notice.js';
 import { WrapupManager } from './wrapup-manager.js';
 import { BreakRegistry, isReservedBreakReason } from '@magick-agency/domain/break-manager';
 import { ManualDialer } from './softphone/manual-dialer.js';
+import { DialLocks } from './dial-lock.js';
 import { SoftphoneService } from './softphone/softphone-service.js';
 import { publishPacingInvalidation } from './pacing/invalidation-bus.js';
 import { DedicatedCallerIdCache } from './pacing/dedicated-caller-ids.js';
@@ -188,6 +189,11 @@ export class AgencyRuntime {
   /** The soft phone's dialer: places manual calls and owns them until they end (docs/softphone.md §4.1). */
   readonly manualDialer: ManualDialer;
   /**
+   * One number, one dial at a time (SEC7, `dial-lock.ts`): shared by the dialer and the soft
+   * phone, so a paced dial and a manual call to one customer of the account exclude each other.
+   */
+  readonly dialLocks: DialLocks;
+  /**
    * The soft phone's runtime surface for the public API layer (docs/softphone.md
    * §4, §6): typed methods answering refusals that map 1:1 onto
    * `AgencySoftphoneErrorCode`. See `softphone/softphone-service.ts`.
@@ -255,6 +261,7 @@ export class AgencyRuntime {
     this.replicaId = process.env.REPLICA_ID || `${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
 
     this.stations = new StationRegistry(redis, keyPrefix, this.replicaId);
+    this.dialLocks = new DialLocks(redis, keyPrefix);
     this.stationDisconnects = options.stationDisconnects ?? this.stations;
     this.agents = new AgentStateMachine(redis, keyPrefix);
     this.breaks = new BreakRegistry();
@@ -266,6 +273,7 @@ export class AgencyRuntime {
     this.dialer = new AgencyDialer(
       bridge, this.stations, this.agents, this.wrapup, this.breaks,
       new CarrierRefusalBreaker(redis, keyPrefix, { soleCounter: !options.refusalCountShared }),
+      this.dialLocks,
     );
     // Both liveness questions the periodic sweep needs, and the attempts the
     // dialer could not write `ended`, as lazy closures rather than references: `this.dialer` is assigned above but the arrow keeps the
@@ -310,6 +318,7 @@ export class AgencyRuntime {
       dnc: this.dnc,
       manual: this.manualDialer,
       dedications: this.dedications,
+      dialLocks: this.dialLocks,
     });
     const dispatcher = options.dispatcher
       ?? new LocalDialDispatcher(this.replicaId, (cmd, opts) => this.dialer.executeDial(cmd, opts));

@@ -58,6 +58,7 @@ import type { StationRegistry } from '../station-registry.js';
 import type { AgentStateMachine } from '../agent-state-machine.js';
 import { classifyAttemptOutcome } from '../outcome-classifier.js';
 import { applyNoOutcomeSettlement, noOutcomeSettlementFor } from './manual-settlement.js';
+import type { DialLockHandle } from '../dial-lock.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -151,6 +152,11 @@ interface LiveManualCall {
    * whether the carrier may still ring the customer. Never rejects.
    */
   dialSettled: Promise<boolean>;
+  /**
+   * The customer's number, held for this call (SEC7, `dial-lock.ts`): taken by the service before
+   * the row was written, handed to the dial, let go by {@link ManualDialer.untrack}.
+   */
+  dialLock: DialLockHandle | null;
 }
 
 export type ManualDialFailure =
@@ -192,6 +198,7 @@ export class ManualDialer {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    for (const entry of this.live.values()) if (entry.dialLock) void entry.dialLock.release();
     this.live.clear();
     this.liveBySession.clear();
     this.chains.clear();
@@ -220,6 +227,8 @@ export class ManualDialer {
   private untrack(manualCallId: string): void {
     const entry = this.live.get(manualCallId);
     this.live.delete(manualCallId);
+    // The call has left this process: its number is free for the next dial (SEC7).
+    if (entry?.dialLock) void entry.dialLock.release();
     // Only while it still names this call, so a removal can never drop a newer one's.
     if (entry && this.liveBySession.get(entry.sessionId) === manualCallId) this.liveBySession.delete(entry.sessionId);
   }
@@ -280,7 +289,7 @@ export class ManualDialer {
    */
   async dial(
     call: AgencyManualCallRecord,
-    opts: { socket: WebSocket; provider?: string; telephonyCredentialId?: string | null },
+    opts: { socket: WebSocket; provider?: string; telephonyCredentialId?: string | null; dialLock?: DialLockHandle },
   ): Promise<{ ok: true } | { ok: false; failure: ManualDialFailure }> {
     // Registered before the first await: a hang-up (or the reconnect, or the orphan
     // sweep's live set) arriving while the priors load must find the call.
@@ -296,6 +305,7 @@ export class ManualDialer {
       // Lifecycle events exist only once the bridge has the call, so nothing awaits this
       // before the dial below; it is resolved on every way out of that dial.
       dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
+      dialLock: opts.dialLock ?? null,
     };
     this.track(entry);
     // ── Everything between the registration and the bridge is guarded ──────────

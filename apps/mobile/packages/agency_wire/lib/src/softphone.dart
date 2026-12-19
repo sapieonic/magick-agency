@@ -1928,6 +1928,11 @@ enum SoftphoneErrorCode implements WireEnum {
   /// See [SoftphoneContactInFlightRefusal].
   contactInFlight('contact_in_flight'),
 
+  /// 409 (SEC7): another call to this number in this account is ringing or
+  /// connected right now (another agent, a paced dial). Nothing was written;
+  /// try again when that call ends.
+  customerBeingCalled('customer_being_called'),
+
   /// See [SoftphoneSessionOnCampaignRefusal].
   sessionOnCampaign('session_on_campaign'),
 

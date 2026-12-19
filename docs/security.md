@@ -123,7 +123,43 @@ an empty account must never become it. _Why:_ SEC5 moved every agent mark onto `
 missing account would otherwise widen a mark to every account of the organisation. _Where:_
 `apps/server/src/agency/dnc-mark.ts`.
 
-_SEC7–SEC9 (one number, one dial at a time: F30) are written with that change._
+**SEC7. One number, one dial at a time, per account.** Before any call to a customer is placed,
+the dialler takes a short lock on the number's digits within the account (Redis `SET … NX PX`,
+key `agency:dial-lock:<tenant>:<account>:<digits>`): pacing's reserved dials (early and late
+binding), predictive's pooled dials, an agent's own dial and a wrap-up redial (all through
+`AgencyDialer`), and the soft phone (`SoftphoneService.placeCall`, after the pre-dial checks and
+before anything is written). The holder renews it every 40 s while the call lives and releases it
+when the call ends (the dialer's `forgetAttempt`, the soft phone's `untrack`); a holder that dies
+leaves it to lapse within 2 minutes, and a holder that never hears its call end stops renewing
+after 4 hours. Release compares the holder's token, so a stale holder cannot free the next one's
+lock. Inbound calls take no lock: the customer is calling us, and the busy probe's inbound arm
+already keeps outbound dials off a number on an inbound call. _Why:_ the busy probe (MC4) is a
+read inside each claim and sees roster contacts only, so two claims in the same moment, or an
+untagged soft-phone call (which claims no contact), could ring one customer twice: pacing on top
+of an agent's call, or two agents by hand (F30). The probes stay, so pacing seldom claims a busy
+contact at all. _Where:_ `apps/server/src/agency/dial-lock.ts` (`DialLocks`), `agency-dialer.ts`
+(`takeDialLock`, `releaseDialLock`), `softphone-service.ts` (`placeCall`), `manual-dialer.ts`.
+Per account, not per tenant, as the busy probe and the Do Not Call list (SEC5) are.
+
+**SEC8. A Redis error lets the dial go (fail open).** If Redis errors or times out on the lock,
+the dial is placed unlocked and a warning is logged. _Why:_ a double dial is a nuisance to one
+customer, while refusing every dial whenever Redis stumbles stops the whole floor; the dial
+already needs Redis for the agent's lease and the soft phone's session claim, which fail closed,
+so a real outage stops dials there, and the busy probes still stand behind a lock that errored.
+Compare the Do Not Call check, which fails closed: calling someone who asked not to be called is a
+breach, ringing someone twice is not. _Where:_ `DialLocks.acquire`.
+
+**SEC9. What a held number does to each path.** The soft phone refuses `customer_being_called`
+(409, no override): "This customer is being called right now. Try again when that call ends." No
+call row is written and no contact is claimed. A pacing or pooled dial is not an error: the
+attempt is let go before the carrier (`orphaned`, never dialled, not counted as an attempt) and
+the contact goes back to `pending` after the 60 s pre-carrier redial delay, so the campaign tries
+it again once the other call has likely ended; the reserved agent is freed. _Where:_
+`AGENCY_SOFTPHONE_ERROR_CODES` (`packages/contracts/src/errors.ts`), `softphone/types.ts`,
+`softphone-answer.ts`, `abandonBeforeDial(…, 'return_delayed')` in `agency-dialer.ts`; console
+`utils/softphone/refusalCopy.ts`, app `core/softphone/refusal_copy.dart`.
+_Known limit:_ an agent's own station dial or wrap-up redial that meets a held number is let go
+the same way, and the agent is not told why; the number is back on their list after the delay.
 
 **Open (not built).** India's national Do Not Disturb registry (TRAI's NCPR) is not checked: the
 list covers only the numbers this service was told about. Scrubbing against the registry needs a

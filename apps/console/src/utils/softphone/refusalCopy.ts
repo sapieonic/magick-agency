@@ -33,6 +33,8 @@ export const SOFTPHONE_REFUSAL_COPY: Record<AgencySoftphoneErrorCode, string> = 
   outside_calling_hours: 'It is outside this work’s calling hours.',
   override_note_invalid: 'Write a note of 10 to 500 letters.',
   contact_in_flight: 'Another call to this customer is going on now. Wait for it to end, then try again.',
+  // SEC7: one number, one dial at a time, whoever is calling.
+  customer_being_called: 'This customer is being called right now. Try again when that call ends.',
   session_on_campaign: 'You are still working on your calls. Finish there first.',
   session_on_softphone: 'Your soft phone is still open. Close it first.',
   session_not_found: 'Your soft phone was closed. Open the page again.',

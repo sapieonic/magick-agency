@@ -168,6 +168,11 @@ describe('refusal copy', () => {
     expect(SOFTPHONE_REFUSAL_COPY.fields_invalid).toMatch(/marked in Call details/);
   });
 
+  it('SEC7: a customer another call is on says so, and when to try again', () => {
+    expect(refusalCopy({ code: 'customer_being_called', status: 409, message: 'x' }))
+      .toBe('This customer is being called right now. Try again when that call ends.');
+  });
+
   it('a status change Redis did not take is not a call that was not placed', () => {
     const refusal = { code: 'dial_failed', status: 503, message: 'x' } as const;
     expect(refusalCopy(refusal)).toMatch(/The call did not go through/);

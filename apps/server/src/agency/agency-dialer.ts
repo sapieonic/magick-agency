@@ -59,6 +59,7 @@ import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
 import { auditSoftphoneStarted } from './softphone/softphone-audit.js';
 import { pauseCampaignForCarrierAccount } from './carrier-account-pause.js';
 import { CarrierRefusalBreaker, refusalStreakOf } from './carrier-refusal-breaker.js';
+import { DialLocks, type DialLockHandle } from './dial-lock.js';
 import { classifyDialRefusal, dialWasSent } from '../core/bridge/dial-refusals.js';
 import type { BreakRegistry } from '@magick-agency/domain/break-manager';
 import { DEFERRED_HANGUP_MS, elapsedSeconds } from '@magick-agency/domain/timers';
@@ -414,6 +415,11 @@ export class AgencyDialer implements PooledDialer {
     ttlMs: COLUMN_ORDER_TTL_MS, maxEntries: COLUMN_ORDER_MAX_ENTRIES, name: 'column-order',
   });
   private unsubscribeLifecycle: (() => void) | null = null;
+  /**
+   * attemptId → the number lock its dial holds (SEC7, {@link takeDialLock}), released by
+   * {@link forgetAttempt}, the one place every attempt this replica drives is let go.
+   */
+  private readonly heldDialLocks = new Map<string, DialLockHandle>();
   /** {@link registerInboundTake}: the inbound connector's release hook, while one runs. */
   private inboundTake: InboundReleaseHook | null = null;
   /** {@link registerAwayRing}: applies a queued `away_ring` (Mode B), wired by the runtime. */
@@ -452,6 +458,12 @@ export class AgencyDialer implements PooledDialer {
      * default counts in this process.
      */
     private readonly refusalBreaker: CarrierRefusalBreaker = new CarrierRefusalBreaker(null, ''),
+    /**
+     * One number, one dial at a time (SEC7, `dial-lock.ts`): taken before each attempt is placed,
+     * released when it is forgotten. The runtime hands the Redis-backed one; the default locks in
+     * this process.
+     */
+    private readonly dialLocks: DialLocks = new DialLocks(null, ''),
   ) {}
 
   /**
@@ -492,6 +504,7 @@ export class AgencyDialer implements PooledDialer {
     this.missedReleases.clear();
     this.unansweredInARow.clear();
     this.noAgentAnswers.clear();
+    for (const attemptId of [...this.heldDialLocks.keys()]) this.releaseDialLock(attemptId);
   }
 
   /**
@@ -567,6 +580,18 @@ export class AgencyDialer implements PooledDialer {
     if (!socket || socket.readyState !== 1 /* OPEN */) {
       log.warn({ attemptId, sessionId, lateBinding }, 'Agent socket gone before dial — releasing');
       await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
+      return;
+    }
+
+    // ── The customer's number, for this dial alone (SEC7) ───────────────────
+    //
+    // Another dial is ringing or talking to this number in this account (a soft-phone call, a
+    // dial of another campaign that slipped past the busy probe): this one is not placed. Nothing
+    // has been shown or stamped yet, so the agent is told nothing and goes back to the pool, and
+    // the contact goes back uncharged after PRE_CARRIER_FAILURE_REDIAL_DELAY_MS, not at once: the
+    // other call will rarely be over by the next tick.
+    if (!await this.takeDialLock(cmd)) {
+      await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_delayed');
       return;
     }
 
@@ -838,6 +863,13 @@ export class AgencyDialer implements PooledDialer {
     // The panel, built before the dial for the reason `executeDial` gives (step 1): history is
     // nice to have, and a failed read costs it, never the call.
     const { priors, panel } = await this.panelFor(cmd);
+
+    // The customer's number, for this dial alone (SEC7): as `executeDial` takes it, and with the
+    // same fate when another dial holds it. No agent to tell.
+    if (!await this.takeDialLock(cmd)) {
+      await this.abandonBeforeDial(cmd, 'reservation_expired', false, 'return_delayed');
+      return;
+    }
 
     if (opts.stillAuthorised && !opts.stillAuthorised()) {
       log.warn(
@@ -3199,6 +3231,36 @@ export class AgencyDialer implements PooledDialer {
     this.liveByAttempt.delete(cmd.attemptId);
     this.stopLeaseRenewal(cmd.attemptId);
     this.clearUnboundStationGrace(cmd.sessionId);
+    this.releaseDialLock(cmd.attemptId);
+  }
+
+  /**
+   * Take the customer's number for this attempt before it is placed (SEC7, `dial-lock.ts`). False
+   * when another dial holds it: the caller abandons the attempt before the dial. A Redis error
+   * takes nothing and answers true (SEC8: fail open).
+   */
+  private async takeDialLock(cmd: DialCommand): Promise<boolean> {
+    const taken = await this.dialLocks.acquire(
+      { tenantId: cmd.tenantId, accountId: cmd.accountId, phone: cmd.contact.phone_e164 },
+      `attempt:${cmd.attemptId}`,
+    );
+    if (!taken.ok) {
+      log.info(
+        { attemptId: cmd.attemptId, campaignId: cmd.campaignId, contactId: cmd.contactId, heldBy: taken.heldBy },
+        'The customer is being called by another dial — not placing this one (SEC7)',
+      );
+      return false;
+    }
+    this.heldDialLocks.set(cmd.attemptId, taken.handle);
+    return true;
+  }
+
+  /** Let the attempt's number go (SEC7). Never throws; a lock not held is a no-op. */
+  private releaseDialLock(attemptId: string): void {
+    const handle = this.heldDialLocks.get(attemptId);
+    if (!handle) return;
+    this.heldDialLocks.delete(attemptId);
+    void handle.release();
   }
 
   /** Disarm the pre-bind grace — the station came back, or the attempt settled. */

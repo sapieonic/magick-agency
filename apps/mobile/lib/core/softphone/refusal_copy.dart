@@ -36,6 +36,8 @@ const Map<SoftphoneErrorCode, String> softphoneRefusalCopy = {
   SoftphoneErrorCode.overrideNoteInvalid: 'The note needs 10 to 500 characters.',
   SoftphoneErrorCode.contactInFlight:
       'The campaign is calling this customer right now. Wait for that call to finish, then try again.',
+  // SEC7: one number, one dial at a time.
+  SoftphoneErrorCode.customerBeingCalled: 'This customer is being called right now. Try again when that call ends.',
   SoftphoneErrorCode.sessionOnCampaign: 'You’re still at a campaign station.',
   SoftphoneErrorCode.sessionOnSoftphone: 'You’re on the soft phone. Close it before joining a campaign.',
   SoftphoneErrorCode.sessionNotFound: 'Your soft-phone session has ended. Open the soft phone again to make calls.',

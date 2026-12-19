@@ -34,6 +34,7 @@ const { pooledPickCandidates } = await import('../../../src/agency/pacing/inboun
 const { agencyPredictiveBrakeRepository } = await import('../../../src/db/repositories/agency/predictive-brake.repository.js');
 const { agencyAbandonmentRepository } = await import('../../../src/db/repositories/agency.repository.js');
 import type { PooledCandidateSource } from '../../../src/agency/predictive/pooled-dialing.js';
+const { DIAL_LOCK_TTL_MS } = await import('../../../src/agency/dial-lock.js');
 const metrics = await import('@magick-agency/observability/metrics/agency');
 
 type Listener = (ev: unknown) => void;
@@ -946,5 +947,58 @@ describe('the team\'s dial activity on ring first (AS21, integration)', () => {
       { event: 'team_dial_activity', campaign_id: campaignId, ringing: true },
       { event: 'team_dial_activity', campaign_id: campaignId, ringing: false },
     ]);
+  });
+});
+
+describe('one number, one dial at a time: a pooled dial and the number lock (SEC7, real Redis)', () => {
+  let world: World | undefined;
+  beforeEach(truncateAll);
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await world?.teardown();
+    world = undefined;
+  });
+
+  it('a number another call holds is not dialled: ended unplaced, the contact back after a minute, uncharged; a placed dial holds its number until it ends', async () => {
+    world = await makeWorld({ agents: 1, contacts: 2 });
+    const { rt, bridge, campaignId, campaign, redis } = world;
+    const scope = (phone: string) => ({ tenantId: campaign.tenant_id as string, accountId: campaign.account_id as string, phone });
+    const { rows: phones } = await getTestPool().query<{ id: string; phone_e164: string }>(
+      'SELECT id, phone_e164 FROM agency_contacts WHERE campaign_id = $1', [campaignId]);
+    // Another call (a soft-phone call, say) is on every number of the roster.
+    const held = await Promise.all(phones.map((p) => rt.dialLocks.acquire(scope(p.phone_e164), 'manual:other-agent')));
+    expect(held.every((h) => h.ok)).toBe(true);
+
+    const refused = await world.dial();
+    const row = await attemptRow(refused);
+    expect(row['state']).toBe('ended');
+    expect(row['outcome']).toBe('orphaned');
+    expect(row['dialed_at']).toBeNull();
+    expect(bridge.dialParams).toEqual([]);
+    expect(row['contact_state']).toBe('pending');
+    expect(row['attempt_count']).toBe(0);
+    const { rows: [back] } = await getTestPool().query<{ wait_s: number }>(
+      `SELECT EXTRACT(EPOCH FROM (next_attempt_at - now()))::float AS wait_s FROM agency_contacts WHERE id = $1`, [row['contact_id']]);
+    expect(back!.wait_s).toBeGreaterThan(50);
+    expect(rt.dialer.activeAttemptIds()).toEqual([]);
+
+    // The other call ends; the next dial goes out and holds its number while it rings.
+    for (const h of held) if (h.ok) await h.handle.release();
+    const placed = await world.dial();
+    expect(bridge.dialParams).toHaveLength(1);
+    const placedPhone = (await attemptRow(placed))['contact_id'] as string;
+    const phone = phones.find((p) => p.id === placedPhone)!.phone_e164;
+    expect(await rt.dialLocks.acquire(scope(phone), 'manual:other-agent')).toEqual({ ok: false, heldBy: `attempt:${placed}` });
+    const ttl = await redis.pttl(rt.dialLocks.key(scope(phone)));
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(DIAL_LOCK_TTL_MS);
+
+    // It ends unanswered: the number is free again.
+    bridge.end(placed, 'no_answer');
+    await waitFor(() => attemptRow(placed), (r) => r['state'] === 'ended', 'the end');
+    await waitFor(async () => redis.exists(rt.dialLocks.key(scope(phone))), (n) => n === 0, 'the number freed');
+    const after = await rt.dialLocks.acquire(scope(phone), 'manual:other-agent');
+    expect(after.ok).toBe(true);
+    if (after.ok) await after.handle.release();
   });
 });

@@ -487,6 +487,8 @@ export type AgencySoftphoneErrorCode =
   | 'override_note_invalid'
   /** 409. A campaign attempt is live on the matched roster contact. No override (§4.1 step 2). */
   | 'contact_in_flight'
+  /** 409. Another call to this number in this account is ringing or connected right now (another agent's soft phone, a paced dial): one number, one dial at a time (SEC7, docs/security.md §1.1). No override; nothing was written. */
+  | 'customer_being_called'
   /** 409. `POST /sessions` while the agent is live on a campaign (in this account or a sibling one: `account_id`); switch that session instead (§4.2). */
   | 'session_on_campaign'
   /** 409. The campaign join while the agent's live session is a soft-phone session; and `POST /sessions` while it is one in another account (`account_id`). */
@@ -539,6 +541,7 @@ export const AGENCY_SOFTPHONE_ERROR_CODES = [
   'outside_calling_hours',
   'override_note_invalid',
   'contact_in_flight',
+  'customer_being_called',
   'session_on_campaign',
   'session_on_softphone',
   'session_not_found',
