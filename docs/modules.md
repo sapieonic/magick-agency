@@ -1113,7 +1113,7 @@ Files: `audio-length.ts`, `decode.ts`, `ensure-pcm-clip.ts`, `telephony-clip.ts`
 
 Both audit writers and their buffer (`audit-logger.ts` → `audit_logs`; `platform/` → `platform_audit_log`), partition maintenance and retention (with the row delete, at the same cutoff, of the tables kept for the audit horizon: `agency_listen_sessions`, LS12), super-admin audit helper (decision B7).
 
-Files: `audit-buffer.ts`, `audit-logger.ts`, `audit-partition-maintenance.ts`, `audit-retention.ts`, `audit.types.ts`, `super-admin-audit.ts`
+Files: `audit-buffer.ts`, `audit-logger.ts`, `audit-partition-maintenance.ts`, `audit-retention.ts`, `audit.types.ts`, `super-admin-audit.ts`, `audit-spill.ts` (a batch the buffer cannot write kept whole in an ERROR log line, the critical actions, docs/security.md SEC104), `number-hash.ts` (the keyed hash an audit row holds in place of a number, SEC102)
 
 | Test file | Cases |
 |---|---|
@@ -1122,6 +1122,7 @@ Files: `audit-buffer.ts`, `audit-logger.ts`, `audit-partition-maintenance.ts`, `
 | `apps/server/test/unit/audit/audit-partition-maintenance.test.ts` (with `purgeAuditHorizonRows`: batches, the dry run, a failure recorded on its own) | 13 |
 | `apps/server/test/unit/audit/audit-retention.test.ts` | 8 |
 | `apps/server/test/unit/audit/super-admin-audit-failure-logged.test.ts` | 4 |
+| `apps/server/test/unit/audit/audit-spill.test.ts` (SEC104) | — |
 
 ### `apps/server/src/audit/platform/`
 
@@ -1446,10 +1447,15 @@ links of calls that did not ask for one (RC5: every run, keyset batches on 0046'
 failure its own), and the Live floor's supervisor messages past 90 days (LF5: every run, whatever the windows,
 batches on 0052's index, its failure its own).
 
-Files: `retention-purge.ts`
+Since docs/security.md SEC100–SEC109, customer data past each tenant's period (180 days by default, or the tenant's own): `retention-periods.ts` (the periods and per-tenant cutoffs, the `magick.retention_purge` setting that keeps the Insights rollup, SEC107), `retention-tenant-rows.ts` (one tenant's calls, attempts, soft-phone and inbound calls, contacts, settled DNC messages and removed DNC entries, in bounded batches, SEC103). "Erase this number" is `apps/server/src/agency/customer-erasure.ts` (SEC111–SEC116), its routes `api/routes/proxy-agency-customers/erase.ts` and `api/routes/super-admin/customer-data.ts` (with a tenant's retention period).
+
+Files: `retention-purge.ts`, `retention-periods.ts`, `retention-tenant-rows.ts`
 
 | Test file | Cases |
 |---|---|
+| `apps/server/test/integration/maintenance/customer-data-retention.test.ts` (SEC100, SEC103, SEC107: every customer table past the period, a running campaign's contacts kept, a tenant's own period, the rollup kept, a backlog past a batch, the dry run) | — |
+| `apps/server/test/integration/maintenance/customer-erasure.test.ts` (SEC111–SEC116: every table, another number's, account's and tenant's rows kept, the DNC entry, a live call's refusal, the audit in the transaction, idempotent, the files, the 0129 plan) | — |
+| `apps/server/test/integration/api/customer-erasure-routes.test.ts` and `super-admin-customer-data.test.ts` (who may erase and where, the search binding, the 409; the retention route's bounds and audit) | — |
 | `apps/server/test/integration/maintenance/agency-retention-purge.test.ts` (the RC5 step: recording links of calls that did not ask for one cleared on every run, any age, and nothing else; a row another transaction holds skipped, never waited on, and cleared next run; a cleared campaign call's Insights mark; and the inbound voicemail step: an aged voicemail's object deleted and forgotten, a recent one kept, the dry run; supervisor messages past 90 days deleted on every run, dry run counted (LF5)) | 10 |
 | `apps/server/test/unit/maintenance/retention-purge.test.ts` (the RC5 recording step every run, counted in a dry run, its `MATERIALIZED` + `SKIP LOCKED` batch walked by id until a short batch, its failure its own (the later steps run, the report and Slack say so); and the voicemail step, last: delete then forget, a failed delete counted and the rest gone on with, no bucket skipped, the keyset past a batch, the dry run; the supervisor messages step every run, its batches, its failure its own, its dry run (LF5)) | 28 |
 

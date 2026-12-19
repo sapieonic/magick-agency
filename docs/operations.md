@@ -247,8 +247,10 @@ production.
 | `ANALYSIS_WORKERS` | `0` (0-32) | Separate analysis processes, each with its own slots and budget; 0 keeps the slots in the server process. See "Sizing the analysis worker" |
 | `AGENCY_TRANSCRIPT_RETENTION_DAYS` | `30` (falls back to `DIALER_TRANSCRIPT_RETENTION_DAYS`) | Transcripts nulled after this |
 | `AGENCY_ACTION_RUN_RETENTION_DAYS` | `90` | Automation runs (`agency_action_runs`) that finished longer ago are deleted; pending and sending runs never (`docs/integrations.md` MV39) |
-| `AGENCY_RETENTION_DAYS` | unset | Call and analysis rows deleted after this; unset = kept. Must be ≥ `RETENTION_MIN_DAYS` (30) |
+| `AGENCY_RETENTION_DAYS` | `180` (to 3,650) | Customer data (calls, attempts, soft-phone and inbound calls, contacts, roster uploads, analyses, settled DNC messages, removed DNC entries) deleted this long after it settled (docs/security.md SEC100, SEC103; it was unset = kept). A super-admin may set a tenant's own (the tenant page's Data tab). Must be ≥ `RETENTION_MIN_DAYS` (30). See "Retention purge" |
+| `RETENTION_PURGE_DRY_RUN` | `false` | `true`: the purge counts what it would delete and deletes nothing (run it once before the first real purge) |
 | `RETENTION_PURGE_INTERVAL_MS` | 1 day | Purge cadence (also runs 60 s after boot) |
+| `AUDIT_NUMBER_HASH_SECRET` | unset (required in production, ≥ 32 characters) | The key of the keyed hash an audit row holds in place of a customer's number (docs/security.md SEC102). Set once; never rotate it, or old rows stop matching a complaint |
 | `AUDIT_RETENTION_DAYS` | `85` (min 30) | Audit partitions older than this are dropped, and listen sessions (`agency_listen_sessions`) go with their month's audit partition: a session is deleted once it started before the first instant (UTC) of the cutoff's month, so it can outlive the cutoff by up to a month (`docs/listening.md` §6, LS16 s); a pass in which a partition drop failed deletes none, and the next pass does both |
 | `AUDIT_PARTITION_MAINTENANCE_ENABLED` | `true` | Creates partitions 3 months ahead and drops old ones, daily |
 | `INVITE_TOKEN_TTL_DAYS` | `7` (1–90) | Invite expiry |
@@ -1562,6 +1564,56 @@ Never list a host the logs did not name.
 **Following a Twilio redirect** works the same way with `TWILIO_RECORDING_REDIRECT_HOSTS` (empty
 by default: none followed). Whether `api.twilio.com` redirects a recording, and where, is step 1 of
 "Twilio: the staging check".
+
+## Retention purge
+
+The daily purge deletes customer data past each tenant's period (docs/security.md SEC100,
+SEC103): 180 days by default (`AGENCY_RETENTION_DAYS`), or a tenant's own, set by a super-admin on
+the tenant page's **Data** tab. It runs 60 s after boot, then daily, in short batches; a running
+campaign keeps every contact it may still dial, and the Insights counts stay (SEC107).
+
+**The first run on a deployment that kept everything** deletes the whole backlog older than the
+period. Before that release:
+
+1. Take a dump or snapshot (`DEPLOYMENT.md` 3.3).
+2. Deploy with `RETENTION_PURGE_DRY_RUN=true`. The first run logs and posts its report with what it
+   would delete, per table, and deletes nothing. Check the counts against what you expect, and give
+   any tenant that must keep longer its own period first.
+3. Set `RETENTION_PURGE_DRY_RUN=false` and restart. The next run deletes, many short transactions;
+   `retention_rows_deleted_total{source="purge"}` shows the progress.
+
+The bucket needs `s3:DeleteObject` for the roster uploads and voicemails (and an erasure's
+voicemails). Without it each file step fails, keeps its rows for the next run, and alerts.
+
+**`agy-retention-step-failed`** fires when a step (`retention_step_failures_total{step}`) failed in
+the last 25 hours. Read the server log for `component: retention-purge` (or `customer-erasure`):
+each failure names its step and, for a file, its key, never a number. A file step usually means a
+missing bucket permission. `step="run"` is the whole run failing (the database). `step="erasure_files"`
+is an erased voicemail the bucket refused: the rows are already gone, so delete the object by
+hand with the key from the log (`aws s3 rm s3://<bucket>/<key>`). The next run (daily, and 60 s after
+a restart) retries everything else.
+
+### Erasing a number on request
+
+A customer's request to erase their data is answered from the console (customer history: search
+the number, **Erase this number**; account admins in their accounts, organisation admins and
+owners across the organisation) or by a super-admin (the tenant page's **Data** tab, the number in
+E.164). Both delete every row with the number in one go, keep the number on the Do Not Call list,
+and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC116). A call with the
+number in progress or in wrap-up refuses it: try again once it has ended. What it does not reach
+(SEC116): recordings at the carrier, report files already rendered, and data at MagickVoice, which
+is erased there.
+
+### Audit events kept in the log
+
+The buffered audit writers no longer drop a batch they cannot write (docs/security.md SEC104).
+After their retries the whole batch goes to one ERROR log line, `component: audit-spill`, with the
+events under `audit_events` and the table under `table`, and `audit_events_spilled_total{table,
+critical}` counts them; **`agy-audit-events-spilled`** fires on any. Once the database is healthy,
+write them back: take the line's `audit_events` from the log store and insert each event into its
+table (`platform_audit_log` or `audit_logs`) with the same fields; `critical="true"` means a
+security-critical action is among them, so do it before closing the incident. The events hold ids,
+hashes and counts, never a number.
 
 ## Postgres TLS
 

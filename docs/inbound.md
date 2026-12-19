@@ -1352,7 +1352,9 @@ voicemail too, after hours and from the queue. A caller who may not be promised 
 message after the tone."), whatever the route's recordings, so they can always leave one (round 2;
 before it they left none on a route with no closed recording). Not taken: for a busy caller (`overflow_no_capacity`), under the kill switch (§8.1), or
 with no bucket configured (`S3_AUDIO_BUCKET`: the action's message plays instead). Retention: the call's
-recordings stay at the carrier and age out with the call data (`AGENCY_RETENTION_DAYS`); a
+recordings stay at the carrier and age out with the call data (`AGENCY_RETENTION_DAYS`, 180 days
+by default or the tenant's own, docs/security.md SEC100); "Erase this number" deletes one caller's
+inbound calls and voicemails on request (SEC112, SEC114); a
 voicemail ages out on the same window (`maintenance/retention-purge.ts` deletes the object, then
 the row forgets it; the Missed row is kept). That step runs last, after the database steps; it is
 skipped with a warning when no bucket is configured (the rows keep their keys for a run that can

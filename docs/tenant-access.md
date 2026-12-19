@@ -253,7 +253,8 @@ itself (`index.ts`).
 1. One transaction: the tenant row locked (`FOR NO KEY UPDATE`; an unknown or deleted tenant throws
    `TenantNotFoundError`, the route's 404), `lockByTenant`, `upsert`, and the platform audit row
    through `auditRepository.insertBatch(…, client)`, so the row and its audit commit together.
-2. The super-admin audit row (`recordSuperAdminAudit`, fire-and-forget).
+2. The super-admin audit row, written in the same transaction since docs/security.md SEC105
+   (`writeSuperAdminAudit`; it was fire-and-forget after the commit).
 3. `apply`: every gate in this process reads "on hold"; `onChange` relays it to the workers and
    the stations (§5.1).
 4. Only on active → on hold: the hold hook (`setTenantHoldHook`, registered by the agency area,
@@ -392,6 +393,7 @@ Default-deny: a write not here is refused. Each key is copied from the route tab
 | `PUT /proxy/agency/push-devices/:deviceId` | Own push device: register |
 | `PATCH /proxy/agency/push-devices/:deviceId` | Own push device: ring opt-in and opt-out |
 | `DELETE /proxy/agency/push-devices/:deviceId` | Own push device: removed on sign-out |
+| `POST /proxy/agency/customers/erase` | Not a TA3 reason: a legal obligation. A customer's request to erase their data is owed whatever the account's standing (docs/security.md SEC115) |
 
 No supervisor route that only ends a call in progress exists (there is no live-call hang-up for a
 supervisor), so none was added under "ending is allowed, starting is not".

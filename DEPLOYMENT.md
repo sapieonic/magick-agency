@@ -378,6 +378,8 @@ TRUST_PROXY_HOPS=2
 | `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design |
 | `TELEPHONY_ENABLED_PROVIDERS`, `VOICELINK_BASE_URL`, `VOICELINK_USERNAME`, `VOICELINK_PASSWORD` | From VoiceLink |
 | `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48` |
+| `AUDIT_NUMBER_HASH_SECRET` | A third random string, `openssl rand -base64 48`. Required: the server refuses to start in production without it (docs/security.md SEC102). Never change it afterwards |
+| `AGENCY_RETENTION_DAYS`, `RETENTION_PURGE_DRY_RUN` | Leave unset for 180 days. On a deployment that already holds older data, set `RETENTION_PURGE_DRY_RUN=true` for the first run (`docs/operations.md` "Retention purge") |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` | From Mailjet; the sender must be on the domain verified in 4.2 |
 | `S3_AUDIO_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The four lines from step 3.4 |
 | Analysis, PostHog, OpenTelemetry | Optional; see the comments in the file and `apps/server/.env.example` |
@@ -1265,6 +1267,8 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 - S3 key: `aws/README.md` ("The state holds the server's secret access key").
 - `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out.
 - `RECORDING_URL_SIGNING_SECRET`: changing it breaks recording links already handed out.
+- `AUDIT_NUMBER_HASH_SECRET`: never rotate it. Audit rows hold a hash of a customer's number made
+  with it, and a new key no longer matches them to a complaint.
 - Database password: reset it in Supabase (*Database settings → Reset database password*), update
   `DATABASE_URL`, recreate the server. The old password stops working at once, so do both
   together, outside calling hours.
