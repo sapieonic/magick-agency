@@ -188,9 +188,22 @@ export const AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT = 10;
 /**
  * The platform's calling ceiling (docs/security.md SEC10, ruling SEC-B): no call before 8 AM or
  * from 7 PM in the customer's local time, whatever a campaign's or an account's window says. A
- * super admin may set another per tenant. `HH:MM`, the start inclusive and the end exclusive.
+ * super admin may set another per tenant, narrower or wider, inside
+ * {@link AGENCY_ABSOLUTE_CALLING_BOUND} (SEC19a). `HH:MM`, the start inclusive and the end
+ * exclusive. Every dial path and display reads the TENANT's ceiling through the dialling-policy
+ * reader; this constant is the default a tenant with no ceiling of its own is held to, and what a
+ * display shows when the tenant's cannot be read.
  */
 export const AGENCY_PLATFORM_CALLING_CEILING = Object.freeze({ start: '08:00', end: '19:00' } as const);
+
+/**
+ * The outer limit no tenant's calling ceiling may cross (docs/security.md SEC19a): 8 AM to 9 PM in
+ * the customer's local time. A super admin may give a tenant (a client that is not a lender, say)
+ * a ceiling wider than the platform's {@link AGENCY_PLATFORM_CALLING_CEILING}, up to 9 AM–9 PM or
+ * 8 AM–9 PM, never past this; the `PUT` refuses anything outside it. Not configurable: the
+ * platform's default (`DIALLING_DEFAULT_CEILING`) may only narrow 8 AM–7 PM in production.
+ */
+export const AGENCY_ABSOLUTE_CALLING_BOUND = Object.freeze({ start: '08:00', end: '21:00' } as const);
 
 /**
  * The `agency_campaigns` column DEFAULTs that are a choice rather than an empty value, as a

@@ -5,6 +5,7 @@ import { TenantProvider } from './contexts/TenantContext';
 import { FeatureFlagsProvider } from './contexts/FeatureFlagsContext';
 import { GovernanceProvider } from './contexts/GovernanceContext';
 import { TenantAccessProvider } from './contexts/TenantAccessContext';
+import { DiallingLimitsProvider } from './contexts/DiallingLimitsContext';
 import { TenantAccessBanner } from './components/layout/TenantAccessBanner';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { UrlScopeProvider } from './contexts/UrlScopeContext';
@@ -40,7 +41,8 @@ import { settingsEntry } from './utils/consoleNav';
  *    `TenantAccessProvider` the current tenant's account hold from its `access` map
  *    (docs/tenant-access.md TA14). The agent's full-viewport `/dialer/*` pages render
  *    outside the shell, so each carries the hold's banner itself (`AgentFrame` below);
- *    `/station` draws it in its own frame.
+ *    `/station` draws it in its own frame. `DiallingLimitsProvider` reads the organisation's
+ *    calling ceiling and highest pause limit the first time a screen asks (SEC19b).
  *    There is no metadata provider, and the super-admin console is its own app.
  * Any other path (calls, prompts, IVR, automations, broadcasts, messaging, SIP,
  * escalation, knowledge, schedules, contact lists, accounts, credits, API keys,
@@ -162,6 +164,7 @@ export default function App() {
         <FeatureFlagsProvider>
         <GovernanceProvider>
         <TenantAccessProvider>
+        <DiallingLimitsProvider>
           <ScopedRouter>
             <Suspense fallback={null}>
             <Routes>
@@ -937,6 +940,7 @@ export default function App() {
             </Routes>
             </Suspense>
           </ScopedRouter>
+        </DiallingLimitsProvider>
         </TenantAccessProvider>
         </GovernanceProvider>
         </FeatureFlagsProvider>

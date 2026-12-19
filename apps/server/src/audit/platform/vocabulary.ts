@@ -188,6 +188,7 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_manual_call.dnc_marked', label: 'Soft-phone number marked do-not-call', group: 'Calls', product: 'agency' },
   { value: 'agency_softphone_settings.updated', label: 'Soft-phone settings changed', group: 'Calls', product: 'agency' },
   { value: 'agency_call_settings.updated', label: 'Call settings changed', group: 'Calls', product: 'agency' },
+  { value: 'agency_call_settings.calling_window_updated', label: 'Calling hours for calls with no campaign changed', group: 'Calls', product: 'agency' },
   { value: 'agency_customer_history.searched', label: 'Customer history searched', group: 'Calls', product: 'agency' },
   { value: 'agency_customer_history.exported', label: 'Customer history exported', group: 'Calls', product: 'agency' },
 

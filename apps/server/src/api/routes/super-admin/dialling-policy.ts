@@ -8,6 +8,9 @@
  * outside the tenant-access request gate, as the tenant-access routes do (docs/tenant-access.md),
  * so a tenant on hold can still be given a narrower policy.
  *
+ * The ceiling may be narrower or wider than the platform's, inside the absolute bound (SEC19a,
+ * `AGENCY_ABSOLUTE_CALLING_BOUND`, 08:00 to 21:00): a ceiling outside it is refused 400.
+ *
  * Errors in the super-admin dialect, as `tenant-access.ts` answers them: a bad id or an unknown or
  * deleted tenant is `404 { error: 'Not Found', message: 'Tenant not found' }`; a bad body is
  * `400 { error: 'Bad Request', details }`.
@@ -24,6 +27,7 @@ import {
 } from '@magick-agency/db/repositories/tenant-dialling-policy.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
 import { createChildLogger } from '@magick-agency/observability';
+import { AGENCY_ABSOLUTE_CALLING_BOUND } from '@magick-agency/contracts/agency';
 import { canonicalUuidOrNull } from '../../../utils/uuid.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { updateTenantDiallingPolicySchema } from '../../validators/super-admin.validator.js';
@@ -63,6 +67,7 @@ function bodyOf(tenantId: string, row: TenantDiallingPolicyRow | null): SuperAdm
       max_abandonment_ceiling_pct: row?.max_abandonment_ceiling_pct ?? null,
     },
     dialled_calling_codes: row ? [...row.dialled_calling_codes] : [],
+    calling_ceiling_bound: { ...AGENCY_ABSOLUTE_CALLING_BOUND },
     updated_at: row ? row.updated_at.toISOString() : null,
   };
 }
@@ -78,10 +83,14 @@ async function liveTenantIdOr404(request: IdRequest, reply: FastifyReply): Promi
   return id;
 }
 
-/** SEC10: a tenant's ceiling lies inside the platform's: nothing, a super admin's change included, widens it. */
-function insidePlatformCeiling(ceiling: { start: string; end: string }): boolean {
-  const platform = platformDiallingPolicy().callingCeiling;
-  return minutes(ceiling.start) >= minutes(platform.start) && minutes(ceiling.end) <= minutes(platform.end);
+/**
+ * SEC19a: a tenant's ceiling lies inside the absolute bound (08:00 to 21:00). It may be narrower
+ * or wider than the platform's 8 AM–7 PM (ruling SEC-B: a super admin sets a different ceiling per
+ * tenant, 9 AM–9 PM for a client that is not a lender, say), never past the bound.
+ */
+export function insideAbsoluteCallingBound(ceiling: { start: string; end: string }): boolean {
+  const bound = AGENCY_ABSOLUTE_CALLING_BOUND;
+  return minutes(ceiling.start) >= minutes(bound.start) && minutes(ceiling.end) <= minutes(bound.end);
 }
 
 /** `HH:MM` (both validated by now, `24:00` included) as minutes past midnight. */
@@ -110,13 +119,13 @@ export async function registerSuperAdminDiallingPolicyRoutes(authApp: FastifyIns
     const parsed = parseOr400(updateTenantDiallingPolicySchema, request.body, reply, 'platform');
     if (!parsed) return reply;
     const { reason, ...change } = parsed.data;
-    if (change.calling_ceiling && !insidePlatformCeiling(change.calling_ceiling)) {
-      const platform = platformDiallingPolicy().callingCeiling;
+    if (change.calling_ceiling && !insideAbsoluteCallingBound(change.calling_ceiling)) {
+      const bound = AGENCY_ABSOLUTE_CALLING_BOUND;
       return reply.code(400).send({
         error: 'Bad Request',
         details: [{
           path: ['calling_ceiling'],
-          message: `The ceiling must lie inside the platform's, ${platform.start} to ${platform.end}: nothing can widen it.`,
+          message: `The calling hours must lie between ${bound.start} and ${bound.end} in the customer's local time: no tenant may call outside them.`,
         }],
       });
     }

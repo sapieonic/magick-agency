@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDiallingLimits } from '../../contexts/DiallingLimitsContext';
 import { AgentVisibilityCard } from '../campaigns/agency/setup/AgentVisibilityCard';
 import { useRulesRefusal } from '../../hooks/useRulesRefusal';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -454,9 +455,15 @@ export function AgencyCampaignSettingsPage() {
     where the flag is on, a predictive campaign without its message for when no agent is free a
     finding (the form's `abandonClipId`; the server's 400 `predictive_needs_clip`).
   */
+  // The organisation's highest pause limit (SEC19b): a new value may go up to it.
+  const diallingLimits = useDiallingLimits();
   const ruleChecks = useMemo(
-    () => (predictiveEnabled ? { ...automationEditor.checks, dialling: {} } : automationEditor.checks),
-    [automationEditor.checks, predictiveEnabled],
+    () => ({
+      ...automationEditor.checks,
+      ...(predictiveEnabled ? { dialling: {} } : {}),
+      maxAbandonmentCeilingPct: diallingLimits.maxAbandonmentCeilingPct,
+    }),
+    [automationEditor.checks, predictiveEnabled, diallingLimits.maxAbandonmentCeilingPct],
   );
   const rulesListed = automationEditor.listed;
 

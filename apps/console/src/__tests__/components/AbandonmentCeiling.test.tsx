@@ -10,6 +10,8 @@ import {
 } from '../../utils/agencyCampaignConfigForm';
 import type { AgencyCampaign } from '../../types/agency-campaign';
 import { assertFieldAnnouncesError } from '../helpers/a11y';
+import { AbandonmentCeilingFields } from '../../pages/campaigns/agency/AbandonmentCeilingFields';
+import { useConfigFieldErrors } from '../../pages/campaigns/agency/configFieldErrors';
 
 /**
  * The abandonment limit as the supervisor meets it: the meter whose line is the
@@ -91,7 +93,9 @@ describe('a new campaign', () => {
     expect(screen.getByTestId('abandonment-ceiling-lead').textContent).toContain(
       'more than 3% of the calls answered in the last 24 hours were abandoned',
     );
-    expect(screen.getByTestId('abandonment-ceiling-hint').textContent).toContain('The default is 3%.');
+    expect(screen.getByTestId('abandonment-ceiling-hint').textContent).toContain(
+      'The default is 3%, and your organisation’s highest is 10%.',
+    );
   });
 });
 
@@ -480,5 +484,47 @@ describe('the abandonment grace beside the limit (AG2)', () => {
     expect(select().getAttribute('aria-invalid')).toBe('true');
     const ids = select().getAttribute('aria-describedby')!.split(' ');
     expect(ids.map((id) => document.getElementById(id)?.textContent ?? '').join(' ')).toContain('whole number of seconds');
+  });
+});
+
+describe('an organisation whose highest pause limit a super admin raised (SEC19b)', () => {
+  function Raised({ maxPct }: { maxPct: number }) {
+    const [value, setValue] = useState(3);
+    const errors = useConfigFieldErrors({});
+    return (
+      <>
+        <AbandonmentCeilingFields
+          ceilingPct={value}
+          storedPct={null}
+          onChange={setValue}
+          errors={errors}
+          maxPct={maxPct}
+        />
+        <output data-testid="state-ceiling">{String(value)}</output>
+      </>
+    );
+  }
+
+  it('offers up to the raised maximum: the box, the slider, End, and the error past it', () => {
+    render(<Raised maxPct={20} />);
+    expect(slider().getAttribute('aria-valuemax')).toBe('20');
+    expect(input().max).toBe('20');
+    expect(screen.getByTestId('abandonment-ceiling-hint').textContent).toContain('your organisation’s highest is 20%');
+    fireEvent.change(input(), { target: { value: '15' } });
+    expect(stateValue()).toBe('15');
+    expect(screen.queryByText(/Set the limit between/)).toBeNull();
+    fireEvent.change(input(), { target: { value: '21' } });
+    expect(screen.getByText('Set the limit between 0.5% and 20%.')).toBeTruthy();
+    fireEvent.change(input(), { target: { value: '12' } });
+    fireEvent.keyDown(slider(), { key: 'End' });
+    expect(stateValue()).toBe('20');
+    // The scale grows to take the maximum in: 0–20%, six ticks.
+    expect(screen.getByTestId('abandonment-meter-scale').textContent).toContain('20%');
+  });
+
+  it('still stops at 10% on the platform maximum', () => {
+    render(<Raised maxPct={10} />);
+    fireEvent.change(input(), { target: { value: '15' } });
+    expect(screen.getByText('Set the limit between 0.5% and 10%.')).toBeTruthy();
   });
 });

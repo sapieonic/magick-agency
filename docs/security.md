@@ -174,8 +174,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   later, wrap-up redial and inbound follow-up callbacks. The platform's ceiling is 8 AM–7 PM
   (`AGENCY_PLATFORM_CALLING_CEILING`, config `dialling.ceiling`, env
   `DIALLING_DEFAULT_CEILING`; production refuses a wider one at start). A super admin may set a
-  tenant's own (SEC19), only inside the platform's. No campaign window, note, supervisor or
-  super admin can widen it. Inbound calls are not held to it: the customer called us. The zone
+  tenant's own (SEC19), narrower or wider than the platform's but never outside the absolute
+  bound, 8 AM–9 PM (SEC19a). No campaign window, note or supervisor can widen a tenant's ceiling. Inbound calls are not held to it: the customer called us. The zone
   is the contact's, else the campaign's (or, untagged, the account's) default, else
   `Asia/Kolkata`. A ceiling is a daytime span, `start < end`; `24:00` is allowed as an end.
 - **SEC11. The window under the ceiling.** The window a call is judged by is the campaign's (or
@@ -238,10 +238,101 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   the Access tab. The policy is stored in `tenant_dialling_policy` (`0109_tenant_dialling_policy.sql`); the cache in
   the serving process is dropped at once, any other within 30 s.
 
+- **SEC19a. A tenant's ceiling may be wider than the platform's, up to an absolute bound.**
+  Ruling SEC-B as Manas gave it: 8 AM–7 PM is the default; a super admin may set a different
+  ceiling per tenant (9 AM–9 PM for a client that is not a lender, say). The `PUT` takes any
+  daytime span inside `AGENCY_ABSOLUTE_CALLING_BOUND` (`packages/contracts`, 08:00 to 21:00, not
+  configurable) and refuses one outside it, 400 on `calling_ceiling` ("The calling hours must lie
+  between 08:00 and 21:00 …"); audited as before. The `GET` names the bound
+  (`calling_ceiling_bound`), which the Dialling tab's form and copy use. The platform's default
+  (`DIALLING_DEFAULT_CEILING`) still may not widen 8 AM–7 PM in production; its boot refusal now
+  names the per-tenant way and the bound. Every dial path (pacing's gates, the agent's own dial,
+  the wrap-up redial, My contacts, the soft phone's pre-dial, the bridge's leg guard) and every
+  reading that schedules or shows a time (a callback's dial time, the queue state, My contacts'
+  queue fallback, the stats strip's next opening, the soft phone's refusal) reads the TENANT's
+  ceiling through the seam's reader (`DiallingPolicyService`, cached 30 s per tenant: one Map
+  lookup on the pacing hot path). `AGENCY_PLATFORM_CALLING_CEILING` is used only as the default a
+  tenant with no row is held to (through `config.dialling`) and as the fallback of a display whose
+  read failed, never as a dial's ceiling. _Why:_ the platform's ceiling suits lenders and
+  collections; other clients may lawfully call later, and the bound keeps every tenant inside
+  hours no customer should be called outside. _Where:_ `insideAbsoluteCallingBound` in
+  `api/routes/super-admin/dialling-policy.ts`; `config/blocks/platform.ts`;
+  `apps/super-admin/src/pages/super-admin/tenant-dialling/`. _Tests:_
+  `test/integration/api/super-admin-dialling-policy.test.ts`,
+  `test/integration/agency/dialling-policy-paths.test.ts` (a 9 AM–9 PM tenant dialled at 8:30 PM
+  and refused at 9:05 PM on pacing, the soft phone and the bridge; a tenant with no row refused at
+  8:30 PM), `test/unit/config/dialling-ceiling-config.test.ts`.
+
+- **SEC19b. The console shows and offers the organisation's own limits.** `GET
+  /proxy/agency/dialling-limits` (`agency.campaigns.read`; a GET, so the tenant-access gate does
+  not apply) answers the tenant's calling ceiling, the platform's, and its highest pause limit,
+  read through the seam's reader; a read that fails answers 8 AM–7 PM and 10%, the narrower side.
+  The console reads it once per tenant, only when a screen that sets hours or a pause limit asks
+  (`DiallingLimitsProvider`, `useDiallingLimits`; an agent's station never asks), and until then,
+  or when it cannot, uses the platform's. "When to call" (New campaign, campaign Settings, a
+  template's Calling hours) names the organisation's ceiling when the window reaches outside it;
+  the pause limit's meter, box, keys and check go up to the organisation's maximum (the meter's
+  scale grows to the next multiple of 5 above 10%), and the hint names it. The server still
+  enforces both (SEC10, SEC17): this only lets the screens say and offer the same. _Where:_
+  `proxy-agency-call-settings.routes.ts`, `AgencyDiallingLimitsResponse`
+  (`packages/contracts/src/api/agency/call-settings.ts`), console
+  `contexts/DiallingLimitsContext.tsx`, `utils/agency/abandonmentCeiling.ts` (`maxPct`,
+  `editableScaleMaxPct`), `utils/campaignSetup/hoursPresets.ts` (`ceilingNote`). Closes the open
+  item that the console offered at most 10% where a super admin raised the maximum.
+
+- **SEC19c. An account admin sets the account's calling window, held inside the ceiling.**
+  `PUT /proxy/agency/call-settings/calling-window` (`agency.calls.manage`, the permission of the
+  rest of Settings › Calls) writes SEC13's window for calls filed under no campaign: start and end
+  (`HH:MM`, `24:00` for midnight, start ≠ end, overnight allowed), the days (ISO 1–7, at least one,
+  each once) and the time zone used when the customer's is not known (a full IANA name). Judged
+  against the organisation's ceiling, read through the reader (fails closed): hours **wholly
+  outside** it are refused 400 on `end`, naming the ceiling ("These hours are all outside your
+  organisation's calling hours, 9:00 AM to 9:00 PM …"), because no untagged call could ever be
+  placed; hours **partly outside** it are saved as typed and clipped at dial time, as a campaign's
+  are (SEC11), and the screen says those hours are not used. Refusing the partial case would
+  make every account's window break the day a super admin narrows the ceiling; accepting the
+  wholly-outside one would save a window that silently never opens. The write takes the account's
+  call-settings lock and writes `agency_call_settings.calling_window_updated` (before, after and
+  the ceiling judged against) in the same transaction (SEC104; it joins
+  `CRITICAL_PLATFORM_AUDIT_ACTIONS`), and only when the window changed. Not on the tenant-access
+  write allow-list: a settings change waits while the tenant is on hold. `GET` and `PUT
+  /call-settings` now answer the window (`settings.calling_window`, the default 00:00–24:00 every
+  day, Asia/Kolkata, when the account has no row) and the organisation's ceiling
+  (`calling_ceiling`). The console's Settings › Calls has the section "Calling hours for calls with
+  no campaign": "Any time within your organisation's calling hours" (00:00–24:00) or "Only between
+  these hours" (starting from the ceiling), the day pills and the time zone, with the ceiling named
+  above, the clipped note, and the wholly-outside finding before anything is sent. _Where:_
+  `proxy-agency-call-settings.routes.ts` (`windowMeetsCeiling`),
+  `AgencyCallSettingsRepository.setCallingWindowAudited`, console
+  `pages/settings/CallingWindowSection.tsx`, `utils/callSettings/accountCallingWindow.ts`.
+  _Tests:_ `test/integration/api/call-settings.test.ts` (SEC19c's describe), console
+  `pages/CallsSettingsPage.test.tsx`. Closes the open item that the window had no settings screen.
+
+- **SEC19d. Campaign templates are held to the organisation's limits as campaigns are.** A
+  template's create and replace (`POST`, `PUT /proxy/agency/campaign-templates`) read the
+  organisation's highest pause limit (SEC17) when the sections set one and refuse a value above it
+  with the campaign create's key and message (`400 campaign_template_section_invalid`,
+  `details.abandonment_ceiling_pct`); a replace keeps the value it replaces, unchanged, as a
+  campaign keeps its stored one. Organisation templates are held to it too. Before this a
+  template could hold any pause limit up to 100%, and a campaign filled in from it failed to save.
+  The calling hours are judged as a campaign's are: never refused against the organisation's
+  ceiling, clipped where calls are placed (SEC11), with the editor naming the ceiling (SEC19b);
+  refusing them would make templates stricter than the campaigns they fill in. New campaign's
+  fill-in (`GET /campaign-templates/effective`, the create's own fill-in and an apply, one
+  function) lowers a template's pause limit that is above the highest now (a super admin lowered
+  it after the template was saved) to that highest and notes `pause_limit_lowered` ("The
+  template's pause limit is higher than your organisation now allows, so this campaign starts at
+  your organisation's highest."), so the campaign it fills in saves. A fill-in whose policy read
+  fails uses the platform's highest, the narrower side. _Where:_
+  `proxy-agency-campaign-templates/validate.ts` (`sectionConfigIssues`' `limits`), `write.ts`,
+  `agency/campaign-templates/resolve-effective.ts` (`withServerNotes`), the note code in
+  `packages/contracts/src/agency/campaign-template-sections.ts`, console `templateCopy.ts`
+  (`noteSentence`). _Tests:_ `test/integration/api/campaign-templates-routes.test.ts` (SEC19d's
+  describe), `test/unit/agency/campaign-templates-server.test.ts`, console
+  `utils/campaignTemplateForm.test.ts`.
+
 Open with Manas: whether a contact's outcome-granted hours override should also need a
-supervisor (SEC13 keeps it, inside the ceiling); the console offers a pause limit up to 10% even where a super admin raised the
-tenant's maximum (the server accepts up to the maximum); and an account's own calling window is
-stored and enforced (SEC13) but has no settings screen yet, so it is all day until one is built.
+supervisor (SEC13 keeps it, inside the ceiling).
 
 ## §2 Sign-in, sessions and offboarding (SEC20–SEC39)
 
@@ -751,7 +842,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 
 | ID | Ruling |
 |---|---|
-| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden` and `customer_data.erased` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes and the erasure do this; a critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
+| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes and the erasure do this; a critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
 | SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs

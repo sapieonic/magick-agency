@@ -137,6 +137,10 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // The account's call settings (`PUT /call-settings`, docs/call-log.md §5): "Every call must
   // belong to a campaign" switched on or off (`details.require_campaign`). Account-wide.
   'agency_call_settings.updated',
+  // The account's own calling window for calls filed under no campaign (`PUT
+  // /call-settings/calling-window`, docs/security.md SEC13, SEC19c): `details.before`, `details.after`
+  // and the organisation's ceiling it was judged by. Written in the change's own transaction.
+  'agency_call_settings.calling_window_updated',
   // The account's MagickVoice link (docs/integrations.md §2, MV14): connected, checked again
   // (`details.status`, `details.error_code`), its key replaced (`details.key_version`,
   // `details.previous_key_prefix`) or disconnected. Filed under the link

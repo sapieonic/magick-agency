@@ -241,7 +241,8 @@ const pushSchema = z.object({
  *  - `ceiling` (`DIALLING_DEFAULT_CEILING`, default `08:00-19:00`, SEC-B): the calling ceiling,
  *    `HH:MM-HH:MM`, start before end (`24:00` a lawful end). In production it may narrow the
  *    8 AM–7 PM ceiling, never widen it: a wider value is refused at load, so only a super admin's
- *    per-tenant setting, which is audited, can widen it for a tenant.
+ *    per-tenant setting, which is audited, can widen it for a tenant, and only up to the absolute
+ *    bound, 8 AM–9 PM (`AGENCY_ABSOLUTE_CALLING_BOUND`, SEC19a).
  *  - `callingCodes` (`DIALLING_DEFAULT_CALLING_CODES`, default the home code,
  *    `DEFAULT_PHONE_COUNTRY_CODE` else `91`): the country calling codes calls may go to, comma
  *    separated digits, or `*` for any. `*` is refused in production: it is for tests and dev
@@ -275,7 +276,7 @@ const diallingSchema = z.object({
   if (data.production && (start < minutesOf(DIALLING_PLATFORM_CEILING.start)! || end > minutesOf(DIALLING_PLATFORM_CEILING.end)!)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom, path: ['ceiling'],
-      message: 'DIALLING_DEFAULT_CEILING may not widen 08:00-19:00 in production (SEC-B): a super admin sets a wider ceiling per tenant',
+      message: 'DIALLING_DEFAULT_CEILING may not widen 08:00-19:00 in production (SEC-B). A wider ceiling is set per tenant by a super admin (Dialling tab), up to 08:00-21:00 (SEC19a)',
     });
     return z.NEVER;
   }

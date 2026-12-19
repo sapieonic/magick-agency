@@ -4,7 +4,8 @@
  *    the row's overrides over them once one is saved;
  *  - `PUT` saves only the keys sent, writes the super-admin audit row (reason, before, after), and
  *    drops this process's cached policy for the tenant at once;
- *  - a ceiling outside the platform's is refused (SEC10: nothing widens it), as is a bad body;
+ *  - a ceiling wider than the platform's is taken up to the absolute bound, 08:00–21:00 (SEC19a), and
+ *    the tenant's dialling reads it; one outside the bound is refused, as is a bad body;
  *  - an unknown, deleted or non-uuid tenant is 404; another tenant's policy is untouched.
  * The platform's defaults are pinned here to the production shape (08:00–19:00, India only).
  */
@@ -115,6 +116,7 @@ describe('super-admin dialling policy (integration)', () => {
       platform: { calling_ceiling: { start: '08:00', end: '19:00' }, allowed_calling_codes: ['91'], max_abandonment_ceiling_pct: 10 },
       overrides: { calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: null },
       dialled_calling_codes: [],
+      calling_ceiling_bound: { start: '08:00', end: '21:00' },
       updated_at: null,
     });
   });
@@ -175,11 +177,35 @@ describe('super-admin dialling policy (integration)', () => {
     expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(20);
   });
 
-  it("refuses a ceiling outside the platform's: nothing widens it", async () => {
-    for (const calling_ceiling of [{ start: '07:00', end: '19:00' }, { start: '08:00', end: '21:00' }, { start: '00:00', end: '24:00' }]) {
+  it('takes a ceiling wider than the platform\'s inside the absolute bound, and the tenant is dialled by it (SEC19a)', async () => {
+    const service = getDiallingPolicyService();
+    expect((await service.forTenant(tenantId)).callingCeiling).toEqual({ start: '08:00', end: '19:00' });
+    for (const calling_ceiling of [{ start: '09:00', end: '21:00' }, { start: '08:00', end: '21:00' }]) {
+      const res = await put(tenantId, { calling_ceiling, reason: 'Not a lender: evening calls agreed' });
+      expect(res.statusCode, JSON.stringify(calling_ceiling)).toBe(200);
+      expect(res.json().effective.calling_ceiling).toEqual(calling_ceiling);
+      // This process's reader sees it at once: every dial path and display reads the tenant's.
+      expect((await service.forTenant(tenantId)).callingCeiling).toEqual(calling_ceiling);
+    }
+    // Another tenant, with no row, stays on the platform's.
+    expect((await service.forTenant(otherTenantId)).callingCeiling).toEqual({ start: '08:00', end: '19:00' });
+    const audit = await auditRows();
+    expect(audit).toHaveLength(2);
+    expect(audit[0]!.details.after.calling_ceiling).toEqual({ start: '09:00', end: '21:00' });
+  });
+
+  it('refuses a ceiling outside the absolute bound, 08:00 to 21:00 (SEC19a)', async () => {
+    for (const calling_ceiling of [
+      { start: '07:00', end: '19:00' },
+      { start: '08:00', end: '22:00' },
+      { start: '07:59', end: '21:00' },
+      { start: '08:00', end: '21:01' },
+      { start: '00:00', end: '24:00' },
+    ]) {
       const res = await put(tenantId, { calling_ceiling, reason: 'Wider' });
       expect(res.statusCode, JSON.stringify(calling_ceiling)).toBe(400);
       expect(res.json().details[0].path).toEqual(['calling_ceiling']);
+      expect(res.json().details[0].message).toContain('between 08:00 and 21:00');
     }
     expect((await getTestPool().query(`SELECT 1 FROM tenant_dialling_policy`)).rowCount).toBe(0);
     expect(await auditRows()).toEqual([]);

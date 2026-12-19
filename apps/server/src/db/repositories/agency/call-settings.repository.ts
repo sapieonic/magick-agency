@@ -107,7 +107,7 @@ export class AgencyCallSettingsRepository {
   }
 
   /**
-   * Write the account's calling window (SEC13, `PUT /call-settings` with `calling_window`),
+   * Write the account's calling window (SEC13, SEC19c: `PUT /call-settings/calling-window`),
    * creating the row on the first write with the switch off. Answers the row as stored.
    */
   async setCallingWindow(
@@ -131,6 +131,30 @@ export class AgencyCallSettingsRepository {
       ],
     );
     return rows[0]!;
+  }
+
+  /**
+   * The account's calling window written (SEC19c, `PUT /call-settings/calling-window`) under the
+   * account's lock, in one transaction with its audit row: `audit` runs on the same client after
+   * the write, with the row before (null with none) and after, and only when the window changed;
+   * a throw from it rolls the write back. Answers the row as stored and whether it changed.
+   */
+  async setCallingWindowAudited(
+    input: { tenantId: string; accountId: string; window: AccountCallingWindow; userId: string },
+    audit: (client: PoolClient, before: AgencyCallSettingsRecord | null, after: AgencyCallSettingsRecord) => Promise<void>,
+  ): Promise<{ row: AgencyCallSettingsRecord; changed: boolean }> {
+    return withTransaction(async (client) => {
+      await this.lockAccount(client, input.tenantId, input.accountId);
+      const before = await this.find(input.tenantId, input.accountId, client);
+      const row = await this.setCallingWindow(input, client);
+      const changed = before === null
+        || before.calling_window_start !== row.calling_window_start
+        || before.calling_window_end !== row.calling_window_end
+        || before.calling_days.map(Number).join(',') !== row.calling_days.map(Number).join(',')
+        || before.default_timezone !== row.default_timezone;
+      if (changed) await audit(client, before, row);
+      return { row, changed };
+    }, { pool: getPool() });
   }
 
   /**

@@ -1,7 +1,6 @@
 import { useId, useState } from 'react';
 import { AbandonmentMeter } from '../../../components/agency/AbandonmentMeter';
 import {
-  ABANDONMENT_CEILING_MAX_PCT,
   ABANDONMENT_CEILING_MIN_PCT,
   ABANDONMENT_CEILING_REFERENCE_PCT,
   ABANDONMENT_CEILING_STEP_PCT,
@@ -11,6 +10,7 @@ import {
   ceilingPctText,
 } from '../../../utils/agency/abandonmentCeiling';
 import { FieldError } from '../../../components/common/FieldError';
+import { useDiallingLimits } from '../../../contexts/DiallingLimitsContext';
 import { pct } from '../../../utils/format/number';
 import type { ConfigFieldErrors } from './configFieldErrors';
 import styles from './CampaignBehaviourSection.module.css';
@@ -43,6 +43,12 @@ interface AbandonmentCeilingFieldsProps {
    * lead sentence and the box.
    */
   readOnly?: boolean;
+  /**
+   * The organisation's maximum pause limit (docs/security.md SEC19b): the platform's 10% unless a
+   * super admin raised it. The meter, the box and the check go up to it. Absent: the
+   * organisation's, from `useDiallingLimits` (the platform's until it is read).
+   */
+  maxPct?: number;
 }
 
 /** The value the box shows for a value set elsewhere (a drag, a load): `3`, `4.5`. */
@@ -61,7 +67,10 @@ export function AbandonmentCeilingFields({
   onChange,
   errors,
   readOnly = false,
+  maxPct: maxPctProp,
 }: AbandonmentCeilingFieldsProps) {
+  const limits = useDiallingLimits();
+  const maxPct = maxPctProp ?? limits.maxAbandonmentCeilingPct;
   const inputId = useId();
   const leadId = useId();
   const warningId = useId();
@@ -106,7 +115,7 @@ export function AbandonmentCeilingFields({
     one, and defers to the section's message while that one is about the value on
     screen.
   */
-  const shown = sectionCurrent ? sectionMessage : ceilingFieldError(ceilingPct, storedPct);
+  const shown = sectionCurrent ? sectionMessage : ceilingFieldError(ceilingPct, storedPct, maxPct);
   const errorIds = shown !== null ? errorId : undefined;
   const warn = ceilingAboveReference(ceilingPct);
   const warningIds = warn ? warningId : undefined;
@@ -127,7 +136,7 @@ export function AbandonmentCeilingFields({
           <div className={styles.ceilingMeter}>
             <AbandonmentMeter
               ceilingPct={ceilingPct}
-              editable={readOnly ? undefined : { onChange, label: 'Abandonment limit', describedBy }}
+              editable={readOnly ? undefined : { onChange, label: 'Abandonment limit', describedBy, maxPct }}
             />
           </div>
           <div className={styles.ceilingInput}>
@@ -137,7 +146,7 @@ export function AbandonmentCeilingFields({
               type="number"
               inputMode="decimal"
               min={ABANDONMENT_CEILING_MIN_PCT}
-              max={ABANDONMENT_CEILING_MAX_PCT}
+              max={maxPct}
               step={ABANDONMENT_CEILING_STEP_PCT}
               value={draft}
               disabled={readOnly}
@@ -167,7 +176,7 @@ export function AbandonmentCeilingFields({
           </p>
         ) : null}
         <p className={styles.hint} data-testid="abandonment-ceiling-hint">
-          {`The default is ${pct(DEFAULT_ABANDONMENT_CEILING_PCT)}. On a live campaign a change takes effect at the next check and is recorded in the campaign’s activity.`}
+          {`The default is ${pct(DEFAULT_ABANDONMENT_CEILING_PCT)}, and your organisation’s highest is ${ceilingPctText(maxPct)}. On a live campaign a change takes effect at the next check and is recorded in the campaign’s activity.`}
         </p>
       </div>
     </>

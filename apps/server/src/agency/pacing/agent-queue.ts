@@ -107,6 +107,8 @@ export function poolModeQueueState(
   campaign: Pick<AgencyCampaignRecord, 'calling_window_start' | 'calling_window_end' | 'calling_days' | 'default_timezone'>,
   nextOpenAt: Date | null,
   now: Date,
+  /** The tenant's calling ceiling (SEC11, SEC19a); absent: SEC-B's 8 AM–7 PM, never no ceiling. */
+  ceiling: CallingCeiling = AGENCY_PLATFORM_CALLING_CEILING,
 ): AgencyQueueState {
   return queueStateFrom(
     { ownDue: false, ownNextAt: null, ownHasNonCallback: null },
@@ -115,8 +117,7 @@ export function poolModeQueueState(
       nextAt: nextOpenAt,
       hasNonCallback: nextOpenAt !== null ? true : null,
     },
-    // A fallback with nothing read: SEC-B's 8 AM–7 PM, never no ceiling.
-    campaignWindowClosed(campaign, now, AGENCY_PLATFORM_CALLING_CEILING),
+    campaignWindowClosed(campaign, now, ceiling),
   );
 }
 
