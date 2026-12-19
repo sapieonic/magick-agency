@@ -405,6 +405,15 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   super-admin out. *Where:* `super-admin-mfa-secret.ts`, `super-admin-session.ts`
   (`superAdminBootProblems`), `apps/server/scripts/rewrap-telephony-credentials.ts`; guards
   `test/unit/auth/super-admin-mfa-secret.test.ts`, `test/integration/scripts/rewrap-telephony-credentials.test.ts`.
+- **SEC54. A wrong current password in Change password is a 422, not a 401.**
+  `PUT /super-admin/change-password` answers a wrong current password 422
+  `{ code: 'current_password_wrong', message: 'Your current password is wrong.' }`; the form shows
+  it inline and the admin stays signed in. It was a 401, which the console (`saFetch`) reads as
+  "the session has ended": it cleared the token and sent the admin to sign in, a mistyped password
+  costing a whole sign-in with two steps. The admins' re-auth passwords were already 422 for the
+  same reason. Nothing else read that 401. *Where:* `api/routes/super-admin/account.ts`;
+  guards `test/integration/api/super-admin.routes.test.ts`,
+  `apps/super-admin/src/__tests__/components/SuperAdminLayout.changePassword.test.tsx`.
 
 **Rollout.** `0117_super_admin_mfa.sql` adds the columns and the recovery-code table; every admin starts
 without two-step sign-in and every session signed before it ends. Set `TELEPHONY_CREDENTIAL_KEYS`

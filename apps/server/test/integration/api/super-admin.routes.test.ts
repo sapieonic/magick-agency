@@ -604,7 +604,7 @@ describe('super-admin routes (integration)', () => {
       expect(newLoginRes.json().mfa).toBe('verify');
     });
 
-    it('returns 401 for wrong current password', async () => {
+    it('returns 422 current_password_wrong for a wrong current password, not 401: the session goes on (SEC54)', async () => {
       const token = await loginAndGetToken(app);
 
       const res = await app.inject({
@@ -617,10 +617,13 @@ describe('super-admin routes (integration)', () => {
         },
       });
 
-      expect(res.statusCode).toBe(401);
+      expect(res.statusCode).toBe(422);
       const body = res.json();
-      expect(body.error).toBe('Unauthorized');
-      expect(body.message).toBe('Current password is incorrect');
+      expect(body).toEqual({ error: 'Unprocessable Entity', code: 'current_password_wrong', message: 'Your current password is wrong.' });
+
+      // The session was not ended by the wrong password: the same token still works.
+      const me = await app.inject({ method: 'GET', url: '/super-admin/me', headers: { authorization: `Bearer ${token}` } });
+      expect(me.statusCode).toBe(200);
     });
 
     it('returns 400 for new password shorter than 8 characters', async () => {

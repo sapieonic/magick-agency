@@ -3193,6 +3193,7 @@ Files: `auth/RequireSuperAdmin.tsx`, `common/AdvancedSection.module.css`, `commo
 | `apps/super-admin/src/__tests__/components/FlagDialog.test.tsx` | 10 |
 | `apps/super-admin/src/__tests__/components/Logo.test.tsx` | 3 |
 | `apps/super-admin/src/__tests__/components/OverrideReasonDialog.test.tsx` | 6 |
+| `apps/super-admin/src/__tests__/components/SuperAdminLayout.changePassword.test.tsx` (a wrong current password: shown inline, still signed in, SEC54) | 1 |
 | `apps/super-admin/src/__tests__/components/SuperAdminSidebar.version.test.tsx` | 2 |
 | `apps/super-admin/src/__tests__/components/TalkingStyleFlags.test.tsx` (the three talking style flags as the catalog serves them: greyed with "Set for the whole tenant only" at Account scope, the policy warning and the reason, the number flags' contract ranges, "Per tenant only. Cannot be rolled out in bulk." with no bulk action on the global page, the dependency hint while call analysis resolves off; all from `scopes`, `policy` and the contract's tables, never the key; mutation-checked) | — |
 | `apps/super-admin/src/__tests__/components/TenantFeatureFlags.test.tsx` | 45 |
