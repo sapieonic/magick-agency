@@ -427,10 +427,10 @@ export function campaignCards(
 
 // ── The agents ──────────────────────────────────────────────────────────────
 
-type AgentChipId = 'on_call' | 'available' | 'wrapup' | 'break';
+type AgentChipId = 'on_call' | 'coming' | 'available' | 'wrapup' | 'break';
 
 /** The chips, in the mock's order, in the floor cards' words; colours by state are the page's (CSS). */
-export const AGENT_CHIPS: ReadonlyArray<{ id: AgentChipId; label: string }> = (['on_call', 'available', 'wrapup', 'break'] as const)
+export const AGENT_CHIPS: ReadonlyArray<{ id: AgentChipId; label: string }> = (['on_call', 'coming', 'available', 'wrapup', 'break'] as const)
   .map((id) => ({ id, label: FLOOR_CARD_LABELS[id] }));
 
 interface AgentChipCounts {
@@ -445,11 +445,11 @@ interface AgentChipCounts {
 }
 
 /**
- * The state chips over the shown campaigns, from each one's `agents_by_state`. A call being
- * connected to an agent (`reserved`) counts as on a call, as on the campaign floor.
+ * The state chips over the shown campaigns, from each one's `agents_by_state`. A call being put
+ * through to an agent (`reserved`) is Call coming, as on the floor's cards and the station (LF42).
  */
 export function agentChips(reads: readonly HomeCampaignRead[]): AgentChipCounts {
-  const counts: Record<AgentChipId, number> = { on_call: 0, available: 0, wrapup: 0, break: 0 };
+  const counts: Record<AgentChipId, number> = { on_call: 0, coming: 0, available: 0, wrapup: 0, break: 0 };
   let total = 0;
   let partial = false;
   for (const { stats } of reads) {
@@ -464,7 +464,8 @@ export function agentChips(reads: readonly HomeCampaignRead[]): AgentChipCounts 
       if (live > 0) partial = true;
       continue;
     }
-    counts.on_call += (by.on_call ?? 0) + (by.reserved ?? 0);
+    counts.on_call += by.on_call ?? 0;
+    counts.coming += by.reserved ?? 0;
     counts.available += by.available ?? 0;
     counts.wrapup += by.wrapup ?? 0;
     counts.break += by.break ?? 0;

@@ -5,6 +5,7 @@ import type { AgencyLiveCall } from '@magick-agency/contracts/api/agency/live-ca
 import type { AgencySupervisorAgent } from '../../types/agency-campaign';
 import {
   AGENCY_FLOOR_RISK_RANK,
+  CALL_COMING_LABEL,
   agentDisplayName,
   agentsOnShift,
   breakLimitMinutesOf,
@@ -46,17 +47,22 @@ import { helpAgo, reminderText } from './floorAssist';
 export const CHOOSING_OUTCOME_LABEL = 'Choosing outcome';
 
 /**
- * The chips' and cards' states, in the chips' order. A call being connected counts as on a call.
+ * The chips' and cards' states, in the chips' order. `coming` is a call being put through
+ * (`reserved`: the customer not yet connected, an inbound call offered included), "Call coming" as
+ * the station says it (LF42, Manas 2026-12-19: one state, one colour, on every screen); it sits
+ * after on a call, both busy, before ready. Its chip is always shown, as on a call's is: a ringing
+ * call lasts seconds, and a chip that came and went with it would move the chips after it.
  * `softphone` is a soft-phone session with no call in progress: its wire state is `break` (the
  * reserved reason `soft_phone`, `docs/softphone.md` §2), but the agent is working calls by hand, so
  * it is neither a break nor ready, and it has a chip of its own (shown only when anyone is in it).
  */
-export const FLOOR_CARD_STATES = ['on_call', 'available', 'wrapup', 'softphone', 'break', 'offline'] as const;
+export const FLOOR_CARD_STATES = ['on_call', 'coming', 'available', 'wrapup', 'softphone', 'break', 'offline'] as const;
 export type FloorCardState = (typeof FLOOR_CARD_STATES)[number];
 
 /** A card's state tag, and its chip's word. */
 export const FLOOR_CARD_LABELS: Record<FloorCardState, string> = {
   on_call: 'On a call',
+  coming: CALL_COMING_LABEL,
   available: 'Ready',
   wrapup: CHOOSING_OUTCOME_LABEL,
   softphone: 'On soft phone',
@@ -67,14 +73,18 @@ export const FLOOR_CARD_LABELS: Record<FloorCardState, string> = {
 /**
  * A row with a call in progress is on a call whatever its session's state: a soft-phone session
  * stays `break`/`soft_phone` through its manual calls, and its call is what the supervisor needs.
+ * The row's `call` is set once the customer is connected, so it is the station's rule (the
+ * console's `stationScreen`, the app's `effectiveState`): connected is on a call; `reserved` with
+ * none, an outbound call ringing or an inbound call offered, is Call coming (LF42).
  */
 export function floorCardState(row: Pick<AgencyFloorAgent, 'state' | 'break_reason' | 'call'>): FloorCardState {
   if (row.call) return 'on_call';
   if (isOnSoftphone({ state: row.state, break_reason: row.break_reason })) return 'softphone';
   switch (row.state) {
     case 'on_call':
-    case 'reserved':
       return 'on_call';
+    case 'reserved':
+      return 'coming';
     case 'available':
     case 'wrapup':
     case 'break':
@@ -121,7 +131,8 @@ export interface FloorCard {
 
 /**
  * The card's clock: from the moment the customer was connected while on a call (the Live calls
- * list's time on call), else from the last state change; nothing for a row with no open session.
+ * list's time on call), else from the last state change (Call coming: since the call began
+ * ringing for the agent); nothing for a row with no open session.
  */
 export function floorTimerAnchor(row: AgencyFloorAgent): string | null {
   if (row.session_id === null) return null;
@@ -168,8 +179,9 @@ function helpRaisedMs(row: AgencyFloorAgent): number | null {
  * The cards in the order a supervisor reads them: an agent asking for help first, the longest
  * waiting first (LF28: a customer is on the line), then the campaign floor's risk order
  * (`AGENCY_FLOOR_RISK_ORDER`), longest in its state first within a warning, then the chips' order
- * of states (on a call, ready, choosing outcome, break, offline), then by name and user id, so a
- * poll never reshuffles two cards that compare equal. The input is never mutated.
+ * of states (on a call, call coming, ready, choosing outcome, soft phone, break, offline), then by
+ * name and user id, so a poll never reshuffles two cards that compare equal. The input is never
+ * mutated.
  */
 export function rankFloorCards(rows: readonly AgencyFloorAgent[], now: number): FloorCard[] {
   return rows
@@ -244,7 +256,7 @@ export function sameFloorRow(a: AgencyFloorAgent, b: AgencyFloorAgent): boolean 
  * agent is on a call or in wrap-up as well, so the help count overlaps the states').
  */
 export function floorStateCounts(rows: readonly AgencyFloorAgent[]): { total: number; help: number; counts: Record<FloorCardState, number> } {
-  const counts: Record<FloorCardState, number> = { on_call: 0, available: 0, wrapup: 0, softphone: 0, break: 0, offline: 0 };
+  const counts: Record<FloorCardState, number> = { on_call: 0, coming: 0, available: 0, wrapup: 0, softphone: 0, break: 0, offline: 0 };
   let help = 0;
   for (const row of rows) {
     counts[floorCardState(row)] += 1;
@@ -287,10 +299,9 @@ export function floorBadges(row: AgencyFloorAgent): FloorBadges {
  */
 export function floorNowLine(row: AgencyFloorAgent, formatTime: (iso: string) => string): string {
   const state = floorCardState(row);
-  if (state === 'on_call') {
-    if (row.call) return customerLabel({ customer_name: row.call.customer_name, origin: row.call.origin });
-    return row.on_inbound_call ? 'Inbound call ringing' : 'Connecting a call';
-  }
+  if (state === 'on_call' && row.call) return customerLabel({ customer_name: row.call.customer_name, origin: row.call.origin });
+  // Call coming, or on a call whose connection the read has not carried yet.
+  if (state === 'on_call' || state === 'coming') return row.on_inbound_call ? 'Inbound call ringing' : 'Connecting a call';
   if (state === 'available') return 'Waiting for a call';
   if (state === 'wrapup') return owesInboundOutcome(row) ? 'After an inbound call' : 'After the call';
   if (state === 'softphone') return 'Taking calls by hand';

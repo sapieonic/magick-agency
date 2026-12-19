@@ -7,6 +7,7 @@ import { SOFTPHONE_BREAK_REASON, SOFTPHONE_BREAK_REASON_LABEL } from '../types/s
 import { formatCount } from './format/number';
 import { ON_SHIFT_STATES, stateShares } from './agency/metrics';
 import { reservedBreakReasonLabel } from './agency/reservedBreakReason';
+import { DOING_WORDS, STATION_COPY } from './agency/stationCopy';
 
 /**
  * The agent floor — as pure functions, because the ordering IS the
@@ -343,11 +344,18 @@ export function floorRiskSummary(ranked: readonly RankedFloorAgent[]): string | 
   return `${head} — ${clauses.join(', ')}.`;
 }
 
+/**
+ * A ringing call (`reserved`: a call is being put through, the customer not yet connected), in the
+ * station's own words (AS1 and LF42, Manas 2026-12-19: one state, one word and one colour on the
+ * station, Live floor and the campaign's lists). Its colour is the palette's `st-coming`.
+ */
+export const CALL_COMING_LABEL = STATION_COPY.comingTitle;
+
 /** Plain-language state names. The wire enum never reaches a supervisor. */
 export const AGENCY_FLOOR_STATE_LABELS: Record<AgencyAgentLiveState, string> = {
   offline: 'Offline',
   available: 'Available',
-  reserved: 'Reserved',
+  reserved: CALL_COMING_LABEL,
   on_call: 'On a call',
   wrapup: 'Wrapping up',
   break: 'On break',
@@ -397,7 +405,8 @@ export function isOnSoftphone(agent: Pick<AgencySupervisorAgent, 'state' | 'brea
  *
  * An agent offered or connected to an inbound call (`on_inbound_call`, P2) reads "Inbound call"
  * whatever the state beneath it says (`reserved` while the call is offered, `on_call` once
- * connected): it is the one thing a supervisor needs to know about them. An inbound call that
+ * connected): it is the one thing a supervisor needs to know about them; the row's dot still
+ * follows the state, so an offered call is Call coming's colour (LF42). An inbound call that
  * ended and owes its outcome (`inbound_outcome_owed`) reads "Wrapping up an inbound call" while the
  * agent is in wrap-up: the supervisor's "Close and make available" acts on it.
  */
@@ -448,6 +457,15 @@ const STATE_SUMMARY_ORDER: readonly AgencyAgentLiveState[] = [
 // (`agency/metrics.ts`); it is STATE_SUMMARY_ORDER without `offline`.
 
 /**
+ * A state's words in {@link stateSummary}'s line, after its count: the label in lower case, except
+ * a ringing call, which reads "2 with a call coming" (the station's own words, `DOING_WORDS`), never
+ * "2 call coming".
+ */
+function summaryWords(state: AgencyAgentLiveState): string {
+  return state === 'reserved' ? DOING_WORDS.reserved : AGENCY_FLOOR_STATE_LABELS[state].toLowerCase();
+}
+
+/**
  * `agents_by_state` as one readable line — "3 on a call · 2 available".
  *
  * ── Why zeroes are dropped ──────────────────────────────────────────────────
@@ -468,7 +486,7 @@ export function stateSummary(
   const parts = STATE_SUMMARY_ORDER.flatMap((state) => {
     const count = byState[state];
     if (typeof count !== 'number' || count <= 0) return [];
-    return [`${formatCount(count)} ${AGENCY_FLOOR_STATE_LABELS[state].toLowerCase()}`];
+    return [`${formatCount(count)} ${summaryWords(state)}`];
   });
   return parts.length > 0 ? parts.join(' · ') : null;
 }

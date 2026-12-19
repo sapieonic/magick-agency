@@ -90,16 +90,18 @@ export const newsprint: Palette = {
     'shadow-lg': '0 4px 8px rgba(0, 0, 0, 0.3), 0 20px 40px -12px rgba(0, 0, 0, 0.55)',
     /* The wash behind a dialog or drawer. */
     'scrim': 'rgba(0, 0, 0, 0.6)',
-    /* AS1's station states in Newsprint's own words (2026-12-19; docs/agent-station.md AS1): no
-       violet, no slate, one blue per meaning. Each band and its ink are one value in both themes
-       (read from across the floor); `-soft` and `-deep` follow the theme. Neighbours in the flow
-       differ in lightness as well as hue (band L*: start 87, ready 61, coming 4, on call 72, what
-       happened 35, break 76, over 46, problem 36, quiet 24), so the flow reads without colour.
+    /* AS1's station states in Newsprint's own words (2026-12-19; docs/agent-station.md AS1),
+       approved by Manas as built the same day: no violet, no slate, one blue per meaning. Each
+       band and its ink are one value in both themes (read from across the floor); `-soft` and
+       `-deep` follow the theme. Neighbours in the flow differ in lightness as well as hue (band
+       L*: start 87, ready 61, coming 4, on call 72, what happened 35, break 76, over 46, problem
+       36, quiet 24), so the flow reads without colour.
        - start: a paper band with ink (the day not begun); quiet: graphite with white (nothing to do).
        - ready: a bright green with ink (6.4:1), lighter than over and darker than break, its two
          neighbours that a colour-blind eye could take for it; go: the palette's filled go-ahead
          green, #1a7f45 (white 5.0:1), as Start campaign is.
        - coming: ink with lime, the palette's live chip (16:1): the one state the platform is doing.
+         Live floor and the campaign's lists mark a ringing call with `-deep` and `-soft` (LF42).
        - on call: info's sky blue with ink (8.9:1), as Live floor's "On a call" chip is info.
        - what happened: the Klein fill (white 7.9:1), as Live floor's "Choosing outcome" is accent.
        - break: the warning amber with ink (10:1); over: red-orange with white (5.2:1); problem:

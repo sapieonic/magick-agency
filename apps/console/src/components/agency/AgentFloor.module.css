@@ -235,9 +235,10 @@
 .swatch[data-state='available'],
 .stateDot[data-state='available'] { background: var(--success); }
 
+/* Call coming: the station's coming colour (st-coming, AS1, LF42), as on Live floor. */
 .stateBand[data-state='reserved'],
 .swatch[data-state='reserved'],
-.stateDot[data-state='reserved'] { background: var(--info); }
+.stateDot[data-state='reserved'] { background: var(--st-coming-deep); }
 
 .stateBand[data-state='wrapup'],
 .swatch[data-state='wrapup'],

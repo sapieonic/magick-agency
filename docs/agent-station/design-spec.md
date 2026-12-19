@@ -59,13 +59,14 @@ Each state has four tokens: `--ma-st-<name>` (band), `-ink` (text on the band), 
 Blue is one family on purpose: light blue = a customer is coming, deep blue = a customer is on the line. Red-orange (over time) and red (problem) are close; they are separate tokens so they can be moved apart, and each has its own icon and title.
 
 **Note 2026-12-19 (Newsprint, `docs/agent-station.md` AS1):** the colours are now the palette's (`st-*` in
-`packages/web-ui/src/theme/palettes/`); the table above is classic's set. Newsprint's, one band and ink in both themes:
+`packages/web-ui/src/theme/palettes/`); the table above is classic's set. Newsprint's, one band and ink in both themes,
+approved by Manas as built on 2026-12-19:
 
 | State | Band, ink | Why |
 |---|---|---|
 | Start of day, Finish work | `#d9d9d4` paper grey, ink `#0d0d0d` | the day not begun; no tinted slate |
 | Ready | `#30a862` green, ink | green as the floor expects; lighter than over, darker than break |
-| Call coming | `#0d0d0d` ink, lime `#c5ff2e` | the palette's live chip: the one state the platform is doing |
+| Call coming | `#0d0d0d` ink, lime `#c5ff2e` | the palette's live chip: the one state the platform is doing; Live floor's "Call coming" chip too (LF42) |
 | On call | `#5cb6ff` sky blue, ink | Live floor's "On a call" chip is info |
 | What happened? | `#1f3bd6` Klein blue, white | Live floor's "Choosing outcome" chip is the accent; no violet |
 | On break | `#f0b13c` amber, ink | the warning amber |

@@ -166,6 +166,39 @@ describe('the agent cards', () => {
     expect(screen.queryByTestId('home-chip-help')).toBeNull();
   });
 
+  it('show a call being put through as Call coming, in its own colours, and count it in its own chip (LF42)', async () => {
+    const floor = FLOOR();
+    floor.agents.push(
+      floorRow('meena', { agent_name: 'Meena R', state: 'reserved', state_since: minutesAgo(0.2) }),
+      floorRow('omar', { agent_name: 'Omar F', state: 'reserved', on_inbound_call: true, state_since: minutesAgo(0.1) }),
+    );
+    mocks.getAgencyFloor.mockResolvedValue(floor);
+    renderHome();
+    await screen.findByTestId('home-agent-grid');
+    // After on a call, before ready: the chips' order.
+    expect(cardIds()).toEqual(['divya', 'priya', 'ravi', 'meena', 'omar', 'arjun', 'naveen']);
+    const meena = screen.getByTestId('home-agent-meena');
+    expect(meena.getAttribute('data-stripe')).toBe('coming');
+    const tag = within(meena).getByText('Call coming');
+    expect(tag.getAttribute('data-state')).toBe('coming');
+    expect(meena.textContent).toContain('Connecting a call');
+    expect(meena.textContent).not.toContain('On a call');
+    expect(screen.getByTestId('home-agent-omar').textContent).toContain('Inbound call ringing');
+    expect(screen.getByTestId('home-chip-on_call').textContent).toBe('On a call 1');
+    expect(screen.getByTestId('home-chip-coming').textContent).toBe('Call coming 2');
+    expect(screen.getByTestId('home-chip-all').textContent).toBe('All 7');
+    fireEvent.click(screen.getByTestId('home-chip-coming'));
+    expect(cardIds()).toEqual(['meena', 'omar']);
+  });
+
+  it('keep the Call coming chip in the row while nobody is in it, so the chips never move', async () => {
+    renderHome();
+    await screen.findByTestId('home-agent-grid');
+    expect(screen.getByTestId('home-chip-coming').textContent).toBe('Call coming 0');
+    const order = within(screen.getByTestId('home-agent-chips')).getAllByRole('button').map((b) => b.getAttribute('data-testid'));
+    expect(order.slice(0, 4)).toEqual(['home-chip-all', 'home-chip-on_call', 'home-chip-coming', 'home-chip-available']);
+  });
+
   it('filter by a chip, and by the campaign filter', async () => {
     renderHome();
     await screen.findByTestId('home-agent-grid');

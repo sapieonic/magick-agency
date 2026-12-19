@@ -637,6 +637,9 @@
 
 .chip[data-state='help'] > i { background: var(--danger); }
 .chip[data-state='on_call'] > i { background: var(--info); }
+/* Call coming is the station's coming colours (st-coming, AS1, LF42): `-deep` as a mark on the
+   page, `-soft` its tint, as the other states use their text colour and `-subtle`. */
+.chip[data-state='coming'] > i { background: var(--st-coming-deep); }
 .chip[data-state='available'] > i { background: var(--success); }
 .chip[data-state='wrapup'] > i { background: var(--accent-fill); }
 .chip[data-state='break'] > i { background: var(--warning); }
@@ -710,6 +713,7 @@
 }
 
 .agentCard[data-stripe='on_call'] { --stripe: var(--info); }
+.agentCard[data-stripe='coming'] { --stripe: var(--st-coming-deep); }
 .agentCard[data-stripe='available'] { --stripe: var(--success); }
 .agentCard[data-stripe='wrapup'] { --stripe: var(--accent); }
 .agentCard[data-stripe='break'] { --stripe: var(--warning); }
@@ -746,6 +750,7 @@
 }
 
 .avatar[data-state='on_call'] { background: var(--info-subtle); color: var(--info); }
+.avatar[data-state='coming'] { background: var(--st-coming-soft); color: var(--st-coming-deep); }
 .avatar[data-state='available'] { background: var(--success-subtle); color: var(--success); }
 .avatar[data-state='wrapup'] { background: var(--accent-subtle); color: var(--accent); }
 .avatar[data-state='break'] { background: var(--warning-subtle); color: var(--warning); }
@@ -781,6 +786,7 @@
 }
 
 .stateTag[data-state='on_call'] { background: var(--info-subtle); color: var(--info); }
+.stateTag[data-state='coming'] { background: var(--st-coming-soft); color: var(--st-coming-deep); }
 .stateTag[data-state='available'] { background: var(--success-subtle); color: var(--success); }
 .stateTag[data-state='wrapup'] { background: var(--accent-subtle); color: var(--accent); }
 .stateTag[data-state='break'] { background: var(--warning-subtle); color: var(--warning); }

@@ -220,7 +220,9 @@ describe('the page', () => {
       ['Campaign c2', '/agency/campaigns/c2/agents'],
     ]);
     expect(screen.getByTestId('home-chip-all').textContent).toBe('All 6');
-    expect(screen.getByTestId('home-chip-on_call').textContent).toBe('On a call 2');
+    expect(screen.getByTestId('home-chip-on_call').textContent).toBe('On a call 1');
+    // A call being put through is Call coming, as on the station (LF42).
+    expect(screen.getByTestId('home-chip-coming').textContent).toBe('Call coming 1');
     expect(screen.getByTestId('home-chip-available').textContent).toBe('Ready 1');
     expect(screen.getByTestId('home-chip-wrapup').textContent).toBe('Choosing outcome 1');
     expect(screen.getByTestId('home-chip-break').textContent).toBe('Break 2');

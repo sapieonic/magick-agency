@@ -579,8 +579,9 @@
 
 .stateDot[data-state='on_call'] { background: var(--live); }
 .stateDot[data-state='wrapup'] { background: var(--info); }
-.stateDot[data-state='available'],
-.stateDot[data-state='reserved'] { background: var(--success); }
+.stateDot[data-state='available'] { background: var(--success); }
+/* Call coming: the station's coming colour (st-coming, AS1, LF42). */
+.stateDot[data-state='reserved'] { background: var(--st-coming-deep); }
 .stateDot[data-state='break'] { background: var(--warning); }
 
 .success {
