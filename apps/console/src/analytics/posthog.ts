@@ -1,5 +1,5 @@
 import posthog, { type CaptureResult } from 'posthog-js';
-import { redactAnalyticsProperties, stripJoinPageElements } from './redact';
+import { redactAnalyticsProperties, stripJoinPageElements, stripUnmaskedElements } from './redact';
 import type { EventName } from './events';
 
 /**
@@ -55,6 +55,12 @@ const isBrowser = (): boolean => typeof window !== 'undefined';
  * reasons its own docstring gives. Applied AFTER the token pass, so it can read
  * the (already redacted) route off the same properties.
  *
+ * ── Nor is it only on those pages: customers are everywhere else ───────────
+ * My calls, a call's page, the station and the customer pages show customers' names, numbers
+ * and transcript text, so element text and attributes are masked at the source on every page
+ * ({@link ANALYTICS_PRIVACY_OPTIONS}), and {@link stripUnmaskedElements} drops the element
+ * payload of any capture where the masking did not happen (docs/security.md SEC69).
+ *
  * ── It fails CLOSED ────────────────────────────────────────────────────────
  * A throw drops the event rather than sending it unredacted. The redactor is pure
  * string work over a property bag and has no way to throw that is not a bug in
@@ -66,7 +72,7 @@ function redactBeforeSend(cr: CaptureResult | null): CaptureResult | null {
   try {
     return {
       ...cr,
-      properties: stripJoinPageElements(redactAnalyticsProperties(cr.properties)),
+      properties: stripUnmaskedElements(stripJoinPageElements(redactAnalyticsProperties(cr.properties))),
       ...(cr.$set ? { $set: redactAnalyticsProperties(cr.$set) } : {}),
       ...(cr.$set_once ? { $set_once: redactAnalyticsProperties(cr.$set_once) } : {}),
     };
@@ -74,6 +80,21 @@ function redactBeforeSend(cr: CaptureResult | null): CaptureResult | null {
     return null;
   }
 }
+
+/**
+ * What autocapture may read off the page (docs/security.md SEC69): nothing a person typed or a
+ * page shows. `mask_all_text` keeps every element's text out of autocapture, rage clicks and dead
+ * clicks (`$el_text` and the chain's `text=`); `mask_all_element_attributes` keeps its attributes
+ * out (`href`, `aria-label`, `title`, `value`, ids and classes), which carry names and numbers
+ * here as often as text does. What is still sent: the event, its page (redacted as above), the
+ * element's tag and position, and any `data-ph-capture-attribute-<name>` a component sets on
+ * purpose to label a control. Named events (`captureEvent`), pageviews, page leaves, rage clicks
+ * and dead clicks keep their names and still fire.
+ */
+export const ANALYTICS_PRIVACY_OPTIONS = {
+  mask_all_text: true,
+  mask_all_element_attributes: true,
+} as const;
 
 /** Initialize PostHog once at app bootstrap. Silent no-op when no key is set. */
 export function initAnalytics(): void {
@@ -95,6 +116,8 @@ export function initAnalytics(): void {
       rageclick: true,
       capture_dead_clicks: true,
       disable_session_recording: true,
+      // No element text or attributes leave the browser (SEC69).
+      ...ANALYTICS_PRIVACY_OPTIONS,
       // Strips the single-use invite token out of every capture, autocapture
       // included, and normalises the tenant/account scope in its URLs. See
       // {@link redactBeforeSend} — the token is a security control, not a

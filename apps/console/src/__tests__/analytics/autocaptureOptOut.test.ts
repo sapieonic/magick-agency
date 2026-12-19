@@ -66,6 +66,14 @@ describe('posthog-js still honours ph-no-capture', () => {
     expect(bundle).toContain('explicitNoCapture');
   });
 
+  it.each(entries)('$field still reads the masking options analytics/posthog.ts turns on (SEC69)', ({ file }) => {
+    // A canary, like the one above: renamed options would be ignored without a word, and element
+    // text would start leaving again. `stripUnmaskedElements` is the line behind it.
+    const bundle = readFileSync(resolve(packageRoot, file), 'utf-8');
+    expect(bundle).toContain('mask_all_text');
+    expect(bundle).toContain('mask_all_element_attributes');
+  });
+
   it('is the version the lockfile pins, so this says something about what ships', () => {
     expect(manifest.version).toMatch(/^\d+\.\d+\.\d+/);
   });

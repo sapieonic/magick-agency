@@ -73,6 +73,11 @@ describe('analytics/posthog', () => {
       disable_session_recording: true,
       rageclick: true,
       capture_dead_clicks: true,
+      autocapture: true,
+      capture_pageview: true,
+      // SEC69: no element text or attributes leave the browser.
+      mask_all_text: true,
+      mask_all_element_attributes: true,
     });
     expect(mocks.register).toHaveBeenCalledWith(
       expect.objectContaining({ environment: expect.any(String), $app_version: __APP_VERSION__ }),
@@ -294,9 +299,21 @@ describe('analytics/posthog — the invite token never leaves the browser', () =
     });
 
     expect(JSON.stringify(out)).not.toContain(TOKEN);
-    expect(JSON.stringify(out)).toContain('Copy invitation link');
+    /*
+      Updated for SEC69: element text is masked at the source now, and a capture that still
+      carries it loses its element payload whole, so the link is gone rather than redacted. The
+      nested walk the old assertions here pinned is pinned on a property of our own below.
+    */
+    expect((out as { properties: Record<string, unknown> }).properties.$elements).toBeUndefined();
+
+    const nested = send({
+      uuid: 'e2b',
+      event: 'agency_invite_link_copied',
+      properties: { $current_url: 'https://app.example.com/team', links: [{ url: `https://app.example.com/agency/join/${TOKEN}` }] },
+    });
+    expect(JSON.stringify(nested)).not.toContain(TOKEN);
     // Redacted to the route, not blanked: the link is still recognisable as one.
-    expect(JSON.stringify(out)).toContain('/agency/join/:token');
+    expect(JSON.stringify(nested)).toContain('/agency/join/:token');
   });
 
   it('redacts person properties too, which would otherwise pin it to a profile', async () => {
@@ -457,21 +474,42 @@ describe('analytics/posthog — the invite page carries no element text out', ()
     expect(JSON.stringify(send(dead))).not.toContain('Priya Sharma');
   });
 
-  it('leaves every other page’s autocapture exactly as it was', async () => {
+  it('leaves every other page’s masked autocapture exactly as it was', async () => {
     /*
-      The rule is about one route, and it has to stay that way: element text is
-      how a click is attributed anywhere else in the product, and a blanket strip
-      would quietly empty every interaction funnel in the app.
+      The join-page rule is about one route. Elsewhere a click is attributed by its page and its
+      element's tag and position, which is all a masked capture carries (SEC69): that payload
+      must pass untouched, or every interaction funnel in the app would quietly empty.
+      (Updated for SEC69: this used to pass the element's TEXT through on other pages; text is
+      now masked at the source everywhere, and an unmasked capture is stripped, below.)
     */
     const send = await beforeSend();
-    const elsewhere = click('/agency/campaigns', 'Start campaign');
+    const masked = {
+      uuid: 'e2',
+      event: '$autocapture',
+      properties: {
+        $event_type: 'click',
+        $pathname: '/agency/campaigns',
+        $elements: [{ tag_name: 'button', nth_child: 2, nth_of_type: 1 }],
+        $elements_chain: 'button:nth-child="2"nth-of-type="1";div:nth-child="1"nth-of-type="1"',
+        start: 'campaign',
+      },
+    };
 
-    const out = send(elsewhere) as { properties: Record<string, unknown> };
+    const out = send(masked) as { properties: Record<string, unknown> };
+    expect(out.properties).toEqual(masked.properties);
+  });
 
-    expect(out.properties.$elements).toEqual([
-      { tag_name: 'p', $el_text: 'Start campaign', attr__class: 'address' },
-    ]);
-    expect(out.properties.$elements_chain).toBe('p.address:text="Start campaign"');
+  it('strips an UNMASKED element payload on any page: a customer’s name never leaves (SEC69)', async () => {
+    const send = await beforeSend();
+    for (const event of ['$autocapture', '$rageclick', '$dead_click']) {
+      const capture = click('/agency/softphone/calls/c-1', 'Rahul Verma +91 98765 43210');
+      capture.event = event;
+      const out = send(capture) as { properties: Record<string, unknown> };
+      expect(JSON.stringify(out)).not.toContain('Rahul Verma');
+      expect(out.properties.$elements).toBeUndefined();
+      expect(out.properties.$elements_chain).toBeUndefined();
+      expect(out.properties.$event_type).toBe('click');
+    }
   });
 
   it('recognises the page from the URL when there is no $pathname', async () => {
