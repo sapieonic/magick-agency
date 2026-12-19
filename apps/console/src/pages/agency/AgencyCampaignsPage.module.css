@@ -194,13 +194,19 @@ a.liveOpen {
   font-variant-numeric: tabular-nums;
 }
 
+/*
+  The tiles are ruled by the tiles themselves, not by a grid gap over a coloured ground (which
+  showed any cell left empty as a solid grey block). Each tile draws a 1px ring round itself;
+  a tile painted later covers the ring of the one before where they meet, so every inner rule is
+  drawn once, and the frame's `overflow: hidden` clips the rings at the edge, where the frame's
+  own border is the rule. An empty cell is the card's ground: blank.
+*/
 .metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
   border-radius: var(--radius-lg);
   overflow: hidden;
-  background: var(--border);
+  background: var(--bg-secondary);
   border: 1px solid var(--border);
 }
 
@@ -210,6 +216,7 @@ a.liveOpen {
   gap: 6px;
   padding: 14px 16px;
   background: var(--bg-secondary);
+  box-shadow: 0 0 0 1px var(--border);
 }
 
 /* An odd tile out (seven figures) spans the row rather than leaving a hole in the grid. */
@@ -769,6 +776,12 @@ a.liveOpen {
 @container livecard (min-width: 600px) {
   .metrics {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  /* Four to a row: the odd tile out (the seventh) takes the last two cells of the second row,
+     rather than a row of its own under two empty cells. */
+  .metric:last-child:nth-child(odd) {
+    grid-column: span 2;
   }
 }
 

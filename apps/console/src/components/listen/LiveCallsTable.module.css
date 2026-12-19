@@ -15,8 +15,10 @@
   gap: 7px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--live-faint);
-  color: var(--text-primary);
+  /* A live chip (B29): the palette's live fill and its label, lime on an ink slug in Newsprint's
+     light theme. The dot inside takes the label's colour. */
+  background: var(--live-fill);
+  color: var(--on-live);
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -262,8 +264,9 @@
   width: auto;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--live-subtle);
-  color: var(--text-primary);
+  /* You, listening now: a live chip. */
+  background: var(--live-fill);
+  color: var(--on-live);
 }
 
 .actionCell {

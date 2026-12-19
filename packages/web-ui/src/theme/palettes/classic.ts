@@ -12,7 +12,7 @@ export const classic: Palette = {
   id: 'classic',
   name: 'Classic',
   description: 'Violet accent with a soft glow and an orange live hue on a near-black ground.',
-  shape: { radius: 8, elevation: 'glow' },
+  shape: { radius: 8, elevation: 'glow', disabled: 'fade' },
   dark: {
     /* Neutral ladder. Lifted off pure black (#0a0a0f crushed to black on OLED, so the first
        elevation step was invisible) and de-tinted: blue now leads red by ~5 rather than ~14,
@@ -101,6 +101,11 @@ export const classic: Palette = {
     'border-light': 'rgba(255, 255, 255, 0.045)',
     'border-strong': 'rgba(255, 255, 255, 0.14)',
     'border-focus': 'rgba(124, 92, 252, 0.5)',
+    /* The secondary button: the tray ground with a hairline, its label one step back. */
+    'button-secondary-bg': 'var(--bg-tertiary)',
+    'button-secondary-text': 'var(--text-secondary)',
+    'button-secondary-border': 'var(--border)',
+    'button-secondary-hover-bg': 'var(--bg-elevated)',
     /* Compare agents' three agent slots (CP1): checked together for colour blindness in each
        theme; copy the set whole, never retune one. */
     'series-1': '#3987e5',
@@ -190,6 +195,11 @@ export const classic: Palette = {
     'border-light': 'rgba(84, 94, 126, 0.08)',
     'border-strong': 'rgba(84, 94, 126, 0.24)',
     'border-focus': 'rgba(106, 77, 228, 0.36)',
+    /* The secondary button: the tray ground with a hairline, its label one step back. */
+    'button-secondary-bg': 'var(--bg-tertiary)',
+    'button-secondary-text': 'var(--text-secondary)',
+    'button-secondary-border': 'var(--border)',
+    'button-secondary-hover-bg': 'var(--bg-elevated)',
     'series-1': '#2a78d6',
     'series-2': '#eb6834',
     'series-3': '#1baf7a',

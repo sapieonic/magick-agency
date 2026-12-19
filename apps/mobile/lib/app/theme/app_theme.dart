@@ -31,8 +31,13 @@ ThemeData buildTheme(AppPalette palette, Brightness brightness) {
     onPrimary: t.onAccent,
     primaryContainer: t.accentSubtle,
     onPrimaryContainer: t.textPrimary,
-    secondary: t.liveFill,
-    onSecondary: t.onLive,
+    // Material's second voice is the palette's ink, opaque, with the page on it; its container a
+    // grey tray with ink. (Live's fill was here before: a 12% lime tint in a dark Newsprint, so a
+    // widget that defaulted to it drew a see-through fill.)
+    secondary: t.textPrimary,
+    onSecondary: t.bgPrimary,
+    secondaryContainer: t.bgTertiary,
+    onSecondaryContainer: t.textPrimary,
     error: t.dangerDeep,
     onError: t.onDanger,
     errorContainer: t.dangerSubtle,
@@ -47,8 +52,9 @@ ThemeData buildTheme(AppPalette palette, Brightness brightness) {
     surfaceContainerHighest: t.bgElevated,
     outline: t.borderStrong,
     outlineVariant: t.border,
+    // Shadows are neutral black in every palette (the web's shadows are lists, not one colour).
     shadow: const Color(0xFF000000),
-    scrim: const Color(0xCC050508),
+    scrim: t.scrim,
     inverseSurface: t.textPrimary,
     onInverseSurface: t.bgPrimary,
     inversePrimary: t.accentHover,

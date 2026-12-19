@@ -267,10 +267,6 @@
   height: 100%;
 }
 
-.segCompleted { background: var(--success); }
-.segExhausted { background: var(--orange); }
-.segSuppressed { background: var(--danger); }
-
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -294,6 +290,12 @@
   border-radius: 3px;
   background: var(--text-muted);
 }
+
+/* The roster's segments, in the bar and as its legend's swatches: after `.swatch`, which they
+   share a weight with, so a swatch takes its segment's colour rather than the grey default. */
+.segCompleted { background: var(--success); }
+.segExhausted { background: var(--orange); }
+.segSuppressed { background: var(--danger); }
 
 .funnel {
   display: flex;

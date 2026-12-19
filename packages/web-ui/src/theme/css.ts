@@ -9,6 +9,9 @@ export const PALETTE_STYLE_ID = 'palette';
 /** The `<style>` the console's brand pack writes its overrides into; the palette goes before it. */
 export const BRAND_STYLE_ID = 'brand-accent';
 
+/** The attribute on `<html>` that carries the palette's `shape.disabled` (see `DisabledStyle`). */
+export const DISABLED_STYLE_ATTR = 'data-disabled-style';
+
 export const DARK_SELECTOR = ':root';
 export const LIGHT_SELECTOR = "[data-theme='light']";
 
@@ -42,9 +45,10 @@ export function paletteCss(palette: Palette): string {
 
 /**
  * Writes the palette named `id` into `<style id="palette">` in `<head>`: reused if it is there
- * (idempotent), otherwise created just before the brand override's `<style>` if that exists
- * (so the brand still wins), else at the end of `<head>`. Call it before the first render.
- * Throws on an unknown id.
+ * (idempotent; `index.html` already carries one, inlined at build time, `prepaint.ts`),
+ * otherwise created just before the brand override's `<style>` if that exists (so the brand still
+ * wins), else at the end of `<head>`. Puts the palette's `shape.disabled` on `<html>`
+ * ({@link DISABLED_STYLE_ATTR}). Call it before the first render. Throws on an unknown id.
  */
 export function applyPalette(id: string, doc: Document = document): Palette {
   const palette = getPalette(id);
@@ -56,7 +60,10 @@ export function applyPalette(id: string, doc: Document = document): Palette {
     if (brand && brand.parentNode === doc.head) doc.head.insertBefore(el, brand);
     else doc.head.appendChild(el);
   }
-  el.textContent = paletteCss(palette);
+  const css = paletteCss(palette);
+  // Rewritten only when it differs, so the inlined copy is kept as it is (no restyle on start-up).
+  if (el.textContent !== css) el.textContent = css;
   el.dataset['palette'] = palette.id;
+  doc.documentElement.setAttribute(DISABLED_STYLE_ATTR, palette.shape.disabled);
   return palette;
 }

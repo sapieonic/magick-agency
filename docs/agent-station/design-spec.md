@@ -33,7 +33,7 @@ The mock-ups are static. Nothing is clickable.
 
 ### Theme
 
-- The station uses **our theme tokens** (the palettes in `packages/web-ui/src/theme/`, B29; `packages/web-ui/src/global.css` when this was written), not the mock-ups' palette. Purple stays the brand accent (Newsprint, B29, has since made it a Klein blue; the state colours below are unchanged). Plus Jakarta Sans is the display font, Inter the body font.
+- The station uses **our theme tokens** (the palettes in `packages/web-ui/src/theme/`, B29; `packages/web-ui/src/global.css` when this was written), not the mock-ups' palette. Purple stays the brand accent (Newsprint, B29, has since made it a Klein blue; the state colours below are classic's, and Newsprint has its own set: see the note under the table). Plus Jakarta Sans is the display font, Inter the body font.
 - **Light is the primary look for the station.** A call-centre floor is brightly lit and the bands need to be read from a distance. Today the console defaults to dark, so the station needs to set the light theme itself (**Changed**, client only).
 - **Dark should also be supported.** It costs little: `tokens.css` has a `.ma-dark` block that only swaps surfaces and text, the bands keep their fills. `preview.html` ends with one dark sample (04 On call). The mobile app already has both themes (`apps/mobile/lib/app/theme/tokens.dart`).
 - Two of our light semantic colours are too light to carry white text on a full-width band (success `#0f9b80` is about 3.4:1, info `#0b8fd4` about 3.6:1). The bands use the deeper values the mobile app already uses (`#077461`, `#BE3440`) or a deeper step of the same hue.
@@ -57,6 +57,26 @@ Each state has four tokens: `--ma-st-<name>` (band), `-ink` (text on the band), 
 | `--ma-go` / `--ma-stop` | green / red | "Go forward" buttons / "Stop" buttons | |
 
 Blue is one family on purpose: light blue = a customer is coming, deep blue = a customer is on the line. Red-orange (over time) and red (problem) are close; they are separate tokens so they can be moved apart, and each has its own icon and title.
+
+**Note 2026-12-19 (Newsprint, `docs/agent-station.md` AS1):** the colours are now the palette's (`st-*` in
+`packages/web-ui/src/theme/palettes/`); the table above is classic's set. Newsprint's, one band and ink in both themes:
+
+| State | Band, ink | Why |
+|---|---|---|
+| Start of day, Finish work | `#d9d9d4` paper grey, ink `#0d0d0d` | the day not begun; no tinted slate |
+| Ready | `#30a862` green, ink | green as the floor expects; lighter than over, darker than break |
+| Call coming | `#0d0d0d` ink, lime `#c5ff2e` | the palette's live chip: the one state the platform is doing |
+| On call | `#5cb6ff` sky blue, ink | Live floor's "On a call" chip is info |
+| What happened? | `#1f3bd6` Klein blue, white | Live floor's "Choosing outcome" chip is the accent; no violet |
+| On break | `#f0b13c` amber, ink | the warning amber |
+| Break over time | `#c2410c` red-orange, white | as before |
+| Problem | `#a80d26` deep red, white | darker than over, so the two part by lightness too |
+| No calls right now, another device | `#3a3a3a` graphite, white | neutral, no blue tint |
+| Go / Stop | `#1a7f45` / `#c8102e`, white | the palette's filled go-ahead and danger fill |
+
+One blue family no longer spans coming and on call: coming is live (lime on ink), on call the sky blue, What
+happened? the Klein blue, so each blue means one thing. Neighbours in the flow differ in lightness (band L\*: start
+87, ready 61, coming 4, on call 72, what happened 35, break 76, over 46, problem 36, quiet 24).
 
 ---
 

@@ -126,7 +126,7 @@ function Status({ state, region = true }: { state: ListenSessionState; region?: 
     case 'live':
       body = (
         <>
-          <LiveDot live size={8} />
+          <LiveDot live size={8} color="currentColor" />
           {LISTEN_BAR_COPY.listening}
         </>
       );

@@ -60,6 +60,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     required this.border,
     required this.borderStrong,
     required this.borderFocus,
+    required this.scrim,
   });
 
   final Color bgPrimary;
@@ -107,6 +108,9 @@ class AppTokens extends ThemeExtension<AppTokens> {
   final Color borderStrong;
   final Color borderFocus;
 
+  /// The translucent wash over the page behind a dialog or a sheet (Material's `scrim`).
+  final Color scrim;
+
   @override
   AppTokens copyWith() => this;
 
@@ -144,26 +148,31 @@ class AppTokens extends ThemeExtension<AppTokens> {
       border: c(border, other.border),
       borderStrong: c(borderStrong, other.borderStrong),
       borderFocus: c(borderFocus, other.borderFocus),
+      scrim: c(scrim, other.scrim),
     );
   }
 }
 
 /// The agent station's states (the redesign's AS1, `docs/agent-station/design-spec.md` §1): one
 /// state, one screen, one colour. The same colour means the same thing on the console and here.
+///
+/// The colours are the palette's (`st-<state>`, generated): each palette says what colour a state
+/// is, the band and its ink one value in both themes. The words below are Newsprint's (the
+/// default, 2026-12-19); classic keeps the colours from before it, in brackets.
 enum StationTone {
-  /// Start of day, Finish work: ink.
+  /// Start of day, Finish work: a paper-grey band with ink (classic: ink slate).
   start,
 
-  /// Ready: green.
+  /// Ready: green with ink (classic: green with white).
   ready,
 
-  /// Call coming: blue.
+  /// Call coming: ink with lime, the palette's live (classic: blue).
   coming,
 
-  /// On call: deep blue.
+  /// On call: sky blue with ink, as Live floor's "On a call" (classic: deep blue).
   onCall,
 
-  /// What happened?: brand purple.
+  /// What happened?: the Klein blue, as Live floor's "Choosing outcome" (classic: brand purple).
   happened,
 
   /// On break, and the app's own pause: amber, dark text.
@@ -172,10 +181,10 @@ enum StationTone {
   /// Break over time, time over: red-orange.
   over,
 
-  /// Internet problem, call problem, microphone blocked: red.
+  /// Internet problem, call problem, microphone blocked: red (Newsprint's is darker than over).
   problem,
 
-  /// No calls right now, open on another device: slate.
+  /// No calls right now, open on another device: graphite (classic: slate).
   quiet,
 }
 

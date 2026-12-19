@@ -71,7 +71,7 @@
 }
 
 .changePwBtn:hover {
-  color: var(--primary);
+  color: var(--accent);
 }
 
 .logoutBtn {

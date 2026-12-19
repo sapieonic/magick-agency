@@ -13,7 +13,7 @@ export const newsprint: Palette = {
   id: 'newsprint',
   name: 'Newsprint',
   description: 'Black ink on white paper, one Klein blue for actions and links, acid lime only for live.',
-  shape: { radius: 4, elevation: 'flat' },
+  shape: { radius: 4, elevation: 'flat', disabled: 'quiet' },
   dark: {
     /* Ink ground: four neutral steps with no tint, so the blue and the lime are the only colour on
        screen. Elevated is the lightest step, as hover rows and popovers sit above cards. */
@@ -72,6 +72,12 @@ export const newsprint: Palette = {
     'border-light': 'rgba(255, 255, 255, 0.06)',
     'border-strong': 'rgba(255, 255, 255, 0.3)',
     'border-focus': '#8fa2ff',
+    /* The secondary button is ruled, not filled: paper with an ink rule and an ink label, greyed
+       under the pointer, so it never reads as the grey of a disabled control. */
+    'button-secondary-bg': 'var(--bg-secondary)',
+    'button-secondary-text': 'var(--text-primary)',
+    'button-secondary-border': 'var(--border-strong)',
+    'button-secondary-hover-bg': 'var(--bg-tertiary)',
     /* Compare agents' three agent slots (CP1): checked together for colour blindness in each
        theme; copy the set whole, never retune one. */
     'series-1': '#3987e5',
@@ -84,21 +90,34 @@ export const newsprint: Palette = {
     'shadow-lg': '0 4px 8px rgba(0, 0, 0, 0.3), 0 20px 40px -12px rgba(0, 0, 0, 0.55)',
     /* The wash behind a dialog or drawer. */
     'scrim': 'rgba(0, 0, 0, 0.6)',
-    /* AS1's station states, unchanged from classic: a ruled system read from across a calling
-       floor. (`st-happened` is still the old violet; whether Newsprint retunes it is open.) */
-    'st-start': '#2d3047', 'st-start-ink': '#ffffff', 'st-start-soft': '#23253a', 'st-start-deep': '#c9cbe0',
-    'st-ready': '#077461', 'st-ready-ink': '#ffffff', 'st-ready-soft': '#0e2b26', 'st-ready-deep': '#3fcf9e',
-    'st-coming': '#0a6fae', 'st-coming-ink': '#ffffff', 'st-coming-soft': '#0d2636', 'st-coming-deep': '#56b8f0',
-    'st-oncall': '#1d4fb8', 'st-oncall-ink': '#ffffff', 'st-oncall-soft': '#131f3d', 'st-oncall-deep': '#8fb0ff',
-    'st-happened': '#6a4de4', 'st-happened-ink': '#ffffff', 'st-happened-soft': '#1f1a3a', 'st-happened-deep': '#b9a8ff',
-    'st-break': '#f0b548', 'st-break-ink': '#2e1d00', 'st-break-soft': '#32270f', 'st-break-deep': '#e8a63f',
-    'st-over': '#c2410c', 'st-over-ink': '#ffffff', 'st-over-soft': '#36190c', 'st-over-deep': '#ff9a6b',
-    'st-problem': '#be3440', 'st-problem-ink': '#ffffff', 'st-problem-soft': '#371418', 'st-problem-deep': '#ef6b6b',
-    'st-quiet': '#4a5165', 'st-quiet-ink': '#ffffff', 'st-quiet-soft': '#1f2128', 'st-quiet-deep': '#b4b4c2',
-    'st-go': '#077461', 'st-go-ink': '#ffffff', 'st-go-shadow': '#05574a',
-    'st-stop': '#be3440', 'st-stop-ink': '#ffffff', 'st-stop-shadow': '#942631',
-    'st-break-shadow': '#c98f22',
-    'st-recording': '#ff8f8f',
+    /* AS1's station states in Newsprint's own words (2026-12-19; docs/agent-station.md AS1): no
+       violet, no slate, one blue per meaning. Each band and its ink are one value in both themes
+       (read from across the floor); `-soft` and `-deep` follow the theme. Neighbours in the flow
+       differ in lightness as well as hue (band L*: start 87, ready 61, coming 4, on call 72, what
+       happened 35, break 76, over 46, problem 36, quiet 24), so the flow reads without colour.
+       - start: a paper band with ink (the day not begun); quiet: graphite with white (nothing to do).
+       - ready: a bright green with ink (6.4:1), lighter than over and darker than break, its two
+         neighbours that a colour-blind eye could take for it; go: the palette's filled go-ahead
+         green, #1a7f45 (white 5.0:1), as Start campaign is.
+       - coming: ink with lime, the palette's live chip (16:1): the one state the platform is doing.
+       - on call: info's sky blue with ink (8.9:1), as Live floor's "On a call" chip is info.
+       - what happened: the Klein fill (white 7.9:1), as Live floor's "Choosing outcome" is accent.
+       - break: the warning amber with ink (10:1); over: red-orange with white (5.2:1); problem:
+         the deeper pigment red (7.6:1), so it is darker than over; stop: the danger fill.
+       - st-recording sits on the sky band: the deep red (3.5:1, a dot beside the word). */
+    'st-start': '#d9d9d4', 'st-start-ink': '#0d0d0d', 'st-start-soft': '#222222', 'st-start-deep': '#d9d9d4',
+    'st-ready': '#30a862', 'st-ready-ink': '#0d0d0d', 'st-ready-soft': '#10261a', 'st-ready-deep': '#3fcf7e',
+    'st-coming': '#0d0d0d', 'st-coming-ink': '#c5ff2e', 'st-coming-soft': '#1e2609', 'st-coming-deep': '#c5ff2e',
+    'st-oncall': '#5cb6ff', 'st-oncall-ink': '#0d0d0d', 'st-oncall-soft': '#0f2433', 'st-oncall-deep': '#5cb6ff',
+    'st-happened': '#1f3bd6', 'st-happened-ink': '#ffffff', 'st-happened-soft': '#171c3d', 'st-happened-deep': '#8fa2ff',
+    'st-break': '#f0b13c', 'st-break-ink': '#0d0d0d', 'st-break-soft': '#2d230e', 'st-break-deep': '#f0b13c',
+    'st-over': '#c2410c', 'st-over-ink': '#ffffff', 'st-over-soft': '#331a0d', 'st-over-deep': '#ff9a6b',
+    'st-problem': '#a80d26', 'st-problem-ink': '#ffffff', 'st-problem-soft': '#34141a', 'st-problem-deep': '#ff5a6a',
+    'st-quiet': '#3a3a3a', 'st-quiet-ink': '#ffffff', 'st-quiet-soft': '#1e1e1e', 'st-quiet-deep': '#bdbdb8',
+    'st-go': '#1a7f45', 'st-go-ink': '#ffffff', 'st-go-shadow': '#13603a',
+    'st-stop': '#c8102e', 'st-stop-ink': '#ffffff', 'st-stop-shadow': '#a80d26',
+    'st-break-shadow': '#b8862a',
+    'st-recording': '#a80d26',
   },
   light: {
     /* Paper: an off-white page, white cards, a grey tray. Neutral, faintly warm. */
@@ -152,6 +171,12 @@ export const newsprint: Palette = {
     'border-light': 'rgba(0, 0, 0, 0.07)',
     'border-strong': 'rgba(13, 13, 13, 0.55)',
     'border-focus': '#1f3bd6',
+    /* The secondary button is ruled, not filled: paper with an ink rule and an ink label, greyed
+       under the pointer, so it never reads as the grey of a disabled control. */
+    'button-secondary-bg': 'var(--bg-secondary)',
+    'button-secondary-text': 'var(--text-primary)',
+    'button-secondary-border': 'var(--border-strong)',
+    'button-secondary-hover-bg': 'var(--bg-tertiary)',
     'series-1': '#2a78d6',
     'series-2': '#eb6834',
     'series-3': '#1baf7a',
@@ -163,18 +188,20 @@ export const newsprint: Palette = {
     'shadow-lg': '0 4px 10px rgba(13, 13, 13, 0.08), 0 24px 56px -16px rgba(13, 13, 13, 0.2)',
     /* Paper dims to grey under a dialog, not to night. */
     'scrim': 'rgba(13, 13, 13, 0.45)',
-    'st-start': '#2d3047', 'st-start-ink': '#ffffff', 'st-start-soft': '#eceef4', 'st-start-deep': '#2d3047',
-    'st-ready': '#077461', 'st-ready-ink': '#ffffff', 'st-ready-soft': '#e1f4ef', 'st-ready-deep': '#06614f',
-    'st-coming': '#0a6fae', 'st-coming-ink': '#ffffff', 'st-coming-soft': '#e2f1fb', 'st-coming-deep': '#085c91',
-    'st-oncall': '#1d4fb8', 'st-oncall-ink': '#ffffff', 'st-oncall-soft': '#e6edfb', 'st-oncall-deep': '#1a45a0',
-    'st-happened': '#6a4de4', 'st-happened-ink': '#ffffff', 'st-happened-soft': '#efebfd', 'st-happened-deep': '#5a40ce',
-    'st-break': '#f0b548', 'st-break-ink': '#2e1d00', 'st-break-soft': '#fdf3dc', 'st-break-deep': '#7a4f06',
-    'st-over': '#c2410c', 'st-over-ink': '#ffffff', 'st-over-soft': '#fde9df', 'st-over-deep': '#a33608',
-    'st-problem': '#be3440', 'st-problem-ink': '#ffffff', 'st-problem-soft': '#fbe6e8', 'st-problem-deep': '#a82a36',
-    'st-quiet': '#4a5165', 'st-quiet-ink': '#ffffff', 'st-quiet-soft': '#eceef2', 'st-quiet-deep': '#3d4356',
-    'st-go': '#077461', 'st-go-ink': '#ffffff', 'st-go-shadow': '#05574a',
-    'st-stop': '#be3440', 'st-stop-ink': '#ffffff', 'st-stop-shadow': '#942631',
-    'st-break-shadow': '#c98f22',
-    'st-recording': '#ff8f8f',
+    /* The station's bands as in dark (AS1); the tints are paper-pale and the text colours are the
+       palette's own text values (success, the olive live, info, Klein, warning, danger). */
+    'st-start': '#d9d9d4', 'st-start-ink': '#0d0d0d', 'st-start-soft': '#ededea', 'st-start-deep': '#2b2b2b',
+    'st-ready': '#30a862', 'st-ready-ink': '#0d0d0d', 'st-ready-soft': '#e4f1e9', 'st-ready-deep': '#117542',
+    'st-coming': '#0d0d0d', 'st-coming-ink': '#c5ff2e', 'st-coming-soft': '#e9eedf', 'st-coming-deep': '#3f5f00',
+    'st-oncall': '#5cb6ff', 'st-oncall-ink': '#0d0d0d', 'st-oncall-soft': '#e2eff9', 'st-oncall-deep': '#0a6aa8',
+    'st-happened': '#1f3bd6', 'st-happened-ink': '#ffffff', 'st-happened-soft': '#e8ebfb', 'st-happened-deep': '#1f3bd6',
+    'st-break': '#f0b13c', 'st-break-ink': '#0d0d0d', 'st-break-soft': '#fbf0d9', 'st-break-deep': '#8d5b00',
+    'st-over': '#c2410c', 'st-over-ink': '#ffffff', 'st-over-soft': '#fbe7dc', 'st-over-deep': '#a33608',
+    'st-problem': '#a80d26', 'st-problem-ink': '#ffffff', 'st-problem-soft': '#fbe4e7', 'st-problem-deep': '#c8102e',
+    'st-quiet': '#3a3a3a', 'st-quiet-ink': '#ffffff', 'st-quiet-soft': '#ececea', 'st-quiet-deep': '#3a3a3a',
+    'st-go': '#1a7f45', 'st-go-ink': '#ffffff', 'st-go-shadow': '#13603a',
+    'st-stop': '#c8102e', 'st-stop-ink': '#ffffff', 'st-stop-shadow': '#a80d26',
+    'st-break-shadow': '#b8862a',
+    'st-recording': '#a80d26',
   },
 };

@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { shippedFiles, stripComments } from './branding/sourceScan';
+import { colourLiterals as scanFile, codeColourLiterals, cssColourLiterals, cssDeclarations, stripCssComments } from '@magick-agency/web-ui/testing/colourScan';
+import { shippedFiles } from './branding/sourceScan';
 
 /**
  * The console carries no colour of its own (B29, docs/theming.md): every colour it paints is a
@@ -16,6 +17,11 @@ import { shippedFiles, stripComments } from './branding/sourceScan';
  * - a `border-radius` that is a fixed size of 4px or more: corners come from the palette's
  *   radius scale (`--radius`, `-lg`, `-xl`, `-2xl`, or `calc()` of them). Pills (`999px`), circles
  *   (`50%`) and hairline caps (up to 3px) are shapes, not a palette's character, and stay.
+ *
+ * What counts as a colour literal is the shared scanner's (`@magick-agency/web-ui/testing/colourScan`,
+ * with its own cases in web-ui's guard): a hex or colour function anywhere in a CSS value or in a
+ * string or template in code, decoded data URIs included; a named colour in a CSS value, or in
+ * code as a colour key's value (`color: 'white'`, `fill="black"`) or inside a CSS string.
  *
  * A literal that is not a palette matter may stay, but only in `ALLOWED`, with its reason. The
  * list is exact both ways: an entry nothing matches fails too, so a fixed literal leaves it.
@@ -51,24 +57,6 @@ const ALLOWED: readonly Allowed[] = [
   },
 ];
 
-const NAMED = [
-  'white', 'black', 'red', 'green', 'blue', 'gray', 'grey', 'orange', 'purple', 'yellow', 'pink',
-  'silver', 'navy', 'maroon', 'olive', 'lime', 'aqua', 'teal', 'fuchsia', 'violet', 'gold', 'brown',
-];
-
-const HEX = /#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![0-9a-zA-Z_-])/g;
-const FUNCTION = /\b(?:rgba?|hsla?)\([^)]*\)/g;
-/* A name as a value word: not part of an identifier, a custom property (`--teal`), a class
-   (`.white`) or a property name (`white-space`). */
-const NAMED_IN_CSS = new RegExp(`(?<![\\w.#-])(?:${NAMED.join('|')})(?![\\w-])`, 'gi');
-/* In code, only a quoted hex (`'#3fcf9e'`, `fill="#fff"`) is a colour: a bare `#` is a private
-   field, an anchor or a selector. */
-const HEX_IN_CODE = /(?<=['"`])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?=['"`])/g;
-const NAMED_IN_CODE = new RegExp(
-  `(?<=\\b(?:color|colour|background|backgroundColor|borderColor|fill|stroke|stopColor|outlineColor)\\s*[:=]\\s*\\{?\\s*['"\`])(?:${NAMED.join('|')})(?=['"\`])`,
-  'gi',
-);
-
 interface Finding {
   file: string;
   line: number;
@@ -76,58 +64,21 @@ interface Finding {
   text: string;
 }
 
-/** Each CSS declaration with the line its value starts on (selectors and at-rule preludes out). */
-function cssValues(css: string): Array<{ line: number; prop: string; value: string }> {
-  const out: Array<{ line: number; prop: string; value: string }> = [];
-  const decl = /([a-zA-Z0-9_-]+)\s*:\s*([^;{}]+)/g;
-  for (const m of css.matchAll(decl)) {
-    // A selector such as `a:hover {` matches too; it is followed by `{`, so skip it.
-    const after = css.slice(m.index! + m[0].length).trimStart();
-    if (after.startsWith('{')) continue;
-    const line = css.slice(0, m.index! + m[0].indexOf(m[2]!)).split('\n').length;
-    out.push({ line, prop: m[1]!.toLowerCase(), value: m[2]! });
-  }
-  return out;
+/** Every colour literal in the console's shipped source (the shared scanner's rules). */
+function colourLiterals(): Finding[] {
+  return shippedFiles(srcRoot, new Set(['.css', '.ts', '.tsx'])).flatMap((path) => {
+    const file = relative(srcRoot, path);
+    return scanFile(path, readFileSync(path, 'utf8')).map((h) => ({ file, line: h.line, literal: h.literal, text: h.context }));
+  });
 }
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-function cssLiterals(file: string, css: string): Finding[] {
-  return cssValues(css).flatMap(({ line, value }) =>
-    [...value.matchAll(HEX), ...value.matchAll(FUNCTION), ...value.matchAll(NAMED_IN_CSS)].map((m) => ({
-      file,
-      line,
-      literal: collapse(m[0]),
-      text: collapse(value),
-    })),
-  );
-}
-
-function codeLiterals(file: string, code: string): Finding[] {
-  return code.split('\n').flatMap((text, i) =>
-    [...text.matchAll(HEX_IN_CODE), ...text.matchAll(FUNCTION), ...text.matchAll(NAMED_IN_CODE)].map((m) => ({
-      file,
-      line: i + 1,
-      literal: collapse(m[0]),
-      text: text.trim(),
-    })),
-  );
-}
-
-/** Every colour literal in the console's shipped source, comments out. */
-function colourLiterals(): Finding[] {
-  return shippedFiles(srcRoot, new Set(['.css', '.ts', '.tsx'])).flatMap((path) => {
-    const file = relative(srcRoot, path);
-    const source = stripComments(readFileSync(path, 'utf8'));
-    return file.endsWith('.css') ? cssLiterals(file, source) : codeLiterals(file, source);
-  });
-}
-
-const isAllowed = (f: Finding, a: Allowed) => a.file === f.file && a.literal.toLowerCase() === f.literal.toLowerCase();
+const isAllowed = (f: Finding, a: Allowed) => a.file === f.file && a.literal.toLowerCase() === f.literal;
 
 /** Fixed-size `border-radius` values of 4px or more: corners belong to the palette's scale. */
 function cssRadii(file: string, css: string): Finding[] {
-  return cssValues(css)
+  return cssDeclarations(css)
     .filter(({ prop }) => /^border(-[a-z]+)*-radius$/.test(prop))
     .flatMap(({ line, value }) => {
       const text = collapse(value);
@@ -142,7 +93,7 @@ function cssRadii(file: string, css: string): Finding[] {
 
 function fixedRadii(): Finding[] {
   return shippedFiles(srcRoot, new Set(['.css'])).flatMap((path) =>
-    cssRadii(relative(srcRoot, path), stripComments(readFileSync(path, 'utf8'))),
+    cssRadii(relative(srcRoot, path), stripCssComments(readFileSync(path, 'utf8'))),
   );
 }
 
@@ -172,16 +123,21 @@ describe('the console paints no colour of its own (B29)', () => {
       '.d { border: 1px solid var(--danger, #d64545); }',
       '.e { color: white; }',
       ':root { --bh-step-0-bg: rgba(124, 92, 252, 0.14); }',
+      ".f { background-image: url(\"data:image/svg+xml,%3Csvg fill='%236b6b84'/%3E\"); }",
     ].join('\n');
-    expect(cssLiterals('x.css', css).map((f) => f.literal)).toEqual([
-      '#3fcf9e', 'rgba(124, 92, 252, 0.18)', 'hsl(250 90% 60%)', '#d64545', 'white', 'rgba(124, 92, 252, 0.14)',
+    expect(cssColourLiterals(css).map((f) => f.literal)).toEqual([
+      '#3fcf9e', 'rgba(124, 92, 252, 0.18)', 'hsl(250 90% 60%)', '#d64545', 'white', 'rgba(124, 92, 252, 0.14)', '#6b6b84',
     ]);
     const code = [
       "const MAP = { completed: '#3fcf9e' };",
       '<path fill="#fff" />',
-      "style={{ color: 'white', background: 'rgba(0, 0, 0, 0.5)' }}",
+      "const box = <div style={{ color: 'white', background: 'rgba(0, 0, 0, 0.5)' }} />;",
+      "const edge = { border: '1px solid #ddd', boxShadow: `0 0 0 ${w}px #abc` };",
+      '<p>Read https://example.com first</p>; <rect stroke="black" />',
     ].join('\n');
-    expect(codeLiterals('x.tsx', code).map((f) => f.literal)).toEqual(['#3fcf9e', '#fff', 'rgba(0, 0, 0, 0.5)', 'white']);
+    expect(codeColourLiterals(code, 'x.tsx').map((f) => `${f.line}:${f.literal}`)).toEqual([
+      '1:#3fcf9e', '2:#fff', '3:white', '3:rgba(0, 0, 0, 0.5)', '4:#ddd', '4:#abc', '5:black',
+    ]);
   });
 
   it('leaves tokens, keywords and names that are not colours alone', () => {
@@ -190,9 +146,9 @@ describe('the console paints no colour of its own (B29)', () => {
       '.tricolor .white { white-space: nowrap; border-color: currentColor; }',
       '#root:hover { outline: none; }',
     ].join('\n');
-    expect(cssLiterals('x.css', css)).toEqual([]);
-    const code = "const a = '#main'; this.#add(); const c = { color: 'var(--success)' };";
-    expect(codeLiterals('x.tsx', code)).toEqual([]);
+    expect(cssColourLiterals(css)).toEqual([]);
+    const code = "const a = '#main'; this.#add(); const c = { color: 'var(--success)' }; const t = 'Black Friday';";
+    expect(codeColourLiterals(code, 'x.tsx')).toEqual([]);
   });
 });
 

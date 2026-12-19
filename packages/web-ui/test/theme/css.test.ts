@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   BRAND_STYLE_ID,
+  DISABLED_STYLE_ATTR,
   PALETTES,
   PALETTE_STYLE_ID,
   TOKEN_NAMES,
@@ -151,5 +152,26 @@ describe('applyPalette', () => {
   it('refuses an unknown palette and writes nothing', () => {
     expect(() => applyPalette('neon')).toThrow(/Unknown palette/);
     expect(document.getElementById(PALETTE_STYLE_ID)).toBeNull();
+  });
+
+  it('keeps the copy index.html inlined, in its place before the brand, without rewriting it', () => {
+    // As the build leaves the head (theme/prepaint.ts): the palette inlined, then the brand's.
+    document.head.innerHTML = `<style id="${PALETTE_STYLE_ID}">${paletteCss(PALETTES.newsprint)}</style>`;
+    const inlined = document.getElementById(PALETTE_STYLE_ID)!;
+    const text = inlined.firstChild;
+    const brand = document.createElement('style');
+    brand.id = BRAND_STYLE_ID;
+    document.head.appendChild(brand);
+    applyPalette('newsprint');
+    expect(document.getElementById(PALETTE_STYLE_ID)).toBe(inlined);
+    expect(inlined.firstChild, 'the same text node: not rewritten').toBe(text);
+    expect([...document.head.querySelectorAll('style')].map((s) => s.id)).toEqual([PALETTE_STYLE_ID, BRAND_STYLE_ID]);
+  });
+
+  it("puts the palette's disabled style on <html>", () => {
+    applyPalette('newsprint');
+    expect(document.documentElement.getAttribute(DISABLED_STYLE_ATTR)).toBe('quiet');
+    applyPalette('classic');
+    expect(document.documentElement.getAttribute(DISABLED_STYLE_ATTR)).toBe('fade');
   });
 });

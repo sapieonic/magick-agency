@@ -25,7 +25,8 @@
  * 2. OVERRIDE (OVERRIDES): a short per-palette list of exact values. Only classic has one: the
  *    app's colours before B29, value for value, so rolling back is still one word.
  * 3. VERIFY: every pair the app draws text with is checked at 4.5:1 (each label on its fill, each
- *    status colour and live on its own tint over the page and a card); a failure stops the run
+ *    status colour and live on its own tint over the page and a card, each station state's ink on
+ *    its band and its deep colour on a card and on its tint); a failure stops the run
  *    and names the pair, so the palette is fixed at the source (the web's contrast test checks the
  *    same pairs, and the app's own test checks them again).
  *
@@ -77,6 +78,7 @@ export const APP_TOKEN_FIELDS = [
   ['border', 'border'],
   ['borderStrong', 'border-strong'],
   ['borderFocus', 'border-focus'],
+  ['scrim', 'scrim'],
 ];
 
 /** `StateTokens`' `StateColors` fields, Dart name ← the web's `st-<name>` stem. */
@@ -137,6 +139,7 @@ export const OVERRIDES = {
       dangerDeep: '#c83c3c',
       onDanger: '#ffffff',
       recording: '#ff6b6b',
+      scrim: '#050508cc',
     },
     light: {
       live: '#ad4804',
@@ -147,6 +150,7 @@ export const OVERRIDES = {
       danger: '#be3440',
       dangerDeep: '#be3440',
       recording: '#ff6b6b',
+      scrim: '#050508cc',
     },
   },
 };
@@ -277,6 +281,12 @@ function verify(id, mode, app, state) {
     ['onStop on stop', state.onStop.color, [state.stop.color]],
     ...TINT_TEXT_PAIRS.map(([text, tint]) => [
       `${text} on ${tint}`, c(text), [c('bgPrimary'), c('bgSecondary')].map((g) => alphaBlend(c(tint), g)),
+    ]),
+    // The station's states (AS1): the band's ink on the band, the deep colour on a card and on
+    // its own tint.
+    ...STATE_TONES.flatMap(([f]) => [
+      [`${f}.ink on ${f}.band`, state[f].ink.color, [state[f].band.color]],
+      [`${f}.deep on bgSecondary and ${f}.soft`, state[f].deep.color, [c('bgSecondary'), state[f].soft.color]],
     ]),
   ];
   for (const [what, fg, grounds] of pairs) {

@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { SA_DEFAULT_THEME, SA_THEME_CHOICE_KEY } from './themeChoice';
 
 /**
  * The super-admin console's theme (AS14): light unless the operator chose dark here. The tokens
@@ -12,7 +13,7 @@ import { useCallback, useState } from 'react';
  */
 export type Theme = 'light' | 'dark';
 
-export const SA_THEME_CHOICE_KEY = 'magick-agency-super-admin-theme-choice';
+export { SA_THEME_CHOICE_KEY };
 
 /** The operator's saved choice, or null when they never chose (or storage cannot be read). */
 export function readThemeChoice(): Theme | null {
@@ -26,7 +27,7 @@ export function readThemeChoice(): Theme | null {
 
 /** The theme a page opens in: the saved choice, else light. */
 export function initialTheme(): Theme {
-  return readThemeChoice() ?? 'light';
+  return readThemeChoice() ?? SA_DEFAULT_THEME;
 }
 
 /** Put `theme` on the document (`<html data-theme>`). */

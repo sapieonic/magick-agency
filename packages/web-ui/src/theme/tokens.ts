@@ -117,6 +117,15 @@ export const TOKEN_GROUPS = {
    */
   border: ['border', 'border-light', 'border-strong', 'border-focus'],
   /**
+   * The secondary button (`.btn-secondary`, and the few module buttons drawn as one: the campaign
+   * header's actions, History), so every secondary action on screen has one look.
+   * - `button-secondary-bg`: its ground; `button-secondary-text` its label (4.5:1 on that ground);
+   *   `button-secondary-border` its 1px edge;
+   * - `button-secondary-hover-bg`: its ground under the pointer (the label turns `text-primary`).
+   * Each is usually a `var()` of a ground, text or border token.
+   */
+  control: ['button-secondary-bg', 'button-secondary-text', 'button-secondary-border', 'button-secondary-hover-bg'],
+  /**
    * Categorical colours, kept apart from `live` and the status colours, so "orange the series" and
    * "orange the signal" never collapse.
    * - `series-1`, `series-2`, `series-3`: an ordered set for up to three things drawn side by side
@@ -183,11 +192,22 @@ export type Tokens = Readonly<Record<TokenName, string>>;
  */
 export type Elevation = 'flat' | 'soft' | 'glow';
 
+/**
+ * How a disabled control looks.
+ * `fade`: the control as it is, at 40% opacity (classic); `quiet`: a filled control loses its
+ * fill and reads as a blank: the tertiary ground, muted text and a plain rule, at full opacity, so
+ * its label stays legible (4.5:1, `text-muted` on `bg-tertiary`) while it plainly does nothing.
+ * `applyPalette` puts it on `<html data-disabled-style>`, which `global.css` and the station's
+ * buttons read.
+ */
+export type DisabledStyle = 'fade' | 'quiet';
+
 /** A palette's non-colour character. */
 export interface PaletteShape {
   /** Base corner radius in px; `--radius-lg`, `-xl`, `-2xl` are ×1.5, ×2, ×2.5 of it. */
   readonly radius: number;
   readonly elevation: Elevation;
+  readonly disabled: DisabledStyle;
 }
 
 /**

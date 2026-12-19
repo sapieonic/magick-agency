@@ -394,7 +394,7 @@ export function BreakCard({
         <span className={`${styles.pulse} ${styles.pulseSm}`} aria-hidden="true">{over ? <TriangleAlert size={56} /> : <StationTileIcon icon={icon} size={56} />}</span>
         {label ? <h2>{label}</h2> : null}
         <div className={styles.clock} data-over={over ? 'true' : undefined}>
-          <span className={styles.num} data-testid="break-elapsed">{elapsedMs === null ? '—' : runningClock(used)}</span>
+          <span className={styles.num} data-testid="break-elapsed" data-empty={elapsedMs === null ? 'true' : undefined}>{elapsedMs === null ? '—' : runningClock(used)}</span>
           {limitMinutes ? <span>/ {runningClock(limitMinutes * 60_000)}</span> : null}
         </div>
         {pct !== null ? (

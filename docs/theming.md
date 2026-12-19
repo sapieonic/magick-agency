@@ -22,6 +22,8 @@ packages/web-ui/src/theme/
   derive.ts            what is derived, not stored: the radius scale, the accent glow, withAlpha,
                        shade (a brand accent's pressed edge).
   css.ts               paletteCss(palette) → CSS text; applyPalette(id) → <style id="palette">.
+  prepaint.ts          prepaintTags(): the palette and a theme script for index.html (§6);
+                       `@magick-agency/web-ui/theme/prepaint`, used by the apps' vite configs.
   index.ts             the public entry, `@magick-agency/web-ui/theme`.
 ```
 
@@ -32,7 +34,9 @@ At start-up each app's `main.tsx` calls `applyPalette(id)` before the first rend
 - the super-admin console with `DEFAULT_PALETTE_ID` (it has no brand packs).
 
 `applyPalette` writes `paletteCss(palette)` into `<style id="palette">` in `<head>`, reusing it on
-a second call (so a later palette switch is one more call). The CSS is:
+a second call (so a later palette switch is one more call), and puts the palette's
+`shape.disabled` on `<html data-disabled-style>`. The build has already inlined the same
+`<style>` into `index.html` (§6), which `applyPalette` keeps as it is. The CSS is:
 
 ```css
 :root{--radius:4px;--radius-lg:6px;…;--bg-primary:#0d0d0d;…;--shadow-glow:…}   /* dark */
@@ -59,14 +63,24 @@ colour it is (the chart series are the one exception, named by hue as a legend n
 | live | `live`, `live-subtle`, `live-faint`, `live-glow`, `live-gradient`, `live-fill`, `on-live` | what the platform is DOING: live dots, progress while dialling, live rows, the listen meter. `live` as a dot or text on the page; `live-fill` with `on-live` a live chip |
 | status | `success`, `warning`, `danger`, `info` and their `-subtle`; `danger-border`; `danger-fill`, `danger-fill-hover`, `on-danger`; `success-fill`, `on-success` | status, validation, errors; luminance-matched. Each status colour is TEXT: 4.5:1 on a card, and on its own `-subtle` tint over the page and over a card (badges, banners, the app's call bands). A filled status control never takes the text colour: `danger-fill` (and its hover) with `on-danger` for a filled destructive control or count, `success-fill` with `on-success` for a filled go-ahead (Start campaign) |
 | border | `border`, `border-light`, `border-strong`, `border-focus` | rules, row lines, strong edges, focus |
+| control | `button-secondary-bg`, `button-secondary-text`, `button-secondary-border`, `button-secondary-hover-bg` | the secondary button (`.btn-secondary`, and the module buttons drawn as one: the campaign header's actions, History), so every secondary action has one look: classic a grey tray with a hairline, Newsprint paper with an ink rule, grey under the pointer |
 | chart | `series-1`, `series-2`, `series-3`; `teal`, `orange` | `series-1..3` an ordered set for up to three things side by side (Compare agents' agent slots: blue, orange, aqua), checked together for colour blindness (CP1, `compare-agents.md`): a palette copies the set whole or validates a new set of three, never retunes one; `teal` and `orange` named categories and series |
 | elevation | `shadow-sm`, `shadow-md`, `shadow-lg`, `scrim` | neutral shadows for what floats; `scrim` the wash over the page behind a dialog, a drawer or the phone menu (a lighter one is `color-mix(in srgb, var(--scrim) 75%, transparent)`) |
-| station | `st-<state>`, `-ink`, `-soft`, `-deep` for nine states; `st-go`, `st-stop` with their `-ink` (the label) and `-shadow` (the pressed edge); `st-break-shadow`; `st-recording` | the agent station's states (AS1); `st-recording` the "Recorded" dot on the on-call band, one colour in both themes as the band is. Today the same in every palette |
+| station | `st-<state>`, `-ink`, `-soft`, `-deep` for nine states; `st-go`, `st-stop` with their `-ink` (the label) and `-shadow` (the pressed edge); `st-break-shadow`; `st-recording` | the agent station's states (AS1); `st-recording` the "Recorded" dot on the on-call band, one colour in both themes as the band is. Each palette sets its own (Newsprint's since 2026-12-19, AS1's amendment): bands and inks one value in both themes, `-soft` and `-deep` per theme |
 
 Derived by the emitter, not stored: `--radius`, `--radius-lg`, `--radius-xl`, `--radius-2xl` (from
 `shape.radius`, ×1, ×1.5, ×2, ×2.5) and `--shadow-glow`, `--shadow-glow-strong` (from
 `shape.elevation` and `accent-fill`: an accent-tinted shadow for `glow`, the neutral shadows for
 `soft`, nothing for `flat`).
+
+`shape.disabled` says how a disabled control looks: `fade` (classic) leaves the control as it is
+at 40% opacity (`button:disabled` in `global.css`); `quiet` (Newsprint) takes the fill away
+instead, so the label stays legible: the tertiary ground, `text-muted` (4.5:1 on it) and a plain
+rule, at full opacity. `applyPalette` (and the inline script, §6) put it on
+`<html data-disabled-style>`; `global.css` restyles `.btn-primary`, `.btn-secondary` and
+`.btn-danger` under `[data-disabled-style='quiet']`, weighted to beat a module's own fill (Start
+campaign), and the station's buttons (`Station.module.css`) do the same for theirs. A plain
+`button:disabled` with no button class still fades in every palette.
 
 Rules a value must keep:
 
@@ -102,8 +116,14 @@ No app paints a colour of its own. Each guard below fails a change that does:
   what it reads): `packages/web-ui/test/noColourLiterals.test.ts` (the palettes themselves left
   out), `apps/super-admin/src/__tests__/noColourLiterals.test.ts` and
   `apps/console/src/__tests__/colourLiterals.test.ts` (which also refuses a fixed `border-radius`
-  of 4px or more). A hex, `rgb()`/`hsl()`, or a named colour in a colour property fails, and so a
-  gradient or a `color-mix()` built with one. Each has an `ALLOWED` list, exact both ways, with a
+  of 4px or more). All three ask one scanner what a literal is,
+  `@magick-agency/web-ui/testing/colourScan` (its own cases are in web-ui's guard): a hex or
+  `rgb()`/`hsl()` anywhere in a CSS value or in a string or template in code (`'1px solid #ddd'`),
+  data URIs decoded first; a named colour in a CSS value, or in code as a colour key's value
+  (`color: 'white'`, `fill="black"`, `el.style.color = …`) or in a colour property inside a CSS
+  string. Code is read with the TypeScript parser, so comments, JSX text, URLs and regular
+  expressions never hide or fake a string. A gradient or a `color-mix()` built with a literal
+  fails with it. Each has an `ALLOWED` list, exact both ways, with a
   reason per entry; what is left is not a palette's: the India tricolour and its hairline, the
   black of an SVG or `mask-image` used only for its alpha, and Google's own logo. The super-admin
   console's list is empty.
@@ -114,14 +134,16 @@ No app paints a colour of its own. Each guard below fails a change that does:
   does not have, does not compile.
 - `packages/web-ui/test/theme/palettes.test.ts`: every palette × theme has every token and nothing
   else (at run time too); image tokens stay images; `var()` reads only contract tokens; live is not
-  the orange series; every file in `palettes/` is registered under its own id; Newsprint is flat and
-  keeps AS1's station colours; the palette files import only types, and plain `node` loads the
+  the orange series; every file in `palettes/` is registered under its own id; Newsprint is flat; its station
+  bands, inks and buttons are one value in both themes (AS1), On call and What happened? are Live
+  floor's info and accent, and each state differs from its neighbours in the flow by 10 L\* or more; the palette files import only types, and plain `node` loads the
   registry to the same values; Newsprint keeps classic's CP1 chart series.
 - `test/theme/contrast.test.ts`: WCAG contrast for the pairs that carry meaning (text on every
   ground, accent text on the surfaces, `on-accent` on `accent-fill`, `on-live` on `live-fill`,
   live on the page, each status on a card and on its own tint over the page and over a card,
   `on-danger` on `danger-fill` and `danger-fill-hover`, `on-success` on `success-fill`,
-  `st-go-ink` on `st-go`, `st-stop-ink` on `st-stop`) at 4.5:1. A palette meets them all unless the test's
+  `st-go-ink` on `st-go`, `st-stop-ink` on `st-stop`, `st-break-ink` on `st-break`, and for each
+  station state its ink on its band and its `-deep` on a card and on its `-soft`) at 4.5:1. A palette meets them all unless the test's
   `KNOWN_SHORTFALLS` lists the pair, and that list is exact both ways. Only classic has entries.
 - `test/theme/css.test.ts`: the emitted CSS (both blocks, every token, order, radius, glow),
   `applyPalette` (idempotent, before the brand's `<style>`, refuses an unknown id), and that
@@ -134,7 +156,8 @@ No app paints a colour of its own. Each guard below fails a change that does:
 1. Copy `palettes/newsprint.ts` to `palettes/<id>.ts`; set `id`, `name`, `description`, `shape`,
    and every value in `dark` and `light`. Import only `type Palette`.
    Keep `series-1..3` as they are unless you validate a new set of three for colour blindness
-   (CP1), and the station's `st-*` as AS1 rules them.
+   (CP1), and give the station's `st-*` as AS1 rules them: one colour per state, band and ink the same in
+   both themes, neighbours in the flow apart by lightness (Newsprint's comment says how its set was chosen).
 2. Add it to `PALETTES` in `palettes/index.ts`.
 3. Run `pnpm test` in `packages/web-ui`: the contrast test names any pair under 4.5:1. Fix the
    values; a new palette gets no `KNOWN_SHORTFALLS` entry.
@@ -170,11 +193,29 @@ A brand that states none of these overrides nothing (the shipped `magick-agency`
 
 ## 6. Before the first paint
 
-`applyPalette` runs from `main.tsx`, the same moment `applyTheme` already ran, before React renders.
-Until the module script runs the page has no colours of its own: the browser paints its own canvas
-in the `color-scheme` of `global.css` (dark), as before this change. Neither `index.html` carries a
-`theme-color` meta, an inline style or a pre-render theme script. A pre-render script that sets
-`data-theme` and the palette from `index.html` would remove that first frame; it is not built.
+The page is painted in the right colours before any module runs. Each app's `vite.config.ts` adds
+a small plugin (`apps/console/src/brand/prepaint.ts`, `apps/super-admin/src/prepaint.ts`) whose
+`transformIndexHtml` returns `prepaintTags()` (`packages/web-ui/src/theme/prepaint.ts`), so the
+built `index.html` (and the dev server's) carries, at the end of `<head>`:
+
+- `<script id="theme-prepaint">`: a few lines that put the stored theme on `<html data-theme>`,
+  read from the same `localStorage` key the app reads (console `magick-agency-theme-choice`,
+  super-admin `magick-agency-super-admin-theme-choice`; nothing stored, a value that is not a
+  theme, or storage that throws, gives the app's default, light), and the palette's
+  `data-disabled-style`. The keys and defaults live in `themeChoice.ts` beside each app's theme
+  code, so the script and the app read one source; each app's `prepaint` test runs the script
+  against `initialTheme()` for every stored state.
+- `<style id="palette">`: `paletteCss()` of the app's palette (the console's brand pack's,
+  super-admin's `DEFAULT_PALETTE_ID`). `applyPalette` at start-up finds it and keeps it (no
+  rewrite when the text is the same), so the console's brand `<style>` still comes after it.
+
+`main.tsx` still calls `applyPalette` and `applyTheme` before the first render (the same answers),
+so a page served without the inlined tags (a test, an old cached `index.html`) is unchanged.
+
+**Content-Security-Policy.** None is sent today (`docker/nginx.conf` sets no CSP header, nor does
+the server for these pages). A policy that forbids inline script and style must allow these two
+tags by hash: `'sha256-…'` of each tag's text, which changes only when the palette or the
+`prepaintTags` options do.
 
 ## 7. The mobile app
 
@@ -215,8 +256,9 @@ The fills the app labels are the web's: `dangerDeep` is `danger-fill` with `onDa
 on it, Material's `error` / `onError`. Tokens no Dart field names are not emitted: the images
 (`*-gradient`, `page-wash`, `gradient-surface`, `button-primary-bg`, `wordmark-gradient`), the
 glows, `live-faint`, `danger-border`, `danger-fill-hover`, `success-fill`, `on-success`,
-`accent-fill-shadow`, `border-light`, the chart series, the shadows, `scrim` and
-`st-break-shadow`. A mapped value must be one colour (hex, `rgb()`/`rgba()`, a solid
+`accent-fill-shadow`, `border-light`, the chart series, the shadows and
+`st-break-shadow`. `scrim` is mapped (`AppTokens.scrim`, Material's `scrim`); Material's `shadow` stays
+black. A mapped value must be one colour (hex, `rgb()`/`rgba()`, a solid
 `linear-gradient(c, c)`, or `var(--token)`), or the run fails naming the token. Every generated
 line says where its value came from (the token, or `override`).
 
@@ -229,21 +271,24 @@ The app keeps the contract's text/fill split: `accent` (text, lines, focus) and 
 pair (the web's contrast test checks the same status-on-tint pairs), so the script moves no value:
 it checks every pair the app fills (`onAccent` on `accentFill`, `onDanger` on `dangerDeep`,
 `onLive` on `liveFill`, `onGo` on go and `onStop` on stop, each status and live on its tint over
-the page and over a card) and refuses a palette that fails, naming the pair; fix the palette. The
+the page and over a card, each station state's ink on its band and its deep colour on a card and on
+its tint) and refuses a palette that fails, naming the pair; fix the palette. The
 app's `test/features/station/station_contrast_test.dart` checks the same pairs and the station's
 states for every palette in the registry, in both themes.
 
 **Overrides.** `OVERRIDES` in the script holds exact values per palette and theme, applied last.
 Only classic has any: the app's colours before B29 (some deeper than the web's: light `success`,
-`warning`, `danger` and `live`, the danger fill under white, the "Recorded" dot), so classic
-generates the old app value for value. A new palette gets none; fix its source instead.
+`warning`, `danger` and `live`, the danger fill under white, the "Recorded" dot, the scrim), so
+classic generates the old app value for value. A new palette gets none; fix its source instead.
 
 **Shape.** `Radii` is the palette's radius scale, as on the web: `sm`, `md`, `lg`, `xl` are ×1,
 ×1.5, ×2, ×2.5 of `shape.radius` (classic 8 / 12 / 16 / 20, Newsprint 4 / 6 / 8 / 10); `pill`
 stays round. `buildTheme` reads the elevation: a `glow` palette keeps Material's accent-tinted
 raised surfaces; `soft` and `flat` paint surfaces their own colour (`surfaceTint` transparent); a
 `flat` palette, which has no shadow to lift anything, rules its text fields and dialogs in
-`borderStrong`. Buttons are flat (no elevation) in every palette. Where Material would draw
+`borderStrong`. Buttons are flat (no elevation) in every palette. Material's `secondary` is the palette's ink (`textPrimary`, `bgPrimary` on it) and
+`secondaryContainer` the grey tray (`bgTertiary`, `textPrimary` on it): opaque in every palette (it
+was live's fill, a translucent lime in dark Newsprint). Where Material would draw
 `primary` as text (a focused field's label and cursor, a selected list tile, today in the date
 picker), the theme names `accent`.
 

@@ -69,6 +69,9 @@ test('a value comes from its token unless an override says otherwise, and says s
   // Newsprint's dark danger is coral text; its fill is a pigment red that carries its own label.
   assert.deepEqual([cssHex(np.app.dangerDeep.color), np.app.dangerDeep.from], ['#d7193a', 'danger-fill']);
   assert.ok(contrast(np.app.onDanger.color, np.app.dangerDeep.color) >= 4.5);
+  // The scrim is the palette's (Material's `scrim`); classic keeps the app's old wash by override.
+  assert.deepEqual([cssHex(np.app.scrim.color), np.app.scrim.from], ['#00000099', 'scrim']);
+  assert.equal(cssHex(buildTheme(PALETTES.classic, 'light').app.scrim.color), '#050508cc');
   // The recording dot is the same in both themes, as the band is.
   assert.equal(cssHex(np.state.recording.color), cssHex(buildTheme(PALETTES.newsprint, 'light').state.recording.color));
 });
@@ -106,6 +109,8 @@ test('a palette whose fill or tint pair fails is refused, naming the pair', () =
   assert.throws(() => buildTheme(broken({ 'accent-fill': '#8fa2ff' }), 'light'), /broken\.light: onAccent on accentFill/);
   assert.throws(() => buildTheme(broken({ 'danger-fill': '#ff5a6a' }), 'light'), /broken\.light: onDanger on dangerDeep/);
   assert.throws(() => buildTheme(broken({ 'st-stop-ink': '#c8102e' }), 'light'), /broken\.light: onStop on stop/);
+  assert.throws(() => buildTheme(broken({ 'st-happened-ink': '#3352ff' }), 'light'), /broken\.light: happened\.ink on happened\.band/);
+  assert.throws(() => buildTheme(broken({ 'st-coming-deep': '#c5ff2e' }), 'light'), /broken\.light: coming\.deep on bgSecondary and coming\.soft/);
   // Newsprint's light success before it was fixed at the source: 4.25:1 on its tint over the page.
   assert.throws(
     () => buildTheme(broken({ success: '#127a45', 'success-subtle': 'rgba(18, 122, 69, 0.1)' }), 'light'),

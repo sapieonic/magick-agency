@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { codeColourLiterals, colourLiterals, cssColourLiterals } from '../src/testing/colourScan.ts';
 
 /**
  * No colour of its own (B29, docs/theming.md): every colour this package paints comes from the
@@ -13,8 +14,10 @@ import { describe, expect, it } from 'vitest';
  * cannot follow a token) is caught too.
  *
  * Scanned: every `.css` under `src/` (`global.css` and the components' CSS modules) and every
- * `.ts`/`.tsx` under `src/` (string literals only: inline `style` props and anything built into
- * one), comments stripped (a comment may name a colour).
+ * `.ts`/`.tsx` under `src/` (string and template literals only: inline `style` props and anything
+ * built into one), comments out (a comment may name a colour). What counts as a literal is the
+ * shared scanner's, `src/testing/colourScan.ts` (the apps' guards use it too); its own cases are
+ * at the end of this file.
  *
  * Not scanned, by design: `src/theme/palettes/`. A palette file IS the colour data, plain literals
  * by definition (the contract and its own tests in `test/theme/` check it); everything else reads
@@ -70,12 +73,6 @@ const ALLOWED: readonly Allowed[] = [
   },
 ];
 
-const HEX = /(?<![\w&-])#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{3,4})(?![\w-])/gi;
-const FN = /\b(?:rgba?|hsla?)\([^)]*\)/gi;
-const NAMED = /(?<![\w-])(?:white|black|red|green|blue|yellow|orange|purple|violet|pink|gr[ae]y|silver|gold|navy|teal|cyan|magenta|lime|olive|maroon|indigo)(?![\w-])/gi;
-/** CSS properties whose value is (or carries) a colour, where a named colour is a literal. */
-const COLOUR_PROP = /(?:^|-)(?:color|background|border|outline|shadow|fill|stroke|caret|decoration|column-rule)/i;
-
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
@@ -87,94 +84,10 @@ function walk(dir: string): string[] {
   });
 }
 
-/** Comments out, line breaks kept; for TS also returns only string literal contents. */
-function stripCssComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ''));
-}
-
-/** The contents of every string literal in a TS/TSX source, comments ignored. */
-function tsStrings(source: string): string[] {
-  const out: string[] = [];
-  let i = 0;
-  let cur: string | null = null;
-  let quote = '';
-  while (i < source.length) {
-    const ch = source[i]!;
-    const pair = source.slice(i, i + 2);
-    if (cur === null) {
-      if (pair === '//') {
-        const nl = source.indexOf('\n', i);
-        i = nl === -1 ? source.length : nl;
-        continue;
-      }
-      if (pair === '/*') {
-        const end = source.indexOf('*/', i + 2);
-        i = end === -1 ? source.length : end + 2;
-        continue;
-      }
-      if (ch === "'" || ch === '"' || ch === '`') {
-        cur = '';
-        quote = ch;
-      }
-      i += 1;
-      continue;
-    }
-    if (ch === '\\') {
-      cur += source.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-    if (ch === quote || (ch === '\n' && quote !== '`')) {
-      out.push(cur);
-      cur = null;
-    } else cur += ch;
-    i += 1;
-  }
-  return out;
-}
-
-/** Data URIs decoded (`%23` → `#`), so a colour baked into an inline SVG is visible. */
-function decodeDataUris(text: string): string {
-  const decode = (uri: string) => {
-    try {
-      return decodeURIComponent(uri);
-    } catch {
-      return uri;
-    }
-  };
-  return text
-    .replace(/url\(\s*(["'])(data:[\s\S]*?)\1\s*\)/g, (_m, q: string, uri: string) => `url(${q}${decode(uri)}${q})`)
-    .replace(/url\(\s*(data:[^)"']*)\)/g, (_m, uri: string) => `url(${decode(uri)})`)
-    .replace(/^data:[\s\S]*$/, decode);
-}
-
-function literalsInCss(css: string): string[] {
-  const text = decodeDataUris(stripCssComments(css));
-  const found = [...text.matchAll(HEX), ...text.matchAll(FN)].map((m) => m[0]);
-  for (const decl of text.matchAll(/([a-z-]+)\s*:\s*([^;{}]+)/gi)) {
-    if (!COLOUR_PROP.test(decl[1]!) || decl[1]!.startsWith('--')) continue;
-    // A named colour in a colour property, outside any url(): `color: white`, `border: 1px solid black`.
-    const value = decl[2]!.replace(/url\([^)]*\)/g, '');
-    found.push(...[...value.matchAll(NAMED)].map((m) => m[0]));
-  }
-  return found;
-}
-
-function literalsInTs(source: string): string[] {
-  return tsStrings(source).flatMap((s) => {
-    const text = decodeDataUris(s);
-    // A colour function whose channels are interpolated (`rgba(${r}, …)`, `withAlpha` in
-    // `theme/derive.ts`) is computed from palette data, not a literal.
-    return [...text.matchAll(HEX), ...text.matchAll(FN)].map((m) => m[0]).filter((l) => !l.includes('${'));
-  });
-}
-
-function scan(root: string, files: string[]): Array<{ file: string; literal: string }> {
+function scan(root: string, files: string[]): Array<{ file: string; line: number; literal: string }> {
   return files.flatMap((path) => {
-    const source = readFileSync(path, 'utf8');
     const file = relative(root, path).split(sep).join('/');
-    const literals = extname(path) === '.css' ? literalsInCss(source) : literalsInTs(source);
-    return literals.map((l) => ({ file, literal: l.toLowerCase().replace(/\s+/g, ' ').replace(/\(\s*/, '(').replace(/\s*,\s*/g, ', ') }));
+    return colourLiterals(path, readFileSync(path, 'utf8')).map((h) => ({ file, line: h.line, literal: h.literal }));
   });
 }
 
@@ -192,7 +105,7 @@ describe('no colour literals outside the palettes', () => {
   });
 
   it('paints every colour through a token (or an allowed literal, with its reason)', () => {
-    const bad = found.filter((f) => !isAllowed(f));
+    const bad = found.filter((f) => !isAllowed(f)).map((f) => `${f.file}:${f.line} ${f.literal}`);
     expect(bad, 'use a palette token (var(--…)); a literal that is not a palette\'s goes in ALLOWED with a reason').toEqual([]);
   });
 
@@ -206,7 +119,7 @@ describe('no colour literals outside the palettes', () => {
   });
 });
 
-describe('the scanner itself', () => {
+describe('the scanner itself (src/testing/colourScan.ts)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'colour-scan-'));
   const at = (name: string, body: string) => {
     const path = join(dir, name);
@@ -214,6 +127,8 @@ describe('the scanner itself', () => {
     writeFileSync(path, body);
     return path;
   };
+  const css = (text: string) => cssColourLiterals(text).map((h) => h.literal);
+  const code = (text: string) => codeColourLiterals(text, 'x.tsx').map((h) => h.literal);
 
   it('finds each kind of literal, and passes tokens, comments and `white-space`', () => {
     const files = [
@@ -231,16 +146,51 @@ describe('the scanner itself', () => {
         "const ok = { color: 'var(--text-muted)', href: '#main', made: `rgba(${r}, ${g}, ${b}, 0.2)` };",
       ].join('\n')),
     ];
-    const lits = scan(dir, files).map((f) => `${f.file} ${f.literal}`).sort();
+    const lits = scan(dir, files).map((f) => `${f.file}:${f.line} ${f.literal}`).sort();
     expect(lits).toEqual([
-      'a.module.css #6b6b84',
-      'a.module.css #fff',
-      'a.module.css hsl(250 90% 60%)',
-      'a.module.css rgba(1, 2, 3, 0.5)',
-      'a.module.css white',
-      'b.tsx #abcdef',
-      'b.tsx rgb(0 0 0 / 50%)',
+      'a.module.css:2 #fff',
+      'a.module.css:2 rgba(1, 2, 3, 0.5)',
+      'a.module.css:3 hsl(250 90% 60%)',
+      'a.module.css:4 white',
+      'a.module.css:5 #6b6b84',
+      'b.tsx:2 #abcdef',
+      'b.tsx:2 rgb(0 0 0 / 50%)',
     ]);
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds a hex inside a longer string or a template, not only a whole-string one', () => {
+    expect(code("const b = { border: '1px solid #ddd' };")).toEqual(['#ddd']);
+    expect(code('const s = `0 0 0 ${w}px #3fcf9e`;')).toEqual(['#3fcf9e']);
+    expect(code('const g = `linear-gradient(${a}, rgba(0, 0, 0, 0.4))`;')).toEqual(['rgba(0, 0, 0, 0.4)']);
+  });
+
+  it('finds a named colour in a colour key, a JSX attribute, an assignment and a CSS string', () => {
+    expect(code("const s = { color: 'white' };")).toEqual(['white']);
+    expect(code("const s = { borderColor: on ? 'black' : 'var(--border)' };")).toEqual(['black']);
+    expect(code("const s = { border: '1px solid red' };")).toEqual(['red']);
+    expect(code('const p = <path fill="black" stroke={"white"} />;')).toEqual(['black', 'white']);
+    expect(code("el.style.backgroundColor = 'navy';")).toEqual(['navy']);
+    expect(code('const c = `color: white; padding: 4px;`;')).toEqual(['white']);
+  });
+
+  it('decodes a data URI in a stylesheet and in code', () => {
+    expect(css(".a { mask: url(data:image/svg+xml,%3Csvg%20stroke='%23ff0000'/%3E); }")).toEqual(['#ff0000']);
+    expect(code("const u = 'data:image/svg+xml,%3Csvg fill=%22%23abc%22/%3E';")).toEqual(['#abc']);
+  });
+
+  it('is not thrown by `//` in JSX text or a URL, nor by quotes in a regular expression', () => {
+    expect(code('const a = <p>See https://example.com/x</p>; const b = <path fill="#fff" />;')).toEqual(['#fff']);
+    expect(code('const a = <p>and / or // either</p>; const c = { color: \'#123\' };')).toEqual(['#123']);
+    expect(code("const q = /['\"`]/g; const c = '#123456'; const r = /\\/'/;")).toEqual(['#123456']);
+  });
+
+  it('leaves tokens, keywords, anchors, prose and names that are not colours alone', () => {
+    expect(css('.a { color: var(--teal); background: color-mix(in srgb, var(--accent-fill) 14%, transparent); }')).toEqual([]);
+    expect(css(".tricolor .white { white-space: nowrap; font-family: 'Black Ops'; }")).toEqual([]);
+    expect(css('#fff:hover { outline: none; }')).toEqual([]);
+    expect(code("const a = '#main'; this.#add(); const c = { color: 'var(--success)' };")).toEqual([]);
+    expect(code("const label = 'Black Friday'; const note = 'Note: green light'; const cls = <p className=\"white\" />;")).toEqual([]);
+    expect(code('// color: white and #fff in a comment\n/* rgba(0, 0, 0, 1) */')).toEqual([]);
   });
 });

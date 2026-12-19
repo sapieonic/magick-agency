@@ -58,8 +58,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text-secondary);
-  /* Render the native picker chrome dark to match the app shell. */
-  color-scheme: dark;
+  /* The native picker's chrome follows the theme: `color-scheme` is inherited from the root,
+     which global.css sets per theme (a fixed `dark` here hid the picker's icon in light). */
 }
 
 .dateInput:focus {

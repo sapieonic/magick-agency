@@ -341,6 +341,16 @@
 .chipClose { display: inline-grid; place-items: center; width: 48px; height: 48px; margin: -6px -14px -6px 0; border: 0; border-radius: var(--radius); background: transparent; color: inherit; cursor: pointer; }
 .chipClose:hover, .chipClose:focus-visible { background: color-mix(in srgb, var(--st-break) 30%, transparent); }
 .btn[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; }
+/* In a `quiet` palette (`shape.disabled`, docs/theming.md; Newsprint) a button that cannot be
+   pressed yet loses its fill instead of fading it: a faded green "Save & next call" read about
+   1.5:1 on the dark page. The tertiary ground, the muted label (4.5:1) and a plain rule. */
+:global([data-disabled-style='quiet']) .btn[aria-disabled='true']:not(.btnQuiet) {
+  opacity: 1;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border-color: var(--border);
+  box-shadow: inset 0 0 0 2px var(--border);
+}
 .btn[data-shake='true'], .picks[data-shake='true'] { animation: stShake 0.35s; }
 @keyframes stShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
 .key {
@@ -542,7 +552,9 @@
 .pick[data-icon='thumbs_down'], .pick[data-icon='cross'] { --st-soft-c: var(--st-over-soft); --st-deep-c: var(--st-over-deep); }
 .pick[data-icon='no_voice'], .pick[data-icon='wrong_number'], .pick[data-icon='phone_missed'], .pick[data-icon='phone_busy'], .pick[data-icon='voicemail'], .pick[data-icon='dot'] { --st-soft-c: var(--bg-tertiary); --st-deep-c: var(--text-secondary); }
 .pickBreak { background: var(--st-break-soft); border-color: color-mix(in srgb, var(--st-break) 70%, transparent); }
-.pickBreak .pickIcon { background: color-mix(in srgb, var(--st-break) 45%, transparent); color: var(--st-break-deep); }
+/* The break's own band and ink, a pair read at 4.5:1 or more in every palette and theme: the
+   deep amber on a half-amber circle over the dark amber card read 2.5:1 in dark. */
+.pickBreak .pickIcon { background: var(--st-break); color: var(--st-break-ink); }
 .dncRow { margin-top: 14px; width: 100%; justify-content: center; border-color: var(--st-stop); color: var(--st-problem-deep); }
 
 /* ── Chips (follow-up answers) ── */
@@ -659,6 +671,9 @@
 .clock .num { font-size: 104px; line-height: 1; color: var(--text-primary); }
 .clock span { font-family: var(--font-display); font-size: 30px; font-weight: 700; color: var(--text-muted); }
 .clock[data-over='true'] .num { color: var(--st-over-deep); }
+/* No clock yet (the break's start not known): a quiet dash at label size, read as "nothing yet",
+   not a 104px rule that looks like a redaction bar. */
+.clock .num[data-empty='true'] { font-size: 30px; font-weight: 500; color: var(--text-muted); }
 
 /* ── Dialogs ── */
 .scrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); display: grid; place-items: center; padding: 24px; }

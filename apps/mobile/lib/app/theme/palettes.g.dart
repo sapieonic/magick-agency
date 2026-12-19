@@ -43,6 +43,7 @@ const classicPalette = AppPalette(
     border: Color(0x14FFFFFF), // border
     borderStrong: Color(0x24FFFFFF), // border-strong
     borderFocus: Color(0x807C5CFC), // border-focus
+    scrim: Color(0xCC050508), // override
   ),
   light: AppTokens(
     bgPrimary: Color(0xFFF5F6F8), // bg-primary
@@ -74,6 +75,7 @@ const classicPalette = AppPalette(
     border: Color(0x29545E7E), // border
     borderStrong: Color(0x3D545E7E), // border-strong
     borderFocus: Color(0x5C6A4DE4), // border-focus
+    scrim: Color(0xCC050508), // override
   ),
   darkStates: StateTokens(
     start: StateColors(
@@ -239,6 +241,7 @@ const newsprintPalette = AppPalette(
     border: Color(0x1FFFFFFF), // border
     borderStrong: Color(0x4DFFFFFF), // border-strong
     borderFocus: Color(0xFF8FA2FF), // border-focus
+    scrim: Color(0x99000000), // scrim
   ),
   light: AppTokens(
     bgPrimary: Color(0xFFF3F3F0), // bg-primary
@@ -270,132 +273,133 @@ const newsprintPalette = AppPalette(
     border: Color(0x24000000), // border
     borderStrong: Color(0x8C0D0D0D), // border-strong
     borderFocus: Color(0xFF1F3BD6), // border-focus
+    scrim: Color(0x730D0D0D), // scrim
   ),
   darkStates: StateTokens(
     start: StateColors(
-      band: Color(0xFF2D3047),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF23253A),
-      deep: Color(0xFFC9CBE0),
+      band: Color(0xFFD9D9D4),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFF222222),
+      deep: Color(0xFFD9D9D4),
     ), // st-start
     ready: StateColors(
-      band: Color(0xFF077461),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF0E2B26),
-      deep: Color(0xFF3FCF9E),
+      band: Color(0xFF30A862),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFF10261A),
+      deep: Color(0xFF3FCF7E),
     ), // st-ready
     coming: StateColors(
-      band: Color(0xFF0A6FAE),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF0D2636),
-      deep: Color(0xFF56B8F0),
+      band: Color(0xFF0D0D0D),
+      ink: Color(0xFFC5FF2E),
+      soft: Color(0xFF1E2609),
+      deep: Color(0xFFC5FF2E),
     ), // st-coming
     onCall: StateColors(
-      band: Color(0xFF1D4FB8),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF131F3D),
-      deep: Color(0xFF8FB0FF),
+      band: Color(0xFF5CB6FF),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFF0F2433),
+      deep: Color(0xFF5CB6FF),
     ), // st-oncall
     happened: StateColors(
-      band: Color(0xFF6A4DE4),
+      band: Color(0xFF1F3BD6),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF1F1A3A),
-      deep: Color(0xFFB9A8FF),
+      soft: Color(0xFF171C3D),
+      deep: Color(0xFF8FA2FF),
     ), // st-happened
     onBreak: StateColors(
-      band: Color(0xFFF0B548),
-      ink: Color(0xFF2E1D00),
-      soft: Color(0xFF32270F),
-      deep: Color(0xFFE8A63F),
+      band: Color(0xFFF0B13C),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFF2D230E),
+      deep: Color(0xFFF0B13C),
     ), // st-break
     over: StateColors(
       band: Color(0xFFC2410C),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF36190C),
+      soft: Color(0xFF331A0D),
       deep: Color(0xFFFF9A6B),
     ), // st-over
     problem: StateColors(
-      band: Color(0xFFBE3440),
+      band: Color(0xFFA80D26),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF371418),
-      deep: Color(0xFFEF6B6B),
+      soft: Color(0xFF34141A),
+      deep: Color(0xFFFF5A6A),
     ), // st-problem
     quiet: StateColors(
-      band: Color(0xFF4A5165),
+      band: Color(0xFF3A3A3A),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFF1F2128),
-      deep: Color(0xFFB4B4C2),
+      soft: Color(0xFF1E1E1E),
+      deep: Color(0xFFBDBDB8),
     ), // st-quiet
-    go: Color(0xFF077461), // st-go
-    goEdge: Color(0xFF05574A), // st-go-shadow
-    stop: Color(0xFFBE3440), // st-stop
-    stopEdge: Color(0xFF942631), // st-stop-shadow
+    go: Color(0xFF1A7F45), // st-go
+    goEdge: Color(0xFF13603A), // st-go-shadow
+    stop: Color(0xFFC8102E), // st-stop
+    stopEdge: Color(0xFFA80D26), // st-stop-shadow
     onGo: Color(0xFFFFFFFF), // st-go-ink
     onStop: Color(0xFFFFFFFF), // st-stop-ink
-    recording: Color(0xFFFF8F8F), // st-recording
+    recording: Color(0xFFA80D26), // st-recording
   ),
   lightStates: StateTokens(
     start: StateColors(
-      band: Color(0xFF2D3047),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFECEEF4),
-      deep: Color(0xFF2D3047),
+      band: Color(0xFFD9D9D4),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFFEDEDEA),
+      deep: Color(0xFF2B2B2B),
     ), // st-start
     ready: StateColors(
-      band: Color(0xFF077461),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFE1F4EF),
-      deep: Color(0xFF06614F),
+      band: Color(0xFF30A862),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFFE4F1E9),
+      deep: Color(0xFF117542),
     ), // st-ready
     coming: StateColors(
-      band: Color(0xFF0A6FAE),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFE2F1FB),
-      deep: Color(0xFF085C91),
+      band: Color(0xFF0D0D0D),
+      ink: Color(0xFFC5FF2E),
+      soft: Color(0xFFE9EEDF),
+      deep: Color(0xFF3F5F00),
     ), // st-coming
     onCall: StateColors(
-      band: Color(0xFF1D4FB8),
-      ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFE6EDFB),
-      deep: Color(0xFF1A45A0),
+      band: Color(0xFF5CB6FF),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFFE2EFF9),
+      deep: Color(0xFF0A6AA8),
     ), // st-oncall
     happened: StateColors(
-      band: Color(0xFF6A4DE4),
+      band: Color(0xFF1F3BD6),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFEFEBFD),
-      deep: Color(0xFF5A40CE),
+      soft: Color(0xFFE8EBFB),
+      deep: Color(0xFF1F3BD6),
     ), // st-happened
     onBreak: StateColors(
-      band: Color(0xFFF0B548),
-      ink: Color(0xFF2E1D00),
-      soft: Color(0xFFFDF3DC),
-      deep: Color(0xFF7A4F06),
+      band: Color(0xFFF0B13C),
+      ink: Color(0xFF0D0D0D),
+      soft: Color(0xFFFBF0D9),
+      deep: Color(0xFF8D5B00),
     ), // st-break
     over: StateColors(
       band: Color(0xFFC2410C),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFFDE9DF),
+      soft: Color(0xFFFBE7DC),
       deep: Color(0xFFA33608),
     ), // st-over
     problem: StateColors(
-      band: Color(0xFFBE3440),
+      band: Color(0xFFA80D26),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFFBE6E8),
-      deep: Color(0xFFA82A36),
+      soft: Color(0xFFFBE4E7),
+      deep: Color(0xFFC8102E),
     ), // st-problem
     quiet: StateColors(
-      band: Color(0xFF4A5165),
+      band: Color(0xFF3A3A3A),
       ink: Color(0xFFFFFFFF),
-      soft: Color(0xFFECEEF2),
-      deep: Color(0xFF3D4356),
+      soft: Color(0xFFECECEA),
+      deep: Color(0xFF3A3A3A),
     ), // st-quiet
-    go: Color(0xFF077461), // st-go
-    goEdge: Color(0xFF05574A), // st-go-shadow
-    stop: Color(0xFFBE3440), // st-stop
-    stopEdge: Color(0xFF942631), // st-stop-shadow
+    go: Color(0xFF1A7F45), // st-go
+    goEdge: Color(0xFF13603A), // st-go-shadow
+    stop: Color(0xFFC8102E), // st-stop
+    stopEdge: Color(0xFFA80D26), // st-stop-shadow
     onGo: Color(0xFFFFFFFF), // st-go-ink
     onStop: Color(0xFFFFFFFF), // st-stop-ink
-    recording: Color(0xFFFF8F8F), // st-recording
+    recording: Color(0xFFA80D26), // st-recording
   ),
 );
 

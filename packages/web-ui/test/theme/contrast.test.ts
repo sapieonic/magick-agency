@@ -24,6 +24,8 @@ interface Pair {
 const GROUNDS: TokenName[] = ['bg-primary', 'bg-secondary', 'bg-tertiary', 'bg-elevated'];
 const SURFACES: TokenName[] = ['bg-primary', 'bg-secondary', 'bg-tertiary'];
 
+const STATION_STATES = ['start', 'ready', 'coming', 'oncall', 'happened', 'break', 'over', 'problem', 'quiet'] as const;
+
 const PAIRS: Pair[] = [
   ...(['text-primary', 'text-secondary', 'text-muted'] as TokenName[]).flatMap((fg) => GROUNDS.map((bg) => ({ fg, bg }))),
   ...(['accent', 'accent-hover'] as TokenName[]).flatMap((fg) => SURFACES.map((bg) => ({ fg, bg }))),
@@ -43,6 +45,14 @@ const PAIRS: Pair[] = [
   { fg: 'on-success', bg: 'success-fill' },
   { fg: 'st-go-ink', bg: 'st-go' },
   { fg: 'st-stop-ink', bg: 'st-stop' },
+  { fg: 'st-break-ink', bg: 'st-break' },
+  // The station's states (AS1): the band's ink on the band, and the state's deep colour as text
+  // on a card and on its own tint (the app's station_contrast_test checks the same).
+  ...STATION_STATES.flatMap((st) => [
+    { fg: `st-${st}-ink` as TokenName, bg: `st-${st}` as TokenName },
+    { fg: `st-${st}-deep` as TokenName, bg: 'bg-secondary' as TokenName },
+    { fg: `st-${st}-deep` as TokenName, bg: `st-${st}-soft` as TokenName },
+  ]),
 ];
 
 const pairKey = ({ fg, bg, over }: Pair) => `${fg} on ${bg}${over ? ` over ${over}` : ''}`;

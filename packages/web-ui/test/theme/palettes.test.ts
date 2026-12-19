@@ -13,6 +13,7 @@ import {
   isPaletteId,
   type Palette,
 } from '../../src/theme/index.ts';
+import { contrast } from './colour';
 
 /**
  * The palettes as data (B29, docs/theming.md). `Tokens` being a closed record already fails
@@ -84,6 +85,7 @@ describe.each(palettes)('palette %s', (key, palette) => {
     expect(palette.shape.radius).toBeGreaterThanOrEqual(0);
     expect(palette.shape.radius).toBeLessThanOrEqual(24);
     expect(['flat', 'soft', 'glow']).toContain(palette.shape.elevation);
+    expect(['fade', 'quiet']).toContain(palette.shape.disabled);
   });
 });
 
@@ -113,7 +115,7 @@ describe('newsprint', () => {
   const { newsprint } = PALETTES;
 
   it('is flat: no glow, and every image token a solid or none', () => {
-    expect(newsprint.shape).toEqual({ radius: 4, elevation: 'flat' });
+    expect(newsprint.shape).toEqual({ radius: 4, elevation: 'flat', disabled: 'quiet' });
     for (const mode of THEME_MODES) {
       for (const name of IMAGE_TOKENS) {
         const value = newsprint[mode][name];
@@ -132,11 +134,32 @@ describe('newsprint', () => {
     }
   });
 
-  it('keeps the agent station states exactly as AS1 rules them (same as classic)', () => {
-    for (const mode of THEME_MODES) {
-      for (const name of TOKEN_GROUPS.station) {
-        expect(newsprint[mode][name], `${mode} --${name}`).toBe(PALETTES.classic[mode][name]);
-      }
+  it('keeps each station band, its ink and the buttons one colour in both themes (AS1)', () => {
+    // A band is read from across the floor; only `-soft` and `-deep` follow the theme.
+    for (const name of TOKEN_GROUPS.station) {
+      if (name.endsWith('-soft') || name.endsWith('-deep')) continue;
+      expect(newsprint.light[name], `--${name}`).toBe(newsprint.dark[name]);
+    }
+  });
+
+  it('paints On call and What happened? as Live floor paints them (one state, one colour)', () => {
+    // Live floor's "On a call" chip is info, its "Choosing outcome" chip the accent.
+    expect(newsprint.dark['st-oncall']).toBe(newsprint.dark.info);
+    expect(newsprint.light['st-happened']).toBe(newsprint.light['accent-fill']);
+  });
+
+  it('keeps each station state apart from the next in the flow by lightness, not hue alone', () => {
+    // Band lightness (CIE L*) from WCAG luminance, read back from the contrast against black.
+    const lightness = (hex: string) => 116 * Math.cbrt(0.05 * contrast(hex, '#000000') - 0.05) - 16;
+    const flow = [
+      ['start', 'ready'], ['ready', 'coming'], ['coming', 'oncall'], ['oncall', 'happened'],
+      ['happened', 'ready'], ['happened', 'break'], ['happened', 'over'], ['ready', 'break'],
+      ['break', 'over'], ['over', 'ready'], ['ready', 'quiet'], ['quiet', 'coming'], ['ready', 'problem'],
+      ['oncall', 'problem'], ['over', 'problem'],
+    ] as const;
+    for (const [a, b] of flow) {
+      const gap = Math.abs(lightness(newsprint.light[`st-${a}`]) - lightness(newsprint.light[`st-${b}`]));
+      expect(gap, `${a} → ${b}`).toBeGreaterThanOrEqual(10);
     }
   });
 });

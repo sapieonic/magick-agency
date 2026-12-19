@@ -1,5 +1,6 @@
 /* The listening bar: docked at the foot of the shell's content area (`ConsoleLayout`). Tokens
-   only; `--live` is the live dot's alone (the platform DOING something), the rest stays neutral. */
+   only; the live colours are the status chip's and the meter's alone (the platform DOING
+   something), the rest stays neutral. */
 
 .bar {
   flex-shrink: 0;
@@ -38,6 +39,14 @@
   font-size: 13px;
   font-weight: 700;
   color: var(--text-primary);
+}
+
+/* Listening now: the status is a live chip (the palette's live fill and its label). */
+.bar[data-phase='live'] .status {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--live-fill);
+  color: var(--on-live);
 }
 
 .line {
