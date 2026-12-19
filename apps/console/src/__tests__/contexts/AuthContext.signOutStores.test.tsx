@@ -51,6 +51,7 @@ import { publishCampaignTabBadge, resetCampaignTabBadges, useCampaignTabBadge } 
 import { readRecentCampaigns, rememberCampaignVisit } from '../../utils/recentCampaigns';
 import { homeAcksKey, resetHomeAcksForTests, useHomeAcks } from '../../hooks/useHomeAcks';
 import type { HomeAttentionItem } from '../../utils/agency/home';
+import { notesStorageKey } from '../../utils/agencyNotes';
 
 function session(id: string): SessionResponse {
   return {
@@ -150,6 +151,40 @@ describe('sign-out', () => {
     });
     await signIn(auth, 'u-first');
     expect(result.current.home.acks).toEqual({});
+  });
+
+  it("clears the agent's draft call notes from this device, on sign-out and when someone else signs in (SEC67)", async () => {
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(testState.authCallback).not.toBeNull());
+    await act(async () => {
+      await testState.authCallback?.(null);
+    });
+    await signIn(result, 'u-first');
+    const draft = JSON.stringify({ notes: 'Customer will pay ₹5,000 on Friday', at: Date.now() });
+    localStorage.setItem(notesStorageKey('attempt-1'), draft);
+
+    // The same person's session adopted again (a reload): the failure buffer stays.
+    await signIn(result, 'u-first');
+    expect(localStorage.getItem(notesStorageKey('attempt-1'))).toBe(draft);
+
+    await act(async () => {
+      await result.current.logout();
+    });
+    expect(localStorage.getItem(notesStorageKey('attempt-1'))).toBeNull();
+
+    // Sign-out somewhere else (another tab) reaches this tab as a signed-out callback.
+    await signIn(result, 'u-first');
+    localStorage.setItem(notesStorageKey('attempt-2'), draft);
+    await act(async () => {
+      await testState.authCallback?.(null);
+    });
+    expect(localStorage.getItem(notesStorageKey('attempt-2'))).toBeNull();
+
+    // A different person's session, with no sign-out between (the stores were never cleared here).
+    await signIn(result, 'u-first');
+    localStorage.setItem(notesStorageKey('attempt-3'), draft);
+    await signIn(result, 'u-second');
+    expect(localStorage.getItem(notesStorageKey('attempt-3'))).toBeNull();
   });
 
   it('drops a badge read that was still on its way when the stores were cleared', async () => {
