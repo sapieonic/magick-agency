@@ -873,6 +873,68 @@ describe('super-admin routes (integration)', () => {
     });
   });
 
+  // ── DELETE /tenants/:id/memberships/:membershipId ────────────────────────
+
+  describe('DELETE /super-admin/tenants/:id/memberships/:membershipId (SEC33)', () => {
+    const revokedAt = async (userId: string): Promise<Date | null> =>
+      (await getTestPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [userId])).rows[0].sessions_revoked_at;
+
+    it('their last seat anywhere: the seat is revoked and their sign-ins with it', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant();
+      const owner = await insertUser();
+      await insertMembership({ user_id: owner.id, tenant_id: tenant.id, role: 'tenant_owner' });
+      const person = await insertUser();
+      const seat = await insertMembership({ user_id: person.id, tenant_id: tenant.id, role: 'agent' });
+
+      const res = await app.inject({
+        method: 'DELETE', url: `/super-admin/tenants/${tenant.id}/memberships/${seat.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().membership).toMatchObject({ id: seat.id, status: 'revoked' });
+      expect(await revokedAt(person.id)).toBeInstanceOf(Date);
+      await auditWrites.drain();
+      const { rows } = await getTestPool().query(
+        `SELECT details FROM super_admin_audit_log WHERE action = 'revoke_membership' AND resource_id = $1`, [seat.id],
+      );
+      expect(rows[0].details).toMatchObject({ user_id: person.id, sessions_revoked: true });
+    });
+
+    it('a seat kept in another organisation keeps their sign-ins', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant();
+      const other = await insertTenant();
+      const person = await insertUser();
+      const seat = await insertMembership({ user_id: person.id, tenant_id: tenant.id, role: 'agent' });
+      await insertMembership({ user_id: person.id, tenant_id: other.id, role: 'agent' });
+
+      const res = await app.inject({
+        method: 'DELETE', url: `/super-admin/tenants/${tenant.id}/memberships/${seat.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await revokedAt(person.id)).toBeNull();
+    });
+
+    it('the last owner is still refused, and nothing is revoked', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant();
+      const owner = await insertUser();
+      const seat = await insertMembership({ user_id: owner.id, tenant_id: tenant.id, role: 'tenant_owner' });
+
+      const res = await app.inject({
+        method: 'DELETE', url: `/super-admin/tenants/${tenant.id}/memberships/${seat.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(await revokedAt(owner.id)).toBeNull();
+    });
+  });
+
   // ── GET /tenants ─────────────────────────────────────────────────────────
 
   describe('GET /super-admin/tenants', () => {
