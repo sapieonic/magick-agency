@@ -1,8 +1,10 @@
 import { useState, useMemo } from 'react';
-import { ShieldCheck, Plus, Trash2, Lock, Search, RotateCcw, KeyRound, Eye, EyeOff } from 'lucide-react';
+import { ShieldCheck, ShieldOff, Plus, Trash2, Lock, Search, RotateCcw, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { useSuperAdmin } from '../../contexts/SuperAdminContext';
 import { useSuperAdminAdmins } from '../../hooks/useSuperAdminAdmins';
-import { createAdmin, removeAdmin, reactivateAdmin, resetAdminPassword } from '../../api/super-admin';
+import {
+  createAdmin, removeAdmin, reactivateAdmin, resetAdminPassword, resetAdminMfa, SUPER_ADMIN_PASSWORD_MIN,
+} from '../../api/super-admin';
 import type { SuperAdmin } from '@magick-agency/contracts/api/platform/super-admin';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
@@ -34,6 +36,10 @@ export default function SAAdminsPage() {
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
   const [showResetPw, setShowResetPw] = useState(false);
+  const [mfaTarget, setMfaTarget] = useState<SuperAdmin | null>(null);
+  const [mfaPassword, setMfaPassword] = useState('');
+  const [resettingMfa, setResettingMfa] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,6 +112,27 @@ export default function SAAdminsPage() {
     }
   };
 
+  // Another admin who lost their phone (docs/security.md SEC46): their two-step sign-in is
+  // turned off and they set it up again at their next sign-in. Their sessions end.
+  const handleResetMfa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mfaTarget) return;
+    setResettingMfa(true);
+    setMfaError(null);
+    try {
+      await resetAdminMfa(mfaTarget.id, { admin_password: mfaPassword });
+      const email = mfaTarget.email;
+      setMfaTarget(null);
+      setMfaPassword('');
+      showToast(`Two-step sign-in reset for ${email}`, 'success');
+      reload();
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : 'Failed to reset two-step sign-in');
+    } finally {
+      setResettingMfa(false);
+    }
+  };
+
   const adminToRemove = confirmRemoveId ? admins.find(a => a.id === confirmRemoveId) : null;
   const adminToReactivate = confirmReactivateId ? admins.find(a => a.id === confirmReactivateId) : null;
 
@@ -145,6 +172,13 @@ export default function SAAdminsPage() {
       render: (a) => <StatusBadge label={saStatusLabel(a.status)} color={saStatusColor(a.status)} status={a.status} />,
     },
     {
+      key: 'mfa_enabled',
+      label: 'Two-step sign-in',
+      render: (a) => (
+        <span className={styles.dateCell}>{a.mfa_enabled ? 'On' : 'Not set up'}</span>
+      ),
+    },
+    {
       key: 'created_at',
       label: 'Created',
       render: (a) => (
@@ -173,6 +207,21 @@ export default function SAAdminsPage() {
             >
               <KeyRound size={14} />
             </button>
+            {a.mfa_enabled && (
+              <button
+                type="button"
+                className={styles.iconBtn}
+                onClick={() => {
+                  setMfaTarget(a);
+                  setMfaPassword('');
+                  setMfaError(null);
+                }}
+                title="Reset two-step sign-in"
+                aria-label={`Reset two-step sign-in for ${a.name}`}
+              >
+                <ShieldOff size={14} />
+              </button>
+            )}
             {a.status === 'inactive' ? (
               <button
                 type="button"
@@ -277,11 +326,12 @@ export default function SAAdminsPage() {
               type="password"
               value={form.password}
               onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
-              placeholder="Min 8 characters"
-              minLength={8}
+              placeholder={`At least ${SUPER_ADMIN_PASSWORD_MIN} characters`}
+              minLength={SUPER_ADMIN_PASSWORD_MIN}
               required
             />
           </div>
+          <p className={styles.hint}>They set up two-step sign-in with an authenticator app when they first sign in.</p>
           {createError && <ErrorText message={createError} />}
         </form>
       </Modal>
@@ -350,8 +400,8 @@ export default function SAAdminsPage() {
               type={showResetPw ? 'text' : 'password'}
               value={resetForm.new_password}
               onChange={e => setResetForm(f => ({ ...f, new_password: e.target.value }))}
-              placeholder="Min 8 characters"
-              minLength={8}
+              placeholder={`At least ${SUPER_ADMIN_PASSWORD_MIN} characters`}
+              minLength={SUPER_ADMIN_PASSWORD_MIN}
               required
             />
           </div>
@@ -363,7 +413,7 @@ export default function SAAdminsPage() {
               value={resetForm.confirm}
               onChange={e => setResetForm(f => ({ ...f, confirm: e.target.value }))}
               placeholder="Re-enter new password"
-              minLength={8}
+              minLength={SUPER_ADMIN_PASSWORD_MIN}
               required
             />
           </div>
@@ -377,6 +427,43 @@ export default function SAAdminsPage() {
             {showResetPw ? 'Hide passwords' : 'Show passwords'}
           </button>
           {resetError && <ErrorText message={resetError} />}
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!mfaTarget}
+        onClose={() => setMfaTarget(null)}
+        title={mfaTarget ? `Reset two-step sign-in — ${mfaTarget.name}` : 'Reset two-step sign-in'}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn-secondary" onClick={() => setMfaTarget(null)}>
+              Cancel
+            </button>
+            <button type="submit" form="reset-mfa-form" className="btn-danger" disabled={resettingMfa}>
+              {resettingMfa ? 'Resetting…' : 'Reset two-step sign-in'}
+            </button>
+          </>
+        }
+      >
+        <form id="reset-mfa-form" onSubmit={handleResetMfa} className={styles.form}>
+          <p className={styles.hint}>
+            Do this only when {mfaTarget?.name ?? 'the admin'} has lost their authenticator app and their
+            recovery codes, and you have checked it is really them. They are signed out, their
+            recovery codes stop working, and they set up two-step sign-in again at their next sign-in.
+          </p>
+          <div className={styles.field}>
+            <label htmlFor="reset-mfa-admin-password">Your password</label>
+            <input
+              id="reset-mfa-admin-password"
+              type="password"
+              value={mfaPassword}
+              onChange={e => setMfaPassword(e.target.value)}
+              placeholder="Confirm it's you"
+              required
+            />
+          </div>
+          {mfaError && <ErrorText message={mfaError} />}
         </form>
       </Modal>
     </div>

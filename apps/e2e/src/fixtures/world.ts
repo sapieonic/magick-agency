@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUN_DIR, SUPER_ADMIN, urls } from '../env.js';
 import { sim } from './sim-client.js';
+import { totpCode, waitForNextStep } from './totp.js';
 
 export interface WorldUser {
   email: string;
@@ -33,33 +34,110 @@ export interface World {
 }
 
 /**
- * One super-admin token for the whole run: `/super-admin/login` allows 5 a minute per IP (fixed
+ * One super-admin session for the whole run: `/super-admin/login` allows 5 a minute per IP (fixed
  * in the route), every request of the run comes from 127.0.0.1, and Playwright starts a new
  * worker after each failed test. So the orchestrator (`src/run.ts`) signs in once and hands the
  * token over in E2E_SUPER_ADMIN_TOKEN (and in `.run/stack.json`, for specs run against
- * `pnpm e2e:stack`). The token lasts 4 hours. Only when neither is there does a worker sign in.
+ * `pnpm e2e:stack`). Only when neither is there does a worker sign in.
+ *
+ * Sign-in is in two steps (docs/security.md §3): the first sign-in of a run sets up two-step
+ * sign-in, and the authenticator's secret is handed over the same way
+ * (E2E_SUPER_ADMIN_TOTP_SECRET, `stack.json`), for the browser sign-in and any later one. A token
+ * lasts an hour; `SuperAdminApi` refreshes it while the run goes on (SEC48).
  */
 let cachedToken: string | null = null;
 
-function handedOverToken(): string | null {
-  const fromEnv = process.env['E2E_SUPER_ADMIN_TOKEN'];
-  if (fromEnv) return fromEnv;
+interface StackFile { superAdminToken?: string; superAdminTotpSecret?: string }
+
+function stackFile(): StackFile {
   try {
-    const stack = JSON.parse(readFileSync(join(RUN_DIR, 'stack.json'), 'utf8')) as { superAdminToken?: string };
-    return stack.superAdminToken ?? null;
+    return JSON.parse(readFileSync(join(RUN_DIR, 'stack.json'), 'utf8')) as StackFile;
   } catch {
-    return null;
+    return {};
   }
 }
 
-/** Sign in as the run's super-admin over REST (the orchestrator does this once per run). */
-export async function superAdminLogin(email = SUPER_ADMIN.email, password = SUPER_ADMIN.password): Promise<string> {
-  const r = await fetch(`${urls.server}/super-admin/login`, {
+function handedOverToken(): string | null {
+  return process.env['E2E_SUPER_ADMIN_TOKEN'] || stackFile().superAdminToken || null;
+}
+
+/** The run's super-admin's authenticator secret, once the orchestrator has set it up. */
+export function superAdminTotpSecret(): string | null {
+  return process.env['E2E_SUPER_ADMIN_TOTP_SECRET'] || stackFile().superAdminTotpSecret || null;
+}
+
+async function post(path: string, body: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  const r = await fetch(`${urls.server}/super-admin${path}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(body),
   });
-  if (!r.ok) throw new Error(`super-admin login -> ${r.status}: ${await r.text()}`);
+  const text = await r.text();
+  return { status: r.status, json: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
+}
+
+/**
+ * Sends a code for the challenge; a code already used (another sign-in in the same 30 seconds)
+ * is refused, so it tries the next step's code, a few times.
+ */
+async function sendCode(path: string, challenge: string, secret: string): Promise<Record<string, unknown>> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const r = await post(path, { challenge_token: challenge, code: totpCode(secret) });
+    if (r.status === 200) return r.json;
+    if (r.status !== 401 || r.json['code'] === 'mfa_challenge_expired') {
+      throw new Error(`super-admin ${path} -> ${r.status}: ${JSON.stringify(r.json)}`);
+    }
+    await waitForNextStep();
+  }
+  throw new Error(`super-admin ${path}: no code was accepted`);
+}
+
+/**
+ * Sign in as the run's super-admin over REST, both steps (the orchestrator does this once per
+ * run). On a fresh database it sets two-step sign-in up and returns the new secret.
+ */
+export async function superAdminSignIn(
+  email = SUPER_ADMIN.email,
+  password = SUPER_ADMIN.password,
+): Promise<{ token: string; totpSecret: string }> {
+  const first = await post('/login', { email, password });
+  if (first.status !== 200) throw new Error(`super-admin login -> ${first.status}: ${JSON.stringify(first.json)}`);
+  const challenge = first.json['challenge_token'] as string;
+
+  if (first.json['mfa'] === 'enrol') {
+    const setup = await post('/login/mfa/enrol', { challenge_token: challenge });
+    if (setup.status !== 200) throw new Error(`super-admin enrol -> ${setup.status}: ${JSON.stringify(setup.json)}`);
+    const totpSecret = setup.json['secret'] as string;
+    const session = await sendCode('/login/mfa/enrol/confirm', challenge, totpSecret);
+    return { token: session['token'] as string, totpSecret };
+  }
+
+  const totpSecret = superAdminTotpSecret();
+  if (!totpSecret) throw new Error('super-admin login: two-step sign-in is on and no secret was handed over (E2E_SUPER_ADMIN_TOTP_SECRET)');
+  const session = await sendCode('/login/mfa/verify', challenge, totpSecret);
+  return { token: session['token'] as string, totpSecret };
+}
+
+/** Seconds left on a session token (its `exp`), read without checking it; 0 if unreadable. */
+function secondsLeft(token: string): number {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString('utf8')) as { exp?: number };
+    return typeof claims.exp === 'number' ? claims.exp - Math.floor(Date.now() / 1000) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** A token with under this left is refreshed before it is used. */
+const REFRESH_WHEN_LEFT_S = 30 * 60;
+
+async function freshToken(token: string): Promise<string> {
+  if (secondsLeft(token) > REFRESH_WHEN_LEFT_S) return token;
+  const r = await fetch(`${urls.server}/super-admin/session/refresh`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) throw new Error(`super-admin session refresh -> ${r.status}: ${await r.text()}`);
   return ((await r.json()) as { token: string }).token;
 }
 
@@ -67,12 +145,13 @@ export class SuperAdminApi {
   private token: string | null = cachedToken;
 
   async login(): Promise<void> {
-    cachedToken ??= handedOverToken() ?? (await superAdminLogin());
+    cachedToken ??= handedOverToken() ?? (await superAdminSignIn()).token;
     this.token = cachedToken;
   }
 
   async req<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.token) await this.login();
+    cachedToken = this.token = await freshToken(this.token!);
     const r = await fetch(`${urls.server}/super-admin${path}`, {
       method,
       headers: { authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },

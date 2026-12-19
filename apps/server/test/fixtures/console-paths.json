@@ -728,6 +728,41 @@
       "reason": "super-admin route (super-admin*.routes.ts)"
     },
     {
+      "method": "POST",
+      "path": "/super-admin/login/mfa/enrol",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin two-step sign-in: set-up (docs/security.md SEC40)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/login/mfa/enrol/confirm",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin two-step sign-in: set-up's first code (SEC40)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/login/mfa/verify",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin two-step sign-in: code or recovery code (SEC41, SEC43)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/logout",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin sign-out: every session ends (SEC47)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/session/refresh",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin session refresh, capped at 12 hours (SEC48)"
+    },
+    {
       "method": "GET",
       "path": "/super-admin/me",
       "source": "apps/super-admin/src/api/super-admin.ts",
@@ -915,6 +950,13 @@
       "source": "apps/super-admin/src/api/super-admin.ts",
       "status": "served",
       "reason": "super-admin route (super-admin*.routes.ts)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/admins/:id/mfa/reset",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "another admin's two-step sign-in reset (SEC46)"
     },
     {
       "method": "GET",

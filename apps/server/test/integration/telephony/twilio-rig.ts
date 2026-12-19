@@ -24,7 +24,7 @@ import { randomBytes } from 'node:crypto';
 import WebSocket from 'ws';
 import { vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
 import { getPool } from '@magick-agency/db';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
@@ -192,7 +192,7 @@ export async function startTwilioRig(opts: {
     app, origin, bridge, carrier, service, tenant, other, credentials,
     credentialId: created.value.id, otherCredentialId: otherCreated.value.id,
     superAdmin: {
-      authorization: `Bearer ${jwt.sign({ sub: ADMIN, email: 'twilio-e2e@example.com', type: 'super_admin' }, process.env['SUPER_ADMIN_JWT_SECRET']!)}`,
+      authorization: `Bearer ${signTestSuperAdminToken({ sub: ADMIN, email: 'twilio-e2e@example.com' }, process.env['SUPER_ADMIN_JWT_SECRET']!)}`,
     },
     async stop() {
       for (const stop of stops.reverse()) await stop();

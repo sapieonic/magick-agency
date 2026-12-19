@@ -6,6 +6,8 @@ import { render } from '@testing-library/react';
 
 vi.mock('../../api/super-admin', () => ({
   superAdminLogin: vi.fn(),
+  superAdminLogout: vi.fn(),
+  maybeRefreshSession: vi.fn(),
   getSuperAdminMe: vi.fn(),
   setToken: vi.fn(),
   clearToken: vi.fn(),
@@ -15,6 +17,8 @@ vi.mock('../../api/super-admin', () => ({
 import { SuperAdminProvider, useSuperAdmin } from '../../contexts/SuperAdminContext';
 import {
   superAdminLogin,
+  superAdminLogout,
+  maybeRefreshSession,
   getSuperAdminMe,
   setToken,
   clearToken,
@@ -27,12 +31,21 @@ const ADMIN = {
   name: 'Super Admin',
   status: 'active' as const,
   is_system: false,
+  mfa_enabled: true,
   created_at: '2024-01-01T00:00:00Z',
   updated_at: '2024-01-01T00:00:00Z',
 };
 
+// Step one answers a challenge, never a session (docs/security.md SEC44).
 const LOGIN_RESPONSE = {
+  mfa: 'verify' as const,
+  challenge_token: 'challenge-tok',
+  expires_in: 300,
+};
+
+const SESSION = {
   token: 'jwt-tok',
+  expires_in: 3600,
   admin: { id: ADMIN.id, email: ADMIN.email, name: ADMIN.name },
 };
 
@@ -95,16 +108,15 @@ describe('SuperAdminProvider — mount', () => {
   });
 });
 
-// ─── login ───────────────────────────────────────────────────────────────────
+// ─── login (step one) ────────────────────────────────────────────────────────
 
 describe('login', () => {
   beforeEach(() => {
     vi.mocked(hasToken).mockReturnValue(false);
   });
 
-  it('sets token, fetches admin profile, and returns the login response', async () => {
+  it('returns the challenge and keeps no session: the second step is still to come', async () => {
     vi.mocked(superAdminLogin).mockResolvedValue(LOGIN_RESPONSE);
-    vi.mocked(getSuperAdminMe).mockResolvedValue({ admin: ADMIN });
 
     const { result } = renderHook(() => useSuperAdmin(), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -115,12 +127,12 @@ describe('login', () => {
     });
 
     expect(superAdminLogin).toHaveBeenCalledWith('admin@test.com', 'pass');
-    expect(setToken).toHaveBeenCalledWith('jwt-tok');
-    expect(getSuperAdminMe).toHaveBeenCalled();
-    expect(result.current.admin).toEqual(ADMIN);
-    expect(result.current.isAuthenticated).toBe(true);
-    expect(result.current.error).toBeNull();
     expect(response).toEqual(LOGIN_RESPONSE);
+    expect(setToken).not.toHaveBeenCalled();
+    expect(getSuperAdminMe).not.toHaveBeenCalled();
+    expect(result.current.isAuthenticated).toBe(false);
+    expect(result.current.loading).toBe(false);
+    expect(result.current.error).toBeNull();
   });
 
   it('sets loading true while login is in progress', async () => {
@@ -128,19 +140,16 @@ describe('login', () => {
     vi.mocked(superAdminLogin).mockImplementation(
       () => new Promise((res) => { resolveLogin = res; }),
     );
-    vi.mocked(getSuperAdminMe).mockResolvedValue({ admin: ADMIN });
 
     const { result } = renderHook(() => useSuperAdmin(), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
 
-    // Start login — should set loading
     let loginPromise: Promise<unknown>;
     act(() => {
       loginPromise = result.current.login('a@b.com', 'p');
     });
     await waitFor(() => expect(result.current.loading).toBe(true));
 
-    // Resolve login
     await act(async () => {
       resolveLogin(LOGIN_RESPONSE);
       await loginPromise!;
@@ -170,29 +179,6 @@ describe('login', () => {
     expect(setToken).not.toHaveBeenCalled();
   });
 
-  it('sets error when getSuperAdminMe fails after successful login', async () => {
-    vi.mocked(superAdminLogin).mockResolvedValue(LOGIN_RESPONSE);
-    vi.mocked(getSuperAdminMe).mockRejectedValue(new Error('profile fetch failed'));
-
-    const { result } = renderHook(() => useSuperAdmin(), { wrapper });
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    let caught: Error | undefined;
-    await act(async () => {
-      try {
-        await result.current.login('a@b.com', 'p');
-      } catch (e) {
-        caught = e as Error;
-      }
-    });
-
-    // Token was already set before the error
-    expect(setToken).toHaveBeenCalledWith('jwt-tok');
-    expect(caught?.message).toBe('profile fetch failed');
-    expect(result.current.error).toBe('profile fetch failed');
-    expect(result.current.admin).toBeNull();
-  });
-
   it('uses generic message when error is not an Error instance', async () => {
     vi.mocked(superAdminLogin).mockRejectedValue('string-error');
 
@@ -209,25 +195,116 @@ describe('login', () => {
   });
 });
 
+// ─── completeSignIn (step two passed) ────────────────────────────────────────
+
+describe('completeSignIn', () => {
+  beforeEach(() => {
+    vi.mocked(hasToken).mockReturnValue(false);
+  });
+
+  it('keeps the session token and loads the admin', async () => {
+    vi.mocked(getSuperAdminMe).mockResolvedValue({ admin: ADMIN });
+
+    const { result } = renderHook(() => useSuperAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.completeSignIn(SESSION);
+    });
+
+    expect(setToken).toHaveBeenCalledWith('jwt-tok');
+    expect(getSuperAdminMe).toHaveBeenCalled();
+    expect(result.current.admin).toEqual(ADMIN);
+    expect(result.current.isAuthenticated).toBe(true);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('sets error when getSuperAdminMe fails after the session was kept', async () => {
+    vi.mocked(getSuperAdminMe).mockRejectedValue(new Error('profile fetch failed'));
+
+    const { result } = renderHook(() => useSuperAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let caught: Error | undefined;
+    await act(async () => {
+      try {
+        await result.current.completeSignIn(SESSION);
+      } catch (e) {
+        caught = e as Error;
+      }
+    });
+
+    expect(setToken).toHaveBeenCalledWith('jwt-tok');
+    expect(caught?.message).toBe('profile fetch failed');
+    expect(result.current.error).toBe('profile fetch failed');
+    expect(result.current.admin).toBeNull();
+  });
+});
+
 // ─── logout ──────────────────────────────────────────────────────────────────
 
 describe('logout', () => {
-  it('clears token and resets state', async () => {
+  it('signs out on the server, then clears the token and resets state', async () => {
     vi.mocked(hasToken).mockReturnValue(true);
     vi.mocked(getSuperAdminMe).mockResolvedValue({ admin: ADMIN });
+    const order: string[] = [];
+    vi.mocked(superAdminLogout).mockImplementation(async () => { order.push('server'); });
+    vi.mocked(clearToken).mockImplementation(() => { order.push('clear'); });
 
     const { result } = renderHook(() => useSuperAdmin(), { wrapper });
     await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
 
-    act(() => {
-      result.current.logout();
+    await act(async () => {
+      await result.current.logout();
     });
 
-    expect(clearToken).toHaveBeenCalled();
+    expect(order).toEqual(['server', 'clear']);
     expect(result.current.admin).toBeNull();
     expect(result.current.isAuthenticated).toBe(false);
     expect(result.current.loading).toBe(false);
     expect(result.current.error).toBeNull();
+  });
+
+  it('still signs out here when the server call fails', async () => {
+    vi.mocked(hasToken).mockReturnValue(true);
+    vi.mocked(getSuperAdminMe).mockResolvedValue({ admin: ADMIN });
+    vi.mocked(superAdminLogout).mockRejectedValue(new Error('offline'));
+
+    const { result } = renderHook(() => useSuperAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+
+    await act(async () => {
+      await result.current.logout().catch(() => undefined);
+    });
+
+    expect(clearToken).toHaveBeenCalled();
+    expect(result.current.isAuthenticated).toBe(false);
+  });
+});
+
+// ─── activity keeps the session going (SEC48) ────────────────────────────────
+
+describe('session refresh on activity', () => {
+  it('checks the session on a click while signed in, at most once a minute, and not when signed out', async () => {
+    vi.mocked(hasToken).mockReturnValue(true);
+    vi.mocked(getSuperAdminMe).mockResolvedValue({ admin: ADMIN });
+    vi.mocked(maybeRefreshSession).mockResolvedValue(undefined);
+
+    const { result, unmount } = renderHook(() => useSuperAdmin(), { wrapper });
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(true));
+
+    window.dispatchEvent(new Event('pointerdown'));
+    window.dispatchEvent(new Event('keydown'));
+    expect(maybeRefreshSession).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      vi.mocked(superAdminLogout).mockResolvedValue(undefined);
+      await result.current.logout();
+    });
+    vi.mocked(maybeRefreshSession).mockClear();
+    window.dispatchEvent(new Event('pointerdown'));
+    expect(maybeRefreshSession).not.toHaveBeenCalled();
+    unmount();
   });
 });
 

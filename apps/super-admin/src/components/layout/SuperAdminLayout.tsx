@@ -3,7 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { useSuperAdmin } from '../../contexts/SuperAdminContext';
 import { SuperAdminSidebar } from './SuperAdminSidebar';
 import { Menu, LogOut, KeyRound } from 'lucide-react';
-import { changePassword } from '../../api/super-admin';
+import { changePassword, SUPER_ADMIN_PASSWORD_MIN } from '../../api/super-admin';
 import styles from './SuperAdminLayout.module.css';
 
 export function SuperAdminLayout() {
@@ -23,8 +23,9 @@ export function SuperAdminLayout() {
     setSidebarOpen(false);
   }, []);
 
-  const handleLogout = useCallback(() => {
-    logout();
+  // Signs out on the server first (every session of this admin ends, docs/security.md SEC47).
+  const handleLogout = useCallback(async () => {
+    await logout();
     window.location.href = '/login';
   }, [logout]);
 
@@ -76,7 +77,7 @@ export function SuperAdminLayout() {
             <button className={styles.changePwBtn} onClick={openChangePw} title="Change Password">
               <KeyRound size={16} />
             </button>
-            <button className={styles.logoutBtn} onClick={handleLogout} title="Logout">
+            <button className={styles.logoutBtn} onClick={() => void handleLogout()} title="Sign out" aria-label="Sign out">
               <LogOut size={16} />
             </button>
           </div>
@@ -95,7 +96,7 @@ export function SuperAdminLayout() {
             <h3>Change Password</h3>
             {pwSuccess ? (
               <div className={styles.successMsg}>
-                Password changed successfully.
+                Password changed. You have been signed out everywhere else.
                 <div className={styles.modalActions}>
                   <button className="btn-primary" onClick={() => setShowChangePw(false)}>Close</button>
                 </div>
@@ -118,8 +119,8 @@ export function SuperAdminLayout() {
                     type="password"
                     value={pwForm.newPw}
                     onChange={e => setPwForm(f => ({ ...f, newPw: e.target.value }))}
-                    minLength={8}
-                    placeholder="Min 8 characters"
+                    minLength={SUPER_ADMIN_PASSWORD_MIN}
+                    placeholder={`At least ${SUPER_ADMIN_PASSWORD_MIN} characters`}
                     required
                     autoComplete="new-password"
                   />
@@ -130,7 +131,7 @@ export function SuperAdminLayout() {
                     type="password"
                     value={pwForm.confirm}
                     onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))}
-                    minLength={8}
+                    minLength={SUPER_ADMIN_PASSWORD_MIN}
                     required
                     autoComplete="new-password"
                   />

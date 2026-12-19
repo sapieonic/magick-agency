@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   hasToken: vi.fn(),
   getSuperAdminMe: vi.fn(),
   superAdminLogin: vi.fn(),
+  verifyMfa: vi.fn(),
   setToken: vi.fn(),
   clearToken: vi.fn(),
   listTenants: vi.fn(),
@@ -14,6 +15,13 @@ vi.mock('../api/super-admin', () => ({
   hasToken: mocks.hasToken,
   getSuperAdminMe: mocks.getSuperAdminMe,
   superAdminLogin: mocks.superAdminLogin,
+  verifyMfa: mocks.verifyMfa,
+  startMfaEnrolment: vi.fn(),
+  confirmMfaEnrolment: vi.fn(),
+  superAdminLogout: vi.fn(),
+  maybeRefreshSession: vi.fn(),
+  SuperAdminApiError: class SuperAdminApiError extends Error {},
+  SUPER_ADMIN_PASSWORD_MIN: 12,
   setToken: mocks.setToken,
   clearToken: mocks.clearToken,
   listTenants: mocks.listTenants,
@@ -24,7 +32,7 @@ import { App } from '../App';
 
 const ADMIN = {
   id: 'a-1', email: 'root@example.com', name: 'Root', status: 'active' as const,
-  is_system: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+  is_system: false, mfa_enabled: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
 };
 
 beforeEach(() => {
@@ -46,9 +54,10 @@ describe('App routing', () => {
     expect(screen.getByRole('button', { name: 'Sign In as Admin' })).toBeTruthy();
   });
 
-  it('signs in with email and password, then lands on the tenants list', async () => {
+  it('signs in with email, password and a code (two steps), then lands on the tenants list', async () => {
     mocks.hasToken.mockReturnValue(false);
-    mocks.superAdminLogin.mockResolvedValue({ token: 'jwt', admin: { id: 'a-1', email: ADMIN.email, name: 'Root' } });
+    mocks.superAdminLogin.mockResolvedValue({ mfa: 'verify', challenge_token: 'ch', expires_in: 300 });
+    mocks.verifyMfa.mockResolvedValue({ token: 'jwt', expires_in: 3600, admin: { id: 'a-1', email: ADMIN.email, name: 'Root' } });
     mocks.getSuperAdminMe.mockResolvedValue({ admin: ADMIN });
     window.history.pushState({}, '', '/login');
     render(<App />);
@@ -56,6 +65,11 @@ describe('App routing', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret-pass' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In as Admin' }));
     await waitFor(() => expect(mocks.superAdminLogin).toHaveBeenCalledWith(ADMIN.email, 'secret-pass'));
+    // The password alone keeps no session (docs/security.md SEC44).
+    expect(mocks.setToken).not.toHaveBeenCalled();
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await waitFor(() => expect(mocks.verifyMfa).toHaveBeenCalledWith('ch', { code: '123456' }));
     expect(mocks.setToken).toHaveBeenCalledWith('jwt');
     await waitFor(() => expect(window.location.pathname).toBe('/tenants'));
     await screen.findByRole('heading', { name: 'Tenants' });

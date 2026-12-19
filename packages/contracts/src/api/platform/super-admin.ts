@@ -27,13 +27,24 @@ export interface SuperAdmin {
   name: string;
   status: 'active' | 'inactive';
   is_system: boolean;
+  /** Two-step sign-in set up (docs/security.md SEC40). False: set up at the next sign-in. */
+  mfa_enabled: boolean;
   created_at: string;
   updated_at: string;
 }
 
+/**
+ * `POST /super-admin/login`, the first step (docs/security.md SEC44): a right password earns a
+ * five-minute challenge, never a session. `mfa` says what the second step is: `verify` (send a
+ * code or a recovery code) or `enrol` (set up an authenticator first). Every failure is the one
+ * 401 `{ error: 'Unauthorized', message: 'Invalid credentials' }`; a locked address is 429
+ * `sign_in_locked`; no lockout store is 503.
+ */
 export interface SuperAdminLoginResponse {
-  token: string;
-  admin: Pick<SuperAdmin, 'id' | 'email' | 'name'>;
+  mfa: 'verify' | 'enrol';
+  challenge_token: string;
+  /** Seconds the challenge lasts. */
+  expires_in: number;
 }
 
 /** `POST /super-admin/login` — `superAdminLoginSchema`. Rate-limited 5/min. */
@@ -42,7 +53,67 @@ export interface SuperAdminLoginBody {
   password: string;
 }
 
-/** `POST /super-admin/admins` — `createSuperAdminSchema` (password ≥ 8, name 1..100). */
+/** `POST /super-admin/login/mfa/enrol` (SEC40). */
+export interface SuperAdminMfaEnrolStartBody {
+  challenge_token: string;
+}
+
+/** The new secret, shown once: the `otpauth://` URI (for a QR code) and the base32 secret to type. */
+export interface SuperAdminMfaEnrolStartResponse {
+  secret: string;
+  otpauth_uri: string;
+}
+
+/** `POST /super-admin/login/mfa/enrol/confirm` (SEC40): the first six-digit code. */
+export interface SuperAdminMfaEnrolConfirmBody {
+  challenge_token: string;
+  code: string;
+}
+
+/** `POST /super-admin/login/mfa/verify` (SEC41, SEC43): exactly one of `code` and `recovery_code`. */
+export interface SuperAdminMfaVerifyBody {
+  challenge_token: string;
+  code?: string;
+  recovery_code?: string;
+}
+
+/** A signed-in session (SEC47, SEC48): one hour, refreshed by the console while in use. */
+export interface SuperAdminSessionResponse {
+  token: string;
+  /** Seconds the token lasts. */
+  expires_in: number;
+  admin: Pick<SuperAdmin, 'id' | 'email' | 'name'>;
+}
+
+/** The enrolment's session, with the ten recovery codes, shown this once. */
+export interface SuperAdminMfaEnrolConfirmResponse extends SuperAdminSessionResponse {
+  recovery_codes: string[];
+}
+
+/** The verify step's session; after a recovery code, how many are left. */
+export interface SuperAdminMfaVerifyResponse extends SuperAdminSessionResponse {
+  recovery_codes_left?: number;
+}
+
+/** `POST /super-admin/session/refresh` (SEC48): a fresh token, never past 12 hours from the sign-in. */
+export interface SuperAdminSessionRefreshResponse {
+  token: string;
+  expires_in: number;
+}
+
+/** `PUT /super-admin/change-password`: this session continues on the new token; every other one ends (SEC47). */
+export interface SuperAdminChangePasswordResponse {
+  success: true;
+  token: string;
+  expires_in: number;
+}
+
+/** `POST /super-admin/admins/:id/mfa/reset` (SEC46): the acting admin's own password. */
+export interface ResetSuperAdminMfaBody {
+  admin_password: string;
+}
+
+/** `POST /super-admin/admins` — `createSuperAdminSchema` (password ≥ 12, name 1..100). */
 export interface CreateSuperAdminBody {
   email: string;
   password: string;

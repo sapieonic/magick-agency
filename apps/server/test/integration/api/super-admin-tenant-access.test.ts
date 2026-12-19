@@ -19,6 +19,7 @@ import { closeTestPool, getTestPool, truncateAll } from '../../../../../packages
 import { insertTenant } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
 import { insertAccount, insertCampaign } from '../../../../../packages/db/test/integration/fixtures.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
+import { superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 
 vi.mock('../../../src/config/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/config/index.js')>();
@@ -79,7 +80,8 @@ describe('super-admin tenant access (integration)', () => {
     app = Fastify();
     await app.register(superAdminRoutes, { prefix: '/super-admin' });
     await app.ready();
-    token = (await app.inject({ method: 'POST', url: '/super-admin/login', payload: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).json().token;
+    // Both sign-in steps (docs/security.md §3).
+    token = await superAdminSessionToken(app, ADMIN_EMAIL, ADMIN_PASSWORD);
   });
 
   const auditWrites = trackSuperAdminAuditWrites();

@@ -25,7 +25,7 @@ import {
 import { assertAudioDecoders, ensureInfra, freshDatabase, portOpen, takeRunLock, type Infra, type RunLock } from './infra.js';
 import { Simulator } from './sim/index.js';
 import { runSeed } from './sim/personas.js';
-import { superAdminLogin } from './fixtures/world.js';
+import { superAdminSignIn } from './fixtures/world.js';
 
 const log = (m: string) => console.log(`[e2e] ${m}`);
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -178,8 +178,12 @@ async function main(): Promise<number> {
     );
     log(`edge: console ${urls.console}, super-admin ${urls.superAdmin}`);
     // One sign-in for the whole run (the route allows 5 a minute per IP): see fixtures/world.ts.
-    const superAdminToken = await superAdminLogin();
-    writeFileSync(join(RUN_DIR, 'stack.json'), JSON.stringify({ urls, superAdminToken, startedAt: new Date().toISOString() }, null, 2));
+    // It sets up the admin's two-step sign-in; the secret is handed over for later sign-ins.
+    const { token: superAdminToken, totpSecret: superAdminTotpSecret } = await superAdminSignIn();
+    writeFileSync(
+      join(RUN_DIR, 'stack.json'),
+      JSON.stringify({ urls, superAdminToken, superAdminTotpSecret, startedAt: new Date().toISOString() }, null, 2),
+    );
 
     if (stackOnly) {
       log('stack is up; Ctrl-C to stop. Run specs against it with E2E_STACK=up pnpm exec playwright test');
@@ -195,7 +199,10 @@ async function main(): Promise<number> {
     const code = await new Promise<number>((resolve) => {
       playwright = spawn('pnpm', ['exec', 'playwright', 'test', ...playwrightArgs], {
         cwd: E2E_ROOT,
-        env: { ...process.env, E2E_STACK: 'up', E2E_SUPER_ADMIN_TOKEN: superAdminToken },
+        env: {
+          ...process.env, E2E_STACK: 'up',
+          E2E_SUPER_ADMIN_TOKEN: superAdminToken, E2E_SUPER_ADMIN_TOTP_SECRET: superAdminTotpSecret,
+        },
         stdio: 'inherit',
       });
       playwright.on('exit', (c) => resolve(c ?? 1));

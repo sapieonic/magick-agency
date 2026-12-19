@@ -31,13 +31,21 @@ import type { PushConfig } from '../../../src/notifications/push/push-sender.js'
 import { MockPushCarrier } from '../../mocks/push/index.js';
 import { getTenantAccessGate, resetTenantAccessGate } from '../../../src/seams/tenant-access-gate.js';
 
-function ctx(overrides: { enabled?: boolean; localCache?: boolean; push?: PushConfig } = {}): AppContext {
+const GOOD_SUPER_ADMIN = { jwtSecret: 'a-super-admin-jwt-secret-of-forty-characters' };
+const GOOD_KEYRING = { keyring: `v1:${Buffer.alloc(32, 1).toString('base64')}`, activeKeyId: 'v1' };
+
+function ctx(overrides: {
+  enabled?: boolean; localCache?: boolean; push?: PushConfig;
+  superAdmin?: { jwtSecret: string } | undefined; keyring?: string;
+} = {}): AppContext {
   const sub = { on: vi.fn(), quit: vi.fn().mockResolvedValue('OK') };
   return {
     config: {
       auditPartitions: { enabled: overrides.enabled ?? true, retentionDays: 85, monthsAhead: 3, intervalMs: 60_000 },
       localCache: { enabled: overrides.localCache ?? false, ttlMs: 5000, maxEntries: 10 },
       push: overrides.push ?? {},
+      superAdmin: 'superAdmin' in overrides ? overrides.superAdmin : GOOD_SUPER_ADMIN,
+      telephonyCredentials: { ...GOOD_KEYRING, ...(overrides.keyring !== undefined ? { keyring: overrides.keyring } : {}) },
     },
     redis: { duplicate: vi.fn(() => sub) },
     pool: {},
@@ -167,5 +175,38 @@ describe('startPlatform', () => {
       await stop();
       expect(getPushSender()).toBe(other);
     });
+  });
+});
+
+describe('startPlatform: super-admin sign-in problems at boot (docs/security.md SEC50, SEC52)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mocks.run.mockReset().mockResolvedValue({ created: {}, dropped: {}, defaultRowsDeleted: {}, errors: {} });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const superAdminErrors = (spy: { mock: { calls: unknown[][] } }): string[] =>
+    spy.mock.calls
+      .filter((call) => (call[0] as { component?: string } | undefined)?.component === 'super-admin-auth')
+      .map((call) => String(call[1]));
+
+  it('logs an error for a JWT secret under 32 characters and for no keyring, and still starts', async () => {
+    const error = vi.spyOn(logger, 'error');
+    const stop = await startPlatform(ctx({ superAdmin: { jwtSecret: 'only-twenty-chars-xx' }, keyring: ' , ' }));
+    const lines = superAdminErrors(error);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/SUPER_ADMIN_JWT_SECRET is shorter than 32 characters/);
+    expect(lines[1]).toMatch(/TELEPHONY_CREDENTIAL_KEYS is not set/);
+    await stop();
+  });
+
+  it('logs nothing when both are right, or when the super-admin API is off', async () => {
+    const error = vi.spyOn(logger, 'error');
+    await (await startPlatform(ctx()))();
+    await (await startPlatform(ctx({ superAdmin: undefined, keyring: '' })))();
+    expect(superAdminErrors(error)).toEqual([]);
   });
 });

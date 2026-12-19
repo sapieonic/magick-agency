@@ -3,6 +3,12 @@ import { parseApiErrorBody } from '@magick-agency/web-ui/apiErrorBody';
 import type { Account, CreateAccountBody, CreateAccountResponse } from '@magick-agency/contracts/api/platform/auth';
 import type {
   SuperAdminLoginResponse,
+  SuperAdminMfaEnrolStartResponse,
+  SuperAdminMfaEnrolConfirmResponse,
+  SuperAdminMfaVerifyResponse,
+  SuperAdminSessionRefreshResponse,
+  SuperAdminChangePasswordResponse,
+  ResetSuperAdminMfaBody,
   SuperAdminTenant,
   SuperAdminTenantDetail,
   SuperAdminUser,
@@ -85,6 +91,54 @@ export function hasToken(): boolean {
 }
 
 /**
+ * A session lasts an hour and can be refreshed for up to 12 hours from the sign-in
+ * (docs/security.md SEC48). While the admin is using the console, the token is swapped for a
+ * fresh one once less than this is left, so a working admin is not signed out; an admin away
+ * for longer than the token has left is.
+ */
+export const SESSION_REFRESH_WHEN_LEFT_MS = 45 * 60 * 1000;
+/** A new or changed super-admin password's least length (docs/security.md SEC49). */
+export const SUPER_ADMIN_PASSWORD_MIN = 12;
+
+/** Matches the server's cap (`SESSION_MAX_AGE_SECONDS`): past it, both steps again. */
+export const SESSION_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+/** `exp` and `auth_time` (seconds) read from the stored token, unverified; null if not a JWT. */
+export function readSessionTimes(token: string | null = getToken()): { exp: number; authTime: number } | null {
+  if (!token) return null;
+  const part = token.split('.')[1];
+  if (!part) return null;
+  try {
+    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'));
+    const claims = JSON.parse(json) as { exp?: unknown; auth_time?: unknown };
+    if (typeof claims.exp !== 'number' || typeof claims.auth_time !== 'number') return null;
+    return { exp: claims.exp, authTime: claims.auth_time };
+  } catch {
+    return null;
+  }
+}
+
+let refreshing: Promise<void> | null = null;
+
+/**
+ * Refreshes the session when it is due (SEC48): less than {@link SESSION_REFRESH_WHEN_LEFT_MS}
+ * left, not yet expired, and the sign-in under 12 hours old. One refresh at a time; a failed
+ * refresh is left alone (the next request's 401 sends the admin to sign in).
+ */
+export function maybeRefreshSession(nowMs: number = Date.now()): Promise<void> {
+  const times = readSessionTimes();
+  if (!times || refreshing) return refreshing ?? Promise.resolve();
+  const left = times.exp * 1000 - nowMs;
+  const due = left > 0 && left < SESSION_REFRESH_WHEN_LEFT_MS
+    && nowMs - times.authTime * 1000 < SESSION_MAX_AGE_MS;
+  if (!due) return Promise.resolve();
+  refreshing = refreshSession()
+    .then(() => undefined, () => undefined)
+    .finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+/**
  * Build an `Error` from a non-ok super-admin response. For masked errors (same
  * contract as the customer API client) the support correlation id is embedded
  * in the message so the shared display primitives can render it as a copyable
@@ -110,6 +164,9 @@ function saError(res: Response, details: unknown): SuperAdminApiError {
 }
 
 export async function saFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  // A request is the admin at work: keep the session going (SEC48). Runs beside this request,
+  // which goes out on the current token (still valid: it is refreshed well before it ends).
+  void maybeRefreshSession();
   const token = getToken();
   const headers: Record<string, string> = {
     ...CLIENT_HEADERS,
@@ -146,11 +203,16 @@ export async function saFetch<T>(url: string, options: RequestInit = {}): Promis
 
 // ── Auth ──────────────────────────────────────────────────
 
-export async function superAdminLogin(email: string, password: string): Promise<SuperAdminLoginResponse> {
-  const res = await fetch(`${SA_BASE}/login`, {
+/**
+ * A sign-in step: no session yet, so not `saFetch` (whose 401 means "session ended" and sends
+ * the browser to /login). Throws {@link SuperAdminApiError}, its `details` carrying the server's
+ * `code` (`mfa_challenge_expired`, `sign_in_locked`, `mfa_unavailable`).
+ */
+async function signInStep<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${SA_BASE}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...CLIENT_HEADERS },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {
@@ -160,10 +222,65 @@ export async function superAdminLogin(email: string, password: string): Promise<
     } catch {
       details = { message: res.statusText };
     }
-    throw new Error(parseApiErrorBody(res.status, details, res.headers, 'Login failed').message);
+    const { message } = parseApiErrorBody(res.status, details, res.headers, 'Login failed');
+    throw new SuperAdminApiError(res.status, details, message);
   }
 
   return res.json();
+}
+
+/** Step one (docs/security.md SEC44): email and password earn a five-minute challenge. */
+export async function superAdminLogin(email: string, password: string): Promise<SuperAdminLoginResponse> {
+  return signInStep('/login', { email, password });
+}
+
+/** Enrolment (SEC40): a new authenticator secret for an admin without two-step sign-in. */
+export async function startMfaEnrolment(challengeToken: string): Promise<SuperAdminMfaEnrolStartResponse> {
+  return signInStep('/login/mfa/enrol', { challenge_token: challengeToken });
+}
+
+/** Enrolment's first code: the session, and the ten recovery codes, shown this once. */
+export async function confirmMfaEnrolment(challengeToken: string, code: string): Promise<SuperAdminMfaEnrolConfirmResponse> {
+  return signInStep('/login/mfa/enrol/confirm', { challenge_token: challengeToken, code });
+}
+
+/** Step two (SEC41, SEC43): a six-digit code or a recovery code. */
+export async function verifyMfa(
+  challengeToken: string,
+  proof: { code: string } | { recovery_code: string },
+): Promise<SuperAdminMfaVerifyResponse> {
+  return signInStep('/login/mfa/verify', { challenge_token: challengeToken, ...proof });
+}
+
+/**
+ * Signs out on the server (SEC47): every session of this admin ends. Best effort and never
+ * redirects: the caller clears the token whatever happens here.
+ */
+export async function superAdminLogout(): Promise<void> {
+  const token = getToken();
+  if (!token) return;
+  try {
+    await fetch(`${SA_BASE}/logout`, {
+      method: 'POST',
+      headers: { ...CLIENT_HEADERS, Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    // Offline: the token still ends within the hour.
+  }
+}
+
+/** A fresh session token (SEC48); stored when it comes. Never redirects. */
+export async function refreshSession(): Promise<void> {
+  const token = getToken();
+  if (!token) return;
+  const res = await fetch(`${SA_BASE}/session/refresh`, {
+    method: 'POST',
+    headers: { ...CLIENT_HEADERS, Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new SuperAdminApiError(res.status, null, 'Session refresh failed');
+  const body = (await res.json()) as Partial<SuperAdminSessionRefreshResponse>;
+  // Only if the admin did not sign out (or in again) while this was on its way.
+  if (body.token && getToken() === token) setToken(body.token);
 }
 
 export async function getSuperAdminMe(): Promise<{ admin: SuperAdmin }> {
@@ -373,11 +490,17 @@ export async function bulkFeatureFlagOverride(
 
 // ── Password ─────────────────────────────────────────────
 
-export async function changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean }> {
-  return saFetch(`${SA_BASE}/change-password`, {
+/**
+ * Changes the admin's own password. Every other session ends (SEC47); this one goes on with the
+ * new token the server returns.
+ */
+export async function changePassword(currentPassword: string, newPassword: string): Promise<SuperAdminChangePasswordResponse> {
+  const res = await saFetch<SuperAdminChangePasswordResponse>(`${SA_BASE}/change-password`, {
     method: 'PUT',
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   });
+  if (res?.token) setToken(res.token);
+  return res;
 }
 
 // ── Admins ────────────────────────────────────────────────
@@ -407,6 +530,14 @@ export async function resetAdminPassword(
 ): Promise<{ success: boolean }> {
   return saFetch(`${SA_BASE}/admins/${id}/password`, {
     method: 'PUT',
+    body: JSON.stringify(body),
+  });
+}
+
+/** Turns another admin's two-step sign-in off (SEC46): they set it up again at their next sign-in. */
+export async function resetAdminMfa(id: string, body: ResetSuperAdminMfaBody): Promise<{ success: boolean }> {
+  return saFetch(`${SA_BASE}/admins/${id}/mfa/reset`, {
+    method: 'POST',
     body: JSON.stringify(body),
   });
 }

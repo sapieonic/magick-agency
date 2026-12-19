@@ -137,8 +137,9 @@ it, because it is reached directly over SSH or a VPN. A client-sent header there
 reaches the server, and `POST /super-admin/login`'s 5/min limit holds for any hop count. Published
 through a terminator, the address it sees is the terminator's: the limit is then one bucket shared
 by every admin (and by anyone hammering the login page), and recorded super-admin IPs are the
-terminator's. That is the accepted cost of a super-admin domain; an IP allow-list at the
-terminator keeps strangers out of the bucket.
+terminator's. That is the accepted cost of a super-admin domain; the IP allow-list at the
+terminator, which a published super-admin domain must have (docs/security.md SEC51), keeps
+strangers out of the bucket. The per-address lockout (SEC45) does not depend on the IP.
 
 `apps/server/test/unit/deploy/production-packaging.test.ts` checks four things:
 
@@ -191,11 +192,11 @@ production.
 | Set this | To enable | Notes |
 |---|---|---|
 | `FIREBASE_PROJECT_ID` | Console sign-in. No service account: ID tokens are verified against Google's public keys | **Required in production** (boot refuses). `FIREBASE_AUTH_EMULATOR_HOST` also read |
-| `SUPER_ADMIN_JWT_SECRET` (16+ chars) | `/super-admin/*` API | Absent: routes not registered |
+| `SUPER_ADMIN_JWT_SECRET` (16+ chars; 32+ recommended) | `/super-admin/*` API | Absent: routes not registered. Under 16 the server does not start; under 32 boot logs an error (docs/security.md SEC50). Super-admin sign-in also needs the keyring below (SEC52) |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | Invite and completion mail | `MAILJET_FROM_EMAIL` default `noreply@sapionic.ai`, `MAILJET_FROM_NAME` default `Sapionic` |
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
-| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19) and accounts' MagickVoice integration keys (MV5) | Master keyring that seals the credentials super-admins add and the MagickVoice keys account admins paste (`v1:<base64 32 bytes>,…`). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
+| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19), accounts' MagickVoice integration keys (MV5) and super-admins' two-step sign-in (docs/security.md SEC42) | Master keyring that seals the credentials super-admins add, the MagickVoice keys account admins paste and each super-admin's authenticator secret (`v1:<base64 32 bytes>,…`). Needed wherever super-admins sign in: unset, a right password answers 503 `mfa_unavailable` and boot logs an error (SEC52). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
@@ -1591,6 +1592,8 @@ parameters inside `DATABASE_URL` (`ssl`, `sslmode`, `sslrootcert`, `sslcert`, `s
 
 No admin is seeded. Create the first with `apps/server/scripts/create-super-admin.ts`, which the
 image also carries as `dist/create-super-admin.js`. Later admins are created in the super-admin UI.
+Passwords are at least 12 characters. Every admin sets up two-step sign-in (an authenticator app)
+at their first sign-in and gets ten recovery codes (docs/security.md §3).
 
 ```bash
 docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='…' server \
@@ -1600,6 +1603,24 @@ docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='�
 It reads only the base settings (`DATABASE_URL`, `NODE_ENV`, `DB_SSL_CA`,
 `DB_SSL_REJECT_UNAUTHORIZED`) and connects with the server's TLS decision. From a checkout, run
 `pnpm tsx scripts/create-super-admin.ts` with those set (see the README).
+
+**Break-glass: resetting an admin's two-step sign-in** (SEC46). For an admin who lost their
+authenticator and their recovery codes when no other admin can reset it from the Admins page:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml exec server \
+  node dist/create-super-admin.js --reset-mfa --email ops@example.com
+```
+
+It clears the secret, the enrolment and the recovery codes, ends every session of that admin and
+writes an audit row (`reset_mfa`, `via: cli`). They set it up again at their next sign-in. Check
+that the request really comes from them first.
+
+**Sign-in and sessions** (SEC44–SEC48). Every failure is the same 401. Ten failures for one
+address lock it for 15 minutes (429 `sign_in_locked`); the count is in Redis and sign-in answers
+503 while Redis does not answer. A session lasts an hour and the console refreshes it while in use,
+never past 12 hours from the sign-in. Sign out, a password change, a two-step reset and a
+deactivation end every session of that admin.
 
 ## Health
 

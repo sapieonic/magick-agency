@@ -11,7 +11,7 @@ import type { FastifyInstance } from 'fastify';
 const mocks = vi.hoisted(() => {
   process.env['SUPER_ADMIN_JWT_SECRET'] = 'test-super-admin-secret-at-least-16';
   return {
-    superAdminRepository: { findById: vi.fn() },
+    superAdminRepository: { findById: vi.fn(), findSessionById: vi.fn() },
     countByAccount: vi.fn(),
   };
 });
@@ -29,6 +29,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 import Fastify from 'fastify';
 import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../../helpers/super-admin-token.js';
 import { superAdminUsageCountsRoutes } from '../../../../src/api/routes/super-admin-usage-counts.routes.js';
 
 const SECRET = 'test-super-admin-secret-at-least-16';
@@ -42,7 +43,7 @@ const FROM = '2026-09-01T00:00:00.000Z';
 const TO = '2026-10-01T00:00:00.000Z';
 
 const auth = () => ({
-  authorization: `Bearer ${jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, SECRET)}`,
+  authorization: `Bearer ${signTestSuperAdminToken({ sub: ADMIN.id, email: ADMIN.email }, SECRET)}`,
 });
 
 /** A row's inbound counts when the account had no inbound call. */
@@ -68,6 +69,7 @@ let app: FastifyInstance;
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.superAdminRepository.findById.mockImplementation(async (id: string) => (id === ADMIN.id ? ADMIN : null));
+  mocks.superAdminRepository.findSessionById.mockImplementation(async (id: string) => (id === ADMIN.id ? { token_version: 1, ...ADMIN } : null));
   mocks.countByAccount.mockResolvedValue([]);
   app = Fastify({ logger: false });
   await app.register(superAdminUsageCountsRoutes, { prefix: '/super-admin' });
@@ -90,7 +92,7 @@ describe('GET /super-admin/usage — authentication', () => {
   });
 
   it('401s a token signed with another secret', async () => {
-    const bad = jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, 'another-secret-16-chars-long');
+    const bad = signTestSuperAdminToken({ sub: ADMIN.id, email: ADMIN.email }, 'another-secret-16-chars-long');
     const res = await get({ from: FROM, to: TO }, { authorization: `Bearer ${bad}` });
     expect(res.statusCode).toBe(401);
     expect(mocks.countByAccount).not.toHaveBeenCalled();
