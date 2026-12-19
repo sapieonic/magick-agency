@@ -457,6 +457,14 @@ way. It shows again at every renewal; ignore it.
 
 The chain is now client → Caddy → nginx → server, which is what `TRUST_PROXY_HOPS=2` describes.
 
+Caddy forwards `X-Forwarded-Proto: https`, and nginx answers with the browser security headers,
+HSTS (`max-age=31536000`, this name only) among them (`docs/security.md` SEC60–SEC64). Leave HSTS
+to nginx; if a load balancer in front sets its own, give it the same value. Check:
+
+```bash
+curl -sI https://agency.example.com/login | grep -iE 'strict-transport|content-security|x-frame'
+```
+
 ### 7.3 Optional: the API on its own host
 
 By default the console calls the API on its own origin (`agency.example.com/auth/...`), and nginx
@@ -524,7 +532,8 @@ super-admin keeps calling its own origin: only nginx's :8081 block proxies `/sup
    ```
 
    The build stops with `CONSOLE_API_BASE_URL must be …` if the value has a path, a trailing slash
-   or is not `https://` (plain `http://` only for `localhost`).
+   or is not `https://` (plain `http://` only for `localhost`). The console's Content-Security-Policy
+   picks the API name up from the same value (https and wss), so there is nothing else to allow.
 
 5. The rest that follows the console's new name:
    - Firebase: add `app.example.com` to the authorised domains (step 8.1). If the Web API key has
@@ -559,7 +568,9 @@ The server sends VoiceLink the webhook base with each call, so there is usually 
 their side beyond your account and numbers. Two things to confirm with them:
 
 - the host their recordings are delivered from. If it is not `recording.app.voicelink.co.in`, set
-  `VOICELINK_RECORDING_HOSTS` (see `docs/operations.md`, "Recordings");
+  `VOICELINK_RECORDING_HOSTS` (see `docs/operations.md`, "Recordings"), then rebuild `web` as well
+  as restarting `server`: the console's Content-Security-Policy lets recordings play only from
+  those hosts, and it is written at the web image's build (`docs/security.md` SEC63);
 - whether your account allow-lists API callers by IP. If it does, give them the Elastic IP.
 
 Add the numbers to the super-admin's number inventory once you can log in (next step).
@@ -1303,6 +1314,7 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | Twilio callbacks refused (WARN "Twilio callback with a signature that does not verify — refusing") | `TWILIO_WEBHOOK_BASE_URL` is not the URL Twilio called (another host, a different path, a proxy rewriting it), or the Auth Token changed at Twilio | Set the base to the public URL as Twilio reaches it; rotate the credential's secret, or set `TWILIO_AUTH_TOKEN` for the service's account |
 | Uploads fail with "S3 client not initialized" | `S3_AUDIO_BUCKET` / `AWS_*` missing | Step 3.4 |
 | Recording playback answers 502 "not hosted on an allowed carrier host" | Recordings come from another VoiceLink host | `VOICELINK_RECORDING_HOSTS` (`docs/operations.md`, "Recordings") |
+| A recording does not play and the browser console says "Refused to load media" (or sign-in, analytics or the API name is "Refused to connect") | The web image was built before the host was set: the Content-Security-Policy is written at build | Set the value in `docker/.env` and rebuild `web` (`docs/security.md` SEC62, SEC63) |
 | The console says "We could not reach the service that stores this recording" | One of the proxy's failure reasons (host, redirect, carrier status, timeout, network) | `recording_fetch_failures_total` by `reason`, then the `recording-proxy` logs (`docs/operations.md`, "Recordings that will not play") |
 | Calls are recorded with recording off | The carrier records anyway (VoiceLink is never told); we discard and count it | `recording_discarded_unrequested_total` (`docs/operations.md`, "Recordings a call did not ask for") |
 | Recording links stop working after every restart | `RECORDING_URL_SIGNING_SECRET` unset | Set it once and keep it |

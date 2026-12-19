@@ -67,6 +67,18 @@ The two UIs can't share an origin, because both own `/` and call the API on thei
   (`SUPER_ADMIN_BIND` to change), or publish it through the host's TLS terminator on its own
   domain (`DEPLOYMENT.md` section 8.4; the bind stays loopback).
 
+Every response of both blocks carries the browser security headers: a Content-Security-Policy
+written at image build from the built pages and the build's hosts, X-Frame-Options,
+X-Content-Type-Options, Referrer-Policy, Permissions-Policy and, over https, HSTS
+(`docs/security.md` SEC60–SEC65). A page that will not load something in production with a
+"Refused to …" console error is the policy: the fix is the host in the build args or in
+`docker/web-headers.mjs`, never a wildcard.
+
+nginx's access log (the web container's stdout) is one JSON line per request with the path only:
+no query string, no Referer, and each token segment (invites, join pages, media streams) written
+as `:token` (SEC70–SEC72). Its error log (stderr) is nginx's own and can name a request line with
+its query string when the server is unreachable.
+
 ### Mobile app links
 
 The agent invite link (`/agency/join/<token>`) opens the mobile app when it is installed:
@@ -135,6 +147,10 @@ terminator keeps strangers out of the bucket.
 - the two header policies above;
 - the loopback binds;
 - the hop count in the example.
+
+`apps/server/test/unit/deploy/web-edge.test.ts` checks the web edge: every location of both blocks
+includes its UI's header snippet, `docker/web-headers.mjs` writes the policy from the built pages
+and refuses bad hosts, the access log's format and its masks, and the pinned nginx image.
 
 nginx re-resolves `server` through Docker's DNS while it runs (`resolver 127.0.0.11`,
 `server … resolve`, nginx 1.27.3 or later), so a recreated server container is followed without
