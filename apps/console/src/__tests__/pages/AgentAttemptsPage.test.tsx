@@ -514,6 +514,12 @@ describe('My calls: the outcome filter (CL61)', () => {
     expect(screen.queryByTestId('my-calls-outcome-filter')).toBeNull();
   });
 
+  it('is offered when the URL names the campaign in capitals and the server answers in lower case', async () => {
+    mocks.getMyCalls.mockResolvedValue(page([DIALLER], { outcome_filter: { ...FILTER, campaign_id: 'c-1-abc' } }));
+    await renderPage('/dialer/attempts?campaign_id=C-1-ABC');
+    expect(screen.getByTestId('my-calls-outcome-filter')).toBeTruthy();
+  });
+
   it('is not offered where the campaign does not offer it', async () => {
     mocks.getMyCalls.mockResolvedValue(page([DIALLER], { outcome_filter: null }));
     await renderPage('/dialer/attempts?campaign_id=c-1');
@@ -590,6 +596,22 @@ describe('My calls: one customer\'s calls (CL64, CL65)', () => {
     await renderPage('/dialer/attempts?contact_id=k-1');
     expect(screen.getByTestId('my-calls-contact-chip')).toBeTruthy();
     expect(screen.queryByTestId('my-calls-back')).toBeNull();
+  });
+
+  it('a malformed customer id (a link cut short) gets the same way out', async () => {
+    mocks.getMyCalls.mockImplementation(async (o: { contact?: string }) => {
+      if (o.contact) {
+        throw Object.assign(new Error('Validation failed'), {
+          statusCode: 400, details: { error: 'Validation failed', details: [{ param: 'contact_id', message: 'must be a customer id' }] },
+        });
+      }
+      return page([DIALLER]);
+    });
+    await renderPage('/dialer/attempts?contact_id=k-1-cut&from_list=my_customers');
+    const gone = await screen.findByTestId('my-calls-contact-gone');
+    fireEvent.click(within(gone).getByRole('button', { name: 'Show all my calls' }));
+    expect(await screen.findByTestId('my-call-row-d-1')).toBeTruthy();
+    expect(screen.getByTestId('where').textContent).toBe('/dialer/attempts');
   });
 
   it('a customer who is not theirs any more: said in plain words, with every call one press away', async () => {

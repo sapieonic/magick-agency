@@ -1846,8 +1846,9 @@ consistent rule (**pending Manas**: he may prefer My calls' filter always on).
 - **Refused 400, never ignored** (`details: [{ param: 'disposition_code', message }]`, words in
   `AGENCY_MY_CALLS_FILTER_MESSAGES`): without a campaign or under "No campaign" ("Choose one
   campaign first to filter your calls by outcome."), under To follow up ("To follow up is not
-  filtered by outcome."; its missed calls have none), on a campaign that does not offer it, and
-  with a code it does not allow. The console clears an outcome the server refuses and says "Your
+  filtered by outcome."; its missed calls have none), on a campaign that does not offer it,
+  with a code it does not allow, and asked for with nothing in it (`disposition_code=`, `=,`:
+  "Choose an outcome to filter by, or show every outcome."). The console clears an outcome the server refuses and says "Your
   supervisor has changed the outcome filter, so every outcome is shown."
 - **No staffing check:** the filter is about the agent's own calls on a campaign of the account,
   whether or not they are still on it. The counts (`include_counts`) are not narrowed.
@@ -1858,14 +1859,18 @@ Each row carries `can_play`, a hint judged by **the call's own campaign** (AV6, 
 its "Playing recordings" is "Their own calls" or "All calls with this customer" and the call is
 the agent's own (they took it), the call asked for a recording (a dialler call: its campaign
 records, else the setting resolves to off; a soft-phone or inbound call: its own
-`recording_requested`), a call was placed (a media leg), and the account allows recording (a
-failed read of the setting offers no Play). A call with no campaign, or whose campaign was not
+`recording_requested`), the call was put through to the customer (`bridged_at`, on every type: a
+dial that rang out, was busy or was never answered recorded nothing), and the account allows
+recording (a failed read of the setting offers no Play). A call with no campaign, or whose campaign was not
 read, offers none. Staffing is not looked up, so an open Missed call (nobody's call) offers none
 even under "All calls"; nothing there was recorded anyway.
 
 Play is the station's own player (`PlayRecording`, as Last calls and customer history use it)
-over the agent's recording route, `GET /proxy/agency/my-recordings/:callType/:callId`, which is
-unchanged and **judges every play again** (AV6's gates, the audit row, streaming only). A call on
+over the agent's recording route, `GET /proxy/agency/my-recordings/:callType/:callId`, which
+**judges every play again** (AV6's gates, the audit row, streaming only). One gate was added
+(review, 2026-12-19): a media leg that holds no recording is refused 404 `no_recording` ("This
+call was not recorded."), where the proxy answered a 404 with no code; the console also reads a
+codeless 404 as "not recorded". A call on
 a carrier whose recordings the route will not stream (AV19) still shows Play; the press says
 "This recording cannot be played here. Ask your supervisor." The integration test plays every
 row of the list and checks the route answers 200 exactly where the hint offers Play.
@@ -1876,13 +1881,18 @@ AV5 keeps the agent's own calls' outcomes and notes, and My calls is the agent's
 dials of their sessions, the soft-phone calls they placed and the inbound calls they answered all
 keep theirs. The one row that is not theirs is an **open Missed call assigned to them** (nobody
 answered it): its outcome code, its label, the automatic outcome, its notes, its call-later time
-and its promise are sent only where its campaign shows other agents' outcomes. A row naming a
-campaign the read did not return hides them (fail closed, AV16). The call's own result
+and its promise are sent only where its campaign shows other agents' outcomes. One filed under
+no campaign (written while an older server ran) is judged by the campaign it matched, as its mask
+is. A row naming a campaign the read did not return hides them (fail closed, AV16). (A missed
+call never carries an outcome code: the table refuses one without a bridge. Its notes can.) The call's own result
 (`outcome`: answered, missed, …) stays. Stripped on the server in `toMyCallRow`, not in the UI.
 
 AV3 on every new field: the customer chip's number is masked by the customer's campaign, and a
-name that looks like a number is masked on the chip and on every row (`agentCustomerName`, the
-card's rule for the name), where it was not before.
+name that looks like a number is masked on the chip, on every row and on To follow up's callbacks
+due (`agentCustomerName`, the card's rule for the name), where it was not before. A row's name and
+number are masked where the call's campaign masks **or** where the campaign of the contact the
+name comes from masks (a soft-phone call filed under B to a contact of A), and a row naming a
+contact whose campaign was not read is masked (fail closed).
 
 ### A customer's calls (CL64)
 
@@ -1892,7 +1902,8 @@ customers**: in the tenant and account, given to them (`assigned_user_id`), on a
 are actively staffed on, with My customers on for the account (`agency_contact_assignment_enabled`).
 Anything else, a contact that does not exist, another agent's, another account's or tenant's, one
 on a campaign they have left, is one **404 `contact_not_found`** ("This customer is not in your
-list."), so nothing is told about a contact that is not theirs. A malformed id is a 400.
+list."), so nothing is told about a contact that is not theirs. A malformed id is a 400, and an
+empty one (`contact_id=`) too ("Choose a customer from My customers."), never read as no filter.
 
 - **"With that customer"** is the Call log's own Contact filter (CL13): the dialler call's
   contact, the soft-phone call's matched contact, the inbound call's matched contact, among the
@@ -1924,8 +1935,11 @@ Button-sized, and a full finger's height on a phone.
   station’s tab. Switch to that tab to go back." Shown only when opened from My customers.
 - **Everything is in the URL** (`contact_id`, `campaign_id`, `outcome`, `from_list`), so a
   refresh keeps it. `from_list`, not `from`: `from` is the dates'.
-- A customer who is no longer the agent's (404): "This customer is not in your list any more, so
-  their calls cannot be shown here." with **Show all my calls**.
+- A customer who is no longer the agent's (404), or a malformed id from a link cut short (400):
+  "This customer is not in your list any more, so their calls cannot be shown here." with **Show
+  all my calls**.
+- "See calls" is named for screen readers by the customer's name among the row's facts, else the
+  number as the row shows it ("See calls with Ravi Kumar (opens in a new tab)").
 
 ### The routes
 

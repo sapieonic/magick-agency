@@ -69,6 +69,7 @@ import {
   callListLabelIds,
   unfiledInboundIds,
   contactNameMap,
+  contactPhoneDisplayMap,
   mergeCallbacksDue,
   myCallsContact,
   myCallsOutcomeFilter,
@@ -78,6 +79,8 @@ import {
   toMyCallRow,
 } from '../../agency/call-lists.js';
 import { DEFAULT_ALLOW_RECORDING } from '../../settings/agency-account-settings.js';
+import { masksNumbersFor } from '../../agency/visibility/policy.js';
+import { agentCustomerName } from '../../agency/visibility/strip.js';
 import { multiParam } from '../../agency/spine-filters.js';
 import { sendRefusal } from './helpers/refusal.js';
 import { assignmentEnabledFor } from './proxy-agency-assignment/shared.js';
@@ -158,7 +161,8 @@ export async function myCallbacksDue(
         contact_id: r.contact_id,
         campaign_id: campaign.id,
         campaign_name: campaign.name,
-        customer_name: r.customer_name,
+        // AV3: a name that looks like a number is masked where the campaign hides numbers.
+        customer_name: r.customer_name === null ? null : agentCustomerName(r.customer_name, masksNumbersFor(campaign)),
         due_at: r.due_at,
         overdue: r.overdue,
       })),
@@ -279,6 +283,12 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
     } = forwarded.query;
     const typed = parseCallLogType(rawType, reply);
     if (!typed) return reply;
+    // A filter asked for with nothing in it (`contact_id=`, `disposition_code=,`) is refused, never
+    // read as no filter (CL61, CL64): `forwardAllowedQuery` drops a blank value, so the raw query is asked.
+    const asked = (key: string) => Object.prototype.hasOwnProperty.call(request.query ?? {}, key);
+    if (asked('contact_id') && rawContact === undefined) {
+      return replyValidationFailed(reply, [{ param: 'contact_id', message: AGENCY_MY_CALLS_FILTER_MESSAGES.contactEmpty }]);
+    }
     if (rawContact !== undefined && !UUID_RE.test(rawContact)) {
       return replyValidationFailed(reply, [{ param: 'contact_id', message: 'must be a customer id' }]);
     }
@@ -298,6 +308,7 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
     const outcomeIssue = myCallsOutcomeIssue(codes, {
       campaign: rawCampaign === AGENCY_CALLS_NO_CAMPAIGN ? 'none' : outcomeFilter,
       toFollowUp: typed.source === 'to_follow_up',
+      asked: asked('disposition_code'),
     });
     if (outcomeIssue !== null) return replyValidationFailed(reply, [{ param: 'disposition_code', message: outcomeIssue }]);
     // CL64: the customer filter, one of the agent's own customers in My customers (its flag, its
@@ -378,13 +389,17 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
       ]);
       return { allowRecording: settings !== undefined && (settings?.allow_recording ?? DEFAULT_ALLOW_RECORDING) === true, requested };
     };
-    const noPlay = candidates.softPhone.length === 0 && candidates.inbound.length === 0 && !page.rows.some((r) => r.source === 'dialler' && r.webrtc_call_id !== null);
+    const noPlay = candidates.softPhone.length === 0 && candidates.inbound.length === 0
+      && !page.rows.some((r) => r.source === 'dialler' && r.webrtc_call_id !== null && r.bridged_at !== null);
     const [{ matchedCampaignIds, campaigns }, contacts, play] = await Promise.all([
       campaignLabels(),
       agencyCallListRepository.contactNames(tenantId, accountId, ids.contactIds),
       noPlay ? Promise.resolve(undefined) : playInputs(),
     ]);
-    const labels = { campaigns, contactNames: contactNameMap(contacts), matchedCampaignIds, viewerUserId: userId, ...(play ? { play } : {}) };
+    const labels = {
+      campaigns, contactNames: contactNameMap(contacts), contactPhoneDisplays: contactPhoneDisplayMap(contacts),
+      matchedCampaignIds, viewerUserId: userId, ...(play ? { play } : {}),
+    };
     // A callback is booked on a contact: under the customer filter, that customer's alone.
     const callbacksShown = callbacks && contact ? callbacks.rows.filter((c) => c.contact_id === contact.id) : callbacks?.rows;
     const body: AgencyMyCallsPage = {

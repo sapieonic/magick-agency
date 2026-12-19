@@ -678,6 +678,8 @@ export const AGENCY_MY_CALLS_FILTER_MESSAGES = {
   outcomeNotOnFollowUp: 'To follow up is not filtered by outcome. Choose another list to filter by outcome.',
   outcomeFilterOff: 'Your supervisor has not turned on the outcome filter for this campaign.',
   outcomeNotAllowed: 'You can filter only by the outcomes your supervisor has chosen.',
+  outcomeEmpty: 'Choose an outcome to filter by, or show every outcome.',
+  contactEmpty: 'Choose a customer from My customers.',
   contactNotFound: 'This customer is not in your list.',
 } as const;
 

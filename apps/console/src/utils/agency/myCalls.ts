@@ -307,7 +307,8 @@ export function myCallsEmpty(type: AgencyCallLogTypeFilter, filtered = false, wi
 /**
  * Which of My calls' own filters the server refused (CL61, CL64), or null: `outcome` (a 400 naming
  * `disposition_code`: the campaign no longer offers that outcome) or `contact` (404
- * `contact_not_found`: not one of the agent's customers any more).
+ * `contact_not_found`: not one of the agent's customers any more; or a 400 naming `contact_id`: a
+ * malformed id from a link cut short).
  */
 export function myCallsRefusedFilter(err: unknown): 'outcome' | 'contact' | null {
   if (!err || typeof err !== 'object') return null;
@@ -316,7 +317,9 @@ export function myCallsRefusedFilter(err: unknown): 'outcome' | 'contact' | null
   if (status !== 400) return null;
   const body = (err as { details?: unknown }).details;
   const issues = body && typeof body === 'object' ? (body as { details?: unknown }).details : null;
-  return Array.isArray(issues) && issues.some((i) => i && typeof i === 'object' && (i as { param?: unknown }).param === 'disposition_code')
-    ? 'outcome'
-    : null;
+  const names = (param: string) => Array.isArray(issues)
+    && issues.some((i) => i && typeof i === 'object' && (i as { param?: unknown }).param === param);
+  if (names('disposition_code')) return 'outcome';
+  // A malformed or empty customer id (a link cut short): the same way out as one not theirs.
+  return names('contact_id') ? 'contact' : null;
 }

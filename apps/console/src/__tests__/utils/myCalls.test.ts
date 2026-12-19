@@ -197,6 +197,7 @@ describe('the outcome and customer filters (CL61, CL64)', () => {
     const err = (statusCode: number, details: unknown) => Object.assign(new Error('x'), { statusCode, details });
     expect(myCallsRefusedFilter(err(400, { error: 'Validation failed', details: [{ param: 'disposition_code', message: 'no' }] }))).toBe('outcome');
     expect(myCallsRefusedFilter(err(404, { code: 'contact_not_found', message: 'no' }))).toBe('contact');
+    expect(myCallsRefusedFilter(err(400, { error: 'Validation failed', details: [{ param: 'contact_id', message: 'must be a customer id' }] }))).toBe('contact');
     expect(myCallsRefusedFilter(err(400, { error: 'Validation failed', details: [{ param: 'from', message: 'no' }] }))).toBeNull();
     expect(myCallsRefusedFilter(err(404, { code: 'campaign_not_found' }))).toBeNull();
     expect(myCallsRefusedFilter(null)).toBeNull();

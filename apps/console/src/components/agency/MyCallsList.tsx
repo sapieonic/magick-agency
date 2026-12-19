@@ -309,7 +309,9 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
    * CL61: the outcome filter is offered for the campaign applied, while the form still names it
    * (another campaign's outcomes are read once it is applied), never under To follow up.
    */
-  const outcomeChoices = outcomeFilter && outcomeFilter.outcomes.length > 0 && outcomeFilter.campaign_id === filters.campaign
+  // Ids compared ignoring case: the URL may carry an id typed or pasted in capitals, the server answers in lower case.
+  const sameId = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+  const outcomeChoices = outcomeFilter && outcomeFilter.outcomes.length > 0 && sameId(outcomeFilter.campaign_id, filters.campaign)
     ? outcomeFilter.outcomes
     : null;
   const outcomeOffered = outcomeChoices !== null && draftCampaign === filters.campaign;

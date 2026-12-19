@@ -112,16 +112,19 @@ beforeAll(async () => {
   });
   const leg = (campaign: string | null, o: Record<string, unknown> = {}) => insert('agency_calls', {
     tenant_id: floor.tenant, account_id: floor.account, caller_id: '+919000000001', destination_phone: ASHA,
-    campaign_id: campaign, recording_url: 'https://recordings.example.com/r.mp3', ...o,
+    campaign_id: campaign, recording_requested: true, recording_url: 'https://recordings.example.com/r.mp3', ...o,
   });
   const tries = new Map<string, number>();
+  // A call with an outcome was put through (bridged, recorded); one without rang out: a leg was
+  // placed, with no recording, unless `placed` is false (no leg at all).
   const attempt = async (label: string, campaign: string, contactId: string, sessionId: string, at: Date, code: string | null, placed = true) => {
     tries.set(contactId, (tries.get(contactId) ?? 0) + 1);
     id.set(label, await insert('agency_call_attempts', {
       campaign_id: campaign, contact_id: contactId, tenant_id: floor.tenant, account_id: floor.account, attempt_number: tries.get(contactId),
       caller_id: '+919000000001', reserved_agent_id: sessionId, state: 'ended', outcome: code ? 'connected' : 'no_answer',
       disposition_code: code, notes: code ? `note ${label}` : null, dialed_at: at, ended_at: new Date(at.getTime() + 60_000),
-      created_at: at, webrtc_call_id: placed ? await leg(campaign) : null,
+      bridged_at: code ? new Date(at.getTime() + 5_000) : null, created_at: at,
+      webrtc_call_id: placed ? await leg(campaign, code ? {} : { recording_requested: false, recording_url: null }) : null,
     }));
   };
   const manual = async (label: string, sessionId: string, campaign: string | null, contactId: string | null, at: Date, code: string | null, recorded: boolean) => {
@@ -147,11 +150,14 @@ beforeAll(async () => {
   await attempt('d-asha-interested', ONE(), asha, aOne, t(10), 'interested');
   await attempt('d-asha-callback', ONE(), asha, aOne, t(9), 'callback');
   await attempt('d-asha-unplaced', ONE(), asha, aOne, t(8), null, false);
+  await attempt('d-asha-rang-out', ONE(), asha, aOne, t(7.5), null);
   await attempt('d-harpreet', TWO(), harpreet, aTwo, t(7), 'interested');
   await attempt('d-vikram-b', ONE(), vikram, bOne, t(6), 'interested');
   await manual('s-asha-recorded', aSoft, ONE(), asha, t(5), 'interested', true);
   await manual('s-asha-unrecorded', aSoft, ONE(), asha, t(4.5), 'not_interested', false);
   await manual('s-untagged', aSoft, null, null, t(4), null, true);
+  // Filed under TWO (shows numbers) to Asha, a contact of ONE (hides them): masked by ONE (AV3).
+  await manual('s-two-asha', aSoft, TWO(), asha, t(3.5), null, false);
   const inbound = async (label: string, o: { answeredBy?: Actor; code?: string; followUp?: boolean; recorded?: boolean }) => {
     const callId = await insertInboundCall(label, {
       tenantId: floor.tenant, accountId: floor.account, campaign: ONE(), matched: asha, from: ASHA, to: '+919000000009', arrived: t(3),
@@ -168,10 +174,20 @@ beforeAll(async () => {
   };
   await inbound('i-asha-answered', { answeredBy: A(), code: 'interested', recorded: true });
   await inbound('m-asha-missed', { followUp: true });
-  // A callback A booked on Asha (due now), and one on Harpreet: the contact filter keeps Asha's.
+  // An open Missed row written while an older server ran: filed under no campaign, matched to
+  // Asha on ONE, with a note on it (CL63: judged by ONE).
+  const unfiled = await insertInboundCall('m-unfiled-asha', {
+    tenantId: floor.tenant, accountId: floor.account, campaign: null, from: ASHA, to: '+919000000009', arrived: t(2),
+    outcome: 'abandoned_in_queue', endedAfter: 90, followUp: { status: 'open', reason: 'abandoned_in_queue', assignee: A().id },
+  });
+  await q(`UPDATE agency_inbound_calls SET matched_contact_id = $2, matched_campaign_id = $3, notes = 'their note'
+            WHERE id = $1`, [unfiled, asha, ONE()]);
+  id.set('m-unfiled-asha', unfiled);
+  // Callbacks A booked on Asha, on the number-named customer (both ONE, due now) and on Harpreet
+  // (TWO): the contact filter keeps one customer's.
   await q(`UPDATE agency_contacts SET state = 'pending', last_outcome = 'connected', last_disposition = 'callback', next_attempt_at = now() - interval '5 minutes',
             callback_booked_by_user_id = $2, callback_booked_at = now() - interval '1 hour', attempt_count = 2 WHERE id = ANY($1::uuid[])`,
-    [[asha, harpreet], A().id]);
+    [[asha, harpreet, id.get('numbered')], A().id]);
 }, 180_000);
 
 afterAll(async () => {
@@ -217,6 +233,14 @@ describe('the outcome filter on My calls (CL61)', () => {
     await setVisibility(ONE(), { ...ONE_VISIBILITY, past_outcomes: false });
     expect(issue(await refusal(`?campaign_id=${ONE()}&disposition_code=interested`))).toEqual([{ param: 'disposition_code', message: M.outcomeFilterOff }]);
   });
+
+  it('is refused when asked for with nothing in it, never read as every outcome', async () => {
+    for (const blank of ['', ',', '%20,', '%20']) {
+      expect((await refusal(`?campaign_id=${ONE()}&disposition_code=${blank}`))['details'], `"${blank}"`)
+        .toEqual([{ param: 'disposition_code', message: M.outcomeEmpty }]);
+    }
+    expect((await refusal('?contact_id='))['details']).toEqual([{ param: 'contact_id', message: M.contactEmpty }]);
+  });
 });
 
 describe('Play on My calls (CL62)', () => {
@@ -230,6 +254,8 @@ describe('Play on My calls (CL62)', () => {
     expect(h.get('s-asha-recorded')).toBe(true);
     expect(h.get('i-asha-answered')).toBe(true);
     expect(h.get('d-asha-unplaced')).toBe(false);
+    // A dial that rang out: a leg was placed but never put through, so nothing was recorded.
+    expect(h.get('d-asha-rang-out')).toBe(false);
     expect(h.get('s-asha-unrecorded')).toBe(false);
     expect(h.get('s-untagged')).toBe(false);
     expect(h.get('d-harpreet')).toBe(false);
@@ -244,6 +270,12 @@ describe('Play on My calls (CL62)', () => {
       if (row.can_play) expect(res.statusCode, `${label(row.id)}: ${res.body}`).toBe(200);
       else expect([403, 404], `${label(row.id)}: ${res.body}`).toContain(res.statusCode);
     }
+  });
+
+  it('a call never put through is refused as not recorded, in the route\'s own words', async () => {
+    const res = await play('dialler', id.get('d-asha-rang-out')!);
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toMatchObject({ code: 'no_recording', message: 'This call was not recorded.' });
   });
 
   it('follows the setting and the account: "No recordings" or recording off for the account, no Play and the route refuses', async () => {
@@ -268,13 +300,14 @@ describe('a customer\'s calls on My calls (CL64)', () => {
   it('lists only the calls tied to one of my customers, of every type, and says who they are, masked as their campaign says', async () => {
     const p = await page(`?contact_id=${id.get('asha')}&include_counts=1`);
     expect(labels(p)).toEqual([
-      'd-asha-callback', 'd-asha-interested', 'd-asha-unplaced', 'i-asha-answered', 'm-asha-missed', 's-asha-recorded', 's-asha-unrecorded',
+      'd-asha-callback', 'd-asha-interested', 'd-asha-rang-out', 'd-asha-unplaced', 'i-asha-answered', 'm-asha-missed', 'm-unfiled-asha',
+      's-asha-recorded', 's-asha-unrecorded', 's-two-asha',
     ].sort());
     expect(p.contact).toEqual({
       contact_id: id.get('asha'), campaign_id: ONE(), campaign_name: 'Diwali EMI Collections', name: 'Asha Rao', phone: '97••• ••821', phone_masked: true,
     });
     // The counts stay what the agent owes in all (no filter narrows them).
-    expect(p['counts']).toMatchObject({ callbacks_due: 2 });
+    expect(p['counts']).toMatchObject({ callbacks_due: 3 });
   });
 
   it('never sends the hidden number, in the rows or in who the list is for', async () => {
@@ -283,16 +316,20 @@ describe('a customer\'s calls on My calls (CL64)', () => {
     expect(body.includes(ASHA.slice(3))).toBe(false);
     // A name that looks like a number is masked too.
     expect((await page(`?contact_id=${id.get('numbered')}`)).contact).toMatchObject({ name: '97••• ••999', phone: '97••• ••999', phone_masked: true });
+    // A call filed under a campaign that shows numbers, to a customer of one that hides them: masked.
+    const two = (await page(`?contact_id=${id.get('asha')}`)).rows.find((r) => r.id === id.get('s-two-asha'))!;
+    expect(two).toMatchObject({ campaign_id: TWO(), phone: '97••• ••821', phone_masked: true, customer_name: 'Asha Rao' });
     // On a campaign that shows numbers, in full.
     expect((await page(`?contact_id=${id.get('harpreet')}`)).contact).toMatchObject({ name: 'Harpreet Singh', phone: '+919600000001', phone_masked: false });
   });
 
   it('narrows To follow up and its callbacks to that customer, and goes with the campaign and outcome filters', async () => {
     const follow = await page(`?type=to_follow_up&contact_id=${id.get('asha')}`);
-    expect(labels(follow)).toEqual(['m-asha-missed']);
+    expect(labels(follow)).toEqual(['m-asha-missed', 'm-unfiled-asha']);
     expect(follow.callbacks_due?.map((c) => label(c.contact_id))).toEqual(['asha']);
     expect(labels(await page(`?contact_id=${id.get('asha')}&campaign_id=${ONE()}&disposition_code=callback`))).toEqual(['d-asha-callback']);
-    expect((await page(`?contact_id=${id.get('asha')}&campaign_id=${TWO()}`)).rows).toEqual([]);
+    expect(labels(await page(`?contact_id=${id.get('asha')}&campaign_id=${TWO()}`))).toEqual(['s-two-asha']);
+    expect((await page(`?contact_id=${id.get('asha')}&campaign_id=${THREE()}`)).rows).toEqual([]);
   });
 
   it('refuses any customer who is not mine in My customers with one 404, and a malformed id with a 400', async () => {
@@ -325,5 +362,27 @@ describe('a customer\'s calls on My calls (CL64)', () => {
   it('a colleague gets their own customer\'s calls and never mine', async () => {
     expect(labels(await page(`?contact_id=${id.get('vikram')}`, B()))).toEqual(['d-vikram-b']);
     expect((await get(`/proxy/agency/my-calls?contact_id=${id.get('asha')}`, B(), 404)).json()).toMatchObject({ code: 'contact_not_found' });
+  });
+});
+
+describe('the review\'s fixes (2026-12-19)', () => {
+  it('To follow up names a callback\'s customer masked where the name looks like a number and the campaign hides numbers', async () => {
+    const res = await get('/proxy/agency/my-calls?type=to_follow_up');
+    const due = (res.json<Page>().callbacks_due ?? []) as Array<{ contact_id: string; customer_name: string | null }>;
+    expect(due.find((c) => c.contact_id === id.get('numbered'))?.customer_name).toBe('97••• ••999');
+    expect(due.find((c) => c.contact_id === id.get('asha'))?.customer_name).toBe('Asha Rao');
+    expect(res.body.includes('97000 09999')).toBe(false);
+    expect(res.body.includes('9700009999')).toBe(false);
+  });
+
+  it('an open Missed row filed under no campaign is judged by the campaign it matched: its note hidden where that campaign hides others\' outcomes', async () => {
+    const row = async () => (await page('?type=to_follow_up')).rows.find((r) => r.id === id.get('m-unfiled-asha'))!;
+    // A missed call never carries an outcome code (the table refuses one without a bridge); its note can.
+    expect(await row()).toMatchObject({ campaign_id: null, notes: 'their note' });
+    await setVisibility(ONE(), { ...ONE_VISIBILITY, past_outcomes: false });
+    expect(await row()).toMatchObject({ campaign_id: null, notes: null });
+    // Shown again once the campaign shows other agents' outcomes.
+    await setVisibility(ONE(), ONE_VISIBILITY);
+    expect(await row()).toMatchObject({ notes: 'their note' });
   });
 });

@@ -558,6 +558,8 @@ describe('See calls (CL65)', () => {
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link.getAttribute('href')).not.toContain('9800000001');
-    expect(link.getAttribute('aria-label')).toBe('See calls with +91 98000 00001 (opens in a new tab)');
+    // Named by the customer's name among the row's facts, and by the number where there is none.
+    expect(link.getAttribute('aria-label')).toBe('See calls with Ravi Kumar (opens in a new tab)');
+    expect(screen.getByTestId('my-see-calls-c-missed').getAttribute('aria-label')).toBe('See calls with +91 98000 00002 (opens in a new tab)');
   });
 });

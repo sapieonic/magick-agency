@@ -15,7 +15,8 @@
  *     dialler call's campaign records, checked in 4) (else 404 `no_recording`).
  *  6. The account allows recording (`allow_recording`; else 403 `capability_disabled`, as the
  *     supervisor's route answers).
- *  7. The media leg still exists (else 404 `call_purged` / `call_never_placed`).
+ *  7. The media leg still exists (else 404 `call_purged` / `call_never_placed`), and holds a
+ *     recording (else 404 `no_recording`: a call never put through has none).
  *  8. Its carrier's recordings can be streamed: a call on a carrier whose recordings are public
  *     files that the supervisor's route REDIRECTS to (CR12, `recordingRedirectsToCarrier`) is
  *     refused 404 `recording_unavailable`, since that redirect would hand the agent a lasting
@@ -105,6 +106,9 @@ export async function registerMyRecordingRoute(app: FastifyInstance): Promise<vo
         ? await webrtcCallRepository.findByIdScoped(call.webrtc_call_id, tenantId, accountId, 'agency')
         : null;
       if (!media) return refuse(reply, 404, call.webrtc_call_id ? 'call_purged' : 'call_never_placed');
+      // 7b. The leg holds no recording (a dial that rang out, was busy, or was never put through):
+      // said as `no_recording`, not the proxy's codeless 404 (review fix 2026-12-19).
+      if (!media.recording_url) return refuse(reply, 404, 'no_recording');
       // 8. Streamed only: never a redirect to the carrier's public file (CR12).
       if (recordingRedirectsToCarrier(media.provider, media.telephony_credential_id)) {
         return refuse(reply, 404, 'recording_unavailable');

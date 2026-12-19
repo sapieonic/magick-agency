@@ -43,16 +43,18 @@ export interface MyCallsContactRow {
  * A campaign the agent is actively staffed on, with what their callbacks due are read by
  * (`myCallbacksDue`): its day (`default_timezone`), whose callbacks they are (`assignment_mode`,
  * `callback_fallback`), which outcomes book one (`disposition_catalog`) and how a contact is
- * named (`context_display`).
+ * named (`context_display`) and whether a name that looks like a number is masked (`phone_display`, AV3).
  */
 export type StaffedCampaign = Pick<AgencyCampaignRecord,
-  'id' | 'name' | 'default_timezone' | 'assignment_mode' | 'callback_fallback' | 'context_display' | 'disposition_catalog'>;
+  'id' | 'name' | 'default_timezone' | 'assignment_mode' | 'callback_fallback' | 'context_display' | 'disposition_catalog' | 'phone_display'>;
 
 /** A roster contact's name columns and its campaign's display rules, for `matchName`. */
 export interface CallListContactName {
   id: string;
   context: Record<string, unknown> | null;
   display: CustomerNameDisplay | null;
+  /** The contact's own campaign's stored `phone_display`: My calls masks a row's name by it too (AV3). */
+  phone_display?: string | null;
 }
 
 export class AgencyCallListRepository {
@@ -141,7 +143,7 @@ export class AgencyCallListRepository {
   async staffedCampaigns(tenantId: string, accountId: string, userId: string): Promise<StaffedCampaign[]> {
     const { rows } = await getPool().query<StaffedCampaign>(
       `SELECT c.id, c.name, c.default_timezone, c.assignment_mode, c.callback_fallback,
-              c.context_display, c.disposition_catalog
+              c.context_display, c.disposition_catalog, c.phone_display
          FROM agency_campaign_agents ca
          JOIN agency_campaigns c ON c.id = ca.campaign_id
         WHERE ca.tenant_id = $1::uuid AND ca.user_id = $3::uuid AND ca.unassigned_at IS NULL
@@ -173,12 +175,12 @@ export class AgencyCallListRepository {
   /**
    * The name columns of the account's roster contacts among `ids` (`contactNameContextSql`:
    * only the columns a name can be read from leave the database), with each one's campaign's
-   * `context_display`.
+   * `context_display` and `phone_display`.
    */
   async contactNames(tenantId: string, accountId: string, ids: readonly string[]): Promise<CallListContactName[]> {
     if (ids.length === 0) return [];
     const { rows } = await getPool().query<CallListContactName>(
-      `SELECT ct.id, ${contactNameContextSql('ct', 'cam')} AS context, cam.context_display AS display
+      `SELECT ct.id, ${contactNameContextSql('ct', 'cam')} AS context, cam.context_display AS display, cam.phone_display
          FROM agency_contacts ct
          JOIN agency_campaigns cam ON cam.id = ct.campaign_id
         WHERE ct.id = ANY($3::uuid[]) AND ct.tenant_id = $1::uuid AND ct.account_id = $2::uuid`,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { History, PhoneOutgoing, RotateCcw, Search, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { myCustomerCallsLink } from '../../utils/agencyStationExit';
+import { customerNameFrom } from '@magick-agency/domain/customer-name';
 import { useTenant } from '../../contexts/TenantContext';
 import { useDialogFocus } from '@magick-agency/web-ui/hooks/useDialogFocus';
 import { getMyContactsSummary, listMyContacts } from '../../api/agencyAssignment';
@@ -609,7 +610,7 @@ export function MyContactsPanel({
                 const badge = overrideBadge(contact.override);
                 const reasonId = `my-call-reason-${contact.id}`;
                 const calls = myCustomerCallsLink(contact);
-                const who = phoneForDisplay(contact.phone_e164, contact.phone_display ?? 'full');
+                const who = myContactName(contact) ?? phoneForDisplay(contact.phone_e164, contact.phone_display ?? 'full');
                 return (
                   <li key={contact.id} className={styles.row} data-testid={`my-row-${contact.id}`}>
                     {retryOffered ? (
@@ -690,6 +691,14 @@ export function MyContactsPanel({
       </div>
     </div>
   );
+}
+
+/**
+ * The customer's name among the row's hero values, by the domain's guess over the column names
+ * (the panel has no `context_display`), or null: what "See calls" names them by before the number.
+ */
+export function myContactName(contact: Pick<AgencyMyContact, 'hero'>): string | null {
+  return customerNameFrom(Object.fromEntries(contact.hero.map((h) => [h.name, h.value])), null) ?? null;
 }
 
 /** The header button's lock reason, or null when My contacts may open. */
