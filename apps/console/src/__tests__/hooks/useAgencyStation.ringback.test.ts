@@ -190,6 +190,54 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     expect(calls).toEqual(['cue:get_ready', 'ring', 'stop']);
   });
 
+  it('a stale released for another attempt does not stop the ring', async () => {
+    await mounted();
+    emit({ event: 'reserved', attempt: ATTEMPT });
+    act(() => timer.advance(RINGBACK_AFTER_RESERVED_MS));
+    emit({ event: 'released', attempt_id: 'att-old', reason: 'no_answer', requires_disposition: false });
+    expect(calls).toEqual(['cue:get_ready', 'ring']);
+  });
+
+  it('a late-binding station: once a dial_activity was seen, a reserved never announced arms no ring', async () => {
+    await mounted();
+    emit(dial(true));
+    emit(dial(false, 1));
+    // The next dial was answered before the server announced it: `reserved`, and `bridged` late.
+    emit({ event: 'reserved', attempt: ATTEMPT });
+    act(() => timer.advance(RINGBACK_AFTER_RESERVED_MS + RINGBACK_CYCLE_MS));
+    emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-12-19T10:00:02.000Z' });
+    expect(calls).toEqual(['ring', 'stop', 'cue:get_ready', 'cue:connect']);
+  });
+
+  it('a wrap-up redial (reserved while in wrap-up) rings after its knocks, and stops before connect', async () => {
+    await mounted();
+    emit({ event: 'agent_state', state: 'wrapup', since: '2026-12-19T10:00:00.000Z' });
+    emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
+    emit({ event: 'agent_state', state: 'reserved', since: '2026-12-19T10:00:01.000Z' });
+    act(() => timer.advance(RINGBACK_AFTER_RESERVED_MS));
+    expect(calls).toEqual(['cue:get_ready', 'ring']);
+    emit({ event: 'bridged', attempt_id: 'att-2', bridged_at: '2026-12-19T10:00:06.000Z' });
+    expect(calls).toEqual(['cue:get_ready', 'ring', 'stop', 'cue:connect']);
+  });
+
+  it('no ring starts while an inbound call is on the line', async () => {
+    await mounted();
+    emit({ event: 'inbound_call', call: inboundCall() });
+    emit(dial(true));
+    expect(calls).toEqual(['cue:inbound_ring']);
+    emit({ event: 'inbound_call', call: inboundCall({ state: 'ended', ended_at: '2026-11-09T10:05:00.000Z', settled_at: '2026-11-09T10:05:00.000Z' }) });
+    emit(dial(true));
+    expect(calls).toEqual(['cue:inbound_ring', 'ring']);
+  });
+
+  it('no ring starts while a soft-phone call is live, from a dial_activity or a ready', async () => {
+    await mounted();
+    emit({ event: 'manual_call', call: manualCall({ session_id: 'sess-1' }) });
+    emit(dial(true));
+    emit({ event: 'ready', session_id: 'sess-1', state: 'available', dial_activity: { ringing: true, unanswered_in_a_row: 0 } });
+    expect(calls).toEqual([]);
+  });
+
   it('a rehydrate never rings: ready with an active attempt, ringing or bridged', async () => {
     await mounted({
       active_attempt: { ...ATTEMPT, bridged_at: null },

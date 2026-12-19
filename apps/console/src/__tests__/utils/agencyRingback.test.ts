@@ -8,7 +8,7 @@ import {
   cueLengthMs,
   type RingbackReadyState,
 } from '../../utils/agencyRingback';
-import { CUE_SPECS, CueDispatcher, GET_READY_HOLD_MS, type CueTimer } from '../../utils/agencyCues';
+import { CUE_LEAD_S, CUE_SPECS, CueDispatcher, GET_READY_HOLD_MS, type CueTimer } from '../../utils/agencyCues';
 import {
   RINGBACK_CADENCE_S,
   RINGBACK_CYCLE_MS,
@@ -80,7 +80,7 @@ function rig(): Rig {
   return { ringback, timer, calls, logs, set: (s) => Object.assign(state, s) };
 }
 
-const READY: RingbackReadyState = { activeAttempt: false, dialRinging: false, predictive: false, available: true };
+const READY: RingbackReadyState = { activeAttempt: false, dialActivity: false, dialRinging: false, predictive: false, available: true };
 const rings = (calls: string[]) => calls.filter((c) => c.startsWith('ring')).length;
 const FULL = `ring@${STATION_RINGBACK_PEAK.toFixed(3)}`;
 
@@ -91,7 +91,12 @@ describe('StationRingback — the tone', () => {
     expect(STATION_RINGBACK_PEAK).toBeLessThan(RINGBACK_PEAK);
     // Two sines at this peak sit under connect's one (≈0.1 RMS), so connect is the louder.
     expect(STATION_RINGBACK_PEAK).toBeLessThanOrEqual(0.08 + 1e-9);
-    expect(RINGBACK_STOP_FADE_S).toBeLessThanOrEqual(0.015);
+  });
+
+  it('fades out before the connect cue’s first tone begins: never under connect', () => {
+    // `bridged` stops the ring and schedules connect in one task: connect starts CUE_LEAD_S later.
+    expect(RINGBACK_STOP_FADE_S).toBeGreaterThan(0);
+    expect(RINGBACK_STOP_FADE_S).toBeLessThan(CUE_LEAD_S);
   });
 
   it('starts after the hold and the knocks, as the cue sink schedules them', () => {
@@ -173,13 +178,26 @@ describe('StationRingback — late binding (dial_activity)', () => {
     expect(r.calls).toEqual([]);
   });
 
-  it('bridged and released stop it', () => {
+  it('any bridged stops it: audio to this agent is starting', () => {
     r.ringback.onDialActivity(true, true);
     r.ringback.onBridged();
     expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('a released for some attempt does not stop a hidden dial’s ring (it has no attempt)', () => {
     r.ringback.onDialActivity(true, true);
-    r.ringback.onReleased();
-    expect(r.calls).toEqual([FULL, 'stop', FULL, 'stop']);
+    r.ringback.onReleased('att-old');
+    expect(r.calls).toEqual([FULL]);
+    expect(r.ringback.ringing).toBe(true);
+  });
+
+  it('a late-bound dial never announced: once any dial_activity was seen, reserved arms no ring', () => {
+    // The hidden dial before ended unanswered; this one was answered before the server announced it.
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onDialActivity(false, true);
+    r.ringback.onReserved('att-2');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, 'stop']);
   });
 });
 
@@ -243,12 +261,40 @@ describe('StationRingback — never', () => {
     expect(r.calls).toEqual([]);
   });
 
-  it('after dispose', () => {
+  it('a ring held for the knocks after dispose', () => {
     const r = rig();
     r.ringback.onReserved('att-1');
     r.ringback.dispose();
     r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('while an inbound or soft-phone call is live, and stops one sounding', () => {
+    const r = rig();
     r.ringback.onDialActivity(true, true);
+    r.ringback.setOtherCall(true);
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReady({ ...READY, dialActivity: true, dialRinging: true });
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.ringback.setOtherCall(false);
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([FULL, 'stop', FULL]);
+  });
+
+  it('an early-binding ring held for the knocks stays silent if a call went live meanwhile', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.ringback.setOtherCall(true);
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+    expect(r.calls).toEqual([]);
+  });
+
+  it('a ready carrying dial_activity marks the station late-bound', () => {
+    const r = rig();
+    r.ringback.onReady({ ...READY, dialActivity: true });
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
     expect(r.calls).toEqual([]);
   });
 });
@@ -288,6 +334,13 @@ describe('StationRingback — a setting changed mid-ring', () => {
     expect(r.calls).toEqual([FULL, 'stop']);
     expect(r.timer.pending).toBe(0);
   });
+
+  it('dispose latches nothing: StrictMode cleans up and re-runs the effect on the same instance', () => {
+    const r = rig();
+    r.ringback.dispose();
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([FULL]);
+  });
 });
 
 describe('StationRingback — early binding (reserved seconds before bridged)', () => {
@@ -309,8 +362,29 @@ describe('StationRingback — early binding (reserved seconds before bridged)', 
     const r = rig();
     r.ringback.onReserved('att-1');
     r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
-    r.ringback.onReleased();
+    r.ringback.onReleased('att-1');
     expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('a stale released for another attempt stops neither the ring nor the ring held for the knocks', () => {
+    const r = rig();
+    r.ringback.onReserved('att-2');
+    r.ringback.onReleased('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    expect(r.calls).toEqual([FULL]);
+    r.ringback.onReleased('att-1');
+    expect(r.calls).toEqual([FULL]);
+    r.ringback.onReleased('att-2');
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('released for the attempt inside the hold drops the ring held for the knocks', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.timer.advance(100);
+    r.ringback.onReleased('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    expect(r.calls).toEqual([]);
   });
 
   it('a bridged inside the hold cancels the ring with the knocks', () => {
@@ -392,36 +466,39 @@ describe('WebAudioRingbackSink', () => {
   };
   function fakeContext(state: AudioContextState = 'running') {
     const destination = { name: 'destination' } as unknown as AudioNode;
-    const oscillators: Array<{ hz: number; stoppedAt: number | null; to: unknown }> = [];
+    const oscillators: Array<{ hz: number; stoppedAt: number | null; to: unknown; node: OscillatorNode }> = [];
     const gains: Array<{ gain: Param; to: unknown }> = [];
+    const disconnected: string[] = [];
     const ctx = {
       state,
       currentTime: 10,
       destination,
       createOscillator: () => {
-        const rec = { hz: 0, stoppedAt: null as number | null, to: null as unknown };
+        const rec = { hz: 0, stoppedAt: null as number | null, to: null as unknown, node: null as unknown as OscillatorNode };
         oscillators.push(rec);
-        return {
+        rec.node = {
           type: 'sine',
           frequency: { setValueAtTime: (hz: number) => { rec.hz = hz; } },
           connect: (node: unknown) => { rec.to = node; },
-          disconnect: () => undefined,
+          disconnect: () => disconnected.push(`osc ${rec.hz}`),
           start: () => undefined,
           stop: (t: number) => { rec.stoppedAt = t; },
           onended: null,
         } as unknown as OscillatorNode;
+        return rec.node;
       },
       createGain: () => {
         const rec = { gain: param(), to: null as unknown };
+        const index = gains.length;
         gains.push(rec);
         return {
           gain: rec.gain,
           connect: (node: unknown) => { rec.to = node; },
-          disconnect: () => undefined,
+          disconnect: () => disconnected.push(`gain ${index}`),
         } as unknown as GainNode;
       },
     };
-    return { ctx, oscillators, gains, destination };
+    return { ctx, oscillators, gains, destination, disconnected };
   }
 
   it('plays the pair into the cue context’s destination, and stops with a short fade', () => {
@@ -442,6 +519,17 @@ describe('WebAudioRingbackSink', () => {
     // A new ring after the stop is a fresh pair.
     sink.ring(0.08);
     expect(oscillators).toHaveLength(4);
+  });
+
+  it('takes the stopped graph apart once its fade has played', () => {
+    const { ctx, oscillators, disconnected } = fakeContext();
+    const sink = new WebAudioRingbackSink(() => ctx);
+    sink.ring(0.08);
+    sink.stop();
+    expect(disconnected).toEqual([]);
+    // The browser fires `ended` when the oscillator stops at the end of the fade.
+    for (const o of oscillators) o.node.onended?.(new Event('ended'));
+    expect(new Set(disconnected)).toEqual(new Set(['osc 400', 'osc 450', 'gain 0', 'gain 1']));
   });
 
   it('plays nothing into a context that is not running, or none at all', () => {

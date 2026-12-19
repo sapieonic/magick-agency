@@ -31,7 +31,9 @@ import {
  *
  *  - late binding: ring (`dial_activity{ringing}`) → connect;
  *  - early binding: knock-knock-knock → ring (from {@link RINGBACK_AFTER_RESERVED_MS} after
- *    `reserved`) → connect. A `bridged` inside the hold cancels both.
+ *    `reserved`) → connect. A `bridged` inside the hold cancels both. Only on a station that has
+ *    never been told of a hidden dial (see `lateBound`): the console has no other word on how a
+ *    campaign binds.
  *
  * ── Never on ─────────────────────────────────────────────────────────────────
  * A predictive campaign (its dials ring for the team, and the agent is picked at the answer, so
@@ -60,8 +62,11 @@ import {
  */
 export const STATION_RINGBACK_PEAK = (RINGBACK_PEAK * 2) / 3;
 
-/** The stop's fade: long enough not to click, short enough to be "now" (at most 15 ms). */
-export const RINGBACK_STOP_FADE_S = 0.012;
+/**
+ * The stop's fade: long enough not to click, and over before the connect cue's first tone begins
+ * (`CUE_LEAD_S`, 5 ms after the `bridged` that stops the ring), so the two never overlap.
+ */
+export const RINGBACK_STOP_FADE_S = 0.004;
 
 /** A cue's length on the audio clock, as `playCueTones` schedules it. */
 export function cueLengthMs(spec: CueSpec): number {
@@ -77,7 +82,7 @@ export const RINGBACK_AFTER_KNOCKS_MS = 150;
 
 /**
  * Early binding: how long after `reserved` the ring starts. The get-ready hold, the knocks, a
- * breath. A `bridged` or `released` before then cancels it.
+ * breath. A `bridged`, or a `released` for that attempt, before then cancels it.
  */
 export const RINGBACK_AFTER_RESERVED_MS =
   GET_READY_HOLD_MS + cueLengthMs(CUE_SPECS.get_ready) + RINGBACK_AFTER_KNOCKS_MS;
@@ -116,6 +121,8 @@ const DEFAULT_TIMER: CueTimer = {
 export interface RingbackReadyState {
   /** `ready.active_attempt` is present: a rehydrate, which never rings. */
   activeAttempt: boolean;
+  /** `ready.dial_activity` is present: this station's dials bind late. */
+  dialActivity: boolean;
   /** `ready.dial_activity.ringing`: a hidden dial ringing for this agent now. */
   dialRinging: boolean;
   /** `ready.team_dial_activity` is present: the campaign is predictive (AS21). */
@@ -130,15 +137,23 @@ export class StationRingback {
   /** The next cycle's timer while ringing; `null` when silent. */
   private cycle: unknown = null;
   private playing = false;
+  /** The attempt the sounding ring is for (early binding); `null` for a hidden dial's ring. */
+  private ringAttempt: string | null = null;
   /** Early binding's ring, held until the knocks are over. */
   private pending: { attemptId: string; handle: unknown } | null = null;
   /**
-   * The server's word on the hidden dial (late binding), whether or not it is audible. What tells
-   * a late-bound `reserved` (the answer: no ring after it) from an early-bound one.
+   * This station has been told of a hidden dial (any `dial_activity`, or a `ready` carrying one):
+   * its account binds late. Neither the bootstrap, `ready` nor `campaign_state` says how a campaign
+   * binds, and the server does not always announce a late-bound dial (not when the answer lands
+   * before the carrier has taken it, or once the panel is out), so such a dial's `reserved` would
+   * read as early binding and ring for a customer already on the line. So once one is seen, no
+   * `reserved` arms the ring after the knocks for the life of the station. The cost: a wrap-up
+   * redial on a late-binding account (always early-bound) rings no ring after its knocks.
    */
-  private hiddenDialRinging = false;
+  private lateBound = false;
   private predictive = false;
-  private disposed = false;
+  /** An inbound or soft-phone call is live on this station: neither is a dial of theirs. */
+  private otherCall = false;
 
   constructor(options: StationRingbackOptions) {
     this.opts = options;
@@ -151,8 +166,8 @@ export class StationRingback {
 
   /** `dial_activity` for this station's campaign. `available`: the agent is waiting for a call. */
   onDialActivity(ringing: boolean, available: boolean): void {
-    this.hiddenDialRinging = ringing;
-    if (ringing && available) this.start('dial');
+    this.lateBound = true;
+    if (ringing && available) this.start('dial', null);
     else this.stop();
   }
 
@@ -164,44 +179,47 @@ export class StationRingback {
    */
   onReady(state: RingbackReadyState): void {
     this.predictive = state.predictive;
+    if (state.dialActivity) this.lateBound = true;
     this.cancelPending();
     if (state.activeAttempt) {
-      this.hiddenDialRinging = false;
       this.stop();
       return;
     }
-    this.hiddenDialRinging = state.dialRinging;
-    if (state.dialRinging && state.available) this.start('dial');
+    if (state.dialRinging && state.available) this.start('dial', null);
     else this.stop();
   }
 
   /**
-   * `reserved`. After a hidden dial (late binding) this is the answer: stop, ring no more. Else
-   * the dial is placed now (early binding, a wrap-up redial): ring once the knocks are over.
+   * `reserved`. On a late-binding station this is a hidden dial's answer: stop, ring no more.
+   * Else the dial is placed now (early binding, a wrap-up redial): ring once the knocks are over.
    */
   onReserved(attemptId: string): void {
-    const lateBound = this.hiddenDialRinging;
-    this.hiddenDialRinging = false;
     this.stop();
-    if (lateBound || this.predictive || this.disposed) return;
+    if (this.lateBound || this.predictive) return;
     const handle = this.timer.set(() => {
       if (this.pending?.attemptId !== attemptId) return;
       this.pending = null;
-      this.start(`attempt=${attemptId}`);
+      this.start(`attempt=${attemptId}`, attemptId);
     }, RINGBACK_AFTER_RESERVED_MS);
     this.pending = { attemptId, handle };
   }
 
-  /** `bridged`: called BEFORE the connect cue, so the ring can never overlap it. */
+  /**
+   * `bridged`: called BEFORE the connect cue, so the ring can never overlap it. Whatever the
+   * attempt: any bridge to this agent means audio is starting.
+   */
   onBridged(): void {
-    this.hiddenDialRinging = false;
     this.stop();
   }
 
-  /** `released`. */
-  onReleased(): void {
-    this.hiddenDialRinging = false;
-    this.stop();
+  /**
+   * `released`, only for the attempt the ring is for (sounding or held for the knocks). A stale
+   * one for another attempt, or any during a hidden dial's ring (which has no attempt), stops
+   * nothing; the hidden dial's own end is `dial_activity{ringing: false}`.
+   */
+  onReleased(attemptId: string): void {
+    if (this.pending?.attemptId === attemptId) this.cancelPending();
+    if (this.playing && this.ringAttempt === attemptId) this.stop();
   }
 
   /** The campaign's dialling mode, from `campaign_state` or a `team_dial_activity`. */
@@ -210,14 +228,18 @@ export class StationRingback {
     if (predictive) this.stop();
   }
 
-  /**
-   * Silence, and drop a ring held for the knocks. The hidden dial's state is kept: a `reserved`
-   * after a stop for, say, a break queued mid-ring is still that dial's answer.
-   */
+  /** An inbound or soft-phone call is live (or no longer is). While one is, nothing rings. */
+  setOtherCall(live: boolean): void {
+    this.otherCall = live;
+    if (live) this.stop();
+  }
+
+  /** Silence, and drop a ring held for the knocks. */
   stop(): void {
     this.cancelPending();
     if (this.cycle !== null) this.timer.clear(this.cycle);
     this.cycle = null;
+    this.ringAttempt = null;
     if (!this.playing) return;
     this.playing = false;
     this.opts.sink.stop();
@@ -228,16 +250,20 @@ export class StationRingback {
     if (this.playing && !this.allowed()) this.stop();
   }
 
-  /** The owner went away (the page unmounts). Nothing rings after this. */
+  /**
+   * The owner's effect is cleaned up (the page unmounts, or StrictMode's rehearsal of it): stop
+   * and drop what is held. No latch, as `CueDispatcher.dispose` has none: StrictMode runs the
+   * cleanup and then the effect again on the same instance, and a latch would silence the station
+   * for the rest of the shift in development.
+   */
   dispose(): void {
-    this.disposed = true;
     this.stop();
   }
 
   private allowed(): boolean {
     return (
-      !this.disposed
-      && !this.predictive
+      !this.predictive
+      && !this.otherCall
       && this.opts.campaignTones() !== false
       && this.opts.volume() > 0
       && this.opts.sink.audible()
@@ -245,10 +271,11 @@ export class StationRingback {
   }
 
   /** Idempotent: while ringing, a second start is nothing (never two tones at once). */
-  private start(what: string): void {
+  private start(what: string, attemptId: string | null): void {
     if (this.playing) return;
     if (!this.allowed()) return;
     this.playing = true;
+    this.ringAttempt = attemptId;
     this.opts.log?.('ringback:start', what);
     this.tick();
   }

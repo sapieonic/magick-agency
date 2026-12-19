@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -160,13 +161,15 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-async function mounted(bootstrap: AgencySessionBootstrap = BOOTSTRAP) {
+async function mounted(bootstrap: AgencySessionBootstrap = BOOTSTRAP, { strict = false } = {}) {
   mocks.createAgencySession.mockResolvedValue(bootstrap);
-  const view = render(
+  const page = (
     <MemoryRouter initialEntries={['/app/agency/console?campaign=camp-1']}>
       <AgentConsolePage />
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  // `main.tsx` mounts the app under StrictMode: every effect runs setup → cleanup → setup.
+  const view = render(strict ? <StrictMode>{page}</StrictMode> : page);
   await act(async () => {});
   await act(async () => {
     latest().open();
@@ -221,6 +224,15 @@ describe('AgentConsolePage — the ringback (AS25)', () => {
     emit(dial(false, 1));
     expect(log).toEqual(['start 400', 'start 450', 'stop 400', 'stop 450']);
     expect(log.some((l) => l.startsWith('other:'))).toBe(false);
+  });
+
+  it('still rings after StrictMode’s double mount (its cleanup disposes the ringback once)', async () => {
+    await mounted(BOOTSTRAP, { strict: true });
+    await goAvailable();
+    emit(dial(true));
+    expect(log).toEqual(['start 400', 'start 450']);
+    emit(dial(false, 1));
+    expect(log).toEqual(['start 400', 'start 450', 'stop 400', 'stop 450']);
   });
 
   it('late binding answered: the ring stops before connect starts', async () => {
