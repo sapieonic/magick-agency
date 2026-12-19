@@ -2205,7 +2205,6 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
       dncEnabled: _dncEnabled,
       // The server's rule (SEC5, supersedes CL6's campaign case): the mark stops the number for the
       // whole account, whether or not it is on the campaign's list.
-      dncScopeLabel: call == null ? null : softphoneDncScopeLabel(null),
       dncInFlight: _dncInFlight,
       dncOutcome: _dncOutcome,
       dncFailure: _dncFailure,

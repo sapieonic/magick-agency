@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:agency_wire/agency_wire.dart' show SessionEndedCode;
 import 'package:firebase_auth/firebase_auth.dart' show FirebaseAuthException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -120,6 +121,26 @@ void main() {
   test('a second 401 becomes ApiUnauthorized', () async {
     final api = client((req) async => _json(401, {'error': 'Unauthorized'}));
     await expectLater(api.get('/auth/me'), throwsA(isA<ApiUnauthorized>()));
+  });
+
+  test('a 401 carries why the session rules ended the sign-in (SEC21–SEC24)', () async {
+    for (final (body, code) in [
+      ({'error': 'Unauthorized', 'code': 'session_revoked', 'message': 'x'}, SessionEndedCode.sessionRevoked),
+      ({'error': 'Unauthorized', 'code': 'session_too_old', 'message': 'x'}, SessionEndedCode.sessionTooOld),
+      ({'error': 'Unauthorized'}, SessionEndedCode.unknown),
+      ({'error': 'Unauthorized', 'code': 42}, SessionEndedCode.unknown),
+    ]) {
+      final api = client((req) async => _json(401, body));
+      await expectLater(
+        api.get('/auth/me'),
+        throwsA(isA<ApiUnauthorized>().having((e) => e.code, 'code', code)),
+        reason: '$body',
+      );
+    }
+    final garbled = client((req) async => http.Response('{not json', 401, headers: {'content-type': 'application/json'}));
+    await expectLater(garbled.get('/auth/me'), throwsA(isA<ApiUnauthorized>().having((e) => e.code, 'code', SessionEndedCode.unknown)));
+    expect(const ApiUnauthorized(code: SessionEndedCode.sessionRevoked).userMessage, 'You have been signed out. Please sign in again.');
+    expect(const ApiUnauthorized(code: SessionEndedCode.sessionTooOld).userMessage, 'Your sign-in has expired. Please sign in again.');
   });
 
   test('no signed-in user means ApiUnauthorized without a request', () async {

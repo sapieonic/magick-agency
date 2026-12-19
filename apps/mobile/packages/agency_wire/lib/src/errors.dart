@@ -148,6 +148,28 @@ enum SessionRefusalCode implements WireEnum {
   static SessionRefusalCode fromWire(String? raw) => _byWire[raw] ?? unknown;
 }
 
+/// Why the server's session rules ended a sign-in: the `code` of a 401
+/// (docs/security.md SEC21–SEC24). Every other 401 has none ([unknown]). Any
+/// 401 means "sign in again"; the code only chooses the words.
+///
+/// Contract: `SessionEndedCode` (`api/platform/auth.ts`).
+enum SessionEndedCode implements WireEnum {
+  /// Signed out of every device (by themselves or an admin), removed from
+  /// their last seat or deactivated after this sign-in began.
+  sessionRevoked('session_revoked'),
+
+  /// The sign-in began longer ago than the server's maximum session age.
+  sessionTooOld('session_too_old'),
+  unknown('');
+
+  const SessionEndedCode(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static SessionEndedCode fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
 /// The body of a 4xx (and a masked 5xx): `{error, code?, message, ...}`.
 ///
 /// Contract: `AgencyActionErrorResponse`, and the platform's error convention
@@ -284,6 +306,14 @@ final class ErrorBody {
 
   /// `dnc_listed` (SP1), when this is one and its entry reads.
   SoftphoneDncListedRefusal? get dncListed => _read(SoftphoneErrorCode.dncListed, SoftphoneDncListedRefusal.fromJson);
+
+  /// `dnc_override_not_allowed` (SEC1), when this is one and its entry reads.
+  SoftphoneDncOverrideNotAllowedRefusal? get dncOverrideNotAllowed =>
+      _read(SoftphoneErrorCode.dncOverrideNotAllowed, SoftphoneDncOverrideNotAllowedRefusal.fromJson);
+
+  /// `dnc_override_limit_reached` (SEC3), when this is one and its counts read.
+  SoftphoneDncOverrideLimitRefusal? get dncOverrideLimit =>
+      _read(SoftphoneErrorCode.dncOverrideLimitReached, SoftphoneDncOverrideLimitRefusal.fromJson);
 
   /// `outside_calling_hours` (SP2), when this is one and its window reads.
   SoftphoneOutsideHoursRefusal? get outsideHours =>

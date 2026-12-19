@@ -436,6 +436,13 @@
       "no_membership"
     ]
   },
+  "session_ended_codes": {
+    "source": "packages/contracts/src/api/platform/auth.ts#SESSION_ENDED_CODES",
+    "values": [
+      "session_revoked",
+      "session_too_old"
+    ]
+  },
   "user_statuses": {
     "source": "packages/contracts/src/api/platform/auth.ts#User.status",
     "values": [

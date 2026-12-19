@@ -618,6 +618,20 @@ void main() {
       });
     });
 
+    test('4404 access_removed (SEC29): an agent removed from the account stops as any gone session, never retried', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        app.readyFrame('available');
+        app.socket.serverClose(4404, 'access_removed');
+        async.flushMicrotasks();
+        expect(app.engine.calls, contains('fgs.stop'));
+        expect(app.view!.link, StationLink.sessionGone);
+        async.elapse(const Duration(minutes: 1));
+        expect(app.connector.attempts, 1, reason: 'a removed agent is not reconnected');
+        app.dispose();
+      });
+    });
+
     test('1008: the server refuses this app’s socket — no retry, a terminal message, off duty, the session left', () {
       fakeAsync((async) {
         final app = App(async)..start();
@@ -866,7 +880,7 @@ void main() {
       });
     });
 
-    test('DNC: campaign scope, only on a live call, failures in words', () {
+    test('DNC: account scope (SEC5), only on a live call, failures in words', () {
       fakeAsync((async) {
         final app = App(async)..start();
         app.run(app.controller.markDnc());
@@ -881,7 +895,7 @@ void main() {
               'dnc_recorded': true,
             });
         app.run(app.controller.markDnc(reason: 'asked'));
-        expect(app.requests('POST', '/proxy/agency/attempts/att-1/dnc').single.body, {'scope': 'campaign', 'reason': 'asked'});
+        expect(app.requests('POST', '/proxy/agency/attempts/att-1/dnc').single.body, {'scope': 'account', 'reason': 'asked'});
         expect(app.view!.actionError, isNull);
         // AS9: the station's words, never the number (the campaign may mask it).
         expect(app.view!.dncOutcome, 'Done. We will not call this number again.');

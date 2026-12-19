@@ -60,6 +60,23 @@ void main() {
       expect(ErrorBody.fromJson(sp('refusal_outside_hours')).destinationNotAllowed, isNull);
     });
 
+    test('dnc_override_not_allowed (SEC1) reads the entry; dnc_override_limit_reached (SEC3) its counts', () {
+      final notAllowed = ErrorBody.fromJson(sp('refusal_dnc_override_not_allowed'));
+      expect(notAllowed.softphoneCode, SoftphoneErrorCode.dncOverrideNotAllowed);
+      expect(notAllowed.dncOverrideNotAllowed!.entry.scope, DncEntryScope.account);
+      expect(notAllowed.dncListed, isNull, reason: 'not a refusal a note can answer');
+      final limit = ErrorBody.fromJson(sp('refusal_dnc_override_limit_reached'));
+      expect(limit.softphoneCode, SoftphoneErrorCode.dncOverrideLimitReached);
+      expect(limit.dncOverrideLimit, const SoftphoneDncOverrideLimitRefusal(
+        limit: 5,
+        windowHours: 24,
+        message: 'You have placed the most do-not-call overrides allowed in 24 hours.',
+      ));
+      // Counts that do not read leave the code alone to say it.
+      expect(ErrorBody.fromJson({...sp('refusal_dnc_override_limit_reached'), 'limit': 'five'}).dncOverrideLimit, isNull);
+      expect(ErrorBody.fromJson(sp('refusal_dnc_listed')).dncOverrideLimit, isNull);
+    });
+
     test('contact_in_flight and session_on_campaign read their fields', () {
       final flight = ErrorBody.fromJson(sp('refusal_contact_in_flight')).contactInFlight!;
       expect(flight.campaignId, 'c0ffee00-1111-4222-8333-444455556666');

@@ -705,13 +705,16 @@ void main() {
   });
 
   group('Mark DNC', () {
-    testWidgets('asks first, naming the number and where the mark reaches', (tester) async {
+    testWidgets('asks first, naming the number and that the mark covers the account (SEC5)', (tester) async {
       final h = await pumpSoftphone(tester, callView(SoftphonePhase.onCall));
       await tester.tap(find.byKey(const Key('softphone-dnc')));
       await settle(tester);
       expect(find.text('Add this number to Do Not Call?'), findsOneWidget);
+      final number = h.view.numberDisplay.isEmpty ? h.view.number : h.view.numberDisplay;
+      expect(tester.widget<Text>(find.byKey(const Key('dnc-number'))).data, number);
+      expect(number, isNotEmpty);
       expect(
-        find.text('+91 98123 45678 won’t be called again for Q4 Renewals. Do this when the customer asks not to be called.'),
+        find.text('We will not call this number again for any work in this account. You cannot change this later.'),
         findsOneWidget,
       );
       await tester.tap(find.byKey(const Key('dnc-cancel')));
