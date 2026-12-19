@@ -269,12 +269,13 @@ class RingbackTest {
         }
     }
 
-    private inner class LoggedEngine : CallEngine {
+    private inner class LoggedEngine(private val failStart: Boolean = false) : CallEngine {
         override var ringback = false
 
         override fun playChime() {}
 
         override fun start(loopback: Loopback?) {
+            if (failStart) throw EngineException("device_busy", "The microphone is in use by another app")
             events += if (loopback == null) "engine.start" else "loopback.start"
         }
 
@@ -372,5 +373,27 @@ class RingbackTest {
         val slot = EngineSlot<LoggedEngine>()
         slot.setRingback(true, idle = true)
         assertNull(slot.tone)
+    }
+
+    @Test
+    fun afterAFailedArmNothingPlaysAloneUntilTheCallIsStopped() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        // armMicrophone: the waiting ring stops before the call's own checks.
+        slot.armRequested()
+        assertFalse(made.single().playing)
+        // The arm failed (the microphone busy with a cellular call): the plugin is still prepared,
+        // but a ring asked for now is the call's (a soft-phone ring), never one to play alone.
+        assertFailsWith<EngineException> {
+            slot.start(LoggedEngine(failStart = true), loopback = null)
+        }
+        slot.setRingback(true, idle = true)
+        assertEquals(1, made.size, "nothing plays alone over a call being set up")
+        assertNull(slot.tone)
+        // The call's stop: the next wait may ring again.
+        slot.stop(keepRingback = false)
+        slot.setRingback(true, idle = true)
+        assertTrue(made.last().playing)
+        assertEquals(2, made.size)
     }
 }

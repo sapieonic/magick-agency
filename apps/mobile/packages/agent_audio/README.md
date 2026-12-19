@@ -167,7 +167,9 @@ answered or ends.
   (`USAGE_VOICE_COMMUNICATION`, the wire rate) and one thread writing `Ringback` frames, with
   no `AudioRecord`, no effects, no proximity lock and no uplink; the prepared session's mode
   and focus. `EngineSlot` stops it before a call engine or a loopback test starts and on every
-  `stop`, and `setRingback(false)` stops it. `RingbackTest.kt` checks those rules with a fake
+  `stop`, and `setRingback(false)` stops it. From `armMicrophone` until the next `stop` it never
+  plays alone, even when the arm failed and left the plugin prepared (no permission, the
+  microphone busy with a cellular call): a ring then is the call's. `RingbackTest.kt` checks those rules with a fake
   player. iOS does not do this yet: it keeps the request and plays it from `armMicrophone`.
 - Testing the request on Android: the plugin starts and stops every engine through
   `EngineSlot` (`Ringback.kt`), which applies the request at each engine start and clears it on

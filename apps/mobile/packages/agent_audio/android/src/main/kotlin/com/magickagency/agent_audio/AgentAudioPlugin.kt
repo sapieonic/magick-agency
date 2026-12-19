@@ -243,6 +243,8 @@ class AgentAudioPlugin :
             }
             "armMicrophone" -> {
                 if (pendingLoopback != null) throw EngineException("invalid_state", "A loopback test is running")
+                // A call is being set up from here until stop, armed or not (AS25).
+                if (phase != Phase.IDLE) engines.armRequested()
                 when (phase) {
                     Phase.IDLE -> throw EngineException("not_prepared", "Cannot arm while idle")
                     Phase.PREPARED -> {

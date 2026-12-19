@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/station/station_controller.dart';
@@ -284,7 +286,95 @@ void main() {
     });
   });
 
+  group('a late-binding station (the console\'s rule: any dial_activity seen this session)', () {
+    test('a dial answered before it was announced: reserved arms no ring after the chime', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        // An earlier dial rang out: the station has seen this campaign's dials bind late.
+        _dial(app, ringing: true, unanswered: 0);
+        _wait(app, const Duration(seconds: 30));
+        _dial(app, ringing: false, unanswered: 1);
+        app.agentStateFrame('available');
+        _wait(app, const Duration(seconds: 1));
+        // The next dial is answered before the server announced it (agency-dialer.ts: no
+        // `dial_activity` before the carrier took the dial), and the bind is slow.
+        app.reserved('att-1');
+        _wait(app, const Duration(seconds: 3));
+        expect(_ons(app), 1, reason: 'only the first dial\'s ring: the customer is on the line');
+        app.bridged('att-1');
+        expect(_ons(app), 1);
+        app.dispose();
+      });
+    });
+
+    test('a ready carrying dial_activity (not ringing) is enough, and a later ready without it does not undo it', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        app.readyFrame('available', extra: {'dial_activity': {'ringing': false, 'unanswered_in_a_row': 3}});
+        final first = app.socket;
+        first.serverClose(1006);
+        async.elapse(const Duration(seconds: 5));
+        expect(identical(app.socket, first), isFalse);
+        app.readyFrame('available');
+        app.reserved('att-1');
+        _wait(app, const Duration(seconds: 3));
+        expect(_ons(app), 0);
+        app.dispose();
+      });
+    });
+  });
+
+  group('Me → Sounds flipped mid-ring', () {
+    test('the hidden dial: off at once, and on again when turned back on', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        _dial(app, ringing: true, unanswered: 0);
+        expect(app.engine.ringback, isTrue);
+        app.sounds = false;
+        expect(app.engine.ringback, isFalse, reason: 'no other station change needed');
+        app.sounds = true;
+        expect(app.engine.ringback, isTrue);
+        expect(_ons(app), 2);
+        app.dispose();
+      });
+    });
+
+    test('an early-bound call ringing after its chime: off at once', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        app.reserved('att-1');
+        _wait(app, const Duration(seconds: 2));
+        expect(app.engine.ringback, isTrue);
+        app.sounds = false;
+        expect(app.engine.ringback, isFalse);
+        app.dispose();
+      });
+    });
+  });
+
   group('never', () {
+    test('a ready restating the attempt before the engine took the chime: no ring after it', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        final hold = Completer<void>();
+        app.engine.holdChime = hold;
+        app.reserved('att-1');
+        // The socket drops and comes back while the engine still holds the chime (iOS waiting for
+        // CallKit's session): the server restates the ringing attempt.
+        final first = app.socket;
+        first.serverClose(1006);
+        async.elapse(const Duration(seconds: 5));
+        expect(identical(app.socket, first), isFalse);
+        app.readyFrame('available', extra: {
+          'active_attempt': {...app.attemptJson('att-1'), 'bridged_at': null, 'state': 'ringing'},
+        });
+        hold.complete();
+        _wait(app, const Duration(seconds: 3));
+        expect(_ons(app), 0);
+        app.dispose();
+      });
+    });
+
     test('on a predictive campaign: the team\'s ring, and a slow bind after the pick', () {
       fakeAsync((async) {
         final app = App(async)..start();

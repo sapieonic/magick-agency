@@ -143,6 +143,21 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
     var tone: TonePlayer? = null
         private set
 
+    /**
+     * A call's audio has been asked for ([armRequested]) and not stopped since: the arm may have
+     * failed (no permission, the microphone busy with a cellular call) and left the plugin
+     * prepared, but this is a call's ring, never the waiting one, so nothing plays alone.
+     */
+    var callSetUp = false
+        private set
+
+    /** `armMicrophone` arrived: a call is being set up. A ringback playing alone stops at once,
+     * before anything of the call (its permission check included) can fail. */
+    fun armRequested() {
+        callSetUp = true
+        stopTone()
+    }
+
     /** Starts [e] with the requests applied. If [CallEngine.start] throws, the slot stays empty.
      * A ringback playing on its own stops first, before the call's devices open. */
     fun start(e: E, loopback: Loopback?) {
@@ -166,7 +181,7 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
 
     /**
      * `setRingback`: kept until a stop that does not keep it, so a later engine gets it too. With
-     * no engine running and [idle] (the plugin prepared, no call), it plays now on its own
+     * no engine running, [idle] (the plugin prepared) and no call set up ([callSetUp]), it plays now on its own
      * [TonePlayer]; asked for again while it plays, nothing changes. If the player cannot start,
      * the exception is thrown and nothing plays.
      */
@@ -177,7 +192,7 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
             e.ringback = on && !loopback
             return
         }
-        if (!on || !idle) {
+        if (!on || !idle || callSetUp) {
             stopTone()
             return
         }
@@ -198,6 +213,7 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
     fun stop(keepRingback: Boolean): E? {
         stopTone()
         if (!keepRingback) {
+            callSetUp = false
             ringbackWanted = false
             chimePending = false
         }
