@@ -145,6 +145,7 @@ const ALL_MIGRATIONS = [
   '0103_campaign_call_tones',
   '0104_campaign_agent_visibility',
   '0125_dnc_entry_removals',
+  '0126_data_retention',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

@@ -140,3 +140,43 @@ export const STYLE_CAP_REASONS = ['full', 'spread', 'before_day'] as const satis
 export const agencyStyleCapReachedTotal = counter<'tenant_id' | 'reason'>(meter, 'agency_style_cap_reached_total', {
   description: 'Calls stored capped by the tenant\'s spread daily talking style allowance, by tenant and reason: full (the whole day\'s cap taken), spread (what the spread allowed so far) or before_day (the day\'s allowance not open yet). A tenant with a cap of 0 is not counted',
 });
+
+// ── Retention purge and erasure (docs/security.md §6, SEC103, SEC109) ──
+
+/** The tables the retention purge and an erasure delete or clear rows of: a bounded label set. */
+export type RetentionTable =
+  | 'agency_calls'
+  | 'dialer_analysis_jobs'
+  | 'agency_call_attempts'
+  | 'agency_manual_calls'
+  | 'agency_inbound_calls'
+  | 'agency_contacts'
+  | 'agency_call_style'
+  | 'agency_coaching_plans'
+  | 'agency_action_runs'
+  | 'agency_dnc_outbox'
+  | 'dnc_entry_removals'
+  | 'agency_ingest_jobs'
+  | 'report_runs'
+  | 'inbound_voicemails';
+
+/** The purge's steps, each failing on its own: a bounded label set. */
+export type RetentionStep =
+  | 'run'
+  | 'tenant'
+  | 'call_styles'
+  | 'coaching_plans'
+  | 'unrequested_recordings'
+  | 'supervisor_messages'
+  | 'action_runs'
+  | 'integration_events'
+  | 'voicemails'
+  | 'roster_files';
+
+export const retentionRowsDeletedTotal = counter<'table' | 'source'>(meter, 'retention_rows_deleted_total', {
+  description: 'Rows of customer data deleted (or, for roster files and voicemails, stored objects removed) by the retention purge (source=purge) or an erasure (source=erasure), by table',
+});
+
+export const retentionStepFailuresTotal = counter<'step'>(meter, 'retention_step_failures_total', {
+  description: 'Retention purge steps that failed in a run (the other steps still ran; the next run carries on), by step; step=run is a run that stopped part way',
+});

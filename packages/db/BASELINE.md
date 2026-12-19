@@ -2455,6 +2455,26 @@ insert. A new empty table after `SET LOCAL lock_timeout = '10s'`. **Down** drops
 **Tests**: `test/integration/db/dnc-entry-removals-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0126 — `migrations/0126_data_retention.sql`
+
+Customer data is kept for a period, then purged (docs/security.md SEC100, SEC103, SEC107).
+**`tenant_data_retention`**: a super-admin's period for one tenant (`tenant_id` PK → `tenants`
+CASCADE, `retention_days` with `ck_tenant_data_retention_days` 1–3650, `updated_by` →
+`super_admins` SET NULL, `updated_at`); no row means the deployment's `AGENCY_RETENTION_DAYS`
+(default 180). The route also holds a period at or above `RETENTION_MIN_DAYS`, a config value the
+database cannot see. **`agency_insights_mark_attempt_buckets()`** is replaced: its DELETE arm no
+longer marks buckets dirty in a transaction that has set `magick.retention_purge` to `on`
+(`SET LOCAL`, the purge and an erasure), so a campaign's Insights history (counts, no customer
+data) survives the purge of its attempts; every other delete, insert and update marks as 0012's
+did. A later migration that marks every bucket dirty (as 0074 did) would rebuild purged buckets
+as empty: it must leave out buckets older than the longest retention period.
+**`idx_agency_dnc_outbox_settled (tenant_id, updated_at) WHERE status IN ('landed','abandoned')`**:
+the purge's walk of a tenant's settled outbox rows. A new table, a function replaced (no table
+lock) and a small table's index, after `SET LOCAL lock_timeout = '10s'`. **Down** drops the index,
+puts 0012's function back and drops the table. **Tests**:
+`test/integration/db/data-retention-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
