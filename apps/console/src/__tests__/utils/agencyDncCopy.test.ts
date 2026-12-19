@@ -62,6 +62,22 @@ describe('the tenant-wide escalation states the wider scope and its permanence',
 });
 
 describe('the outcome promises only what the response promised', () => {
+  // SEC5 (supersedes B8's campaign default): the station's mark is the account's.
+  it('the account-wide mark claims the account list once the write landed, and never the organisation', () => {
+    const copy = dncOutcomeCopy(response({ dnc_recorded: true }), 'account');
+    expect(copy).toBe('+919820041772 won’t be dialled again by any campaign in this account. It’s on this account’s Do Not Call list.');
+    expect(copy).not.toContain('No campaign in this organisation');
+  });
+
+  it('the account-wide mark does NOT claim the list when the number could not go on it', () => {
+    const copy = dncOutcomeCopy(response({ dnc_recorded: false }), 'account');
+    expect(copy).not.toContain('It’s on this account’s Do Not Call list');
+    expect(copy).not.toContain('any campaign in this account');
+    expect(copy).toContain('this campaign’s current contacts');
+    expect(copy).toContain('couldn’t go on this account’s Do Not Call list');
+    expect(copy).toContain('check the number');
+  });
+
   it('the campaign-scoped mark never claims the wider, workspace-wide scope', () => {
     const copy = dncOutcomeCopy(response({ dnc_recorded: true }), 'campaign');
     expect(copy).not.toContain('No campaign in this organisation');

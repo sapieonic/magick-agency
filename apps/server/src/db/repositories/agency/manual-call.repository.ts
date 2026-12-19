@@ -649,6 +649,32 @@ export class AgencyManualCallRepository {
    * `call`, the reconnect's reattach, and the `manual_call_live` / `outcome_pending`
    * refusals read it.
    */
+  /**
+   * SEC3 (docs/security.md §1.1): how many soft-phone calls `agentUserId` placed through a DNC
+   * entry in this account since `since`, counted INSIDE the caller's transaction after a
+   * transaction-scoped advisory lock on (tenant, account, person). Two dials by one person (two
+   * sessions, two devices) that both override therefore count one after the other: the second
+   * waits for the first's COMMIT or ROLLBACK and sees its row, so the cap holds under concurrency.
+   * `idx_agency_manual_calls_dnc_override` (0105) serves the count. Throws on any fault: the caller
+   * refuses the dial (fail closed).
+   */
+  async lockAndCountDncOverrides(
+    input: { tenantId: string; accountId: string; agentUserId: string; since: Date },
+    deps: { client: Db },
+  ): Promise<number> {
+    await deps.client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('agency-dnc-override:' || $1::text || ':' || $2::text || ':' || $3::text, 0))`,
+      [input.tenantId, input.accountId, input.agentUserId],
+    );
+    const { rows } = await deps.client.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM agency_manual_calls
+        WHERE tenant_id = $1 AND account_id = $2 AND dnc_override_entry_id IS NOT NULL
+          AND agent_user_id = $3 AND created_at >= $4`,
+      [input.tenantId, input.accountId, input.agentUserId, input.since],
+    );
+    return rows[0]?.n ?? 0;
+  }
+
   async findUnsettledForSession(sessionId: string, deps: { client?: Db } = {}): Promise<AgencyManualCallRecord | null> {
     const { rows } = await (deps.client ?? getPool()).query<AgencyManualCallRecord>(
       'SELECT * FROM agency_manual_calls WHERE session_id = $1 AND settled_at IS NULL',

@@ -62,6 +62,7 @@ vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
 }));
 
 import { AgencyDialer } from '../../../src/agency/agency-dialer.js';
+import { DialLocks } from '../../../src/agency/dial-lock.js';
 import { WebRtcCallError } from '../../../src/core/webrtc-bridge-manager.js';
 import { CarrierRequestTimeoutError } from '../../../src/telephony/carrier-errors.js';
 import { AgentStateMachine } from '../../../src/agency/agent-state-machine.js';
@@ -1450,5 +1451,52 @@ describe('AgencyDialer — wrap-up redial', () => {
       if (queued) expect(wrapup.setRedialRemaining, 'outcome unknown keeps the offer withdrawn').not.toHaveBeenCalled();
       else expect(wrapup.setRedialRemaining).toHaveBeenCalledWith('s1', 'att-1', 1);
     }
+  });
+});
+
+describe('one number, one dial at a time (SEC7)', () => {
+  it('a reserved dial whose number another call holds is not placed: no panel, no carrier, the contact back after a minute', async () => {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = fakeBridge();
+    const locks = new DialLocks(null, '');
+    const dialer = new AgencyDialer(
+      bridge as any, stations, reservedAgents(), fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    const ws = fakeWs();
+    await attachStation(stations, 's1', ws);
+    // A soft-phone call to the same customer, the number written another way.
+    const other = await locks.acquire({ tenantId: 't1', accountId: 'a1', phone: '+91 98765 43210' }, 'manual:s9');
+    expect(other.ok).toBe(true);
+
+    const before = Date.now();
+    await dialer.executeDial(makeCmd('s1'));
+
+    expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+    expect(ws.sent.map((f) => f.event)).not.toContain('reserved');
+    expect(repos.attempt.setState).toHaveBeenCalledWith('att-1', 'ended', expect.objectContaining({ outcome: 'orphaned' }));
+    expect(repos.attempt.setState.mock.calls.some((c: any) => c[1] === 'dialing')).toBe(false);
+    const notBefore = repos.contact.unclaim.mock.calls[0]![1] as Date;
+    expect(notBefore.getTime() - before).toBeGreaterThanOrEqual(55_000);
+    expect(dialer.activeAttemptIds()).toEqual([]);
+  });
+
+  it('a placed dial holds its number until the call ends, then lets it go', async () => {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = fakeBridge();
+    const locks = new DialLocks(null, '');
+    const dialer = new AgencyDialer(
+      bridge as any, stations, reservedAgents(), fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    await attachStation(stations, 's1', fakeWs());
+    const scope = { tenantId: 't1', accountId: 'a1', phone: '+919876543210' };
+
+    await dialer.executeDial(makeCmd('s1'));
+    expect(bridge.createBridgedCall).toHaveBeenCalledTimes(1);
+    expect(await locks.acquire(scope, 'manual:s9')).toEqual({ ok: false, heldBy: 'attempt:att-1' });
+
+    bridge.emit({ callId: 'call-1', correlationId: 'att-1', phase: 'ended', status: 'no_answer', outcome: 'no_answer', answered: false });
+    await vi.waitFor(async () => expect((await locks.acquire(scope, 'manual:s9')).ok).toBe(true));
   });
 });

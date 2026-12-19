@@ -215,7 +215,7 @@ class _InboundOutcomeViewState extends ConsumerState<InboundOutcomeView> {
         detail: InboundCopy.who(call, masked: view.maskPhone) == stationPhone(from, masked: view.maskPhone)
             ? stationPhone(from, masked: view.maskPhone)
             : '${InboundCopy.who(call, masked: view.maskPhone)} · ${stationPhone(from, masked: view.maskPhone)}',
-        message: InboundCopy.stopCallingBody(call.matched ? call.campaignName : null),
+        message: InboundCopy.stopCallingBody,
         confirm: StationCopy.yesStopCalls,
         cancel: StationCopy.noGoBack,
         scope: scope,
@@ -302,7 +302,7 @@ class _InboundSaveArea extends ConsumerWidget {
 }
 
 /// Don't call again, under the tiles, when the list has no such tile (spec §6.2): the caller's
-/// number, in the matched campaign's list, else the account's, with the same confirm.
+/// number, in the account's list whether matched or not (SEC5), with the same confirm.
 class _InboundDontCallAgain extends StatelessWidget {
   const _InboundDontCallAgain({required this.busy});
 
@@ -739,7 +739,7 @@ Future<void> markInboundDnc(BuildContext context) async {
     context,
     title: StationCopy.stopCallingTitle,
     detail: who == phone ? phone : '$who · $phone',
-    message: InboundCopy.stopCallingBody(call.matched ? call.campaignName : null),
+    message: InboundCopy.stopCallingBody,
     confirm: StationCopy.yesStopCalls,
     cancel: StationCopy.noGoBack,
     scope: scope,

@@ -39,6 +39,7 @@ const SAVED: AgencySoftphoneSettings = {
   analysis_profile_id: null,
   record_calls: false,
   default_caller_id: null,
+  agents_may_override_dnc: false,
   updated_at: '2026-10-30T09:00:00Z',
 };
 

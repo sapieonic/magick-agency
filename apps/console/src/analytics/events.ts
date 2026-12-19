@@ -1220,7 +1220,7 @@ export interface EventCatalog extends SetupEventProps, ExportEventProps {
   /** {@link trackAgencyDncMarked} */
   agency_dnc_marked: {
     campaign_id: string;
-    scope: 'campaign' | 'tenant';
+    scope: 'account' | 'campaign' | 'tenant';
     /** The tenant-wide DNC list write actually landed (vs still in flight). */
     dnc_recorded: boolean;
     opened_via: 'shortcut' | 'click';
@@ -1228,7 +1228,7 @@ export interface EventCatalog extends SetupEventProps, ExportEventProps {
   /** {@link trackAgencyDncFailed} */
   agency_dnc_failed: {
     campaign_id: string;
-    scope: 'campaign' | 'tenant';
+    scope: 'account' | 'campaign' | 'tenant';
     code: AgencyActionErrorCode | null;
   };
   /** {@link trackAgencyRedialRequested} */

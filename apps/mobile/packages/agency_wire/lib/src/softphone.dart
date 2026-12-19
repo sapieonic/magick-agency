@@ -1968,6 +1968,15 @@ enum SoftphoneErrorCode implements WireEnum {
 
   /// See [SoftphoneDncListedRefusal].
   dncListed('dnc_listed'),
+
+  /// 403 (SEC1): the number is on the Do Not Call list and this person may not
+  /// override it (only a supervisor may, unless the account lets agents). The
+  /// body carries the `entry`, as on `dnc_listed`; no note is asked for.
+  dncOverrideNotAllowed('dnc_override_not_allowed'),
+
+  /// 429 (SEC3): this person has used the day's DNC overrides (`limit` in
+  /// `window_hours`). Nothing was dialled.
+  dncOverrideLimitReached('dnc_override_limit_reached'),
   dncUnavailable('dnc_unavailable'),
 
   /// See [SoftphoneOutsideHoursRefusal].
@@ -1978,6 +1987,11 @@ enum SoftphoneErrorCode implements WireEnum {
 
   /// See [SoftphoneContactInFlightRefusal].
   contactInFlight('contact_in_flight'),
+
+  /// 409 (SEC7): another call to this number in this account is ringing or
+  /// connected right now (another agent, a paced dial). Nothing was written;
+  /// try again when that call ends.
+  customerBeingCalled('customer_being_called'),
 
   /// See [SoftphoneSessionOnCampaignRefusal].
   sessionOnCampaign('session_on_campaign'),

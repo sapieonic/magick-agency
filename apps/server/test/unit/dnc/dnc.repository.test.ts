@@ -259,7 +259,8 @@ describe('deleteById — the removal side of the delta', () => {
 
       await repo.deleteById('e1', TENANT);
 
-      expect(sqlOf()).toBe('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING *');
+      // Since 0106 every read names the entry's columns (SEC5: `origin_campaign_id` stays off the wire).
+      expect(sqlOf()).toBe('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at');
       expect(paramsOf()).toEqual(['e1', TENANT]);
     });
   });
@@ -462,7 +463,8 @@ describe('deleteById / findById — tenant scoping', () => {
 
     const removed = await repo.deleteById('e1', TENANT);
 
-    expect(sqlOf()).toContain('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING *');
+    expect(sqlOf()).toContain('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at');
+    expect(sqlOf()).not.toContain('origin_campaign_id');
     expect(removed?.entry.phone_e164).toBe('+15551230001');
   });
 

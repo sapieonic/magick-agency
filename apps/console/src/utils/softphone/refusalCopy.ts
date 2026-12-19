@@ -1,4 +1,8 @@
-import type { AgencySoftphoneErrorCode } from '../../types/softphone';
+import {
+  SOFTPHONE_DNC_OVERRIDE_DAILY_MAX,
+  SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS,
+  type AgencySoftphoneErrorCode,
+} from '../../types/softphone';
 import type { SoftphoneRefusal } from '../../api/softphone';
 import { STATION_BLOCK_COPY, STATION_COPY } from '../agency/stationCopy';
 import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
@@ -19,10 +23,18 @@ export const SOFTPHONE_REFUSAL_COPY: Record<AgencySoftphoneErrorCode, string> = 
   caller_id_not_allowed: 'You cannot call from that number. Choose another in Call from.',
   campaign_not_taggable: 'You cannot save calls to that work. Choose another, or Not in any work.',
   dnc_listed: 'This customer asked us not to call them.',
+  // SEC1: an agent is not offered the note; a supervisor must place the call.
+  dnc_override_not_allowed:
+    'This customer asked us not to call them. Only a supervisor can call this number. Ask your supervisor to place the call.',
+  // SEC3: the cap on overrides per person per day.
+  dnc_override_limit_reached:
+    `You have called ${SOFTPHONE_DNC_OVERRIDE_DAILY_MAX} numbers on the do-not-call list in the last ${SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS} hours, the most allowed. Ask your supervisor to place this call.`,
   dnc_unavailable: 'We could not check the do-not-call list, so we did not call. Try again in a moment.',
   outside_calling_hours: 'It is outside this work’s calling hours.',
   override_note_invalid: 'Write a note of 10 to 500 letters.',
   contact_in_flight: 'Another call to this customer is going on now. Wait for it to end, then try again.',
+  // SEC7: one number, one dial at a time, whoever is calling.
+  customer_being_called: 'This customer is being called right now. Try again when that call ends.',
   session_on_campaign: 'You are still working on your calls. Finish there first.',
   session_on_softphone: 'Your soft phone is still open. Close it first.',
   session_not_found: 'Your soft phone was closed. Open the page again.',

@@ -144,6 +144,8 @@ const ALL_MIGRATIONS = [
   '0102_unreachable_outcome',
   '0103_campaign_call_tones',
   '0104_campaign_agent_visibility',
+  '0105_softphone_dnc_override_policy',
+  '0106_dnc_entry_origin_campaign',
   '0109_tenant_dialling_policy',
   '0110_account_calling_window',
   '0113_user_sessions_revoked_at',

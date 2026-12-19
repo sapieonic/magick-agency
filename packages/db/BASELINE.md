@@ -112,7 +112,7 @@ Columns: `id`, `call_id`, `tenant_id`, `event_type`, `event_category`, `severity
 
 **`dnc_entries`**. The DNC list, scoped to a tenant, an account or a campaign (decision B8).
 
-Columns: `id`, `tenant_id`, `account_id`, `campaign_id`, `phone_e164`, `source`, `reason`, `added_by`, `created_at`.
+Columns: `id`, `tenant_id`, `account_id`, `campaign_id`, `phone_e164`, `source`, `reason`, `added_by`, `created_at`; 0106 adds `origin_campaign_id`.
 
 **`agency_ingest_jobs`**. CSV roster ingest jobs: the S3 object, column mapping, progress counters, rejected-rows export, status and errors. 0007 adds `dedupe_column` (the column whose value marks a duplicate row; see below), superseded by 0031's `dedupe_columns` (up to three columns combined).
 
@@ -2438,6 +2438,30 @@ catalog-only add on a small table after `SET LOCAL lock_timeout = '10s'`; the CH
 existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
+
+### 0105 — `migrations/0105_softphone_dnc_override_policy.sql`
+
+Who may call a do-not-call number from the soft phone (docs/security.md §1.1, SEC1–SEC4).
+**`agents_may_override_dnc`** `BOOLEAN NOT NULL DEFAULT false` on `agency_softphone_settings`: off,
+only a supervisor (`agency.supervise`) may call a DNC-listed number with an override note.
+**`idx_agency_manual_calls_dnc_override`** on `agency_manual_calls (tenant_id, account_id,
+created_at DESC) WHERE dnc_override_entry_id IS NOT NULL`: the per-person daily cap (SEC3) and the
+supervisors' `dnc_override` alerts (SEC4). The column add is catalog-only; the index is
+`IF NOT EXISTS` (build it `CONCURRENTLY` first on a large table). Both after
+`SET LOCAL lock_timeout = '10s'`. **Down** drops the index and the column. **Tests**:
+`test/integration/db/softphone-dnc-override-policy-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0106 — `migrations/0106_dnc_entry_origin_campaign.sql`
+
+The campaign an agent's account-wide Do Not Call mark came from (docs/security.md §1.1, SEC5).
+**`origin_campaign_id`** `UUID NULL` on `dnc_entries`, no default and no foreign key: SEC5 writes an
+agent's mark for the account (`campaign_id` NULL), so Insights' "Do Not Call marks" of a campaign
+(`dncMarkedStatement`) also counts the rows whose origin is that campaign. A count, never a scope:
+the dial-time check and `uq_dnc_scope` ignore it, and the DNC routes never answer with it (the
+repository names its columns). Catalog-only, after `SET LOCAL lock_timeout = '10s'`. **Down** drops
+the column. **Tests**: `test/integration/db/dnc-entry-origin-campaign-migration.test.ts` and the
+down → up suite in `baseline-down-up.test.ts`.
 
 ### 0109 — `migrations/0109_tenant_dialling_policy.sql`
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AGENCY_HELP_EXPIRY_MS } from '@magick-agency/contracts/agency';
-import { AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS } from '@magick-agency/contracts/api/agency/floor';
+import { AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS, AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS } from '@magick-agency/contracts/api/agency/floor';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
 import { DEFAULTS, OTHER_ACCOUNT, OTHER_TENANT } from '../setup/factories.js';
 import { insertAgencyCampaign, insertAgentSession, insertAgentSessionEvent, insertManualCall, insertSoftphoneSession } from './agency-factories.js';
@@ -15,6 +15,7 @@ vi.mock('@magick-agency/db', async (orig) => ({
 const {
   agencyFloorAlertsRepository: repo,
   agencyFloorAssistRepository,
+  FLOOR_ALERTS_DNC_OVERRIDES_SQL,
   FLOOR_ALERTS_HELP_SQL,
   FLOOR_ALERTS_SESSIONS_SQL,
 } = await import('../../../src/db/repositories/agency.repository.js');
@@ -128,6 +129,39 @@ describe('the reads: a soft-phone agent\'s live call (BE-11)', () => {
   });
 });
 
+describe('the reads: DNC overrides (SEC4)', () => {
+  beforeEach(async () => { await truncateAll(); });
+
+  /** A soft-phone call placed through a DNC entry `minutesAgo` ago. */
+  async function override(s: Session, minutesAgo: number, extra: Record<string, unknown> = {}) {
+    return insertManualCall(s, {
+      dnc_override_note: 'Customer rang in and asked us to call back today.',
+      dnc_override_entry_id: randomUUID(),
+      created_at: new Date(Date.now() - minutesAgo * 60_000),
+      state: 'ended', ended_at: new Date(), settled_at: new Date(),
+      ...extra,
+    });
+  }
+
+  it('recentDncOverrides: the account\'s overrides since the instant, newest first, with the tag; never another account\'s, an older one or a call with no override', async () => {
+    const soft = await insertSoftphoneSession() as unknown as Session;
+    const c = await insertAgencyCampaign({ status: 'running' });
+    const recent = await override(soft, 2, { campaign_id: c.id });
+    const older = await override(soft, 10);
+    await override(soft, 40); // before the window
+    await insertManualCall(soft, { state: 'ended', ended_at: new Date(), settled_at: new Date() }); // no override
+    const elsewhere = await insertSoftphoneSession({ account_id: OTHER_ACCOUNT, agent_user_id: randomUUID() }) as unknown as Session;
+    await override(elsewhere, 1);
+    const rows = await repo.recentDncOverrides(T, A, new Date(Date.now() - 30 * 60_000));
+    expect(rows.map((r) => r.call_id)).toEqual([recent['id'], older['id']]);
+    expect(rows[0]).toMatchObject({
+      session_id: soft.id, agent_user_id: soft.agent_user_id, campaign_id: c.id, campaign_name: expect.any(String),
+      dnc_entry_id: recent['dnc_override_entry_id'],
+    });
+    expect(rows[1]).toMatchObject({ campaign_id: null, campaign_name: null });
+  });
+});
+
 describe('the internal handler, GET /floor/alerts and the floor\'s disconnected_since', () => {
   let app: FastifyInstance;
   const detach = new StationDetachTimes();
@@ -217,6 +251,29 @@ describe('the internal handler, GET /floor/alerts and the floor\'s disconnected_
     expect((await alerts()).alerts.map((a) => a['kind'])).toEqual(['break_over', 'help']);
   });
 
+  it('SEC4: one dnc_override alert per soft-phone call placed through a DNC entry in the window, its session ended or not', async () => {
+    const soft = await insertSoftphoneSession() as unknown as Session;
+    const placedAt = new Date(Date.now() - 5 * 60_000);
+    const call = await insertManualCall(soft, {
+      dnc_override_note: 'Customer rang in and asked us to call back today.', dnc_override_entry_id: randomUUID(),
+      created_at: placedAt,
+    });
+    await insertManualCall(soft, {
+      dnc_override_note: 'An override from before the window, not alerted.', dnc_override_entry_id: randomUUID(),
+      created_at: new Date(Date.now() - AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS - 60_000),
+      state: 'ended', ended_at: new Date(), settled_at: new Date(),
+    });
+    await pool().query(`UPDATE agency_agent_sessions SET left_at = now(), state = 'offline' WHERE id = $1`, [soft.id]);
+    const first = await alerts();
+    expect(first.alerts).toEqual([{
+      id: `dnc_override:${call['id']}`, kind: 'dnc_override', session_id: soft.id, agent_user_id: soft.agent_user_id,
+      campaign_id: null, campaign_name: null, since: placedAt.toISOString(), call_id: call['id'],
+      dnc_entry_id: call['dnc_override_entry_id'],
+    }]);
+    // The same id on the next poll: the console chimes once.
+    expect((await alerts()).alerts.map((a) => a['id'])).toEqual([`dnc_override:${call['id']}`]);
+  });
+
   it('liveness unknown (Redis could not answer): no disconnected alert, the rest served', async () => {
     const dropped = await session({ state: 'on_call', agent_user_id: randomUUID() });
     await session({ state: 'break', break_reason: 'lunch', state_since: new Date(Date.now() - 31 * 60_000), agent_user_id: randomUUID() });
@@ -278,7 +335,16 @@ describe('the plans, on a seeded table', () => {
       `INSERT INTO agency_agent_session_events (session_id, tenant_id, account_id, agent_user_id, from_state, to_state, at)
        SELECT s.id, s.tenant_id, s.account_id, s.agent_user_id, 'available', 'offline', s.joined_at + (g || ' seconds')::interval
          FROM agency_agent_sessions s CROSS JOIN generate_series(1, 3) g`);
-    await pool().query('ANALYZE agency_agent_sessions, agency_campaigns, agency_agent_session_events');
+    // A soft-phone call on every session above (most of other accounts), one in 50 placed through a
+    // DNC entry, spread over the last two weeks.
+    await pool().query(
+      `INSERT INTO agency_manual_calls (tenant_id, account_id, session_id, agent_user_id, destination_e164, caller_id,
+                                        dnc_override_note, dnc_override_entry_id, created_at)
+       SELECT s.tenant_id, s.account_id, s.id, s.agent_user_id, '+919812345678', '+919000000001',
+              CASE WHEN s.n % 50 = 0 THEN 'An override note long enough.' END,
+              CASE WHEN s.n % 50 = 0 THEN gen_random_uuid() END, now() - (s.n || ' minutes')::interval
+         FROM (SELECT id, tenant_id, account_id, agent_user_id, row_number() OVER () AS n FROM agency_agent_sessions) s`);
+    await pool().query('ANALYZE agency_agent_sessions, agency_campaigns, agency_agent_session_events, agency_manual_calls');
   }, 60_000);
 
   function nodes(plan: unknown, out: Array<Record<string, unknown>> = []): Array<Record<string, unknown>> {
@@ -303,6 +369,14 @@ describe('the plans, on a seeded table', () => {
     expect(idx).toHaveLength(1);
     expect(String(idx[0]!['Index Cond'])).toMatch(/tenant_id = .*account_id = /);
     expect(seqOnSessions(p)).toEqual([]);
+  });
+
+  it('SEC4: the DNC overrides on idx_agency_manual_calls_dnc_override, by tenant, account and time', async () => {
+    const p = await plan(FLOOR_ALERTS_DNC_OVERRIDES_SQL, [T, A, new Date(Date.now() - AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS)]);
+    const idx = p.filter((n) => n['Index Name'] === 'idx_agency_manual_calls_dnc_override');
+    expect(idx).toHaveLength(1);
+    expect(String(idx[0]!['Index Cond'])).toMatch(/tenant_id = .*account_id = .*created_at >= /);
+    expect(p.filter((n) => n['Node Type'] === 'Seq Scan' && n['Relation Name'] === 'agency_manual_calls')).toEqual([]);
   });
 
   it('the breaks and gone sessions on uq_agency_agent_live_tenant by the tenant; the last event on the agent\'s events', async () => {

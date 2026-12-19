@@ -477,12 +477,18 @@ export type AgencySoftphoneErrorCode =
   | 'dnc_listed'
   /** 503. The DNC lookup failed. Fails closed and cannot be overridden (SP1). */
   | 'dnc_unavailable'
+  /** 403. The number is on the DNC list and the caller may not override it: not a supervisor (`agency.supervise`), and the account does not let agents override (`agents_may_override_dnc`, SEC1). Carries the entry. A supervisor must place the call. */
+  | 'dnc_override_not_allowed'
+  /** 429. The caller has used their DNC overrides for the last 24 hours (`SOFTPHONE_DNC_OVERRIDE_DAILY_MAX`, SEC3). Nothing was dialled. */
+  | 'dnc_override_limit_reached'
   /** 409. The calling window is closed for this number (SP2, SEC11, SEC13): the tagged campaign's, else the account's, under the tenant's calling ceiling. `overridable` says whether `overrides.hours_note` may place it: only for a supervisor, and never outside the ceiling (`limit: 'ceiling'`). */
   | 'outside_calling_hours'
   /** 400. An override note is outside `SOFTPHONE_OVERRIDE_NOTE_MIN`–`_MAX` characters after trimming. */
   | 'override_note_invalid'
   /** 409. A campaign attempt is live on the matched roster contact. No override (§4.1 step 2). */
   | 'contact_in_flight'
+  /** 409. Another call to this number in this account is ringing or connected right now (another agent's soft phone, a paced dial): one number, one dial at a time (SEC7, docs/security.md §1.1). No override; nothing was written. */
+  | 'customer_being_called'
   /** 409. `POST /sessions` while the agent is live on a campaign (in this account or a sibling one: `account_id`); switch that session instead (§4.2). */
   | 'session_on_campaign'
   /** 409. The campaign join while the agent's live session is a soft-phone session; and `POST /sessions` while it is one in another account (`account_id`). */
@@ -534,9 +540,12 @@ export const AGENCY_SOFTPHONE_ERROR_CODES = [
   'campaign_not_taggable',
   'dnc_listed',
   'dnc_unavailable',
+  'dnc_override_not_allowed',
+  'dnc_override_limit_reached',
   'outside_calling_hours',
   'override_note_invalid',
   'contact_in_flight',
+  'customer_being_called',
   'session_on_campaign',
   'session_on_softphone',
   'session_not_found',

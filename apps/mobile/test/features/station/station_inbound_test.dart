@@ -284,13 +284,13 @@ void main() {
       expect(h.actions.count('hangUp'), 1);
     });
 
-    testWidgets('Don\'t call again names the caller and the list, then marks this call', (tester) async {
+    testWidgets('Don\'t call again names the caller and the account (SEC5), then marks this call', (tester) async {
       final h = await pumpStation(tester, inboundStation(inbound: caller(stage: InboundStage.connected)));
       await tester.tap(find.byKey(const Key('control-dnc')));
       await settle(tester);
       expect(find.text(StationCopy.stopCallingTitle), findsOneWidget);
       expect(find.text('Rahul Deshpande · +91 87654 32109'), findsOneWidget);
-      expect(find.text(InboundCopy.stopCallingBody('Q4 Renewals — Pune')), findsOneWidget);
+      expect(find.text(InboundCopy.stopCallingBody), findsOneWidget);
       await tester.tap(find.text(StationCopy.yesStopCalls));
       await settle(tester);
       expect(h.actions.args['markDnc'], [null, 'ib-1']);
@@ -398,7 +398,7 @@ void main() {
       });
     });
 
-    testWidgets('a tile that stops calling asks first, naming the matched list; saved shows what was saved', (tester) async {
+    testWidgets('a tile that stops calling asks first, naming the account even for a matched caller (SEC5); saved shows what was saved', (tester) async {
       final h = await pumpStation(tester, inboundStation(inbound: caller(stage: InboundStage.outcome)));
       await tester.tap(find.byKey(const Key('outcome-do_not_call')));
       await settle(tester);
@@ -406,7 +406,7 @@ void main() {
       await tester.tap(find.byKey(const Key('save-outcome')));
       await settle(tester);
       expect(find.text(StationCopy.stopCallingTitle), findsOneWidget);
-      expect(find.text(InboundCopy.stopCallingBody('Q4 Renewals — Pune')), findsOneWidget);
+      expect(find.text(InboundCopy.stopCallingBody), findsOneWidget);
       await tester.tap(find.text(StationCopy.yesStopCalls));
       await settle(tester);
       expect(h.actions.args['submitDisposition'], ['do_not_call', null, null]);
@@ -421,7 +421,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('save-outcome')));
       await tester.tap(find.byKey(const Key('save-outcome')));
       await settle(tester);
-      expect(find.text(InboundCopy.stopCallingBody(null)), findsOneWidget);
+      expect(find.text(InboundCopy.stopCallingBody), findsOneWidget);
       expect(find.textContaining('campaign'), findsNothing);
       await tester.tap(find.text(StationCopy.yesStopCalls));
       await settle(tester);

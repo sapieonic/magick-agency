@@ -1486,7 +1486,8 @@ void main() {
   // ─── Rule 14 ──────────────────────────────────────────────────────────────
 
   group('rule 14: Mark DNC and recent calls', () {
-    softphoneTest('a call logged to a campaign whose list holds the number is marked for that campaign', (h) {
+    // SEC5 (supersedes CL6's campaign case): even a number on the campaign's list is marked for the account.
+    softphoneTest('a call logged to a campaign whose list holds the number is marked for the account', (h) {
       h.openWith(
         call: bridged({
           'tag': tag,
@@ -1499,21 +1500,20 @@ void main() {
           },
         }),
       );
-      expect(h.view.dncScopeLabel, 'for Home Loan Renewals');
+      expect(h.view.dncScopeLabel, 'for this account');
       h.reply('POST $callsPath/mc-1/dnc', {
         'call_id': 'mc-1',
         'phone_e164': '+919820461733',
-        'scope': 'campaign',
+        'scope': 'account',
         'dnc_recorded': true,
         'contact_state': null,
       });
       h.run(h.actions.markDnc(callId: 'mc-1', reason: 'Asked'));
       expect(h.requests('POST', '$callsPath/mc-1/dnc').single.json, {'reason': 'Asked'});
-      expect(h.view.dncOutcome, '+91 98204 61733 is on the Do Not Call list for Home Loan Renewals.');
+      expect(h.view.dncOutcome, '+91 98204 61733 is on the Do Not Call list for this account.');
       expect(h.view.announcement, h.view.dncOutcome);
     });
 
-    // CL6: the campaign is only where the call is logged, so the mark covers the whole account.
     softphoneTest('a call logged to a campaign whose list does not hold the number is marked for the account', (h) {
       h.openWith(call: bridged({'tag': tag}));
       expect(h.view.dncScopeLabel, 'for this account');

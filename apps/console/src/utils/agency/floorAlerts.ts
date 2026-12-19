@@ -9,7 +9,8 @@ import { helpChimeKey } from './floorAssist';
  * tested where it is made.
  *
  *  - **Words** (AS15): "Ravi needs help", "Ravi’s break is over by 6 min", "Ravi is disconnected
- *    for 2 min".
+ *    for 2 min", "Ravi called a number on the do-not-call list" (SEC4, docs/security.md §1.1: one
+ *    per soft-phone call placed through a DNC entry, a link to that call).
  *    An agent the server could not name is the floor's fallback (`agentDisplayName`).
  *  - **Clock**: minutes over (and disconnected) are counted from the alert's `since` to the read's `as_of`, the
  *    server's own clock, so a viewer's wrong clock never says a break is over by an hour.
@@ -17,7 +18,12 @@ import { helpChimeKey } from './floorAssist';
  *    one), so a newer server never shows a blank row.
  */
 
-const KNOWN_KINDS: ReadonlySet<AgencyFloorAlertKind> = new Set<AgencyFloorAlertKind>(['help', 'break_over', 'disconnected']);
+const KNOWN_KINDS: ReadonlySet<AgencyFloorAlertKind> = new Set<AgencyFloorAlertKind>([
+  'help', 'break_over', 'disconnected', 'dnc_override',
+]);
+
+/** The kinds Live floor has no row of its own for: the banner shows them there too (SEC4). */
+export const FLOOR_ALERT_KINDS_BEYOND_LIVE_FLOOR: ReadonlySet<AgencyFloorAlertKind> = new Set<AgencyFloorAlertKind>(['dnc_override']);
 
 /** One banner row. */
 export interface FloorAlertItem {
@@ -31,6 +37,8 @@ export interface FloorAlertItem {
    * the other kinds' is the alert's `id`.
    */
   chimeKey: string;
+  /** Where the row leads: the call for a DNC override (SEC4); Live floor for the rest. */
+  href: string | null;
 }
 
 /** Minutes from `since` to `asOf`, whole and never negative; null when either cannot be read. */
@@ -59,6 +67,8 @@ export function floorAlertText(alert: AgencyFloorAlert, asOf: string): string {
       if (down === null) return `${name} is disconnected`;
       return down < 1 ? `${name} is disconnected for under a minute` : `${name} is disconnected for ${formatCount(down)} min`;
     }
+    case 'dnc_override':
+      return `${name} called a number on the do-not-call list`;
   }
 }
 
@@ -71,6 +81,7 @@ export function floorAlertItems(alerts: readonly AgencyFloorAlert[], asOf: strin
       kind: alert.kind,
       text: floorAlertText(alert, asOf),
       chimeKey: alert.kind === 'help' ? helpChimeKey(alert.session_id, alert.help?.raised_at ?? alert.since) : alert.id,
+      href: alert.kind === 'dnc_override' ? `/agency/softphone/calls/${encodeURIComponent(alert.call_id)}` : null,
     }));
 }
 

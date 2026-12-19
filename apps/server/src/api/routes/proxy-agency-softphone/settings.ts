@@ -20,7 +20,7 @@ import {
 } from './shared.js';
 
 /**
- * The five settings, values unchecked here: `PUT` replaces the whole row, and the
+ * The settings, values unchecked here (`agents_may_override_dnc`, SEC1, optional: absent keeps it): `PUT` replaces the whole row, and the
  * internal handler answers every problem as `settings_invalid` with a `details` path the
  * console maps onto its form (`call_fields[i].key|label|options`,
  * `disposition_catalog[i].code|label`, `default_caller_id`, `analysis_profile_id`).
@@ -33,6 +33,7 @@ const settingsBody = z.object({
   analysis_profile_id: z.unknown(),
   record_calls: z.unknown(),
   default_caller_id: z.unknown(),
+  agents_may_override_dnc: z.unknown().optional(),
 }).strip();
 
 export async function registerSoftphoneSettingsRoutes(app: FastifyInstance): Promise<void> {
@@ -66,6 +67,9 @@ export async function registerSoftphoneSettingsRoutes(app: FastifyInstance): Pro
         analysis_profile_id: parsed.data.analysis_profile_id,
         record_calls: parsed.data.record_calls,
         default_caller_id: parsed.data.default_caller_id,
+        ...(parsed.data.agents_may_override_dnc !== undefined
+          ? { agents_may_override_dnc: parsed.data.agents_may_override_dnc }
+          : {}),
       },
       tenantId: request.tenantId!,
       accountId: request.accountId,

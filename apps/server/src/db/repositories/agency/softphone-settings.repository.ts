@@ -54,6 +54,8 @@ export const SOFTPHONE_SETTINGS_DEFAULTS: Readonly<AgencySoftphoneSettings> = Ob
   analysis_profile_id: null,
   record_calls: false,
   default_caller_id: null,
+  // SEC1: only a supervisor may call a DNC-listed number until an account admin says otherwise.
+  agents_may_override_dnc: false,
   updated_at: null,
 });
 
@@ -145,6 +147,7 @@ export function asSoftphoneCatalog(catalog: readonly AgencyDisposition[]): Agenc
  * - `analysis_profile_id`: a UUID or null (existence is the API layer's check).
  * - `record_calls`: boolean. `default_caller_id`: a non-empty string up to 20
  *   characters, or null (membership is the API layer's check).
+ * - `agents_may_override_dnc` (SEC1): boolean when present; absent keeps the stored value.
  */
 export function validateSoftphoneSettings(body: unknown): SoftphoneSettingsIssue[] {
   if (!isRecord(body)) return [{ path: '', message: 'Settings must be an object.' }];
@@ -194,6 +197,9 @@ export function validateSoftphoneSettings(body: unknown): SoftphoneSettingsIssue
   if (callerId !== null && (typeof callerId !== 'string' || callerId.trim().length === 0 || callerId.length > CALLER_ID_MAX)) {
     issues.push({ path: 'default_caller_id', message: 'default_caller_id must be a phone number or null.' });
   }
+  if (body['agents_may_override_dnc'] !== undefined && typeof body['agents_may_override_dnc'] !== 'boolean') {
+    issues.push({ path: 'agents_may_override_dnc', message: 'agents_may_override_dnc must be a boolean.' });
+  }
   return issues;
 }
 
@@ -217,6 +223,8 @@ function toSettings(row: AgencySoftphoneSettingsRecord): AgencySoftphoneSettings
     analysis_profile_id: row.analysis_profile_id,
     record_calls: row.record_calls,
     default_caller_id: row.default_caller_id,
+    // A row read before 0105 ran (never, once migrated) is the safe reading: supervisors only.
+    agents_may_override_dnc: row.agents_may_override_dnc === true,
     updated_at: row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
   };
 }
@@ -240,7 +248,8 @@ export class AgencySoftphoneSettingsRepository {
   /**
    * Replace the account's settings wholesale (`PUT /settings`), creating the row on
    * the first write: one `INSERT … ON CONFLICT (tenant_id, account_id) DO UPDATE`,
-   * so two first writes cannot race into a 23505.
+   * so two first writes cannot race into a 23505. An absent `agents_may_override_dnc` keeps the
+   * stored value (false on a new row), so a client that predates it never switches it (SEC1).
    *
    * @throws SoftphoneSettingsInvalidError when the body fails
    *   {@link validateSoftphoneSettings} — nothing is written. The API layer runs the
@@ -257,14 +266,15 @@ export class AgencySoftphoneSettingsRepository {
     const { rows } = await getPool().query<AgencySoftphoneSettingsRecord>(
       `INSERT INTO agency_softphone_settings
          (tenant_id, account_id, disposition_catalog, call_fields,
-          analysis_profile_id, record_calls, default_caller_id)
-       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7)
+          analysis_profile_id, record_calls, default_caller_id, agents_may_override_dnc)
+       VALUES ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7, COALESCE($8::boolean, false))
        ON CONFLICT (tenant_id, account_id) DO UPDATE
          SET disposition_catalog = EXCLUDED.disposition_catalog,
              call_fields = EXCLUDED.call_fields,
              analysis_profile_id = EXCLUDED.analysis_profile_id,
              record_calls = EXCLUDED.record_calls,
-             default_caller_id = EXCLUDED.default_caller_id
+             default_caller_id = EXCLUDED.default_caller_id,
+             agents_may_override_dnc = COALESCE($8::boolean, agency_softphone_settings.agents_may_override_dnc)
        RETURNING *`,
       [
         tenantId, accountId,
@@ -273,6 +283,7 @@ export class AgencySoftphoneSettingsRepository {
         settings.analysis_profile_id,
         settings.record_calls,
         settings.default_caller_id,
+        settings.agents_may_override_dnc ?? null,
       ],
     );
     return toSettings(rows[0]!);

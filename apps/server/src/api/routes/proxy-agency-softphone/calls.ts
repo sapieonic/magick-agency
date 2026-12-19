@@ -185,6 +185,8 @@ export async function registerSoftphoneCallRoutes(app: FastifyInstance): Promise
         details: {
           note: audit.dnc_override.note,
           dnc_entry_id: audit.dnc_override.entry_id,
+          // SEC1: whether a supervisor placed it, or an agent the account's setting let through.
+          ...(audit.dnc_override.by ? { allowed_by: audit.dnc_override.by } : {}),
           ...campaignOf(audit.campaign_id),
         },
       });

@@ -607,7 +607,7 @@ describe('the soft phone in the station’s look (AS1)', () => {
     expect(mocks.dispositionManualCall.mock.calls[0]![1]).toMatchObject({ code: 'interested' });
   });
 
-  it('an outcome that stops calls asks first; D asks to mark the number, for the call’s work', async () => {
+  it('an outcome that stops calls asks first; D asks to mark the number, for the whole account (SEC5)', async () => {
     await onSoftphone();
     await frame({ event: 'manual_call', call: owed });
     fireEvent.click(screen.getByTestId('outcome-do_not_call'));
@@ -617,13 +617,14 @@ describe('the soft phone in the station’s look (AS1)', () => {
     expect(screen.getByTestId('outcome-do_not_call').getAttribute('aria-pressed')).toBe('true');
     expect(mocks.markManualCallDnc).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'd' });
-    expect(screen.getByTestId('stop-calling').textContent).toMatch(/We will not call this number again for Home Loan Renewals\./);
+    // SEC5 (supersedes CL6's campaign case): a number on this work's list is stopped for the whole account too.
+    expect(screen.getByTestId('stop-calling').textContent).toMatch(/We will not call this number again for any work in this account\./);
+    expect(screen.getByTestId('stop-calling').textContent).not.toMatch(/Home Loan Renewals\./);
     fireEvent.click(screen.getByTestId('stop-calling-no'));
     expect(screen.queryByTestId('stop-calling')).toBeNull();
     expect(mocks.markManualCallDnc).not.toHaveBeenCalled();
 
-    // CL6 (docs/call-log.md §5): a number on no list of this work. The work is only where the call
-    // is saved, so the mark covers the whole account, and the question says so.
+    // A number on no list of this work: the mark covers the whole account as well, and the question says so.
     await frame({ event: 'manual_call', call: { ...owed, contact: null } });
     fireEvent.keyDown(window, { key: 'd' });
     expect(screen.getByTestId('stop-calling').textContent).toMatch(/We will not call this number again for any work in this account\./);

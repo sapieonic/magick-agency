@@ -79,10 +79,10 @@ void main() {
       });
     });
 
-    test('DNC is always campaign-scoped and explicit', () {
-      expect(const DncRequest().toJson(), {'scope': 'campaign'});
+    test('DNC is always account-scoped and explicit (SEC5)', () {
+      expect(const DncRequest().toJson(), {'scope': 'account'});
       expect(const DncRequest(reason: 'r', dispositionCode: 'do_not_call').toJson(), {
-        'scope': 'campaign',
+        'scope': 'account',
         'reason': 'r',
         'disposition_code': 'do_not_call',
       });

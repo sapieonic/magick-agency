@@ -301,17 +301,18 @@ describe('finishing the call', () => {
     await waitFor(() => expect(mocks.updateInboundCallNotes).toHaveBeenCalledWith('ib-1', 'Moved house', 't-1', 'a-1'));
   });
 
-  it('Don’t call again under the tiles asks first, for the caller’s work, then marks the number', async () => {
+  it('Don’t call again under the tiles asks first, for the whole account (SEC5), then marks the number', async () => {
     mocks.markInboundCallDnc.mockResolvedValue({
       ok: true,
-      value: { call_id: 'ib-1', phone_e164: '+919820461733', scope: 'campaign', dnc_recorded: true, contact_state: 'suppressed' },
+      value: { call_id: 'ib-1', phone_e164: '+919820461733', scope: 'account', dnc_recorded: true, contact_state: 'suppressed' },
     });
     await mounted();
     await call(owing());
     fireEvent.click(screen.getByTestId('dont-call-again-row'));
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toMatch(/Stop calling this customer\?/);
-    expect(dialog.textContent).toMatch(/We will not call this number again for Card Renewals\./);
+    expect(dialog.textContent).toMatch(/We will not call this number again for any work in this account\./);
+    expect(dialog.textContent).not.toMatch(/Card Renewals\./);
     expect(mocks.markInboundCallDnc).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(within(dialog).getByTestId('stop-calling-yes'));
