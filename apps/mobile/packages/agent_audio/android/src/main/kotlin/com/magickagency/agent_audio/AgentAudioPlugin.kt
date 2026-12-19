@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -97,7 +98,7 @@ class AgentAudioPlugin :
 
     /** The running engine and the ringback request; engines start and stop only through it.
      * With no engine, a ringback asked for while prepared plays on a [RingbackPlayer] (AS25). */
-    private val engines = EngineSlot<VoiceEngine> { format?.let { RingbackPlayer(it) } }
+    private val engines = EngineSlot<VoiceEngine> { format?.let { RingbackPlayer(it, ::onRingbackDied) } }
     private val engine: VoiceEngine? get() = engines.engine
 
     @Volatile private var uplink: UplinkSender? = null
@@ -358,6 +359,17 @@ class AgentAudioPlugin :
         }
     }
 
+    /** A ringback playing alone lost its output (its thread): restarted on the main thread, bounded. */
+    private fun onRingbackDied(player: RingbackPlayer) {
+        main.post {
+            try {
+                engines.toneDied(player)
+            } catch (e: EngineException) {
+                Log.w(TAG, "Ringback could not restart: ${e.message}")
+            }
+        }
+    }
+
     private fun ensureSession(): AudioSessionController =
         session ?: AudioSessionController(context, main, ::emit).also {
             it.recordSessionId = { engine?.audioSessionId ?: 0 }
@@ -571,5 +583,6 @@ class AgentAudioPlugin :
         const val SERVICE_START_TIMEOUT_MS = 5000L
         const val RESTART_WINDOW_MS = 60_000L
         const val MAX_RESTARTS = 3
+        const val TAG = "AgentAudio"
     }
 }

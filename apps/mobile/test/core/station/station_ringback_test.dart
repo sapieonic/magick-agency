@@ -442,6 +442,46 @@ void main() {
     });
   });
 
+  group('signing out (the 401 path)', () {
+    test('off before the leave answers, and the station closes', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        final answer = Completer<http.Response>();
+        app.routes['POST /proxy/agency/sessions/sess-1/leave'] = (_) => answer.future;
+        _dial(app, ringing: true, unanswered: 0);
+        expect(app.engine.ringback, isTrue);
+        final leaving = app.controller.leaveForSignOut();
+        async.flushMicrotasks();
+        expect(app.requests('POST', '/proxy/agency/sessions/sess-1/leave'), hasLength(1), reason: 'in flight');
+        expect(app.engine.ringback, isFalse, reason: 'off at once, not after the round trip');
+        answer.complete(json(200, stateBody('offline')));
+        expect(app.run(leaving), isTrue);
+        async.flushMicrotasks();
+        expect(app.engine.calls, contains('release'));
+        expect(app.engine.ringback, isFalse);
+        app.dispose();
+      });
+    });
+
+    test('held because a call went live: still on the station, so the dial still ringing rings again', () {
+      fakeAsync((async) {
+        final app = _joined(async);
+        final answer = Completer<http.Response>();
+        app.routes['POST /proxy/agency/sessions/sess-1/leave'] = (_) => answer.future;
+        _dial(app, ringing: true, unanswered: 0);
+        final leaving = app.controller.leaveForSignOut();
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isFalse);
+        answer.complete(json(409, {'code': 'agent_on_live_call', 'message': 'A call is live.'}));
+        expect(app.run(leaving), isFalse);
+        async.flushMicrotasks();
+        expect(app.engine.ringback, isTrue);
+        expect(_ons(app), 2);
+        app.dispose();
+      });
+    });
+  });
+
   group('never', () {
     test('a ready restating the attempt before the engine took the chime: no ring after it', () {
       fakeAsync((async) {

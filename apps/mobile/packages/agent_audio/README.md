@@ -169,7 +169,9 @@ answered or ends.
   and focus. `EngineSlot` stops it before a call engine or a loopback test starts and on every
   `stop`, and `setRingback(false)` stops it. From `armMicrophone` until the next `stop` it never
   plays alone, even when the arm failed and left the plugin prepared (no permission, the
-  microphone busy with a cellular call): a ring then is the call's. `RingbackTest.kt` checks those rules with a fake
+  microphone busy with a cellular call): a ring then is the call's. A player whose output dies on its own (a write
+  error) is restarted by the plugin once per ring (until `setRingback(false)` or a stop), so the
+  same dial keeps ringing without Dart asking again and a failing device does not spin. `RingbackTest.kt` checks those rules with a fake
   player. iOS does not do this yet: it keeps the request and plays it from `armMicrophone`.
 - Testing the request on Android: the plugin starts and stops every engine through
   `EngineSlot` (`Ringback.kt`), which applies the request at each engine start and clears it on

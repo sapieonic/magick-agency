@@ -733,6 +733,8 @@ class StationController extends Notifier<StationView?>
     if (s == null) return true;
     if (!_terminal) {
       _inFlight.add(StationBusy.leaving);
+      // Leaving: a ringback stops now, not after the round trip (AS25).
+      _syncAudio(s);
       _emit();
       try {
         await _api.leave(s.id, timeout: signOutLeaveTimeout);
@@ -742,6 +744,8 @@ class StationController extends Notifier<StationView?>
           _log.warn('sign-out held: a call went live before the station was left');
           if (identical(_s, s)) {
             _inFlight.remove(StationBusy.leaving);
+            // Still on the station: a dial still ringing rings again (AS25).
+            _syncAudio(s);
             _emit();
           }
           return false;

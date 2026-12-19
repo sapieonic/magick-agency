@@ -412,4 +412,51 @@ class RingbackTest {
         assertTrue(made.last().playing)
         assertSame(made.last(), slot.tone)
     }
+
+    @Test
+    fun aPlayerThatDiesMidRingIsRestartedOncePerRing() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        // Its output dies mid-ring: the plugin reports it, and one fresh player takes over.
+        made.single().died = true
+        slot.toneDied(made.single())
+        assertEquals(2, made.size)
+        assertFalse(made[0].playing, "the dead one released")
+        assertTrue(made[1].playing)
+        assertSame(made[1], slot.tone)
+        // It dies again in the same ring: bounded, nothing more starts, nothing spins.
+        made[1].died = true
+        slot.toneDied(made[1])
+        assertEquals(2, made.size)
+        assertNull(slot.tone)
+        // The dial closes and the next one rings: a player again, and one restart again.
+        slot.setRingback(false, idle = true)
+        slot.setRingback(true, idle = true)
+        assertEquals(3, made.size)
+        slot.toneDied(made[2])
+        assertEquals(4, made.size)
+        assertTrue(made[3].playing)
+    }
+
+    @Test
+    fun aStaleOrUnwantedDeathRestartsNothing() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        val first = made.single()
+        // Turned off, then a late report of the old player: nothing starts.
+        slot.setRingback(false, idle = true)
+        slot.toneDied(first)
+        assertEquals(1, made.size)
+        assertNull(slot.tone)
+        // A report about a player already replaced: the one playing stays.
+        slot.setRingback(true, idle = true)
+        val second = made.last()
+        slot.toneDied(first)
+        assertSame(second, slot.tone)
+        assertEquals(2, made.size)
+        // A call being set up: a death restarts nothing alone.
+        slot.armRequested()
+        slot.toneDied(second)
+        assertEquals(2, made.size)
+    }
 }

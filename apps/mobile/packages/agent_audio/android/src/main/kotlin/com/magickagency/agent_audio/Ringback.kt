@@ -191,6 +191,8 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
      */
     fun setRingback(on: Boolean, idle: Boolean = false) {
         ringbackWanted = on
+        // A ring turned off (the dial's close): the next one may restart a dying player again.
+        if (!on) toneRestarts = 0
         val e = engine
         if (e != null) {
             e.ringback = on && !loopback
@@ -203,6 +205,26 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
         // A player whose output died on its own is replaced, so the next ask plays again.
         if (tone?.alive == false) stopTone()
         if (tone == null) tone = newTone()?.also { it.start() }
+    }
+
+    /** Restarts of a dying player since the ring was last turned off ([toneDied]). */
+    var toneRestarts = 0
+        private set
+
+    /**
+     * The player [t]'s output died on its own (a write failed), reported on the main thread. If
+     * it is still the one playing and the ring is still wanted with no call set up, a fresh
+     * player starts, at most [MAX_TONE_RESTARTS] times per ring (until `setRingback(false)` or a
+     * stop), so a device that keeps failing does not spin; past that, nothing plays until the
+     * next ring. A stale report (a player already stopped or replaced) changes nothing. A fresh
+     * player that cannot start throws, and nothing plays.
+     */
+    fun toneDied(t: TonePlayer) {
+        if (tone !== t) return
+        stopTone()
+        if (!ringbackWanted || engine != null || callSetUp || toneRestarts >= MAX_TONE_RESTARTS) return
+        toneRestarts++
+        tone = newTone()?.also { it.start() }
     }
 
     private fun stopTone() {
@@ -220,6 +242,7 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
         stopTone()
         if (!keepRingback) {
             callSetUp = false
+            toneRestarts = 0
             ringbackWanted = false
             chimePending = false
         }
@@ -228,5 +251,10 @@ internal class EngineSlot<E : CallEngine>(private val newTone: () -> TonePlayer?
         loopback = false
         e.stop()
         return e
+    }
+
+    companion object {
+        /** Restarts of a dying player per ring ([toneDied]). */
+        const val MAX_TONE_RESTARTS = 1
     }
 }
