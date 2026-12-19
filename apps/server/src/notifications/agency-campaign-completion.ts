@@ -1,6 +1,7 @@
 import { config } from '../config/index.js';
 import { sendEmail } from './mailjet.client.js';
 import { escapeHtml } from './escape-html.js';
+import { DEFAULT_BRAND_ACCENT } from './templates/invite-email.layout.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
@@ -318,10 +319,16 @@ async function suppressUnsubscribed(tenantId: string, addresses: string[]): Prom
  * without the link, is worse than no email") and the difference is the content:
  * a completion notice already carries its news in the subject line. The link
  * accelerates the follow-up; it is not the payload.
+ *
+ * `accent` colours the link, as the other mails do: the send passes the configured
+ * `PLATFORM_BRAND_ACCENT` (`config.brand.accent`), and absent it is
+ * {@link DEFAULT_BRAND_ACCENT}. Escaped like every other value, though the config
+ * block already holds it to a `#RRGGBB` triplet.
  */
 export function renderAgencyCampaignCompletionEmail(
   completion: AgencyCampaignCompletion,
   appBaseUrl?: string,
+  accent: string = DEFAULT_BRAND_ACCENT,
 ): { subject: string; textBody: string; htmlBody: string } {
   const campaignName = completion.campaignName?.trim() || completion.campaignId.slice(0, 8);
   const statusLabel = STATUS_LABELS[completion.status];
@@ -362,7 +369,7 @@ export function renderAgencyCampaignCompletionEmail(
       <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
         ${rows.map(([label, value]) => `<tr><td style="padding: 8px 0; color: #666;">${escapeHtml(label)}</td><td style="padding: 8px 0; font-weight: 500;">${escapeHtml(value)}</td></tr>`).join('\n        ')}
       </table>
-      ${campaignUrl ? `<p style="margin-top: 20px;"><a href="${campaignUrl}" style="color: #7c5cfc; text-decoration: none; font-weight: 500;">View campaign &rarr;</a></p>` : ''}
+      ${campaignUrl ? `<p style="margin-top: 20px;"><a href="${campaignUrl}" style="color: ${escapeHtml(accent)}; text-decoration: none; font-weight: 500;">View campaign &rarr;</a></p>` : ''}
       <p style="margin-top: 24px; font-size: 12px; color: #999;">Sent by Sapionic</p>
     </div>
   `.trim();
@@ -598,6 +605,8 @@ export async function sendAgencyCampaignCompletionEmail(
       accountUnresolvable ? { ...completion, accountId: null } : completion,
       // The console's origin (`CONSOLE_BASE_URL`).
       config.consoleBaseUrl,
+      // The platform accent (`PLATFORM_BRAND_ACCENT`), as the invitations and report-ready use.
+      config.brand.accent,
     );
 
     // ── One send PER recipient, not one send with everyone in `To:` ───────────

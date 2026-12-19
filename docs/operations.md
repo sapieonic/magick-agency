@@ -252,7 +252,7 @@ production.
 | `AUDIT_RETENTION_DAYS` | `85` (min 30) | Audit partitions older than this are dropped, and listen sessions (`agency_listen_sessions`) go with their month's audit partition: a session is deleted once it started before the first instant (UTC) of the cutoff's month, so it can outlive the cutoff by up to a month (`docs/listening.md` §6, LS16 s); a pass in which a partition drop failed deletes none, and the next pass does both |
 | `AUDIT_PARTITION_MAINTENANCE_ENABLED` | `true` | Creates partitions 3 months ahead and drops old ones, daily |
 | `INVITE_TOKEN_TTL_DAYS` | `7` (1–90) | Invite expiry |
-| `PLATFORM_BRAND_NAME`, `_ACCENT`, `_LOGO_URL` | `Magick Agency`, `#7c5cfc`, unset | Brand in mail (B17) |
+| `PLATFORM_BRAND_NAME`, `_ACCENT`, `_LOGO_URL` | `Magick Agency`, `#1f3bd6` (the default palette's light `accent-fill`, kept in step by hand), unset | Brand in mail (B17); the accent colours every mail's button or link |
 | `LOCAL_CACHE_ENABLED` | `false` | In-process cache layer over Redis (5 s TTL), kept honest by invalidations on `<REDIS_KEY_PREFIX>cache:invalidate:db<N>`. A release that changed the channel's name (the `:db<N>` suffix arrived in one) does not carry invalidations between an old and a new process while both run; each process's own copies still drop, and the others' within the local TTL |
 | `LOG_LEVEL` | `info` | |
 

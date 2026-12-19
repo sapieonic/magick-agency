@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../../src/config/index.js', () => ({
-  config: { brand: { name: 'Magick Agency', accent: '#7c5cfc' }, consoleBaseUrl: 'https://app.test' },
+  config: { brand: { name: 'Magick Agency', accent: '#1f3bd6' }, consoleBaseUrl: 'https://app.test' },
 }));
 vi.mock('../../../../src/auth/session.middleware.js', () => ({ sessionMiddleware: mocks.session }));
 vi.mock('../../../../src/api/middleware/tenant-context.middleware.js', () => ({

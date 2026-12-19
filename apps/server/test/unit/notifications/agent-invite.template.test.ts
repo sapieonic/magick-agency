@@ -285,7 +285,7 @@ describe('the HTML, as a mail client will see it', () => {
      * an underlined blue word. The background goes on a `<td>` with a `bgcolor`
      * attribute AND a CSS declaration; the padding goes on the anchor.
      */
-    expect(htmlBody).toMatch(/<td[^>]*bgcolor="#7c5cfc"[^>]*>\s*<a href=/);
+    expect(htmlBody).toMatch(/<td[^>]*bgcolor="#1f3bd6"[^>]*>\s*<a href=/);
     expect(htmlBody).toContain('padding: 13px 28px');
   });
 
@@ -303,9 +303,9 @@ describe('the HTML, as a mail client will see it', () => {
   });
 
   it('uses the platform accent by default and honours an override', () => {
-    // The default is the same `#7c5cfc` `job-completion.ts` already links with, so
-    // the two mails a customer can receive from this platform are one colour.
-    expect(DEFAULT_BRAND_ACCENT).toBe('#7c5cfc');
+    // The default follows the default palette's light `accent-fill` (Newsprint's Klein
+    // blue) by hand, and every mail and the config default read this one constant.
+    expect(DEFAULT_BRAND_ACCENT).toBe('#1f3bd6');
     expect(htmlBody).toContain(DEFAULT_BRAND_ACCENT);
     expect(renderAgentInviteEmail({ ...BASE, accentColor: '#ff0055' }).htmlBody)
       .toContain('#ff0055');
@@ -342,19 +342,24 @@ describe('the agent mail is byte-for-byte what it was before the layout was shar
    * Re-taken once, deliberately: the step "The dialer screen you take calls from"
    * became "The dialler screen" (British English in user-facing copy); nothing
    * else in the mail changed.
+   *
+   * Re-taken again, deliberately: the default accent moved from violet `#7c5cfc` to the
+   * Newsprint palette's Klein blue `#1f3bd6`. The three default-accent digests below were
+   * checked first: each old one is still what the mail renders with `accentColor: '#7c5cfc'`
+   * passed explicitly, so the accent is the only thing that changed.
    */
   const digest = (input: Parameters<typeof renderAgentInviteEmail>[0]) =>
     createHash('sha256').update(JSON.stringify(renderAgentInviteEmail(input))).digest('hex');
 
   it.each([
-    ['the ordinary invitation', BASE, '2d129ce8e8b7764843ec277611e48aae64e6a836c5c9e0a0fb1827281f4401c8'],
-    ['no nameable inviter', { ...BASE, inviterName: null }, '6696b5354e18221f9186b9103f08fae677282dacd6afafa6f169ac42be6adefd'],
+    ['the ordinary invitation', BASE, '6cab7ec52b65d3aa8d89bb315ada7f75a3c388fb4d39a4774aee76dc1765b71d'],
+    ['no nameable inviter', { ...BASE, inviterName: null }, 'fcef531cdd81972eda4579e00e79e86be5e10825e342816cb40cfce28ee512d1'],
     [
       'another brand, a logo and an accent',
       { ...BASE, brandName: 'Northwind', logoUrl: 'https://cdn.test/l.png?a=1&b=2', accentColor: '#ff0055' },
       '6e99a2b412bcf09ef61a8e006188c0aaf84720158cdead05efa318d902490519',
     ],
-    ['a hostile tenant name', { ...BASE, tenantName: '<script>"x"</script> & y' }, 'f03616beee427ff7a7eb30721f26c3b83a82cffc3fb9f85760fe92fa9f468f61'],
+    ['a hostile tenant name', { ...BASE, tenantName: '<script>"x"</script> & y' }, '62c05508c963243c40897071fa36de439e9414575d362b993fa7750ed636e6d2'],
   ])('%s', (_label, input, expected) => {
     expect(digest(input)).toBe(expected);
   });

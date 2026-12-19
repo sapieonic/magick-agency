@@ -57,8 +57,16 @@ import { escapeHtml } from '../escape-html.js';
  * copy.
  */
 
-/** The platform accent — the same value `agency-campaign-completion.ts` links with. */
-export const DEFAULT_BRAND_ACCENT = '#7c5cfc';
+/**
+ * The platform accent every mail uses when `PLATFORM_BRAND_ACCENT` is unset: the invitations,
+ * report-ready and the campaign-completion notice, and the config block's default
+ * (`config/blocks/platform.ts`). Written here once.
+ *
+ * It follows the default palette's light `accent-fill` (Newsprint's Klein blue, white on it
+ * 7.9:1) BY HAND: a mail cannot read the UIs' CSS variables. docs/theming.md says to update it
+ * when the default palette changes.
+ */
+export const DEFAULT_BRAND_ACCENT = '#1f3bd6';
 
 export interface InviteEmailInput {
   /** e.g. `Magick Agency`. Signs the mail ("Sent by …"); each template composes its product noun from it. */

@@ -16,7 +16,7 @@ const m = vi.hoisted(() => ({
   identities: vi.fn(),
   config: {
     mailjet: { apiKey: 'k' } as unknown,
-    brand: { name: 'Magick Agency', accent: '#7c5cfc' },
+    brand: { name: 'Magick Agency', accent: '#1f3bd6' },
     consoleBaseUrl: 'https://console.example.com/' as string | undefined,
   },
 }));

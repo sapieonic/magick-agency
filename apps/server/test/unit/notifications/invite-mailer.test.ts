@@ -38,7 +38,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const TENANT = '22222222-2222-4222-8222-222222222222';
 const MAILJET = { apiKey: 'k', apiSecret: 's', fromEmail: 'no-reply@test', fromName: 'Test' };
-const BRAND = { name: 'Magick Agency', accent: '#7c5cfc' };
+const BRAND = { name: 'Magick Agency', accent: '#1f3bd6' };
 
 const mocks = vi.hoisted(() => ({
   config: {} as Record<string, unknown>,

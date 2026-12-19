@@ -79,6 +79,7 @@ vi.mock('../../../src/db/repositories/notification-delivery.repository.js', () =
   notificationDeliveryRepository: { claim: mocks.claim, recordOutcome: mocks.recordOutcome },
 }));
 
+import { DEFAULT_BRAND_ACCENT } from '../../../src/notifications/templates/invite-email.layout.js';
 import {
   agencyCampaignUrl,
   renderAgencyCampaignCompletionEmail,
@@ -92,6 +93,9 @@ function setConfig(next: Record<string, unknown>) {
   for (const key of Object.keys(mocks.config)) delete mocks.config[key];
   Object.assign(mocks.config, next);
 }
+
+/** As the real config block always has it (`brand` defaults to `{}` and is filled in). */
+const BRAND = { name: 'Magick Agency', accent: '#1f3bd6' };
 
 const MAILJET = { apiKey: 'k', apiSecret: 's', fromEmail: 'no-reply@example.com', fromName: 'Sapionic' };
 
@@ -110,7 +114,7 @@ const completion: AgencyCampaignCompletion = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  setConfig({ mailjet: MAILJET, consoleBaseUrl: 'https://app.example.com' });
+  setConfig({ mailjet: MAILJET, brand: BRAND, consoleBaseUrl: 'https://app.example.com' });
   mocks.sendEmail.mockResolvedValue(true);
   mocks.findAddressableMembersInAccount.mockResolvedValue([
     { email: 'supervisor@example.com', role: 'account_admin' },
@@ -187,6 +191,19 @@ describe('the rendered notice', () => {
   it('names the campaign and its terminal status in the subject', () => {
     const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com');
     expect(mail.subject).toBe('[Sapionic] Campaign "Q3 Renewals" — Completed');
+  });
+
+  /**
+   * The link takes the platform accent, as the invitations and report-ready do, rather than
+   * a colour of its own: it once hard-coded the old violet and ignored `PLATFORM_BRAND_ACCENT`.
+   */
+  it('colours the link with the default accent, and with the one it is given', () => {
+    const plain = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com');
+    expect(plain.htmlBody).toContain(`style="color: ${DEFAULT_BRAND_ACCENT};`);
+    expect(plain.htmlBody).not.toContain('#7c5cfc');
+    const branded = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', '#ff0055');
+    expect(branded.htmlBody).toContain('style="color: #ff0055;');
+    expect(branded.htmlBody).not.toContain(DEFAULT_BRAND_ACCENT);
   });
 
   /**
@@ -302,6 +319,13 @@ describe('sending', () => {
     ]);
     expect(params[0]!.subject).toContain('Q3 Renewals');
     expect(params[0]!.textBody).toContain(`https://app.example.com${SCOPED_PATH}`);
+  });
+
+  it('sends the link in the configured accent (`PLATFORM_BRAND_ACCENT`)', async () => {
+    setConfig({ mailjet: MAILJET, brand: { ...BRAND, accent: '#0a7e3d' }, consoleBaseUrl: 'https://app.example.com' });
+    await sendAgencyCampaignCompletionEmail(completion);
+    const html = (mocks.sendEmail.mock.calls[0]![0] as { htmlBody: string }).htmlBody;
+    expect(html).toContain('style="color: #0a7e3d;');
   });
 
   /**
@@ -595,7 +619,7 @@ describe('sending', () => {
 
   /** With no `CONSOLE_BASE_URL` the notice still goes out — without the link. */
   it('sends without a link when no console origin is configured', async () => {
-    setConfig({ mailjet: MAILJET });
+    setConfig({ mailjet: MAILJET, brand: BRAND });
     const result = await sendAgencyCampaignCompletionEmail(completion);
     expect(result).toEqual({ sent: true, recipients: 1 });
     const params = mocks.sendEmail.mock.calls[0]![0] as { textBody: string };
