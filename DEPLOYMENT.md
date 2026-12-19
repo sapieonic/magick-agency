@@ -40,9 +40,9 @@ Rules that hold whatever cloud you pick (details in `docs/operations.md`, "Deplo
 - **Exactly two proxies in front of the server**: your TLS terminator plus the bundled nginx, so
   `TRUST_PROXY_HOPS=2`. Port 3021 is never reachable, and :8080 is reachable only from the
   terminator.
-- **The super-admin UI (:8081) is not public by default.** nginx binds it to loopback. Reach it
+- **The super-admin UI (:8081) is never open to the internet.** nginx binds it to loopback. Reach it
   over an SSH or Session Manager tunnel or a VPN, or publish it through Caddy on its own domain
-  (section 8.4, which lists what that costs).
+  behind an IP allow-list (section 8.4, which lists what that costs; docs/security.md SEC51).
 - **Redis persists and never evicts.** The compose file's Redis already does both.
 - **Stop grace of at least 45 s.** The compose file sets it.
 - **One public HTTPS origin for the console and the carrier.** VoiceLink's webhooks and media
@@ -377,7 +377,8 @@ TRUST_PROXY_HOPS=2
 | `FIREBASE_PROJECT_ID` | Your Firebase project id. Must match `VITE_FIREBASE_PROJECT_ID` |
 | `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design |
 | `TELEPHONY_ENABLED_PROVIDERS`, `VOICELINK_BASE_URL`, `VOICELINK_USERNAME`, `VOICELINK_PASSWORD` | From VoiceLink |
-| `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48` |
+| `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48`. A super-admin secret under 32 characters logs an error at every boot (under 16 the server does not start) |
+| `TELEPHONY_CREDENTIAL_KEYS`, `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | `v1:<openssl rand -base64 32>` and `v1`. Required: super-admin two-step sign-in seals each admin's authenticator secret with it, and without it no super-admin can sign in (docs/security.md SEC52). The same keyring seals tenants' carrier accounts (8.6). Back it up apart from the database |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` | From Mailjet; the sender must be on the domain verified in 4.2 |
 | `S3_AUDIO_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The four lines from step 3.4 |
 | Analysis, PostHog, OpenTelemetry | Optional; see the comments in the file and `apps/server/.env.example` |
@@ -572,7 +573,24 @@ No admin is seeded. Create the first one inside the server container:
 docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='<a strong password>' server node dist/create-super-admin.js --email you@example.com --name "Your Name"
 ```
 
-Add `--system` if this admin should never be removable.
+Add `--system` if this admin should never be removable. The password must be at least 12
+characters.
+
+Sign in (next step). The first sign-in sets up two-step sign-in: scan the QR code with an
+authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or
+similar), type its code, then save the ten recovery codes it shows once. Every later sign-in asks
+for the password and a code (docs/security.md §3). Every admin you add sets it up the same way.
+
+**An admin who lost their phone and their recovery codes.** Another admin resets their two-step
+sign-in on the Admins page (shield icon; it asks for that admin's own password). If no admin can
+sign in, reset it on the server (it is audited, and ends every session of that admin):
+
+```bash
+docker compose -f docker/docker-compose.prod.yml exec server node dist/create-super-admin.js --reset-mfa --email you@example.com
+```
+
+They set it up again at their next sign-in, with new recovery codes. Check that it is really them
+before you reset it.
 
 ### 8.4 Reaching the super-admin UI
 
@@ -600,21 +618,14 @@ changes: the UI calls its API on its own origin, and nginx's :8081 block already
 
 1. Add an `A` record for the name pointing at the Elastic IP, as in step 4.1, and wait until
    `dig +short admin.example.com` prints it.
-2. Add a site block to `/etc/caddy/Caddyfile`, next to the console's. Allow-listed (preferred;
-   space-separate several CIDRs):
+2. Add a site block to `/etc/caddy/Caddyfile`, next to the console's, allow-listed to your
+   admins' addresses (space-separate several CIDRs). Never publish it without the allow-list
+   (docs/security.md SEC51): use the tunnel or a VPN for an admin whose address changes.
 
    ```caddy
    admin.example.com {
    	@outside not remote_ip 198.51.100.7/32
    	respond @outside 403
-   	reverse_proxy 127.0.0.1:8081
-   }
-   ```
-
-   or open to everyone:
-
-   ```caddy
-   admin.example.com {
    	reverse_proxy 127.0.0.1:8081
    }
    ```
@@ -638,10 +649,8 @@ What publishing it costs:
   sees, which is now Caddy's. Every super-admin request looks like it comes from one address, so
   the 5-per-minute login limit is one bucket for all admins, and any IP the server records for
   super-admin actions is Caddy's.
-- **Open to everyone, the password is the only gate** for an account that manages every tenant,
-  user, number and limit, and anyone who hammers the login page uses up the shared bucket, so real
-  admins get rate-limited too. Use long, unique passwords, keep the admin list short, and add the
-  allow-list when you can (two lines and a reload).
+- **Keep the allow-list current.** An admin whose address changes gets a 403 until it is updated
+  (see Troubleshooting); the tunnel still works meanwhile.
 - **Not Caddy's `basic_auth`** as a substitute for the allow-list: the UI sends its own
   `Authorization: Bearer` header on every API call, so a basic-auth gate rejects them after login.
 
@@ -682,11 +691,10 @@ Skip this until the agent app is published. Two things on the server side, both 
 
 Skip this unless a tenant will dial on its own Plivo account (decisions B18–B22). No Plivo
 account goes in `docker/.env`: super-admins add each tenant's in the super-admin console, sealed
-under a master keyring. In `docker/.env`:
+under the master keyring you set in 6.3 (`TELEPHONY_CREDENTIAL_KEYS`, which super-admin sign-in
+needs too). In `docker/.env`:
 
 ```ini
-TELEPHONY_CREDENTIAL_KEYS=v1:<openssl rand -base64 32>
-TELEPHONY_CREDENTIAL_ACTIVE_KEY=v1
 PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo
 ```
 
@@ -816,9 +824,7 @@ TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio
 # the service's own Twilio account (optional; both or neither):
 # TWILIO_ACCOUNT_SID=AC<32 lowercase hex>
 # TWILIO_AUTH_TOKEN=<32 lowercase hex>
-# tenants' own Twilio accounts need the keyring of step 8.6:
-# TELEPHONY_CREDENTIAL_KEYS=v1:<openssl rand -base64 32>
-# TELEPHONY_CREDENTIAL_ACTIVE_KEY=v1
+# tenants' own Twilio accounts are sealed with the keyring set in 6.3 (TELEPHONY_CREDENTIAL_KEYS)
 ```
 
 - `TWILIO_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/twilio` (the API name
@@ -870,9 +876,10 @@ which name each check uses.
       the server.
 - [ ] Ports 8080, 8081 and 3021 are closed from outside:
       `nc -zv -w 3 203.0.113.10 8080` fails.
-- [ ] Super-admin: log in (over the tunnel, or at its domain if you published it), create a tenant,
-      set its limits, add numbers, and invite a tenant admin. If it is allow-listed, check that
-      another network (a phone on mobile data) gets a 403.
+- [ ] Super-admin: log in (over the tunnel, or at its domain if you published it) with the
+      password and a code, set up two-step sign-in on the first sign-in and save the recovery
+      codes, then create a tenant, set its limits, add numbers, and invite a tenant admin. If it is
+      published, check that another network (a phone on mobile data) gets a 403.
 - [ ] The invite mail arrives, its link starts with `https://agency.example.com`, and Google or
       email sign-in works.
 - [ ] Upload a small roster CSV (proves S3).
@@ -1263,7 +1270,15 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 ### Rotating secrets
 
 - S3 key: `aws/README.md` ("The state holds the server's secret access key").
-- `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out.
+- `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out (and voids any sign-in
+  half-way through its two steps); nothing else depends on it. Set a new value of 32 characters or
+  more (`openssl rand -base64 48`) in `docker/.env` and recreate the server; admins sign in again
+  with their password and a code. A value under 32 characters logs
+  `SUPER_ADMIN_JWT_SECRET is shorter than 32 characters` at every boot until replaced.
+- `TELEPHONY_CREDENTIAL_KEYS`: add a new id and make it the active one; keep every old id listed
+  while anything is sealed under it (carrier credentials, MagickVoice keys, super-admins'
+  authenticator secrets). An admin whose secret was sealed under a dropped id cannot sign in until
+  their two-step sign-in is reset (8.3).
 - `RECORDING_URL_SIGNING_SECRET`: changing it breaks recording links already handed out.
 - Database password: reset it in Supabase (*Database settings → Reset database password*), update
   `DATABASE_URL`, recreate the server. The old password stops working at once, so do both
@@ -1286,6 +1301,9 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | The console's *EC2 Instance Connect* tab fails to connect | TCP 22 not open to the Instance Connect range, or the `ec2-instance-connect` package missing | `enable_instance_connect = true` in `aws/terraform`; `sudo apt-get install -y ec2-instance-connect` over Session Manager |
 | Console loads, but every API call fails and the browser console says `blocked by CORS policy` | The console's origin is not in `CORS_ALLOWED_ORIGINS` (a typo, a trailing slash, an old name), or the `web` image was built with `CONSOLE_API_BASE_URL` and the server was not restarted with the allow-list | Fix `CORS_ALLOWED_ORIGINS`, restart `server`; check with the `curl` in step 7.3 |
 | Super-admin domain answers 403 | Your IP is not in the Caddyfile's allow-list (it changed, or you are on another network) | Update `remote_ip`, `sudo systemctl reload caddy`; the tunnel still works meanwhile |
+| Super-admin sign-in says two-step sign-in is unavailable (503 `mfa_unavailable`) | `TELEPHONY_CREDENTIAL_KEYS` is not set (boot logged an error), or the admin's secret was sealed under a key id no longer in it | Set the keyring (6.3) and recreate the server; for one admin, reset their two-step sign-in (8.3) |
+| Super-admin sign-in says "Sign-in is unavailable right now" (503) | Redis did not answer: the lockout count is kept there and sign-in fails closed without it | Check `docker compose ps` and Redis's logs; sign-in works again once `/readyz` is 200 |
+| "Too many failed sign-ins. Try again in 15 minutes." | Ten failed passwords or codes for that address | Wait 15 minutes. A code that keeps failing means the phone's clock is off: set it to automatic |
 | Server exits with `unable to verify the first certificate` | `DB_SSL_CA` missing or wrong | Redo step 6.1; test with step 5.1 |
 | Server (or step 5.1) times out or says `ENETUNREACH` / `Network is unreachable` on `db.<ref>.supabase.co` | The direct host is IPv6 only, and the VM has no IPv6 | The session pooler's host and user (3.3), or Supabase's IPv4 add-on |
 | Migrations fail with `function uuid_generate_v4() does not exist` | `extensions` is not on the database role's `search_path` | The `alter role` in 3.3 ("Extensions"), restart the Supabase project so the pooler reconnects, then restart the server |

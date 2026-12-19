@@ -62,7 +62,7 @@ Columns: `id`, `user_id`, `tenant_id`, `account_id`, `role`, `status`, `invited_
 
 Columns: `id`, `membership_id`, `tenant_id`, `email`, `role`, `token_hash`, `expires_at`, `claimed_at`, `claimed_by_user_id`, `revoked_at`, `invited_by`, `created_at`.
 
-**`super_admins`**. Super-admin accounts (own login, bcrypt hash). `is_system` admins cannot be removed. No seed row: create the first with `apps/server/scripts/create-super-admin.ts`.
+**`super_admins`**. Super-admin accounts (own login, bcrypt hash). `is_system` admins cannot be removed. No seed row: create the first with `apps/server/scripts/create-super-admin.ts`. Two-step sign-in, the token version and the recovery codes: 0117.
 
 Columns: `id`, `email`, `password_hash`, `name`, `status`, `created_at`, `updated_at`, `is_system`.
 
@@ -2438,6 +2438,25 @@ catalog-only add on a small table after `SET LOCAL lock_timeout = '10s'`; the CH
 existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
+
+### 0117 — `migrations/0117_super_admin_mfa.sql`
+
+Super-admin two-step sign-in and revocable sessions (docs/security.md §3, SEC40–SEC48). On
+`super_admins`: **`token_version`** `INTEGER NOT NULL DEFAULT 1` (`chk_super_admins_token_version`,
+≥ 1), carried in every session as `ver` and bumped to end them all (SEC47); the sealed TOTP secret
+**`mfa_kek_id`** `TEXT`, **`mfa_wrapped_dek`** and **`mfa_secret_ciphertext`** `BYTEA`, all set or
+all null (`chk_super_admins_mfa_sealed_together`, SEC42); **`mfa_secret_version`** `INTEGER NOT NULL
+DEFAULT 0` (≥ 0), bound into the seal so an earlier secret does not open as the current one;
+**`mfa_enabled_at`** `TIMESTAMPTZ`, set when set-up is confirmed, and only with a sealed secret
+(`chk_super_admins_mfa_enabled_has_secret`); **`mfa_last_used_step`** `BIGINT`, the last TOTP step
+accepted (the replay guard, SEC41). New table **`super_admin_recovery_codes`** (`id`, `admin_id` →
+`super_admins` `ON DELETE CASCADE`, `code_hash` 64 lowercase hex (`chk_sa_recovery_code_hash`),
+`used_at`, `created_at`; `uq_sa_recovery_code` on `(admin_id, code_hash)`): ten per admin, stored as
+SHA-256, each used once (SEC43). Every existing admin starts without two-step sign-in and sets it up
+at the next sign-in. Catalog-only adds on a small table after `SET LOCAL lock_timeout = '10s'`.
+**Down** drops the table, the constraints and the columns. **Tests**:
+`test/integration/db/super-admin-mfa-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
 
 ## Tests
 
