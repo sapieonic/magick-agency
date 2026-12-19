@@ -305,10 +305,10 @@ String _callsStoppedLine(CallsStopped? why, {required bool onHold}) => switch (w
       _ => StationCopy.callsStopped(why),
     };
 
-/// Available. Ready (green): the pulse, "Next call is coming…", how long they have waited, My day
-/// and the call-later list. No calls right now (slate) when the campaign is not dialling or, on a
-/// campaign that assigns contacts, nothing is due for the agent: "Calls will start again" and the
-/// reason. Take break is the one action on both.
+/// Available. Ready (the ready band): the pulse, "Next call is coming…", how long they have waited,
+/// My day and the call-later list. No calls right now (the quiet band) when the campaign is not
+/// dialling or, on a campaign that assigns contacts, nothing is due for the agent: "Calls will start
+/// again" and the reason. Take break is the one action on both.
 ///
 /// Late binding ([StationView.dialActivity]): while a hidden dial rings for the agent it says
 /// "Dialling a customer…" ahead of nothing due (a call may be moments away), and after unanswered

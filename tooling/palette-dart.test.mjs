@@ -1,11 +1,14 @@
 // The palette generator's rules (tooling/palette-dart.mjs): `node --test tooling/palette-dart.test.mjs`.
 // The Mobile workflow runs it beside `node tooling/palette-dart.mjs --check`.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
-  APP_TOKEN_FIELDS, OVERRIDES, STATE_FIELDS, STATE_TONES, TINT_TEXT_PAIRS, alphaBlend, buildTheme, contrast, cssHex,
-  dartColor, loadRegistry, parseColor, renderDart,
+  APP_TOKEN_FIELDS, KNOWN_SHORTFALLS, OVERRIDES, ROOT, STATE_FIELDS, STATE_TONES, TINT_TEXT_PAIRS, alphaBlend,
+  assertTypeScriptStripping, buildTheme, contrast, cssHex, dartColor, dartConstName, loadRegistry, pairRatios, parseColor,
+  renderDart,
 } from './palette-dart.mjs';
 
 const { PALETTES, DEFAULT_PALETTE_ID } = await loadRegistry();
@@ -77,10 +80,13 @@ test('a value comes from its token unless an override says otherwise, and says s
 });
 
 test('every palette passes on a phone as it stands: status text on its tint needs no deepening', () => {
+  assert.ok(TINT_TEXT_PAIRS.some(([text, tint]) => text === 'info' && tint === 'infoSubtle'), 'the Ready to dial rail');
   for (const palette of Object.values(PALETTES)) {
     for (const mode of ['dark', 'light']) {
       const { app } = buildTheme(palette, mode);
+      const allowed = KNOWN_SHORTFALLS[palette.id]?.[mode] ?? [];
       for (const [text, tint] of TINT_TEXT_PAIRS) {
+        if (allowed.includes(`${text} on ${tint}`)) continue;
         for (const ground of [app.bgPrimary.color, app.bgSecondary.color]) {
           assert.ok(contrast(app[text].color, alphaBlend(app[tint].color, ground)) >= 4.5, `${palette.id}.${mode}: ${text} on ${tint}`);
         }
@@ -90,6 +96,185 @@ test('every palette passes on a phone as it stands: status text on its tint need
   // Newsprint's light success and warning are the source's own values, not a generator's shade.
   const { app } = buildTheme(PALETTES.newsprint, 'light');
   assert.deepEqual([app.success.from, app.warning.from], ['success', 'warning']);
+});
+
+test('the only known shortfall is classic\'s light info on its tint, and it still falls short', () => {
+  // Classic is the app before B29, kept as it was: its light "Ready to dial" rail read 2.94:1. An
+  // entry that no longer falls short is stale and goes; a new palette gets none.
+  assert.deepEqual(KNOWN_SHORTFALLS, { classic: { light: ['info on infoSubtle'] } });
+  for (const [id, modes] of Object.entries(KNOWN_SHORTFALLS)) {
+    for (const [mode, pairs] of Object.entries(modes)) {
+      for (const what of pairs) {
+        const ratios = pairRatios(buildTheme(PALETTES[id], mode), what);
+        assert.ok(ratios.some((r) => r < 4.5), `${id}.${mode}: ${what} passes now (${ratios.map((r) => r.toFixed(2))}); drop it`);
+      }
+    }
+  }
+  assert.equal(pairRatios(buildTheme(PALETTES.classic, 'light'), 'info on infoSubtle')[0].toFixed(2), '2.94');
+  // Another palette with classic's info pair is refused: the exception is classic's alone.
+  const { light } = PALETTES.classic;
+  const twin = { ...PALETTES.newsprint, id: 'twin', light: { ...PALETTES.newsprint.light, info: light.info, 'info-subtle': light['info-subtle'] } };
+  assert.throws(() => buildTheme(twin, 'light'), /twin\.light: info on infoSubtle is 2\.\d\d:1/);
+});
+
+test('a label or a solid ground must be opaque; a tint or liveFill is measured over its ground', () => {
+  const broken = (mode, patch) => ({ ...PALETTES.newsprint, id: 'broken', [mode]: { ...PALETTES.newsprint[mode], ...patch } });
+  const cases = [
+    [{ 'accent-fill': 'rgba(31, 59, 214, 0.35)' }, /accentFill \(accent-fill\) is translucent/],
+    [{ 'on-accent': 'rgba(255, 255, 255, 0.1)' }, /onAccent \(on-accent\) is translucent/],
+    [{ 'danger-fill': 'rgba(200, 16, 46, 0.5)' }, /dangerDeep \(danger-fill\) is translucent/],
+    [{ 'on-danger': '#ffffff80' }, /onDanger \(on-danger\) is translucent/],
+    [{ 'on-live': 'rgba(197, 255, 46, 0.4)' }, /onLive \(on-live\) is translucent/],
+    [{ success: 'rgba(26, 127, 69, 0.9)' }, /success \(success\) is translucent/],
+    [{ info: 'rgba(10, 106, 168, 0.9)' }, /info \(info\) is translucent/],
+    [{ 'bg-secondary': 'rgba(255, 255, 255, 0.5)' }, /bgSecondary \(bg-secondary\) is translucent/],
+    [{ 'st-coming': 'rgba(13, 13, 13, 0.6)' }, /coming\.band \(st-coming\) is translucent/],
+    [{ 'st-coming-ink': 'rgba(197, 255, 46, 0.6)' }, /coming\.ink \(st-coming-ink\) is translucent/],
+    [{ 'st-quiet-deep': 'rgba(0, 0, 0, 0.7)' }, /quiet\.deep \(st-quiet-deep\) is translucent/],
+    [{ 'st-go': 'rgba(26, 127, 69, 0.7)' }, /go \(st-go\) is translucent/],
+    [{ 'st-stop-ink': 'rgba(255, 255, 255, 0.7)' }, /onStop \(st-stop-ink\) is translucent/],
+  ];
+  for (const [patch, message] of cases) {
+    assert.throws(() => buildTheme(broken('light', patch), 'light'), message, JSON.stringify(patch));
+  }
+  assert.throws(() => buildTheme(broken('light', { 'accent-fill': 'rgba(31, 59, 214, 0.35)' }), 'light'), /must be opaque/);
+  // Newsprint's dark Call button is a lime wash: liveFill may be translucent, measured over the page and a card.
+  assert.notEqual(buildTheme(PALETTES.newsprint, 'dark').app.liveFill.color.a, 255);
+  // A translucent state tint is laid over the card before its deep text is measured: a pale wash
+  // over a dark card passes where the bare wash, read as opaque, would not.
+  const washed = broken('dark', { 'st-quiet-soft': 'rgba(255, 255, 255, 0.04)' });
+  const { state } = buildTheme(washed, 'dark');
+  assert.ok(contrast(state.quiet.deep.color, parseColor('#ffffff')) < 4.5, 'read as opaque, the wash would fail');
+});
+
+test('the generator refuses a Node that cannot strip TypeScript, saying which Node it needs', () => {
+  assert.doesNotThrow(() => assertTypeScriptStripping({ typescript: 'strip' }, 'v22.18.0'));
+  assert.doesNotThrow(() => assertTypeScriptStripping({ typescript: 'transform' }, 'v23.0.0'));
+  for (const features of [{ typescript: false }, {}, null]) {
+    assert.throws(() => assertTypeScriptStripping(features, 'v22.12.0'), /Node v22\.12\.0 cannot import the palettes .*Node 22\.18 or later/);
+  }
+});
+
+/**
+ * Classic is the app before B29, value for value: its colours as `lib/app/theme/tokens.dart` held
+ * them at 378117f (renamed: ember → live, emberDeep → liveFill, emberSubtle → liveSubtle, onAction
+ * → onGo and onStop). The fields added since take the values the old app hard-coded: accentFill
+ * its accent (the old app filled with the accent), onLive and onDanger its white, scrim its
+ * 0xCC050508 and recording its "Recorded" dot 0xFFFF6B6B.
+ */
+const OLD_APP = {
+  dark: {
+    app: {
+      bgPrimary: 'FF0C0C11', bgSecondary: 'FF131318', bgTertiary: 'FF1A1A21', bgElevated: 'FF212128',
+      textPrimary: 'FFF1F1F5', textSecondary: 'FFB4B4C2', textMuted: 'FF8A8A9C',
+      accent: 'FF7656F6', accentHover: 'FF9B82FF', accentSubtle: '1F7C5CFC', accentFill: 'FF7656F6', onAccent: 'FFFFFFFF',
+      live: 'FFFA8231', liveSubtle: '21FA8231', liveFill: 'FFC65100', onLive: 'FFFFFFFF',
+      success: 'FF3FCF9E', successSubtle: '1F3FCF9E', warning: 'FFE8A63F', warningSubtle: '1FE8A63F',
+      danger: 'FFEF6B6B', dangerDeep: 'FFC83C3C', onDanger: 'FFFFFFFF', dangerSubtle: '1FEF6B6B',
+      info: 'FF56B8F0', infoSubtle: '1F56B8F0',
+      border: '14FFFFFF', borderStrong: '24FFFFFF', borderFocus: '807C5CFC', scrim: 'CC050508',
+    },
+    state: {
+      start: ['FF2D3047', 'FFFFFFFF', 'FF23253A', 'FFC9CBE0'],
+      ready: ['FF077461', 'FFFFFFFF', 'FF0E2B26', 'FF3FCF9E'],
+      coming: ['FF0A6FAE', 'FFFFFFFF', 'FF0D2636', 'FF56B8F0'],
+      onCall: ['FF1D4FB8', 'FFFFFFFF', 'FF131F3D', 'FF8FB0FF'],
+      happened: ['FF6A4DE4', 'FFFFFFFF', 'FF1F1A3A', 'FFB9A8FF'],
+      onBreak: ['FFF0B548', 'FF2E1D00', 'FF32270F', 'FFE8A63F'],
+      over: ['FFC2410C', 'FFFFFFFF', 'FF36190C', 'FFFF9A6B'],
+      problem: ['FFBE3440', 'FFFFFFFF', 'FF371418', 'FFEF6B6B'],
+      quiet: ['FF4A5165', 'FFFFFFFF', 'FF1F2128', 'FFB4B4C2'],
+      go: 'FF077461', goEdge: 'FF05574A', stop: 'FFBE3440', stopEdge: 'FF942631',
+      onGo: 'FFFFFFFF', onStop: 'FFFFFFFF', recording: 'FFFF6B6B',
+    },
+  },
+  light: {
+    app: {
+      bgPrimary: 'FFF5F6F8', bgSecondary: 'FFFFFFFF', bgTertiary: 'FFEBECF0', bgElevated: 'FFFAFAFC',
+      textPrimary: 'FF17172B', textSecondary: 'FF4A5165', textMuted: 'FF697084',
+      accent: 'FF6A4DE4', accentHover: 'FF5A40CE', accentSubtle: '1A6A4DE4', accentFill: 'FF6A4DE4', onAccent: 'FFFFFFFF',
+      live: 'FFAD4804', liveSubtle: '1ABD4F05', liveFill: 'FFA33F04', onLive: 'FFFFFFFF',
+      success: 'FF077461', successSubtle: '1A0F9B80', warning: 'FF8C5F0E', warningSubtle: '1AB8801C',
+      danger: 'FFBE3440', dangerDeep: 'FFBE3440', onDanger: 'FFFFFFFF', dangerSubtle: '17D03F4B',
+      info: 'FF0B8FD4', infoSubtle: '1A0B8FD4',
+      border: '29545E7E', borderStrong: '3D545E7E', borderFocus: '5C6A4DE4', scrim: 'CC050508',
+    },
+    state: {
+      start: ['FF2D3047', 'FFFFFFFF', 'FFECEEF4', 'FF2D3047'],
+      ready: ['FF077461', 'FFFFFFFF', 'FFE1F4EF', 'FF06614F'],
+      coming: ['FF0A6FAE', 'FFFFFFFF', 'FFE2F1FB', 'FF085C91'],
+      onCall: ['FF1D4FB8', 'FFFFFFFF', 'FFE6EDFB', 'FF1A45A0'],
+      happened: ['FF6A4DE4', 'FFFFFFFF', 'FFEFEBFD', 'FF5A40CE'],
+      onBreak: ['FFF0B548', 'FF2E1D00', 'FFFDF3DC', 'FF7A4F06'],
+      over: ['FFC2410C', 'FFFFFFFF', 'FFFDE9DF', 'FFA33608'],
+      problem: ['FFBE3440', 'FFFFFFFF', 'FFFBE6E8', 'FFA82A36'],
+      quiet: ['FF4A5165', 'FFFFFFFF', 'FFECEEF2', 'FF3D4356'],
+      go: 'FF077461', goEdge: 'FF05574A', stop: 'FFBE3440', stopEdge: 'FF942631',
+      onGo: 'FFFFFFFF', onStop: 'FFFFFFFF', recording: 'FFFF6B6B',
+    },
+  },
+};
+
+test('classic generates the app before B29, value for value', () => {
+  const dart = (hex) => `Color(0x${hex})`;
+  for (const mode of ['dark', 'light']) {
+    const { app, state } = buildTheme(PALETTES.classic, mode);
+    const want = OLD_APP[mode];
+    assert.deepEqual(Object.keys(want.app), APP_TOKEN_FIELDS.map(([f]) => f), `${mode}: every AppTokens field is pinned`);
+    for (const [field, hex] of Object.entries(want.app)) {
+      assert.equal(dartColor(app[field].color), dart(hex), `classic.${mode}.${field}`);
+    }
+    assert.deepEqual(
+      Object.keys(want.state),
+      [...STATE_TONES.map(([f]) => f), ...STATE_FIELDS.map(([f]) => f)],
+      `${mode}: every StateTokens field is pinned`,
+    );
+    for (const [field, hex] of Object.entries(want.state)) {
+      if (Array.isArray(hex)) {
+        const got = ['band', 'ink', 'soft', 'deep'].map((p) => dartColor(state[field][p].color));
+        assert.deepEqual(got, hex.map(dart), `classic.${mode}.${field}`);
+      } else {
+        assert.equal(dartColor(state[field].color), dart(hex), `classic.${mode}.${field}`);
+      }
+    }
+  }
+});
+
+/**
+ * Hand-kept native copies of the default palette's light colours (AS14: the app opens light):
+ * what the phone paints before Flutter's first frame, and the lock-screen ring, which is native.
+ * A palette change that forgets them fails here.
+ */
+test('the native screens carry the default palette\'s light colours', () => {
+  const light = PALETTES[DEFAULT_PALETTE_ID].light;
+  const hex = (token) => cssHex(parseColor(light[token], light)).slice(1);
+  const mobile = (rel) => readFileSync(join(ROOT, 'apps/mobile', rel), 'utf8');
+
+  // Android's launch screen: bg-primary.
+  for (const rel of ['drawable/launch_background.xml', 'drawable-v21/launch_background.xml']) {
+    const xml = mobile(`android/app/src/main/res/${rel}`);
+    const colours = [...xml.matchAll(/android:color="#([0-9a-fA-F]{6})"/g)].map((m) => m[1].toLowerCase());
+    assert.deepEqual(colours, [hex('bg-primary')], rel);
+  }
+
+  // iOS's launch screen: bg-primary as sRGB components.
+  const storyboard = mobile('ios/Runner/Base.lproj/LaunchScreen.storyboard');
+  const m = /<color key="backgroundColor" red="([\d.]+)" green="([\d.]+)" blue="([\d.]+)" alpha="1" colorSpace="custom" customColorSpace="sRGB"\/>/.exec(storyboard);
+  assert.ok(m, 'LaunchScreen.storyboard has an sRGB background colour');
+  const bg = parseColor(light['bg-primary'], light);
+  assert.deepEqual(m.slice(1, 4).map((c) => Math.round(Number(c) * 255)), [bg.r, bg.g, bg.b], 'LaunchScreen.storyboard');
+
+  // Android's lock-screen ring: the Call coming band and its ink, Answer on go, Decline on stop.
+  const kt = mobile('android/app/src/main/kotlin/com/magickagency/agent/ring/RingCopy.kt');
+  const ring = Object.fromEntries([...kt.matchAll(/const val (\w+) = 0x([0-9A-Fa-f]{6})\b/g)].map((x) => [x[1], x[2].toLowerCase()]));
+  assert.deepEqual(ring, {
+    BACKGROUND: hex('st-coming'),
+    TITLE: hex('st-coming-ink'),
+    TEXT: hex('st-go-ink'),
+    ANSWER: hex('st-go'),
+    DECLINE: hex('st-stop'),
+  });
+  assert.equal(hex('st-stop-ink'), hex('st-go-ink'), 'one TEXT colour serves both buttons');
 });
 
 test('overrides name real fields, and only classic has any', () => {
@@ -122,10 +307,21 @@ test('the Dart source registers every palette, the default, and picks the active
   const dart = renderDart({ PALETTES, DEFAULT_PALETTE_ID });
   assert.match(dart, /^\/\/ GENERATED — do not edit; source packages\/web-ui\/src\/theme\/palettes/);
   for (const id of Object.keys(PALETTES)) {
-    assert.match(dart, new RegExp(`'${id}': ${id}Palette,`));
-    assert.match(dart, new RegExp(`paletteId == '${id}' \\? ${id}Palette`));
+    assert.match(dart, new RegExp(`'${id}': ${dartConstName(id)},`));
+    assert.match(dart, new RegExp(`paletteId == '${id}' \\? ${dartConstName(id)}`));
   }
   assert.match(dart, new RegExp(`const defaultPaletteId = '${DEFAULT_PALETTE_ID}';`));
   assert.match(dart, /_unknownPaletteId as AppPalette;/);
   assert.equal(renderDart({ PALETTES, DEFAULT_PALETTE_ID }), dart, 'deterministic');
+});
+
+test('a hyphenated id becomes a camel-cased Dart constant', () => {
+  assert.equal(dartConstName('newsprint'), 'newsprintPalette');
+  assert.equal(dartConstName('harbour-night'), 'harbourNightPalette');
+  assert.equal(dartConstName('high_contrast'), 'highContrastPalette');
+  const harbour = { ...PALETTES.newsprint, id: 'harbour-night', name: 'Harbour night' };
+  const dart = renderDart({ PALETTES: { ...PALETTES, 'harbour-night': harbour }, DEFAULT_PALETTE_ID });
+  assert.match(dart, /const harbourNightPalette = AppPalette\(/);
+  assert.match(dart, /'harbour-night': harbourNightPalette,/);
+  assert.match(dart, /paletteId == 'harbour-night' \? harbourNightPalette/);
 });

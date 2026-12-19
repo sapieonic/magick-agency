@@ -23,10 +23,13 @@ export 'palette.dart';
 /// surface with [onLive] on it. A palette may make each pair one colour or two (Newsprint's dark
 /// accent text is lighter than its fill), so a fill never takes the text colour.
 ///
-/// Contrast (WCAG AA, 4.5:1 for text): each status colour, and [live], is read as text on its own
-/// tint (the call bands, the queued break, the banners), and each label on its fill; the palette
-/// source meets every such pair (the generator refuses one that does not). [danger] is tuned as
-/// text, so filled destructive buttons use [dangerDeep] with [onDanger] on it. The app's contrast
+/// Contrast (WCAG AA, 4.5:1 for text): each status colour ([success], [warning], [danger],
+/// [info]) and [live] is read as text on its own tint (the call bands, the queued break, the
+/// banners, the soft phone's rail), and each label on its fill, every one of them opaque; the
+/// palette source meets every such pair (the generator refuses one that does not), but for one
+/// known shortfall kept on purpose: classic, the app before B29, reads its light [info] on its tint
+/// at 2.94:1, as it did. [danger] is tuned as text, so filled destructive buttons use [dangerDeep]
+/// with [onDanger] on it, and error words (a field's `errorText`) take [danger]. The app's contrast
 /// test checks every palette in both themes.
 @immutable
 class AppTokens extends ThemeExtension<AppTokens> {

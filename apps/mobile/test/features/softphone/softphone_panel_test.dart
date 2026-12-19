@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:magick_agency_agent/app/theme/tokens.dart';
 import 'package:magick_agency_agent/core/softphone/phone_input.dart';
 import 'package:magick_agency_agent/core/softphone/softphone_view.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
@@ -65,6 +66,25 @@ void main() {
       await tester.tap(callButton());
       expect(h.actions.count('dial'), 0);
     });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('while placing, the spinner and Calling… read on the disabled grey (${brightness.name})', (tester) async {
+        await pumpSoftphone(tester, readyView(placing: true), brightness: brightness);
+        final t = Theme.of(tester.element(callButton())).extension<AppTokens>()!;
+        final spinner = tester.widget<CircularProgressIndicator>(find.byKey(const Key('dial-call-spinner')));
+        // Not onLive: in Newsprint's light theme that is lime, on the light grey tray.
+        expect(spinner.color, t.textSecondary);
+        final style = tester.widget<FilledButton>(callButton()).style!;
+        expect(style.backgroundColor!.resolve({WidgetState.disabled}), t.bgTertiary);
+        expect(style.foregroundColor!.resolve({WidgetState.disabled}), t.textSecondary);
+        double ratio(Color a, Color b) {
+          final (la, lb) = (a.computeLuminance(), b.computeLuminance());
+          return ((la > lb ? la : lb) + 0.05) / ((la > lb ? lb : la) + 0.05);
+        }
+
+        expect(ratio(spinner.color!, t.bgTertiary), greaterThanOrEqualTo(3), reason: 'a graphic, 3:1');
+      });
+    }
 
     testWidgets('while placing, the number, the pad and Delete are locked: the refusal must be about the number sent', (
       tester,

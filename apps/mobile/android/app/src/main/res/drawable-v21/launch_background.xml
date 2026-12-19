@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The launch screen matches the app's splash (dark ground, centred mark), so start-up has no flash. -->
+<!-- The launch screen matches the app's splash (the light page, centred mark: the app opens light,
+     AS14), so start-up has no flash. #F3F3F0 is a hand-kept native copy of the default palette's
+     light `bg-primary` (packages/web-ui/src/theme/palettes); tooling/palette-dart.test.mjs checks it. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item><color android:color="#0C0C11" /></item>
+    <item><color android:color="#F3F3F0" /></item>
     <item>
         <bitmap android:gravity="center" android:src="@drawable/launch_logo" />
     </item>

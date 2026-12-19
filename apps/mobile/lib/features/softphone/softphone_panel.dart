@@ -616,14 +616,20 @@ class _CallArea extends ConsumerWidget {
             key: buttonKey,
             focusNode: focusNode,
             onPressed: s.canDial && !s.placing && !onHold ? onDial : null,
+            // While placing the button is disabled, on the grey tray: the spinner and "Calling…"
+            // are the tray's text colour, not onLive (lime on a light grey in Newsprint).
             icon: s.placing
-                ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onLive))
+                ? SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(key: const Key('dial-call-spinner'), strokeWidth: 2, color: t.textSecondary),
+                  )
                 : const Icon(Icons.call),
             label: Text(s.placing ? SoftphoneCopy.calling : SoftphoneCopy.call, key: const Key('dial-call-label')),
             style: FilledButton.styleFrom(
               backgroundColor: t.liveFill,
               foregroundColor: t.onLive,
               disabledBackgroundColor: t.bgTertiary,
+              disabledForegroundColor: s.placing ? t.textSecondary : null,
               minimumSize: const Size.fromHeight(52),
             ),
           ),

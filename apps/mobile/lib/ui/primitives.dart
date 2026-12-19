@@ -167,31 +167,6 @@ class AppCard extends StatelessWidget {
   }
 }
 
-/// The one live-filled action per screen: [AppTokens.liveFill] with [AppTokens.onLive] on it.
-class LiveButton extends StatelessWidget {
-  const LiveButton({super.key, required this.label, required this.onPressed, this.icon});
-
-  final String label;
-  final VoidCallback? onPressed;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    return FilledButton.icon(
-      onPressed: onPressed,
-      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 20),
-      label: Text(label),
-      style: FilledButton.styleFrom(
-        backgroundColor: t.liveFill,
-        foregroundColor: t.onLive,
-        disabledBackgroundColor: t.bgTertiary,
-        minimumSize: const Size.fromHeight(52),
-      ),
-    );
-  }
-}
-
 /// Uppercase small label over a group ("PRIOR ATTEMPTS").
 class SectionLabel extends StatelessWidget {
   const SectionLabel(this.text, {super.key, this.trailing});

@@ -58,7 +58,7 @@ class RingActivity : Activity() {
                     // TalkBack says what this is and what to do, once, as the screen opens.
                     contentDescription = if (test) RingCopy.TEST_RING_SCREEN_A11Y else RingCopy.RING_SCREEN_A11Y
                     accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-                    setTextColor(opaque(RingScreenColours.TEXT))
+                    setTextColor(opaque(RingScreenColours.TITLE))
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
                     typeface = Typeface.DEFAULT_BOLD
                     gravity = Gravity.CENTER

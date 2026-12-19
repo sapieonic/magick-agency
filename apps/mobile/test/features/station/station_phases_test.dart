@@ -167,7 +167,7 @@ void main() {
       );
     });
 
-    testWidgets('02c: calls stopped by the supervisor is No calls right now, slate, and callers can still ring in', (tester) async {
+    testWidgets('02c: calls stopped by the supervisor is No calls right now, the quiet band, and callers can still ring in', (tester) async {
       await pumpStation(tester, station(dialing: false));
       expect(find.byKey(const Key('band-tone-quiet')), findsOneWidget);
       expect(bandTitle(tester), StationCopy.noCallsNow);
@@ -432,7 +432,7 @@ void main() {
   });
 
   group('03 Call coming (reserved)', () {
-    testWidgets('a blue band, the customer card, and no button: the call connects by itself (AS11)', (tester) async {
+    testWidgets('the coming band, the customer card, and no button: the call connects by itself (AS11)', (tester) async {
       await pumpStation(tester, station(phase: AgentPhase.reserved, call: call(countdown: 2)));
       expect(find.byKey(const Key('band-tone-coming')), findsOneWidget);
       expect(bandTitle(tester), StationCopy.callComing);
@@ -508,7 +508,7 @@ void main() {
       dispositionOptions: outcomes,
     );
 
-    testWidgets('a deep blue band with the name, a talk timer from bridgedAt, and Recorded', (tester) async {
+    testWidgets('the on-call band with the name, a talk timer from bridgedAt, and Recorded', (tester) async {
       final h = await pumpStation(tester, onCall());
       expect(find.byKey(const Key('band-tone-onCall')), findsOneWidget);
       expect(bandTitle(tester), StationCopy.onCall);
@@ -665,7 +665,7 @@ void main() {
       queue: queue,
     );
 
-    testWidgets('a purple band with the time left; at zero with nothing picked it turns to Time is over (05d)', (tester) async {
+    testWidgets('the happened band with the time left; at zero with nothing picked it turns to Time is over (05d)', (tester) async {
       final h = await pumpStation(tester, wrap());
       expect(find.byKey(const Key('band-tone-happened')), findsOneWidget);
       expect(bandTitle(tester), StationCopy.whatHappened);

@@ -25,10 +25,15 @@
  * 2. OVERRIDE (OVERRIDES): a short per-palette list of exact values. Only classic has one: the
  *    app's colours before B29, value for value, so rolling back is still one word.
  * 3. VERIFY: every pair the app draws text with is checked at 4.5:1 (each label on its fill, each
- *    status colour and live on its own tint over the page and a card, each station state's ink on
- *    its band and its deep colour on a card and on its tint); a failure stops the run
- *    and names the pair, so the palette is fixed at the source (the web's contrast test checks the
- *    same pairs, and the app's own test checks them again).
+ *    status colour, info and live on its own tint over the page and a card, each station state's
+ *    ink on its band and its deep colour on a card and on its tint over the card); a failure stops
+ *    the run and names the pair, so the palette is fixed at the source (the web's contrast test
+ *    checks the same pairs, and the app's own test checks them again). Every token drawn as a
+ *    label or a solid ground must be opaque (OPAQUE): a translucent one would pass the ratio (which
+ *    ignores alpha) and read as something else on the phone. Only tints, the scrim and
+ *    `liveFill` may be translucent, and those are measured laid over their ground.
+ *    KNOWN_SHORTFALLS lists the pairs a palette is allowed to miss: only classic's, the old app's
+ *    look, kept as it was.
  *
  * Every emitted line carries where its value came from (`// bg-primary`, `// override`), so the
  * generated file can be audited without this script.
@@ -39,11 +44,24 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const SOURCE_DIR = join(ROOT, 'packages/web-ui/src/theme/palettes');
 const MOBILE = join(ROOT, 'apps/mobile');
 const OUT_REL = 'lib/app/theme/palettes.g.dart';
 export const OUT_PATH = join(MOBILE, OUT_REL);
+
+/**
+ * The palettes are TypeScript, imported as they are: Node must strip the types itself, which it
+ * does by default from 22.18 (`process.features.typescript` is `'strip'` or `'transform'`). An
+ * older Node fails with a cryptic "Unknown file extension .ts"; this says what to do instead.
+ */
+export function assertTypeScriptStripping(features = process.features, version = process.version) {
+  if (features?.typescript) return;
+  throw new Error(
+    `Node ${version} cannot import the palettes (packages/web-ui/src/theme/palettes/*.ts): it does not strip ` +
+      'TypeScript types. Use Node 22.18 or later (.nvmrc), or run with --experimental-strip-types.',
+  );
+}
 
 // ── The mapping ───────────────────────────────────────────────────────────
 
@@ -121,8 +139,38 @@ export const TINT_TEXT_PAIRS = [
   ['success', 'successSubtle'],
   ['warning', 'warningSubtle'],
   ['danger', 'dangerSubtle'],
+  ['info', 'infoSubtle'],
   ['live', 'liveSubtle'],
 ];
+
+/**
+ * The pairs a palette may miss, by palette and theme, each named as VERIFY names it. Only
+ * classic, which must stay the app before B29 value for value: its light `info` on its tint
+ * (the soft phone's "Ready to dial" rail) was 2.94:1 then and is kept, a known shortfall, not a
+ * pass. A new palette gets no entry: fix its source instead. The app's contrast test
+ * (`station_contrast_test.dart`) holds the same list.
+ */
+export const KNOWN_SHORTFALLS = {
+  classic: { light: ['info on infoSubtle'] },
+};
+
+/**
+ * The fields drawn as a label or a solid ground: each must be opaque. A contrast ratio ignores
+ * alpha (as Flutter's `computeLuminance` does), so a translucent label or fill would pass here and
+ * read as something else on the phone. The tints (`*Subtle`, a state's `soft`), the scrim, the
+ * borders and `liveFill` (Newsprint's dark Call button is a lime wash) may be translucent; VERIFY
+ * measures each tint, and `liveFill`, laid over its ground.
+ */
+export const OPAQUE_APP_FIELDS = [
+  'bgPrimary', 'bgSecondary', 'bgTertiary', 'bgElevated',
+  'textPrimary', 'textSecondary', 'textMuted',
+  'accent', 'accentHover', 'accentFill', 'onAccent',
+  'live', 'onLive',
+  'success', 'warning', 'danger', 'dangerDeep', 'onDanger', 'info',
+];
+/** The station's: every state's band, ink and deep colour; go and stop with their labels. */
+export const OPAQUE_STATE_PARTS = ['band', 'ink', 'deep'];
+export const OPAQUE_STATE_FIELDS = ['go', 'stop', 'onGo', 'onStop'];
 
 /**
  * Exact values for one palette and theme, applied after the rules. Only classic: the app's own
@@ -270,31 +318,53 @@ export function buildTheme(palette, mode) {
   return { app, state };
 }
 
-/** The pairs the app fills, at 4.5:1; throws naming the first that fails. */
+/**
+ * The pairs the app fills, at 4.5:1, and the opacity of what it draws them with; throws naming the
+ * first that fails.
+ */
 function verify(id, mode, app, state) {
   const c = (f) => app[f].color;
+  const opaque = [
+    ...OPAQUE_APP_FIELDS.map((f) => [f, app[f]]),
+    ...STATE_TONES.flatMap(([f]) => OPAQUE_STATE_PARTS.map((p) => [`${f}.${p}`, state[f][p]])),
+    ...OPAQUE_STATE_FIELDS.map((f) => [f, state[f]]),
+  ];
+  for (const [what, { color, from }] of opaque) {
+    if (color.a !== 255) {
+      throw new Error(`${id}.${mode}: ${what} (${from}) is translucent (${cssHex(color)}); a label or a solid ground must be opaque`);
+    }
+  }
+  const overPageAndCard = (f) => [c('bgPrimary'), c('bgSecondary')].map((g) => alphaBlend(c(f), g));
   const pairs = [
     ['onAccent on accentFill', c('onAccent'), [c('accentFill')]],
     ['onDanger on dangerDeep', c('onDanger'), [c('dangerDeep')]],
-    ['onLive on liveFill', c('onLive'), [c('bgPrimary'), c('bgSecondary')].map((g) => alphaBlend(c('liveFill'), g))],
+    ['onLive on liveFill', c('onLive'), overPageAndCard('liveFill')],
     ['onGo on go', state.onGo.color, [state.go.color]],
     ['onStop on stop', state.onStop.color, [state.stop.color]],
-    ...TINT_TEXT_PAIRS.map(([text, tint]) => [
-      `${text} on ${tint}`, c(text), [c('bgPrimary'), c('bgSecondary')].map((g) => alphaBlend(c(tint), g)),
-    ]),
+    ...TINT_TEXT_PAIRS.map(([text, tint]) => [`${text} on ${tint}`, c(text), overPageAndCard(tint)]),
     // The station's states (AS1): the band's ink on the band, the deep colour on a card and on
-    // its own tint.
+    // its own tint (laid over the card, should a palette make it translucent).
     ...STATE_TONES.flatMap(([f]) => [
       [`${f}.ink on ${f}.band`, state[f].ink.color, [state[f].band.color]],
-      [`${f}.deep on bgSecondary and ${f}.soft`, state[f].deep.color, [c('bgSecondary'), state[f].soft.color]],
+      [`${f}.deep on bgSecondary and ${f}.soft`, state[f].deep.color, [c('bgSecondary'), alphaBlend(state[f].soft.color, c('bgSecondary'))]],
     ]),
   ];
+  const allowed = KNOWN_SHORTFALLS[id]?.[mode] ?? [];
   for (const [what, fg, grounds] of pairs) {
+    if (allowed.includes(what)) continue;
     for (const g of grounds) {
       const r = contrast(fg, g);
       if (r < 4.5) throw new Error(`${id}.${mode}: ${what} is ${r.toFixed(2)}:1 (${cssHex(fg)} on ${cssHex(g)}); fix the palette`);
     }
   }
+}
+
+/** The ratios of one pair VERIFY names, on each of its grounds (for the tests). */
+export function pairRatios(theme, what) {
+  const c = (f) => theme.app[f].color;
+  const m = /^(\w+) on (\w+)$/.exec(what);
+  if (!m || !(m[1] in theme.app) || !(m[2] in theme.app)) throw new Error(`"${what}" names no app pair`);
+  return [c('bgPrimary'), c('bgSecondary')].map((g) => contrast(c(m[1]), alphaBlend(c(m[2]), g)));
 }
 
 // ── Emitting Dart ─────────────────────────────────────────────────────────
@@ -319,11 +389,14 @@ function emitStateTokens({ state }) {
   return `StateTokens(\n${[...tones, ...singles].join('\n')}\n)`;
 }
 
+/** A palette's Dart constant: its id camel-cased, then `Palette` (`harbour-night` → `harbourNightPalette`). */
+export const dartConstName = (id) => `${id.replace(/[-_](\w)/g, (_, c) => c.toUpperCase())}Palette`;
+
 /** The Dart source, before `dart format`. */
 export function renderDart(registry) {
   const { PALETTES, DEFAULT_PALETTE_ID } = registry;
   const ids = Object.keys(PALETTES);
-  const constName = (id) => `${id.replace(/[-_](\w)/g, (_, c) => c.toUpperCase())}Palette`;
+  const constName = dartConstName;
   const blocks = ids.map((id) => {
     const p = PALETTES[id];
     if (p.id !== id) throw new Error(`PALETTES.${id} has id "${p.id}"`);
@@ -393,6 +466,7 @@ export function dartFormat(source) {
 }
 
 export async function loadRegistry() {
+  assertTypeScriptStripping();
   return import(pathToFileURL(join(SOURCE_DIR, 'index.ts')).href);
 }
 

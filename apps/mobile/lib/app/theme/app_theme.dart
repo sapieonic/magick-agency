@@ -138,6 +138,10 @@ ThemeData buildTheme(AppPalette palette, Brightness brightness) {
         ),
       ),
       hintStyle: TextStyle(color: t.textMuted),
+      // Material writes a field's error (its `errorText`, the over-limit counter, the error cursor)
+      // in `colorScheme.error`, which is the danger FILL ([AppTokens.dangerDeep]): too light a text
+      // on a sheet in some palettes. Error words take the danger TEXT colour.
+      errorStyle: TextStyle(color: t.danger),
       border: field(fieldEdge),
       enabledBorder: field(fieldEdge),
       disabledBorder: field(t.border),
@@ -205,6 +209,17 @@ ThemeData buildTheme(AppPalette palette, Brightness brightness) {
         side: BorderSide(color: t.border),
       ),
     ),
+  );
+}
+
+/// A picker's `builder` (`showTimePicker(builder: errorTextAsDanger)`): Material's time picker
+/// writes "Enter a valid time" in `colorScheme.error`, the danger FILL, not through the field
+/// theme's `errorStyle`; under this its error words take the danger TEXT colour, as a field's do.
+Widget errorTextAsDanger(BuildContext context, Widget? child) {
+  final theme = Theme.of(context);
+  return Theme(
+    data: theme.copyWith(colorScheme: theme.colorScheme.copyWith(error: context.tokens.danger)),
+    child: child!,
   );
 }
 
