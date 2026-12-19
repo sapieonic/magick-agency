@@ -100,6 +100,8 @@ const EXPECTED_TABLES = [
   'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
   // tenant access: one row per tenant on hold (0101, docs/tenant-access.md)
   'tenant_access',
+  // a removed DNC entry kept (0125) and a tenant's own retention period (0126), docs/security.md §6
+  'dnc_entry_removals', 'tenant_data_retention',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
