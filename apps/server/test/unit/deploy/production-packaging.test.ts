@@ -204,6 +204,21 @@ describe('docker/Dockerfile and docker/entrypoint.sh', () => {
     }
   });
 
+  // SEC127: a tag such as `node:22-slim` is moved by its publisher; a digest is not. The server
+  // image and the production Redis are rebuilt and pulled from exactly what was tested.
+  it('pins the server image base and the production Redis by digest', () => {
+    const froms = [...read('Dockerfile').matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
+    expect(froms.length).toBeGreaterThan(0);
+    for (const ref of froms) expect(ref, `Dockerfile FROM ${ref}`).toMatch(/@sha256:[0-9a-f]{64}$/);
+    expect(service('redis')).toMatch(/^ {4}image: redis:\S+@sha256:[0-9a-f]{64}$/m);
+  });
+
+  it('binds the dev Postgres and Redis to loopback only (well-known password, no password)', () => {
+    const dev = read('docker-compose.dev.yml');
+    const ports = [...dev.matchAll(/^ {6}- "([^"]+)"$/gm)].map((m) => m[1]);
+    expect(ports).toEqual(['127.0.0.1:5436:5432', '127.0.0.1:6383:6379']);
+  });
+
   it('runs migrations, then execs the server, failing the start if migrations fail', () => {
     const entrypoint = read('entrypoint.sh');
     expect(entrypoint).toMatch(/^set -e$/m);
