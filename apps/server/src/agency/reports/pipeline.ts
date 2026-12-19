@@ -18,7 +18,7 @@
 import { createChildLogger } from '@magick-agency/observability';
 import type { ReportRenderCallback } from '@magick-agency/contracts/reports';
 import type { AppConfig } from '../../config/index.js';
-import { headFile, isS3NotFound } from '../../storage/s3.js';
+import { headFile, isS3NotFound, staticAwsCredentials } from '../../storage/s3.js';
 import { sendAgencyReportReadyEmails } from '../../notifications/agency-report-ready.js';
 import { applyRenderOutcome, defaultApplyDeps, type RenderOutcomeResult } from './apply.js';
 import {
@@ -65,7 +65,7 @@ export function createReportDispatcher(
       renderTimeoutMs: reports.renderTimeoutMs,
       sender: sqsSender({
         region: config.s3?.region ?? process.env['AWS_REGION'],
-        ...(config.s3 ? { credentials: { accessKeyId: config.s3.accessKeyId, secretAccessKey: config.s3.secretAccessKey } } : {}),
+        ...staticAwsCredentials(config.s3),
       }),
     });
   }

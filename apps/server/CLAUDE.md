@@ -81,7 +81,8 @@ on the live socket (`StationRegistry`'s `caps`), never the session row (IQ46,
   `src/feature-flags/registry.ts`.
 - Redis holds leases, station and call tokens; it must not evict (`.env.example`).
 - `scripts/build.mjs` bundles `dist/index.js`, `dist/migrate.js`, `dist/create-super-admin.js`, the read-only AN2 report
-  `dist/report-service-campaign-caller-ids.js`, the
+  `dist/report-service-campaign-caller-ids.js`, the one-off SEC128 key move
+  `dist/rewrap-telephony-credentials.js`, the
   one-off CR9 clean-up `dist/cleanup-service-campaign-pinned-caller-ids.js` (`docs/operations.md`) and
   `dist/xlsx-worker.js`, the child process an Excel upload is converted in (IM8,
   `agency-xlsx-runner.ts`). The worker is forked with only `PATH` and its own heap cap; keep its

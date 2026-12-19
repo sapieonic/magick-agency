@@ -120,6 +120,26 @@ describe('parseConfig', () => {
     expect(ttl({ AGENCY_CAMPAIGN_STATS_CACHE_MS: 'forever' })).toBeNull();
   });
 
+  it('s3: the static key is optional, both or neither (SEC125: without one, the instance role)', () => {
+    const s3 = (env: Record<string, string>) => {
+      const result = parseConfig({ ...valid, S3_AUDIO_BUCKET: 'magick-agency-dev-media', ...env });
+      return result.ok ? result.config.s3 : result.issues.map((i) => `${i.path.join('.')}: ${i.message}`);
+    };
+    // Today's deployments: a static key, used as written.
+    expect(s3({ AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE', AWS_SECRET_ACCESS_KEY: 'secret' })).toEqual({
+      audioBucket: 'magick-agency-dev-media', region: 'ap-south-1', accessKeyId: 'AKIAEXAMPLE', secretAccessKey: 'secret',
+    });
+    // No key (or a blank one): the default chain.
+    for (const env of [{}, { AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: ' ' }] as Array<Record<string, string>>) {
+      expect(s3(env)).toEqual({ audioBucket: 'magick-agency-dev-media', region: 'ap-south-1', accessKeyId: undefined, secretAccessKey: undefined });
+    }
+    // Half a key is a mistake, not a choice: refused, naming the missing half.
+    const both = 'set both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (a static key), or neither (the default '
+      + 'credential chain: the instance role on the EC2 VM)';
+    expect(s3({ AWS_ACCESS_KEY_ID: 'AKIAEXAMPLE' })).toEqual([`s3.secretAccessKey: ${both}`]);
+    expect(s3({ AWS_SECRET_ACCESS_KEY: 'secret' })).toEqual([`s3.accessKeyId: ${both}`]);
+  });
+
   describe('agency.reports (docs/reports.md "Config")', () => {
     const reports = (env: Record<string, string>) => {
       const result = parseConfig({ ...valid, ...env });
@@ -222,7 +242,7 @@ describe('parseConfig', () => {
       const { S3_AUDIO_BUCKET: _bucket, AWS_ACCESS_KEY_ID: _id, AWS_SECRET_ACCESS_KEY: _secret, ...noS3 } = SQS;
       expect(messages(noS3)).toEqual([
         'agency.reports.renderer: AGENCY_REPORTS_RENDERER=sqs needs the S3 bucket the renderer reads and writes: '
-          + 'set S3_AUDIO_BUCKET (with AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)',
+          + 'set S3_AUDIO_BUCKET (with AWS_REGION, and AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY unless the instance role grants it)',
       ]);
       // Inline without a bucket still boots (it warns; a dev box may not have one).
       expect(reports({ AGENCY_REPORTS_RENDERER: 'inline' })).not.toBeNull();

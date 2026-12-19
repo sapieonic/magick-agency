@@ -85,8 +85,8 @@ export function sqsSender(opts: {
   region: string | undefined;
   credentials?: { accessKeyId: string; secretAccessKey: string };
 }): ReportSqsSender {
-  // Credentials as `storage/s3.ts` takes them (the `s3` config block's keys); without that block,
-  // the SDK's default chain (an instance role).
+  // Credentials as `storage/s3.ts` takes them (`staticAwsCredentials`: the `s3` block's static
+  // key); without one, the SDK's default chain (the instance role, SEC125).
   const client = new SQSClient({
     ...(opts.region ? { region: opts.region } : {}),
     ...(opts.credentials ? { credentials: opts.credentials } : {}),
