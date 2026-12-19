@@ -232,7 +232,7 @@ const newsprintPalette = AppPalette(
     successSubtle: Color(0x1F3FCF7E), // success-subtle
     warning: Color(0xFFF0B13C), // warning
     warningSubtle: Color(0x1FF0B13C), // warning-subtle
-    danger: Color(0xFFFF5A6A), // danger
+    danger: Color(0xFFFF6B7A), // danger
     dangerDeep: Color(0xFFD7193A), // danger-fill
     onDanger: Color(0xFFFFFFFF), // on-danger
     dangerSubtle: Color(0x1FFF5A6A), // danger-subtle
@@ -264,7 +264,7 @@ const newsprintPalette = AppPalette(
     successSubtle: Color(0x1A117542), // success-subtle
     warning: Color(0xFF8D5B00), // warning
     warningSubtle: Color(0x1A8D5B00), // warning-subtle
-    danger: Color(0xFFC8102E), // danger
+    danger: Color(0xFFBD0E2B), // danger
     dangerDeep: Color(0xFFC8102E), // danger-fill
     onDanger: Color(0xFFFFFFFF), // on-danger
     dangerSubtle: Color(0x14C8102E), // danger-subtle

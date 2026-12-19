@@ -7,13 +7,46 @@ import type { Elevation, ThemeMode } from './tokens.ts';
  */
 
 const HEX = /^#([0-9a-fA-F]{6})$/;
+const ANY_HEX = /^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const NUM = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%?`;
+/** `rgb(1, 2, 3)`, `rgba(1, 2, 3, 0.5)`, `rgb(1 2 3)`, `rgb(1 2 3 / 50%)`. */
+const RGB_FN = new RegExp(
+  `^rgba?\\(\\s*(${NUM})\\s*(?:,\\s*|\\s+)(${NUM})\\s*(?:,\\s*|\\s+)(${NUM})\\s*(?:(?:,|/)\\s*(${NUM})\\s*)?\\)$`,
+  'i',
+);
 
-/** `#rrggbb` + alpha (0..1) as `rgba(...)`; any other value is passed through as it is. */
+const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/** A channel (`128`, `50%`) as 0..255, or an alpha (`0.5`, `50%`) as 0..1. */
+const channel = (v: string) => clamp(v.endsWith('%') ? (parseFloat(v) / 100) * 255 : parseFloat(v), 0, 255);
+const alphaOf = (v: string | undefined) => (v === undefined ? 1 : clamp(v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v), 0, 1));
+
+/** A hex or `rgb()`/`rgba()` colour as its channels and alpha; anything else `undefined`. */
+function parseRgb(color: string): { r: number; g: number; b: number; a: number } | undefined {
+  const hex = ANY_HEX.exec(color);
+  if (hex && hex[1] !== undefined) {
+    const h = hex[1].length <= 4 ? hex[1].split('').map((c) => c + c).join('') : hex[1];
+    const n = (i: number) => parseInt(h.slice(i, i + 2), 16);
+    return { r: n(0), g: n(2), b: n(4), a: h.length === 8 ? round(n(6) / 255, 3) : 1 };
+  }
+  const fn = RGB_FN.exec(color);
+  if (fn) return { r: round(channel(fn[1]!), 2), g: round(channel(fn[2]!), 2), b: round(channel(fn[3]!), 2), a: alphaOf(fn[4]) };
+  return undefined;
+}
+
+/**
+ * `color` at `alpha` (0..1) of its own opacity. A hex (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`)
+ * or `rgb()`/`rgba()` becomes `rgba(r, g, b, a)`, a colour that already has an alpha keeping it
+ * (multiplied); anything else (`var(--x)`, a named colour, `oklch()`) becomes
+ * `color-mix(in srgb, <color> <alpha>%, transparent)`, which CSS resolves the same way. Never the
+ * colour passed through opaque.
+ */
 export function withAlpha(color: string, alpha: number): string {
-  const m = HEX.exec(color);
-  if (!m || m[1] === undefined) return color;
-  const int = parseInt(m[1], 16);
-  return `rgba(${(int >> 16) & 255}, ${(int >> 8) & 255}, ${int & 255}, ${alpha})`;
+  const c = color.trim();
+  const rgb = parseRgb(c);
+  if (rgb) return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${rgb.a === 1 ? alpha : round(alpha * rgb.a, 3)})`;
+  return `color-mix(in srgb, ${c} ${round(alpha * 100, 2)}%, transparent)`;
 }
 
 /**

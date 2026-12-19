@@ -57,6 +57,9 @@ profiles, team, invites and settings. Detail: `docs/architecture.md` "UIs", `doc
 - PostHog analytics in `src/analytics/`: anything carrying a token or PII in a URL is redacted in
   `redact.ts`, which also turns the URL scope into `/t/:tenant/a/:account`. The mobile app sends
   the same event names, so rename events on both sides.
+- Colours only through palette tokens (B29: `packages/web-ui/src/theme`, `docs/theming.md`), corners
+  from `--radius*`. `src/__tests__/colourLiterals.test.ts` fails on a colour literal or a fixed
+  `border-radius` of 4px or more.
 - Brand pack in `brands/magick-agency/` (B17). The branding guards
   (`src/__tests__/branding/noParentBrand.test.ts`, and `noAiVendor.test.ts`: no AI vendor or
   model name in the console's copy) must stay green.

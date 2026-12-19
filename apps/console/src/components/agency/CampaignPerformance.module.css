@@ -314,12 +314,14 @@
   background: var(--warning);
 }
 
+/* Talk is time on a call and wrap-up time choosing an outcome: each wears its state's Live floor
+   colour (AS1; `AgentFloor.module.css` says which), as the occupancy bar does. */
 .segTalk {
-  background: var(--accent-fill);
+  background: var(--info);
 }
 
 .segWrapup {
-  background: var(--teal);
+  background: var(--accent-fill);
 }
 
 .splitKey {

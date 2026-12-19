@@ -64,13 +64,22 @@ interface Finding {
   text: string;
 }
 
-/** Every colour literal in the console's shipped source (the shared scanner's rules). */
+/**
+ * Every colour literal in the console's shipped source (the shared scanner's rules). Scanned once
+ * per run and shared by the tests that read it: the TypeScript parser over every file is the slow
+ * part, and two scans under a loaded machine ran past Vitest's default timeout.
+ */
+let scanned: Finding[] | undefined;
 function colourLiterals(): Finding[] {
-  return shippedFiles(srcRoot, new Set(['.css', '.ts', '.tsx'])).flatMap((path) => {
+  scanned ??= shippedFiles(srcRoot, new Set(['.css', '.ts', '.tsx'])).flatMap((path) => {
     const file = relative(srcRoot, path);
     return scanFile(path, readFileSync(path, 'utf8')).map((h) => ({ file, line: h.line, literal: h.literal, text: h.context }));
   });
+  return scanned;
 }
+
+/** A whole-source scan parses every shipped file: give it room on a loaded machine. */
+const SCAN_TIMEOUT_MS = 120_000;
 
 const collapse = (s: string) => s.replace(/\s+/g, ' ').trim();
 
@@ -103,13 +112,13 @@ describe('the console paints no colour of its own (B29)', () => {
       .filter((f) => !ALLOWED.some((a) => isAllowed(f, a)))
       .map((f) => `${f.file}:${f.line}: ${f.literal}   in   ${f.text}`);
     expect(unexpected).toEqual([]);
-  });
+  }, SCAN_TIMEOUT_MS);
 
   it('lists only literals that are still there', () => {
     const found = colourLiterals();
     const stale = ALLOWED.filter((a) => !found.some((f) => isAllowed(f, a))).map((a) => `${a.file}: ${a.literal}`);
     expect(stale).toEqual([]);
-  });
+  }, SCAN_TIMEOUT_MS);
 
   it('gives every allowed literal a reason', () => {
     for (const a of ALLOWED) expect(a.reason.length, `${a.file}: ${a.literal}`).toBeGreaterThan(20);
@@ -155,7 +164,7 @@ describe('the console paints no colour of its own (B29)', () => {
 describe('corners come from the palette’s radius scale (B29)', () => {
   it('has no fixed radius of 4px or more', () => {
     expect(fixedRadii().map((f) => `${f.file}:${f.line}: ${f.text}`)).toEqual([]);
-  });
+  }, SCAN_TIMEOUT_MS);
 
   it('tells a fixed corner from a scale step, a pill, a circle and a hairline cap', () => {
     const css = [

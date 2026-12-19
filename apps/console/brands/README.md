@@ -78,17 +78,20 @@ id="brand-accent">` after the palette's; the default brand omits `style` and
 
 **Scope note (B29, `docs/theming.md`):** every colour comes from the palette.
 Brand `colors` override only the accent family over it — `--accent`,
-`--accent-hover`, the subtle/glow tints, `--border-focus`, `--accent-fill`,
-`--accent-gradient` and the `--shadow-glow` tokens (all derived from the accent
-pair at runtime). The accent is then both text and the fill under white labels,
-so choose one that reads at 4.5:1 both ways. Neutrals, live, status and the
+`--accent-hover`, `--accent-subtle`, `--accent-glow`, `--border-focus`,
+`--accent-fill`, `--accent-fill-shadow` (the accent a shade darker, the pressed
+edge under a raised accent button), `--accent-gradient` and `--shadow-glow` /
+`--shadow-glow-strong` (all derived from the accent pair at runtime, in both
+themes; `brandCss` in `src/brand/index.ts`). The accent is then both text and
+the fill under white labels, so choose one that reads at 4.5:1 both ways. Neutrals, live, status and the
 station colours stay the palette's. To change those, add a palette.
 
 ## Add a new whitelabel
 
 1. `cp -r brands/magick-agency brands/acme`
-2. Edit `brands/acme/brand.config.json` (name, shortName, colors), and replace or
-   remove `logo` / `favicon` and the files in `brands/acme/public/`.
+2. Edit `brands/acme/brand.config.json` (name, shortName, optionally `palette`
+   to pick the palette, and `colors`), and replace or remove `logo` / `favicon`
+   and the files in `brands/acme/public/`.
 3. Build/deploy with `VITE_BRAND=acme` set in the environment.
 4. Point the brand's domain at that deployment (handled separately, infra side).
 

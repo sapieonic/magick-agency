@@ -11,12 +11,13 @@
   here today and sees `/agency/login` tomorrow is looking at one product.
 
   ── Everything colour comes from a token ────────────────────────────────────
-  No literal accents anywhere. `--accent` is injected per brand at build time
-  (`brands/<name>/brand.config.json` → `__BRAND__` → `src/brand/index.ts`), so a
-  hardcoded `#7c5cfc` would render the Samarthya whitelabel — whose accent is a
-  gold `#c9a063` with a `flat` elevation style — as the default purple on the
-  first screen its agents ever see. The only literal colours on this page are
-  Google's four brand fills in the button's SVG, which live in the markup.
+  No literal accents anywhere. `--accent` and the rest of the accent family come
+  from the brand pack's palette (`packages/web-ui/src/theme/palettes`, docs/theming.md),
+  and a brand may override them in `brands/<name>/brand.config.json` (`colors`,
+  written by `src/brand/index.ts`), so a hardcoded accent would paint the palette's
+  or another brand's colour on the first screen its agents ever see. The only
+  literal colours on this page are Google's four brand fills in the button's SVG,
+  which live in the markup.
 
   Both themes and every palette are covered by the tokens themselves (B29,
   docs/theming.md): the palette is emitted for `:root` and `[data-theme='light']`,

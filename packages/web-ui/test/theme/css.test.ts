@@ -8,8 +8,10 @@ import {
   PALETTE_STYLE_ID,
   TOKEN_NAMES,
   applyPalette,
+  glowShadows,
   paletteCss,
   themeEntries,
+  withAlpha,
   type Palette,
 } from '../../src/theme/index.ts';
 
@@ -87,6 +89,37 @@ describe('the glow by elevation', () => {
     const dark = new Map(themeEntries(PALETTES.newsprint, 'dark'));
     expect(dark.get('shadow-glow')).toBe('0 0 0 transparent');
     expect(dark.get('shadow-glow-strong')).toBe('0 0 0 transparent');
+  });
+});
+
+describe('withAlpha', () => {
+  it('turns a six-digit hex into rgba() with the alpha as given (classic’s glow, byte for byte)', () => {
+    expect(withAlpha('#7c5cfc', 0.45)).toBe('rgba(124, 92, 252, 0.45)');
+    expect(withAlpha('#6A4DE4', 0.28)).toBe('rgba(106, 77, 228, 0.28)');
+  });
+
+  it('reads a three-digit hex', () => {
+    expect(withAlpha('#abc', 0.5)).toBe('rgba(170, 187, 204, 0.5)');
+  });
+
+  it('keeps the alpha an eight-digit hex already has, and multiplies it', () => {
+    expect(withAlpha('#11223380', 0.5)).toBe('rgba(17, 34, 51, 0.251)');
+    expect(withAlpha('#112233ff', 0.5)).toBe('rgba(17, 34, 51, 0.5)');
+  });
+
+  it('reads rgb() and rgba(), comma and space syntax, and multiplies an alpha they carry', () => {
+    expect(withAlpha('rgb(1, 2, 3)', 0.2)).toBe('rgba(1, 2, 3, 0.2)');
+    expect(withAlpha('rgba(1, 2, 3, 0.5)', 0.5)).toBe('rgba(1, 2, 3, 0.25)');
+    expect(withAlpha('rgb(1 2 3 / 50%)', 0.5)).toBe('rgba(1, 2, 3, 0.25)');
+  });
+
+  it('mixes anything else with transparent, never passing it through opaque', () => {
+    expect(withAlpha('var(--accent-fill)', 0.45)).toBe('color-mix(in srgb, var(--accent-fill) 45%, transparent)');
+    expect(withAlpha('rebeccapurple', 0.12)).toBe('color-mix(in srgb, rebeccapurple 12%, transparent)');
+    expect(withAlpha('oklch(0.6 0.2 270)', 0.5)).toBe('color-mix(in srgb, oklch(0.6 0.2 270) 50%, transparent)');
+    expect(glowShadows('glow', 'var(--accent-fill)', 'dark')['shadow-glow']).toBe(
+      '0 4px 14px -6px color-mix(in srgb, var(--accent-fill) 45%, transparent)',
+    );
   });
 });
 

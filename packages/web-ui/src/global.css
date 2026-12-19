@@ -451,7 +451,7 @@ a:hover {
   background: var(--accent-subtle);
   color: var(--accent-hover);
   padding: 3px 10px;
-  border-radius: 20px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
   font-family: var(--font-mono);
@@ -506,15 +506,12 @@ a:hover {
   border-radius: 3px;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background: var(--text-muted);
-}
-
 [data-theme='light'] ::-webkit-scrollbar-thumb {
   background: var(--border-strong);
 }
 
-[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+/* After the light rule, which weighs the same, so it wins on hover in both themes. */
+::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
 

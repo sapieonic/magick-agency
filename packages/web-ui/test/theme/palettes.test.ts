@@ -12,6 +12,7 @@ import {
   getPalette,
   isPaletteId,
   type Palette,
+  type TokenName,
 } from '../../src/theme/index.ts';
 import { contrast } from './colour';
 
@@ -28,6 +29,41 @@ const PALETTE_DIR = join(THEME_DIR, 'palettes');
 const IMAGE_TOKENS = ['page-wash', 'accent-gradient', 'wordmark-gradient', 'gradient-surface', 'live-gradient'] as const;
 
 const palettes = Object.entries(PALETTES) as Array<[string, Palette]>;
+
+/** Band lightness (CIE L*) from WCAG luminance, read back from the contrast against black. */
+const lightness = (hex: string) => 116 * Math.cbrt(0.05 * contrast(hex, '#000000') - 0.05) - 16;
+
+/** The station's states that follow one another (AS1): each pair must differ by 10 L* or more. */
+const STATION_FLOW = [
+  ['start', 'ready'], ['ready', 'coming'], ['coming', 'oncall'], ['oncall', 'happened'],
+  ['happened', 'ready'], ['happened', 'break'], ['happened', 'over'], ['ready', 'break'],
+  ['break', 'over'], ['over', 'ready'], ['ready', 'quiet'], ['quiet', 'coming'], ['ready', 'problem'],
+  ['oncall', 'problem'], ['over', 'problem'],
+] as const;
+
+/** The gap in L* between two states' bands (one value in both themes, so read from light). */
+const lightnessGap = (palette: Palette, a: string, b: string) =>
+  Math.abs(lightness(palette.light[`st-${a}` as TokenName]) - lightness(palette.light[`st-${b}` as TokenName]));
+
+/**
+ * Neighbours in the flow a palette is known to keep closer than 10 L*, as `<a> → <b>`. Only
+ * classic: the old look's bands, kept value for value for rollback (not to be retuned), told its
+ * states apart by hue alone. A new palette gets no entry; the list is exact both ways.
+ */
+const FLOW_SHORTFALLS: Record<string, readonly string[]> = {
+  classic: [
+    'ready → coming', // 1.6 L* apart: teal green and sea blue
+    'coming → oncall', // 8.3
+    'oncall → happened', // 7.6: blue and violet
+    'happened → ready', // 0.8
+    'happened → over', // 1.8
+    'over → ready', // 2.7
+    'ready → quiet', // 8.8
+    'ready → problem', // 0.5
+    'oncall → problem', // 7.3
+    'over → problem', // 2.1
+  ],
+};
 
 describe('the token contract', () => {
   it('names each token once, across every group', () => {
@@ -79,6 +115,20 @@ describe.each(palettes)('palette %s', (key, palette) => {
     // Different jobs that can share a hue family: `orange` is a series used beside `teal`,
     // `live` the signal that something is moving. They land inches apart in a chart card.
     expect(palette[mode]['live']).not.toBe(palette[mode]['orange']);
+  });
+
+  it('keeps each station band, its ink and the buttons one colour in both themes (AS1)', () => {
+    // A band is read from across the floor; only `-soft` and `-deep` follow the theme.
+    for (const name of TOKEN_GROUPS.station) {
+      if (name.endsWith('-soft') || name.endsWith('-deep')) continue;
+      expect(palette.light[name], `--${name}`).toBe(palette.dark[name]);
+    }
+  });
+
+  it('keeps each station state apart from the next in the flow by lightness, not hue alone (AS1)', () => {
+    const short = STATION_FLOW.map(([a, b]) => ({ pair: `${a} → ${b}`, gap: Math.round(lightnessGap(palette, a, b) * 10) / 10 }))
+      .filter(({ gap }) => gap < 10);
+    expect(short.map((s) => s.pair).sort(), JSON.stringify(short)).toEqual([...(FLOW_SHORTFALLS[key] ?? [])].sort());
   });
 
   it('has a sane shape', () => {
@@ -134,51 +184,40 @@ describe('newsprint', () => {
     }
   });
 
-  it('keeps each station band, its ink and the buttons one colour in both themes (AS1)', () => {
-    // A band is read from across the floor; only `-soft` and `-deep` follow the theme.
-    for (const name of TOKEN_GROUPS.station) {
-      if (name.endsWith('-soft') || name.endsWith('-deep')) continue;
-      expect(newsprint.light[name], `--${name}`).toBe(newsprint.dark[name]);
-    }
-  });
-
   it('paints On call and What happened? as Live floor paints them (one state, one colour)', () => {
     // Live floor's "On a call" chip is info, its "Choosing outcome" chip the accent.
     expect(newsprint.dark['st-oncall']).toBe(newsprint.dark.info);
     expect(newsprint.light['st-happened']).toBe(newsprint.light['accent-fill']);
   });
 
-  it('keeps each station state apart from the next in the flow by lightness, not hue alone', () => {
-    // Band lightness (CIE L*) from WCAG luminance, read back from the contrast against black.
-    const lightness = (hex: string) => 116 * Math.cbrt(0.05 * contrast(hex, '#000000') - 0.05) - 16;
-    const flow = [
-      ['start', 'ready'], ['ready', 'coming'], ['coming', 'oncall'], ['oncall', 'happened'],
-      ['happened', 'ready'], ['happened', 'break'], ['happened', 'over'], ['ready', 'break'],
-      ['break', 'over'], ['over', 'ready'], ['ready', 'quiet'], ['quiet', 'coming'], ['ready', 'problem'],
-      ['oncall', 'problem'], ['over', 'problem'],
-    ] as const;
-    for (const [a, b] of flow) {
-      const gap = Math.abs(lightness(newsprint.light[`st-${a}`]) - lightness(newsprint.light[`st-${b}`]));
-      expect(gap, `${a} → ${b}`).toBeGreaterThanOrEqual(10);
-    }
+  it('meets the station flow rule with no exception (a new palette gets none)', () => {
+    expect(FLOW_SHORTFALLS['newsprint']).toBeUndefined();
   });
 });
 
 describe('palettes are plain data', () => {
+  /** A run-time import allowed in the palette folder: a sibling palette file (`./high-contrast.ts`). */
+  const isPlainImport = (line: string) => line.startsWith('import type ') || /from '\.\/[a-z0-9]+(?:-[a-z0-9]+)*\.ts';$/.test(line);
+
   it('import nothing at run time but each other (only `import type`)', () => {
     const files = [join(THEME_DIR, 'tokens.ts'), ...readdirSync(PALETTE_DIR).map((f) => join(PALETTE_DIR, f))];
     for (const file of files) {
       const imports = readFileSync(file, 'utf8').match(/^import [^;]+;/gm) ?? [];
-      for (const line of imports) {
-        const ok = line.startsWith('import type ') || /from '\.\/[a-z]+\.ts';$/.test(line);
-        expect(ok, `${file}: ${line}`).toBe(true);
-      }
+      for (const line of imports) expect(isPlainImport(line), `${file}: ${line}`).toBe(true);
     }
   });
 
+  it('allow a palette file named with hyphens and digits, and nothing from outside the folder', () => {
+    expect(isPlainImport("import { highContrast } from './high-contrast.ts';")).toBe(true);
+    expect(isPlainImport("import { print2 } from './print-2.ts';")).toBe(true);
+    expect(isPlainImport("import { x } from '../css.ts';")).toBe(false);
+    expect(isPlainImport("import { x } from './x';")).toBe(false);
+  });
+
   it('load in plain Node, without a bundler, to the same values', () => {
-    // The mobile app's colours are to be generated by a Node script from this registry, so it
-    // must load as it is: type stripping, no bundler, no path aliases.
+    // The mobile app's colours are generated from this registry by a Node script
+    // (`tooling/palette-dart.mjs`), so it must load as it is: type stripping, no bundler, no path
+    // aliases.
     const script =
       `const m = await import(${JSON.stringify(join(PALETTE_DIR, 'index.ts'))});` +
       `process.stdout.write(JSON.stringify({ d: m.DEFAULT_PALETTE_ID, p: m.PALETTES }));`;

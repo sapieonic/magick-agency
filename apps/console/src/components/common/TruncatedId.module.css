@@ -19,7 +19,9 @@
 }
 
 .id:hover {
-  background: var(--bg-elevated);
+  /* A tint of the ink, not a ground token: it shows on whatever the cell sits on (a white card in
+     light, where the elevated ground is all but white too, or a hovered row in dark). */
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
 .id:focus-visible {

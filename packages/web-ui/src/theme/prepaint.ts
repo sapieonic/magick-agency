@@ -60,8 +60,8 @@ export function themeScript(opts: PrepaintOptions): string {
 }
 
 /**
- * The two tags, theme script first: the palette `<style>` (id `palette`, as `applyPalette`
- * writes it, so it is reused rather than duplicated) and the theme script. Both go at the end of
+ * The two tags, theme script first: the theme script, then the palette `<style>` (id `palette`,
+ * as `applyPalette` writes it, so it is reused rather than duplicated). Both go at the end of
  * `<head>`: after `<meta charset>`, and before anything the app adds at run time (the console's
  * brand `<style>`, which must come after the palette's). Throws on an unknown palette id, so a
  * typo fails the build.

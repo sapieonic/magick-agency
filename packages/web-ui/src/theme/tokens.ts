@@ -15,7 +15,7 @@
  * solid as `linear-gradient(c, c)`, and "nothing" as `none`.
  *
  * This file is plain data with no imports, so a Node script can load it (and every palette) without
- * a bundler: the mobile app's tokens are to be generated from the same source.
+ * a bundler: the mobile app's colours are generated from the same source (`tooling/palette-dart.mjs`).
  *
  * Not palette data, and so not here:
  * - radius and elevation: the palette's `shape` (radius scale and the accent glow are derived from it);

@@ -3,22 +3,23 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { colourLiterals } from '@magick-agency/web-ui/testing/colourScan';
+import { colourLiterals, cssFixedRadii } from '@magick-agency/web-ui/testing/colourScan';
 
 /**
  * No colour of its own (B29, docs/theming.md): every colour the super-admin console paints comes
  * from the palette's tokens (`@magick-agency/web-ui/theme`), so a new palette re-skins it with no
- * edit here. This guard fails on a colour literal in what ships: a hex (`#7c5cfc`),
- * `rgb()`/`rgba()`, `hsl()`/`hsla()`, a named colour in a colour property (`color: white`), and so
- * any gradient drawn with one of those. It decodes data URIs first, so a colour baked into an
- * inline SVG is caught too.
+ * edit here. This guard fails on a colour literal in what ships: a hex (`#7c5cfc`), a colour
+ * function (`rgb()`, `hsl()`, `oklch()`, `color()`, ...), a named or system colour in a colour
+ * position (`color: white`), and so any gradient drawn with one of those. It decodes data URIs
+ * first, so a colour baked into an inline SVG is caught too. And it fails on a fixed
+ * `border-radius` of 4px or more: corners come from the palette's radius scale (`--radius*`);
+ * pills (`999px`), circles (`50%`) and hairline caps stay.
  *
  * Scanned: every `.css` under `src/` (the CSS modules) and every `.ts`/`.tsx` under `src/` (string
  * and template literals only: inline `style` props and anything built into one), comments out,
  * tests and `__tests__/` left out. What counts as a literal is the shared scanner's
- * (`@magick-agency/web-ui/testing/colourScan`, whose own cases are in web-ui's copy of this guard). The palettes themselves live in `packages/web-ui/src/theme/palettes/`,
- * which has its own copy of this guard (`packages/web-ui/test/noColourLiterals.test.ts`) with the
- * palettes left out by design. Only this app's `src/` is read, so CI's scoping by what a suite
+ * (`@magick-agency/web-ui/testing/colourScan`, whose own cases are in web-ui's guard,
+ * `packages/web-ui/test/noColourLiterals.test.ts`, which leaves the palettes out by design). Only this app's `src/` is read, so CI's scoping by what a suite
  * reads (`tooling/ci-scope.mjs`) holds.
  *
  * A literal that is legitimately not a palette's goes in `ALLOWED` with its file and the reason.
@@ -81,6 +82,13 @@ describe('no colour literals outside the palettes', () => {
   it('every allowed literal carries a reason', () => {
     for (const a of ALLOWED) expect(a.reason.length, `${a.file} ${a.literal}`).toBeGreaterThan(20);
   });
+
+  it('takes every corner of 4px or more from the radius scale', () => {
+    const fixed = files
+      .filter((f) => f.endsWith('.css'))
+      .flatMap((path) => cssFixedRadii(readFileSync(path, 'utf8')).map((h) => `${relative(srcRoot, path).split(sep).join('/')}:${h.line} ${h.context}`));
+    expect(fixed, 'use var(--radius), -lg, -xl or -2xl (999px for a pill)').toEqual([]);
+  });
 });
 
 describe('the scanner, as this guard reads it', () => {
@@ -109,5 +117,10 @@ describe('the scanner, as this guard reads it', () => {
       'b.tsx:2 black',
     ]);
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('finds a fixed corner, and passes a scale step and a pill', () => {
+    const css = ['.a { border-radius: 10px; }', '.b { border-radius: var(--radius); }', '.c { border-radius: 999px; }'].join('\n');
+    expect(cssFixedRadii(css).map((h) => `${h.line} ${h.literal}`)).toEqual(['1 10px']);
   });
 });

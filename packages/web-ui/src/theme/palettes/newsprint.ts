@@ -57,7 +57,9 @@ export const newsprint: Palette = {
     'on-success': '#ffffff',
     'warning': '#f0b13c',
     'warning-subtle': 'rgba(240, 177, 60, 0.12)',
-    'danger': '#ff5a6a',
+    /* The coral as text lifted a step (#ff5a6a read 4.11 on its tint in a popover); 4.5:1 or
+       better on its tint over every ground. */
+    'danger': '#ff6b7a',
     'danger-subtle': 'rgba(255, 90, 106, 0.12)',
     'danger-border': 'rgba(255, 90, 106, 0.26)',
     /* The coral is text; a filled danger control is a pigment red under white (5.1:1), deeper on
@@ -161,7 +163,8 @@ export const newsprint: Palette = {
     'on-success': '#ffffff',
     'warning': '#8d5b00',
     'warning-subtle': 'rgba(141, 91, 0, 0.1)',
-    'danger': '#c8102e',
+    /* Text a step deeper than the fill (#c8102e read 4.20 on its tint over the grey tray). */
+    'danger': '#bd0e2b',
     'danger-subtle': 'rgba(200, 16, 46, 0.08)',
     'danger-border': 'rgba(200, 16, 46, 0.26)',
     'danger-fill': '#c8102e',

@@ -327,8 +327,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A bar is a fill: `--accent-fill`, as the outcome bars and the agents' bars are. */
 .column {
-  fill: var(--accent);
+  fill: var(--accent-fill);
 }
 
 /* ── What happened on the calls ───────────────────────────────────────────── */

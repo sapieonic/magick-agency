@@ -3,15 +3,23 @@ import { tmpdir } from 'node:os';
 import { dirname, extname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { codeColourLiterals, colourLiterals, cssColourLiterals } from '../src/testing/colourScan.ts';
+import {
+  CSS_NAMED_COLOURS,
+  codeColourLiterals,
+  colourLiterals,
+  cssColourLiterals,
+  cssFixedRadii,
+} from '../src/testing/colourScan.ts';
 
 /**
  * No colour of its own (B29, docs/theming.md): every colour this package paints comes from the
  * palette's tokens, so a new palette re-skins both apps with no edit here. This guard fails on a
- * colour literal in what ships: a hex (`#1f3bd6`), `rgb()`/`rgba()`, `hsl()`/`hsla()`, a named
- * colour in a colour property (`color: white`), and so any gradient drawn with one of those. It
- * also decodes data URIs first, so a colour baked into an inline SVG (`fill='%236b6b84'`, which
- * cannot follow a token) is caught too.
+ * colour literal in what ships: a hex (`#1f3bd6`), a colour function (`rgb()`, `hsl()`, `oklch()`,
+ * `color()`, ...), a named or system colour in a colour position (`color: white`,
+ * `ctx.fillStyle = 'red'`), and so any gradient drawn with one of those. It also decodes data URIs
+ * first, so a colour baked into an inline SVG (`fill='%236b6b84'`, which cannot follow a token) is
+ * caught too. And it fails on a fixed `border-radius` of 4px or more: corners come from the
+ * palette's radius scale (`--radius*`); pills (`999px`), circles (`50%`) and hairline caps stay.
  *
  * Scanned: every `.css` under `src/` (`global.css` and the components' CSS modules) and every
  * `.ts`/`.tsx` under `src/` (string and template literals only: inline `style` props and anything
@@ -26,7 +34,8 @@ import { codeColourLiterals, colourLiterals, cssColourLiterals } from '../src/te
  * A literal that is legitimately not a palette's goes in `ALLOWED` with its file and the reason.
  * The list is exact both ways: an entry that no longer matches anything fails, so it cannot go
  * stale. Only this package's `src/` is read (CI scopes each package's suites by what they read,
- * `tooling/ci-scope.mjs`); the super-admin console carries its own copy for its own `src/`.
+ * `tooling/ci-scope.mjs`); the console and the super-admin console each have a guard over their
+ * own `src/` that asks the same scanner.
  */
 
 const pkgRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -117,6 +126,13 @@ describe('no colour literals outside the palettes', () => {
   it('every allowed literal carries a reason', () => {
     for (const a of ALLOWED) expect(a.reason.length, `${a.file} ${a.literal}`).toBeGreaterThan(20);
   });
+
+  it('takes every corner of 4px or more from the radius scale', () => {
+    const fixed = files
+      .filter((f) => f.endsWith('.css'))
+      .flatMap((path) => cssFixedRadii(readFileSync(path, 'utf8')).map((h) => `${relative(srcRoot, path).split(sep).join('/')}:${h.line} ${h.context}`));
+    expect(fixed, 'use var(--radius), -lg, -xl or -2xl (999px for a pill)').toEqual([]);
+  });
 });
 
 describe('the scanner itself (src/testing/colourScan.ts)', () => {
@@ -192,5 +208,85 @@ describe('the scanner itself (src/testing/colourScan.ts)', () => {
     expect(code("const a = '#main'; this.#add(); const c = { color: 'var(--success)' };")).toEqual([]);
     expect(code("const label = 'Black Friday'; const note = 'Note: green light'; const cls = <p className=\"white\" />;")).toEqual([]);
     expect(code('// color: white and #fff in a comment\n/* rgba(0, 0, 0, 1) */')).toEqual([]);
+  });
+
+  it('finds the modern colour functions in a stylesheet and in code', () => {
+    expect(
+      css('.a { color: oklch(0.7 0.1 250); background: lab(50% 40 59); border-color: lch(52 72 56); outline-color: hwb(194 0% 0%); fill: color(display-p3 1 0 0); }'),
+    ).toEqual(['oklch(0.7 0.1 250)', 'lab(50% 40 59)', 'lch(52 72 56)', 'hwb(194 0% 0%)', 'color(display-p3 1 0 0)']);
+    expect(code("const s = { background: 'oklab(0.5 0.1 0.1)', border: `1px solid oklch(60% 0.2 30)` };")).toEqual(['oklab(0.5 0.1 0.1)', 'oklch(60% 0.2 30)']);
+    // Mixing in a colour space is not a colour; a relative colour from a token is the token's.
+    expect(css('.a { color: color-mix(in oklch, var(--accent) 50%, transparent); background: rgb(from var(--accent) r g b / 50%); }')).toEqual([]);
+    expect(code("const label = 'Read the lab(s) first'; const note = 'pick a color (any)';")).toEqual([]);
+  });
+
+  it('knows every CSS named colour and the system colours', () => {
+    expect(CSS_NAMED_COLOURS).toHaveLength(148);
+    expect(css('.a { color: rebeccapurple; background: Canvas; border: 1px solid ButtonFace; outline-color: darkslategrey; }')).toEqual([
+      'rebeccapurple', 'canvas', 'buttonface', 'darkslategrey',
+    ]);
+    expect(css(':root { --x: var(--accent, tomato); }')).toEqual(['tomato']);
+  });
+
+  it('finds a named colour in a canvas style, a setter, an element access and a var() fallback in code', () => {
+    expect(code("ctx.fillStyle = 'red'; ctx.strokeStyle = 'tomato'; ctx.shadowColor = 'CanvasText';")).toEqual(['red', 'tomato', 'canvastext']);
+    expect(code("el.style.setProperty('color', 'red'); el.setAttribute('fill', 'snow'); el.style.setProperty('--x', 'plum');")).toEqual(['red', 'snow', 'plum']);
+    expect(code("el.style['background-color'] = 'linen';")).toEqual(['linen']);
+    expect(code("const s = { color: 'var(--accent, rebeccapurple)' }; const t = 'var(--muted, gray)';")).toEqual(['rebeccapurple', 'gray']);
+  });
+
+  it('leaves colour words in prose, test names, identifiers and keywords alone', () => {
+    expect(code("it('paints white text on a black band', () => {}); const label = 'Snow day'; const t = { label: 'tan', kind: 'coral' };")).toEqual([]);
+    expect(code("el.setAttribute('class', 'red'); el.style.setProperty('display', 'block'); const white = 1; const s = { color: 'currentColor', fill: 'transparent', stroke: 'inherit' };")).toEqual([]);
+    expect(css('.a { transition: background 0.2s, color 0.2s; width: calc(tan(45deg) * 10px); color: currentColor; fill: transparent; stroke: inherit; }')).toEqual([]);
+    expect(css('.tan, .white .snow { grid-area: main; animation: pulse 2s; }')).toEqual([]);
+  });
+
+  it('reads a data URI with parameters whole, and the declarations after it', () => {
+    const sheet = [
+      `.a { background: url("data:image/svg+xml;charset=utf-8,%3Csvg fill='%23123456'/%3E"); color: var(--x); }`,
+      `.b { mask: url("data:image/svg+xml;utf8,<svg><path stroke='red' style='fill: navy'/></svg>"); color: white; }`,
+    ].join('\n');
+    expect(cssColourLiterals(sheet).map((h) => `${h.line} ${h.literal}`)).toEqual(['1 #123456', '2 red', '2 navy', '2 white']);
+    expect(code("const u = 'data:image/svg+xml;charset=utf-8,%3Csvg fill=%22%23abcdef%22/%3E';")).toEqual(['#abcdef']);
+    // A `;` in brackets or in quotes ends nothing either.
+    expect(css(".a { background: url(data:image/svg+xml;utf8,<svg fill='%23abcdef'/>); }")).toEqual(['#abcdef']);
+    expect(css('.a { --pair: "on;off" #123456; }')).toEqual(['#123456']);
+  });
+
+  it('decodes a textual base64 data URI, and leaves a binary one alone', () => {
+    const svg = btoa('<svg><path fill="#a1b2c3" stroke="white"/></svg>');
+    expect(css(`.a { background-image: url("data:image/svg+xml;base64,${svg}"); }`)).toEqual(['#a1b2c3', 'white']);
+    expect(code(`const u = 'data:image/svg+xml;base64,${svg}';`)).toEqual(['#a1b2c3', 'white']);
+    expect(css(`.a { background-image: url("data:image/png;base64,${btoa('#abcdef red')}"); }`)).toEqual([]);
+  });
+
+  it('finds a colour a template or a concatenation builds round a written channel', () => {
+    expect(code('const s = `rgba(0, 0, 0, ${a})`;')).toEqual(['rgba(0, 0, 0, ${})']);
+    expect(code('const s = `hsl(${h} 70% 50%)`;')).toEqual(['hsl(${} 70% 50%)']);
+    expect(code("const s = 'rgba(0, 0, 0, ' + a + ')';")).toEqual(['rgba(0, 0, 0, ${})']);
+    expect(code("const s = 'rgb(' + 255 + ', 0, 0)';")).toEqual(['rgb(255, 0, 0)']);
+    expect(code("const s = { boxShadow: '0 0 0 ' + w + 'px #abc' };")).toEqual(['#abc']);
+    // Every channel computed (from a token's value) is not a colour of its own.
+    expect(code('const s = `hsl(${h}, ${s}%, ${l}%)`; const t = `rgba(${r}, ${g}, ${b}, 0.2)`;')).toEqual([]);
+    expect(code("const s = 'rgb(' + r + ', ' + g + ', ' + b + ')'; const t = 'Total: ' + n + ' calls';")).toEqual([]);
+  });
+});
+
+describe('fixed corners (cssFixedRadii)', () => {
+  it('tells a fixed corner from a scale step, a pill, a circle and a hairline cap', () => {
+    const css = [
+      '.a { border-radius: 12px; }',
+      '.b { border-radius: 0 8px 8px 0; }',
+      '.c { border-top-left-radius: 6px; }',
+      '.d { border-radius: var(--radius-lg); }',
+      '.e { border-radius: calc(var(--radius) / 2); }',
+      '.f { border-radius: 999px; }',
+      '.g { border-radius: 50%; }',
+      '.h { border-radius: 3px var(--radius) var(--radius) 3px; }',
+      '.i { padding: 12px; }',
+      '/* border-radius: 20px; */',
+    ].join('\n');
+    expect(cssFixedRadii(css).map((f) => `${f.line}:${f.literal}`)).toEqual(['1:12px', '2:8px', '2:8px', '3:6px']);
   });
 });

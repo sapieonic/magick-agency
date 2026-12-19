@@ -1,10 +1,12 @@
 /*
   The agent station (AS1, docs/agent-station/design-spec.md). One state per screen: a top bar, a
   full-width band in the state's colour, banners, the body, and a footer whose main button is
-  always bottom right. Colours are web-ui's theme tokens and the --st-* state tokens (global.css,
-  both themes); nothing here is a raw colour except white on a band and the scrim.
+  always bottom right. Every colour is a palette token (B29, docs/theming.md; the contract and the
+  palettes are in packages/web-ui/src/theme), the --st-* state tokens among them, set per palette
+  and theme; nothing here is a raw colour (src/__tests__/colourLiterals.test.ts).
 
-  `[data-tone]` on any element sets --st, --st-ink, --st-soft and --st-deep for it and its children.
+  `[data-tone]` on any element sets --st, --st-ink-c, --st-soft-c and --st-deep-c (the tone's band,
+  ink, tint and text colour) for it and its children.
 */
 
 .shell {

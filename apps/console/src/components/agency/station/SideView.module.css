@@ -1,7 +1,8 @@
 /*
  * The station's side views (an inbound call, the soft phone) in the station's look: what they
  * have that screens 01–12 do not. Everything else is `Station.module.css`'s, so the two read as one
- * station. Tokens only (web-ui's global.css): light and dark alike.
+ * station. Palette tokens only (packages/web-ui/src/theme, docs/theming.md): every palette, light
+ * and dark alike.
  */
 
 /* A side view's body is the station's grid; this wrapper only carries its test id and phase. */

@@ -74,13 +74,12 @@ describe('brand module', () => {
     expect(styles.indexOf('palette')).toBeLessThan(styles.indexOf('brand-accent'));
   });
 
-  it('passes non-hex accent values through untouched (no rgba derivation)', () => {
+  it('derives the tints of a non-hex accent with color-mix(), never the opaque accent', () => {
     applyBrandColors({ ...base, colors: { accent: 'rebeccapurple', accentHover: 'purple' } });
     const css = cssNow();
     expect(css).toContain('--accent:rebeccapurple;');
-    // Non-hex can't be alpha-derived, so subtle/glow/focus fall back to the raw value.
-    expect(css).toContain('--accent-subtle:rebeccapurple;');
-    expect(css).toContain('--border-focus:rebeccapurple;');
+    expect(css).toContain('--accent-subtle:color-mix(in srgb, rebeccapurple 12%, transparent);');
+    expect(css).toContain('--border-focus:color-mix(in srgb, rebeccapurple 50%, transparent);');
   });
 
   // Regression guard: the classic accent pair laid over the classic palette must reproduce the
@@ -95,10 +94,16 @@ describe('brand module', () => {
     const css = brandCss(classicBrand);
     const { dark, light } = PALETTES.classic;
     for (const [mode, tokens] of [['dark', dark], ['light', light]] as const) {
-      for (const name of ['accent', 'accent-hover', 'accent-subtle', 'accent-glow', 'border-focus', 'accent-fill', 'accent-fill-shadow'] as const) {
+      for (const name of ['accent', 'accent-hover', 'accent-subtle', 'accent-glow', 'border-focus', 'accent-fill', 'accent-fill-shadow', 'accent-gradient'] as const) {
         expect(css, `${mode} --${name}`).toContain(`--${name}:${tokens[name]};`);
       }
+      // The primary button and the wordmark paint the accent gradient, so they follow it.
+      expect(tokens['button-primary-bg'], `${mode} --button-primary-bg`).toBe('var(--accent-gradient)');
+      expect(tokens['wordmark-gradient'], `${mode} --wordmark-gradient`).toBe('var(--accent-gradient)');
     }
+    // What the console rendered before B29 (its brand pack's accent pair over global.css).
+    expect(PALETTES.classic.dark['accent-gradient']).toBe('linear-gradient(135deg, #7c5cfc, #9b82ff)');
+    expect(PALETTES.classic.light['accent-gradient']).toBe('linear-gradient(135deg, #6a4de4, #5a40ce)');
     // The glow it derives is the classic palette's own glow, both themes.
     const palette = paletteCss(PALETTES.classic);
     for (const glow of css.match(/--shadow-glow(-strong)?:[^;]+;/g) ?? []) {

@@ -710,7 +710,7 @@ describe('trends', () => {
     const chart = screen.getByTestId('trend-dials');
     expect(within(chart).getAllByTestId('trend-dials-bucket')).toHaveLength(5);
     // 1 Nov has 10 dials and 2 Nov none: the line is two runs, not one through zero.
-    expect(chart.querySelectorAll('polyline')).toHaveLength(2);
+    expect(chart.querySelectorAll('polyline:not([data-halo])')).toHaveLength(2);
   });
 
   it('draws the abandonment ceiling on the rate axis', () => {

@@ -224,12 +224,16 @@
 }
 
 /*
-  One state, one colour, everywhere it appears — the bar's band, its legend
-  swatch and the row's dot all read the same attribute, so they cannot drift.
+  One state, one colour, everywhere it appears (AS1, LF42) — the bar's band, its legend swatch and
+  the row's dot all read the same attribute, so they cannot drift, and each state takes the token
+  Live floor's chip dot takes for it (`LiveFloor.module.css`), so the campaign's Agents tab, the
+  occupancy bar and Insights' Now column read as Live floor and the station do: on a call info
+  (the station's sky band), Call coming `st-coming-deep`, ready success, choosing an outcome the
+  accent fill, break warning, offline the muted ink. `stateColoursCss.test.ts` holds them to it.
 */
 .stateBand[data-state='on_call'],
 .swatch[data-state='on_call'],
-.stateDot[data-state='on_call'] { background: var(--accent-fill); }
+.stateDot[data-state='on_call'] { background: var(--info); }
 
 .stateBand[data-state='available'],
 .swatch[data-state='available'],
@@ -242,18 +246,15 @@
 
 .stateBand[data-state='wrapup'],
 .swatch[data-state='wrapup'],
-.stateDot[data-state='wrapup'] { background: var(--warning); }
+.stateDot[data-state='wrapup'] { background: var(--accent-fill); }
 
 .stateBand[data-state='break'],
 .swatch[data-state='break'],
-.stateDot[data-state='break'] { background: var(--text-muted); }
+.stateDot[data-state='break'] { background: var(--warning); }
 
-/* Quieter than `break` but still a colour: at `--border` (8% white in dark) a
-   band of offline agents was indistinguishable from the 2px gaps between
-   bands, so the floor read as smaller than it is. */
 .stateBand[data-state='offline'],
 .swatch[data-state='offline'],
-.stateDot[data-state='offline'] { background: color-mix(in srgb, var(--text-muted) 45%, transparent); }
+.stateDot[data-state='offline'] { background: var(--text-muted); }
 
 /* The legend's collapsed zero item — not a state, so not a state colour. */
 .swatch[data-state='empty'] { background: var(--border); }

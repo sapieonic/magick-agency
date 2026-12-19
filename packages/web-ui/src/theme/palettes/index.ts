@@ -8,7 +8,7 @@ import { newsprint } from './newsprint.ts';
  * console uses {@link DEFAULT_PALETTE_ID}.
  *
  * Imports carry their `.ts` extension so Node (type stripping, no bundler) can load this registry
- * as it is: the mobile app's colours are to be generated from it.
+ * as it is: the mobile app's colours are generated from it (`tooling/palette-dart.mjs`).
  */
 export const PALETTES = {
   classic,

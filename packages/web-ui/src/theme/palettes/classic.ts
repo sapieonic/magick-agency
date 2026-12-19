@@ -38,7 +38,11 @@ export const classic: Palette = {
     'on-accent': '#ffffff',
     /* The pressed edge under a raised accent button: the fill mixed 72% with black. */
     'accent-fill-shadow': '#5942b5',
-    'accent-gradient': 'linear-gradient(135deg, #7c5cfc, #b982ff)',
+    /* What the console rendered before B29: its brand pack laid `linear-gradient(135deg, accent,
+       accent-hover)` over global.css's own gradient at run time, so this is the accent pair, not
+       global.css's fallback (#7c5cfc → #b982ff, never shown in the console). The super-admin
+       console, which had no brand pack and showed that fallback, shifts slightly in classic. */
+    'accent-gradient': 'linear-gradient(135deg, #7c5cfc, #9b82ff)',
     /* Primary-button fill: the accent gradient; a brand's `style.flatButtons` overrides it to a
        solid fill. */
     'button-primary-bg': 'var(--accent-gradient)',
@@ -157,7 +161,9 @@ export const classic: Palette = {
     'accent-fill': '#6a4de4',
     'on-accent': '#ffffff',
     'accent-fill-shadow': '#4c37a4',
-    'accent-gradient': 'linear-gradient(135deg, #7255ea, #9a7cff)',
+    /* The console's light pair as its brand pack rendered it (see dark): global.css's fallback,
+       #7255ea → #9a7cff, left white at 3.13:1 on its light end. */
+    'accent-gradient': 'linear-gradient(135deg, #6a4de4, #5a40ce)',
     'button-primary-bg': 'var(--accent-gradient)',
     'wordmark-gradient': 'var(--accent-gradient)',
     'gradient-surface': 'linear-gradient(135deg, rgba(106, 77, 228, 0.05), transparent 70%)',

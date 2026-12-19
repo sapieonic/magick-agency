@@ -42,7 +42,7 @@ export type StationScreen =
   /** 12 */ | 'other_device'
   /** 12's layout: the work was closed under the agent (the session ended). */ | 'work_ended';
 
-/** The band colour: a `--st-<tone>` token family in web-ui's global.css. */
+/** The band colour: a `--st-<tone>` palette token family (packages/web-ui/src/theme, docs/theming.md). */
 export type StationTone = 'start' | 'ready' | 'coming' | 'oncall' | 'happened' | 'break' | 'over' | 'problem' | 'quiet';
 
 export type BandIcon =

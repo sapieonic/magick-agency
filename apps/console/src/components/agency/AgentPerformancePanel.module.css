@@ -259,21 +259,21 @@
   border-radius: 2px;
 }
 
-/* Reuses `AgentFloor`'s own state colours, so a state is the same colour
-   wherever the product draws it. Every segment is also labelled below, so
-   identity is never colour-alone. */
+/* Live floor's state colours (AS1, LF42; `AgentFloor.module.css` says which), so a state is the
+   same colour wherever the product draws it. Every segment is also labelled below, so identity is
+   never colour-alone. */
 .barSegment[data-state='available'],
 .occupancyDot[data-state='available'] { background: var(--success); }
 .barSegment[data-state='on_call'],
-.occupancyDot[data-state='on_call'] { background: var(--accent-fill); }
+.occupancyDot[data-state='on_call'] { background: var(--info); }
 .barSegment[data-state='reserved'],
 .occupancyDot[data-state='reserved'] { background: var(--st-coming-deep); }
 .barSegment[data-state='wrapup'],
-.occupancyDot[data-state='wrapup'] { background: var(--warning); }
+.occupancyDot[data-state='wrapup'] { background: var(--accent-fill); }
 .barSegment[data-state='break'],
-.occupancyDot[data-state='break'] { background: var(--text-muted); }
+.occupancyDot[data-state='break'] { background: var(--warning); }
 .barSegment[data-state='offline'],
-.occupancyDot[data-state='offline'] { background: var(--border-strong); }
+.occupancyDot[data-state='offline'] { background: var(--text-muted); }
 
 .occupancyList {
   display: grid;
