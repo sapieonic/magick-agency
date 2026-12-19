@@ -477,6 +477,10 @@ export type AgencySoftphoneErrorCode =
   | 'dnc_listed'
   /** 503. The DNC lookup failed. Fails closed and cannot be overridden (SP1). */
   | 'dnc_unavailable'
+  /** 403. The number is on the DNC list and the caller may not override it: not a supervisor (`agency.supervise`), and the account does not let agents override (`agents_may_override_dnc`, SEC1). Carries the entry. A supervisor must place the call. */
+  | 'dnc_override_not_allowed'
+  /** 429. The caller has used their DNC overrides for the last 24 hours (`SOFTPHONE_DNC_OVERRIDE_DAILY_MAX`, SEC3). Nothing was dialled. */
+  | 'dnc_override_limit_reached'
   /** 409. The tagged campaign's calling window is closed (SP2). Overridable with `overrides.hours_note`. */
   | 'outside_calling_hours'
   /** 400. An override note is outside `SOFTPHONE_OVERRIDE_NOTE_MIN`–`_MAX` characters after trimming. */
@@ -530,6 +534,8 @@ export const AGENCY_SOFTPHONE_ERROR_CODES = [
   'campaign_not_taggable',
   'dnc_listed',
   'dnc_unavailable',
+  'dnc_override_not_allowed',
+  'dnc_override_limit_reached',
   'outside_calling_hours',
   'override_note_invalid',
   'contact_in_flight',

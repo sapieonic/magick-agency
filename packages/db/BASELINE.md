@@ -2439,6 +2439,19 @@ existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
 
+### 0105 — `migrations/0105_softphone_dnc_override_policy.sql`
+
+Who may call a do-not-call number from the soft phone (docs/security.md §1.1, SEC1–SEC4).
+**`agents_may_override_dnc`** `BOOLEAN NOT NULL DEFAULT false` on `agency_softphone_settings`: off,
+only a supervisor (`agency.supervise`) may call a DNC-listed number with an override note.
+**`idx_agency_manual_calls_dnc_override`** on `agency_manual_calls (tenant_id, account_id,
+created_at DESC) WHERE dnc_override_entry_id IS NOT NULL`: the per-person daily cap (SEC3) and the
+supervisors' `dnc_override` alerts (SEC4). The column add is catalog-only; the index is
+`IF NOT EXISTS` (build it `CONCURRENTLY` first on a large table). Both after
+`SET LOCAL lock_timeout = '10s'`. **Down** drops the index and the column. **Tests**:
+`test/integration/db/softphone-dnc-override-policy-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

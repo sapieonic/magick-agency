@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BellRing, Coffee, Hand, Volume2, VolumeX, WifiOff, type LucideIcon } from 'lucide-react';
+import { BellRing, Coffee, Hand, PhoneOff, Volume2, VolumeX, WifiOff, type LucideIcon } from 'lucide-react';
 import type { AgencyFloorAlertKind } from '@magick-agency/contracts/api/agency/floor';
 import { useTenant } from '../../contexts/TenantContext';
 import { useFloorAlerts } from '../../hooks/useFloorAlerts';
@@ -8,6 +8,7 @@ import { useHelpChime } from '../../hooks/useHelpChime';
 import { useNavGate } from '../../hooks/useNavGate';
 import { HOME_GATE, HOME_PATH, passesGate, pathWithin } from '../../utils/consoleNav';
 import {
+  FLOOR_ALERT_KINDS_BEYOND_LIVE_FLOOR,
   FLOOR_ALERTS_SHOWN_MAX,
   floorAlertItems,
   type FloorAlertItem,
@@ -19,6 +20,7 @@ const KIND_ICONS: Readonly<Record<AgencyFloorAlertKind, LucideIcon>> = {
   help: Hand,
   break_over: Coffee,
   disconnected: WifiOff,
+  dnc_override: PhoneOff,
 };
 
 /**
@@ -31,7 +33,8 @@ const KIND_ICONS: Readonly<Record<AgencyFloorAlertKind, LucideIcon>> = {
  * Only for a reader Live floor is for (`HOME_GATE`: `agency.supervise`, the `agency` capability and
  * the dialer flag); anyone else never asks, and a 403 or a failing read shows nothing.
  *
- * On Live floor itself the banner is not shown: Needs you now has a row for each kind, each with
+ * On Live floor itself the banner shows only the kinds Live floor has no row for (a call placed
+ * through the do-not-call list, SEC4): Needs you now has a row for each other kind, each with
  * its action (Need help, an agent disconnected past 20 s, a break over its limit), and the cards
  * say the same. The alerts are still read there, and chimed, into the one set of heard alerts the
  * page's own chime shares (`useHelpChime`): whichever read hears an alert first chimes it, once,
@@ -79,14 +82,21 @@ export function SupervisorAlerts() {
     if (fresh.length > 0) setAnnouncement(fresh.map((item) => item.text).join('. '));
   }, [ids, stableItems]);
 
-  if (!enabled || onLiveFloor) return null;
+  // On Live floor, only what it has no row of its own for (SEC4); memoised so a poll keeps the rows.
+  const bannerItems = useMemo(
+    () => (onLiveFloor ? stableItems.filter((item) => FLOOR_ALERT_KINDS_BEYOND_LIVE_FLOOR.has(item.kind)) : stableItems),
+    [onLiveFloor, stableItems],
+  );
+
+  if (!enabled) return null;
+  if (onLiveFloor && bannerItems.length === 0) return null;
   return (
     <>
-      <p className="sr-only" aria-live="polite" data-testid="supervisor-alerts-announcement">{announcement}</p>
-      {stableItems.length > 0 ? (
+      {onLiveFloor ? null : <p className="sr-only" aria-live="polite" data-testid="supervisor-alerts-announcement">{announcement}</p>}
+      {bannerItems.length > 0 ? (
         <section className={styles.banner} aria-label="Alerts" data-testid="supervisor-alerts">
           <BellRing size={16} aria-hidden="true" className={styles.bell} />
-          <AlertRows items={stableItems} />
+          <AlertRows items={bannerItems} />
           <button
             type="button"
             className={styles.sound}
@@ -114,7 +124,7 @@ const AlertRows = memo(function AlertRows({ items }: { items: readonly FloorAler
         const Icon = KIND_ICONS[item.kind];
         return (
           <li key={item.id} className={styles.row} data-kind={item.kind}>
-            <Link to={HOME_PATH} className={styles.link} data-testid={`supervisor-alert-${item.kind}`}>
+            <Link to={item.href ?? HOME_PATH} className={styles.link} data-testid={`supervisor-alert-${item.kind}`}>
               <Icon size={14} aria-hidden="true" />
               {item.text}
             </Link>

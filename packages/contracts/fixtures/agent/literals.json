@@ -293,6 +293,8 @@
       "campaign_not_taggable",
       "dnc_listed",
       "dnc_unavailable",
+      "dnc_override_not_allowed",
+      "dnc_override_limit_reached",
       "outside_calling_hours",
       "override_note_invalid",
       "contact_in_flight",

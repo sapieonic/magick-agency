@@ -119,6 +119,7 @@ describe('the call-fields editor', () => {
       analysis_profile_id: null,
       record_calls: true,
       default_caller_id: '+912248908888',
+      agents_may_override_dnc: true,
       updated_at: null,
     });
     expect(payloadFromDraft(draft)).toEqual({
@@ -127,6 +128,7 @@ describe('the call-fields editor', () => {
       analysis_profile_id: null,
       record_calls: true,
       default_caller_id: '+912248908888',
+      agents_may_override_dnc: true,
     });
     expect(validateSettingsDraft(draft)).toEqual({});
     const bad = { ...draft, catalog: [{ code: 'Bad Code', label: '' }] };

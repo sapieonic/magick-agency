@@ -66,6 +66,10 @@ export type SoftphoneRefusal =
     next_open_at: string | null;
   }
   | { code: 'dnc_listed'; entry: AgencySoftphoneDncListedRefusal['entry'] }
+  /** SEC1: on the DNC list, and the actor may not call it anyway (a supervisor must). */
+  | { code: 'dnc_override_not_allowed'; entry: AgencySoftphoneDncListedRefusal['entry'] }
+  /** SEC3: the actor has used their DNC overrides for the window. */
+  | { code: 'dnc_override_limit_reached'; limit: number; window_hours: number }
   | { code: 'dnc_unavailable' }
   | { code: 'manual_call_live'; call: AgencyManualCall }
   | { code: 'outcome_pending'; call: AgencyManualCall }
@@ -133,6 +137,8 @@ export function softphoneRefusalMessage(refusal: SoftphoneRefusal): string {
     case 'inbound_call_live': return 'Save the outcome of your inbound call first.';
     case 'outside_calling_hours': return 'The campaign\'s calling hours are closed for this number.';
     case 'dnc_listed': return 'This number is on the Do Not Call list.';
+    case 'dnc_override_not_allowed': return 'This number is on the Do Not Call list. Only a supervisor can call it.';
+    case 'dnc_override_limit_reached': return `You have called ${refusal.limit} numbers on the Do Not Call list in the last ${refusal.window_hours} hours, the most allowed. Ask a supervisor to place this call.`;
     case 'dnc_unavailable': return 'The Do Not Call list could not be checked. Try again shortly.';
     case 'manual_call_live': return 'You have a soft-phone call in progress or awaiting its outcome.';
     case 'outcome_pending': return 'Save the outcome of your last call before dialling again.';

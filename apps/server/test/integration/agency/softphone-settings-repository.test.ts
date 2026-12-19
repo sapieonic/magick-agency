@@ -51,8 +51,26 @@ describe('AgencySoftphoneSettingsRepository (integration)', () => {
   it('reads as the defaults when the account has no row', async () => {
     expect(await repo.get(TENANT, ACCOUNT)).toEqual({
       disposition_catalog: [], call_fields: [], analysis_profile_id: null,
-      record_calls: false, default_caller_id: null, updated_at: null,
+      record_calls: false, default_caller_id: null, agents_may_override_dnc: false, updated_at: null,
     });
+  });
+
+  it('SEC1: agents_may_override_dnc is off by default, written when given, kept when a later write leaves it out', async () => {
+    expect((await repo.upsert(TENANT, ACCOUNT, VALID)).agents_may_override_dnc).toBe(false);
+    expect((await repo.upsert(TENANT, ACCOUNT, { ...VALID, agents_may_override_dnc: true })).agents_may_override_dnc).toBe(true);
+    const kept = await repo.upsert(TENANT, ACCOUNT, { ...VALID, record_calls: false });
+    expect(kept).toMatchObject({ record_calls: false, agents_may_override_dnc: true });
+    expect((await repo.get(TENANT, ACCOUNT)).agents_may_override_dnc).toBe(true);
+    expect((await repo.upsert(TENANT, ACCOUNT, { ...VALID, agents_may_override_dnc: false })).agents_may_override_dnc).toBe(false);
+    expect((await repo.get(TENANT, OTHER_ACCOUNT)).agents_may_override_dnc).toBe(false);
+  });
+
+  it('SEC1: a first write that leaves agents_may_override_dnc out stores it off; a non-boolean is refused', async () => {
+    const { agents_may_override_dnc: _drop, ...rest } = { ...VALID, agents_may_override_dnc: true };
+    expect((await repo.upsert(TENANT, ACCOUNT, rest)).agents_may_override_dnc).toBe(false);
+    expect(validateSoftphoneSettings({ ...VALID, agents_may_override_dnc: 'yes' })).toEqual([
+      { path: 'agents_may_override_dnc', message: expect.any(String) },
+    ]);
   });
 
   it('upsert creates the row, then replaces it wholesale; another account is unaffected', async () => {

@@ -14,6 +14,9 @@
  *   account (`running`, `stopping`, `paused`) with no open session in it. One row per person:
  *   one live session per agent (OS1); should a person ever hold two open rows, the newest joined
  *   (then the greatest session id) is kept.
+ *   - `dnc_override` (SEC4, docs/security.md §1.1): a soft-phone call placed through a DNC entry
+ *     with an override note in the last {@link AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS}, one per call,
+ *     whoever placed it and whether or not their session is still open.
  * - **Never cached** (`Cache-Control: no-store`): rows name customers.
  * - The console polls it every 5 s while the page is visible.
  */
@@ -178,7 +181,7 @@ export interface AgencyFloorResponse {
  *   dialer flag (`403 feature_disabled`), in that order, as the floor read. `help` alerts are served
  *   only while `agency_floor_assist_enabled` is on for the account (none while it is off or cannot
  *   be read); the other kinds whatever it says.
- * - **Rows:** one per open alert of the account's open sessions, oldest `since` first:
+ * - **Rows:** one per open alert of the account's open sessions (and its recent DNC overrides), oldest `since` first:
  *   - `help` (BE-10): an open Need help request (`AgencyFloorAgent.help`'s rule: not answered,
  *     cancelled or expired), read from `idx_agency_agent_sessions_help_open`;
  *   - `break_over` (AS12): an agent on a break past its reason's `limit_minutes` (the floor's
@@ -194,10 +197,17 @@ export interface AgencyFloorResponse {
 /** How long a working agent's station must have been gone before it is a `disconnected` alert. */
 export const AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS = 20_000;
 
-/** The kinds of supervisor alert. */
-export type AgencyFloorAlertKind = 'help' | 'break_over' | 'disconnected';
+/**
+ * How long a soft-phone call placed through a DNC entry stays a `dnc_override` alert (SEC4,
+ * docs/security.md §1.1): from the call's placing. The override stays in the audit trail and on
+ * the call (its DNC badge) after the alert goes.
+ */
+export const AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS = 30 * 60_000;
 
-export const AGENCY_FLOOR_ALERT_KINDS = ['help', 'break_over', 'disconnected'] as const satisfies readonly AgencyFloorAlertKind[];
+/** The kinds of supervisor alert. */
+export type AgencyFloorAlertKind = 'help' | 'break_over' | 'disconnected' | 'dnc_override';
+
+export const AGENCY_FLOOR_ALERT_KINDS = ['help', 'break_over', 'disconnected', 'dnc_override'] as const satisfies readonly AgencyFloorAlertKind[];
 
 const _allAlertKindsListed: AllListed<AgencyFloorAlertKind, typeof AGENCY_FLOOR_ALERT_KINDS> = true;
 void _allAlertKindsListed;
@@ -259,8 +269,27 @@ export interface AgencyFloorDisconnectedAlert extends AgencyFloorAlertBase {
   call_id: string | null;
 }
 
+/**
+ * Someone placed a soft-phone call to a number on the DNC list with an override note (SEC4): one
+ * alert per call, for {@link AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS} after it was placed. `session_id`
+ * is the soft-phone session it was placed from (it may have ended since); `campaign_id` is the
+ * call's tag (null untagged). Never the number or the note: the call's detail has them for a
+ * supervisor.
+ */
+export interface AgencyFloorDncOverrideAlert extends AgencyFloorAlertBase {
+  kind: 'dnc_override';
+  /** The soft-phone call (`agency_manual_calls.id`). */
+  call_id: string;
+  /** The DNC entry it was placed through. */
+  dnc_entry_id: string;
+}
+
 /** One open supervisor alert. Switch on `kind`; a client ignores a kind it does not know. */
-export type AgencyFloorAlert = AgencyFloorHelpAlert | AgencyFloorBreakOverAlert | AgencyFloorDisconnectedAlert;
+export type AgencyFloorAlert =
+  | AgencyFloorHelpAlert
+  | AgencyFloorBreakOverAlert
+  | AgencyFloorDisconnectedAlert
+  | AgencyFloorDncOverrideAlert;
 
 /** `GET /floor/alerts`. */
 export interface AgencyFloorAlertsResponse {

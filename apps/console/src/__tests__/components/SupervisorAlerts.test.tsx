@@ -66,6 +66,9 @@ function breakOver(name: string, since = '2026-11-20T10:24:00.000Z'): AgencyFloo
 function dropped(name: string): AgencyFloorAlert {
   return { ...base, id: `disconnected:${name}`, kind: 'disconnected', agent_name: name, since: AS_OF, state: 'available', client_kind: 'web', call_id: null };
 }
+function overrode(name: string, callId = `call-${name}`): AgencyFloorAlert {
+  return { ...base, id: `dnc_override:${callId}`, kind: 'dnc_override', agent_name: name, since: AS_OF, call_id: callId, dnc_entry_id: 'dnc-1' };
+}
 const answer = (...alerts: AgencyFloorAlert[]): AgencyFloorAlertsResponse => ({ alerts, as_of: AS_OF });
 
 /** A page of the shell, with a way to Live floor and back. */
@@ -201,6 +204,21 @@ describe('the banner', () => {
     await flush();
     expect(mocks.getAgencyFloorAlerts).toHaveBeenCalled();
     expect(screen.queryByTestId('supervisor-alerts')).toBeNull();
+  });
+
+  it('SEC4: a call placed through the do-not-call list is a row that links to that call, on every page and on Live floor', async () => {
+    mocks.getAgencyFloorAlerts.mockResolvedValue(answer(help('Ravi'), overrode('Asha')));
+    renderShell();
+    await flush();
+    const row = screen.getByTestId('supervisor-alert-dnc_override');
+    expect(row.textContent).toBe('Asha called a number on the do-not-call list');
+    expect(row.getAttribute('href')).toBe('/agency/softphone/calls/call-Asha');
+    cleanup();
+    renderShell('/agency/home');
+    await flush();
+    // Live floor has no row of its own for it, so the banner shows it there, alone.
+    const banner = screen.getByTestId('supervisor-alerts');
+    expect([...banner.querySelectorAll('a')].map((a) => a.textContent)).toEqual(['Asha called a number on the do-not-call list']);
   });
 });
 

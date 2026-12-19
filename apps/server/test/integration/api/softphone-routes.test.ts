@@ -12,8 +12,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
  *  1. a tagged call: open the soft-phone session → station token → place → answer → hang
  *     up → outcome → list / detail (with names) → the audit rows, actor and campaign;
  *  2. an agent cannot read another agent's call; a supervisor can (on behalf);
- *  3. DNC: 409 `dnc_listed` with the entry, then placed with an override note, audited
- *     with the note and the entry id;
+ *  3. DNC (SEC1): an agent is refused 403 `dnc_override_not_allowed`; with the account's setting
+ *     on, 409 `dnc_listed` with the entry, then placed with an override note, audited with the
+ *     note, the entry id and who allowed it; a supervisor overrides with the setting off, and the
+ *     floor alerts show it (SEC4);
  *  4. the switch from a campaign session: queued behind wrap-up, applied, return refused
  *     while a call is unsettled, return; the audit rows and the campaign's activity trail;
  *  5. cancel of a queued switch through `break/cancel`;
@@ -638,7 +640,7 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, agent)).statusCode).toBe(200);
   }, 30_000);
 
-  it('DNC over HTTP: 409 dnc_listed with the entry, then placed with an override note, audited with note and entry', async () => {
+  it('DNC over HTTP (SEC1): an agent is refused 403 dnc_override_not_allowed; with the account setting on, 409 dnc_listed, then placed with an override note, audited with note, entry and who allowed it', async () => {
     const agent = await user(tenant, account, 'agent');
     const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: tenant, account_id: account, disposition_catalog: CATALOG });
     await staff(campaign.id, agent.id);
@@ -646,6 +648,29 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
       `INSERT INTO dnc_entries (tenant_id, account_id, campaign_id, phone_e164, source, reason)
        VALUES ($1, NULL, NULL, '+919811200020', 'import', 'asked twice') RETURNING id`, [tenant]);
     const { sessionId, station } = await openSoftphone(agent);
+
+    // SEC1: by default only a supervisor may override, so the agent is not offered the note.
+    const notAllowed = await post('/proxy/agency/softphone/calls', agent, { session_id: sessionId, to: '+919811200020', campaign_id: campaign.id });
+    expect(notAllowed.statusCode).toBe(403);
+    expect(notAllowed.json()).toMatchObject({
+      code: 'dnc_override_not_allowed', message: expect.stringMatching(/supervisor/),
+      entry: { id: entry.id, scope: 'tenant', reason: 'asked twice' },
+    });
+    const noteAnyway = await post('/proxy/agency/softphone/calls', agent, {
+      session_id: sessionId, to: '+919811200020', campaign_id: campaign.id,
+      overrides: { dnc_note: 'Customer called in and asked for a callback today.' },
+    });
+    expect(noteAnyway.statusCode).toBe(403);
+    expect(noteAnyway.json().code).toBe('dnc_override_not_allowed');
+    expect((await getTestPool().query(
+      `SELECT count(*)::int AS n FROM agency_manual_calls WHERE session_id = $1`, [sessionId])).rows[0].n).toBe(0);
+
+    // The account admin lets agents override (absent from a PUT, the setting keeps its value).
+    const defaults = { disposition_catalog: [], call_fields: [], analysis_profile_id: null, record_calls: false, default_caller_id: null };
+    const allowed = await put('/proxy/agency/softphone/settings', supervisor, { ...defaults, agents_may_override_dnc: true });
+    expect(allowed.statusCode, allowed.body).toBe(200);
+    expect(allowed.json().settings.agents_may_override_dnc).toBe(true);
+    expect((await put('/proxy/agency/softphone/settings', supervisor, defaults)).json().settings.agents_may_override_dnc).toBe(true);
 
     const refused = await post('/proxy/agency/softphone/calls', agent, { session_id: sessionId, to: '+919811200020', campaign_id: campaign.id });
     expect(refused.statusCode).toBe(409);
@@ -675,7 +700,7 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
 
     const [override] = await auditRows('agency_manual_call.dnc_overridden', callId);
     expect(override).toMatchObject({ user_id: agent.id, campaign_id: campaign.id, resource_type: 'agency_manual_call' });
-    expect(override.details).toEqual({ note, dnc_entry_id: entry.id, campaign_id: campaign.id });
+    expect(override.details).toEqual({ note, dnc_entry_id: entry.id, allowed_by: 'agent', campaign_id: campaign.id });
     const [placedRow] = await auditRows('agency_manual_call.placed', callId);
     expect(placedRow.details).toMatchObject({ dnc_overridden: true });
 
@@ -691,6 +716,37 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     await waitFor('settled', async () => (await manualRow(callId)).settled_at);
     await waitFor('settled frame', () => lastCall(station)?.settled_at);
     expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, agent)).statusCode).toBe(200);
+    // Back to the default for the other tests.
+    const off = await put('/proxy/agency/softphone/settings', supervisor, { ...defaults, agents_may_override_dnc: false });
+    expect(off.json().settings.agents_may_override_dnc).toBe(false);
+  }, 30_000);
+
+  it('DNC over HTTP (SEC1): a supervisor overrides with a note while the account setting is off; audited as allowed by a supervisor', async () => {
+    const boss = await user(tenant, account, 'account_admin');
+    await getTestPool().query(
+      `INSERT INTO dnc_entries (tenant_id, account_id, campaign_id, phone_e164, source, reason)
+       VALUES ($1, $2, NULL, '+919811200021', 'import', 'asked') RETURNING id`, [tenant, account]);
+    const { sessionId, station } = await openSoftphone(boss);
+    const refused = await post('/proxy/agency/softphone/calls', boss, { session_id: sessionId, to: '+919811200021' });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().code).toBe('dnc_listed');
+    const note = 'The customer wrote in asking us to call back today.';
+    const placed = await post('/proxy/agency/softphone/calls', boss, { session_id: sessionId, to: '+919811200021', overrides: { dnc_note: note } });
+    expect(placed.statusCode, placed.body).toBe(201);
+    const callId = placed.json().id as string;
+    const [override] = await auditRows('agency_manual_call.dnc_overridden', callId);
+    expect(override).toMatchObject({ user_id: boss.id });
+    expect(override.details).toMatchObject({ note, allowed_by: 'supervisor' });
+    // SEC4: the floor sees it.
+    const alerts = await get('/proxy/agency/floor/alerts', supervisor);
+    expect(alerts.statusCode, alerts.body).toBe(200);
+    expect(alerts.json().alerts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: `dnc_override:${callId}`, kind: 'dnc_override', agent_user_id: boss.id, call_id: callId }),
+    ]));
+    ringOut(await legOf(callId));
+    await waitFor('settled', async () => (await manualRow(callId)).settled_at);
+    await waitFor('settled frame', () => lastCall(station)?.settled_at);
+    expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, boss)).statusCode).toBe(200);
   }, 30_000);
 
   it('the switch from a campaign session: queued, applied, return refused while unsettled, return — audited and on the campaign trail', async () => {
@@ -1164,7 +1220,8 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     expect(saved.json().settings).toMatchObject({ ...valid, updated_at: expect.any(String) });
     const read = await get('/proxy/agency/softphone/settings', agent);
     expect(read.json().settings.call_fields).toEqual(valid.call_fields);
-    const [row] = await auditRows('agency_softphone_settings.updated');
+    // The latest write's row (the DNC test above toggled agents_may_override_dnc, SEC1).
+    const row = (await auditRows('agency_softphone_settings.updated')).at(-1);
     expect(row).toMatchObject({ user_id: supervisor.id, resource_type: 'agency_softphone_settings', campaign_id: null });
     expect(row.details.changed).toEqual(['disposition_catalog', 'call_fields', 'record_calls', 'default_caller_id']);
 

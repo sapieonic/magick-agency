@@ -84,6 +84,16 @@ export const SOFTPHONE_OVERRIDE_NOTE_MIN = 10;
 export const SOFTPHONE_OVERRIDE_NOTE_MAX = 500;
 
 /**
+ * SEC3 (docs/security.md §1.1): the most DNC overrides one person may place from the soft phone
+ * in one account in any {@link SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS} hours, supervisors included.
+ * The next is refused `dnc_override_limit_reached`.
+ */
+export const SOFTPHONE_DNC_OVERRIDE_DAILY_MAX = 5;
+
+/** SEC3: the rolling window {@link SOFTPHONE_DNC_OVERRIDE_DAILY_MAX} counts over, in hours. */
+export const SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS = 24;
+
+/**
  * The campaign statuses a soft-phone call may be logged to: a campaign that is live
  * (`running`) or will be again (`paused`). A draft has not started, and a stopping,
  * stopped or completed campaign is over, so a call logged to one would settle roster
@@ -294,12 +304,25 @@ export interface AgencySoftphoneSettings {
   record_calls: boolean;
   /** Pre-selected caller ID for untagged calls; must be one of the account's assigned numbers. */
   default_caller_id: string | null;
+  /**
+   * SEC1 (docs/security.md §1.1): whether agents (callers without `agency.supervise`) may call a
+   * number on the DNC list with an override note, tagged or untagged. Off by default: only a
+   * supervisor may, and an agent is refused `dnc_override_not_allowed`. Every override, either
+   * way, is capped ({@link SOFTPHONE_DNC_OVERRIDE_DAILY_MAX}), audited and alerted.
+   */
+  agents_may_override_dnc: boolean;
   /** ISO-8601; NULL when the account has no row yet. */
   updated_at: string | null;
 }
 
-/** `PUT /settings`: replaces the whole row. `agency.softphone.manage`. */
-export type AgencySoftphoneSettingsUpdateRequest = Omit<AgencySoftphoneSettings, 'updated_at'>;
+/**
+ * `PUT /settings`: replaces the whole row. `agency.softphone.manage`. `agents_may_override_dnc`
+ * is optional so a client that predates it (SEC1) does not switch it off by saving: absent keeps
+ * the stored value.
+ */
+export type AgencySoftphoneSettingsUpdateRequest =
+  Omit<AgencySoftphoneSettings, 'updated_at' | 'agents_may_override_dnc'>
+  & { agents_may_override_dnc?: boolean };
 
 /**
  * What untagged calls' outcomes follow while the soft phone sets none of its own
@@ -834,6 +857,28 @@ export interface AgencySoftphoneDncListedRefusal extends AgencySoftphoneErrorRes
     /** ISO-8601. */
     created_at: string;
   };
+}
+
+/**
+ * 403 `dnc_override_not_allowed` (SEC1): the number is on the DNC list and the caller may not
+ * call it anyway: they do not hold `agency.supervise`, and the account's
+ * `agents_may_override_dnc` is off. A note does not change it (a client offers none); a
+ * supervisor must place the call. `entry` is what matched, as `dnc_listed` shows it.
+ */
+export interface AgencySoftphoneDncOverrideNotAllowedRefusal extends AgencySoftphoneErrorResponse {
+  code: 'dnc_override_not_allowed';
+  entry: AgencySoftphoneDncListedRefusal['entry'];
+}
+
+/**
+ * 429 `dnc_override_limit_reached` (SEC3): the caller has placed `limit` DNC overrides in this
+ * account in the last `window_hours` hours. Nothing was dialled; another person (a supervisor)
+ * may place the call.
+ */
+export interface AgencySoftphoneDncOverrideLimitRefusal extends AgencySoftphoneErrorResponse {
+  code: 'dnc_override_limit_reached';
+  limit: number;
+  window_hours: number;
 }
 
 /**

@@ -35,6 +35,8 @@ import { refusalCopy } from '../../utils/softphone/refusalCopy';
 import {
   AGENCY_CALL_FIELD_TYPES,
   SOFTPHONE_CALL_FIELDS_MAX,
+  SOFTPHONE_DNC_OVERRIDE_DAILY_MAX,
+  SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS,
   type AgencyCallFieldType,
   type AgencySoftphoneSettings,
 } from '../../types/softphone';
@@ -307,6 +309,37 @@ export default function SoftphoneSettingsPage() {
               </select>
             </div>
             {errors.render('default_caller_id')}
+          </section>
+
+          <section className="card" aria-labelledby="sp-dnc" data-testid="softphone-settings-dnc">
+            <h2 className={styles.cardTitle} id="sp-dnc">
+              Do-not-call list
+            </h2>
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <p className={styles.rowLabel} id="sp-dnc-agents-label">
+                  Agents may call numbers on the do-not-call list
+                </p>
+                <span className={styles.rowHint} id="sp-dnc-agents-hint">
+                  Off: only supervisors and admins can call a number on the list, with a note saying why. On: agents can
+                  too. Each such call is saved with the caller’s name and note, supervisors see an alert for it, and each
+                  person can make at most {SOFTPHONE_DNC_OVERRIDE_DAILY_MAX} in {SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS} hours.
+                </span>
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-labelledby="sp-dnc-agents-label"
+                  aria-describedby="sp-dnc-agents-hint"
+                  checked={draft.agentsMayOverrideDnc}
+                  disabled={!canEdit}
+                  onChange={(e) => update({ agentsMayOverrideDnc: e.target.checked })}
+                  data-testid="softphone-settings-dnc-agents"
+                />
+                {draft.agentsMayOverrideDnc ? 'On' : 'Off'}
+              </label>
+            </div>
           </section>
 
           <section className="card" aria-labelledby="sp-outcomes" data-testid="softphone-settings-outcomes">

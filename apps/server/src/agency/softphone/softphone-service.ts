@@ -16,11 +16,14 @@
  * else `call_not_found`.
  */
 import type WebSocket from 'ws';
+import type { PoolClient } from 'pg';
 import { createChildLogger } from '@magick-agency/observability';
 import { getPool } from '@magick-agency/db';
 import {
   SOFTPHONE_BREAK_REASON,
   SOFTPHONE_BREAK_REASON_LABEL,
+  SOFTPHONE_DNC_OVERRIDE_DAILY_MAX,
+  SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS,
   SOFTPHONE_TAGGABLE_CAMPAIGN_STATUSES,
   type AgencyAgentState,
   type AgencyCallFieldValues,
@@ -58,7 +61,7 @@ import type { DncRegistry } from '../dnc-registry.js';
 import { markDnc } from '../dnc-mark.js';
 import type { StationRegistry } from '../station-registry.js';
 import { submittedCallFields, validateCallFieldValues } from './call-fields.js';
-import { runManualPredial, softphoneCarrier } from './manual-predial.js';
+import { runManualPredial, softphoneCarrier, type ManualDialPlan } from './manual-predial.js';
 import { manualDispositionDecision, prepareManualDisposition, resolveManualCatalog } from './manual-disposition.js';
 import { untaggedOutcomesTemplate } from './untagged-outcomes.js';
 import { promiseZoneFor, resolveDisposition } from '../disposition.js';
@@ -111,8 +114,8 @@ export interface SubmitDispositionRequest {
 
 export interface PlaceCallSuccess {
   call: AgencyManualCall;
-  /** SP1: the override used to place it, for `agency_manual_call.dnc_overridden`. */
-  dncOverride: { note: string; entryId: string } | null;
+  /** SP1: the override used to place it, for `agency_manual_call.dnc_overridden` (`by`: SEC1). */
+  dncOverride: ManualDialPlan['dncOverride'];
   /** SP2: the override used to place it, for `agency_manual_call.hours_overridden`. */
   hoursOverrideNote: string | null;
 }
@@ -257,8 +260,10 @@ export class SoftphoneService {
    * replica); `campaign_required` (no campaign while the account's setting asks for one);
    * `campaign_not_taggable`; `fields_invalid`; then the pre-dial's
    * `override_note_invalid`, `invalid_number`, `caller_id_not_allowed`,
-   * `contact_in_flight`, `outside_calling_hours`, `dnc_listed`, `dnc_unavailable`
-   * (`manual-predial.ts`); `dial_failed` when Redis cannot answer the session claim;
+   * `contact_in_flight`, `outside_calling_hours`, `dnc_override_not_allowed`, `dnc_listed`,
+   * `dnc_unavailable` (`manual-predial.ts`); `dnc_override_limit_reached` (SEC3, counted in the
+   * insert's transaction; `dial_failed` when the count cannot be read); `dial_failed` when Redis
+   * cannot answer the session claim;
    * and from the dial, `concurrency_limit`, `station_unavailable` or `dial_failed` (a
    * bridge refusal this code does not name).
    *
@@ -392,6 +397,16 @@ export class SoftphoneService {
         await client.query('ROLLBACK');
         return refuse(await this.unsettledRefusal(existing));
       }
+      // SEC3: a DNC override is capped per person per account over a rolling window, counted
+      // here under a per-person advisory lock so two overriding dials cannot both pass the cap.
+      // A count that cannot be read refuses the dial (fail closed): nothing has been written.
+      if (plan.dncOverride) {
+        const cap = await this.dncOverrideCap(actor, client);
+        if (cap !== null) {
+          await client.query('ROLLBACK');
+          return refuse(cap);
+        }
+      }
       let contact: { contactId: string; claimed: boolean; priorState: AgencyManualCallRecord['contact_prior_state'] } | null = null;
       if (tag && plan.contact) {
         const claim = await agencyContactRepository.claimForManual(tag.id, plan.contact.id, { client });
@@ -461,6 +476,33 @@ export class SoftphoneService {
       call: await this.wire(fresh ?? call),
       dncOverride: plan.dncOverride,
       hoursOverrideNote: plan.hoursOverrideNote,
+    };
+  }
+
+  /**
+   * SEC3: the refusal for a DNC override past the per-person cap, or null when it is within it.
+   * In `placeCall`'s transaction, before the row is written; a fault reading the count is
+   * `dial_failed` (nothing dialled; the caller rolls back).
+   */
+  private async dncOverrideCap(actor: SoftphoneActor, client: PoolClient): Promise<SoftphoneRefusal | null> {
+    let used: number;
+    try {
+      used = await agencyManualCallRepository.lockAndCountDncOverrides({
+        tenantId: actor.tenantId,
+        accountId: actor.accountId,
+        agentUserId: actor.userId,
+        since: new Date(Date.now() - SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS * 3_600_000),
+      }, { client });
+    } catch (err) {
+      log.error({ err, accountId: actor.accountId }, 'Could not count DNC overrides — the override dial is refused');
+      return { code: 'dial_failed' };
+    }
+    if (used < SOFTPHONE_DNC_OVERRIDE_DAILY_MAX) return null;
+    log.warn({ accountId: actor.accountId, used }, 'DNC override refused: the person has reached the cap');
+    return {
+      code: 'dnc_override_limit_reached',
+      limit: SOFTPHONE_DNC_OVERRIDE_DAILY_MAX,
+      window_hours: SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS,
     };
   }
 
