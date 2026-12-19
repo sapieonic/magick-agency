@@ -21,7 +21,7 @@
     "@fastify/cors": "^11.0.0",
     "@fastify/multipart": "^9.4.0",
     "@fastify/rate-limit": "^10.2.0",
-    "@fastify/websocket": "^11.2.0",
+    "@fastify/websocket": "^11.3.8",
     "@google/genai": "^1.52.0",
     "@magick-agency/contracts": "workspace:*",
     "@magick-agency/db": "workspace:*",
