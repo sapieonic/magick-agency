@@ -3466,8 +3466,8 @@ class StationController extends Notifier<StationView?>
   /// cellular call (IQ51: its pause may not have landed), the socket open and its `ready` in
   /// ([_readyOnThisSocket]), not a predictive campaign (its calls ring for the team, AS21, and
   /// reach the agent answered), the campaign's call tones on (AS24) and Me → Sounds on (read
-  /// last: only when a ring is due). The audio's own interruption (another app or call holding
-  /// the audio) silences the waiting ring in the orchestrator.
+  /// last: only when a ring is due). Not gated on the audio's interruption reports: one may
+  /// never end (a music app's permanent focus loss while idle).
   bool _campaignRingAllowed(_Session s) =>
       !s.hosted.isSoftphone &&
       _foreground &&
