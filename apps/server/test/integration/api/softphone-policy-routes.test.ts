@@ -305,18 +305,29 @@ describe('soft-phone policy over HTTP — real app, real runtime, fake carrier (
 
   // ── 1. The untagged pre-dial (§4.1 step 2) ──────────────────────────────────────────
   it('an untagged dial is refused by a campaign DNC entry of the account, and by a contact live on its campaigns', async () => {
-    const agent = await user(tenant, account, 'agent');
+    // A supervisor: only they may override a DNC hit by default (SEC1); an agent is refused below.
+    const agent = await user(tenant, account, 'account_admin');
     const campaign = await insertAgencyCampaign({ tenant_id: tenant, account_id: account });
     const elsewhere = await insertAgencyCampaign({ tenant_id: tenant, account_id: sibling });
     const { sessionId, station } = await openSoftphone(agent);
 
-    // The row an agent's station mark writes by default: campaign scope, account_id NULL.
+    // A campaign-scoped row (account_id NULL): what a station mark wrote by default before SEC5,
+    // and what one asking for `scope: 'campaign'` still writes.
     await markDnc({ tenantId: tenant, campaignId: campaign.id as string, phoneE164: '+919811300001', reason: 'asked on a campaign call' });
     const refused = await post('/proxy/agency/softphone/calls', agent, { session_id: sessionId, to: '+919811300001' });
     expect(refused.statusCode, refused.body).toBe(409);
     const [entry] = await dncRows('+919811300001');
     expect(refused.json()).toMatchObject({ code: 'dnc_listed', entry: { id: entry.id, scope: 'campaign', reason: 'asked on a campaign call' } });
-    // SP1 holds: the agent may override it with a note, which is stored against that entry.
+    // An agent of the account is refused outright, with the entry (SEC1)…
+    const colleague = await user(tenant, account, 'agent');
+    const theirs = await openSoftphone(colleague);
+    const notAllowed = await post('/proxy/agency/softphone/calls', colleague, {
+      session_id: theirs.sessionId, to: '+919811300001', overrides: { dnc_note: NOTE },
+    });
+    expect(notAllowed.statusCode, notAllowed.body).toBe(403);
+    expect(notAllowed.json()).toMatchObject({ code: 'dnc_override_not_allowed', entry: { id: entry.id, scope: 'campaign' } });
+    expect((await post(`/proxy/agency/sessions/${theirs.sessionId}/leave`, colleague)).statusCode).toBe(200);
+    // …and SP1 holds for the supervisor: an override with a note, stored against that entry.
     const overridden = await placeAndRingOut(agent, sessionId, station, '+919811300001', { overrides: { dnc_note: NOTE } });
     expect(await manualRow(overridden)).toMatchObject({ dnc_override_note: NOTE, dnc_override_entry_id: entry.id });
 
@@ -378,10 +389,10 @@ describe('soft-phone policy over HTTP — real app, real runtime, fake carrier (
     ringOut(await legOf(callId));
     await waitFor('settled frame', () => lastCall(station)?.settled_at);
 
-    // The untagged pre-dial reads it…
+    // The untagged pre-dial reads it (the agent may not override it, SEC1)…
     const again = await post('/proxy/agency/softphone/calls', agent, { session_id: sessionId, to: phone });
-    expect(again.statusCode).toBe(409);
-    expect(again.json()).toMatchObject({ code: 'dnc_listed', entry: { id: rows[0].id, scope: 'account' } });
+    expect(again.statusCode).toBe(403);
+    expect(again.json()).toMatchObject({ code: 'dnc_override_not_allowed', entry: { id: rows[0].id, scope: 'account' } });
     // …and so does every campaign dial of the account (`pre-dial-gates`' scope), never another account's.
     const registry = new DncRegistry();
     expect(await registry.check(tenant, phone, { accountId: account, campaignId: campaign.id as string })).toBe('suppressed');
@@ -590,7 +601,8 @@ describe('soft-phone policy over HTTP — real app, real runtime, fake carrier (
 
   // ── A7: an override note's length is counted in characters, as the CHECK counts it ──
   it('an override note is counted in characters: 9 + an emoji is refused cleanly, 499 + an emoji is stored', async () => {
-    const agent = await user(tenant, account, 'agent');
+    // A supervisor, who may override (SEC1).
+    const agent = await user(tenant, account, 'account_admin');
     const { sessionId, station } = await openSoftphone(agent);
     await getTestPool().query(
       `INSERT INTO dnc_entries (tenant_id, phone_e164, source, reason) VALUES ($1, '+919811300060', 'import', 'listed')`, [tenant]);
