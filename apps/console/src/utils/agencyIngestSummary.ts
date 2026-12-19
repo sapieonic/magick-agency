@@ -67,6 +67,7 @@ export const REJECTION_LABELS: Record<AgencyIngestReasonCode, string> = {
   value_too_large: 'A value is too large',
   row_too_large: 'The row is too large',
   dnc_suppressed: 'On the Do Not Call list',
+  destination_not_allowed: 'A country or number range that may not be called',
 };
 
 /**

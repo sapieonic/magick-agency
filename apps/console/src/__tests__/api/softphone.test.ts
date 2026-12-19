@@ -181,6 +181,42 @@ describe('refusals become typed results', () => {
     expect(result.refusal.window.timezone).toBe('Asia/Kolkata');
     expect(result.refusal.timezone_source).toBe('contact');
     expect(result.refusal.next_open_at).toBe('2026-11-02T03:30:00Z');
+    // A server before SEC11/SEC13: the window closed it, and a note is enough.
+    expect(result.refusal.limit).toBe('window');
+    expect(result.refusal.overridable).toBe(true);
+    expect(result.refusal.ceiling).toBeUndefined();
+  });
+
+  it('outside_calling_hours under the ceiling (SEC11, SEC13) carries the ceiling, which limit closed it and whether a note can override', async () => {
+    mocks.fetch.mockResolvedValue(
+      respond(409, {
+        code: 'outside_calling_hours',
+        message: 'Closed',
+        window: { start: '09:00', end: '20:00', days: [1, 2], timezone: 'Asia/Kolkata' },
+        timezone_source: 'account_default',
+        next_open_at: null,
+        ceiling: { start: '08:00', end: '19:00' },
+        limit: 'ceiling',
+        overridable: false,
+      }),
+    );
+    const result = await place();
+    if (result.ok || result.refusal.code !== 'outside_calling_hours') throw new Error('expected outside_calling_hours');
+    expect(result.refusal).toMatchObject({
+      timezone_source: 'account_default',
+      ceiling: { start: '08:00', end: '19:00' },
+      limit: 'ceiling',
+      overridable: false,
+    });
+  });
+
+  it('destination_not_allowed (SEC14) carries its reason and calling code', async () => {
+    mocks.fetch.mockResolvedValue(
+      respond(403, { code: 'destination_not_allowed', message: 'No', reason: 'country_not_allowed', calling_code: '44' }),
+    );
+    const result = await place();
+    if (result.ok || result.refusal.code !== 'destination_not_allowed') throw new Error('expected destination_not_allowed');
+    expect(result.refusal).toMatchObject({ reason: 'country_not_allowed', calling_code: '44', status: 403 });
   });
 
   it('outcome_pending carries the call that holds the session', async () => {

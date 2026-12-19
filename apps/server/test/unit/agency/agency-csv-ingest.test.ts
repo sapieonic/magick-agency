@@ -11,6 +11,7 @@ import {
   type AgencyIngestRejection,
   type AgencyIngestSummary,
 } from '../../../src/agency/agency-csv-ingest.js';
+import { checkDestination } from '../../../src/dialling-policy/destinations.js';
 
 /**
  * Built against a fixture matrix (cases C1–C19). The module
@@ -984,5 +985,41 @@ describe('batching', () => {
         }),
       ).rejects.toBeInstanceOf(AgencyIngestError);
     });
+  });
+});
+
+// ─── SEC14, SEC15 — the organisation's destination rule at ingest ─────────────
+
+describe('destination: a number the organisation may not call is rejected at ingest', () => {
+  const csv = [
+    'Mobile,Name',
+    '9876543210,Asha', // +91, allowed
+    '+447700900123,Ben', // +44, not allowed
+    '+882123456789,Sat', // international network range, blocked
+    '+919876543211,Ravi',
+  ].join('\n') + '\n';
+  const destination = (e164: string) => checkDestination(e164, ['91']);
+
+  it('rejects each with its own reason, never claiming its key, and imports the rest', async () => {
+    const { summary, contacts, rejections } = await run(csv, { phoneColumn: 'Mobile', defaultCountryCode: '91', destination });
+    expect(contacts.map((c) => c.phone_e164)).toEqual(['+919876543210', '+919876543211']);
+    expect(rejections.map((r) => [r.row_number, r.reason_code, r.raw_value])).toEqual([
+      [3, 'destination_not_allowed', '+447700900123'],
+      [4, 'destination_not_allowed', '+882123456789'],
+    ]);
+    expect(rejections[0]!.reason).toBe(
+      'Your organisation may not call numbers in this country (country code 44), so it cannot be imported. Check the number has the right country code, or delete the row.',
+    );
+    expect(rejections[1]!.reason).toMatch(/^This number is in a premium or international network range/);
+    expect(summary.rejected_by_reason).toEqual({ destination_not_allowed: 2 });
+    expect(summary.accepted + summary.rejected).toBe(summary.rows_read);
+  });
+
+  it('existing +91 uploads are untouched, and without the rule (the preview) nothing is checked', async () => {
+    const indian = 'Mobile\n9876543210\n+919876543211\n09876543212\n';
+    const { summary } = await run(indian, { phoneColumn: 'Mobile', defaultCountryCode: '91', destination });
+    expect(summary).toMatchObject({ accepted: 3, rejected: 0 });
+    const { summary: unchecked } = await run(csv, { phoneColumn: 'Mobile', defaultCountryCode: '91' });
+    expect(unchecked).toMatchObject({ accepted: 4, rejected: 0 });
   });
 });

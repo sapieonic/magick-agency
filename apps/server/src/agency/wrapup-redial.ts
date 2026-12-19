@@ -73,6 +73,7 @@ import type { AgencyDialer } from './agency-dialer.js';
 import type { ClearedDialCommand, DialDispatcher } from './dial-dispatcher.js';
 import type { DncRegistry } from './dnc-registry.js';
 import { evaluatePreDialGates, type PreDialDecision } from './pre-dial-gates.js';
+import { getDiallingPolicyReader } from '../seams/dialling-policy.js';
 import type { DedicatedCallerIdCache } from './pacing/dedicated-caller-ids.js';
 import { RESERVING_MARKER } from './reserved-agent.js';
 import type { StationRegistry } from './station-registry.js';
@@ -116,8 +117,9 @@ export function redialRefusalForGate(decision: PreDialDecision): RedialRefusal |
     case 'dial':
       return null;
     case 'suppress':
-      return decision.gate === 'dnc'
-        ? { code: 'redial_blocked_dnc', message: REDIAL_MESSAGES.dnc }
+      if (decision.gate === 'dnc') return { code: 'redial_blocked_dnc', message: REDIAL_MESSAGES.dnc };
+      return decision.gate === 'destination_not_allowed'
+        ? { code: 'redial_blocked', message: REDIAL_MESSAGES.destination_not_allowed }
         : { code: 'redial_blocked', message: REDIAL_MESSAGES.phone_invalid };
     case 'defer':
       return { code: 'redial_blocked_calling_hours', message: REDIAL_MESSAGES.calling_hours };
@@ -208,7 +210,9 @@ export async function startWrapupRedial(
 
   // ── 4. The pre-dial gates, last of the checks: the clearance they mint is short-lived
   //       (`CLEARANCE_MAX_AGE_MS`) and must survive to the dispatch. ─────────────
-  const gate = await evaluatePreDialGates({ campaign, contact, now: new Date() }, { dnc: deps.dnc });
+  // The tenant's dialling policy (SEC10, SEC14): a read that fails throws, and nothing is dialled.
+  const policy = await getDiallingPolicyReader().forTenant(campaign.tenant_id);
+  const gate = await evaluatePreDialGates({ campaign, contact, now: new Date(), policy }, { dnc: deps.dnc });
   const gateRefusal = redialRefusalForGate(gate);
   if (gateRefusal || gate.action !== 'dial') {
     log.info({ sessionId, attemptId, gate: gate.action === 'dial' ? null : gate.gate }, 'Wrap-up redial refused by the pre-dial gates');

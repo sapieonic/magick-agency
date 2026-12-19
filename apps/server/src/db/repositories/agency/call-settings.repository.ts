@@ -23,6 +23,7 @@ import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { inboundCampaignRowConditions } from './sql-fragments.js';
 import { SOFTPHONE_PLACED_SQL } from './softphone-campaign-sql.js';
+import type { AccountCallingWindow } from '../../../agency/calling-hours.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -33,10 +34,26 @@ export interface AgencyCallSettingsRecord {
   account_id: string;
   require_campaign: boolean;
   require_campaign_since: Date | null;
+  /** SEC13 (0110): an untagged soft-phone call's window and its zone. `HH:MM:SS` as Postgres renders a TIME. */
+  calling_window_start: string;
+  calling_window_end: string;
+  calling_days: number[];
+  default_timezone: string;
   updated_by: string | null;
   created_at: Date;
   updated_at: Date;
 }
+
+/**
+ * An untagged call's window when the account never saved its call settings: the column defaults
+ * of 0110 (the whole day, every day, the home zone): the tenant's calling ceiling alone holds it.
+ */
+export const ACCOUNT_CALLING_WINDOW_DEFAULTS: Readonly<AccountCallingWindow> = Object.freeze({
+  calling_window_start: '00:00:00',
+  calling_window_end: '24:00:00',
+  calling_days: Object.freeze([1, 2, 3, 4, 5, 6, 7]) as unknown as number[],
+  default_timezone: 'Asia/Kolkata',
+});
 
 /** The setting as its readers ask it: on or off, and since when. */
 export interface RequireCampaign {
@@ -71,6 +88,49 @@ export class AgencyCallSettingsRepository {
   async requireCampaign(tenantId: string, accountId: string, db: Db = getPool()): Promise<RequireCampaign> {
     const row = await this.find(tenantId, accountId, db);
     return row?.require_campaign ? { on: true, since: row.require_campaign_since } : { ...REQUIRE_CAMPAIGN_OFF };
+  }
+
+  /**
+   * The account's own calling window (SEC13), read fresh for each untagged dial; the 0110 defaults
+   * when the account has no row. A read that fails throws: no dial on a window that could not be
+   * read.
+   */
+  async callingWindow(tenantId: string, accountId: string, db: Db = getPool()): Promise<AccountCallingWindow> {
+    const row = await this.find(tenantId, accountId, db);
+    if (!row) return { ...ACCOUNT_CALLING_WINDOW_DEFAULTS, calling_days: [...ACCOUNT_CALLING_WINDOW_DEFAULTS.calling_days] };
+    return {
+      calling_window_start: row.calling_window_start,
+      calling_window_end: row.calling_window_end,
+      calling_days: row.calling_days.map(Number),
+      default_timezone: row.default_timezone,
+    };
+  }
+
+  /**
+   * Write the account's calling window (SEC13, `PUT /call-settings` with `calling_window`),
+   * creating the row on the first write with the switch off. Answers the row as stored.
+   */
+  async setCallingWindow(
+    input: { tenantId: string; accountId: string; window: AccountCallingWindow; userId: string },
+    db: Db = getPool(),
+  ): Promise<AgencyCallSettingsRecord> {
+    const { rows } = await db.query<AgencyCallSettingsRecord>(
+      `INSERT INTO agency_call_settings AS s
+              (tenant_id, account_id, calling_window_start, calling_window_end, calling_days, default_timezone, updated_by)
+       VALUES ($1::uuid, $2::uuid, $3::time, $4::time, $5::smallint[], $6, $7::uuid)
+       ON CONFLICT (tenant_id, account_id) DO UPDATE
+         SET calling_window_start = EXCLUDED.calling_window_start,
+             calling_window_end = EXCLUDED.calling_window_end,
+             calling_days = EXCLUDED.calling_days,
+             default_timezone = EXCLUDED.default_timezone,
+             updated_by = EXCLUDED.updated_by
+       RETURNING s.*`,
+      [
+        input.tenantId, input.accountId, input.window.calling_window_start, input.window.calling_window_end,
+        input.window.calling_days, input.window.default_timezone, input.userId,
+      ],
+    );
+    return rows[0]!;
   }
 
   /**

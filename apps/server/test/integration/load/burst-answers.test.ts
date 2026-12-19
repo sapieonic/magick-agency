@@ -17,7 +17,7 @@ vi.mock('@magick-agency/db/connection', async () => {
   return { getPool: () => floorPool() };
 });
 vi.mock('../../../src/config/index.js', () => ({
-  config: { redis: { keyPrefix: '' }, telephony: {} },
+  config: { redis: { keyPrefix: '' }, telephony: {}, dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' } },
 }));
 
 const { createFloorWorld, closeFloorPool, attemptRows, pacingViolations } = await import('./floor-harness.js');

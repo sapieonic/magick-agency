@@ -1,7 +1,9 @@
 import { createChildLogger } from '@magick-agency/observability';
 import type { AgencyCampaignRecord, AgencyContactRecord } from '../db/models/agency.model.js';
 import { AGENT_LEASE_MS } from './agent-state-machine.js';
-import { callingWindowState, nextWindowOpen, resolveCallingWindow } from './calling-hours.js';
+import { callingWindowState, ceilingState, nextWindowOpen, resolveCallingWindow, type CallingCeiling } from './calling-hours.js';
+import { checkDestination, type AllowedCallingCodes } from '../dialling-policy/destinations.js';
+import { reportDestinationRefused } from '../dialling-policy/events.js';
 import { normalizeE164 } from './dnc-registry.js';
 import type { DncRegistry } from './dnc-registry.js';
 import { validateOverrideNoteText } from './contact-overrides.js';
@@ -28,7 +30,9 @@ const log = createChildLogger({ component: 'agency-pre-dial-gates' });
  *
  * ── Gate order, and why it is not a compliance question ─────────────────────
  *
- * Phone validity, then calling hours, then DNC — cheapest first, and no arm of any
+ * Phone validity, then the destination's country and range (SEC14, SEC15), then calling hours
+ * (the campaign's window inside the tenant's calling ceiling, SEC10, SEC11), then DNC — cheapest
+ * first, and no arm of any
  * gate dials, so the order cannot change whether a suppressed number is called.
  * It does change two things worth having:
  *
@@ -90,6 +94,7 @@ export const UNRESOLVABLE_WINDOW_PARK_MS = 60 * 60 * 1000;
 /** Why a gate stopped a dial. Also the metric label, so the set is closed. */
 export type PreDialGate =
   | 'phone_invalid'
+  | 'destination_not_allowed'
   | 'calling_hours'
   | 'calling_hours_unresolvable'
   | 'dnc'
@@ -113,7 +118,7 @@ export type PreDialDecision =
    * let it pass ({@link PreDialGateOptions.callingHoursOverride}). The caller spends it.
    */
   | { action: 'dial'; clearance: PreDialClearance; callingHoursOverridden?: true }
-  | { action: 'suppress'; gate: PreDialGate; suppressedReason: 'dnc' | 'invalid' }
+  | { action: 'suppress'; gate: PreDialGate; suppressedReason: 'dnc' | 'invalid' | 'destination_not_allowed' }
   | { action: 'defer'; gate: PreDialGate; deferUntil: Date }
   | { action: 'halt'; gate: PreDialGate };
 
@@ -126,6 +131,12 @@ export interface PreDialGateInput {
   contact: Pick<AgencyContactRecord, 'id' | 'phone_e164' | 'timezone'>
     & Partial<Pick<AgencyContactRecord, 'override_calling_hours'>>;
   now: Date;
+  /**
+   * The tenant's dialling policy (docs/security.md §1.2), read through the seam
+   * (`getDiallingPolicyReader`). Required, so no dial path can forget it: the calling ceiling
+   * every window is clipped to (SEC10, SEC11) and the countries it may call (SEC14).
+   */
+  policy: { callingCeiling: CallingCeiling; allowedCallingCodes: AllowedCallingCodes };
 }
 
 /**
@@ -135,7 +146,8 @@ export interface PreDialGateInput {
 export interface PreDialGateOptions {
   /**
    * The agent's own dial of one of their contacts (`my-contact-call.ts`, decision CA7/CA8):
-   * a CLOSED calling window passes **only** when the contact holds an unspent calling-hours
+   * a CLOSED calling window passes **only** while the tenant's calling ceiling is open (the
+   * ceiling has no override, SEC10), and only when the contact holds an unspent calling-hours
    * override (`override_calling_hours`, granted by an outcome) **and** `note` is a valid
    * note (trimmed, 10–500 code points). Nothing else changes: phone validity still
    * suppresses, an UNRESOLVABLE window still defers (there is no window to be outside of,
@@ -158,7 +170,7 @@ export async function evaluatePreDialGates(
   deps: { dnc: DncRegistry },
   options: PreDialGateOptions = {},
 ): Promise<PreDialDecision> {
-  const { campaign, contact, now } = input;
+  const { campaign, contact, now, policy } = input;
   let callingHoursOverridden = false;
 
   // ── 1. Is this a number at all ────────────────────────────────────────────
@@ -171,10 +183,21 @@ export async function evaluatePreDialGates(
     return { action: 'suppress', gate: 'phone_invalid', suppressedReason: 'invalid' };
   }
 
+  // ── 1b. May this tenant call this country, this range (SEC14, SEC15) ───────
+  // Terminal for the contact as an unusable phone is: the number will not become callable on
+  // the next tick. A super-admin who later allows the country lets a supervisor retry it
+  // (`destination_not_allowed` is retry-selectable). Reported once per refusal (SEC16).
+  const destination = checkDestination(contact.phone_e164, policy.allowedCallingCodes);
+  if (!destination.ok) {
+    reportDestinationRefused({ tenantId: campaign.tenant_id, accountId: campaign.account_id, path: 'pre_dial' }, destination);
+    return { action: 'suppress', gate: 'destination_not_allowed', suppressedReason: 'destination_not_allowed' };
+  }
+
   // ── 2. Calling hours, in the contact's own timezone ──────────────────
   // Before DNC because it is free, and because it keeps an out-of-hours campaign
-  // deferring cleanly instead of halting when the DNC read fails.
-  const window = resolveCallingWindow(campaign, contact);
+  // deferring cleanly instead of halting when the DNC read fails. The window is the
+  // campaign's clipped to the tenant's calling ceiling (SEC11): nothing widens the ceiling.
+  const window = resolveCallingWindow(campaign, contact, policy.callingCeiling);
   if (window.contactTimezoneRejected) {
     // Not an error — the campaign default applies — but it means an ingest
     // mapping is producing junk, and the alternative symptom is calls at the
@@ -193,7 +216,8 @@ export async function evaluatePreDialGates(
       deferUntil: new Date(now.getTime() + UNRESOLVABLE_WINDOW_PARK_MS),
     };
   }
-  if (state === 'closed' && hoursOverrideApplies(contact, options)) {
+  // The override reopens only the campaign's own window: outside the ceiling it never applies.
+  if (state === 'closed' && ceilingState(window, now) === 'open' && hoursOverrideApplies(contact, options)) {
     // Not a pass: DNC below still runs, and fails closed.
     callingHoursOverridden = true;
   } else if (state === 'closed') {

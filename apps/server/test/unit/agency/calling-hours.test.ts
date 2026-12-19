@@ -132,20 +132,20 @@ describe('the contact timezone decides, not the campaign', () => {
     // and 01:00 in New York. An implementation that evaluated the campaign's
     // zone, or the server's, dials a real person at one in the morning and every
     // configuration screen still reads 09:00–20:00.
-    const window = resolveCallingWindow(CAMPAIGN, { timezone: 'America/New_York' });
+    const window = resolveCallingWindow(CAMPAIGN, { timezone: 'America/New_York' }, null);
     expect(window.timezone).toBe('America/New_York');
     expect(window.timezoneSource).toBe('contact');
     expect(callingWindowState(window, at('2026-08-11T05:00:00Z'))).toBe('closed');
 
     // Same instant, same campaign, a contact in the campaign's own zone: open.
     // The pair is what shows the zone is doing the work rather than the clock.
-    const local = resolveCallingWindow(CAMPAIGN, { timezone: null });
+    const local = resolveCallingWindow(CAMPAIGN, { timezone: null }, null);
     expect(local.timezoneSource).toBe('campaign_default');
     expect(callingWindowState(local, at('2026-08-11T05:00:00Z'))).toBe('open');
   });
 
   it('defers the New York contact to 09:00 New York time, not 09:00 IST', () => {
-    const window = resolveCallingWindow(CAMPAIGN, { timezone: 'America/New_York' });
+    const window = resolveCallingWindow(CAMPAIGN, { timezone: 'America/New_York' }, null);
     // Tue 09:00 EDT = 13:00Z. 09:00 IST would have been 03:30Z — six and a half
     // hours earlier, i.e. 23:30 the previous night for this customer.
     expect(nextWindowOpen(window, at('2026-08-11T05:00:00Z'))?.toISOString())
@@ -155,7 +155,7 @@ describe('the contact timezone decides, not the campaign', () => {
   it('falls back to the campaign default for an unusable contact zone, and says so', () => {
     // Absent or unusable ⇒ the campaign default. An unparseable value from a
     // mapped CSV column is not an excuse to infer one from the phone number.
-    const window = resolveCallingWindow(CAMPAIGN, { timezone: 'Mars/Olympus_Mons' });
+    const window = resolveCallingWindow(CAMPAIGN, { timezone: 'Mars/Olympus_Mons' }, null);
     expect(window.timezone).toBe('Asia/Kolkata');
     expect(window.timezoneSource).toBe('campaign_default');
     // Flagged, because the alternative symptom is calls at the wrong local time
@@ -165,14 +165,14 @@ describe('the contact timezone decides, not the campaign', () => {
 
   it('does not flag an absent contact zone as a rejection', () => {
     // The common case — no mapped column at all — must not look like bad data.
-    expect(resolveCallingWindow(CAMPAIGN, { timezone: null }).contactTimezoneRejected).toBe(false);
-    expect(resolveCallingWindow(CAMPAIGN, { timezone: '  ' }).contactTimezoneRejected).toBe(false);
+    expect(resolveCallingWindow(CAMPAIGN, { timezone: null }, null).contactTimezoneRejected).toBe(false);
+    expect(resolveCallingWindow(CAMPAIGN, { timezone: '  ' }, null).contactTimezoneRejected).toBe(false);
   });
 
   it('reports unresolvable when the campaign default is unusable too', () => {
     // Nothing left to fall back to. `unresolvable`, never `open`.
     const window = resolveCallingWindow(
-      { ...CAMPAIGN, default_timezone: 'Not/AZone' }, { timezone: null },
+      { ...CAMPAIGN, default_timezone: 'Not/AZone' }, { timezone: null }, null,
     );
     expect(callingWindowState(window, at('2026-08-11T05:00:00Z'))).toBe('unresolvable');
     expect(nextWindowOpen(window, at('2026-08-11T05:00:00Z'))).toBeNull();
@@ -189,7 +189,7 @@ describe('the contact timezone decides, not the campaign', () => {
 
     for (const abbrev of ['EST', 'IST', 'GMT', 'EST5EDT']) {
       expect(isUsableTimezone(abbrev)).toBe(false);
-      const window = resolveCallingWindow(CAMPAIGN, { timezone: abbrev });
+      const window = resolveCallingWindow(CAMPAIGN, { timezone: abbrev }, null);
       expect(window.timezone).toBe('Asia/Kolkata');
       expect(window.contactTimezoneRejected).toBe(true);
     }

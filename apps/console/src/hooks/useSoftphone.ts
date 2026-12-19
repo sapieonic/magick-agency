@@ -61,7 +61,7 @@ import {
   type OverrideDescription,
   type OverrideKind,
 } from '../utils/softphone/overrides';
-import { refusalCopy, SOFTPHONE_REFUSAL_COPY } from '../utils/softphone/refusalCopy';
+import { destinationRefusalLine, hoursRefusalLine, refusalCopy, SOFTPHONE_REFUSAL_COPY } from '../utils/softphone/refusalCopy';
 import { RingbackTone } from '../utils/softphone/ringback';
 import type { ServerClock } from './useServerClock';
 import { useLatestRef } from './useLatestRef';
@@ -822,6 +822,12 @@ export function useSoftphone(options: UseSoftphoneOptions): SoftphoneState {
         });
         return;
       case 'outside_calling_hours':
+        if (refusal.overridable === false || refusal.limit === 'ceiling') {
+          // SEC11, SEC13: no "Call anyway" for this caller (the ceiling, or an agent).
+          setOverridePrompt(null);
+          setDialError(hoursRefusalLine(refusal));
+          return;
+        }
         setOverridePrompt({
           kind: 'hours',
           refusal,
@@ -842,6 +848,10 @@ export function useSoftphone(options: UseSoftphoneOptions): SoftphoneState {
       case 'contact_in_flight':
         setOverridePrompt(null);
         setDialError(SOFTPHONE_REFUSAL_COPY.contact_in_flight);
+        return;
+      case 'destination_not_allowed':
+        setOverridePrompt(null);
+        setDialError(destinationRefusalLine(refusal));
         return;
       case 'fields_invalid':
         // The details typed before Call are on screen: mark the ones the server

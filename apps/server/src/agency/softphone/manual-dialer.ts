@@ -91,6 +91,10 @@ export function manualDialFailureFor(err: unknown): ManualDialFailure {
     // the route answers 423 with the refusal body every other held write gets.
     case 'tenant_read_only':
       return 'tenant_read_only';
+    // SEC12: the bridge's bottom guard on where and when. The pre-dial answers both first, with
+    // their fields; a policy a super admin changed between the two is refused here.
+    case 'dial_policy':
+      return refusal.code === 'destination_not_allowed' ? 'destination_not_allowed' : 'outside_calling_hours';
     default:
       return 'dial_failed';
   }
@@ -158,7 +162,11 @@ export type ManualDialFailure =
   | 'station_unavailable'
   | 'carrier_account_unavailable'
   | 'dial_failed'
-  | 'tenant_read_only';
+  | 'tenant_read_only'
+  // The bridge's bottom guard on where and when (docs/security.md SEC12): the pre-dial refuses
+  // these first, so only a policy changed between the two lands here.
+  | 'destination_not_allowed'
+  | 'outside_calling_hours';
 
 export class ManualDialer {
   /** manualCallId → the call, from the dial until its `ended` is handled. */
@@ -280,7 +288,13 @@ export class ManualDialer {
    */
   async dial(
     call: AgencyManualCallRecord,
-    opts: { socket: WebSocket; provider?: string; telephonyCredentialId?: string | null },
+    opts: {
+      socket: WebSocket;
+      provider?: string;
+      telephonyCredentialId?: string | null;
+      /** SEC12: the zone the pre-dial read the call's window in, for the bridge's own ceiling check. */
+      customerTimezone?: string | null;
+    },
   ): Promise<{ ok: true } | { ok: false; failure: ManualDialFailure }> {
     // Registered before the first await: a hang-up (or the reconnect, or the orphan
     // sweep's live set) arriving while the priors load must find the call.
@@ -340,6 +354,7 @@ export class ManualDialer {
         initiatedBy: call.session_id,
         browserSocket: opts.socket,
         correlation: { kind: 'manual', manualCallId: call.id },
+        ...(opts.customerTimezone ? { customerTimezone: opts.customerTimezone } : {}),
         // Answer-anchored for a manual leg (the bridge's rule): 0 while ringing, the
         // deferred-hangup window once the customer is on the line.
         browserCloseGraceMs: DEFERRED_HANGUP_MS,

@@ -11,6 +11,8 @@ import { warnOfEnvDefaultsPastPolicy } from '../feature-flags/flag-policies.js';
 import { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
 import { initTenantAccessService } from '../tenant-access/index.js';
 import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { setDiallingPolicyReader } from '../seams/dialling-policy.js';
+import { getDiallingPolicyService } from '../dialling-policy/dialling-policy.service.js';
 
 /**
  * The platform's background work:
@@ -44,6 +46,9 @@ import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
  *     served before the holds are known. The boot load is allowed to throw: a process that cannot
  *     read the holds does not start. It then reloads every 30 s; its timer stops in this stop.
  *
+ *  7. The tenants' dialling policies (docs/security.md SEC12): the process's
+ *     `DiallingPolicyService` is registered on `seams/dialling-policy.ts` right after the holds.
+ *
  * Returns a stop function the process awaits on shutdown.
  */
 export async function startPlatform(ctx: AppContext): Promise<() => Promise<void>> {
@@ -56,6 +61,9 @@ export async function startPlatform(ctx: AppContext): Promise<() => Promise<void
   await tenantAccess.load();
   tenantAccess.start();
   setTenantAccessGate(tenantAccess);
+  // The tenants' dialling policies (docs/security.md SEC12): registered before any dial path can
+  // ask, as the holds are. Read on demand and cached per tenant; nothing to load or stop.
+  setDiallingPolicyReader(getDiallingPolicyService());
 
   let subscriber: Redis | null = null;
 

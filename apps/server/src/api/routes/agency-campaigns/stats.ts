@@ -24,7 +24,9 @@ import type {
   AgencyPredictiveOneToOneReason,
   AgencyPredictiveToday,
 } from '@magick-agency/contracts/agency';
-import { resolveCallingWindow, callingWindowState, nextWindowOpen } from '../../../agency/calling-hours.js';
+import { resolveCallingWindow, callingWindowState, nextWindowOpen, type CallingCeiling } from '../../../agency/calling-hours.js';
+import { getDiallingPolicyReader } from '../../../seams/dialling-policy.js';
+import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import {
   CAMPAIGN_STATS_FRESH_HEADER,
@@ -79,13 +81,15 @@ function bestEffort<T>(dependency: string, read: () => T | Promise<T>, fallback:
 function evaluateCallingHours(
   campaign: AgencyCampaignRecord,
   pendingByTimezone: Array<{ timezone: string | null; count: number }>,
+  ceiling: CallingCeiling,
 ): { outsideCallingHours: number; nextWindowOpensAt: Date | null } {
   const now = new Date();
   let outside = 0;
   let soonest: Date | null = null;
 
   for (const group of pendingByTimezone) {
-    const window = resolveCallingWindow(campaign, { timezone: group.timezone });
+    // Inside the tenant's calling ceiling (SEC11), as the pre-dial gate reads it.
+    const window = resolveCallingWindow(campaign, { timezone: group.timezone }, ceiling);
     if (callingWindowState(window, now) === 'open') continue;
     outside += group.count;
     const opens = nextWindowOpen(window, now);
@@ -260,7 +264,14 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
     }
     const concurrencyLimit = limitRead ?? 0;
 
-    const { outsideCallingHours, nextWindowOpensAt } = evaluateCallingHours(campaign, health.pendingByTimezone);
+    // The tenant's calling ceiling (SEC11). A figure on the strip, not a dial: a policy that cannot
+    // be read is answered with the platform's ceiling, as the rest of this payload degrades.
+    const ceiling = await getDiallingPolicyReader().forTenant(campaign.tenant_id)
+      .then((p) => p.callingCeiling, (err: unknown) => {
+        log.warn({ err, dependency: 'dialling.policy' }, 'Campaign stats dependency degraded — serving fallback');
+        return { ...AGENCY_PLATFORM_CALLING_CEILING };
+      });
+    const { outsideCallingHours, nextWindowOpensAt } = evaluateCallingHours(campaign, health.pendingByTimezone, ceiling);
 
     // Annotated, not inferred. An un-annotated spread widens to whatever the
     // repository happens to return, so the response could silently omit fields the

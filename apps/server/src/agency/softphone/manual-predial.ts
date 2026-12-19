@@ -11,6 +11,10 @@
  *     (`+44 (0)20…`), then `normalizePhoneToE164` with the default region (the
  *     ingest's normaliser), then the dial-time canonical form (`normalizeE164`), else
  *     `invalid_number`.
+ *     Then where it goes (docs/security.md SEC14, SEC15): a number in a blocked
+ *     international-network or premium range, or in a country the tenant may not call, is
+ *     `destination_not_allowed` with its calling code, no override. The bridge refuses such a
+ *     leg too (SEC12); this answers first, in words.
  *  3. The caller ID, in the allowed set: tagged, the campaign's `caller_ids`
  *     (`usableCallerIds`, the pacing engine's definition); untagged, the account's
  *     assigned numbers (`findAvailableForAccount`). Not allowed → `caller_id_not_allowed`
@@ -44,11 +48,17 @@
  *     caller's own contacts are fine, and so is any contact of a `pool` or
  *     `preferred` campaign: the soft phone is a manual dial by number, and only
  *     `strict` promises an agent that nobody else calls their contacts.
- *  5. Tagged only — the calling window, in the matched contact's timezone, else
- *     the campaign default (`resolveCallingWindow`): closed → `outside_calling_hours`
- *     with the window and its next opening, unless `hours_note` overrides it. A
- *     window that cannot be evaluated (an unusable timezone) is closed with no
- *     next opening — overridable like any closed window.
+ *  5. The calling window, tagged OR untagged (docs/security.md SEC11, SEC13; SP2 superseded in
+ *     part): tagged, the campaign's, in the matched contact's timezone, else the campaign default
+ *     (`resolveCallingWindow`); untagged, the account's own window in its zone
+ *     (`resolveAccountCallingWindow`). Either is intersected with the tenant's calling ceiling
+ *     (SEC10). Closed → `outside_calling_hours` with the window, the ceiling, which of them
+ *     closed it (`limit`), whether this caller may override it (`overridable`) and the next
+ *     opening. `hours_note` places it only when the CEILING is open and the actor supervises: an
+ *     agent's note is `hours_override_not_allowed`, and outside the ceiling no note helps (the
+ *     refusal again, `overridable: false`). A window that cannot be evaluated (an unusable
+ *     timezone) is closed with no next opening, and its ceiling cannot be read either: not
+ *     overridable (fail closed).
  *  6. DNC: `DncRegistry.checkEntry`, one read. Tagged: tenant, account and the tag,
  *     as the tag's own dials check. Untagged: tenant, account, and a campaign-scoped
  *     entry of ANY campaign of the account (the default scope of an agent's station
@@ -70,7 +80,16 @@ import {
 import type { AgencyCampaignRecord, AgencyContactRecord } from '../../db/models/agency.model.js';
 import { normalizePhoneToE164 } from '../../utils/phone-normalizer.js';
 import { normalizeE164, type DncRegistry } from '../dnc-registry.js';
-import { callingWindowState, nextWindowOpen, resolveCallingWindow } from '../calling-hours.js';
+import {
+  ceilingState,
+  callingWindowState,
+  nextWindowOpen,
+  resolveAccountCallingWindow,
+  resolveCallingWindow,
+  type AccountCallingWindow,
+  type CallingCeiling,
+} from '../calling-hours.js';
+import { checkDestination, type AllowedCallingCodes } from '../../dialling-policy/destinations.js';
 import {
   NO_DEDICATED_CALLER_IDS,
   resolveCallerId,
@@ -90,6 +109,17 @@ export interface ManualDialPlan {
   dncOverride: { note: string; entryId: string } | null;
   /** SP2: the trimmed note. */
   hoursOverrideNote: string | null;
+  /** SEC12: the zone the call's window and ceiling were read in, for the bridge's own ceiling check. */
+  windowTimezone: string;
+  /**
+   * SEC12: the call's window as step 5 read it, for the refusal the soft phone answers when the
+   * bridge's own ceiling check refuses the leg after all (a policy changed between the two).
+   */
+  window: {
+    window: { start: string; end: string; days: number[]; timezone: string };
+    timezone_source: 'contact' | 'campaign_default' | 'account_default';
+    ceiling: CallingCeiling;
+  };
   recordingRequested: boolean;
   analysisProfileId: string | null;
 }
@@ -111,8 +141,15 @@ export interface ManualPredialInput {
   allowRecording: boolean;
   overrides?: { dnc_note?: unknown; hours_note?: unknown } | null;
   now: Date;
-  /** Who is dialling: the owner check of a `strict` tag (step 4) reads both. */
+  /**
+   * Who is dialling: the owner check of a `strict` tag (step 4) reads both, and an hours note
+   * (step 5) is a supervisor's only (SEC13).
+   */
   actor: { userId: string; supervise: boolean };
+  /** The tenant's dialling policy (SEC10, SEC14): its calling ceiling and the countries it may call. */
+  policy: { callingCeiling: CallingCeiling; allowedCallingCodes: AllowedCallingCodes };
+  /** Untagged calls: the account's own calling window (`agency_call_settings`, SEC13). */
+  accountWindow: AccountCallingWindow;
 }
 
 export interface ManualPredialDeps {
@@ -292,6 +329,11 @@ export async function runManualPredial(
   // 2. The number.
   const destinationE164 = normalizeDialledNumber(input.to, input.defaultCountryCode);
   if (!destinationE164) return { ok: false, refusal: { code: 'invalid_number' } };
+  // Where it goes (SEC14, SEC15): no override.
+  const destination = checkDestination(destinationE164, input.policy.allowedCallingCodes);
+  if (!destination.ok) {
+    return { ok: false, refusal: { code: 'destination_not_allowed', reason: destination.reason, calling_code: destination.callingCode } };
+  }
 
   // Tagged: the roster match and the tag's dedicated caller IDs, read together. The match's
   // owner decides step 3's caller ID (DN4); its refusal is answered in step 4's place.
@@ -338,26 +380,10 @@ export async function runManualPredial(
     return { ok: false, refusal: { code: 'contact_assigned_elsewhere' } };
   }
 
-  // 5. The calling window (tagged).
-  let hoursOverrideNote: string | null = null;
-  if (input.tag) {
-    const window = resolveCallingWindow(input.tag, { timezone: contact?.timezone ?? null });
-    if (callingWindowState(window, input.now) !== 'open') {
-      if (hoursNote.note === null) {
-        const next = nextWindowOpen(window, input.now);
-        return {
-          ok: false,
-          refusal: {
-            code: 'outside_calling_hours',
-            window: { start: window.start, end: window.end, days: [...window.days], timezone: window.timezone },
-            timezone_source: window.timezoneSource,
-            next_open_at: next ? next.toISOString() : null,
-          },
-        };
-      }
-      hoursOverrideNote = hoursNote.note;
-    }
-  }
+  // 5. The calling window, tagged or not, under the tenant's ceiling (SEC11, SEC13).
+  const step5 = callingWindowStep(input, contact, hoursNote.note);
+  if (!step5.ok) return step5;
+  const hoursOverrideNote = step5.overrideNote;
 
   // 6. DNC. Fails closed, and the failure has no override.
   let dncOverride: ManualDialPlan['dncOverride'] = null;
@@ -396,9 +422,53 @@ export async function runManualPredial(
       contact,
       dncOverride,
       hoursOverrideNote,
+      windowTimezone: step5.timezone,
+      window: step5.window,
       recordingRequested: input.allowRecording
         && (input.tag ? input.tag.record_calls === true : input.settings.record_calls === true),
       analysisProfileId: manualAnalysisProfileId(input.tag, input.settings),
+    },
+  };
+}
+
+/**
+ * Step 5 (SEC11, SEC13): the call's window, under the tenant's calling ceiling. Open → no note
+ * used. Closed only by the window (the ceiling open) → a supervisor's note places it; an agent's
+ * note is `hours_override_not_allowed`. Closed by the ceiling, or unreadable → refused whatever
+ * note came: nothing widens the ceiling.
+ */
+function callingWindowStep(
+  input: ManualPredialInput,
+  contact: AgencyContactRecord | null,
+  note: string | null,
+): { ok: true; overrideNote: string | null; timezone: string; window: ManualDialPlan['window'] } | Refused {
+  const ceiling = input.policy.callingCeiling;
+  const window = input.tag
+    ? resolveCallingWindow(input.tag, { timezone: contact?.timezone ?? null }, ceiling)
+    : resolveAccountCallingWindow(input.accountWindow, ceiling);
+  const read: ManualDialPlan['window'] = {
+    window: { start: window.start, end: window.end, days: [...window.days], timezone: window.timezone },
+    timezone_source: window.timezoneSource,
+    ceiling: { start: ceiling.start, end: ceiling.end },
+  };
+  if (callingWindowState(window, input.now) === 'open') return { ok: true, overrideNote: null, timezone: window.timezone, window: read };
+  const limit = ceilingState(window, input.now) === 'open' ? 'window' as const : 'ceiling' as const;
+  const overridable = limit === 'window' && input.actor.supervise;
+  if (note !== null) {
+    if (overridable) return { ok: true, overrideNote: note, timezone: window.timezone, window: read };
+    if (limit === 'window') return { ok: false, refusal: { code: 'hours_override_not_allowed' } };
+  }
+  const next = nextWindowOpen(window, input.now);
+  return {
+    ok: false,
+    refusal: {
+      code: 'outside_calling_hours',
+      window: { start: window.start, end: window.end, days: [...window.days], timezone: window.timezone },
+      timezone_source: window.timezoneSource,
+      next_open_at: next ? next.toISOString() : null,
+      ceiling: { start: ceiling.start, end: ceiling.end },
+      limit,
+      overridable,
     },
   };
 }

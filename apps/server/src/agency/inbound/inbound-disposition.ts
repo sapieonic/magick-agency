@@ -86,6 +86,7 @@ import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
 import { INBOUND_LAPSE_SETTLEMENT, inboundContactSettlement } from './inbound-settlement.js';
 import type { InboundAgentViewsMemo, InboundConnector } from './inbound-connector.js';
 import { callbackBookerOf } from '../call-later.js';
+import { callingCeilingForDisplay } from '../../seams/dialling-policy.js';
 
 const log = createChildLogger({ component: 'agency-inbound-calls' });
 
@@ -331,6 +332,8 @@ export class InboundCallService {
     const followUpAt = promiseFollowUpAt(entry, promise, promiseZone);
     const { decision, nextAttemptAt } = manualDispositionDecision({
       entry, now, callbackAt: callbackAt ?? followUpAt, placed: false, contact, tag,
+      // The follow-up callback is an outbound call: inside the tenant's calling ceiling (SEC10).
+      ceiling: await callingCeilingForDisplay(row.tenant_id),
     });
     const settlement = inboundContactSettlement(entry, decision, nextAttemptAt, { followUp: followUpAt !== null });
     // Agent station (BE-3): a call-later the agent who answered books on this call is theirs, as on

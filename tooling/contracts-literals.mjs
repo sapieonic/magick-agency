@@ -297,9 +297,19 @@ const VOCABULARIES = {
     'agency/softphone.ts#AgencyManualCallListQuery.status',
     () => fieldUnion('agency/softphone.ts', 'AgencyManualCallListQuery', 'status'),
   ],
+  // The refusal's `timezone_source`, `limit` and a destination refusal's `reason` are typed by
+  // these lists (docs/security.md SEC11, SEC13, SEC14).
   hours_timezone_sources: [
-    'agency/softphone.ts#AgencySoftphoneOutsideHoursRefusal.timezone_source',
-    () => fieldUnion('agency/softphone.ts', 'AgencySoftphoneOutsideHoursRefusal', 'timezone_source'),
+    'agency/softphone.ts#AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES',
+    () => constList('agency/softphone.ts', 'AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES'),
+  ],
+  hours_limits: [
+    'agency/softphone.ts#AGENCY_CALLING_HOURS_LIMITS',
+    () => constList('agency/softphone.ts', 'AGENCY_CALLING_HOURS_LIMITS'),
+  ],
+  destination_refusal_reasons: [
+    'agency/softphone.ts#AGENCY_DESTINATION_REFUSAL_REASONS',
+    () => constList('agency/softphone.ts', 'AGENCY_DESTINATION_REFUSAL_REASONS'),
   ],
   call_availabilities: [
     'api/agency/attempt-call.ts#AgencyCallAvailability',

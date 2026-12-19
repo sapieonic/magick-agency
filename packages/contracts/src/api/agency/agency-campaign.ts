@@ -91,7 +91,9 @@ export type AgencyIngestReasonCode =
   | 'ragged_row'
   | 'value_too_large'
   | 'row_too_large'
-  | 'dnc_suppressed';
+  | 'dnc_suppressed'
+  /** SEC14, SEC15: a number in a country the organisation may not call, or in a blocked range. */
+  | 'destination_not_allowed';
 
 /**
  * Why a row was skipped rather than rejected (IM3): nothing is wrong with it, the

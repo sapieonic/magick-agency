@@ -39,6 +39,7 @@ import {
 // module — see its header.
 import { renderSelectionSummary } from '@magick-agency/domain/retry-summary';
 import { getTenantAccessGate } from '../../../seams/tenant-access-gate.js';
+import { callingCeilingForDisplay } from '../../../seams/dialling-policy.js';
 import { sendTenantAccessRefusal } from '../../../tenant-access/request-gate.js';
 
 const log = createChildLogger({ component: 'agency-routes' });
@@ -318,8 +319,13 @@ export async function resolveCallbackDialTime(
   contactId: string,
   requestedAt: Date,
 ): Promise<Date> {
-  const contact = await agencyContactRepository.findById(contactId).catch(() => null);
-  const window = resolveCallingWindow(campaign, { timezone: contact?.timezone ?? null });
+  const [contact, ceiling] = await Promise.all([
+    agencyContactRepository.findById(contactId).catch(() => null),
+    // Inside the tenant's calling ceiling (SEC11): a callback booked for 9 PM is dialled at the
+    // ceiling's next opening, not left for the gate to defer.
+    callingCeilingForDisplay(campaign.tenant_id),
+  ]);
+  const window = resolveCallingWindow(campaign, { timezone: contact?.timezone ?? null }, ceiling);
   return scheduleCallbackInWindow(window, requestedAt);
 }
 

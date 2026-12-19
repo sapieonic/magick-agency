@@ -66,6 +66,8 @@ import type { AgencyDialer } from './agency-dialer.js';
 import type { DialDispatcher } from './dial-dispatcher.js';
 import type { DncRegistry } from './dnc-registry.js';
 import { evaluatePreDialGates } from './pre-dial-gates.js';
+import { ceilingState, resolveCallingWindow } from './calling-hours.js';
+import { getDiallingPolicyReader } from '../seams/dialling-policy.js';
 import type { DedicatedCallerIdCache } from './pacing/dedicated-caller-ids.js';
 import { queuedBreakReleaseOf, RESERVING_MARKER, returnReservedAgent } from './reserved-agent.js';
 import type { StationRegistry } from './station-registry.js';
@@ -204,8 +206,11 @@ export async function startMyContactCall(
   const note = input.overrideNote === undefined || input.overrideNote === null
     ? null
     : validateOverrideNoteText(input.overrideNote);
+  // The tenant's dialling policy (SEC10, SEC14): a read that fails throws, and nothing is dialled.
+  const policy = await getDiallingPolicyReader().forTenant(campaign.tenant_id);
+  const now = new Date();
   const gate = await evaluatePreDialGates(
-    { campaign, contact, now: new Date() },
+    { campaign, contact, now, policy },
     { dnc: deps.dnc },
     { callingHoursOverride: { note } },
   );
@@ -216,7 +221,9 @@ export async function startMyContactCall(
     case 'halt':
       return refuse(503, 'dnc_unavailable');
     case 'defer':
-      if (gate.gate === 'calling_hours' && contact.override_calling_hours && note === null) {
+      // Outside the tenant's calling ceiling the override never applies (SEC10), so no note is asked for.
+      if (gate.gate === 'calling_hours' && contact.override_calling_hours && note === null
+        && ceilingState(resolveCallingWindow(campaign, contact, policy.callingCeiling), now) === 'open') {
         // The override is there to spend, but not without the agent's reason for it.
         return refuse(400, 'override_note_invalid', { min: AGENCY_OVERRIDE_NOTE_MIN, max: AGENCY_OVERRIDE_NOTE_MAX });
       }

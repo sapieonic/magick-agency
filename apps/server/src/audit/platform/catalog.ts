@@ -324,6 +324,13 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // and never who: those are on the `super_admin_audit_log` row (`tenant_access_set`,
   // `tenant_access_restored`). Written in the same transaction as the `tenant_access` change.
   'tenant.access_changed',
+  // Where calls may go (docs/security.md SEC16): a call refused because of its destination (the
+  // built-in block of international-network and premium ranges, or a country the tenant has not
+  // allowed), and the tenant's first call to a country other than the home one. The SYSTEM actor,
+  // filed under the tenant and, when known, the account (`resource_type` `tenant`); `details`
+  // carry `{ calling_code, reason?, path, user_id? }`: the country code and never the number.
+  'dialling.destination_refused',
+  'dialling.first_foreign_destination',
 ] as const;
 
 export type PlatformAuditAction = (typeof PLATFORM_AUDIT_ACTIONS)[number];

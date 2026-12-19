@@ -30,6 +30,9 @@ import { publishPacingInvalidation } from './pacing/invalidation-bus.js';
 import { publishCacheInvalidation } from '../cache/cache-invalidation.js';
 import { CAMPAIGN_STATS_CACHE } from './campaign-stats-reads.js';
 import { auditRosterUploadEndedById } from './agency-ingest-audit.js';
+import { getDiallingPolicyReader } from '../seams/dialling-policy.js';
+import { checkDestination, type DestinationRefusalReason } from '../dialling-policy/destinations.js';
+import { reportIngestDestinationRefusals } from '../dialling-policy/events.js';
 
 const log = createChildLogger({ component: 'agency-ingest-service' });
 
@@ -388,6 +391,24 @@ export class AgencyIngestService {
 
       await agencyIngestJobRepository.markRunning(job.id, null, contentLength);
 
+      // SEC14, SEC15: the organisation's allowed countries, read once for the run (a check and
+      // the import it previews each read them as they stand when that job begins). A read that
+      // fails throws, and the job fails rather than import numbers nobody checked.
+      const { allowedCallingCodes } = await getDiallingPolicyReader().forTenant(job.tenant_id);
+      const destinationRefusals = new Map<
+        string,
+        { reason: DestinationRefusalReason; callingCode: string | null; rows: number }
+      >();
+      const destination = (phoneE164: string) => {
+        const verdict = checkDestination(phoneE164, allowedCallingCodes);
+        if (verdict.ok) return verdict;
+        const tallyKey = `${verdict.reason}:${verdict.callingCode ?? ''}`;
+        const tally = destinationRefusals.get(tallyKey);
+        if (tally) tally.rows += 1;
+        else destinationRefusals.set(tallyKey, { reason: verdict.reason, callingCode: verdict.callingCode, rows: 1 });
+        return verdict;
+      };
+
       const summary: AgencyIngestSummary = await ingestAgencyCsv({
         source: body,
         phoneColumn: job.phone_column,
@@ -399,6 +420,7 @@ export class AgencyIngestService {
         ...(job.dedupe_columns?.length ? { dedupeColumns: job.dedupe_columns } : {}),
         batchSize: AGENCY_INGEST_BATCH_SIZE,
         screen,
+        destination,
 
         onBatch: async (contacts, streamProgress) => {
           progress.rows_read = streamProgress.rows_read;
@@ -567,6 +589,12 @@ export class AgencyIngestService {
           { err, jobId: job.id, campaignId },
           'Could not write the rejected- or skipped-rows export — completing the job anyway, the roster is already applied',
         );
+      }
+
+      // SEC16: one audit row per (reason, country) for the run, not one per row. A check
+      // (`dry_run`) reports nothing: the import it previews reports the same rows.
+      if (!job.dry_run && destinationRefusals.size > 0) {
+        reportIngestDestinationRefusals({ tenantId: job.tenant_id, accountId: job.account_id ?? null }, destinationRefusals);
       }
 
       await agencyIngestJobRepository.complete(job.id, {

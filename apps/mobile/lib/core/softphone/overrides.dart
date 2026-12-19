@@ -179,9 +179,12 @@ SoftphoneOverridePrompt describeHoursRefusal(
       ),
       SoftphoneFact(
         label: 'Timezone',
-        value: refusal.timezoneSource == HoursTimezoneSource.contact
-            ? '${window.timezone} — the customer’s, from the roster'
-            : '${window.timezone} — the campaign’s default; this number isn’t on the roster',
+        value: switch (refusal.timezoneSource) {
+          HoursTimezoneSource.contact => '${window.timezone} — the customer’s, from the roster',
+          // SEC13: an untagged call is held to the account's own calling hours.
+          HoursTimezoneSource.accountDefault => '${window.timezone} — your account’s; this call isn’t on a campaign',
+          _ => '${window.timezone} — the campaign’s default; this number isn’t on the roster',
+        },
       ),
       SoftphoneFact(
         label: 'Opens again',

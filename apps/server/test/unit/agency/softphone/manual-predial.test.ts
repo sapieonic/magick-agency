@@ -34,11 +34,24 @@ const tag = (over: Partial<AgencyCampaignRecord> = {}): AgencyCampaignRecord => 
 const contact = (id: string, state: string, over: Partial<AgencyContactRecord> = {}): AgencyContactRecord =>
   ({ id, state, timezone: null, phone_e164: '+919811100001', attempt_count: 0, ...over } as unknown as AgencyContactRecord);
 
+/**
+ * The tenant's dialling policy opened to any hour and any country, and an account window open all
+ * day, so the cases below decide on what they name; the ceiling, the account's window and the
+ * destination have their own cases (docs/security.md SEC10–SEC15).
+ */
+const OPEN_POLICY = { callingCeiling: { start: '00:00', end: '24:00' }, allowedCallingCodes: '*' as const };
+const ALL_DAY_ACCOUNT = {
+  calling_window_start: '00:00', calling_window_end: '24:00', calling_days: [1, 2, 3, 4, 5, 6, 7], default_timezone: 'UTC',
+};
+const PLATFORM_POLICY = { callingCeiling: { start: '08:00', end: '19:00' }, allowedCallingCodes: ['91'] as readonly string[] };
+
 function input(over: Partial<ManualPredialInput> = {}): ManualPredialInput {
   return {
     tenantId: 't1', accountId: 'a1', to: '9811100001', defaultCountryCode: '91',
     tag: tag(), accountNumbers: [], settings: { ...SOFTPHONE_SETTINGS_DEFAULTS }, allowRecording: true, now: NOW,
     actor: { userId: AGENT, supervise: false },
+    policy: OPEN_POLICY,
+    accountWindow: ALL_DAY_ACCOUNT,
     ...over,
   };
 }
@@ -430,6 +443,10 @@ describe('calling hours (SP2)', () => {
       code: 'outside_calling_hours',
       window: { start: '09:00:00', end: '10:00:00', timezone: 'Asia/Kolkata' },
       timezone_source: 'campaign_default',
+      // The campaign's window closed it, inside the ceiling; an agent may not override it (SEC13).
+      limit: 'window',
+      overridable: false,
+      ceiling: { start: '00:00', end: '24:00' },
     });
     // Next opening: Saturday 09:00 in Kolkata.
     expect((r.refusal as { next_open_at: string }).next_open_at).toBe('2026-10-31T03:30:00.000Z');
@@ -446,15 +463,90 @@ describe('calling hours (SP2)', () => {
     expect(open.ok).toBe(true);
   });
 
-  it('an hours note overrides it, and is stored only when it was needed', async () => {
-    const r = await runManualPredial(input({ tag: closed, overrides: { hours_note: 'Customer asked for this time.' } }), deps());
+  // SEC13 (supersedes SP2's "any agent may override with a note"): only a supervisor's note opens a
+  // closed window, and only inside the ceiling.
+  it('a supervisor\'s hours note overrides it, and is stored only when it was needed', async () => {
+    const supervisor = { userId: AGENT, supervise: true };
+    const r = await runManualPredial(
+      input({ tag: closed, actor: supervisor, overrides: { hours_note: 'Customer asked for this time.' } }), deps(),
+    );
     expect(r.ok && r.plan.hoursOverrideNote).toBe('Customer asked for this time.');
-    const unneeded = await runManualPredial(input({ overrides: { hours_note: 'Customer asked for this time.' } }), deps());
+    const unneeded = await runManualPredial(
+      input({ actor: supervisor, overrides: { hours_note: 'Customer asked for this time.' } }), deps(),
+    );
     expect(unneeded.ok && unneeded.plan.hoursOverrideNote).toBeNull();
+    const offered = await runManualPredial(input({ tag: closed, actor: supervisor }), deps());
+    expect(offered.ok ? null : offered.refusal).toMatchObject({ code: 'outside_calling_hours', limit: 'window', overridable: true });
   });
 
-  it('untagged calls have no window', async () => {
-    const r = await runManualPredial(input({ tag: null, accountNumbers: ['+15550000001'] }), deps());
+  it('an agent\'s hours note is refused with its own code, and nothing is asked after it', async () => {
+    const d = deps();
+    const r = await runManualPredial(input({ tag: closed, overrides: { hours_note: 'Customer asked for this time.' } }), d);
+    expect(r.ok ? null : r.refusal).toEqual({ code: 'hours_override_not_allowed' });
+    expect(d.dnc.checkEntry).not.toHaveBeenCalled();
+  });
+
+  it('nobody overrides the ceiling (SEC10): a supervisor\'s note outside 8:00 AM–7:00 PM is refused', async () => {
+    // 20:00 IST on a Friday: inside the campaign's all-day window, outside the ceiling.
+    const evening = new Date('2026-10-30T14:30:00Z');
+    const supervisor = { userId: AGENT, supervise: true };
+    const istAllDay = tag({ default_timezone: 'Asia/Kolkata' });
+    const r = await runManualPredial(
+      input({ tag: istAllDay, now: evening, actor: supervisor, policy: PLATFORM_POLICY, overrides: { hours_note: 'Customer asked for this time.' } }),
+      deps(),
+    );
+    expect(r.ok ? null : r.refusal).toMatchObject({
+      code: 'outside_calling_hours', limit: 'ceiling', overridable: false,
+      ceiling: { start: '08:00', end: '19:00' },
+      next_open_at: '2026-10-31T02:30:00.000Z', // Saturday 08:00 IST
+    });
+  });
+
+  it('untagged calls are held to the account\'s own window and the ceiling (SEC13)', async () => {
+    const open = await runManualPredial(input({ tag: null, accountNumbers: ['+15550000001'] }), deps());
+    expect(open.ok).toBe(true);
+    // The account's window is 09:00–10:00 in Kolkata; 15:30 there is outside it.
+    const r = await runManualPredial(input({
+      tag: null, accountNumbers: ['+15550000001'],
+      accountWindow: { calling_window_start: '09:00', calling_window_end: '10:00', calling_days: [1, 2, 3, 4, 5, 6, 7], default_timezone: 'Asia/Kolkata' },
+    }), deps());
+    expect(r.ok ? null : r.refusal).toMatchObject({
+      code: 'outside_calling_hours', timezone_source: 'account_default', limit: 'window',
+      window: { start: '09:00', end: '10:00', timezone: 'Asia/Kolkata' },
+    });
+    // Untagged, the ceiling still holds: 20:00 IST.
+    const late = await runManualPredial(input({
+      tag: null, accountNumbers: ['+15550000001'], now: new Date('2026-10-30T14:30:00Z'), policy: PLATFORM_POLICY,
+      accountWindow: { ...ALL_DAY_ACCOUNT, default_timezone: 'Asia/Kolkata' },
+    }), deps());
+    expect(late.ok ? null : late.refusal).toMatchObject({ code: 'outside_calling_hours', limit: 'ceiling' });
+  });
+
+  it('the plan carries the zone the window was read in, for the bridge\'s own check', async () => {
+    const r = await runManualPredial(input({ tag: tag({ default_timezone: 'Asia/Kolkata' }) }), deps());
+    expect(r.ok && r.plan.windowTimezone).toBe('Asia/Kolkata');
+  });
+});
+
+describe('the destination (SEC14, SEC15)', () => {
+  it('refuses a country the tenant may not call, with its calling code, before any read', async () => {
+    const d = deps();
+    const r = await runManualPredial(input({ to: '+44 20 7946 0018', policy: PLATFORM_POLICY }), d);
+    expect(r.ok ? null : r.refusal).toEqual({ code: 'destination_not_allowed', reason: 'country_not_allowed', calling_code: '44' });
+    expect(d.findRosterMatches).not.toHaveBeenCalled();
+    expect(d.dnc.checkEntry).not.toHaveBeenCalled();
+  });
+
+  it('refuses a blocked range whatever the allow-list, and no note overrides it', async () => {
+    const r = await runManualPredial(input({
+      to: '+882 16 123456', actor: { userId: AGENT, supervise: true },
+      overrides: { hours_note: 'Customer asked for this time.', dnc_note: 'Customer asked for this time.' },
+    }), deps());
+    expect(r.ok ? null : r.refusal).toEqual({ code: 'destination_not_allowed', reason: 'blocked_range', calling_code: '882' });
+  });
+
+  it('dials an Indian number under the platform\'s policy', async () => {
+    const r = await runManualPredial(input({ policy: PLATFORM_POLICY, tag: tag({ default_timezone: 'Asia/Kolkata' }) }), deps());
     expect(r.ok).toBe(true);
   });
 });

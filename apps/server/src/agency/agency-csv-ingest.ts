@@ -137,7 +137,8 @@ export type AgencyIngestErrorCode =
   | 'ragged_row'
   | 'value_too_large'
   | 'row_too_large'
-  | 'dnc_suppressed';
+  | 'dnc_suppressed'
+  | 'destination_not_allowed';
 
 /**
  * Why the whole file was unusable. Nothing is ingested.
@@ -241,6 +242,7 @@ const REJECTION_LABEL: Record<AgencyIngestErrorCode, string> = {
   value_too_large: 'A value is too large',
   row_too_large: 'The row is too large',
   dnc_suppressed: 'On the Do Not Call list',
+  destination_not_allowed: 'A country or number range that may not be called',
 };
 
 export function rejectionLabel(code: AgencyIngestErrorCode): string {
@@ -296,6 +298,11 @@ export const ROW_REASON = {
             : '';
     return `This number is on the Do Not Call list${where}, so it cannot be imported. If the customer has agreed to be called again, an admin must remove it from the Do Not Call list first; otherwise delete the row.`;
   },
+  // SEC14, SEC15. The calling code is named without its `+`, so a spreadsheet never reads it as a formula.
+  destination: (reason: 'blocked_range' | 'country_not_allowed', callingCode: string | null) =>
+    reason === 'blocked_range'
+      ? 'This number is in a premium or international network range that cannot be called, so it cannot be imported. Delete the row.'
+      : `Your organisation may not call numbers in this country${callingCode ? ` (country code ${callingCode})` : ''}, so it cannot be imported. Check the number has the right country code, or delete the row.`,
   alreadyInCampaign: () =>
     'Already in this campaign from an earlier import, so it was skipped. Nothing about that contact was changed.',
 } as const;
@@ -536,6 +543,16 @@ export interface AgencyIngestOptions {
    */
   defaultCountryCode?: string;
   /**
+   * The organisation's destination rule (docs/security.md SEC14, SEC15), asked of every
+   * normalised number: a refused one is rejected `destination_not_allowed` with a reason that
+   * says how to fix it, before its key is claimed. Absent (the preview, the column sampling):
+   * no destination check. Synchronous, so this module stays transport-free: the caller reads
+   * the policy once, before the run.
+   */
+  destination?: (
+    phoneE164: string,
+  ) => { ok: true } | { ok: false; reason: 'blocked_range' | 'country_not_allowed'; callingCode: string | null };
+  /**
    * Stop after this many data rows and report what was read, with
    * `truncated: true`. Powers the preview and the column-sampling pass without
    * reading a 1M-row file.
@@ -687,6 +704,7 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
     maxCellBytes = AGENCY_MAX_CELL_BYTES,
     maxRowBytes = AGENCY_MAX_ROW_BYTES,
     defaultCountryCode,
+    destination,
     rowLimit,
     dedupePhones = true,
     dedupeColumns,
@@ -1074,6 +1092,20 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
           raw_value: rawPhone,
           reason_code: 'invalid_phone',
           reason: ROW_REASON.invalidPhone(rawPhone, defaultCountryCode),
+          context,
+        });
+        continue;
+      }
+
+      // SEC14, SEC15: a number the organisation may not call never reaches the roster.
+      const verdict = destination?.(phoneE164);
+      if (verdict && !verdict.ok) {
+        await reject({
+          row_number: startLine,
+          column: headers[phoneIndex]!,
+          raw_value: rawPhone,
+          reason_code: 'destination_not_allowed',
+          reason: ROW_REASON.destination(verdict.reason, verdict.callingCode),
           context,
         });
         continue;

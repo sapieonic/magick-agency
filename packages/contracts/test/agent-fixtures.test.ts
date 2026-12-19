@@ -298,6 +298,8 @@ const SOFTPHONE = {
   session_state_switch_queued: fits<Core.AgencySessionStateResponse>()(softphone.session_state_switch_queued),
   refusal_dnc_listed: fits<Core.AgencySoftphoneDncListedRefusal>()(softphone.refusal_dnc_listed),
   refusal_outside_hours: fits<Core.AgencySoftphoneOutsideHoursRefusal>()(softphone.refusal_outside_hours),
+  refusal_outside_hours_ceiling: fits<Core.AgencySoftphoneOutsideHoursRefusal>()(softphone.refusal_outside_hours_ceiling),
+  refusal_destination_not_allowed: fits<Core.AgencySoftphoneDestinationRefusal>()(softphone.refusal_destination_not_allowed),
   refusal_contact_in_flight: fits<Core.AgencySoftphoneContactInFlightRefusal>()(softphone.refusal_contact_in_flight),
   refusal_session_on_campaign: fits<Core.AgencySoftphoneSessionOnCampaignRefusal>()(
     softphone.refusal_session_on_campaign,
@@ -588,6 +590,11 @@ const LITERAL_FIELDS: Array<[file: string, sample: string, path: string, vocabul
   ['softphone', 'session_state_switch_queued', 'break_reason', 'reserved_break_codes'],
   ['softphone', 'refusal_dnc_listed', 'entry.scope', 'dnc_entry_scopes'],
   ['softphone', 'refusal_outside_hours', 'timezone_source', 'hours_timezone_sources'],
+  ['softphone', 'refusal_outside_hours_ceiling', 'code', 'softphone_error_codes'],
+  ['softphone', 'refusal_outside_hours_ceiling', 'timezone_source', 'hours_timezone_sources'],
+  ['softphone', 'refusal_outside_hours_ceiling', 'limit', 'hours_limits'],
+  ['softphone', 'refusal_destination_not_allowed', 'code', 'softphone_error_codes'],
+  ['softphone', 'refusal_destination_not_allowed', 'reason', 'destination_refusal_reasons'],
   ['softphone', 'refusal_session_on_campaign', 'state', 'agent_states'],
   ['softphone', 'refusal_outcome_pending', 'call.state', 'manual_call_states'],
   // Customer history.

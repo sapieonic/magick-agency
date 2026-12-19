@@ -477,7 +477,7 @@ export type AgencySoftphoneErrorCode =
   | 'dnc_listed'
   /** 503. The DNC lookup failed. Fails closed and cannot be overridden (SP1). */
   | 'dnc_unavailable'
-  /** 409. The tagged campaign's calling window is closed (SP2). Overridable with `overrides.hours_note`. */
+  /** 409. The calling window is closed for this number (SP2, SEC11, SEC13): the tagged campaign's, else the account's, under the tenant's calling ceiling. `overridable` says whether `overrides.hours_note` may place it: only for a supervisor, and never outside the ceiling (`limit: 'ceiling'`). */
   | 'outside_calling_hours'
   /** 400. An override note is outside `SOFTPHONE_OVERRIDE_NOTE_MIN`–`_MAX` characters after trimming. */
   | 'override_note_invalid'
@@ -520,7 +520,11 @@ export type AgencySoftphoneErrorCode =
   /** 409. The number is on an inbound call to the account right now: the customer is waiting for an agent, talking to one, or their call's outcome is still owed (docs/inbound.md §5.4, MC4). No override; `inbound_call_id` names the call. */
   | 'customer_on_inbound_call'
   /** 409. The account's setting "Every call must belong to a campaign" is on (`require_campaign`, docs/call-log.md §5) and the dial names no campaign. Checked before `fields_invalid`; a supervisor is not exempt (CL5). The inbound outcome route answers it too, for a call filed under no campaign (as the session routes answer inbound's `inbound_call_live`). */
-  | 'campaign_required';
+  | 'campaign_required'
+  /** 403. `overrides.hours_note` was sent by someone who may not call outside the calling window: only a supervisor may (docs/security.md SEC13). Nothing was dialled. */
+  | 'hours_override_not_allowed'
+  /** 403. The number is in a country this organisation may not call, or in a blocked international-network or premium range (docs/security.md SEC14, SEC15). No override; `calling_code` and `reason` say which. */
+  | 'destination_not_allowed';
 
 /** Runtime list of {@link AgencySoftphoneErrorCode}, in declaration order. */
 export const AGENCY_SOFTPHONE_ERROR_CODES = [
@@ -552,6 +556,8 @@ export const AGENCY_SOFTPHONE_ERROR_CODES = [
   'carrier_account_unavailable',
   'customer_on_inbound_call',
   'campaign_required',
+  'hours_override_not_allowed',
+  'destination_not_allowed',
 ] as const satisfies readonly AgencySoftphoneErrorCode[];
 
 const _allSoftphoneCodesListed: AllListed<

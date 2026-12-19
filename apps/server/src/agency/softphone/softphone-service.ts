@@ -72,6 +72,10 @@ import type { SoftphoneActor, SoftphoneRefusal, SoftphoneResult } from './types.
 import { callbackBookerOf } from '../call-later.js';
 import { findTaggableCampaign } from './taggable-campaign.js';
 import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
+import { callingCeilingForDisplay, getDiallingPolicyReader } from '../../seams/dialling-policy.js';
+import { ACCOUNT_CALLING_WINDOW_DEFAULTS } from '../../db/repositories/agency/call-settings.repository.js';
+import { callingCodeOf } from '../../dialling-policy/destinations.js';
+import { reportDestinationRefused } from '../../dialling-policy/events.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -320,6 +324,13 @@ export class SoftphoneService {
         return null;
       })) === true;
 
+    // The tenant's dialling policy (SEC10, SEC14) and, untagged, the account's own calling window
+    // (SEC13). Either read failing throws: no dial on a policy or a window that could not be read.
+    const [policy, accountWindow] = await Promise.all([
+      getDiallingPolicyReader().forTenant(actor.tenantId),
+      tag ? Promise.resolve(ACCOUNT_CALLING_WINDOW_DEFAULTS) : agencyCallSettingsRepository.callingWindow(actor.tenantId, actor.accountId),
+    ]);
+
     const predial = await runManualPredial({
       tenantId: actor.tenantId,
       accountId: actor.accountId,
@@ -333,6 +344,8 @@ export class SoftphoneService {
       overrides: req.overrides ?? null,
       now: new Date(),
       actor: { userId: actor.userId, supervise: actor.supervise },
+      policy,
+      accountWindow,
     }, {
       dnc: this.deps.dnc,
       findRosterMatches: (campaignId, phone) => agencyContactRepository.findForManualMatch(campaignId, phone),
@@ -344,6 +357,13 @@ export class SoftphoneService {
       findDedicatedCallerIds: (campaignId) => this.deps.dedications.read(campaignId),
     });
     if (!predial.ok) {
+      // A refused destination is reported however the refusal is finally answered (SEC16).
+      if (predial.refusal.code === 'destination_not_allowed') {
+        reportDestinationRefused(
+          { tenantId: actor.tenantId, accountId: actor.accountId, path: 'softphone', userId: actor.userId },
+          { reason: predial.refusal.reason, callingCode: predial.refusal.calling_code },
+        );
+      }
       // The session's unsettled call comes first in the order of refusals, but it was
       // read above, before the pre-dial's awaits and outside the session lock. A second
       // dial from this session that committed meanwhile has claimed the roster contact,
@@ -452,8 +472,21 @@ export class SoftphoneService {
     }
 
     // ── Step 4: dial, agent first ─────────────────────────────────────────────
-    const dialed = await this.deps.manual.dial(call, { socket, ...softphoneCarrier(tag, available, plan.callerId) });
-    if (!dialed.ok) return refuse({ code: dialed.failure });
+    const dialed = await this.deps.manual.dial(call, {
+      socket, ...softphoneCarrier(tag, available, plan.callerId), customerTimezone: plan.windowTimezone,
+    });
+    if (!dialed.ok) {
+      // The bridge's bottom guard (SEC12) refused the leg after the pre-dial let it through: the
+      // tenant's policy changed between the two. Answered as the pre-dial would have, never
+      // overridable.
+      if (dialed.failure === 'destination_not_allowed') {
+        return refuse({ code: 'destination_not_allowed', reason: 'country_not_allowed', calling_code: callingCodeOf(plan.destinationE164) });
+      }
+      if (dialed.failure === 'outside_calling_hours') {
+        return refuse({ code: 'outside_calling_hours', ...plan.window, next_open_at: null, limit: 'ceiling', overridable: false });
+      }
+      return refuse({ code: dialed.failure });
+    }
 
     const fresh = await agencyManualCallRepository.findById(call.id, { tenantId: actor.tenantId, accountId: actor.accountId });
     return {
@@ -609,6 +642,7 @@ export class SoftphoneService {
     const followUpAt = promiseFollowUpAt(entry, promise, promiseZone);
     const { decision, nextAttemptAt } = manualDispositionDecision({
       entry, now, callbackAt: callbackAt ?? followUpAt, placed: row.dialed_at !== null, contact, tag,
+      ceiling: await callingCeilingForDisplay(row.tenant_id),
     });
     // Agent station (BE-3): a call-later the agent books on their own soft-phone call is theirs, as
     // on the station; a supervisor's on-behalf save records no booker (`callbackBookerOf`).

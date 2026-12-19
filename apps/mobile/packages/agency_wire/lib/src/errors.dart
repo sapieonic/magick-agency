@@ -289,6 +289,10 @@ final class ErrorBody {
   SoftphoneOutsideHoursRefusal? get outsideHours =>
       _read(SoftphoneErrorCode.outsideCallingHours, SoftphoneOutsideHoursRefusal.fromJson);
 
+  /// `destination_not_allowed` (SEC14, SEC15), when this is one.
+  SoftphoneDestinationRefusal? get destinationNotAllowed =>
+      _read(SoftphoneErrorCode.destinationNotAllowed, SoftphoneDestinationRefusal.fromJson);
+
   /// `contact_in_flight`, when this is one and its fields read.
   SoftphoneContactInFlightRefusal? get contactInFlight =>
       _read(SoftphoneErrorCode.contactInFlight, SoftphoneContactInFlightRefusal.fromJson);

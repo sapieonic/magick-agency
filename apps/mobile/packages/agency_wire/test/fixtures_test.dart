@@ -149,6 +149,10 @@ final Map<String, Map<String, Decoder>> decoders = {
     'session_state_switch_queued': SessionStateResponse.fromJson,
     'refusal_dnc_listed': (j) => ErrorBody.fromJson(j).dncListed ?? (throw StateError('not dnc_listed')),
     'refusal_outside_hours': (j) => ErrorBody.fromJson(j).outsideHours ?? (throw StateError('not outside hours')),
+    'refusal_outside_hours_ceiling': (j) =>
+        ErrorBody.fromJson(j).outsideHours ?? (throw StateError('not outside hours')),
+    'refusal_destination_not_allowed': (j) =>
+        ErrorBody.fromJson(j).destinationNotAllowed ?? (throw StateError('not destination_not_allowed')),
     'refusal_contact_in_flight': (j) =>
         ErrorBody.fromJson(j).contactInFlight ?? (throw StateError('not contact_in_flight')),
     'refusal_session_on_campaign': (j) =>

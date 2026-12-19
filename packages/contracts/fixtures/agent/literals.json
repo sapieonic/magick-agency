@@ -314,7 +314,9 @@
       "contact_assigned_elsewhere",
       "carrier_account_unavailable",
       "customer_on_inbound_call",
-      "campaign_required"
+      "campaign_required",
+      "hours_override_not_allowed",
+      "destination_not_allowed"
     ]
   },
   "manual_call_states": {
@@ -394,10 +396,25 @@
     ]
   },
   "hours_timezone_sources": {
-    "source": "packages/contracts/src/agency/softphone.ts#AgencySoftphoneOutsideHoursRefusal.timezone_source",
+    "source": "packages/contracts/src/agency/softphone.ts#AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES",
     "values": [
       "contact",
-      "campaign_default"
+      "campaign_default",
+      "account_default"
+    ]
+  },
+  "hours_limits": {
+    "source": "packages/contracts/src/agency/softphone.ts#AGENCY_CALLING_HOURS_LIMITS",
+    "values": [
+      "window",
+      "ceiling"
+    ]
+  },
+  "destination_refusal_reasons": {
+    "source": "packages/contracts/src/agency/softphone.ts#AGENCY_DESTINATION_REFUSAL_REASONS",
+    "values": [
+      "blocked_range",
+      "country_not_allowed"
     ]
   },
   "call_availabilities": {

@@ -881,6 +881,42 @@ void main() {
       expect(h.view.phase, SoftphonePhase.dialing);
     });
 
+    softphoneTest('outside the ceiling (SEC11) there is no "Call anyway": the pad says when calls can be made', (h) {
+      h.openWith();
+      h.reply('POST $callsPath', {
+        ...hoursBody,
+        'ceiling': {'start': '08:00', 'end': '19:00'},
+        'limit': 'ceiling',
+        'overridable': false,
+      }, status: 409);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'Calls can only be made between 8:00 AM and 7:00 PM in the customer’s local time.');
+      h.pump();
+      expect(h.dials, hasLength(1));
+    });
+
+    softphoneTest('an agent outside the window (SEC13) gets no "Call anyway": only a supervisor may', (h) {
+      h.openWith();
+      h.reply('POST $callsPath', {...hoursBody, 'limit': 'window', 'overridable': false}, status: 409);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'This number is outside its calling hours. Only a supervisor can call it now.');
+    });
+
+    softphoneTest('destination_not_allowed (SEC14) names the country and offers no override', (h) {
+      h.openWith();
+      h.refuse(
+        'POST $callsPath',
+        'destination_not_allowed',
+        status: 403,
+        extra: {'reason': 'country_not_allowed', 'calling_code': '44'},
+      );
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'Your organisation can’t call numbers in this country (+44).');
+    });
+
     softphoneTest('"Don\'t call" closes the prompt and dials nothing', (h) {
       h.openWith();
       h.reply('POST $callsPath', dncBody, status: 409);
