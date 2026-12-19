@@ -17,6 +17,7 @@ import { TEST_DB_URL } from '../../../../../packages/db/test/helpers/test-db.js'
 import { closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/integration/setup/test-utils.js';
 import { insertTenant } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
+import { superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 
 vi.mock('../../../src/config/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/config/index.js')>();
@@ -71,7 +72,7 @@ describe('super-admin dialling policy (integration)', () => {
     app = Fastify();
     await app.register(superAdminRoutes, { prefix: '/super-admin' });
     await app.ready();
-    token = (await app.inject({ method: 'POST', url: '/super-admin/login', payload: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).json().token;
+    token = await superAdminSessionToken(app, ADMIN_EMAIL, ADMIN_PASSWORD);
   });
 
   const auditWrites = trackSuperAdminAuditWrites();
