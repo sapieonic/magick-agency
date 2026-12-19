@@ -210,7 +210,7 @@ export interface AgentScreenPatch {
 
 /** "Call tones" (AS24): what agents get with the campaign's call tones on, and with them off. */
 export const CALL_TONES_ON_HINT =
-  'Agents hear a tone when a call is coming, and in the console also when it connects and ends. Each agent can still turn tones down for themselves.';
+  'Agents hear a tone when a call is coming, ringing while a customer’s phone rings for them, and in the console also when it connects and ends. Each agent can still turn tones down for themselves.';
 export const CALL_TONES_OFF_HINT =
   'No tones for this campaign’s calls, whatever each agent’s own setting. Agents still see the call on screen, and inbound calls still ring.';
 
