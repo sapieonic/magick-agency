@@ -79,6 +79,29 @@ export interface DncInsertManyResult {
   results: DncInsertResult[];
 }
 
+/** How a DNC entry came to be removed (`dnc_entry_removals.deleted_via`, 0125). */
+export type DncRemovalVia = 'dnc_page' | 'erasure';
+
+/**
+ * The soft delete of the entries `where` matches (SEC101): one statement that deletes them from
+ * `dnc_entries`, keeps each in `dnc_entry_removals` with `removedBy` (a uuid placeholder) and `via`,
+ * and returns the deleted rows.
+ */
+export function removeEntrySql(where: string, removedBy: string, via: string): string {
+  return `WITH gone AS (
+         DELETE FROM dnc_entries WHERE ${where} RETURNING *
+       ), kept AS (
+         INSERT INTO dnc_entry_removals
+           (id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at,
+            deleted_at, deleted_by_user_id, deleted_via)
+         SELECT id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at,
+                now(), ${removedBy}::uuid, ${via}::text
+           FROM gone
+         ON CONFLICT (id) DO NOTHING
+       )
+       SELECT * FROM gone`;
+}
+
 /** What a delete changed. */
 export interface DncDeleteResult {
   entry: DncEntryRecord;
@@ -474,29 +497,43 @@ export class DncRepository {
   }
 
   /**
-   * Remove one entry.
+   * Remove one entry: a soft delete (docs/security.md §6, SEC101).
    *
-   * The single `DELETE` statement and nothing else (decision B8): the dial-time
-   * check reads `dnc_entries` itself, so the row's absence IS the number becoming
-   * dialable again, atomically.
+   * ONE statement that takes the row out of `dnc_entries` and keeps it, whole, in
+   * `dnc_entry_removals` with who removed it and when (0125). Still one statement (decision B8):
+   * the dial-time check reads `dnc_entries` itself, so the row's absence IS the number becoming
+   * dialable again, atomically, and every other read of the block list (lists, exports, counts,
+   * customer history) sees it gone without a change of its own. Adding the number back is an
+   * ordinary insert: `uq_dnc_scope` never sees the removed row. The retention purge deletes the kept
+   * row after the period (SEC106); an erasure deletes it at once (SEC108).
+   *
+   * `opts.client` runs it on the caller's transaction, beside the removal's audit row (SEC104), so
+   * the removal and its row commit together. `opts.removedBy` is the remover's user id;
+   * `opts.via` how (`dnc_page`, the default, or `erasure`).
    *
    * `accountScope`, when passed, additionally requires the row to BELONG to that
    * account (DS6): its own account row, or a row of one of its campaigns (a campaign
    * entry is stored `account_id NULL`, so an equality on `account_id` alone left an
    * account admin unable to remove a mark on their own campaign). Never a sibling
-   * account's row and never a tenant-wide one (no account, no campaign). Omitted
-   * entirely (not passed as `undefined`) for a tenant-wide caller.
+   * account's row and never a tenant-wide one (no account, no campaign). Pass
+   * `undefined` for a tenant-wide caller.
    */
-  async deleteById(id: string, tenantId: string, accountScope?: string): Promise<DncDeleteResult | null> {
-    const pool = getPool();
+  async deleteById(
+    id: string,
+    tenantId: string,
+    accountScope?: string,
+    opts: { client?: Pick<PoolClient, 'query'>; removedBy?: string | null; via?: DncRemovalVia } = {},
+  ): Promise<DncDeleteResult | null> {
+    const db = opts.client ?? getPool();
+    const via: DncRemovalVia = opts.via ?? 'dnc_page';
     const result = accountScope !== undefined
-      ? await pool.query<DncEntryRecord>(
-          `DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2::uuid AND ${ownedByAccountSql('$2', '$3')} RETURNING *`,
-          [id, tenantId, accountScope],
+      ? await db.query<DncEntryRecord>(
+          removeEntrySql(`id = $1 AND tenant_id = $2::uuid AND ${ownedByAccountSql('$2', '$3')}`, '$4', '$5'),
+          [id, tenantId, accountScope, opts.removedBy ?? null, via],
         )
-      : await pool.query<DncEntryRecord>(
-          `DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING *`,
-          [id, tenantId],
+      : await db.query<DncEntryRecord>(
+          removeEntrySql('id = $1 AND tenant_id = $2', '$3', '$4'),
+          [id, tenantId, opts.removedBy ?? null, via],
         );
     const entry = result.rows[0];
     return entry ? { entry } : null;

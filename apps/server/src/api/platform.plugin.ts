@@ -3,6 +3,7 @@ import type { AppContext } from '../app-context.js';
 import { config as loadedConfig } from '../config/index.js';
 import { redisCache } from '../cache/redis-cache.js';
 import { initFirebase } from '../auth/firebase.js';
+import { assertNumberHashSecretConfigured } from '../audit/number-hash.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { tenantRoutes } from './routes/tenant.routes.js';
 import { accountRoutes } from './routes/account.routes.js';
@@ -60,6 +61,8 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
       // refuses here instead.
       throw new Error('FIREBASE_PROJECT_ID is required in production (platform config block)');
     }
+    // SEC102: an audit row's number hash must be keyed by a secret the deployment keeps.
+    assertNumberHashSecretConfigured(config.server.env, config.auditNumberHashSecret);
     await initFirebase(config);
   }
 

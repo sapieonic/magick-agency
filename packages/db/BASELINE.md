@@ -2439,6 +2439,22 @@ existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
 
+### 0125 — `migrations/0125_dnc_entry_removals.sql`
+
+A removed DNC entry is kept, not deleted (docs/security.md SEC101). **`dnc_entry_removals`**: the
+removed `dnc_entries` row copied whole under its own id (`id` PK, `tenant_id` → `tenants` CASCADE,
+`account_id` → `accounts` CASCADE, `campaign_id` without FK like the entry's), plus `deleted_at`
+(default now()), `deleted_by_user_id` (no FK: the record outlives the user) and `deleted_via`
+(`ck_dnc_entry_removals_via`: `dnc_page` or `erasure`). Indexes `idx_dnc_entry_removals_deleted
+(tenant_id, deleted_at)` for the retention purge and `idx_dnc_entry_removals_phone (tenant_id,
+phone_e164)` for an erasure. The removal is one statement (`WITH gone AS (DELETE … RETURNING *)
+INSERT … SELECT FROM gone`) in the transaction that writes its audit row. Every read of the block
+list keeps reading `dnc_entries` only, so a removed entry is absent everywhere with no read path
+changed, `uq_dnc_scope` keeps one live row per scope and number, and re-adding is an ordinary
+insert. A new empty table after `SET LOCAL lock_timeout = '10s'`. **Down** drops the table.
+**Tests**: `test/integration/db/dnc-entry-removals-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
