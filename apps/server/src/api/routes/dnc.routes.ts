@@ -6,7 +6,7 @@ import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { dncPhoneSearch, dncService, DNC_ADD_MAX_NUMBERS } from '../../dnc/dnc.service.js';
 import { DNC_SOURCES, dncScopeLabel, dncScopeUuid } from '../../dnc/dnc.repository.js';
-import { DNC_ENTRY_SCOPES, type DncEntryScope } from '@magick-agency/contracts/api/agency/dnc';
+import { DNC_ENTRY_SCOPES, DNC_WRITABLE_SOURCES, type DncEntryScope } from '@magick-agency/contracts/api/agency/dnc';
 import { agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
@@ -75,7 +75,8 @@ const addSchema = z.object({
    */
   account_id: dncScopeUuid().nullish(),
   campaign_id: dncScopeUuid().nullish(),
-  source: z.enum(DNC_SOURCES).default('api'),
+  // Never `erasure`: only an erasure writes it (SEC113).
+  source: z.enum(DNC_WRITABLE_SOURCES).default('api'),
   reason: z.string().max(1000).optional(),
 });
 

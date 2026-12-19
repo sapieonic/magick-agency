@@ -2475,6 +2475,37 @@ puts 0012's function back and drops the table. **Tests**:
 `test/integration/db/data-retention-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0127 — `migrations/0127_dnc_source_erasure.sql`
+
+A Do Not Call entry an erasure writes says so (docs/security.md SEC113). **`ck_dnc_entries_source`**
+is replaced: 0001's four values (`agent`, `import`, `api`, `regulator`) plus `erasure`, added NOT
+VALID (every existing row already holds one of the four). The API's `POST /dnc` still accepts only
+the four (`DNC_WRITABLE_SOURCES`): `erasure` is written only by "Erase this number". DROP and ADD
+CONSTRAINT with no scan, after `SET LOCAL lock_timeout = '10s'`. **Down** puts the four-value CHECK
+back, NOT VALID, so a row an erasure wrote does not fail it. **Tests**:
+`test/integration/db/dnc-source-erasure-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0128 — `migrations/0128_dnc_source_erasure_validate.sql`
+
+Validates 0127's `ck_dnc_entries_source` in its own transaction (0041 / 0044's split):
+`VALIDATE CONSTRAINT` scans `dnc_entries` under SHARE UPDATE EXCLUSIVE, which blocks no reads or
+writes. **Down** is a no-op (0127's Down replaces the CHECK). **Tests**: as 0127.
+
+### 0129 — `migrations/0129_calls_destination_index.sql`
+
+An erasure finds every call record to the number (docs/security.md SEC112).
+**`idx_agency_calls_destination (tenant_id, destination_phone)`**: most of a number's call records
+are reached from the attempt, soft-phone call or inbound call that names them, but a record a
+process wrote before it stamped its attempt is named by nothing; its `destination_phone` is the
+customer's number. Without the index that read is a scan of the tenant's call history. `CREATE
+INDEX IF NOT EXISTS` (a large deployment builds it CONCURRENTLY before the deploy, `db-hygiene.md`
+§2) and the invalid-index check of 0072, after `SET LOCAL lock_timeout = '10s'`. **Down** drops it.
+**Tests**: `test/integration/db/calls-destination-index-migration.test.ts` (definition, the plan
+uses it, the invalid-index refusal, down → up) and the down → up suite in `baseline-down-up.test.ts`;
+the erasure's own statement is EXPLAINed in
+`apps/server/test/integration/maintenance/customer-erasure.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
