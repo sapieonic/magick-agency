@@ -36,6 +36,8 @@ import type {
   AssignPhoneNumberBody,
   SuperAdminTenantAccess,
   SuperAdminTenantAccessImpact,
+  SuperAdminTenantDiallingPolicy,
+  UpdateTenantDiallingPolicyBody,
   SetTenantAccessBody,
   SetTenantAccessResponse,
   RestoreTenantAccessBody,
@@ -238,6 +240,24 @@ export async function restoreTenantAccess(
 ): Promise<RestoreTenantAccessResponse> {
   return saFetch(`${SA_BASE}/tenants/${tenantId}/access/restore`, {
     method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+// ── Dialling policy (docs/security.md SEC19) ────────────
+
+/** The tenant's calling ceiling, allowed countries and highest pause limit: in effect, the platform's, and its own. */
+export async function getTenantDiallingPolicy(tenantId: string): Promise<SuperAdminTenantDiallingPolicy> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/dialling-policy`);
+}
+
+/** Change it (a key left out stays; null is the platform's). Audited with the reason. */
+export async function updateTenantDiallingPolicy(
+  tenantId: string,
+  body: UpdateTenantDiallingPolicyBody,
+): Promise<SuperAdminTenantDiallingPolicy> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/dialling-policy`, {
+    method: 'PUT',
     body: JSON.stringify(body),
   });
 }

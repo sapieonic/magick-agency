@@ -1,0 +1,223 @@
+/*
+ * A tenant's dialling policy, the super-admin side (docs/security.md SEC19), on real Postgres:
+ *  - `GET /super-admin/tenants/:id/dialling-policy` reads the platform's defaults with no row, and
+ *    the row's overrides over them once one is saved;
+ *  - `PUT` saves only the keys sent, writes the super-admin audit row (reason, before, after), and
+ *    drops this process's cached policy for the tenant at once;
+ *  - a ceiling outside the platform's is refused (SEC10: nothing widens it), as is a bad body;
+ *  - an unknown, deleted or non-uuid tenant is 404; another tenant's policy is untouched.
+ * The platform's defaults are pinned here to the production shape (08:00–19:00, India only).
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import Fastify from 'fastify';
+import bcrypt from 'bcryptjs';
+import { closePool, initDbPool } from '@magick-agency/db';
+import { TEST_DB_URL } from '../../../../../packages/db/test/helpers/test-db.js';
+import { closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/integration/setup/test-utils.js';
+import { insertTenant } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
+
+vi.mock('../../../src/config/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/config/index.js')>();
+  return {
+    ...actual,
+    config: {
+      ...actual.config,
+      superAdmin: { jwtSecret: 'test-super-secret-at-least-16-chars' },
+      dialling: { ceiling: { start: '08:00', end: '19:00' }, callingCodes: ['91'], production: false },
+    },
+  };
+});
+vi.mock('@magick-agency/observability', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@magick-agency/observability')>()),
+  createChildLogger: () => ({ info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() }),
+}));
+vi.mock('../../../src/cache/redis-cache.js', () => ({
+  redisCache: {
+    get: vi.fn().mockResolvedValue(null), set: vi.fn(), del: vi.fn(), delByPattern: vi.fn(),
+    async delForRevocation() { return true; },
+    incrementGeneration: vi.fn().mockResolvedValue(1),
+    setIfGenerationMatches: vi.fn().mockResolvedValue(true),
+  },
+}));
+
+const { superAdminRoutes } = await import('../../../src/api/routes/super-admin.routes.js');
+const { getDiallingPolicyService } = await import('../../../src/dialling-policy/dialling-policy.service.js');
+
+const ADMIN_EMAIL = 'ops@example.com';
+const ADMIN_PASSWORD = 'TestPassword123!';
+
+describe('super-admin dialling policy (integration)', () => {
+  let app: ReturnType<typeof Fastify>;
+  let token: string;
+  let adminId: string;
+  let tenantId: string;
+  let otherTenantId: string;
+
+  beforeAll(() => {
+    initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 });
+  });
+
+  beforeEach(async () => {
+    await truncateAll();
+    adminId = randomUUID();
+    await getTestPool().query(
+      `INSERT INTO super_admins (id, email, password_hash, name, status) VALUES ($1, $2, $3, 'Ops', 'active')`,
+      [adminId, ADMIN_EMAIL, await bcrypt.hash(ADMIN_PASSWORD, 10)],
+    );
+    tenantId = (await insertTenant()).id;
+    otherTenantId = (await insertTenant()).id;
+    app = Fastify();
+    await app.register(superAdminRoutes, { prefix: '/super-admin' });
+    await app.ready();
+    token = (await app.inject({ method: 'POST', url: '/super-admin/login', payload: { email: ADMIN_EMAIL, password: ADMIN_PASSWORD } })).json().token;
+  });
+
+  const auditWrites = trackSuperAdminAuditWrites();
+  afterEach(async () => {
+    await auditWrites.drain();
+    await app.close();
+  });
+
+  afterAll(async () => {
+    auditWrites.restore();
+    await closePool();
+    await closeTestPool();
+  });
+
+  const auth = () => ({ authorization: `Bearer ${token}` });
+  const get = (id: string) => app.inject({ method: 'GET', url: `/super-admin/tenants/${id}/dialling-policy`, headers: auth() });
+  const put = (id: string, payload: unknown) =>
+    app.inject({ method: 'PUT', url: `/super-admin/tenants/${id}/dialling-policy`, headers: auth(), payload: payload as object });
+
+  async function auditRows() {
+    await auditWrites.drain();
+    const { rows } = await getTestPool().query(
+      `SELECT admin_id, admin_email, action, resource_type, resource_id, details FROM super_admin_audit_log
+        WHERE action = 'update_dialling_policy' ORDER BY created_at`,
+    );
+    return rows;
+  }
+
+  it('needs a super admin', async () => {
+    expect((await app.inject({ method: 'GET', url: `/super-admin/tenants/${tenantId}/dialling-policy` })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'PUT', url: `/super-admin/tenants/${tenantId}/dialling-policy`, payload: { reason: 'x', max_abandonment_ceiling_pct: 5 } })).statusCode).toBe(401);
+  });
+
+  it('reads the platform defaults when the tenant has no policy of its own', async () => {
+    const res = await get(tenantId);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      tenant_id: tenantId,
+      effective: { calling_ceiling: { start: '08:00', end: '19:00' }, allowed_calling_codes: ['91'], max_abandonment_ceiling_pct: 10 },
+      platform: { calling_ceiling: { start: '08:00', end: '19:00' }, allowed_calling_codes: ['91'], max_abandonment_ceiling_pct: 10 },
+      overrides: { calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: null },
+      dialled_calling_codes: [],
+      updated_at: null,
+    });
+  });
+
+  it('saves only the keys sent, audits the change with its reason, and leaves another tenant alone', async () => {
+    const first = await put(tenantId, { max_abandonment_ceiling_pct: 15, reason: 'Signed the predictive addendum' });
+    expect(first.statusCode).toBe(200);
+    expect(first.json().effective.max_abandonment_ceiling_pct).toBe(15);
+    expect(first.json().overrides).toEqual({ calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: 15 });
+
+    const second = await put(tenantId, {
+      calling_ceiling: { start: '09:00', end: '18:00' },
+      allowed_calling_codes: ['91', '971'],
+      reason: 'Gulf campaign',
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().overrides).toEqual({
+      calling_ceiling: { start: '09:00', end: '18:00' },
+      allowed_calling_codes: ['91', '971'],
+      max_abandonment_ceiling_pct: 15,
+    });
+    expect((await get(tenantId)).json().effective).toEqual({
+      calling_ceiling: { start: '09:00', end: '18:00' },
+      allowed_calling_codes: ['91', '971'],
+      max_abandonment_ceiling_pct: 15,
+    });
+
+    const { rows: stored } = await getTestPool().query(
+      `SELECT tenant_id, updated_by FROM tenant_dialling_policy ORDER BY tenant_id`,
+    );
+    expect(stored).toEqual([{ tenant_id: tenantId, updated_by: adminId }]);
+    expect((await get(otherTenantId)).json().overrides).toEqual({
+      calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: null,
+    });
+
+    const audit = await auditRows();
+    expect(audit).toHaveLength(2);
+    expect(audit[0]).toMatchObject({
+      admin_id: adminId,
+      admin_email: ADMIN_EMAIL,
+      resource_type: 'tenant',
+      resource_id: tenantId,
+      details: {
+        tenant_id: tenantId,
+        reason: 'Signed the predictive addendum',
+        before: { calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: null },
+        after: { calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: 15 },
+      },
+    });
+    expect(audit[1]!.details.before.max_abandonment_ceiling_pct).toBe(15);
+    expect(audit[1]!.details.after.calling_ceiling).toEqual({ start: '09:00', end: '18:00' });
+  });
+
+  it("drops this process's cached policy for the tenant at once", async () => {
+    const service = getDiallingPolicyService();
+    expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(10);
+    expect((await put(tenantId, { max_abandonment_ceiling_pct: 20, reason: 'Raised' })).statusCode).toBe(200);
+    expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(20);
+  });
+
+  it("refuses a ceiling outside the platform's: nothing widens it", async () => {
+    for (const calling_ceiling of [{ start: '07:00', end: '19:00' }, { start: '08:00', end: '21:00' }, { start: '00:00', end: '24:00' }]) {
+      const res = await put(tenantId, { calling_ceiling, reason: 'Wider' });
+      expect(res.statusCode, JSON.stringify(calling_ceiling)).toBe(400);
+      expect(res.json().details[0].path).toEqual(['calling_ceiling']);
+    }
+    expect((await getTestPool().query(`SELECT 1 FROM tenant_dialling_policy`)).rowCount).toBe(0);
+    expect(await auditRows()).toEqual([]);
+  });
+
+  it('refuses a bad body with 400 and saves nothing', async () => {
+    const bad: unknown[] = [
+      {},
+      { reason: 'Nothing to change' },
+      { max_abandonment_ceiling_pct: 15 },
+      { max_abandonment_ceiling_pct: 0, reason: 'r' },
+      { max_abandonment_ceiling_pct: 101, reason: 'r' },
+      { calling_ceiling: { start: '19:00', end: '08:00' }, reason: 'r' },
+      { calling_ceiling: { start: '8am', end: '19:00' }, reason: 'r' },
+      { allowed_calling_codes: [], reason: 'r' },
+      { allowed_calling_codes: ['+91'], reason: 'r' },
+      { allowed_calling_codes: ['91', '91'], reason: 'r' },
+      { allowed_calling_codes: '*', reason: 'r' },
+      { max_abandonment_ceiling_pct: 15, reason: 'r', extra: true },
+      { max_abandonment_ceiling_pct: 15, reason: 'x'.repeat(501) },
+    ];
+    for (const body of bad) {
+      const res = await put(tenantId, body);
+      expect(res.statusCode, JSON.stringify(body).slice(0, 80)).toBe(400);
+      expect(res.json().error).toBe('Bad Request');
+    }
+    expect((await getTestPool().query(`SELECT 1 FROM tenant_dialling_policy`)).rowCount).toBe(0);
+    expect(await auditRows()).toEqual([]);
+  });
+
+  it('answers 404 for a non-uuid, unknown or deleted tenant', async () => {
+    const deletedId = (await insertTenant()).id;
+    await getTestPool().query(`UPDATE tenants SET status = 'deleted' WHERE id = $1`, [deletedId]);
+    for (const id of ['not-a-uuid', randomUUID(), deletedId]) {
+      expect((await get(id)).statusCode, id).toBe(404);
+      const res = await put(id, { max_abandonment_ceiling_pct: 15, reason: 'r' });
+      expect(res.statusCode, id).toBe(404);
+      expect(res.json()).toEqual({ error: 'Not Found', message: 'Tenant not found' });
+    }
+    expect((await getTestPool().query(`SELECT 1 FROM tenant_dialling_policy`)).rowCount).toBe(0);
+  });
+});

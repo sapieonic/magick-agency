@@ -1,0 +1,154 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import type { SuperAdminTenantDiallingPolicy } from '@magick-agency/contracts/api/platform/super-admin';
+
+/**
+ * The tenant page's Dialling tab (docs/security.md SEC19): what the tenant dials under, the form's
+ * rules (inside the platform's hours, codes, the pause limit, a reason), only what changed sent,
+ * and the saved policy shown with no second read.
+ */
+
+const mocks = vi.hoisted(() => ({
+  getTenantDiallingPolicy: vi.fn(),
+  updateTenantDiallingPolicy: vi.fn(),
+  useTenant: vi.fn(),
+}));
+
+vi.mock('../../api/super-admin', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api/super-admin')>();
+  return {
+    SuperAdminApiError: real.SuperAdminApiError,
+    getTenantDiallingPolicy: mocks.getTenantDiallingPolicy,
+    updateTenantDiallingPolicy: mocks.updateTenantDiallingPolicy,
+    getTenantAccounts: vi.fn().mockResolvedValue([]),
+    getTenantPhoneNumbers: vi.fn().mockResolvedValue([]),
+    listPhoneNumbers: vi.fn(), assignPhoneNumber: vi.fn(), unassignPhoneNumber: vi.fn(),
+  };
+});
+vi.mock('../../hooks/useSuperAdminTenant', () => ({ useSuperAdminTenant: mocks.useTenant }));
+vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
+  useToast: () => ({ showToast: vi.fn(), showErrorToast: vi.fn() }),
+}));
+
+import SATenantDetailPage from '../../pages/super-admin/SATenantDetailPage';
+import { bodyFromForm, formFromPolicy, parseCodes } from '../../pages/super-admin/tenant-dialling/diallingPolicyForm';
+
+const PLATFORM = {
+  calling_ceiling: { start: '08:00', end: '19:00' },
+  allowed_calling_codes: ['91'],
+  max_abandonment_ceiling_pct: 10,
+};
+
+const DEFAULTS: SuperAdminTenantDiallingPolicy = {
+  tenant_id: 't-1',
+  effective: PLATFORM,
+  platform: PLATFORM,
+  overrides: { calling_ceiling: null, allowed_calling_codes: null, max_abandonment_ceiling_pct: null },
+  dialled_calling_codes: [],
+  updated_at: null,
+};
+
+const OWN: SuperAdminTenantDiallingPolicy = {
+  ...DEFAULTS,
+  effective: { calling_ceiling: { start: '09:00', end: '18:00' }, allowed_calling_codes: ['91', '44'], max_abandonment_ceiling_pct: 15 },
+  overrides: { calling_ceiling: { start: '09:00', end: '18:00' }, allowed_calling_codes: ['91', '44'], max_abandonment_ceiling_pct: 15 },
+  dialled_calling_codes: ['44'],
+  updated_at: '2026-12-10T09:30:00.000Z',
+};
+
+async function openTab(policy: SuperAdminTenantDiallingPolicy) {
+  mocks.getTenantDiallingPolicy.mockResolvedValue(policy);
+  mocks.useTenant.mockReturnValue({
+    data: {
+      tenant: {
+        id: 't-1', name: 'Acme', slug: 'acme', status: 'active', settings: {}, created_at: '', updated_at: '',
+        member_count: 1, access_level: 'active',
+      },
+      members: [],
+    },
+    loading: false, error: null, refreshError: null, reload: vi.fn(), setAccessLevel: vi.fn(),
+  });
+  render(
+    <MemoryRouter initialEntries={['/tenants/t-1?tab=dialling']}>
+      <Routes><Route path="/tenants/:id" element={<SATenantDetailPage />} /></Routes>
+    </MemoryRouter>,
+  );
+  return screen.findByTestId('tenant-dialling-summary');
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('the summary', () => {
+  it('says the hours in the customer’s time, the countries, the pause limit and the countries called', async () => {
+    const summary = await openTab(OWN);
+    expect(summary.textContent).toMatch(/9:00 AM to 6:00 PM, the customer’s local time/);
+    expect(summary.textContent).toMatch(/\+91, \+44/);
+    expect(summary.textContent).toMatch(/15% abandoned calls/);
+    expect(summary.textContent).toMatch(/Countries called\+44/);
+  });
+});
+
+describe('the form', () => {
+  it('sends only what changed, with the reason, and shows the policy the save answered', async () => {
+    await openTab(DEFAULTS);
+    mocks.updateTenantDiallingPolicy.mockResolvedValue(OWN);
+    fireEvent.click(screen.getByLabelText(/The platform’s \(8:00 AM to 7:00 PM\)/));
+    fireEvent.change(screen.getByLabelText('Calling hours from'), { target: { value: '09:00' } });
+    fireEvent.change(screen.getByLabelText('Calling hours to'), { target: { value: '18:00' } });
+    fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'Customer asked for shorter hours' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(mocks.updateTenantDiallingPolicy).toHaveBeenCalledTimes(1));
+    expect(mocks.updateTenantDiallingPolicy).toHaveBeenCalledWith('t-1', {
+      calling_ceiling: { start: '09:00', end: '18:00' },
+      reason: 'Customer asked for shorter hours',
+    });
+    expect(await screen.findByText('Changes saved.')).toBeTruthy();
+    expect(screen.getByTestId('tenant-dialling-summary').textContent).toMatch(/9:00 AM to 6:00 PM/);
+    expect(mocks.getTenantDiallingPolicy).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses hours outside the platform’s, and sends nothing', async () => {
+    await openTab(DEFAULTS);
+    fireEvent.click(screen.getByLabelText(/The platform’s \(8:00 AM to 7:00 PM\)/));
+    fireEvent.change(screen.getByLabelText('Calling hours from'), { target: { value: '07:00' } });
+    fireEvent.change(screen.getByLabelText('Reason for the change'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/must lie inside the platform's, 08:00 to 19:00/)).toBeTruthy();
+    expect(mocks.updateTenantDiallingPolicy).not.toHaveBeenCalled();
+  });
+});
+
+describe('bodyFromForm', () => {
+  const form = formFromPolicy(OWN);
+
+  it('reads the tenant’s own values back, and back to the platform’s is a null', () => {
+    expect(form).toMatchObject({ ceilingOwn: true, codesOwn: true, codes: '91, 44', maxOwn: true, maxPct: '15' });
+    expect(bodyFromForm({ ...form, maxOwn: false, reason: 'Back to the default' }, OWN)).toEqual({
+      body: { max_abandonment_ceiling_pct: null, reason: 'Back to the default' },
+    });
+  });
+
+  it('needs a change and a reason', () => {
+    expect(bodyFromForm({ ...form, reason: 'why' }, OWN)).toEqual({ problem: 'Nothing has changed.' });
+    expect(bodyFromForm({ ...form, maxPct: '20' }, OWN)).toEqual({
+      problem: 'Say why you are making this change. It goes in the audit log.',
+    });
+  });
+
+  it('checks the codes and the pause limit', () => {
+    expect(parseCodes('+91, 44 1')).toEqual(['91', '44', '1']);
+    expect(bodyFromForm({ ...form, codes: '91, 91', reason: 'r' }, OWN)).toEqual({ problem: 'A country code is listed twice.' });
+    expect(bodyFromForm({ ...form, codes: '9100', reason: 'r' }, OWN)).toEqual({
+      problem: 'A country code is one to three digits, like 91 or 44.',
+    });
+    expect(bodyFromForm({ ...form, maxPct: '0', reason: 'r' }, OWN)).toEqual({
+      problem: 'The highest pause limit must be a number above 0 and at most 100.',
+    });
+    expect(bodyFromForm({ ...form, codes: '+91, 44, 1', reason: 'r' }, OWN)).toEqual({
+      body: { allowed_calling_codes: ['91', '44', '1'], reason: 'r' },
+    });
+  });
+});

@@ -1239,6 +1239,20 @@
     },
     {
       "method": "GET",
+      "path": "/super-admin/tenants/:id/dialling-policy",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "dialling policy (docs/security.md SEC19): the Dialling tab reads the tenant's calling ceiling, allowed countries and highest pause limit"
+    },
+    {
+      "method": "PUT",
+      "path": "/super-admin/tenants/:id/dialling-policy",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "dialling policy (SEC19): change the tenant's ceiling, countries or highest pause limit; audited with the reason"
+    },
+    {
+      "method": "GET",
       "path": "/super-admin/tenants/:id/byoc-phone-numbers",
       "status": "not_served",
       "reason": "super-admin telephony providers / credentials / BYOC: not served (out of scope)"

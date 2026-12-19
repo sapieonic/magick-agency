@@ -49,6 +49,8 @@ const CALLS: Record<string, () => Promise<unknown>> = {
     level: 'read_only', reason: 'payment_due', message: 'm', agent_message: null, internal_note: null,
   }),
   restoreTenantAccess: () => api.restoreTenantAccess('t1', { internal_note: null }),
+  getTenantDiallingPolicy: () => api.getTenantDiallingPolicy('t1'),
+  updateTenantDiallingPolicy: () => api.updateTenantDiallingPolicy('t1', { max_abandonment_ceiling_pct: 15, reason: 'r' }),
   getTenantAccounts: () => api.getTenantAccounts('t1'),
   createTenantAccount: () => api.createTenantAccount('t1', 'Outbound'),
   updateAccountConcurrency: () => api.updateAccountConcurrency('t1', 'a1', 5),
