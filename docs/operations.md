@@ -215,7 +215,7 @@ production.
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
 | `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19), accounts' MagickVoice integration keys (MV5) and super-admins' two-step sign-in (docs/security.md SEC42) | Master keyring that seals the credentials super-admins add, the MagickVoice keys account admins paste and each super-admin's authenticator secret (`v1:<base64 32 bytes>,…`). Needed wherever super-admins sign in: unset, a right password answers 503 `mfa_unavailable` and boot logs an error (SEC52). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
-| `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals are wrapped by KMS and the keyring above, while set, opens only what it sealed before; the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
+| `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals (super-admins' two-step secrets included) are wrapped by KMS and the keyring above, while set, opens only what it sealed before; once the rewrap script has run the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
@@ -1615,8 +1615,8 @@ by default: none followed). Whether `api.twilio.com` redirects a recording, and 
 
 ## Moving the credential key to KMS
 
-SEC128 (`docs/security.md` §7). Tenant carrier credentials and MagickVoice keys are sealed under a
-master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
+SEC128 (`docs/security.md` §7). Tenant carrier credentials, MagickVoice keys and super-admins'
+two-step sign-in secrets (SEC42, SEC53) are sealed under a master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
 `docker/.env` beside `DATABASE_URL`: one file opens both. With a KMS key, the master key never
 leaves AWS, and each use is in CloudTrail. The move keeps every secret readable throughout:
 
@@ -1634,16 +1634,19 @@ leaves AWS, and each use is in CloudTrail. The move keeps every secret readable 
    ```
 
    It re-wraps each sealed data key (tenant credential secrets, MagickVoice keys and signing
-   secrets) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
-   rotation wrote it. Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
+   secrets, and each super-admin's two-step sign-in secret, enrolled or still being set up) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
+   rotation wrote it (and a super-admin who re-enrolled meanwhile keeps the new secret). Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
    the output; run it again. Run it again until the dry run reports nothing to move.
 4. Remove `TELEPHONY_CREDENTIAL_KEYS` and `TELEPHONY_CREDENTIAL_ACTIVE_KEY` from `docker/.env`,
    recreate the server, and check that boot logs no missing key ids and that
-   `telephony_credential_missing_key_ids` reads 0 (`agy-credential-keyring-missing-keys`). Keep the
-   keyring backup until a credential check passes on each tenant's account.
+   `telephony_credential_missing_key_ids` reads 0 (`agy-credential-keyring-missing-keys`). Sign in
+   to the super-admin console once (password and code) to confirm two-step sign-in opens under KMS
+   alone. Keep the keyring backup until a credential check passes on each tenant's account and
+   every super-admin has signed in.
 
 A KMS outage makes sealed secrets unreadable while it lasts (calls on tenant accounts fail closed,
-as with a missing key); it is not mistaken for a bad seal. Never schedule the key for deletion
+as with a missing key, and super-admin sign-in answers 503 at the second step); it is not mistaken
+for a bad seal. Never schedule the key for deletion
 while anything is sealed under it.
 
 ## Postgres TLS

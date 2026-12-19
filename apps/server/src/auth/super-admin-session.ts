@@ -14,6 +14,7 @@
  *    {@link SESSION_MAX_AGE_SECONDS} from `auth_time`: then both steps again.
  */
 import jwt from 'jsonwebtoken';
+import { keyringEntries } from '../config/blocks/voice.js';
 
 export const SESSION_TTL_SECONDS = 60 * 60;
 export const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
@@ -90,16 +91,22 @@ export function verifyChallenge(token: string, secret: string): ChallengeClaims 
 /**
  * Boot-time problems with the super-admin sign-in, as error lines (SEC50, SEC52). Empty when the
  * super-admin tree is off or all is well. Boot never stops on these: refusing to start would take
- * the dialler down with the admin console.
+ * the dialler down with the admin console. Two-step sign-in seals with whichever credential key
+ * is configured: a KMS key alone is enough (SEC53), so the keyring is only missed when neither
+ * is set.
  */
-export function superAdminBootProblems(cfg: { superAdmin?: { jwtSecret: string } | undefined; mfaKeyringConfigured: boolean }): string[] {
+export function superAdminBootProblems(cfg: {
+  superAdmin?: { jwtSecret: string } | undefined;
+  telephonyCredentials: { keyring: string; kmsKeyId?: string | undefined };
+}): string[] {
   if (!cfg.superAdmin) return [];
   const problems: string[] = [];
   if (cfg.superAdmin.jwtSecret.length < JWT_SECRET_RECOMMENDED_LENGTH) {
     problems.push(`SUPER_ADMIN_JWT_SECRET is shorter than ${JWT_SECRET_RECOMMENDED_LENGTH} characters: replace it with a long random value (openssl rand -base64 48). Changing it signs every super-admin out.`);
   }
-  if (!cfg.mfaKeyringConfigured) {
-    problems.push('TELEPHONY_CREDENTIAL_KEYS is not set: super-admin two-step sign-in has no key to seal secrets with, so no super-admin can sign in until it is set.');
+  const keyConfigured = Boolean(cfg.telephonyCredentials.kmsKeyId) || keyringEntries(cfg.telephonyCredentials.keyring).length > 0;
+  if (!keyConfigured) {
+    problems.push('Neither TELEPHONY_CREDENTIAL_KMS_KEY_ID nor TELEPHONY_CREDENTIAL_KEYS is set: super-admin two-step sign-in has no key to seal secrets with, so no super-admin can sign in until one is set.');
   }
   return problems;
 }

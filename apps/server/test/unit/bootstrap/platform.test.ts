@@ -36,7 +36,7 @@ const GOOD_KEYRING = { keyring: `v1:${Buffer.alloc(32, 1).toString('base64')}`, 
 
 function ctx(overrides: {
   enabled?: boolean; localCache?: boolean; push?: PushConfig;
-  superAdmin?: { jwtSecret: string } | undefined; keyring?: string;
+  superAdmin?: { jwtSecret: string } | undefined; keyring?: string; kmsKeyId?: string;
 } = {}): AppContext {
   const sub = { on: vi.fn(), quit: vi.fn().mockResolvedValue('OK') };
   return {
@@ -45,7 +45,11 @@ function ctx(overrides: {
       localCache: { enabled: overrides.localCache ?? false, ttlMs: 5000, maxEntries: 10 },
       push: overrides.push ?? {},
       superAdmin: 'superAdmin' in overrides ? overrides.superAdmin : GOOD_SUPER_ADMIN,
-      telephonyCredentials: { ...GOOD_KEYRING, ...(overrides.keyring !== undefined ? { keyring: overrides.keyring } : {}) },
+      telephonyCredentials: {
+        ...GOOD_KEYRING,
+        ...(overrides.keyring !== undefined ? { keyring: overrides.keyring } : {}),
+        ...(overrides.kmsKeyId !== undefined ? { kmsKeyId: overrides.kmsKeyId } : {}),
+      },
     },
     redis: { duplicate: vi.fn(() => sub) },
     pool: {},
@@ -199,8 +203,14 @@ describe('startPlatform: super-admin sign-in problems at boot (docs/security.md 
     const lines = superAdminErrors(error);
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/SUPER_ADMIN_JWT_SECRET is shorter than 32 characters/);
-    expect(lines[1]).toMatch(/TELEPHONY_CREDENTIAL_KEYS is not set/);
+    expect(lines[1]).toMatch(/Neither TELEPHONY_CREDENTIAL_KMS_KEY_ID nor TELEPHONY_CREDENTIAL_KEYS is set/);
     await stop();
+  });
+
+  it('a KMS key with no keyring is not reported (SEC53: two-step sign-in seals under KMS)', async () => {
+    const error = vi.spyOn(logger, 'error');
+    await (await startPlatform(ctx({ keyring: '', kmsKeyId: 'arn:aws:kms:ap-south-1:123456789012:key/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' })))();
+    expect(superAdminErrors(error)).toEqual([]);
   });
 
   it('logs nothing when both are right, or when the super-admin API is off', async () => {

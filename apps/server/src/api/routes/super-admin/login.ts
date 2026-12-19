@@ -205,7 +205,7 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
     }
 
     if (!getMfaSealer()) {
-      log.error({ adminId: admin.id }, 'Super-admin sign-in refused: TELEPHONY_CREDENTIAL_KEYS is not set (two-step sign-in has no key)');
+      log.error({ adminId: admin.id }, 'Super-admin sign-in refused: no credential key is set (TELEPHONY_CREDENTIAL_KMS_KEY_ID or TELEPHONY_CREDENTIAL_KEYS; two-step sign-in has no key)');
       return reply.code(503).send(MFA_UNAVAILABLE);
     }
 

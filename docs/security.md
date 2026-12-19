@@ -315,8 +315,8 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   real time must not open a second session. *Where:* `apps/server/src/auth/totp.ts`,
   `superAdminRepository.acceptTotpStep`.
 - **SEC42. The secret is sealed at rest.** The TOTP secret is sealed with the credential sealer
-  (envelope AES-256-GCM under `TELEPHONY_CREDENTIAL_KEYS`, the keyring of carrier credentials and
-  MagickVoice keys), its context bound to the purpose (`super_admin_totp`, tenant `platform`), the
+  (envelope AES-256-GCM under the credential master key of carrier credentials and MagickVoice
+  keys: the env keyring `TELEPHONY_CREDENTIAL_KEYS`, or KMS by SEC53), its context bound to the purpose (`super_admin_totp`, tenant `platform`), the
   admin's id and the secret's version, so a sealed secret copied to another admin, purpose or
   enrolment does not open. *Why:* a database dump alone must not yield working codes. *Where:*
   `apps/server/src/auth/super-admin-mfa-secret.ts`.
@@ -386,16 +386,29 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   tunnel, a VPN, or a domain behind an IP allow-list; the "open to everyone" Caddy block is gone.
   *Why:* even with two steps, an open login page is a target and shares one rate-limit bucket for
   every admin.
-- **SEC52. Two-step sign-in needs the keyring, and fails closed without it.** With
-  `TELEPHONY_CREDENTIAL_KEYS` unset, a right password answers 503 `mfa_unavailable` (no
+- **SEC52. Two-step sign-in needs a credential key, and fails closed without it.** With neither
+  `TELEPHONY_CREDENTIAL_KEYS` nor `TELEPHONY_CREDENTIAL_KMS_KEY_ID` set, a right password answers 503 `mfa_unavailable` (no
   challenge), and boot logs an error. A secret that will not open (a key id dropped from the
   keyring) answers 503 with "Ask your operator to reset it": the fix is SEC46's reset. *Why:* a
   second factor that silently turns itself off is none. *Where:* `super-admin-mfa-secret.ts`,
   `login.ts`.
+- **SEC53. The TOTP secrets move to KMS with the other sealed secrets.** The MFA sealer is the
+  server's own (`buildSealerFromConfig`, `telephony/credentials/configured-sealer.ts`), not one of
+  its own over the env keyring: with `TELEPHONY_CREDENTIAL_KMS_KEY_ID` set (SEC128), a new or
+  re-enrolled secret is wrapped by KMS and one sealed before still opens while the keyring is set.
+  `dist/rewrap-telephony-credentials.js` re-wraps every `super_admins` row's data key too (enabled
+  or pending), under the context the sign-in binds (`mfaSealContext`, `auth/super-admin-mfa-seal.ts`),
+  fenced on the row's key id and `mfa_secret_version`, so a re-enrolment meanwhile is left alone;
+  `--dry-run` counts them. Boot's SEC52 error is not logged when a KMS key is set without a keyring.
+  *Why:* before, the MFA sealer read the keyring alone and the rewrap left these rows on it, so
+  removing the keyring after the move, as the operations guide said, would have locked every
+  super-admin out. *Where:* `super-admin-mfa-secret.ts`, `super-admin-session.ts`
+  (`superAdminBootProblems`), `apps/server/scripts/rewrap-telephony-credentials.ts`; guards
+  `test/unit/auth/super-admin-mfa-secret.test.ts`, `test/integration/scripts/rewrap-telephony-credentials.test.ts`.
 
 **Rollout.** `0117_super_admin_mfa.sql` adds the columns and the recovery-code table; every admin starts
 without two-step sign-in and every session signed before it ends. Set `TELEPHONY_CREDENTIAL_KEYS`
-before deploying (SEC52). Each admin sets up two-step sign-in at their next sign-in.
+(or `TELEPHONY_CREDENTIAL_KMS_KEY_ID`, SEC53) before deploying (SEC52). Each admin sets up two-step sign-in at their next sign-in.
 
 ## §4 Web edge and browser privacy (SEC60–SEC79)
 
@@ -659,7 +672,7 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 
 | ID | Ruling |
 |---|---|
-| SEC128 | **The credential master key can live in KMS** (`TELEPHONY_CREDENTIAL_KMS_KEY_ID`, a key ARN; Terraform `enable_credential_kms_key`). Set, each new seal's data key is wrapped by KMS with the sealed row's AAD as the encryption context (`magick-agency:aad`), and the key policy lets the server's identity use the key only with that context key. The env keyring, while still set, opens what it sealed before; `dist/rewrap-telephony-credentials.js` moves every row's data key across (fenced per row on its old key id), after which the keyring leaves the env, so the database URL and the key to its secrets are no longer in one file. A KMS refusal of a bad seal is `CredentialSealError`; an outage propagates and is not read as a bad seal. Off by default: the env keyring is unchanged. Guards: `test/unit/telephony/kms-key-wrapper.test.ts` (fake KMS), `test/integration/scripts/rewrap-telephony-credentials.test.ts` |
+| SEC128 | **The credential master key can live in KMS** (`TELEPHONY_CREDENTIAL_KMS_KEY_ID`, a key ARN; Terraform `enable_credential_kms_key`). Set, each new seal's data key is wrapped by KMS with the sealed row's AAD as the encryption context (`magick-agency:aad`), and the key policy lets the server's identity use the key only with that context key. The env keyring, while still set, opens what it sealed before; `dist/rewrap-telephony-credentials.js` moves every row's data key across (carrier secrets, MagickVoice keys and signing secrets, super-admins' TOTP secrets by SEC53; fenced per row on its old key id), after which the keyring leaves the env, so the database URL and the key to its secrets are no longer in one file. A KMS refusal of a bad seal is `CredentialSealError`; an outage propagates and is not read as a bad seal. Off by default: the env keyring is unchanged. Guards: `test/unit/telephony/kms-key-wrapper.test.ts` (fake KMS), `test/integration/scripts/rewrap-telephony-credentials.test.ts` |
 
 ### Database role (F26)
 
