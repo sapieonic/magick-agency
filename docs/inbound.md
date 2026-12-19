@@ -376,6 +376,17 @@ and campaigns: prefer the contact whose latest outbound call used the number run
 recent. The matched contact decides the account and campaign context shown to the agent, provided
 that account may use the number rung. A campaign may opt out (`inbound_sticky_enabled`, default on).
 
+**Caller ID is not proof of who is calling (docs/security.md SEC93–SEC95).** Every signal above is
+keyed on the caller's number, which a caller can spoof. Routing is unchanged, but each call records
+whether the carrier vouched for the number (`agency_inbound_calls.caller_id_verification`, `0123`;
+the wire's `caller_id_verification`): `verified` only on Twilio's full STIR/SHAKEN attestation
+(`StirVerstat` `TN-Validation-Passed-A`), `unverified` on a failed check or a partial or gateway
+attestation, `unknown` when the carrier sent nothing (every Plivo call as this repo reads its
+answer callback, and calls from before the column). Unless it is `verified`, the agent's inbound
+panel shows **Number not verified** beside the caller and asks the agent to check who they are
+talking to before sharing any account details. Most Indian calls carry no attestation, so most
+calls show the badge: it is a caution, not an alarm.
+
 ### 4.2 Modes
 
 `off`; `loose` (default: offer the agent for `sticky_wait_s`, then the team, still preferring the
@@ -1930,6 +1941,12 @@ Inventory: `packages/db/BASELINE.md` "0071"; the design is [`call-log.md`](call-
 - `matched_campaign_id` still decides everything about the customer: the sticky agent, the
   contact's settlement and callback, a promise, and the scope of a Do Not Call mark (a call that
   is only filed under a campaign writes the account's entry, CL6).
+
+### 9.7 Whether the carrier vouched for the caller (built: `0123_inbound_caller_id_verification.sql`, `0124_inbound_caller_id_verification_validate.sql`)
+
+`agency_inbound_calls.caller_id_verification` (`verified` / `unverified` / `unknown`, NOT NULL,
+default `unknown`, a CHECK added `NOT VALID` and validated in `0124`), written once at arrival
+(§4.1, docs/security.md SEC93). Inventory: `packages/db/BASELINE.md` "0123", "0124".
 
 ## 10. Restart and failure
 
