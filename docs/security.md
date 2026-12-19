@@ -775,4 +775,77 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 
 ## §8 The agent app (SEC140–SEC159)
 
-_To be written with the change._
+Finding F28, and the app's side of §1, §2 and §5.4. Each ruling: the rule, why, where.
+
+### Ring launches (F28)
+
+`MainActivity` is the launcher, so it is exported and any app on the phone can start it with any
+action, extras and data. It used to act on the ring's extras (`EXTRA_RING`, `EXTRA_CALL_ID`,
+`EXTRA_STOP_RINGING`) whoever sent them: another app could answer a ring, decline one, or hold
+rings off, and hand Flutter its own route and engine flags.
+
+- **SEC140. A ring launch counts only with the ring's own ticket, used once.** Each launch the ring
+  makes (the notification's Answer, the lock-screen ring's Answer, a headset's answer, the
+  answered notification's tap, the away notification's "Stop ringing") carries a ticket
+  (`EXTRA_TICKET`) issued for that action and that call. `MainActivity` acts only when the
+  ticket matches a live one for the same action and call, and spends it; anything else just opens
+  the app. The tickets ride in `FLAG_IMMUTABLE` `PendingIntent`s or in this app's own
+  `startActivity`, so no other app can read one. A recreated activity, or one relaunched from
+  recents, acts on nothing. _Why:_ a launch from another app cannot be told apart by its sender;
+  only a secret the ring handed out can. _Where:_ `ring/RingLaunch.kt` (`RingLaunchTickets`,
+  `RingLaunchGate`), `ring/RingNotifications.kt` (`RingIntents`), `ring/RingActivity.kt`,
+  `ring/RingCoordinator.kt`, `MainActivity.kt`. Guards: `RingLaunchTest.kt`.
+- **SEC141. Before Flutter reads the launch, its extras and data are cut down.** The ring's extras
+  are taken off every launch, whatever they said. A release build (not debuggable) also drops
+  every other extra (Flutter reads its route, entry point, engine and shell flags from them) and
+  any data but an invite link (`https`, path `/agency/join/<token>`, the App Link the manifest
+  verifies), and a ring action becomes `MAIN`. A debug or profile build keeps the other extras,
+  which `flutter run` and the tools pass. _Why:_ another app must not pick the screen, the engine
+  or a deep link into the signed-in app. _Where:_ `MainActivity.kt` (`sanitise`), `LaunchRules.kt`.
+  Guards: `LaunchRulesTest.kt`.
+- **SEC142. What a ticket is.** 32 bytes from `SecureRandom` (base64url, 43 characters). The phone
+  keeps only a SHA-256 digest of the action, the ticket and the call id, in the ring's app-private
+  preferences (`RingStore`, `launch_tickets`, written with `commit`, so a cold start in a new
+  process finds it), and compares in constant time. A ring's Answer or Show ticket lives for the
+  ring window, the accept grace and a margin (38 s); a "Stop ringing" ticket lives while its
+  absence does, at most 24 hours, is replaced by the next one and is revoked when the away
+  notification goes. At most 16 are kept; one issued in the future by more than 5 minutes (a clock
+  set back) is dropped. _Why:_ short and single-use, so a ticket seen in a log or a bug report is
+  already spent or lapsed. _Where:_ `ring/RingLaunch.kt`, `ring/RingStore.kt`.
+- **SEC143. A launch never chooses the server, the sign-in or the session.** The server is the
+  build's `API_ORIGIN`, the sign-in is Firebase's, the session is the one the app holds. The only
+  thing a ring launch names is its call, and only the call its ticket was issued for; the offer
+  token comes from the ring the phone received, never from the launch. _Where:_
+  `RingCoordinator.answer`.
+
+Open (F28): the activity's handling of a forged launch has no JVM test (it needs a device or
+Robolectric); `docs/mobile.md` "Not verified yet" lists the device checks.
+
+### The app's side of the server's refusals (§1, §2)
+
+- **SEC144. The app never offers an override the server will refuse.** `dnc_override_not_allowed`
+  (SEC1), `dnc_override_limit_reached` (SEC3), `hours_override_not_allowed` (SEC13),
+  `customer_being_called` (SEC7) and `destination_not_allowed` (SEC14, SEC15) close any note
+  prompt and say the refusal on the pad; `outside_calling_hours` with `limit: 'ceiling'` or
+  `overridable: false` (SEC11, SEC13) shows no "Call anyway". The cap's sentence names its numbers
+  as the console does ("You have called 5 numbers on the Do Not Call list in the last 24 hours, the
+  most allowed. Ask your supervisor to place this call."). _Where:_
+  `lib/core/softphone/softphone_controller.dart` (`_onDialRefused`), `refusal_copy.dart`; the Dart
+  mirror's readers `ErrorBody.dncOverrideNotAllowed`, `dncOverrideLimit`.
+- **SEC145. A sign-in the server ended says why.** A 401 naming `session_revoked` (SEC21–SEC23)
+  signs the app out with "You have been signed out. Please sign in again."; `session_too_old`
+  (SEC24) and a bare 401 keep "Your sign-in has expired. Please sign in again." As for every 401,
+  never during a live call, wrap-up or an owed soft-phone outcome; a held sign-out keeps the
+  notice it was held with. _Where:_ `lib/core/api/api_client.dart`, `api_error.dart`
+  (`ApiUnauthorized.code`), `lib/core/auth/app_gate.dart`; `SessionEndedCode` in `agency_wire`,
+  checked through `literals.json` (`session_ended_codes`).
+- **SEC146. The app's Mark DNC says the mark is the account's** (SEC5): the soft phone's sheet names
+  the number, then "We will not call this number again for any work in this account. You cannot
+  change this later.", the station's and inbound's words. _Where:_
+  `lib/features/softphone/parts/dnc_sheet.dart`, `softphone_copy.dart`.
+- **SEC147. A station closed 4404 `access_removed` (SEC29) is over on this phone**, as any 4404:
+  no reconnect, the on-duty service stops, and the station says the work ended. _Where:_
+  `lib/core/station/station_socket.dart`, `station_controller.dart`; guard in
+  `test/core/station/station_controller_test.dart`.
+
+The app's "Number not verified" is SEC95 (§5.4).

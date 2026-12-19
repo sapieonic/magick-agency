@@ -741,6 +741,13 @@ routes and the `manual_call` station frame; the app adds no server route. Agent-
     last save goes by the notes' own route (the status never sits at saving);
   - the DNC and calling-hours overrides (SP1, SP2) need a note of 10–500 characters, and a
     second refusal of the other kind keeps the first note;
+  - no note is asked for where the server would refuse it (docs/security.md SEC144): a DNC number
+    this caller may not call (`dnc_override_not_allowed`), the daily cap on overrides
+    (`dnc_override_limit_reached`, its numbers named), calling hours only a supervisor may
+    override or nobody may (`hours_override_not_allowed`, `limit: 'ceiling'`, `overridable:
+    false`), a number another call is on (`customer_being_called`) and a destination the
+    organisation may not call (`destination_not_allowed`) close the prompt and say why on the pad;
+  - Mark DNC names the number and says the mark covers the account (SEC5);
   - "Without one, it closes in m:ss" counts down to `outcome_due_at`, on the server's clock.
 - **The frames are the authority.** The station core reduces `manual_call` frames
   (`newerCall`; the frame wins a tie) and adopts HTTP answers into the same copy. On a reconnect
@@ -1076,10 +1083,10 @@ agent's Missed calls (above).
   since the last save goes by the notes' own route again. Leaving the station, 4404 and signing
   out send unsent notes at once (bounded at 2 s), not only store them. An
   `inbound_disposition_invalid` refusal with `allowed_codes` rebuilds the pad; each refusal is
-  said in the console's words. Mark DNC confirms the number and its scope (the matched campaign,
-  else the account), and is not offered for a withheld number. An outcome that stops calling the
-  number confirms first, naming the list the server writes: the matched campaign's, else the
-  account's; for a withheld caller nothing is added, so it saves without asking.
+  said in the console's words. Mark DNC confirms the number and that the mark covers the account
+  ("We will not call this number again for any work in this account", SEC5), and is not offered
+  for a withheld number. An outcome that stops calling the number confirms first with the same
+  words; for a withheld caller nothing is added, so it saves without asking.
 - **Reconnect.** `ready` keeps the call (it does not carry it). The server restates a call it still
   holds for this session right after; when no `inbound_call` frame comes within 2 s the station
   asks `GET /inbound/calls/:id`, and on any other failure asks again after 4, 8, 16, then every
@@ -1233,6 +1240,12 @@ verified yet").
   answered is live, and then while Dart holds it (`holdOverLockScreen`: from the call reaching the
   station until its outcome is saved or it leaves), so the outcome screen does not fall behind a
   secure lock screen; a stale tap does not keep it there.
+- **Launches carry a ticket** (docs/security.md SEC140–SEC143). `MainActivity` is exported (it is
+  the launcher), so every launch the ring makes carries a single-use ticket for its action and
+  call (`EXTRA_TICKET`; Answer and the answered notification's tap 38 s, "Stop ringing" while its
+  absence lasts), and `MainActivity` acts on a ring launch only with a live one, spending it.
+  Without one the app just opens. Before Flutter reads the launch the ring's extras are taken
+  off; a release build also drops every other extra and any data but an invite link.
 - **Answer** (the notification's Answer is a `PendingIntent.getActivity` to `MainActivity`, never a
   broadcast or a service): native posts `…/ring/answering` at once (`RingApi`: `HttpURLConnection` to
   the build's `API_ORIGIN`, the offer token only), marks the Telecom call active, replaces the
@@ -1406,7 +1419,8 @@ always Dart's.
   read, on bind and on any end, and dropped once the grace has lapsed), and an unheard `expired`
   posts the missed notification natively. An accepted `ring_off` waits in the store for Dart to
   take it; a "Stop ringing" tap waits for Dart to clear it, for 35 s at most.
-- **"Stop ringing"** (`MainActivity`, before Flutter hears of the launch) declines a ring ringing
+- **"Stop ringing"** (`MainActivity`, before Flutter hears of the launch, and only with its
+  ticket: SEC140) declines a ring ringing
   then, and any ring arriving in the next ring window (`RingWire.STOP_RINGING_HOLD_MS`), as
   `declined` (not a miss). The tap and the window's end go to the store in one `commit` (the
   launch may be a cold start in a new process, and a process restarted inside the window must
@@ -1756,7 +1770,10 @@ packages/
   call is live or owes its outcome: it waits for them to end, and leaves the station before
   signing out. A sign-out held for a call the app never saw
   (an unannounced dial the leave was refused for) looks again every 15 s, and a 401 during the
-  hold still signs out, with its notice, once nothing is live. Being offline never signs out:
+  hold still signs out, with its notice, once nothing is live. The notice says why: "You have
+  been signed out. Please sign in again." for a sign-in the server ended (`session_revoked`: Sign
+  out of all devices, or a removal), else "Your sign-in has expired. Please sign in again."
+  (docs/security.md SEC145). Being offline never signs out:
   start-up shows the splash's offline notice and retries.
 - **Leaving with no network**: Leave is always offered. When the server cannot be reached and no
   call is live, the station closes on this phone anyway and the agent is told plainly; the socket
@@ -2031,7 +2048,13 @@ from the browser or file manager it was opened from.
   launching the app (warm or cold) and `moveTaskToBack` sending it back, the ring declined at that
   tap reaching the server before the station attaches, the window held over a secure lock screen
   through the outcome, a test ring's notification refused with notifications off, a late `ring_off`
-  from a real carrier, and `Retry-After` on a real 429. iOS: designed only; never compiled, no APNs
-  key or Apple account.
+  from a real carrier, and `Retry-After` on a real 429. Nor, from the launch tickets (SEC140,
+  SEC141): `MainActivity` refusing a forged launch (`adb shell am start -n
+  <package>/com.magickagency.agent.MainActivity -a com.magickagency.agent.ring.ANSWER --ez
+  com.magickagency.agent.ring.EXTRA_RING true --es com.magickagency.agent.ring.EXTRA_CALL_ID <id>`
+  must only open the app), and the real Answer, lock-screen Answer, headset answer, answered
+  notification tap, "Stop ringing" and invite App Link still working, in a release build. The
+  ticket rules ran as JVM tests with the Kotlin compiler directly, not under the Android Gradle
+  plugin. iOS: designed only; never compiled, no APNs key or Apple account.
 - **A network change while a soft-phone call rings ends it** (no grace before the answer), and on a carrier that cannot cancel a ringing call (SP3) the customer's phone may keep ringing. More likely on a phone than in a browser; accepted, not changed.
 - **Untested behaviour:** echo cancellation on low-end Android phones on speaker, and Bluetooth rate switches on iOS, need field testing.
