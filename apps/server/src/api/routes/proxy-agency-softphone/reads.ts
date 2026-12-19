@@ -15,12 +15,12 @@ import { callDetailStyle } from '../../../agency/coaching/call-detail-style.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AgencyManualCall } from '@magick-agency/contracts/agency';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
-import { callCore } from '../../core-dispatch.js';
+import { callCore, callCoreStream } from '../../core-dispatch.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { softphoneListQuerySchema } from '../helpers/softphone-list-query.js';
 import { definedQueryString } from '../helpers/query-string.js';
 import {
-  decodeRawErrorBody, recordingAcceptHeader, sendRecordingPointer, shapeMediaCall,
+  recordingAcceptHeader, sendRecordingStream, shapeMediaCall,
 } from '../proxy-agency-calls.routes.js';
 import { callListenSessions } from '../helpers/listen.js';
 import { noStore } from '../helpers/no-store.js';
@@ -195,7 +195,7 @@ export async function registerSoftphoneReadRoutes(app: FastifyInstance): Promise
   });
 
   /**
-   * GET /proxy/agency/softphone/calls/:id/recording — the bytes (buffered by `callCore`),
+   * GET /proxy/agency/softphone/calls/:id/recording — the bytes (streamed, `callCoreStream`, SEC84),
    * so the carrier URL never reaches a client and no signed link is minted. Floors at
    * `agency.supervise` (any call in the account), as a campaign call's recording does: an
    * agent does not hear recordings, their own included. Refusals as the attempt
@@ -211,28 +211,19 @@ export async function registerSoftphoneReadRoutes(app: FastifyInstance): Promise
     const actor = softphoneActorOrRefuse(request, reply);
     if (!actor) return reply;
     const range = request.headers['range'];
-    const result = await callCore({
+    const result = await callCoreStream({
       method: 'GET',
       path: `/agency/softphone/calls/${request.params.id}/recording`,
       query: actorQuery(actor),
       tenantId: request.tenantId!,
       accountId: request.accountId,
-      rawResponse: true,
       headers: { ...recordingAcceptHeader(request), ...(typeof range === 'string' && range.length > 0 ? { range } : {}) },
     });
-    if (result.status >= 400) return reply.code(result.status).send(decodeRawErrorBody(result.body));
-    // SEC81: bytes only; a pointer to the carrier's URL is never passed on.
-    const pointer = sendRecordingPointer(reply, result);
-    if (pointer) return pointer;
-    auditRecordingPlayed(request, result.status, { callType: 'soft_phone', manualCallId: request.params.id });
-    reply.code(result.status);
-    reply.header('Content-Type', result.headers.get('content-type') || 'audio/mpeg');
-    const contentLength = result.headers.get('content-length');
-    if (contentLength) reply.header('Content-Length', contentLength);
-    const contentRange = result.headers.get('content-range');
-    if (contentRange) reply.header('Content-Range', contentRange);
-    reply.header('Accept-Ranges', result.headers.get('accept-ranges') || 'bytes');
-    reply.header('Cache-Control', 'private, max-age=3600');
-    return reply.send(result.body);
+    // SEC81: bytes only; a pointer to the carrier's URL is never passed on. SEC84: streamed.
+    return sendRecordingStream(
+      reply, result,
+      () => auditRecordingPlayed(request, result.status, { callType: 'soft_phone', manualCallId: request.params.id }),
+      { ranges: true },
+    );
   });
 }

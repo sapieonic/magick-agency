@@ -551,10 +551,10 @@ F31's nginx part (the web image's base).
 
 ## §5 Calls, recordings, uploads and analysis (SEC80–SEC99)
 
-Answers F8, F10, F19, F23 and F24. SEC84–SEC86, SEC97–SEC99 are unused; of the migration numbers reserved for
+Answers F8, F10, F19, F23 and F24. SEC85, SEC86, SEC97–SEC99 are unused; of the migration numbers reserved for
 this section, `0121` and `0122` were not needed.
 
-### §5.1 Recordings (F8: SEC80–SEC83)
+### §5.1 Recordings (F8: SEC80–SEC84)
 
 VoiceLink stores every recording as a public file: anyone with its URL can play it, for ever. We
 handed that URL out ourselves. A call on the service's VoiceLink account came back to the client
@@ -568,16 +568,15 @@ back, and nobody could tell it had been played.
 | SEC81 | **The proxy streams every recording.** A call pinned to a tenant credential still has its credential resolved for `recording` first (B21: revoked or disabled is 404 `recording_unavailable`); then the stored URL is checked against the carrier's hosts and the bytes are fetched and streamed, VoiceLink included. CR12's `302` and `{ redirect_url }` are gone, and `RecordingRedirectBody` is removed from the contract. A public route that still receives a pointer (a 3xx, or JSON on a 2xx) from the internal handler refuses it 502 and logs an error. The agent's own-recording route (AV19) no longer refuses a tenant's VoiceLink call: it is streamed like any other. The console asks for audio only and treats any JSON 2xx as unreachable. Supersedes CR12; amends AV19 | One path to the audio, which checks who is asking every time. The cost: our egress must reach VoiceLink's recording host for playback, as it always had to for analysis (docs/operations.md "Recordings that will not play") | `apps/server/src/utils/recording-proxy.ts`, `api/routes/proxy-agency-calls.routes.ts` (`sendRecordingPointer`), `proxy-agency-softphone/reads.ts`, `proxy-agency-call-lists/my-recordings.ts`; `apps/console/src/api/agencySpine.ts` (`readyRecording`, `RECORDING_FETCH_ACCEPT`) |
 | SEC82 | **A signed playback link lives 15 minutes** (`SIGNED_RECORDING_TTL_SECONDS`), down from an hour. | The signed link is itself a bearer credential for the audio. Its one minter is the campaign route's `/recording-url`, whose answer is used at once | `apps/server/src/utils/recording-url.ts` |
 | SEC83 | **A supervisor or admin playing or saving a recording is audited**: one platform audit row `agency_call.recording_played` ("Call recording played or saved") per request for the bytes, written only when bytes go out (200 or 206), never on a refusal or a refused pointer. It names the actor, the call (`agency_attempt`, `agency_inbound_call` or `agency_manual_call` and its id), the campaign when there is one, and `details: { call_type, partial }`. No number, no name, no URL. The agent's own plays keep `agency_call.recording_played_by_agent` | A recording is the most sensitive thing we keep; who heard it must be answerable. The console fetches a recording once to play or save it, so one row is one play | `apps/server/src/api/routes/helpers/recording-played-audit.ts`, its three callers; `audit/platform/catalog.ts`, `vocabulary.ts`, `agency/agency-activity-actions.ts` |
+| SEC84 | **Every recording streams through the server, never held whole, and is capped.** The public recording routes (a campaign call's, an inbound call's, a soft-phone call's) reach the internal handler through `callCoreStream`, light-my-request's `payloadAsStream` (`callCore` with `rawResponse` held the whole recording in memory); the bytes pass to the viewer as the carrier sends them, with back-pressure, and a viewer who goes away cancels the carrier's body. Status, `Content-Type`, `Content-Length`, and on the soft phone's route `Range`/`206`/`Content-Range`, are passed on as before; a refusal is read back (at most 64 KiB) and decoded to JSON as before, a pointer refused 502 as SEC81 says, and every permission, grant, signature and audit check is unchanged. The proxy streams at most 256 MiB (`RECORDING_PROXY_MAX_BYTES`): a declared length over it is a 502 before any byte, a body that runs past it is cut off there, both `too_large` in the log and `recording_fetch_failures_total`. `callCoreStream` runs on this process only (the media-worker injector forwards one buffered message), so it throws for a route `core-owners.ts` does not classify `none`; the three recording routes are `none` | One process serves every floor: a few supervisors playing long recordings, or one forged URL that answers without end, held that much in memory each. 256 MiB is over two hours of the largest format a carrier records in and is a bound on one answer's egress, not on memory | `apps/server/src/api/core-dispatch.ts` (`callCoreStream`), `api/routes/proxy-agency-calls.routes.ts` (`sendRecordingStream`), `proxy-agency-softphone/reads.ts`, `apps/server/src/utils/recording-proxy.ts` (`cappedRecordingBody`); guard `test/unit/api/core-dispatch-stream.test.ts` |
 
 Open (F8): VoiceLink's dial request (`voicelink.types.ts`) has no recording option, so a
 campaign or account that records nothing cannot ask VoiceLink not to record; we discard the URL
 of a recording nobody asked for (RC1), but the file still exists at VoiceLink. VoiceLink offers no
 API to delete a recording, so our retention purge (§6) forgets the URL but cannot delete the
 file. Both need VoiceLink. No copy of a recording is stored by us, so §6 has nothing new to purge.
-The public recording routes reach the proxy through `callCore` with `rawResponse`, which holds the
-whole recording in memory while it is passed on, with no size cap of its own: not new, but now
-every VoiceLink recording takes that path. Streaming it is a separate change to the in-process
-dispatch.
+(The public recording routes held each recording in memory while passing it on; SEC84 streams
+them.)
 
 ### §5.2 Customer file uploads (F10: SEC87–SEC89)
 

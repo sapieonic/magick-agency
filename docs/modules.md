@@ -841,7 +841,7 @@ Files: `client.ts`, `llm-observability.ts`, `posthog.ts`
 
 ### `apps/server/src/api/`
 
-The HTTP surface: the four area plugins (`platform`, `agency`, `voice`, `analysis`), `callCore` and `forwardCore` (`core-dispatch.ts`; `forwardCore` answers the public request with the internal handler's status and body) and the internal handler instance (`core-handlers.ts`), which process each internal agency route runs in (`core-owners.ts`: every route classified, an unclassified one refused at boot; with media workers a session-owned one is forwarded to its worker, B16 amended), the id guard for agency routes, and profile-route auth.
+The HTTP surface: the four area plugins (`platform`, `agency`, `voice`, `analysis`), `callCore` and `forwardCore` (`core-dispatch.ts`; `forwardCore` answers the public request with the internal handler's status and body; `callCoreStream`, the same call with the answer's body as a stream, for recordings, docs/security.md SEC84) and the internal handler instance (`core-handlers.ts`), which process each internal agency route runs in (`core-owners.ts`: every route classified, an unclassified one refused at boot; with media workers a session-owned one is forwarded to its worker, B16 amended), the id guard for agency routes, and profile-route auth.
 
 Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dispatch.ts`, `core-handlers.ts`, `core-owners.ts`, `platform.plugin.ts`, `profile-route-auth.ts`, `voice.plugin.ts`
 
@@ -890,6 +890,7 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/unit/api/agency-station-route.test.ts` | 2 |
 | `apps/server/test/unit/api/listen-route.test.ts` (the listener socket's route: once, its `wsOwner` and handoff label `listen`, the refusals before the token (a token given twice among them), the station rate-limit bucket, the token redacted in spans and in the handoff's own log line) | 5 |
 | `apps/server/test/unit/api/core-dispatch.test.ts` | 14 |
+| `apps/server/test/unit/api/core-dispatch-stream.test.ts` (a recording streamed through the proxy, the dispatch and a public route, never held whole: first bytes before the carrier ends, a reader that leaves cancels the carrier, the 256 MiB cap cut-off and the declared-length 502, `too_large`; the dispatch rules, a session-owned route refused; SEC84) | 8 |
 | `apps/server/test/unit/api/core-route-owners.test.ts` | 6 |
 | `apps/server/test/unit/api/platform-agent-reach.test.ts` | 4 |
 | `apps/server/test/unit/api/profile-route-auth.test.ts` | 13 |

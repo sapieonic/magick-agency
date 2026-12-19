@@ -1568,7 +1568,8 @@ Every recording reaches the console through our proxy, VoiceLink's included (the
 detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier. A
 call on a tenant's own VoiceLink login is fetched by our egress too since docs/security.md SEC81
 (it used to be redirected to the viewer's browser, CR12), so `network` to VoiceLink's host now
-stops its playback as well as its analysis.
+stops its playback as well as its analysis. The bytes are streamed through to the browser as the
+carrier sends them, never held whole in the server's memory (SEC84).
 The server's answers that land there (RC3):
 
 | Status | `reason` in the log and in `recording_fetch_failures_total{surface="playback"}` | What it means |
@@ -1582,6 +1583,7 @@ The server's answers that land there (RC3):
 | 504 | `timeout` | No response headers within 20 s of the first request to the carrier; before RC3 the request hung until the browser gave up. Resolving the access before it is ours (database and keyring), not timed here: a failure there is `access_error`, a stall is bounded by the pool's timeouts (`db-hygiene.md` §5) |
 | 502 | `network` | DNS, refused, reset or TLS failure: our egress cannot reach the host (VoiceLink's host has been unreachable from some clouds) |
 | 502 | `access_error` | Resolving the call's access threw (database or credential store) |
+| 502 | `too_large` | The carrier declared a length over the playback cap (256 MiB, `RECORDING_PROXY_MAX_BYTES`, docs/security.md SEC84): refused before any byte. Also logged and counted when a body without a length runs past the cap while streaming; that answer is already 200, so the browser sees a download cut off there. A real recording is far below it: look at what the stored URL points at |
 
 `access_refused` (a 404) is counted too, though the console shows it as not recorded. Also
 "unreachable" to the console, with no proxy log: a 401 (the viewer's session expired), a 429 (the
