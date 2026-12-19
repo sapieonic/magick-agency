@@ -98,8 +98,13 @@ describe('useAgencyStation — the ringback (AS25)', () => {
   let tones: boolean;
   let ringback: StationRingback;
   let cues: CueDispatcher;
+  /** Set only while a frame or close handler runs: what it stops, it stopped in its own task. */
+  let handling: boolean;
+  let stopsInHandler: number;
 
   beforeEach(() => {
+    handling = false;
+    stopsInHandler = 0;
     FakeSocket.instances = [];
     mocks.mintStationToken.mockReset();
     vi.stubGlobal('WebSocket', FakeSocket as unknown as typeof WebSocket);
@@ -107,7 +112,14 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     timer = new ManualTimer();
     tones = true;
     ringback = new StationRingback({
-      sink: { audible: () => true, ring: () => calls.push('ring'), stop: () => calls.push('stop') },
+      sink: {
+        audible: () => true,
+        ring: () => calls.push('ring'),
+        stop: () => {
+          calls.push('stop');
+          if (handling) stopsInHandler += 1;
+        },
+      },
       volume: () => 100,
       campaignTones: () => tones,
       timer,
@@ -137,6 +149,18 @@ describe('useAgencyStation — the ringback (AS25)', () => {
   }
 
   const emit = (frame: unknown) => act(() => latest().emit(frame));
+  /**
+   * Runs `fn` (a frame or a close) inside `act`, marking the handler's own task. React's effects,
+   * the backstop among them, run after `fn` returns, so a stop they make is not counted.
+   */
+  const inHandler = (fn: () => void) => act(() => {
+    handling = true;
+    try {
+      fn();
+    } finally {
+      handling = false;
+    }
+  });
 
   it('late binding: rings while the hidden dial rings, and stops when it ends unanswered', async () => {
     await mounted();
@@ -230,12 +254,19 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     expect(calls).toEqual(['cue:inbound_ring', 'ring']);
   });
 
-  it('no ring starts while a soft-phone call is live, from a dial_activity or a ready', async () => {
+  it('no ring starts while a soft-phone call is live; after a ready, its restatement stops one', async () => {
     await mounted();
-    emit({ event: 'manual_call', call: manualCall({ session_id: 'sess-1' }) });
+    const live = manualCall({ session_id: 'sess-1' });
+    emit({ event: 'manual_call', call: live });
     emit(dial(true));
-    emit({ event: 'ready', session_id: 'sess-1', state: 'available', dial_activity: { ringing: true, unanswered_in_a_row: 0 } });
     expect(calls).toEqual([]);
+    // A reconnect: `ready` forgets the call (one settled while away is never restated), and the
+    // server restates a live one right behind it, which stops what `ready` let ring.
+    emit({ event: 'ready', session_id: 'sess-1', state: 'available', dial_activity: { ringing: true, unanswered_in_a_row: 0 } });
+    emit({ event: 'manual_call', call: live });
+    expect(calls).toEqual(['ring', 'stop']);
+    emit(dial(true));
+    expect(calls).toEqual(['ring', 'stop']);
   });
 
   it('a rehydrate never rings: ready with an active attempt, ringing or bridged', async () => {
@@ -310,6 +341,66 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     emit(dial(true));
     act(() => latest().serverClose(1006));
     expect(calls).toEqual(['ring', 'stop', 'ring', 'stop', 'ring', 'stop']);
+  });
+
+  it('agent_state leaving the pool stops the ring in the frame’s own task, not in the backstop effect', async () => {
+    await mounted();
+    emit(dial(true));
+    inHandler(() => latest().emit({ event: 'agent_state', state: 'break', since: '2026-12-19T10:00:00.000Z' }));
+    expect(calls).toEqual(['ring', 'stop']);
+    expect(stopsInHandler).toBe(1);
+  });
+
+  it('the socket’s close stops the ring in the close handler, not in the backstop effect', async () => {
+    await mounted();
+    emit(dial(true));
+    inHandler(() => latest().serverClose(1006));
+    expect(calls).toEqual(['ring', 'stop']);
+    expect(stopsInHandler).toBe(1);
+  });
+
+  it('an inbound call that ended while the socket was away does not keep the station silent', async () => {
+    await mounted();
+    emit({ event: 'inbound_call', call: inboundCall() });
+    // Reconnected: the server holds no inbound call for the station, so it restates none.
+    emit({ event: 'ready', session_id: 'sess-1', state: 'available' });
+    emit(dial(true));
+    expect(calls).toEqual(['cue:inbound_ring', 'ring']);
+  });
+
+  it('a soft-phone call settled while the socket was away does not keep the station silent', async () => {
+    await mounted();
+    emit({ event: 'manual_call', call: manualCall({ session_id: 'sess-1' }) });
+    emit({ event: 'ready', session_id: 'sess-1', state: 'available' });
+    emit(dial(true));
+    expect(calls).toEqual(['ring']);
+  });
+
+  it('a late restated inbound offer after its end is the older copy: the station rings again', async () => {
+    await mounted();
+    const offered = inboundCall();
+    const ended = inboundCall({ state: 'ended', ended_at: '2026-11-09T10:05:00.000Z', settled_at: '2026-11-09T10:05:00.000Z' });
+    emit({ event: 'inbound_call', call: offered });
+    emit({ event: 'inbound_call', call: ended });
+    emit({ event: 'inbound_call', call: offered });
+    emit(dial(true));
+    expect(calls).toEqual(['cue:inbound_ring', 'ring']);
+  });
+
+  it('a late live copy of a soft-phone call after its settled one is the older copy: the station rings again', async () => {
+    await mounted();
+    const live = manualCall({ session_id: 'sess-1', updated_at: '2026-11-09T10:00:00.000Z' });
+    const settled = manualCall({
+      session_id: 'sess-1',
+      state: 'ended',
+      updated_at: '2026-11-09T10:01:00.000Z',
+      settled_at: '2026-11-09T10:01:00.000Z',
+    });
+    emit({ event: 'manual_call', call: live });
+    emit({ event: 'manual_call', call: settled });
+    emit({ event: 'manual_call', call: live });
+    emit(dial(true));
+    expect(calls).toEqual(['ring']);
   });
 
   it('an inbound offer stops the ring before its chime', async () => {

@@ -300,6 +300,8 @@ describe('Agent screen', () => {
     const sw = screen.getByRole('switch', { name: 'Call tones' });
     expect(sw.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByTestId('call-tones-row').textContent).toContain(CALL_TONES_ON_HINT);
+    // The ringing tone is the station's own power dials' (AS25): a predictive campaign never rings.
+    expect(CALL_TONES_ON_HINT).toContain('ringing while a customer’s phone rings for them on Power dialling');
     fireEvent.click(sw);
     expect(seen.screen.callTones).toBe(false);
     expect(screen.getByRole('switch', { name: 'Call tones' }).getAttribute('aria-checked')).toBe('false');

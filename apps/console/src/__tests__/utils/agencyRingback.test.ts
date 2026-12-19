@@ -125,11 +125,12 @@ describe('StationRingback — late binding (dial_activity)', () => {
     expect(rings(r.calls)).toBe(1);
   });
 
-  it('rings once per cycle while the dial rings, one line in the diagnostics per ring', () => {
+  it('rings once per cycle while the dial rings, and logs nothing per dial', () => {
     r.ringback.onDialActivity(true, true);
     r.timer.advance(RINGBACK_CYCLE_MS * 3);
     expect(rings(r.calls)).toBe(4);
-    expect(r.logs).toEqual(['ringback:start dial']);
+    // A hidden dial's ring is not logged: one per dial would flood the 200-entry diagnostics ring.
+    expect(r.logs).toEqual([]);
   });
 
   it('a repeated ringing:true is nothing: never two tones at once', () => {
@@ -453,8 +454,9 @@ describe('WebAudioRingbackSink', () => {
     setValueAtTime: (v: number, t: number) => void;
     linearRampToValueAtTime: (v: number, t: number) => void;
     cancelScheduledValues: (t: number) => void;
+    cancelAndHoldAtTime?: (t: number) => void;
   }
-  const param = (): Param => {
+  const param = (hold: boolean): Param => {
     const p: Param = {
       events: [],
       value: 0,
@@ -462,9 +464,14 @@ describe('WebAudioRingbackSink', () => {
       linearRampToValueAtTime: (v, t) => p.events.push(`ramp ${v}@${t}`),
       cancelScheduledValues: (t) => p.events.push(`cancel@${t}`),
     };
+    if (hold) p.cancelAndHoldAtTime = (t) => p.events.push(`hold@${t}`);
     return p;
   };
-  function fakeContext(state: AudioContextState = 'running') {
+  function fakeContext(
+    state: AudioContextState = 'running',
+    { hold = false, failOscillator = 0 }: { hold?: boolean; failOscillator?: number } = {},
+  ) {
+    const started: number[] = [];
     const destination = { name: 'destination' } as unknown as AudioNode;
     const oscillators: Array<{ hz: number; stoppedAt: number | null; to: unknown; node: OscillatorNode }> = [];
     const gains: Array<{ gain: Param; to: unknown }> = [];
@@ -474,6 +481,7 @@ describe('WebAudioRingbackSink', () => {
       currentTime: 10,
       destination,
       createOscillator: () => {
+        if (failOscillator > 0 && oscillators.length + 1 === failOscillator) throw new Error('context closed');
         const rec = { hz: 0, stoppedAt: null as number | null, to: null as unknown, node: null as unknown as OscillatorNode };
         oscillators.push(rec);
         rec.node = {
@@ -481,14 +489,14 @@ describe('WebAudioRingbackSink', () => {
           frequency: { setValueAtTime: (hz: number) => { rec.hz = hz; } },
           connect: (node: unknown) => { rec.to = node; },
           disconnect: () => disconnected.push(`osc ${rec.hz}`),
-          start: () => undefined,
-          stop: (t: number) => { rec.stoppedAt = t; },
+          start: () => { started.push(rec.hz); },
+          stop: (t?: number) => { rec.stoppedAt = t ?? -1; },
           onended: null,
         } as unknown as OscillatorNode;
         return rec.node;
       },
       createGain: () => {
-        const rec = { gain: param(), to: null as unknown };
+        const rec = { gain: param(hold), to: null as unknown };
         const index = gains.length;
         gains.push(rec);
         return {
@@ -498,7 +506,7 @@ describe('WebAudioRingbackSink', () => {
         } as unknown as GainNode;
       },
     };
-    return { ctx, oscillators, gains, destination, disconnected };
+    return { ctx, oscillators, gains, destination, disconnected, started };
   }
 
   it('plays the pair into the cue context’s destination, and stops with a short fade', () => {
@@ -514,11 +522,36 @@ describe('WebAudioRingbackSink', () => {
     expect(oscillators).toHaveLength(2);
     sink.stop();
     expect(oscillators.every((o) => o.stoppedAt !== null && o.stoppedAt - 10 <= 0.015)).toBe(true);
-    expect(envelope!.gain.events).toContain('cancel@10');
+    // No `cancelAndHoldAtTime` (Firefox): cancel, then hold the value read now.
+    expect(envelope!.gain.events.slice(-2)).toEqual(['cancel@10', 'set 0@10']);
     expect(master!.gain.events.at(-1)).toBe(`ramp 0@${10 + RINGBACK_STOP_FADE_S}`);
     // A new ring after the stop is a fresh pair.
     sink.ring(0.08);
     expect(oscillators).toHaveLength(4);
+  });
+
+  it('holds the envelope where it is with cancelAndHoldAtTime: no jump back to full mid-ramp', () => {
+    const { ctx, gains } = fakeContext('running', { hold: true });
+    const sink = new WebAudioRingbackSink(() => ctx);
+    sink.ring(0.08);
+    sink.stop();
+    const [master, envelope] = gains;
+    expect(envelope!.gain.events.at(-1)).toBe('hold@10');
+    expect(envelope!.gain.events).not.toContain('cancel@10');
+    expect(master!.gain.events.slice(-2)).toEqual(['hold@10', `ramp 0@${10 + RINGBACK_STOP_FADE_S}`]);
+  });
+
+  it('a graph that fails part way is taken apart, and the ring does not throw', () => {
+    const made = fakeContext('running', { failOscillator: 2 });
+    const sink = new WebAudioRingbackSink(() => made.ctx);
+    expect(() => sink.ring(0.08)).not.toThrow();
+    // The first oscillator was started and connected, the second never made: both gains and it go.
+    expect(made.started).toEqual([400]);
+    expect(made.oscillators[0]!.stoppedAt).not.toBeNull();
+    expect(new Set(made.disconnected)).toEqual(new Set(['osc 400', 'gain 0', 'gain 1']));
+    // Nothing is held: a stop has nothing to fade.
+    sink.stop();
+    expect(made.gains.every((g) => g.gain.events.every((e) => !e.startsWith('ramp')))).toBe(true);
   });
 
   it('takes the stopped graph apart once its fade has played', () => {

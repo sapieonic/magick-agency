@@ -45,9 +45,10 @@ import type {
   StationSocketBootstrap,
   UseAgencyStationResult,
 } from './agencyStation/types';
-import { isCallLive } from '../utils/softphone/callState';
-import { isInboundCallLive } from '../utils/inbound/inboundCall';
+import { isCallLive, newerCall } from '../utils/softphone/callState';
+import { isInboundCallLive, newerInboundCall } from '../utils/inbound/inboundCall';
 import type { AgencyInboundCall } from '../types/inbound';
+import type { AgencyManualCall } from '../types/softphone';
 import { useLatestRef } from './useLatestRef';
 import { useTenantAccess } from '../contexts/TenantAccessContext';
 import { isTenantAccessFrameView } from '../utils/tenantAccessFrame';
@@ -371,8 +372,19 @@ export function useAgencyStation(
    * `agentStateRef` alone would wave the close through).
    */
   const manualLiveRef = useRef(false);
-  /** Whether an inbound call is on the line, as of the last `inbound_call` frame: the ringback's gate (AS25). */
-  const inboundLiveRef = useRef(false);
+  /**
+   * The ringback's own copies of the inbound and soft-phone calls (AS25): kept by the reducer's
+   * newer-wins rules (`newerInboundCall`, `newerCall`), so a late restated `offered` cannot outlive
+   * the `ended` already held, and forgotten on `ready`, after which the server re-sends a call that
+   * still holds the station. Not `manualLiveRef`, which the unload guard reads and `ready` keeps.
+   */
+  const ringInboundRef = useRef<AgencyInboundCall | null>(null);
+  const ringManualRef = useRef<AgencyManualCall | null>(null);
+  /** Whether either holds a live call: while one does, the station does not ring. */
+  const ringOtherCallLive = useCallback(
+    () => isCallLive(ringManualRef.current) || isInboundCallLive(ringInboundRef.current),
+    [],
+  );
   /**
    * The estimator and its current offset live in refs, not in the frame handler's
    * dependency list.
@@ -586,10 +598,12 @@ export function useAgencyStation(
            * with none, a hidden dial the server says rings now may. `team_dial_activity` present
            * is a predictive campaign (AS21), which never rings. Read as the reducer reads them.
            */
-          // An inbound call is restated right after `ready` while it still holds the station; one
-          // that ended while the socket was away is not, so it is forgotten here (AS25).
-          inboundLiveRef.current = false;
-          ringbackRef.current?.setOtherCall(manualLiveRef.current);
+          // An inbound or soft-phone call is restated right after `ready` while it still holds the
+          // station; one that ended while the socket was away is not, so both are forgotten here
+          // (AS25), or one settled unseen would keep the station silent for the rest of the shift.
+          ringInboundRef.current = null;
+          ringManualRef.current = null;
+          ringbackRef.current?.setOtherCall(ringOtherCallLive());
           ringbackRef.current?.onReady({
             activeAttempt: Boolean(frame.active_attempt),
             dialActivity: parseDialActivity(frame.dial_activity) !== null,
@@ -1079,7 +1093,8 @@ export function useAgencyStation(
           manualLiveRef.current = isCallLive(typed);
           // A soft-phone call rings with the soft phone's own ringback, never the station's, and
           // while one is live nothing else rings either (AS25).
-          ringbackRef.current?.setOtherCall(manualLiveRef.current || inboundLiveRef.current);
+          ringManualRef.current = newerCall(typed, ringManualRef.current);
+          ringbackRef.current?.setOtherCall(ringOtherCallLive());
           dispatch({ type: 'manual_call', call: typed });
           logDiagnostic('manual_call', `${typed.id} ${typed.state}`);
           return;
@@ -1182,8 +1197,8 @@ export function useAgencyStation(
           const typed = frame.call;
           // An inbound call is not a dial of theirs: any ring stops before its chime, and none
           // starts while it is on the line (AS25).
-          inboundLiveRef.current = isInboundCallLive(typed);
-          ringbackRef.current?.setOtherCall(manualLiveRef.current || inboundLiveRef.current);
+          ringInboundRef.current = newerInboundCall(typed, ringInboundRef.current);
+          ringbackRef.current?.setOtherCall(ringOtherCallLive());
           cues?.onInboundCall(typed, receivedAt);
           dispatch({ type: 'inbound_call', call: typed });
           logDiagnostic('inbound_call', `${typed.id} ${typed.state}${typed.settled_at ? ' settled' : ''}`);
@@ -1290,7 +1305,7 @@ export function useAgencyStation(
         }
       }
     },
-    [logDiagnostic, cues, audioRef, bootstrapRef, liveRef, tenantAccessRef],
+    [logDiagnostic, cues, audioRef, bootstrapRef, liveRef, tenantAccessRef, ringOtherCallLive],
   );
 
   const connect = useCallback(async () => {

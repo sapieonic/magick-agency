@@ -31,7 +31,7 @@ import {
  *
  *  - late binding: ring (`dial_activity{ringing}`) → connect;
  *  - early binding: knock-knock-knock → ring (from {@link RINGBACK_AFTER_RESERVED_MS} after
- *    `reserved`) → connect. A `bridged` inside the hold cancels both. Only on a station that has
+ *    `reserved`) → connect. A `bridged` inside the hold cancels both. Only while this page has
  *    never been told of a hidden dial (see `lateBound`): the console has no other word on how a
  *    campaign binds.
  *
@@ -147,8 +147,10 @@ export class StationRingback {
    * binds, and the server does not always announce a late-bound dial (not when the answer lands
    * before the carrier has taken it, or once the panel is out), so such a dial's `reserved` would
    * read as early binding and ring for a customer already on the line. So once one is seen, no
-   * `reserved` arms the ring after the knocks for the life of the station. The cost: a wrap-up
-   * redial on a late-binding account (always early-bound) rings no ring after its knocks.
+   * `reserved` arms the ring after the knocks for as long as the console page is open: this
+   * controller is built once per page and outlives every socket reconnect and `ready`, and nothing
+   * clears the flag. The cost: a wrap-up redial on a late-binding account (always early-bound)
+   * rings no ring after its knocks.
    */
   private lateBound = false;
   private predictive = false;
@@ -276,7 +278,10 @@ export class StationRingback {
     if (!this.allowed()) return;
     this.playing = true;
     this.ringAttempt = attemptId;
-    this.opts.log?.('ringback:start', what);
+    // One line per early-bound call, beside its connect line. A hidden dial's ring is not logged:
+    // one per dial would push everything else out of the diagnostics ring within a shift, as
+    // the `dial_activity` frame itself is not logged.
+    if (attemptId !== null) this.opts.log?.('ringback:start', what);
     this.tick();
   }
 
@@ -355,10 +360,11 @@ export class WebAudioRingbackSink implements RingbackSink {
     try {
       const now = ctx.currentTime;
       const end = now + RINGBACK_STOP_FADE_S;
-      // Every burst still scheduled goes, then a short ramp down from wherever the envelope is.
-      graph.envelope.gain.cancelScheduledValues(now);
-      graph.master.gain.cancelScheduledValues(now);
-      graph.master.gain.setValueAtTime(graph.master.gain.value, now);
+      // Every burst still scheduled goes, each gain held where it is now (a bare cancel inside a
+      // falling ramp would jump the envelope back to its last set point, which clicks), then a
+      // short ramp down on the master.
+      holdAt(graph.envelope.gain, now);
+      holdAt(graph.master.gain, now);
       graph.master.gain.linearRampToValueAtTime(0, end);
       for (const osc of graph.oscillators) osc.stop(end);
       // Taken apart once the fade has played, so the graph does not outlive the ring.
@@ -376,21 +382,65 @@ export class WebAudioRingbackSink implements RingbackSink {
   }
 }
 
+/**
+ * Cancel what is scheduled on `param` from `at` and hold its value there: `cancelAndHoldAtTime`
+ * where the browser has it (not Firefox), else the value read now, set at `at`.
+ */
+function holdAt(param: AudioParam, at: number): void {
+  const hold = (param as Partial<Pick<AudioParam, 'cancelAndHoldAtTime'>>).cancelAndHoldAtTime;
+  if (typeof hold === 'function') {
+    hold.call(param, at);
+    return;
+  }
+  const value = param.value;
+  param.cancelScheduledValues(at);
+  param.setValueAtTime(value, at);
+}
+
+/**
+ * The ring's graph: two oscillators → envelope → master → `destination`. Each node is kept as it
+ * is made, so a throw part way (a context closed under us) takes apart what was already started
+ * or connected instead of leaving it sounding or attached.
+ */
 function openGraph(ctx: RingbackAudioContextLike): RingGraph {
-  const now = ctx.currentTime;
-  const master = ctx.createGain();
-  master.gain.setValueAtTime(1, now);
-  master.connect(ctx.destination);
-  const envelope = ctx.createGain();
-  envelope.gain.setValueAtTime(0, now);
-  envelope.connect(master);
-  const oscillators = RINGBACK_FREQUENCIES_HZ.map((hz) => {
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(hz, now);
-    osc.connect(envelope);
-    osc.start(now);
-    return osc;
-  });
-  return { oscillators, envelope, master };
+  const made: AudioNode[] = [];
+  const started: OscillatorNode[] = [];
+  try {
+    const now = ctx.currentTime;
+    const master = ctx.createGain();
+    made.push(master);
+    master.gain.setValueAtTime(1, now);
+    master.connect(ctx.destination);
+    const envelope = ctx.createGain();
+    made.push(envelope);
+    envelope.gain.setValueAtTime(0, now);
+    envelope.connect(master);
+    const oscillators = RINGBACK_FREQUENCIES_HZ.map((hz) => {
+      const osc = ctx.createOscillator();
+      made.push(osc);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now);
+      osc.connect(envelope);
+      osc.start(now);
+      started.push(osc);
+      return osc;
+    });
+    return { oscillators, envelope, master };
+  } catch (err) {
+    for (const osc of started) {
+      try {
+        osc.stop();
+      } catch {
+        // Already stopped.
+      }
+    }
+    for (const node of made) {
+      try {
+        node.disconnect();
+      } catch {
+        // Never connected.
+      }
+    }
+    throw err;
+  }
 }
