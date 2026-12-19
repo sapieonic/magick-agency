@@ -11,8 +11,11 @@ environment = "dev-manas" # must equal the workspace name
 # name_prefix                        = "magick-agency"
 # bucket_name                        = null             # default: <name_prefix>-<environment>-<account id>
 # force_destroy                      = false            # true only for a throwaway dev bucket
-# create_access_key                  = true             # the secret is kept in this module's state
-# noncurrent_version_expiration_days = 0                # >0 turns versioning on and keeps old versions this long
+# create_access_key                  = true             # the secret is kept in this module's state; false once the server uses the role
+# server_storage_via_instance_role   = false            # true: the VM's role gets the server's S3/SQS grants, IMDS hop limit 2 (aws/README.md "Server credentials")
+# bind_access_key_to_server          = true             # with the VM: the static key works only from its addresses (presigned GETs excepted)
+# enable_credential_kms_key          = false            # true: a KMS key for TELEPHONY_CREDENTIAL_KMS_KEY_ID (output credential_kms_key_arn)
+# noncurrent_version_expiration_days = 30               # versioning on; replaced or deleted versions kept this long. 0 = versioning off
 # extra_tags                         = { Owner = "manas" }
 
 # Server VM (ec2.tf): off unless create_server = true.
