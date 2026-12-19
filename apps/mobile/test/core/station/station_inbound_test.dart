@@ -126,6 +126,30 @@ void main() {
       });
     });
 
+    test('SEC95: "Number not verified" unless the carrier vouched for the number; never for a withheld one', () {
+      fakeAsync((async) {
+        final app = App(async)..start();
+        app.readyFrame('available');
+        app.frame(stationFrame('inbound_call_offered'));
+        expect(app.view!.inbound!.numberNotVerified, isFalse, reason: 'the fixture is verified');
+        for (final (verification, unverified) in [
+          ('unverified', true),
+          ('unknown', true),
+          (null, true), // an older server sends no field: read as unknown
+          ('something_new', true),
+          ('verified', false),
+        ]) {
+          final call = verification == null ? <String, Object?>{'caller_id_verification': null} : {'caller_id_verification': verification};
+          app.frame(stationFrame('inbound_call_offered', call: call));
+          expect(app.view!.inbound!.numberNotVerified, unverified, reason: '$verification');
+        }
+        app.frame(stationFrame('inbound_call_withheld', call: {'caller_id_verification': 'unknown'}));
+        expect(app.view!.inbound!.withheld, isTrue);
+        expect(app.view!.inbound!.numberNotVerified, isFalse, reason: 'nothing to vouch for');
+        app.dispose();
+      });
+    });
+
     test('a frame for another session, or one that does not read, moves nothing', () {
       fakeAsync((async) {
         final app = App(async)..start();

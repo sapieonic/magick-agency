@@ -1049,10 +1049,14 @@ agent's Missed calls (above).
 - **The screens** (`lib/features/station/parts/inbound_views.dart`, reading only
   `StationView.inbound`): the offer (the caller's name, else number, else "Number withheld"; "Your
   customer" and why, or whose customer they usually are; Recording; the DNC badge and why they are
-  still taken; the number they rang, the route, how long they waited, the matched campaign and the
+  still taken; "Number not verified" when the phone network did not vouch for the caller's number
+  (anything but `caller_id_verification: verified`, never for a withheld number), with the
+  console's "Check who you are talking to before you share any account details." where the
+  station names them a customer (matched, or someone's customer; SEC95); the number they rang, the route, how long they waited, the matched campaign and the
   contact as the campaign pop shows it, prior attempts included; "Connecting…" in the band, and
   "Connecting you to the caller…" where Hang up is, which is not offered yet); on the call (talk
-  timer from `bridged_at`, notes, Mute, Audio, Details, Mark DNC, hold-to-confirm Hang up); the
+  timer from `bridged_at`, notes, Mute, Audio, Details, Mark DNC, hold-to-confirm Hang up; the
+  "Number not verified" pill and its check stay above the notes); the
   outcome (the pad from the call's `disposition_catalog`, with where it comes from, the callback
   picker when the code needs a date, notes, Mark DNC, Save outcome, and "Without one, it closes in
   m:ss" in the band, counted to `outcome_due_at` on the server's clock). They reuse the campaign

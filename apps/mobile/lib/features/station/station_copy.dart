@@ -599,6 +599,10 @@ abstract final class InboundCopy {
   static const dncBadge = 'Asked not to be called';
   static const dncEnquiry =
       'This customer asked us not to call. They called us, so help them now. Do not call them back unless they ask.';
+  // SEC95: the phone network did not vouch that the caller owns the number they call from.
+  static const numberNotVerified = 'Number not verified';
+  static const numberNotVerifiedCheck =
+      'The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details.';
   static const theyRang = 'They called';
   static const route = 'Line';
   static const beforeYou = 'Waited';

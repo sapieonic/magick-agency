@@ -704,10 +704,11 @@ spoofed: an agent could be told "your customer" is calling when it is someone el
 |---|---|---|---|
 | SEC93 | **Each inbound call records whether the carrier vouched for the number**: `agency_inbound_calls.caller_id_verification` (`verified`, `unverified`, `unknown`; `0123_inbound_caller_id_verification.sql`, `0124_inbound_caller_id_verification_validate.sql`) and the wire's `caller_id_verification` (absent from an older server, read as `unknown`). Routing is unchanged | The agent can only be cautious if they know | `packages/db/migrations/0123_*`, `0124_*`; `apps/server/src/agency/inbound/inbound-call-router.ts`, `inbound-call-wire.ts`, `seams/inbound-call-router.ts`; `packages/contracts/src/agency/inbound.ts`; the Dart mirror in `apps/mobile/packages/agency_wire` |
 | SEC94 | **`verified` only on Twilio's full STIR/SHAKEN attestation** (`StirVerstat` `TN-Validation-Passed-A`); a failed check or partial or gateway attestation is `unverified`; nothing sent is `unknown`. Plivo's answer callback, as this repo reads it, carries no attestation, so a Plivo call is `unknown` | Only the carrier can vouch for a number | `apps/server/src/telephony/twilio/twilio-inbound.webhook.ts`, `api/routes/webhooks/plivo-inbound.ts` |
-| SEC95 | **Unless `verified`, the agent's panel says "Number not verified"** with "The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details." Most Indian calls carry no attestation, so the badge is a caution, not an alarm | Account details are shared only once the agent has checked who is calling | `apps/console/src/components/agency/inbound/InboundCallView.tsx`, `utils/agency/sideViewCopy.ts` |
+| SEC95 | **Unless `verified`, the agent's panel says "Number not verified"** with "The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details." Most Indian calls carry no attestation, so the badge is a caution, not an alarm | Account details are shared only once the agent has checked who is calling | `apps/console/src/components/agency/inbound/InboundCallView.tsx`, `utils/agency/sideViewCopy.ts`; the agent app's station, offered and on the call: `apps/mobile/lib/features/station/parts/inbound_views.dart` (`StationView.inbound.numberNotVerified`, mapped in `station_view_mapper.dart`) |
 
-Open (F24): the agent app shows no badge yet (the field is in its wire types; the Flutter screen
-is not this section's). Whether Plivo sends an attestation is unchecked live.
+Open (F24): whether Plivo sends an attestation is unchecked live. The Mode B ring (the phone rung
+while away, a notification and the lock-screen ring) names no caller at all, so it has no badge;
+the station shows it once the answered call is on screen.
 
 ### §5.5 Carrier call tokens while Redis is down (F19: SEC96)
 
