@@ -31,9 +31,10 @@ abstract interface class AudioEngine {
   /// [stop] clears it.
   ///
   /// Asked for with no call armed (the hidden dial, the engine only
-  /// [prepare]d), the native engines today keep the request but play nothing:
-  /// no playout runs until [armMicrophone]. The station turns it off before it
-  /// starts any call, so a kept request never sounds over one.
+  /// [prepare]d), Android plays it alone, output only (no microphone); iOS
+  /// does not yet: it keeps the request and plays nothing until
+  /// [armMicrophone]. The station turns it off before it starts any call, so
+  /// it never sounds over one.
   Future<void> setRingback(bool on);
 
   /// The inbound chime, once (an inbound caller was offered), mixed into playout. [stop]

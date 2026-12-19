@@ -95,8 +95,9 @@ class AgentAudioPlugin :
     private var phoneCalls: PhoneCallMonitor? = null
     private var activity: Activity? = null
 
-    /** The running engine and the ringback request; engines start and stop only through it. */
-    private val engines = EngineSlot<VoiceEngine>()
+    /** The running engine and the ringback request; engines start and stop only through it.
+     * With no engine, a ringback asked for while prepared plays on a [RingbackPlayer] (AS25). */
+    private val engines = EngineSlot<VoiceEngine> { format?.let { RingbackPlayer(it) } }
     private val engine: VoiceEngine? get() = engines.engine
 
     @Volatile private var uplink: UplinkSender? = null
@@ -297,9 +298,10 @@ class AgentAudioPlugin :
                 if (!s.setRoute(id)) throw EngineException("unsupported", "Route $id is not available")
                 result.success(null)
             }
-            // Kept until stop, so it also applies to an engine started (or restarted) later.
+            // Kept until stop, so it also applies to an engine started (or restarted) later. While
+            // prepared with no call engine it plays alone, output only (AS25).
             "setRingback" -> {
-                engines.setRingback(call.argument<Boolean>("on") ?: false)
+                engines.setRingback(call.argument<Boolean>("on") ?: false, idle = phase == Phase.PREPARED)
                 result.success(null)
             }
             // One-shot; kept for a call engine not yet running, until stop.

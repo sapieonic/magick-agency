@@ -162,6 +162,13 @@ answered or ends.
   not change the phase), so a `stop` still in flight cannot clear a newer request. Turning it
   off and on again starts a fresh ring, at the top of the cadence; turning it off mid-burst
   cuts at the frame boundary.
+- With no call (AS25: the agent's own power dial ringing hidden while the engine is only
+  prepared), Android plays the request at once on its own `RingbackPlayer`: an `AudioTrack`
+  (`USAGE_VOICE_COMMUNICATION`, the wire rate) and one thread writing `Ringback` frames, with
+  no `AudioRecord`, no effects, no proximity lock and no uplink; the prepared session's mode
+  and focus. `EngineSlot` stops it before a call engine or a loopback test starts and on every
+  `stop`, and `setRingback(false)` stops it. `RingbackTest.kt` checks those rules with a fake
+  player. iOS does not do this yet: it keeps the request and plays it from `armMicrophone`.
 - Testing the request on Android: the plugin starts and stops every engine through
   `EngineSlot` (`Ringback.kt`), which applies the request at each engine start and clears it on
   a stop that ends the call. `RingbackTest.kt` drives the slot with a fake engine: a request
