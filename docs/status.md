@@ -3315,6 +3315,29 @@ The test counts are in the PR. Three independent reviews were fixed ([`tenant-ac
 §10), and every ruling, TA1–TA51, is decided. Not verified: a real carrier, a real Firebase
 sign-in, a phone or a deployed environment.
 
+### Newsprint palettes 2026-12-19 (B29, LF42, [`theming.md`](theming.md))
+
+Every colour both web consoles and the agent app paint now comes from one palette, plain data in
+`packages/web-ui/src/theme/palettes/` checked against one token contract (`tokens.ts`). Built:
+
+| Part | What |
+|---|---|
+| Palettes | Newsprint, the default (black ink, white paper, one Klein blue, lime only for live, flat, 4 px corners); Classic, the old look's tokens kept for rollback. Inlined into `index.html` with a pre-paint theme script, so the first frame is right; the console's brand pack picks the palette and may override the accent |
+| Agent app | Its colours generated from the same files (`tooling/palette-dart.mjs` → `palettes.g.dart`, `--check` in the Mobile workflow), Newsprint by default, `--dart-define=PALETTE=classic` for the old app value for value; the generator refuses a pair the phone would draw under 4.5:1 |
+| Guards | A colour-literal and fixed-corner guard in each web package (one shared scanner) and a colour-literal guard in the app; every token in every palette and theme; AS1's band rules; the WCAG pairs, classic's shortfalls listed and Newsprint with none; the station's fixed pairs; one state, one colour across Live floor and the campaign's lists |
+| Station and Live floor | Newsprint's station set, approved by Manas as built; a ringing call (`reserved`) is Call coming on Live floor, the Agents tab, the occupancy bar and Insights' Now column (LF42) |
+| Mail | The default mail accent is Newsprint's Klein blue (`DEFAULT_BRAND_ACCENT`, `#1f3bd6`, kept in step with the default palette by hand); the campaign-completion mail now uses the configured accent too |
+
+The test counts are in the PR. Not verified: nothing has run on a real phone; the app's native
+colour edits (Android's launch screens and ring screen, iOS's launch screen) were not built here
+(no Android SDK, and iOS does not build). Open, for Manas ([`theming.md`](theming.md) §8): the
+Campaigns page card's "On a call" figure still counts Call coming; wrap-up reads "Choosing outcome"
+on Live floor and "Wrapping up" on the Agents tab; a ringing soft-phone call is "On soft phone" on
+Live floor while the station's soft phone shows it coming; classic light's live chip and live on
+its tint read 3.97–4.27:1 (listed classic shortfalls). Seen and left, not colour: the
+campaign-completion mail hard-codes "Sapionic" in its subject and footer where the other mails use
+the configured brand name.
+
 ## Not built
 
 **Live floor** (LF8, open): Phase 4, Join call and whisper (reopens "listen only"), a Coming soon
@@ -3466,6 +3489,7 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Predictive dialling (2026-12-06) | PD1–PD12 decided ([`predictive.md`](predictive.md)); PR1–PR15 decided (Manas, 2026-12-06; PR2 amends PD3: any carrier declaring `cancelsRinging` qualifies, Twilio included). Phase 1 built; Manas gave the go for phase 2 on the go/no-go's staging figures (§9). Phase 2 (the engine, behind the flag) built and reviewed (§11). Open for Manas: rulings PR16–PR34 (§12), in particular PR17 (a picked agent whose station fails at the bind is `station_lost`/`bind_failed`, not `no_agent_available`), PR21 (surplus cancel above one agent's slack, after 2 s), PR23 (a no-agent abandon charged to the customer's allowance) and PR31 (a fall back to 1:1 holds agents for the calls still ringing); still his to make: the go/no-go's exact database run on staging (§9); phase 3 built on branch `predictive/phase-3` (§13), the pilot not started; open for Manas from phase 3: rulings PR35–PR53 (§14), the question PR52 (the answering-machine switch for power campaigns), the two proposals PR21-alt and PR23-alt (§13), CS27–CS38 (`campaign-setup.md`), AS21, CP19, TP21, RP17, IN15, OD2 as amended and PL17; before any pilot, the checklist in `operations.md` ("Predictive: the pilot runbook") |
 | Tenant access (2026-12-13) | Phase 1 built and reviewed; every ruling is decided. Open for Manas: whether VoiceLink can withdraw a queued lead (`tenant-access.md` §10, "Accepted as they are"). Phases 2–4 (§11) are not started; phase 4's IP allow-list needs its three questions settled first |
 | Numbers per account (2026-12-17) | Ratify the **default, pending Manas** AN rows (`decisions.md`, "Numbers per account (AN)"), by name: **AN2**, the service caller-ID switch (`AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK`, off by default; on, a service-account campaign takes and dials only the organisation's numbers on its carrier's service account) and its rollout (run the report, fix what it lists, then switch on, `operations.md`); **AN3**, super admins have no route or screen to set a number's accounts in this build although decision 2 names them too: build it or confirm it can wait |
+| Palettes (2026-12-19) | Decide whether the Campaigns page card's "On a call" figure splits out Call coming (LF42 left it counting `reserved`); one word for wrap-up ("Choosing outcome" on Live floor, "Wrapping up" on the Agents tab); whether a ringing soft-phone call should read as Call coming on Live floor (`theming.md` §8) |
 
 What agents can see (Ticket 3), a block of its own:
 

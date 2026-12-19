@@ -100,8 +100,8 @@ export const newsprint: Palette = {
        36, quiet 24), so the flow reads without colour.
        - start: a paper band with ink (the day not begun); quiet: graphite with white (nothing to do).
        - ready: a bright green with ink (6.4:1), lighter than over and darker than break, its two
-         neighbours that a colour-blind eye could take for it; go: the palette's filled go-ahead
-         green, #1a7f45 (white 5.0:1), as Start campaign is.
+         neighbours that a colour-blind eye could take for it; go: the dark theme's filled go-ahead
+         green (`success-fill`), #1a7f45 (white 5.0:1), one value in both themes.
        - coming: ink with lime, the palette's live chip (16:1): the one state the platform is doing.
          Live floor and the campaign's lists mark a ringing call with `-deep` and `-soft` (LF42).
        - on call: info's sky blue with ink (8.9:1), as Live floor's "On a call" chip is info.

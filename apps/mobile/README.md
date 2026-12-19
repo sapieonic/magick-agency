@@ -85,7 +85,7 @@ flutter test                          # the app
 (cd packages/agency_wire && dart test)
 (cd packages/agent_audio && flutter test)
 node ../../tooling/contracts-literals.mjs --check   # TS literal unions vs the Dart enums' source
-node ../../tooling/palette-dart.mjs --check         # the app's colours vs the web palettes
+node ../../tooling/palette-dart.mjs --check         # the app's colours vs the web palettes (Node 22.18+)
 ```
 
 ## Releases and builds

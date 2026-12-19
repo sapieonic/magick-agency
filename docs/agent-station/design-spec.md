@@ -67,13 +67,13 @@ approved by Manas as built on 2026-12-19:
 | Start of day, Finish work | `#d9d9d4` paper grey, ink `#0d0d0d` | the day not begun; no tinted slate |
 | Ready | `#30a862` green, ink | green as the floor expects; lighter than over, darker than break |
 | Call coming | `#0d0d0d` ink, lime `#c5ff2e` | the palette's live chip: the one state the platform is doing; Live floor's "Call coming" chip too (LF42) |
-| On call | `#5cb6ff` sky blue, ink | Live floor's "On a call" chip is info |
-| What happened? | `#1f3bd6` Klein blue, white | Live floor's "Choosing outcome" chip is the accent; no violet |
+| On call | `#5cb6ff` sky blue, ink | Live floor's "On a call" chip is info (this is dark's) |
+| What happened? | `#1f3bd6` Klein blue, white | Live floor's "Choosing outcome" chip is the accent fill (this is light's); no violet |
 | On break | `#f0b13c` amber, ink | the warning amber |
 | Break over time | `#c2410c` red-orange, white | as before |
 | Problem | `#a80d26` deep red, white | darker than over, so the two part by lightness too |
 | No calls right now, another device | `#3a3a3a` graphite, white | neutral, no blue tint |
-| Go / Stop | `#1a7f45` / `#c8102e`, white | the palette's filled go-ahead and danger fill |
+| Go / Stop | `#1a7f45` / `#c8102e`, white | the dark theme's filled go-ahead (`success-fill`; light's is `#117542`) and the light theme's danger fill (dark's `danger-fill-hover`), one value in both themes as a band is |
 
 One blue family no longer spans coming and on call: coming is live (lime on ink), on call the sky blue, What
 happened? the Klein blue, so each blue means one thing. Neighbours in the flow differ in lightness (band L\*: start

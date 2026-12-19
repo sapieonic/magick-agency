@@ -21,7 +21,7 @@ and its pinning test, never by adapting one side to the other.
 | Metric declarations | `packages/observability/src/metrics/<area>.ts` |
 | The dialer's wire contract | `packages/contracts/src/agency.ts`, a barrel over `packages/contracts/src/agency/` |
 | UI components, hooks and helpers used by both SPAs | `packages/web-ui/src/` (decision B23) |
-| Colour tokens and palettes for both SPAs (never colour values in `global.css`) | the contract `packages/web-ui/src/theme/tokens.ts`, one palette per file in `packages/web-ui/src/theme/palettes/`, registered in its `index.ts` (decision B29, `docs/theming.md`) |
+| Colour tokens and palettes for both SPAs (never colour values in `global.css`) | the contract `packages/web-ui/src/theme/tokens.ts`, one palette per file in `packages/web-ui/src/theme/palettes/`, registered in its `index.ts` (decision B29, `docs/theming.md`); the agent app's colours are generated from them by `tooling/palette-dart.mjs` into `apps/mobile/lib/app/theme/palettes.g.dart`, never written by hand |
 | Leaf dialer rules (no imports, or only contracts and other leaves: abandonment predicate, timers, rates, keyset cursor, success disposition, ...) | `packages/domain/src/` |
 | A route plugin's routes, once it is large | the exported plugin function, its hooks and module note stay in `apps/server/src/api/routes/<family>.routes.ts`; the routes go in `apps/server/src/api/routes/<family>/` as `register…(app)` functions it calls on the same instance, so its hooks apply to them and the area plugin does not change |
 | Helpers shared by several route files (ownership probe, parse-or-400, CSV attachment, page drain, ...) | `apps/server/src/api/routes/helpers/` |

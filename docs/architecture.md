@@ -25,7 +25,7 @@ TypeScript source (B2); `tsc --noEmit` covers `src` and tests in each package (B
 | `packages/db` | pg pool (`connection.ts`), shared repositories and models, the baseline migration, `BASELINE.md` |
 | `packages/observability` | pino logger, log context, PII masking, OTel meter and `@Traced`, metric declarations per module area under `src/metrics/` |
 | `packages/web-ui` | UI pieces shared by both SPAs, consumed as TypeScript source: the 15 common components and `AppVersion` (the sidebar version footer) with their CSS modules, `ToastContext`, `global.css`, the palettes and colour token contract (`theme/`, B29, `docs/theming.md`), error and format helpers, `parseApiErrorBody` (both API clients), the telephony-provider aliases, `mapWithConcurrency`, `useAsyncResource`, `useDialogFocus` (the one focus trap). React, the router and `lucide-react` are peer dependencies; its own no-parent-brand scan (B17). Decision B23 |
-| `tooling/` | `test-env.ts` (per-worktree test database), the Vitest decorator transform, the release-please config guard (`release-please.test.mjs`, B24) |
+| `tooling/` | `test-env.ts` (per-worktree test database), the Vitest decorator transform, the release-please config guard (`release-please.test.mjs`, B24), the CI scope rules (`ci-scope.mjs`), the contract-literal extractor (`contracts-literals.mjs`) and the palette generator (`palette-dart.mjs`: the agent app's colours from the web palettes, B29, `docs/theming.md` §7) |
 | `docker/` | Dev Postgres and Redis (`docker-compose.dev.yml`); production: the server image (`Dockerfile`, `entrypoint.sh`), nginx with both UIs (`web.Dockerfile`, `nginx.conf`, and `mobile-app-links.sh`, which writes the mobile app-link files at start) and `docker-compose.prod.yml` (see [`operations.md`](operations.md)) |
 
 Inside `apps/server/src`, the module areas are: `api/` (plugins, routes, middleware), `auth/`,
@@ -1182,6 +1182,9 @@ It is never a rate-limit key and never an auth input.
   share of dials, successes, late callbacks linking to Callbacks); **Needs you now** beside one card
   per active campaign (calls live, list done, its stall, Pause or Resume through the header's
   `useCampaignLifecycle`); and the agents' state chips with a link to each campaign's Agents tab.
+  The chips and the cards share one state each (`FLOOR_CARD_STATES`): On a call, Call coming (a
+  `reserved` session with no connected call, LF42, in `st-coming`), Ready, Choosing outcome, On
+  soft phone, Break, Offline; Need help is a chip of its own.
   Needs you now is ordered by LF9 (`HOME_RANKS`), groups the campaigns on the default calling hours
   into one row, and offers a coming-soon "Give to free agents" on late callbacks whose owner is
   away. Phase 2 (B28b) adds the account's floor (`hooks/useAgentFloor.ts`, `GET /proxy/agency/floor`
