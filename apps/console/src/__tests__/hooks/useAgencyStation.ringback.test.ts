@@ -233,15 +233,44 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     expect(calls).toEqual(['ring', 'stop', 'cue:get_ready', 'cue:connect']);
   });
 
-  it('a wrap-up redial (reserved while in wrap-up) rings after its knocks, and stops before connect', async () => {
-    await mounted();
+  /**
+   * A wrap-up redial, in the server's order: `agent_state{wrapup}` → `reserved` → `bridged` →
+   * `released`, with no `agent_state` for `reserved` or `on_call` (the dial path sends none), so
+   * the stated state stays `wrapup` all through. The `reserved` commit itself re-runs the backstop
+   * (a live attempt appears) while the stated state is `wrapup`.
+   */
+  it('a wrap-up redial rings after its knocks under a stated wrap-up, and stops before connect', async () => {
+    const view = await mounted();
     emit({ event: 'agent_state', state: 'wrapup', since: '2026-12-19T10:00:00.000Z' });
     emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
-    emit({ event: 'agent_state', state: 'reserved', since: '2026-12-19T10:00:01.000Z' });
+    expect(view.result.current.agentState).toBe('wrapup');
     act(() => timer.advance(RINGBACK_AFTER_RESERVED_MS));
     expect(calls).toEqual(['cue:get_ready', 'ring']);
     emit({ event: 'bridged', attempt_id: 'att-2', bridged_at: '2026-12-19T10:00:06.000Z' });
     expect(calls).toEqual(['cue:get_ready', 'ring', 'stop', 'cue:connect']);
+    emit({ event: 'released', attempt_id: 'att-2', reason: 'remote_hangup', requires_disposition: true });
+    expect(calls).toEqual(['cue:get_ready', 'ring', 'stop', 'cue:connect', 'cue:disconnect']);
+  });
+
+  it('a wrap-up redial’s ring survives the backstop re-running mid-ring, until bridged', async () => {
+    const view = await mounted();
+    emit({ event: 'agent_state', state: 'wrapup', since: '2026-12-19T10:00:00.000Z' });
+    emit({ event: 'reserved', attempt: { ...ATTEMPT, attempt_id: 'att-2' } });
+    act(() => timer.advance(RINGBACK_AFTER_RESERVED_MS));
+    expect(calls).toEqual(['cue:get_ready', 'ring']);
+    // The agent queues a break mid-ring: the server answers with an `agent_state` carrying its own
+    // state (`reserved`) and the queue (`/sessions/:id/break`), which moves the stated state and
+    // re-runs the backstop.
+    emit({ event: 'agent_state', state: 'reserved', since: '2026-12-19T10:00:01.000Z', pending_state: 'break', pending_break_reason: 'lunch' });
+    expect(view.result.current.agentState).toBe('reserved');
+    // The wrap-up manager restates `wrapup` (with the queue) only when a wrap-up opens; were one
+    // to arrive mid-ring it would re-run the backstop under `wrapup` and reach the in-task path.
+    emit({ event: 'agent_state', state: 'wrapup', since: '2026-12-19T10:00:02.000Z', pending_state: 'break', pending_break_reason: 'lunch' });
+    expect(view.result.current.agentState).toBe('wrapup');
+    act(() => timer.advance(RINGBACK_CYCLE_MS));
+    expect(calls).toEqual(['cue:get_ready', 'ring', 'ring']);
+    emit({ event: 'bridged', attempt_id: 'att-2', bridged_at: '2026-12-19T10:00:06.000Z' });
+    expect(calls).toEqual(['cue:get_ready', 'ring', 'ring', 'stop', 'cue:connect']);
   });
 
   it('no ring starts while an inbound call is on the line', async () => {
@@ -326,9 +355,11 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     expect(calls).toEqual([]);
   });
 
-  it('stops when the agent leaves the pool, the campaign stops dialling, or the socket goes', async () => {
+  it('stops when the dial ends ahead of a queued break, the campaign stops dialling, or the socket goes', async () => {
     await mounted();
     emit(dial(true));
+    // A break queued mid-ring, in the server's order: the hidden dial ends, then the break applies.
+    emit(dial(false, 1));
     emit({ event: 'agent_state', state: 'break', since: '2026-12-19T10:00:00.000Z' });
     expect(calls).toEqual(['ring', 'stop']);
 
@@ -343,7 +374,12 @@ describe('useAgencyStation — the ringback (AS25)', () => {
     expect(calls).toEqual(['ring', 'stop', 'ring', 'stop', 'ring', 'stop']);
   });
 
-  it('agent_state leaving the pool stops the ring in the frame’s own task, not in the backstop effect', async () => {
+  /**
+   * Defensive: the dial path sends no `agent_state` while a hidden dial rings (it stays quiet
+   * until the dial resolves). Should one ever say the agent left the pool, the ring stops in the
+   * frame's own task.
+   */
+  it('an agent_state leaving the pool stops a hidden dial’s ring in the frame’s own task, not in the backstop', async () => {
     await mounted();
     emit(dial(true));
     inHandler(() => latest().emit({ event: 'agent_state', state: 'break', since: '2026-12-19T10:00:00.000Z' }));

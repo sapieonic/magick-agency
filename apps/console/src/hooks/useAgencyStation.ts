@@ -54,9 +54,10 @@ import { useTenantAccess } from '../contexts/TenantAccessContext';
 import { isTenantAccessFrameView } from '../utils/tenantAccessFrame';
 
 /**
- * The agent states a ring may sound in (AS25): waiting for a call (`available`, which is also what
- * a hidden dial's agent is told), or shown an early-bound one (`reserved`, `on_call`). Any other
- * state stops it.
+ * The agent states a ring may sound in with no attempt on screen (AS25): waiting for a call
+ * (`available`, which is also what a hidden dial's agent is told). `reserved` and `on_call` are
+ * here for a server that states them; the dial path does not, and while an attempt is live the
+ * attempt decides, as it does for the station's screen (`utils/agency/stationView.ts`).
  */
 const RINGBACK_STATES: ReadonlySet<AgencyAgentState> = new Set<AgencyAgentState>(['available', 'reserved', 'on_call']);
 
@@ -821,8 +822,10 @@ export function useAgencyStation(
           // Authoritative. Any optimistic render is reconciled here and never
           // left standing.
           agentStateRef.current = frame.state;
-          // Out of the pool (a break, offline, wrap-up): nothing rings for them now (AS25).
-          if (!RINGBACK_STATES.has(frame.state)) ringbackRef.current?.stop();
+          // Out of the pool (a break, offline, wrap-up): a hidden dial's ring stops (AS25). Not an
+          // attempt's: the dial path sends no `agent_state` for `reserved` or `on_call`, so a wrap-up
+          // redial rings under a stated `wrapup`; its own `bridged` or `released` ends it.
+          if (!RINGBACK_STATES.has(frame.state)) ringbackRef.current?.onLeftPool();
           dispatch({ type: 'agent_state', frame });
           /**
            * **The queue, read off every transition — including the ones that say it
@@ -1737,9 +1740,12 @@ export function useAgencyStation(
    * stopping it in its own task above; this catches a change of either that no frame drove (and
    * any added later). Never starts one.
    */
+  const attemptLive = live !== null;
   useEffect(() => {
-    if (connection !== 'open' || !RINGBACK_STATES.has(agentState)) ringbackRef.current?.stop();
-  }, [connection, agentState, ringbackRef]);
+    // A live attempt decides the phase, as on screen: the server sends no `agent_state` for
+    // `reserved` or `on_call` on the dial path, so a wrap-up redial rings under a stated `wrapup`.
+    if (connection !== 'open' || (!attemptLive && !RINGBACK_STATES.has(agentState))) ringbackRef.current?.stop();
+  }, [connection, agentState, attemptLive, ringbackRef]);
 
   // ── `hangup` REMOVED ──────────────────────────────────────────
   //

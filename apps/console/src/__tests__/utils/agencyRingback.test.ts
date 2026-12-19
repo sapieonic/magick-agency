@@ -300,6 +300,27 @@ describe('StationRingback — never', () => {
   });
 });
 
+describe('StationRingback — the agent out of the pool (onLeftPool)', () => {
+  it('ends a hidden dial’s ring', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onLeftPool();
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('does not end an attempt’s ring, nor one held for the knocks: a wrap-up redial rings under a stated wrap-up', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.ringback.onLeftPool();
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    expect(r.calls).toEqual([FULL]);
+    r.ringback.onLeftPool();
+    expect(r.calls).toEqual([FULL]);
+    r.ringback.onBridged();
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+});
+
 describe('StationRingback — a setting changed mid-ring', () => {
   it('volume 0 or tones off stops it on recheck, at once', () => {
     for (const change of [{ volume: 0 }, { tones: false }]) {

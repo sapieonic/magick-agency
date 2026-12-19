@@ -224,6 +224,17 @@ export class StationRingback {
     if (this.playing && this.ringAttempt === attemptId) this.stop();
   }
 
+  /**
+   * An `agent_state` outside the pool (a break, offline, wrap-up). It ends a hidden dial's ring,
+   * which is the agent's for as long as they wait for a call. It does not end an attempt's ring
+   * or one held for the knocks: the server sends no `agent_state` for `reserved` or `on_call` on
+   * the dial path, so a wrap-up redial rings while the agent's stated state is still `wrapup`,
+   * and that attempt's own `bridged` or `released` ends it.
+   */
+  onLeftPool(): void {
+    if (this.ringAttempt === null && this.pending === null) this.stop();
+  }
+
   /** The campaign's dialling mode, from `campaign_state` or a `team_dial_activity`. */
   setPredictive(predictive: boolean): void {
     this.predictive = predictive;
