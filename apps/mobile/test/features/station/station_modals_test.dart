@@ -348,7 +348,7 @@ void main() {
 
   testWidgets('stop fills (Yes, stop calls; Try again now on a call) are the stop red, with white text', (tester) async {
     final h = await pumpStation(tester, onCall());
-    final stop = StateTokens.light.stop;
+    final stop = activePalette.lightStates.stop;
     await tester.ensureVisible(find.byKey(const Key('control-dnc')));
     await tester.tap(find.byKey(const Key('control-dnc')));
     await settle(tester);

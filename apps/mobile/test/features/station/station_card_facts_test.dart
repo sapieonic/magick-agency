@@ -246,7 +246,7 @@ void main() {
       await pumpStation(tester, station(phase: AgentPhase.reserved, call: call(facts: facts([tenure, branch]), priorAttempts: const [])));
       final dash = find.descendant(of: find.byKey(const Key('fact-tile-1')), matching: find.text('—'));
       expect(dash, findsOneWidget);
-      const t = AppTokens.light;
+      final t = activePalette.light;
       expect(tester.widget<Text>(dash).style?.color, t.textMuted);
     });
 
@@ -307,7 +307,7 @@ void main() {
       handle.dispose();
     });
 
-    for (final (b, s) in [(Brightness.light, StateTokens.light), (Brightness.dark, StateTokens.dark)]) {
+    for (final (b, s) in [(Brightness.light, activePalette.lightStates), (Brightness.dark, activePalette.darkStates)]) {
       testWidgets('the highlight is in the call colour, ${b.name} (AS14)', (tester) async {
         await pumpStation(tester, station(phase: AgentPhase.onCall, call: call(bridgedAt: t0, facts: facts([amount, tenure]))), brightness: b);
         final box = tester.widget<DecoratedBox>(
@@ -496,7 +496,7 @@ void main() {
         if (s is TextSpan && s.text == 'Branch not given') notGiven = s;
         return true;
       });
-      expect(notGiven?.style?.color, AppTokens.light.textMuted);
+      expect(notGiven?.style?.color, activePalette.light.textMuted);
       await tester.tap(find.byKey(const Key('read-aloud-opening')));
       await tester.pump();
       expect(h.readAloud.said, ['Namaste Sunita Patil, your branch is and the EMI is ₹2,500.']);

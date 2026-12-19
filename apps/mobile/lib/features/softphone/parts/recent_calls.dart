@@ -67,7 +67,7 @@ class _RecentRow extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final outcomeColor = switch (call.outcomeKind) {
       SoftphoneOutcomeKind.awaiting => t.warning,
-      SoftphoneOutcomeKind.live => t.ember,
+      SoftphoneOutcomeKind.live => t.live,
       _ => t.textSecondary,
     };
     return Padding(

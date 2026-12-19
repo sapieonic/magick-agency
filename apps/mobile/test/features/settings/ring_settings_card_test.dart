@@ -82,7 +82,7 @@ void main() {
           ...ringOverrides,
         ],
         child: MaterialApp(
-          theme: buildTheme(AppTokens.dark, Brightness.dark),
+          theme: buildTheme(activePalette, Brightness.dark),
           home: const Scaffold(body: SingleChildScrollView(child: RingSettingsSection())),
         ),
       ),

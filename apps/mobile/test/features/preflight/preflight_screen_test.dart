@@ -142,7 +142,7 @@ Future<void> pumpPreflight(
         ...overrides,
       ],
       child: MaterialApp.router(
-        theme: buildTheme(AppTokens.dark, Brightness.dark),
+        theme: buildTheme(activePalette, Brightness.dark),
         routerConfig: router,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
@@ -161,8 +161,7 @@ final startOfDayOverrides = [
   stationListenNoticeProvider.overrideWithValue(false),
 ];
 
-EmberButtonFinder get goOnDuty => find.byKey(const Key('go-on-duty'));
-typedef EmberButtonFinder = Finder;
+Finder get goOnDuty => find.byKey(const Key('go-on-duty'));
 
 bool dutyEnabled(WidgetTester tester) =>
     tester.widget<FilledButton>(find.descendant(of: goOnDuty, matching: find.byWidgetPredicate((w) => w is FilledButton))).onPressed !=
@@ -543,7 +542,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [preflightChecksProvider.overrideWithValue(checks), stationLauncherProvider.overrideWithValue(launcher), ...startOfDayOverrides],
-          child: MaterialApp.router(theme: buildTheme(AppTokens.dark, Brightness.dark), routerConfig: router),
+          child: MaterialApp.router(theme: buildTheme(activePalette, Brightness.dark), routerConfig: router),
         ),
       );
       unawaited(router.push(preflightLocation('c1', 'Q4 Card Renewals')));

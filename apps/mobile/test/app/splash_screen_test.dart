@@ -23,7 +23,7 @@ Future<_Gate> _pump(WidgetTester tester, AppGate gate) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [appGateProvider.overrideWith(() => fake)],
-      child: MaterialApp(theme: buildTheme(AppTokens.dark, Brightness.dark), home: const SplashScreen()),
+      child: MaterialApp(theme: buildTheme(activePalette, Brightness.dark), home: const SplashScreen()),
     ),
   );
   await tester.pump();

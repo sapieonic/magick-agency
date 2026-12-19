@@ -233,7 +233,7 @@ void main() {
     // Its first frame (no settling: the scripted request would time out).
     await tester.pumpWidget(UncontrolledProviderScope(
       container: c,
-      child: MaterialApp(theme: buildTheme(AppTokens.dark, Brightness.dark), home: const CampaignsScreen()),
+      child: MaterialApp(theme: buildTheme(activePalette, Brightness.dark), home: const CampaignsScreen()),
     ));
     expect(find.text('Q4 Card Renewals'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);

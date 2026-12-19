@@ -21,7 +21,7 @@ void main() {
   group('the banner', () {
     Future<void> pumpCard(WidgetTester tester, TenantAccessView view) => tester.pumpWidget(
           MaterialApp(
-            theme: buildTheme(AppTokens.light, Brightness.light),
+            theme: buildTheme(activePalette, Brightness.light),
             home: Scaffold(body: TenantAccessCard(view: view)),
           ),
         );

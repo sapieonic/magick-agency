@@ -236,7 +236,7 @@ Future<GoRouter> pumpScreen(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp.router(
-        theme: buildTheme(AppTokens.dark, Brightness.dark),
+        theme: buildTheme(activePalette, Brightness.dark),
         routerConfig: router,
       ),
     ),

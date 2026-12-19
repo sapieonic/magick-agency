@@ -129,7 +129,7 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
       container: scoped,
       child: MaterialApp(
-        theme: buildTheme(AppTokens.dark, Brightness.dark),
+        theme: buildTheme(activePalette, Brightness.dark),
         home: const Scaffold(body: RangWhileAwayNotice()),
       ),
     ));

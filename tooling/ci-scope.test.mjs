@@ -150,6 +150,11 @@ test('the mobile workflow runs on the app and on what its wire types are checked
   for (const f of ['context-columns', 'context-facts', 'context-hero', 'customer-name', 'fact-fields', 'fact-phone', 'fact-tiles']) {
     assert.equal(scope(`packages/domain/src/${f}.ts`).mobile, true, f);
   }
+  // The app's colours are generated from the web palettes (tooling/palette-dart.mjs --check).
+  for (const f of ['packages/web-ui/src/theme/palettes/newsprint.ts', 'tooling/palette-dart.mjs', 'tooling/palette-dart.test.mjs']) {
+    assert.equal(scope(f).mobile, true, f);
+  }
+  assert.equal(scope('packages/web-ui/src/components/Button.tsx').mobile, false);
   assert.equal(scope('apps/server/src/app.ts').mobile, false);
   assert.equal(scope('packages/domain/src/pacing.ts').mobile, false);
   assert.equal(scope('apps/mobile/README.md', 'apps/mobile/CHANGELOG.md').mobile, false, 'prose analyzes nothing');

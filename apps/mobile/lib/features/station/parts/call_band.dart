@@ -212,7 +212,7 @@ class _ConnectingDotsState extends State<_ConnectingDots> with SingleTickerProvi
 
   @override
   Widget build(BuildContext context) {
-    final ink = DefaultTextStyle.of(context).style.color ?? Colors.white;
+    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.onAction;
     return ExcludeSemantics(
       child: DecoratedBox(
         decoration: BoxDecoration(color: ink.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(Radii.pill)),
@@ -274,7 +274,7 @@ class TalkTimer extends StatelessWidget {
                     key: const Key('recording'),
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.fiber_manual_record, size: 12, color: Color(0xFFFF6B6B)),
+                      Icon(Icons.fiber_manual_record, size: 12, color: context.stateTokens.recording),
                       const SizedBox(width: 4),
                       Text(StationCopy.recorded, style: text.labelMedium!.copyWith(color: ink, fontWeight: FontWeight.w600)),
                     ],
@@ -405,7 +405,7 @@ class _TimeLeft extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = DefaultTextStyle.of(context).style.color ?? Colors.white;
+    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.onAction;
     final text = Theme.of(context).textTheme;
     final clock = formatClock(Duration(seconds: seconds), padMinutes: false);
     return Semantics(

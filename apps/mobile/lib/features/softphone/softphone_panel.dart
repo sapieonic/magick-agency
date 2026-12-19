@@ -617,12 +617,12 @@ class _CallArea extends ConsumerWidget {
             focusNode: focusNode,
             onPressed: s.canDial && !s.placing && !onHold ? onDial : null,
             icon: s.placing
-                ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onAccent))
+                ? SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2, color: t.onLive))
                 : const Icon(Icons.call),
             label: Text(s.placing ? SoftphoneCopy.calling : SoftphoneCopy.call, key: const Key('dial-call-label')),
             style: FilledButton.styleFrom(
-              backgroundColor: t.emberDeep,
-              foregroundColor: t.onAccent,
+              backgroundColor: t.liveFill,
+              foregroundColor: t.onLive,
               disabledBackgroundColor: t.bgTertiary,
               minimumSize: const Size.fromHeight(52),
             ),

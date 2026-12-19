@@ -151,7 +151,7 @@ List<Override> perfOverrides(FakePerformanceApi api, {DateTime? now, LocalCalend
 Widget harness(Widget child, List<Override> overrides, {double textScale = 1}) => ProviderScope(
       overrides: overrides,
       child: MaterialApp(
-        theme: buildTheme(AppTokens.dark, Brightness.dark),
+        theme: buildTheme(activePalette, Brightness.dark),
         builder: (context, app) => MediaQuery(
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
           child: app!,

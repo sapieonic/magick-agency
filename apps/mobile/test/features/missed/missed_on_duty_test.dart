@@ -146,7 +146,7 @@ void main() {
       addTearDown(router.dispose);
       await tester.pumpWidget(UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(theme: buildTheme(AppTokens.dark, Brightness.dark), routerConfig: router),
+        child: MaterialApp.router(theme: buildTheme(activePalette, Brightness.dark), routerConfig: router),
       ));
       await tester.tap(find.byKey(const Key('open')));
       await tester.pumpAndSettle();

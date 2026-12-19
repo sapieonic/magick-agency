@@ -165,7 +165,7 @@ void main() {
       await tester.pumpWidget(UncontrolledProviderScope(
         container: c,
         child: MaterialApp(
-          theme: buildTheme(AppTokens.light, Brightness.light),
+          theme: buildTheme(activePalette, Brightness.light),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(supportsAnnounce: announce, textScaler: TextScaler.linear(textScale)),
             child: child!,
@@ -269,7 +269,7 @@ void main() {
       await tester.pumpWidget(UncontrolledProviderScope(
         container: c,
         child: MaterialApp(
-          theme: buildTheme(AppTokens.light, Brightness.light),
+          theme: buildTheme(activePalette, Brightness.light),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(supportsAnnounce: announce, textScaler: TextScaler.linear(textScale)),
             child: child!,
@@ -455,7 +455,7 @@ void main() {
       await tester.pumpWidget(UncontrolledProviderScope(
         container: c,
         child: MaterialApp(
-          theme: buildTheme(AppTokens.light, Brightness.light),
+          theme: buildTheme(activePalette, Brightness.light),
           home: const Scaffold(
             body: Column(children: [SupervisorMessageBanner(), TextField(key: Key('notes')), Expanded(child: Placeholder())]),
           ),
@@ -627,7 +627,7 @@ void main() {
     await tester.pumpWidget(UncontrolledProviderScope(
       container: c,
       child: MaterialApp(
-        theme: buildTheme(AppTokens.light, Brightness.light),
+        theme: buildTheme(activePalette, Brightness.light),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(supportsAnnounce: announce, disableAnimations: disableAnimations, accessibleNavigation: screenReader),

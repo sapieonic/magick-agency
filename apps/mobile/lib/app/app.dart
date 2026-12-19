@@ -15,8 +15,8 @@ import 'theme/tokens.dart';
 class AgentApp extends ConsumerWidget {
   const AgentApp({super.key});
 
-  static final _dark = buildTheme(AppTokens.dark, Brightness.dark);
-  static final _light = buildTheme(AppTokens.light, Brightness.light);
+  static final _dark = buildTheme(activePalette, Brightness.dark);
+  static final _light = buildTheme(activePalette, Brightness.light);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

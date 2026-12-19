@@ -21,7 +21,7 @@ void main() {
       ProviderScope(
         overrides: [softphoneViewProvider.overrideWithValue(const SoftphoneView())],
         child: MaterialApp(
-          theme: buildTheme(AppTokens.dark, Brightness.dark),
+          theme: buildTheme(activePalette, Brightness.dark),
           home: Scaffold(body: card),
         ),
       ),
