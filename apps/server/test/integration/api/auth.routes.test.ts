@@ -353,6 +353,8 @@ describe('auth routes (integration)', () => {
       expect(body.user.email).toBe('stub@example.com');
       // display_name should be filled in via COALESCE
       expect(body.user.display_name).toBe('Activated User');
+      // A picture off Google's photo hosts is not kept (SEC75).
+      expect(body.user.avatar_url).toBeNull();
       // phone_number should be updated from placeholder
       expect(body.user.phone_number).toBe('+15559876543');
       expect(body.memberships).toHaveLength(1);

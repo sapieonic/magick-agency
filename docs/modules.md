@@ -1152,7 +1152,7 @@ Files: `firebase-identity.ts`, `firebase.ts`, `session-email.ts`, `session-paylo
 |---|---|
 | `apps/server/test/unit/auth/auth-session-email-verified.test.ts` | 6 |
 | `apps/server/test/unit/auth/super-admin-mfa-secret.test.ts` (with a KMS key the MFA sealer seals under KMS and still opens env-sealed secrets, SEC53) | 2 |
-| `apps/server/test/unit/auth/firebase-identity.test.ts` | 20 |
+| `apps/server/test/unit/auth/firebase-identity.test.ts` (with the picture kept only on Google's photo hosts, SEC75) | 25 |
 | `apps/server/test/unit/auth/invite-claim-session-composition.test.ts` | 11 |
 | `apps/server/test/unit/auth/session-email.test.ts` | 6 |
 | `apps/server/test/unit/auth/session.middleware.test.ts` | 11 |
@@ -2212,7 +2212,7 @@ Campaign templates (`docs/campaign-templates.md` §5): `campaign-templates.ts` (
 
 Predictive dialling (`docs/predictive.md` §4, §8; phase 1, nothing wired into dialling but `powerPacing`): `predictive/` (imported by path, `@magick-agency/domain/predictive/<module>`): `pacing-strategy.ts` (`PacingStrategy`, `powerPacing`, `loneCampaignDials`), `predictive-pacing.ts` (`PredictivePacing`, PR11), `brake.ts` (PD8, PD9: `adjustBrake`, `checkBrake`, `brakeRatio`, the defaults of §5, PR6–PR10), `seeded-random.ts` (mulberry32), `simulator.ts` (`simulate`, `compare`: power and predictive on the same figures, seeds and dial draws), `figures.ts` (`CampaignFigures`), `estimates.ts` (the live estimates' window, `estimateCampaign`, the residual of a busy agent's time, `buildCampaignFigures`, PR12), `histogram-figures.ts` (figures from bucketed histograms, PR13), `no-agent-action.ts` (the no-agent action kinds, what each needs, whether it is abandoned; PD2, PD7).
 
-Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `auto-disposition.ts`, `automation-rules.ts`, `break-manager.ts`, `campaign-templates.ts`, `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `customer-search-number.ts`, `dnc-search.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`, `inbound-schedule.ts`, `index.ts`, `keyset-cursor.ts`, `more-details.ts`, `plivo-number.ts`, `promise-to-pay.ts`, `rates.ts`, `unreachable-retry.ts` (`ownUnreachableRule`: an unset `unreachable` retry row follows the campaign's own busy / no-answer rule, SO2; read by the server's retry engine and the console; tested by `test/unit/agency/unreachable-retry.test.ts`), `retry-campaign-bounds.ts`, `retry-summary.ts`, `success-disposition.ts`, `timers.ts`, `zone-clock.ts`
+Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `auto-disposition.ts`, `avatar-url.ts` (`allowedAvatarUrl`, the profile pictures kept and shown: https on Google's photo hosts only; the server's write and the console's avatar, docs/security.md SEC68, SEC75), `csv-formula-guard.ts` (SEC66), `automation-rules.ts`, `break-manager.ts`, `campaign-templates.ts`, `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `customer-search-number.ts`, `dnc-search.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`, `inbound-schedule.ts`, `index.ts`, `keyset-cursor.ts`, `more-details.ts`, `plivo-number.ts`, `promise-to-pay.ts`, `rates.ts`, `unreachable-retry.ts` (`ownUnreachableRule`: an unset `unreachable` retry row follows the campaign's own busy / no-answer rule, SO2; read by the server's retry engine and the console; tested by `test/unit/agency/unreachable-retry.test.ts`), `retry-campaign-bounds.ts`, `retry-summary.ts`, `success-disposition.ts`, `timers.ts`, `zone-clock.ts`
 
 | Test file | Cases |
 |---|---|
@@ -2238,6 +2238,7 @@ Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `a
 | `packages/domain/test/unit/agency/inbound-schedule.test.ts` | 62 |
 | `packages/domain/test/unit/agency/keyset-cursor.test.ts` | 9 |
 | `packages/domain/test/unit/agency/plivo-number.test.ts` | 29 |
+| `packages/domain/test/unit/avatar-url.test.ts` (the four hosts kept, case ignored; http, look-alike hosts, userinfo, a port, other schemes and junk refused, SEC75) | 19 |
 | `packages/domain/test/unit/agency/retry-campaign-bounds.test.ts` | 4 |
 | `packages/domain/test/unit/agency/retry-summary.test.ts` | 19 |
 | `packages/domain/test/unit/agency/station-liveness-timers.test.ts` | 3 |

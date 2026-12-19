@@ -528,7 +528,8 @@ F31's nginx part (the web image's base).
   station, the agent picker) renders only an https URL on `lh3`–`lh6.googleusercontent.com` (no
   userinfo, no port) and shows the initials otherwise; the CSP's `img-src` allows the same hosts
   and no others, so a component that skipped the check is still refused. The two lists are held
-  equal by `web-edge.test.ts`. Where: `apps/console/src/utils/avatarUrl.ts`.
+  equal by `web-edge.test.ts`. Where: `packages/domain/src/avatar-url.ts` (since SEC75),
+  `apps/console/src/components/common/UserAvatar.tsx`.
 - **SEC69. No element text or attributes go to PostHog.** The console starts PostHog with
   `mask_all_text` and `mask_all_element_attributes`, so autocapture, rage clicks and dead clicks
   send the event, its (redacted) page and the clicked element's tag and position, never its text,
@@ -587,15 +588,27 @@ F31's nginx part (the web image's base).
   at `error` the line holds `?token=`, at `crit` the error log stays empty and the access log has
   the 502 with `upstream_status` and `upstream_addr`. Supersedes SEC72's level and its open item.
   Where: `docker/nginx.conf`; guard `web-edge.test.ts`.
+- **SEC75. The server keeps a profile picture only from Google's photo hosts.** SEC68's rule now
+  runs where `users.avatar_url` is written too: `adoptFirebaseIdentity` (both `POST /auth/session`
+  and the invite claim) stores the token's `picture` only when it is an https URL on
+  `lh3`–`lh6.googleusercontent.com` (no userinfo, no port), and stores none otherwise, so the
+  column stays empty and a later Google sign-in may still fill it (`COALESCE`). One list and one
+  check for both sides, `allowedAvatarUrl` in `packages/domain` (as SEC66's CSV guard is shared),
+  so the console's display check and the server's write cannot drift; the console keeps its check
+  for rows written before this. `docker/web-headers.mjs` keeps a copy for the CSP (it runs in
+  plain Node at image build), held equal to the shared list by `web-edge.test.ts`. Rows already
+  holding a picture off the list are not rewritten: the console does not show them, and the
+  server sends them as stored. Where: `packages/domain/src/avatar-url.ts`,
+  `apps/server/src/auth/firebase-identity.ts`.
 
 ### Open items
 
 - PostHog's project is in the US region (`https://us.i.posthog.com` by default). A project is
   bound to its region, so moving to EU hosting is a new project and a change of
   `VITE_POSTHOG_HOST` and the key, not a setting here. The CSP follows the host.
-- The server still stores whatever `picture` a token carries (`auth/firebase-identity.ts`); the
-  console no longer shows one off the allow-list. Dropping it at write time is left to the
-  sign-in work in §2, which owns that file.
+- Rows written before SEC75 may still hold a picture off the list (not shown by the console;
+  sent by the server as stored). Clearing them is a one-off `UPDATE` the operator can run, not a
+  migration: `allowedAvatarUrl`'s parse is not one SQL expression.
 - Insights, actions or dashboards in PostHog that matched autocapture by element text or
   selector (SEC69) need rebuilding on named events.
 - SEC74's residue: an nginx line at `crit` or above written while a request is handled still

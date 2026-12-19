@@ -1,5 +1,6 @@
 import type { DecodedFirebaseToken } from './firebase.js';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
+import { allowedAvatarUrl } from '@magick-agency/domain/avatar-url';
 
 /**
  * Anything that can run a statement — a `Pool` or a `PoolClient`.
@@ -315,7 +316,9 @@ export interface AdoptIdentityOptions {
  *  - **`display_name` and `avatar_url` are filled only if ABSENT** (`COALESCE`
  *    on the existing value, not on the incoming one). A person who has set a
  *    display name in this product must not have it silently overwritten by
- *    whatever their Google profile says this week.
+ *    whatever their Google profile says this week. The `picture` claim is kept
+ *    only on Google's photo hosts (`allowedAvatarUrl`, docs/security.md SEC75);
+ *    any other counts as no picture.
  *  - **`phone_number` moves only off the placeholder.** `'0000000000'` is what
  *    signup writes when no number is supplied (`auth.routes.ts` path 4), so it
  *    means "unset" rather than a real value; a genuine number is never replaced.
@@ -471,7 +474,10 @@ export async function adoptFirebaseIdentity(
     [
       identity.uid,
       identity.name || null,
-      identity.picture || null,
+      // Only a picture on Google's photo hosts is kept (SEC75): any other `picture` (an account
+      // that is not Google's sets its own) is stored as none, so the column stays empty and a
+      // later Google sign-in can still fill it.
+      allowedAvatarUrl(identity.picture),
       userId,
       phoneNumber || null,
       options.onlyUnclaimedStub === true,
