@@ -599,121 +599,139 @@ export class AgencyDialer implements PooledDialer {
       return;
     }
 
-    // ── 1. Gather EVERYTHING the panel needs, before any dial. ──────────────
+    // ── From the lock to the live record (SEC7a) ────────────────────────────
     //
-    // The read is LINEAGE-scoped since retry campaigns landed: a retry copies its
-    // contacts rather than sharing them, so the previous pass's attempts
-    // hang off a different `agency_contacts` row and a `contact_id` read would
-    // show the agent an empty history on exactly the calls where history matters
-    // most. `root_contact_id` is the chain head, stamped on every row by a database
-    // trigger.
-    //
-    // `?? cmd.contactId` is a defensive fallback and is expected to be
-    // unreachable: `trg_agency_contacts_root` stamps the column on every row. It
-    // is here because a `null` would reach `WHERE root_contact_id =
-    // $1` and match nothing (NULL is never equal to anything) — the fallback makes
-    // that case degrade to "this contact's own history" instead of silently to
-    // "no history", which is the same class of answer {@link panelFor}'s catch produces.
-    // The import's column order (AS20) is read beside the history; it never throws.
-    const { priors, panel: attempt } = await this.panelFor(cmd);
+    // Until `liveByAttempt` holds the attempt, nothing else will ever let its number go:
+    // `forgetAttempt` is the release, and every later path (the `ended` arm, the reaper, a
+    // shutdown) finds the attempt through that map. An await below that rejects (the lease CAS
+    // when Redis errors, the `dialing` write when Postgres does) would otherwise leave the lock
+    // held and renewed for up to four hours, and every dial to the customer in the account would
+    // be refused `customer_being_called`. So a throw in this stretch lets the number go, and
+    // stops the agent's lease renewer if it was started, before the caller's own clean-up.
+    let priors: AgencyPriorAttempt[];
+    let attempt: Awaited<ReturnType<typeof this.panelFor>>['panel'];
+    let dialedAt: Date;
+    let dialReturned!: (outcomeUnknown: boolean) => void;
+    let live: LiveAttempt;
+    try {
+      // ── 1. Gather EVERYTHING the panel needs, before any dial. ──────────────
+      //
+      // The read is LINEAGE-scoped since retry campaigns landed: a retry copies its
+      // contacts rather than sharing them, so the previous pass's attempts
+      // hang off a different `agency_contacts` row and a `contact_id` read would
+      // show the agent an empty history on exactly the calls where history matters
+      // most. `root_contact_id` is the chain head, stamped on every row by a database
+      // trigger.
+      //
+      // `?? cmd.contactId` is a defensive fallback and is expected to be
+      // unreachable: `trg_agency_contacts_root` stamps the column on every row. It
+      // is here because a `null` would reach `WHERE root_contact_id =
+      // $1` and match nothing (NULL is never equal to anything) — the fallback makes
+      // that case degrade to "this contact's own history" instead of silently to
+      // "no history", which is the same class of answer {@link panelFor}'s catch produces.
+      // The import's column order (AS20) is read beside the history; it never throws.
+      ({ priors, panel: attempt } = await this.panelFor(cmd));
 
-    // ── 2. Push the panel. SYNCHRONOUS, and before the dial. ────────────────
-    //
-    // …unless late binding is on, in which case the panel is HELD on the
-    // `LiveAttempt` and the `answered` arm sends it. Nothing else about the dial
-    // changes: the socket check above, the CAS lease upgrade below, the `dialing`
-    // write and the `liveByAttempt` registration all still happen in this order
-    // and still happen before the dial.
-    if (!lateBinding) {
-      const delivered = this.sendReserved(sessionId, attempt);
-      if (!delivered) {
-        log.warn({ attemptId, sessionId }, 'Could not deliver reserved frame — releasing');
+      // ── 2. Push the panel. SYNCHRONOUS, and before the dial. ────────────────
+      //
+      // …unless late binding is on, in which case the panel is HELD on the
+      // `LiveAttempt` and the `answered` arm sends it. Nothing else about the dial
+      // changes: the socket check above, the CAS lease upgrade below, the `dialing`
+      // write and the `liveByAttempt` registration all still happen in this order
+      // and still happen before the dial.
+      if (!lateBinding) {
+        const delivered = this.sendReserved(sessionId, attempt);
+        if (!delivered) {
+          log.warn({ attemptId, sessionId }, 'Could not deliver reserved frame — releasing');
+          await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
+          return;
+        }
+        panelDelivered = true;
+      }
+
+      // ── The dial can still be called off, and nothing is stamped yet ────────
+      //
+      // Everything above yields (the flag read, the priors read), and inside any of
+      // it the station may have closed, or the pacing engine may have given up the
+      // campaign's lease or begun shutting down. Both are asked HERE, before the
+      // lease is extended, the attempt is stamped `dialing` and the live record is
+      // registered: `dialed_at IS NOT NULL` reads as "the call was placed" (campaign
+      // stats, the agent stats aggregate, the series), and the abandon path observes
+      // seat time for a registered attempt, so a refusal after those would record a
+      // dial the carrier never saw.
+      //
+      // The socket half is late binding's: early binding's dial carries the socket,
+      // and the bridge refuses a dead one (the `catch` below).
+      if (lateBinding && this.stations.socketFor(sessionId) !== socket) {
+        log.warn(
+          { attemptId, sessionId },
+          'Station socket went away while the dial was being prepared — abandoning before placing an unbound call nobody is watching',
+        );
         await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
         return;
       }
-      panelDelivered = true;
-    }
+      // Two short writes (the lease CAS, the `dialing` stamp) still sit between this
+      // and the carrier. A stop landing inside them does not call the dial off; it
+      // goes out like any dial placed before the stop.
+      if (opts.stillAuthorised && !opts.stillAuthorised()) {
+        log.warn(
+          { attemptId, sessionId, campaignId: cmd.campaignId },
+          'Pacing stopped or lost the campaign lease while the dial was being prepared — abandoning before the carrier is contacted',
+        );
+        await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
+        return;
+      }
 
-    // ── The dial can still be called off, and nothing is stamped yet ────────
-    //
-    // Everything above yields (the flag read, the priors read), and inside any of
-    // it the station may have closed, or the pacing engine may have given up the
-    // campaign's lease or begun shutting down. Both are asked HERE, before the
-    // lease is extended, the attempt is stamped `dialing` and the live record is
-    // registered: `dialed_at IS NOT NULL` reads as "the call was placed" (campaign
-    // stats, the agent stats aggregate, the series), and the abandon path observes
-    // seat time for a registered attempt, so a refusal after those would record a
-    // dial the carrier never saw.
-    //
-    // The socket half is late binding's: early binding's dial carries the socket,
-    // and the bridge refuses a dead one (the `catch` below).
-    if (lateBinding && this.stations.socketFor(sessionId) !== socket) {
-      log.warn(
-        { attemptId, sessionId },
-        'Station socket went away while the dial was being prepared — abandoning before placing an unbound call nobody is watching',
-      );
-      await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
-      return;
-    }
-    // Two short writes (the lease CAS, the `dialing` stamp) still sit between this
-    // and the carrier. A stop landing inside them does not call the dial off; it
-    // goes out like any dial placed before the stop.
-    if (opts.stillAuthorised && !opts.stillAuthorised()) {
-      log.warn(
-        { attemptId, sessionId, campaignId: cmd.campaignId },
-        'Pacing stopped or lost the campaign lease while the dial was being prepared — abandoning before the carrier is contacted',
-      );
-      await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
-      return;
-    }
+      // ── 3. Dial. Under early binding, no await between the send above and this
+      //    point — under late binding there is no send to be ahead of, and the
+      //    guarantee is the `answered` arm's. ─────────────────────────────────
+      // Extend the agent's lease from the short pre-dial window to the dialing one
+      // and start renewing it, because from here the dial owns the agent.
+      //
+      // **The CAS result decides whether we dial at all.** It was discarded, and the
+      // dial went out regardless — which recreates precisely the reserved-then-
+      // abandoned failure the lease split exists to prevent. `transition` returns
+      // false when the short pre-dial lease expired while prior attempts were
+      // loading, when the agent moved underneath us, AND when Redis is unreachable
+      // (it fails closed). In every one of those cases the renewal below would never
+      // stick, so the call would ring a real customer with no agent committed to it.
+      const stillReserved = await this.agents.transition(sessionId, 'reserved', 'reserved', {
+        attemptId,
+        leaseMs: AGENT_LEASE_MS.reserved_dialing,
+      });
+      if (!stillReserved) {
+        log.warn(
+          { attemptId, sessionId },
+          'Lost the agent lease before dialing — abandoning rather than calling with no agent',
+        );
+        await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
+        return;
+      }
+      this.startLeaseRenewal(attemptId, sessionId, 'reserved');
 
-    // ── 3. Dial. Under early binding, no await between the send above and this
-    //    point — under late binding there is no send to be ahead of, and the
-    //    guarantee is the `answered` arm's. ─────────────────────────────────
-    // Extend the agent's lease from the short pre-dial window to the dialing one
-    // and start renewing it, because from here the dial owns the agent.
-    //
-    // **The CAS result decides whether we dial at all.** It was discarded, and the
-    // dial went out regardless — which recreates precisely the reserved-then-
-    // abandoned failure the lease split exists to prevent. `transition` returns
-    // false when the short pre-dial lease expired while prior attempts were
-    // loading, when the agent moved underneath us, AND when Redis is unreachable
-    // (it fails closed). In every one of those cases the renewal below would never
-    // stick, so the call would ring a real customer with no agent committed to it.
-    const stillReserved = await this.agents.transition(sessionId, 'reserved', 'reserved', {
-      attemptId,
-      leaseMs: AGENT_LEASE_MS.reserved_dialing,
-    });
-    if (!stillReserved) {
-      log.warn(
-        { attemptId, sessionId },
-        'Lost the agent lease before dialing — abandoning rather than calling with no agent',
-      );
-      await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_now');
-      return;
+      // One instant for the column and its in-process twin below (`LiveAttempt.dialedAt`
+      // documents itself as the same value), not two `new Date()`s a few ms apart.
+      dialedAt = new Date();
+      await agencyAttemptRepository.setState(attemptId, 'dialing', { dialed_at: dialedAt });
+
+      // Registered BEFORE the dial: a carrier can answer inside createBridgedCall —
+      // and under late binding that is no longer the rare case the map was built
+      // for. The `answered` arm is where the socket gets bound, so an event that
+      // arrived before this line existed would leave a live customer with no agent
+      // and no record of the attempt to abandon.
+      // Held as a local too: the dial's failure path below asks whether the `ended` arm
+      // has settled THIS record meanwhile (`liveByAttempt` no longer holds it).
+      live = {
+        cmd, state: 'dialing', bridgedAt: null, answeredAt: null, priors,
+        lateBinding, panel: attempt, panelDelivered, dialedAt, dialActivityShown: false,
+        abandonReason: null, placing: false, outcomeUnknownEnd: false,
+        dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
+      };
+      this.liveByAttempt.set(attemptId, live);
+    } catch (err) {
+      this.dropUntrackedDial(attemptId);
+      throw err;
     }
-    this.startLeaseRenewal(attemptId, sessionId, 'reserved');
-
-    // One instant for the column and its in-process twin below (`LiveAttempt.dialedAt`
-    // documents itself as the same value), not two `new Date()`s a few ms apart.
-    const dialedAt = new Date();
-    await agencyAttemptRepository.setState(attemptId, 'dialing', { dialed_at: dialedAt });
-
-    // Registered BEFORE the dial: a carrier can answer inside createBridgedCall —
-    // and under late binding that is no longer the rare case the map was built
-    // for. The `answered` arm is where the socket gets bound, so an event that
-    // arrived before this line existed would leave a live customer with no agent
-    // and no record of the attempt to abandon.
-    // Held as a local too: the dial's failure path below asks whether the `ended` arm
-    // has settled THIS record meanwhile (`liveByAttempt` no longer holds it).
-    let dialReturned!: (outcomeUnknown: boolean) => void;
-    const live: LiveAttempt = {
-      cmd, state: 'dialing', bridgedAt: null, answeredAt: null, priors,
-      lateBinding, panel: attempt, panelDelivered, dialedAt, dialActivityShown: false,
-      abandonReason: null, placing: false, outcomeUnknownEnd: false,
-      dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
-    };
-    this.liveByAttempt.set(attemptId, live);
     // A wrap-up redial's set-up ends here: from now on `hasLiveRedial` answers for it.
     if (cmd.redial) this.wrapup.endRedialSetup(sessionId);
 
@@ -875,28 +893,35 @@ export class AgencyDialer implements PooledDialer {
       return;
     }
 
-    if (opts.stillAuthorised && !opts.stillAuthorised()) {
-      log.warn(
-        { attemptId, campaignId: cmd.campaignId },
-        'Pacing stopped or lost the campaign lease while the pooled dial was being prepared — abandoning before the carrier is contacted',
-      );
-      await this.abandonBeforeDial(cmd, 'reservation_expired', false, 'return_now');
-      return;
-    }
-
-    const dialedAt = new Date();
-    await agencyAttemptRepository.setState(attemptId, 'dialing', { dialed_at: dialedAt });
-
+    // From the lock to the live record, a throw lets the number go (SEC7a), as in `executeDial`.
     let dialReturned!: (outcomeUnknown: boolean) => void;
-    const live: LiveAttempt = {
-      cmd, state: 'dialing', bridgedAt: null, answeredAt: null, priors,
-      // Late-bound by construction: the panel is held for the answer, and an attempt nobody was
-      // shown is announced to nobody (`isUnannounced`) whatever becomes of it.
-      lateBinding: true, panel, panelDelivered: false, dialedAt, dialActivityShown: false,
-      abandonReason: null, placing: false, outcomeUnknownEnd: false,
-      dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
-    };
-    this.liveByAttempt.set(attemptId, live);
+    let live: LiveAttempt;
+    try {
+      if (opts.stillAuthorised && !opts.stillAuthorised()) {
+        log.warn(
+          { attemptId, campaignId: cmd.campaignId },
+          'Pacing stopped or lost the campaign lease while the pooled dial was being prepared — abandoning before the carrier is contacted',
+        );
+        await this.abandonBeforeDial(cmd, 'reservation_expired', false, 'return_now');
+        return;
+      }
+
+      const dialedAt = new Date();
+      await agencyAttemptRepository.setState(attemptId, 'dialing', { dialed_at: dialedAt });
+
+      live = {
+        cmd, state: 'dialing', bridgedAt: null, answeredAt: null, priors,
+        // Late-bound by construction: the panel is held for the answer, and an attempt nobody was
+        // shown is announced to nobody (`isUnannounced`) whatever becomes of it.
+        lateBinding: true, panel, panelDelivered: false, dialedAt, dialActivityShown: false,
+        abandonReason: null, placing: false, outcomeUnknownEnd: false,
+        dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
+      };
+      this.liveByAttempt.set(attemptId, live);
+    } catch (err) {
+      this.dropUntrackedDial(attemptId);
+      throw err;
+    }
 
     let record: Awaited<ReturnType<typeof this.bridge.createUnboundBridgedCall>>;
     live.placing = true;
@@ -3269,6 +3294,19 @@ export class AgencyDialer implements PooledDialer {
     }
     this.heldDialLocks.set(cmd.attemptId, taken.handle);
     return true;
+  }
+
+  /**
+   * A dial that threw after {@link takeDialLock} and before `liveByAttempt` held it (SEC7a): let
+   * its number go and stop the agent's lease renewer if one was started, since no later path can
+   * find the attempt to do either. The agent and the attempt row are the caller's, as for any
+   * dial that throws (pacing ends the attempt and returns the pair). A no-op for an attempt that
+   * is tracked: the throw came after the registration, and `forgetAttempt` owns it.
+   */
+  private dropUntrackedDial(attemptId: string): void {
+    if (this.liveByAttempt.has(attemptId)) return;
+    this.stopLeaseRenewal(attemptId);
+    this.releaseDialLock(attemptId);
   }
 
   /** Let the attempt's number go (SEC7). Never throws; a lock not held is a no-op. */

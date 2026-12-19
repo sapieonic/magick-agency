@@ -4,8 +4,10 @@ import { tenantContextMiddleware } from '../middleware/tenant-context.middleware
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
-import { membershipAdded, membershipRevoked } from '../../rbac/membership-changed.js';
+import { membershipAdded, membershipRevoked, signInsRevoked } from '../../rbac/membership-changed.js';
 import { sendRevocationCacheUnavailable } from '../../cache/revocation-unavailable.js';
 import { inviteUserSchema, updateRoleSchema } from '../validators/user.validator.js';
 import { canManageRole, ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
@@ -784,19 +786,33 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     if (request.user?.id === targetUserId || seats.some((m) => !canManageExistingRole(caller.role, m.role))) {
       return reply.code(403).send({ error: 'Forbidden', message: 'Cannot manage a user with a role equal to or above your own' });
     }
-    const revoked = await userRepository.revokeSessions(targetUserId);
+    // The revocation and its audit row in one transaction (SEC34, SEC104): both or neither. Filed
+    // in the caller's organisation, which the row names again with the caller's account, since the
+    // sign-out reaches the person's other organisations too.
+    const revoked = await withTransaction(async (client) => {
+      const row = await userRepository.revokeSessions(targetUserId, client);
+      if (!row) return null;
+      await platformAuditLogger.logInTransaction(client, {
+        tenant_id: request.tenantId!,
+        ...requestAuditActor(request),
+        action: 'user.signed_out_everywhere',
+        resource_type: 'membership',
+        resource_id: targetUserId,
+        details: {
+          user_id: targetUserId,
+          signed_out_at: new Date(row.sessions_revoked_at).toISOString(),
+          actor_tenant_id: request.tenantId!,
+          actor_account_id: callerAccountId,
+        },
+        ip_address: request.ip,
+      });
+      return row;
+    }, { pool: getPool() });
     if (!revoked) {
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
-    platformAuditLogger.log({
-      tenant_id: request.tenantId!,
-      ...requestAuditActor(request),
-      action: 'user.signed_out_everywhere',
-      resource_type: 'membership',
-      resource_id: targetUserId,
-      details: { user_id: targetUserId, signed_out_at: new Date(revoked.sessions_revoked_at).toISOString() },
-      ip_address: request.ip,
-    });
+    // Their open stations and listens end too (SEC34): a socket is not a request the session check sees.
+    await signInsRevoked(targetUserId);
     const cleared = await invalidateUserCacheForRevocation(revoked.id, revoked.firebase_uid);
     if (!cleared) return sendRevocationCacheUnavailable(request, reply);
     const body: SignOutEverywhereResponse = { signed_out_at: new Date(revoked.sessions_revoked_at).toISOString() };

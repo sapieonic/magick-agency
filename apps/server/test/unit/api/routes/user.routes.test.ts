@@ -41,6 +41,8 @@ const mocks = vi.hoisted(() => ({
     // reach in one guarded transaction (SEC25), so the single-seat remove is not here either.
     updateRoleGuardingLastOwner: vi.fn(),
     revokeSeatsGuardingLastOwner: vi.fn(),
+    // SEC34: the organisations a signed-out person holds a seat in, for the subscribers.
+    findAllByUserId: vi.fn(async (_userId: string): Promise<unknown[]> => []),
   },
   userRepository: {
     findByProvenEmail: vi.fn(),
@@ -61,6 +63,9 @@ const mocks = vi.hoisted(() => ({
   // SEC21: the cached user row's drop after a revocation of the person's sign-ins.
   invalidateUserCache: vi.fn(async () => true),
   auditLog: vi.fn(),
+  // SEC34: the sign-out's audit row, on the revocation's transaction (the client it was given).
+  auditLogInTx: vi.fn(async (_client: unknown, _event: unknown) => {}),
+  tx: { client: { query: async () => ({ rows: [] }) } },
 }));
 
 vi.mock('../../../../src/auth/session.middleware.js', () => ({
@@ -68,7 +73,11 @@ vi.mock('../../../../src/auth/session.middleware.js', () => ({
   invalidateUserCacheForRevocation: mocks.invalidateUserCache,
 }));
 vi.mock('../../../../src/audit/platform/audit-logger.js', () => ({
-  platformAuditLogger: { log: mocks.auditLog },
+  platformAuditLogger: { log: mocks.auditLog, logInTransaction: mocks.auditLogInTx },
+}));
+vi.mock('@magick-agency/db', () => ({ getPool: () => ({}) }));
+vi.mock('@magick-agency/db/utils/transaction', () => ({
+  withTransaction: async (fn: (client: unknown) => Promise<unknown>) => fn(mocks.tx.client),
 }));
 vi.mock('../../../../src/api/middleware/tenant-context.middleware.js', () => ({
   tenantContextMiddleware: async () => {},
@@ -1242,25 +1251,60 @@ describe('user.routes — DELETE /:id/membership removes every seat in reach (SE
 /** SEC22: an admin signs a person they manage out of every device. */
 describe('user.routes — POST /:id/sign-out-everywhere (SEC22)', () => {
   const REVOKED_AT = new Date('2026-12-01T10:00:00.000Z');
+  const OTHER_TENANT_FOR_SIGN_OUT = '99999999-9999-4999-8999-999999999999';
 
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.invalidateUserCache.mockResolvedValue(true);
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([targetMembership('agent')]);
     mocks.userRepository.revokeSessions.mockResolvedValue({ id: TARGET_USER, firebase_uid: 'fb-target', sessions_revoked_at: REVOKED_AT });
+    mocks.membershipRepository.findAllByUserId.mockResolvedValue([]);
+    mocks.auditLogInTx.mockResolvedValue(undefined);
+    mocks.revokeListens.mockImplementation(async () => {});
   });
 
-  it('revokes the person\u2019s sign-ins, audits it, drops their cached user row and answers the instant', async () => {
+  it('revokes the person\u2019s sign-ins, audits it in the same transaction, drops their cached user row and answers the instant', async () => {
     const app = await buildApp('tenant_admin');
     const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ signed_out_at: REVOKED_AT.toISOString() });
-    expect(mocks.userRepository.revokeSessions).toHaveBeenCalledWith(TARGET_USER);
+    expect(mocks.userRepository.revokeSessions).toHaveBeenCalledWith(TARGET_USER, mocks.tx.client);
     expect(mocks.invalidateUserCache).toHaveBeenCalledWith(TARGET_USER, 'fb-target');
-    expect(mocks.auditLog).toHaveBeenCalledWith(expect.objectContaining({
+    // SEC34: on the revocation's own client, never the buffer; with the caller's organisation and account.
+    expect(mocks.auditLog).not.toHaveBeenCalled();
+    expect(mocks.auditLogInTx).toHaveBeenCalledWith(mocks.tx.client, expect.objectContaining({
       tenant_id: TENANT, action: 'user.signed_out_everywhere', resource_type: 'membership', resource_id: TARGET_USER,
+      details: {
+        user_id: TARGET_USER, signed_out_at: REVOKED_AT.toISOString(), actor_tenant_id: TENANT, actor_account_id: null,
+      },
     }));
+  });
+
+  it('a failed audit row fails the request before anything else: no cache dropped, nobody told (SEC34)', async () => {
+    mocks.auditLogInTx.mockRejectedValueOnce(new Error('audit insert failed'));
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(500);
+    expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.findAllByUserId).not.toHaveBeenCalled();
+  });
+
+  it('tells the subscribers once for each organisation the person holds a seat in, so their stations and listens end (SEC34)', async () => {
+    mocks.membershipRepository.findAllByUserId.mockResolvedValue([
+      { ...targetMembership('agent'), tenant_id: TENANT },
+      { ...targetMembership('agent'), tenant_id: TENANT, account_id: ACCOUNT_OWN_TENANT },
+      { ...targetMembership('agent'), tenant_id: OTHER_TENANT_FOR_SIGN_OUT },
+    ]);
+    const app = await buildApp('tenant_admin');
+    expect((await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` })).statusCode).toBe(200);
+    await membershipNotificationsSettled();
+
+    expect((mocks.revokeListens.mock.calls as unknown as unknown[][]).map((c) => [c[0], c[1], c[2]]).sort()).toEqual([
+      [OTHER_TENANT_FOR_SIGN_OUT, TARGET_USER, 'revoked'],
+      [TENANT, TARGET_USER, 'revoked'],
+    ].sort());
   });
 
   it('refuses a person at or above the caller (403), revoking nothing', async () => {

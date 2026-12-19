@@ -454,6 +454,33 @@ describe('listenAccessCheck', () => {
     expect(await listenAccessCheck(deps())([s({})])).toEqual(none);
   });
 
+  it('ends an open listen admitted before the supervisor was signed out of every device (SEC34)', async () => {
+    const signedOutAt = vi.fn(async () => new Date(2_000));
+    const d = deps({ signedOutAt });
+    expect(await listenAccessCheck(d)([
+      s({ listenId: 'before', startedAt: 1_000 }),
+      s({ listenId: 'at', startedAt: 2_000 }),
+      s({ listenId: 'after', startedAt: 3_000 }),
+    ])).toEqual(verdict(['before', 'at']));
+    // Read once per supervisor per pass.
+    expect(signedOutAt).toHaveBeenCalledTimes(1);
+  });
+
+  it('never signed out, or no session yet (the upgrade): the sign-out says nothing', async () => {
+    const signedOutAt = vi.fn(async () => null);
+    expect(await listenAccessCheck(deps({ signedOutAt }))([s({ startedAt: 1_000 })])).toEqual(none);
+    const later = vi.fn(async () => new Date(5_000));
+    expect(await listenAccessCheck(deps({ signedOutAt: later }))([s({})])).toEqual(none);
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('a sign-out that cannot be read leaves the listen unchecked, never passed', async () => {
+    const signedOutAt = vi.fn(async () => { throw new Error('db down'); });
+    const v = await listenAccessCheck(deps({ signedOutAt }))([s({ startedAt: 1_000 })]);
+    expect([...v.unchecked]).toEqual(['l']);
+    expect([...v.revoked]).toEqual([]);
+  });
+
   it('starts every distinct read before awaiting any, and reads each once', async () => {
     const pending: Array<() => void> = [];
     const memberships = vi.fn(() => new Promise<MembershipRecord[]>((resolve) => {

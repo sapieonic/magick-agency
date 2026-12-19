@@ -74,6 +74,7 @@ describe('audit buffers spill instead of dropping (SEC104)', () => {
       'agency_call_settings.calling_window_updated',
       'agency_manual_call.dnc_overridden', 'agency_manual_call.hours_overridden',
       'customer_data.erased', 'dnc_entry.created', 'dnc_entry.deleted',
+      'user.signed_out_everywhere',
     ]);
     expect(isCriticalAuditAction('agency_campaign.config_changed')).toBe(false);
   });

@@ -141,6 +141,22 @@ contact at all. _Where:_ `apps/server/src/agency/dial-lock.ts` (`DialLocks`), `a
 (`takeDialLock`, `releaseDialLock`), `softphone-service.ts` (`placeCall`), `manual-dialer.ts`.
 Per account, not per tenant, as the busy probe and the Do Not Call list (SEC5) are.
 
+**SEC7a. A dial that fails before it is tracked lets the number go.** Between taking the lock and
+registering the attempt in its live map, `executeDial` and `dialPooled` await the panel's read,
+the agent's lease CAS and the attempt's `dialing` write. Any of them throwing (Redis or Postgres
+erroring) used to leave the lock held: the callers (pacing, `LocalDialDispatcher`, the media child)
+end the attempt and return the agent, but none of them holds the lock, and the dialer's own release
+(`forgetAttempt`) finds attempts through that map. The renewer kept it for up to four hours and
+every dial to the customer in the account was refused `customer_being_called`. Now a throw in that
+stretch releases the lock and stops the agent's lease renewer if it was started
+(`dropUntrackedDial`), then rethrows to the caller as before. _Why:_ a review of SEC7 found the
+leak. _Where:_ `agency-dialer.ts` (`executeDial`, `dialPooled`, `dropUntrackedDial`); tests in
+`test/unit/agency/agency-dialer.test.ts` ("lets the number go (SEC7a)"). _Known limit:_ a throw
+after the registration and before the carrier call (`dialParamsFor`, the wrap-up redial hook)
+still leaves the attempt in the live map with its lock, as before. Nothing there awaits, so only a
+programming error can throw there. The agent itself was never leaked by this window: the caller
+returns it, and the stopped renewer lets a lease it cannot return lapse.
+
 **SEC8. A Redis error lets the dial go (fail open).** If Redis errors or times out on the lock,
 the dial is placed unlocked and a warning is logged. _Why:_ a double dial is a nuisance to one
 customer, while refusing every dial whenever Redis stumbles stops the whole floor; the dial
@@ -160,6 +176,30 @@ it again once the other call has likely ended; the reserved agent is freed. _Whe
 `utils/softphone/refusalCopy.ts`, app `core/softphone/refusal_copy.dart`.
 _Known limit:_ an agent's own station dial or wrap-up redial that meets a held number is let go
 the same way, and the agent is not told why; the number is back on their list after the delay.
+
+**SEC9a. An erasure's Do Not Call entry cannot be removed.** The entry an erasure writes
+(`source: 'erasure'`, SEC113) is what keeps an erased customer from being called again. `DELETE
+/dnc/:id` refuses it `409 dnc_erasure_locked`, "This number was erased at the customer's request
+and stays blocked.", and changes nothing: the entry stays, nothing is copied into
+`dnc_entry_removals` (which would hold the number the erasure deleted, SEC108) and no
+`dnc_entry.deleted` row is written. The lock is in the removal statement itself
+(`removeEntrySql` never deletes a source in `DNC_LOCKED_SOURCES`), so any later caller of it is held
+too; when nothing was removed, one read in the caller's own reach tells a locked entry from a
+missing one, and a locked entry outside that reach (an account admin and an organisation-wide
+entry) is the same 404 as any other. The Do Not Call page shows a lock with that sentence where
+Remove would be, and the source's tooltip says it. There is no other path that deletes a
+`dnc_entries` row: no bulk removal, no import that replaces the list, and accounts and tenants are
+never hard-deleted (their cascade would be an operator's act on the database). The retention purge
+reads only `dnc_entry_removals`, which an erasure's entry never reaches. A number blocked by an
+erasure can still be blocked more widely or narrowly beside it, and those other entries remain
+removable. _Why:_ a review found that SEC113 refused writing the source but not removing it, so an
+account admin could unblock an erased customer and recreate their number in the removals table.
+_Where:_ `DNC_LOCKED_SOURCES`, `dncSourceRemovable`, `DNC_ERASURE_LOCKED_CODE` and its message
+(`packages/contracts/src/api/agency/dnc.ts`); `dnc.repository.ts` (`removeEntrySql`,
+`DncEntryLockedError`, `deleteById`), `dnc.routes.ts`; console `DncPage.tsx`. _Tests:_
+`test/integration/api/dnc-soft-delete.test.ts`, `test/unit/dnc/dnc.repository.test.ts`,
+`test/unit/dnc/dnc.routes.test.ts`, console `pages/DncPage.test.tsx` (SEC9a's describes). The agent
+app has no Do Not Call page, so it never meets the refusal.
 
 **Open (not built).** India's national Do Not Disturb registry (TRAI's NCPR) is not checked: the
 list covers only the numbers this service was told about. Scrubbing against the registry needs a
@@ -207,7 +247,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`destination_not_allowed`, with `reason` and `calling_code`), at every dial path's gate (a
   pacing or retry contact is suppressed `destination_not_allowed`; wrap-up redial says so), at the
   bridge, and at roster import, where the row is rejected `destination_not_allowed` with a reason
-  that says how to fix it. Existing `+91` rosters are unchanged.
+  that says how to fix it. Existing `+91` rosters are unchanged. `1` is the US and Canada only;
+  another NANP country or territory is listed by its area code, `1-876` (SEC14a).
 - **SEC15. The built-in block.** Whatever the allow-list, no call reaches the international
   network and premium global services (`800`, `808`, `870`, `878`, `881`, `882`, `883`, `888`,
   `979`, `991`: ITU-T E.164 "Global services") or NANP's premium codes (`1900`, `1976`)
@@ -330,6 +371,55 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`noteSentence`). _Tests:_ `test/integration/api/campaign-templates-routes.test.ts` (SEC19d's
   describe), `test/unit/agency/campaign-templates-server.test.ts`, console
   `utils/campaignTemplateForm.test.ts`.
+
+- **SEC19e. A dialling policy change and its audit row are one transaction.** The `PUT` reads the
+  values before, upserts and writes `update_dialling_policy` with `writeSuperAdminAudit(…, { client })`
+  in one transaction; this process's cached policy is dropped only after the commit. A row that
+  cannot be written answers 500 and leaves the policy, its cache and the trail as they were. Before
+  this the change committed first and its row was written after, so a failed row left a change no
+  trail recorded (SEC105). _Where:_ `api/routes/super-admin/dialling-policy.ts`. _Tests:_
+  `test/integration/api/super-admin-dialling-policy.test.ts` ("a failed audit write leaves no change").
+
+- **SEC14a. `1` is the US and Canada; every other NANP area is listed itself.** `+1` is shared by
+  the North American Numbering Plan's 25 countries and territories, and the Caribbean ones are
+  where much toll fraud lands ("one-ring" calls, revenue share), billed as international. Allowing
+  `1` used to allow all of them. Now a number on one of these area codes is its own destination,
+  `1-` and the area code, and the allow-list must name it: 242 Bahamas, 246 Barbados, 264 Anguilla,
+  268 Antigua and Barbuda, 284 British Virgin Islands, 340 US Virgin Islands, 345 Cayman Islands,
+  441 Bermuda, 473 Grenada, 649 Turks and Caicos, 658 and 876 Jamaica, 664 Montserrat,
+  670 Northern Mariana Islands, 671 Guam, 684 American Samoa, 721 Sint Maarten, 758 Saint Lucia,
+  767 Dominica, 784 Saint Vincent and the Grenadines, 787 and 939 Puerto Rico, 809, 829 and 849
+  Dominican Republic, 868 Trinidad and Tobago, 869 Saint Kitts and Nevis
+  (`NANP_SEPARATE_AREA_CODES`, in the contract so the super-admin form checks what the server
+  does). Source: NANPA's NANP area codes by country and territory, cross-checked against the ITU-T
+  E.164 list's `1` entries (2026). The US territories among them are in the US but are named the
+  same way, as the review asked: an organisation that calls Puerto Rico says so.
+  - The check, the verdict and every refusal name the destination (`calling_code: '1-876'` in the
+    soft phone's 403, the bridge, the gates, the import's reason "country code 1-876", the
+    `dialling.destination_refused` audit row and the metric's label), and the first call to an area
+    is a first foreign destination of its own (SEC16, `dialled_calling_codes` holds `1-876`). The
+    wire's type is unchanged (a string); the console and the app show it as `+1-876`.
+  - A super admin lists an area as `1-876` (a `+` is dropped). `1-212`, which `1` covers, and any
+    other area are refused (400 at the `PUT`, and the form says why). The form's hint says `1` is
+    the US and Canada only, and the summary shows `+1 (US and Canada)`. The database's CHECKs take
+    `1-` and three digits in both lists (`0138_tenant_dialling_nanp_areas.sql`).
+  - `*` (dev and tests) still reaches every area. The platform default
+    (`DIALLING_DEFAULT_CALLING_CODES`) takes country codes only: an area is allowed per tenant.
+  - _Known limits._ A tenant that had `1` and called the islands is refused there from this
+    release until a super admin lists the areas: before releasing, look for tenants whose allowed
+    list holds `1` (the platform default is `91`, so only a super admin's list can). An
+    area code NANPA opens in one of these places later is covered by `1` until it is added to the
+    list, which is reviewed with the E.164 list. NANP's non-geographic codes (toll-free `8xx`,
+    `5xx`) are not separated; `900` and `976` stay blocked (SEC15).
+
+  _Where:_ `apps/server/src/dialling-policy/destinations.ts` (`destinationOf`,
+  `isListableCallingCode`, `checkDestination`), `packages/contracts/src/api/platform/super-admin.ts`,
+  `agency/softphone/softphone-service.ts`, `packages/db/migrations/0138_tenant_dialling_nanp_areas.sql`,
+  the super-admin `tenant-dialling/diallingPolicyForm.ts` and `SATenantDiallingTab.tsx`. _Tests:_
+  `test/unit/dialling-policy/destinations.test.ts`, `test/integration/api/super-admin-dialling-policy.test.ts`
+  and `test/integration/agency/dialling-policy-paths.test.ts` (SEC14a's cases),
+  `packages/db/test/integration/db/tenant-dialling-policy-migrations.test.ts` (0138), super-admin
+  `SATenantDiallingTab.test.tsx`.
 
 Open with Manas: whether a contact's outcome-granted hours override should also need a
 supervisor (SEC13 keeps it, inside the ceiling).
@@ -501,6 +591,58 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `apps/server/src/auth/session-payload.ts` (`sessionUser`), `apps/server/src/api/routes/auth.routes.ts`,
   `apps/console/src/api/client.ts` (`sessionEndReason`), `apps/console/src/utils/session.ts`,
   `apps/console/src/pages/agency/AgencyLoginPage.tsx`.
+
+- **SEC34. "Sign out of all devices" ends open stations and listens too.** SEC22 refused every
+  request of a revoked sign-in, but an open station socket and a listen socket are not requests:
+  a stolen phone with a live station kept being put through to customers. Now:
+  - Both routes (`POST /auth/sign-out-everywhere` and `POST /users/:id/sign-out-everywhere`) tell
+    the membership-change subscribers, as a revocation, once for each organisation the person holds
+    an active seat in (`signInsRevoked`, `rbac/membership-changed.ts`; no membership cache is
+    dropped, nothing changed there). With media workers that is the primary's existing
+    `listen.revoke` relay to each worker.
+  - The station side is SEC29's guard, with a second reason. A session is **signed out** when its
+    agent's `users.sessions_revoked_at` is at or after the session's `joined_at`
+    (`STATION_SIGNED_OUT_SQL`, read as `signed_out` beside `seat_active` by the presence renewal's
+    `findByIdWithSeat` and pacing's `findLiveForCampaign`). Sign out of all devices ends every
+    session that existed when it was pressed, so judging the session rather than the socket also
+    covers a socket opened afterwards with a token minted before (a token lives two minutes). A
+    session joined after signing in again is not touched. The guard ends a signed-out session as it
+    ends a seatless one: a live call finishes first (looked at again every 2 seconds), then the
+    lease is cleared, the row left and the socket closed **4404 `signed_out`**; the
+    `agency_session.left` row says `reason: signed_out`. A session whose seat is also gone is
+    closed `access_removed`. Pacing offers a signed-out session nothing from the next tick, so the
+    deferred end is not kept busy by new calls (as SEC30 does for a seat).
+  - The clients need nothing new: both stop on 4404 whatever the reason (the console shows its
+    "work ended" band, the app closes the station and says so), and their next request is refused
+    `401 session_revoked`, which signs them out with "You have been signed out. Please sign in
+    again." (SEC23, SEC145).
+  - Listens: the listen access check also reads `users.sessions_revoked_at` (from the row, never
+    the cache) and refuses an open listen admitted at or before it, so the re-check the
+    notification runs (`revokeUser`) ends it `permission_revoked`, and the periodic re-check is the
+    backstop. A listen token granted before the sign-out is refused by the revocation generation
+    `revokeUser` bumps, as for a removal (LS22).
+  - The admin's audit row (`user.signed_out_everywhere`) is written with
+    `platformAuditLogger.logInTransaction` in the revocation's own transaction (a critical action,
+    SEC104): a row that cannot be written answers 500 and nothing is revoked or ended. It is filed
+    in the caller's organisation and names it again in `details` with the caller's account
+    (`actor_tenant_id`, `actor_account_id`, null for an organisation-wide seat), since the sign-out
+    reaches the person's other organisations too.
+  - _Known limits._ Who may sign whom out is unchanged (SEC22): an admin of one organisation signs
+    a person out of every organisation they work in, stations and listens included, and the other
+    organisations' admins see no row of their own (the person sees the sign-in page). A nuisance,
+    not a breach: the person signs in again and keeps every seat. Whether that reach should be
+    narrowed is for Manas. A failed notification is caught by the presence renewal (about every
+    10 s) and the listens' periodic re-check.
+
+  Where: `apps/server/src/rbac/membership-changed.ts` (`signInsRevoked`),
+  `api/routes/auth.routes.ts`, `api/routes/user.routes.ts`, `agency/station-seat-guard.ts`
+  (`stationAccessGone`, `SIGNED_OUT_CLOSE_REASON`), `agency/station-socket.ts`,
+  `agency/pacing-engine.ts`, `db/repositories/agency/agent-session.repository.ts`
+  (`STATION_SIGNED_OUT_SQL`), `agency/listen/listen-access.ts`, `audit/audit-spill.ts`. Tests:
+  `test/integration/agency/sign-out-everywhere-station.test.ts`, `test/integration/agency/station-seat.test.ts`,
+  `test/unit/agency/station-seat-guard.test.ts`, `test/unit/agency/left-session-guards.test.ts`,
+  `test/unit/agency/pacing-engine-assignment.test.ts`, `test/unit/agency/listen/listen-registry.test.ts`,
+  `test/unit/api/routes/user.routes.test.ts`, `test/integration/api/auth.routes.test.ts` (SEC34's cases).
 
 ## §3 Super-admin sign-in (SEC40–SEC59)
 
@@ -911,7 +1053,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 | SEC111 | **Who may erase, and where.** In the console, customer history offers **Erase this number** under the search result, behind a confirm, to holders of `agency.dnc.manage` (account admin and above; never an operator, viewer or agent). `POST /proxy/agency/customers/erase` takes the caller's own search id (`search_id`), never the number, so the number never travels again and the search's tenant and user binding is the check (`404 search_expired` otherwise). An account admin erases in the accounts where they hold the permission; an organisation admin or owner erases across the whole organisation, rows with no account included. A super-admin erases across a tenant with `POST /super-admin/tenants/:id/erasures` (`phone_e164`, E.164 only) from the tenant page's **Data** tab. Not gated by the dialer flag or the search cap: it is a legal obligation. |
 | SEC112 | **What an erasure deletes**, in one transaction with its audit row: the roster rows with the number (their attempts, outcomes, notes, promises and assignment history), the soft-phone calls dialled to it or logged to those rows, the inbound calls from it, every call record of those calls and every call record to the number (`idx_agency_calls_destination`, 0129, for a record nothing names), their analysis jobs, talking style readings and coaching-plan evidence (0093's trigger), the automation runs of those attempts and the WhatsApp runs addressed to the number, the settled DNC messages to MagickVoice, the removed DNC entries (SEC108) and the rows holding the number in a roster import's review sample. A live call (a roster row in flight or connected, an attempt not ended or in wrap-up, a soft-phone call not settled, an inbound call not ended, a run being sent) refuses the whole erasure with `409 call_in_progress`, nothing changed. A second erasure finds nothing and answers zeros. The answer is counts only. |
 | SEC108 | **An erasure deletes the number's removed DNC entries** (`dnc_entry_removals`) in its reach: they hold the number in clear. |
-| SEC113 | **The number stays blocked.** After deleting, the erasure puts the number on the Do Not Call list with `source: 'erasure'` (0127, validated by 0128; shown as "Data erased on request"): once, for every campaign, for an organisation-wide erasure; else on each account erased in, unless a wider entry already blocks it there. An entry already there is kept as it is (`dnc: 'already_listed'`). A pending DNC message to MagickVoice is kept so the block lands there. `POST /dnc` cannot write this source (`DNC_WRITABLE_SOURCES`). |
+| SEC113 | **The number stays blocked.** After deleting, the erasure puts the number on the Do Not Call list with `source: 'erasure'` (0127, validated by 0128; shown as "Data erased on request"): once, for every campaign, for an organisation-wide erasure; else on each account erased in, unless a wider entry already blocks it there. An entry already there is kept as it is (`dnc: 'already_listed'`). A pending DNC message to MagickVoice is kept so the block lands there. `POST /dnc` cannot write this source (`DNC_WRITABLE_SOURCES`), and `DELETE /dnc/:id` cannot remove it (SEC9a). |
 | SEC114 | **Stored files go after the commit.** An erased inbound call's voicemail is deleted from the bucket once the rows are gone. A file the bucket refuses is counted in `files_not_deleted`, logged with its key (an id, never the number) and counted in `retention_step_failures_total{step="erasure_files"}`, which alerts; an operator deletes it by hand (docs/operations.md "Retention purge"). |
 | SEC115 | **An erasure is allowed while an account is on hold.** `POST /proxy/agency/customers/erase` is on the tenant-access write allow-list (`write-allow-list.ts`) as a legal obligation; the super-admin route is not tenant-scoped. |
 | SEC116 | **What an erasure does not reach**, and why: audit rows (they hold hashes, ids and counts; a customer-history search row records the search, with the number, until its audit partition is dropped); a roster import's uploaded files (not rewritten; they go with their import at the retention period); recordings held at the carrier (no delete API is wired; they age out at the carrier); report artefacts already rendered (the bucket's lifecycle rule); listen sessions (no number); the search store's Redis entry (its TTL); and data MagickVoice holds (an erasure there is requested in MagickVoice). |
@@ -921,7 +1063,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 
 | ID | Ruling |
 |---|---|
-| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the agent surfaces' public routes write none of these rows. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
+| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased`, (SEC19c) `agency_call_settings.calling_window_updated` and (SEC34) `user.signed_out_everywhere` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the agent surfaces' public routes write none of these rows. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
 | SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs

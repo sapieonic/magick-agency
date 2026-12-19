@@ -542,16 +542,16 @@ describe('a station socket outliving its session', () => {
 // ─── SEC29: the renewal is the backstop for a removed seat ───────────────────
 
 describe('a station whose agent lost their seat (SEC29)', () => {
-  async function pingWithSeat(seatActive: boolean, outcome: 'ended' | 'deferred' | 'kept') {
+  async function pingWithSeat(seatActive: boolean, outcome: 'ended' | 'deferred' | 'kept', signedOut = false) {
     const seatGone = vi.fn(async () => outcome);
     h.runtime.seats = { seatGone };
-    repos.session.findByIdWithSeat.mockReset().mockResolvedValue({ ...LIVE, seat_active: seatActive });
+    repos.session.findByIdWithSeat.mockReset().mockResolvedValue({ ...LIVE, seat_active: seatActive, signed_out: signedOut });
 
     const ws = await h.app.injectWS('/api/v1/agency/station/sess-1?token=tok');
     await vi.waitFor(() => expect(h.sent.some((f) => f.event === 'ready')).toBe(true));
     ws.send(JSON.stringify({ event: 'ping', ts: 1 }));
     await vi.waitFor(() => expect(repos.session.findByIdWithSeat).toHaveBeenCalledWith('sess-1'));
-    await vi.waitFor(() => expect(seatActive ? h.sent.some((f) => f.event === 'pong') : seatGone.mock.calls.length > 0).toBe(true));
+    await vi.waitFor(() => expect(seatActive && !signedOut ? h.sent.some((f) => f.event === 'pong') : seatGone.mock.calls.length > 0).toBe(true));
     // Let a pong (or its absence) land.
     await new Promise((r) => setTimeout(r, 20));
     ws.terminate();
@@ -568,7 +568,15 @@ describe('a station whose agent lost their seat (SEC29)', () => {
   it('hands a seatless session to the guard, and renews nothing once it is ended', async () => {
     const { seatGone } = await pingWithSeat(false, 'ended');
 
-    expect(seatGone).toHaveBeenCalledWith(expect.objectContaining({ id: 'sess-1', seat_active: false }));
+    expect(seatGone).toHaveBeenCalledWith(expect.objectContaining({ id: 'sess-1', seat_active: false }), 'access_removed');
+    expect(h.runtime.agents.renew).not.toHaveBeenCalled();
+    expect(h.sent.some((f) => f.event === 'pong')).toBe(false);
+  });
+
+  it('hands a session whose agent was signed out everywhere to the guard, `signed_out`, though the seat stands (SEC34)', async () => {
+    const { seatGone } = await pingWithSeat(true, 'ended', true);
+
+    expect(seatGone).toHaveBeenCalledWith(expect.objectContaining({ id: 'sess-1', signed_out: true }), 'signed_out');
     expect(h.runtime.agents.renew).not.toHaveBeenCalled();
     expect(h.sent.some((f) => f.event === 'pong')).toBe(false);
   });

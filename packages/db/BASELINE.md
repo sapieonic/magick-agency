@@ -2602,6 +2602,19 @@ uses it, the invalid-index refusal, down → up) and the down → up suite in `b
 the erasure's own statement is EXPLAINed in
 `apps/server/test/integration/maintenance/customer-erasure.test.ts`.
 
+### 0138 — `migrations/0138_tenant_dialling_nanp_areas.sql`
+
+A tenant's allow-list may name a NANP area outside the US and Canada (docs/security.md SEC14a).
+The server reads `1` as the US and Canada only; a number in another NANP country or territory is
+its own destination, `1-` and its area code (`1-876`). 0109's **`ck_tenant_dialling_policy_codes`**
+and **`ck_tenant_dialling_policy_dialled`** are replaced: each element is one to three digits or
+`1-` and three digits; which area codes count is the server's rule. After `SET LOCAL
+lock_timeout = '10s'` (a table of one row per tenant at most). **Down** puts back 0109's CHECKs
+NOT VALID, so a row that names an area keeps it (it only narrows under the older code) and later
+writes are checked as before. **Tests**: `test/integration/db/tenant-dialling-policy-migrations.test.ts`
+(both lists, the refusals, down with such a row, up) and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

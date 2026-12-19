@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
 import { createChildLogger } from '@magick-agency/observability';
-import { agencyAgentSessionRepository, agencyCampaignRepository } from '../db/repositories/agency.repository.js';
+import { agencyAgentSessionRepository, agencyCampaignRepository, type AgencySessionWithSeat } from '../db/repositories/agency.repository.js';
 import type { AgencyRuntime } from './runtime.js';
 import { AGENT_LEASE_MS, type AgentLiveState } from './agent-state-machine.js';
 import type {
@@ -24,6 +24,7 @@ import { publishPacingInvalidation } from './pacing/invalidation-bus.js';
 import { withTimeoutOr } from '../utils/with-timeout.js';
 import { WEB_STATION_PRESENCE_RENEW_MS } from '@magick-agency/domain/timers';
 import { workingState } from './working-state.js';
+import { stationAccessGone } from './station-seat-guard.js';
 import { ensureTenantAccessStationRelay, type StationRegistry } from './station-registry.js';
 import { agentView, peekTenantAccessService } from '../tenant-access/index.js';
 
@@ -435,8 +436,10 @@ export async function handleStationSocket(
       try { socket.close(AGENCY_STATION_CLOSE.SESSION_GONE, 'session_not_found'); } catch { /* ignore */ }
       return false;
     }
-    if (seats && current && 'seat_active' in current && current.seat_active === false) {
-      if ((await seats.seatGone(current)) === 'ended') return false;
+    // SEC34: and whether its agent was signed out of every device since the session began.
+    const gone = seats && current ? stationAccessGone(current as Partial<AgencySessionWithSeat>) : null;
+    if (seats && current && gone) {
+      if ((await seats.seatGone(current, gone)) === 'ended') return false;
     }
 
     // The heartbeat is what renews a present agent's lease — it IS presence: an idle agent's,

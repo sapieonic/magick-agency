@@ -680,6 +680,50 @@ describe('DNC — removal is permission-gated and consequence-aware', () => {
   });
 });
 
+describe('DNC — an erasure\'s entry cannot be removed (SEC9a)', () => {
+  const erased = () => entry({ id: 'dnc-e', phone_e164: '+919820041999', source: 'erasure', reason: 'The customer asked for their data to be erased' });
+
+  it('offers no Remove on it, and says why where Remove would be', async () => {
+    mocks.listDncEntries.mockResolvedValue(page([erased(), entry()]));
+
+    render(<DncPage />);
+
+    await screen.findByText('+919820041999');
+    expect(screen.queryByRole('button', { name: /remove \+919820041999/i })).toBeNull();
+    const lock = screen.getByTestId('dnc-entry-locked');
+    expect(lock.getAttribute('title')).toBe("This number was erased at the customer's request and stays blocked.");
+    expect(lock.getAttribute('aria-label')).toMatch(/\+919820041999 cannot be removed/);
+    // Its source names it, with the same sentence.
+    expect(screen.getByText('Data erased on request').getAttribute('title'))
+      .toBe("This number was erased at the customer's request and stays blocked.");
+    // Every other entry keeps its Remove.
+    expect(screen.getByRole('button', { name: /remove \+919820041772/i })).toBeTruthy();
+  });
+
+  it('a viewer sees neither Remove nor the lock', async () => {
+    mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'viewer', accounts: [] });
+    mocks.listDncEntries.mockResolvedValue(page([erased()]));
+
+    render(<DncPage />);
+
+    await screen.findByText('+919820041999');
+    expect(screen.queryByTestId('dnc-entry-locked')).toBeNull();
+  });
+
+  it('shows the server\'s refusal when an entry turned out to be locked', async () => {
+    const refusal = Object.assign(new Error("This number was erased at the customer's request and stays blocked."), { status: 409 });
+    mocks.removeDncEntry.mockRejectedValue(refusal);
+
+    render(<DncPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /remove \+919820041772/i }));
+    await waitFor(() => expect(document.body.textContent).toMatch(/No other entry blocks it/));
+    fireEvent.click(await screen.findByRole('button', { name: /^remove$/i }));
+
+    await waitFor(() => expect(mocks.showErrorToast).toHaveBeenCalledWith(refusal, 'Could not remove that number.'));
+    expect(mocks.showToast).not.toHaveBeenCalled();
+  });
+});
+
 describe('DNC — pagination after a mutation', () => {
   it('steps back a page when the last row on a later page is removed', async () => {
     // Page two, one row on it, 51 rows in total.

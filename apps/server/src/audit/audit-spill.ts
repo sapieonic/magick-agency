@@ -23,6 +23,8 @@ export const CRITICAL_PLATFORM_AUDIT_ACTIONS: ReadonlySet<string> = new Set([
   'agency_manual_call.hours_overridden',
   'customer_data.erased',
   'agency_call_settings.calling_window_updated',
+  // An admin signing a person out of every device (SEC34): written with the revocation.
+  'user.signed_out_everywhere',
 ]);
 
 /** Whether `action` is one of {@link CRITICAL_PLATFORM_AUDIT_ACTIONS}. */

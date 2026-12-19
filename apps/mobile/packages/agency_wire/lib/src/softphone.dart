@@ -1882,7 +1882,9 @@ final class SoftphoneDestinationRefusal {
 
   final DestinationRefusalReason reason;
 
-  /// The number's country calling code (`91`, `44`); null when it could not be read.
+  /// The number's destination: its country calling code (`91`, `44`), or for a
+  /// NANP area outside the US and Canada `1-` and the area code (`1-876`,
+  /// SEC14a); null when it could not be read.
   final String? callingCode;
   final String message;
 

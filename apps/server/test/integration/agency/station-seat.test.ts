@@ -86,6 +86,27 @@ describe('a live session\u2019s seat (SEC29, SEC30)', () => {
     expect(await seatOf(s.id)).toEqual({ live: true, byId: true });
   });
 
+  it('signed_out (SEC34): the agent signed out of every device at or after the session began, on both reads', async () => {
+    const s = await sessionFor([{ account_id: north.id, status: 'active' }]);
+    const signedOut = async () => ({
+      live: (await agencyAgentSessionRepository.findLiveForCampaign(campaign.id)).find((x) => x.id === s.id)?.signed_out,
+      byId: (await agencyAgentSessionRepository.findByIdWithSeat(s.id))?.signed_out,
+    });
+    expect(await signedOut()).toEqual({ live: false, byId: false });
+    const setRevoked = (sql: string) => getTestPool().query(
+      `UPDATE users SET sessions_revoked_at = ${sql} WHERE id = (SELECT agent_user_id FROM agency_agent_sessions WHERE id = $1)`, [s.id],
+    );
+    // Before the session began (signed in again since, then joined): not signed out.
+    await setRevoked(`(SELECT joined_at FROM agency_agent_sessions WHERE id = $1) - interval '1 second'`);
+    expect(await signedOut()).toEqual({ live: false, byId: false });
+    // At the instant it began, or after: signed out. The seat is untouched.
+    await setRevoked(`(SELECT joined_at FROM agency_agent_sessions WHERE id = $1)`);
+    expect(await signedOut()).toEqual({ live: true, byId: true });
+    await setRevoked(`(SELECT joined_at FROM agency_agent_sessions WHERE id = $1) + interval '1 hour'`);
+    expect(await signedOut()).toEqual({ live: true, byId: true });
+    expect(await seatOf(s.id)).toEqual({ live: true, byId: true });
+  });
+
   it('findByIdWithSeat answers null for no such session, and a left session still reads (left_at set)', async () => {
     expect(await agencyAgentSessionRepository.findByIdWithSeat('00000000-0000-4000-8000-000000000999')).toBeNull();
     const s = await sessionFor([{ account_id: north.id, status: 'active' }]);

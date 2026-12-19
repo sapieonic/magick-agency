@@ -5,8 +5,14 @@ import { tenantContextMiddleware } from '../middleware/tenant-context.middleware
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { dncPhoneSearch, dncService, DNC_ADD_MAX_NUMBERS } from '../../dnc/dnc.service.js';
-import { DNC_SOURCES, dncScopeLabel, dncScopeUuid } from '../../dnc/dnc.repository.js';
-import { DNC_ENTRY_SCOPES, DNC_WRITABLE_SOURCES, type DncEntryScope } from '@magick-agency/contracts/api/agency/dnc';
+import { DNC_SOURCES, DncEntryLockedError, dncScopeLabel, dncScopeUuid } from '../../dnc/dnc.repository.js';
+import {
+  DNC_ENTRY_SCOPES,
+  DNC_ERASURE_LOCKED_CODE,
+  DNC_ERASURE_LOCKED_MESSAGE,
+  DNC_WRITABLE_SOURCES,
+  type DncEntryScope,
+} from '@magick-agency/contracts/api/agency/dnc';
 import { agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
@@ -388,6 +394,10 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
    * TENANT-WIDE entry would make a number dialable for every account, not just
    * theirs, which is exactly the compliance-dangerous direction this route's
    * `account_admin` floor exists to gate.
+   *
+   * 409 `dnc_erasure_locked` for an entry an erasure wrote (`source: 'erasure'`, SEC9a): it keeps
+   * an erased customer blocked, and nothing on this page takes it away. Only within the caller's
+   * reach: a locked entry they could not remove anyway is the same 404 as any other.
    */
   app.delete<{ Params: { id: string } }>('/:id', {
     preHandler: requirePermission('agency.dnc.manage'),
@@ -396,36 +406,45 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
     // The soft delete (SEC101) and its audit row in ONE transaction (SEC104). The row carries a
     // keyed hash of the number (SEC102), never the number, so a later complaint can be matched to
     // this removal without the trail holding it.
-    const removed = await withTransaction(async (client) => {
-      const entry = await dncService.remove(
-        request.params.id,
-        request.tenantId!,
-        callerAccountId ?? undefined,
-        { client, removedBy: request.user?.id ?? null },
-      );
-      if (!entry) return null;
-      await platformAuditLogger.logInTransaction(client, {
-        tenant_id: request.tenantId!,
-        ...(entry.account_id
-          ? { account_id: entry.account_id }
-          : request.accountId ? { account_id: request.accountId } : {}),
-        ...requestAuditActor(request),
-        action: 'dnc_entry.deleted',
-        resource_type: 'dnc_entry',
-        resource_id: entry.id,
-        ...(entry.campaign_id ? { campaign_id: entry.campaign_id } : {}),
-        details: {
-          // Read from the deleted ROW, not from a request that carries no scope —
-          // and through the same helper as the add, so an un-suppression can never
-          // be recorded at a different reach than the suppression it reverses.
-          scope: dncScopeLabel(entry),
-          source: entry.source,
-          number_hash: auditNumberHash(entry.phone_e164),
+    let removed: Awaited<ReturnType<typeof dncService.remove>>;
+    try {
+      removed = await withTransaction(async (client) => {
+        const entry = await dncService.remove(
+          request.params.id,
+          request.tenantId!,
+          callerAccountId ?? undefined,
+          { client, removedBy: request.user?.id ?? null },
+        );
+        if (!entry) return null;
+        await platformAuditLogger.logInTransaction(client, {
+          tenant_id: request.tenantId!,
+          ...(entry.account_id
+            ? { account_id: entry.account_id }
+            : request.accountId ? { account_id: request.accountId } : {}),
+          ...requestAuditActor(request),
+          action: 'dnc_entry.deleted',
+          resource_type: 'dnc_entry',
+          resource_id: entry.id,
           ...(entry.campaign_id ? { campaign_id: entry.campaign_id } : {}),
-        },
-      });
-      return entry;
-    }, { pool: getPool() });
+          details: {
+            // Read from the deleted ROW, not from a request that carries no scope —
+            // and through the same helper as the add, so an un-suppression can never
+            // be recorded at a different reach than the suppression it reverses.
+            scope: dncScopeLabel(entry),
+            source: entry.source,
+            number_hash: auditNumberHash(entry.phone_e164),
+            ...(entry.campaign_id ? { campaign_id: entry.campaign_id } : {}),
+          },
+        });
+        return entry;
+      }, { pool: getPool() });
+    } catch (err) {
+      // An erasure's entry keeps the erased customer blocked (SEC9a): never removed here.
+      if (err instanceof DncEntryLockedError) {
+        return reply.code(409).send({ error: 'Conflict', code: DNC_ERASURE_LOCKED_CODE, message: DNC_ERASURE_LOCKED_MESSAGE });
+      }
+      throw err;
+    }
     if (!removed) {
       return reply.code(404).send({ error: 'Not Found', message: 'DNC entry not found' });
     }

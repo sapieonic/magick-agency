@@ -1,5 +1,7 @@
 // Real Postgres: migrations/0109_tenant_dialling_policy.sql and 0110_account_calling_window.sql
-// (docs/security.md §1.2, SEC10–SEC19) and the repository over 0109. globalSetup has applied every
+// (docs/security.md §1.2, SEC10–SEC19), 0138_tenant_dialling_nanp_areas.sql (SEC14a: a NANP area
+// outside the US and Canada, `1-876`, in the allow-list and the dialled list) and the repository
+// over 0109. globalSetup has applied every
 // migration. Pins the table and columns (types, defaults, CHECKs), the Up's and Down's lock
 // timeout, down then up with rows in place, and the repository's upsert and first-dial note.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -23,6 +25,7 @@ const migrate = (direction: 'up' | 'down', count = Infinity) =>
 
 const POLICY = '0109_tenant_dialling_policy.sql';
 const WINDOW = '0110_account_calling_window.sql';
+const NANP_AREAS = '0138_tenant_dialling_nanp_areas.sql';
 
 function stepsDownTo(file: string): number {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -154,6 +157,47 @@ describe('0110 — the account\'s own calling window', () => {
   });
 });
 
+describe('0138 — a NANP area outside the US and Canada is its own entry (SEC14a)', () => {
+  const allowSql = 'INSERT INTO tenant_dialling_policy (tenant_id, allowed_calling_codes) VALUES ($1, $2::text[])';
+  const dialledSql = 'INSERT INTO tenant_dialling_policy (tenant_id, dialled_calling_codes) VALUES ($1, $2::text[])';
+
+  it('Up and Down each start with a lock timeout', () => {
+    expect(section(NANP_AREAS, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
+    expect(section(NANP_AREAS, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");
+  });
+
+  it('takes `1-876` beside country codes in both lists', async () => {
+    const a = await insertTenant();
+    await pool().query(allowSql, [a.id, ['1', '1-876', '1-242', '91']]);
+    const b = await insertTenant();
+    await pool().query(dialledSql, [b.id, ['44', '1-809']]);
+  });
+
+  it('still refuses anything else', async () => {
+    const t = await insertTenant();
+    for (const bad of [['1-87'], ['1-8766'], ['2-876'], ['1876'], ['1-076'], ['1-'], ['+1-876'], ['1 876']]) {
+      await refused(allowSql, [t.id, bad], 'ck_tenant_dialling_policy_codes');
+      await refused(dialledSql, [t.id, bad], 'ck_tenant_dialling_policy_dialled');
+    }
+  });
+
+  it('down keeps a row that names an area and checks later writes as before; up takes it again', async () => {
+    const t = await insertTenant();
+    await pool().query(allowSql, [t.id, ['1', '1-876']]);
+    await migrate('down', stepsDownTo(NANP_AREAS));
+    try {
+      const { rows } = await pool().query('SELECT allowed_calling_codes FROM tenant_dialling_policy WHERE tenant_id = $1', [t.id]);
+      expect(rows).toEqual([{ allowed_calling_codes: ['1', '1-876'] }]);
+      const other = await insertTenant();
+      await refused(allowSql, [other.id, ['1-242']], 'ck_tenant_dialling_policy_codes');
+      await migrate('up', 1);
+      await pool().query(allowSql, [other.id, ['1-242']]);
+    } finally {
+      await migrate('up');
+    }
+  });
+});
+
 describe('TenantDiallingPolicyRepository', () => {
   it('reads null for a tenant with no row', async () => {
     const t = await insertTenant();
@@ -186,5 +230,12 @@ describe('TenantDiallingPolicyRepository', () => {
     const answers = await Promise.all(Array.from({ length: 6 }, () => repo().recordDialledCode(t.id, '971')));
     expect(answers.filter(Boolean)).toHaveLength(1);
     expect((await repo().findByTenant(t.id))?.dialled_calling_codes).toEqual(['971']);
+  });
+
+  it('notes a NANP area as its own destination (SEC14a)', async () => {
+    const t = await insertTenant();
+    expect(await repo().recordDialledCode(t.id, '1')).toBe(true);
+    expect(await repo().recordDialledCode(t.id, '1-876')).toBe(true);
+    expect((await repo().findByTenant(t.id))?.dialled_calling_codes).toEqual(['1', '1-876']);
   });
 });

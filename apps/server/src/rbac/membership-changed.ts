@@ -1,4 +1,5 @@
 import { createChildLogger } from '@magick-agency/observability';
+import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { redisCache } from '../cache/redis-cache.js';
 import { membershipCacheKey } from '../api/middleware/membership-cache-key.js';
 
@@ -83,4 +84,23 @@ export async function membershipRevoked(tenantId: string, userId: string): Promi
   const cleared = await redisCache.delForRevocation(membershipCacheKey(userId, tenantId));
   notify(tenantId, userId, 'revoked');
   return cleared;
+}
+
+/**
+ * A person was signed out of every device (SEC22, SEC34: by themselves or by an admin). No
+ * membership changed, so no membership cache is dropped (the caller drops the cached user row), but
+ * the subscribers are told as for a revocation, once for each organisation the person holds an
+ * active seat in: their live station there ends once any live call is over (the seat guard reads
+ * `signed_out`), and their listens are re-checked, which ends those admitted before the sign-out
+ * (with media workers, through the primary's `listen.revoke` relay to each). Not waited for, as
+ * {@link membershipRevoked}'s are. Never throws: a failed read is logged, and the presence renewal
+ * and the listens' periodic re-check catch what it missed.
+ */
+export async function signInsRevoked(userId: string): Promise<void> {
+  try {
+    const seats = await membershipRepository.findAllByUserId(userId);
+    for (const tenantId of new Set(seats.map((m) => m.tenant_id))) notify(tenantId, userId, 'revoked');
+  } catch (err) {
+    log.warn({ err, userId }, 'Could not tell the subscribers of a sign-out everywhere — the presence renewal and the listen re-check will');
+  }
 }

@@ -2,8 +2,9 @@
  * A tenant's dialling policy, the super-admin side (docs/security.md SEC19), on real Postgres:
  *  - `GET /super-admin/tenants/:id/dialling-policy` reads the platform's defaults with no row, and
  *    the row's overrides over them once one is saved;
- *  - `PUT` saves only the keys sent, writes the super-admin audit row (reason, before, after), and
- *    drops this process's cached policy for the tenant at once;
+ *  - `PUT` saves only the keys sent, writes the super-admin audit row (reason, before, after) in
+ *    the same transaction (a failed row leaves no change, SEC19e), and drops this process's cached
+ *    policy for the tenant once it commits;
  *  - a ceiling wider than the platform's is taken up to the absolute bound, 08:00–21:00 (SEC19a), and
  *    the tenant's dialling reads it; one outside the bound is refused, as is a bad body;
  *  - an unknown, deleted or non-uuid tenant is 404; another tenant's policy is untouched.
@@ -17,6 +18,7 @@ import { closePool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL } from '../../../../../packages/db/test/helpers/test-db.js';
 import { closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/integration/setup/test-utils.js';
 import { insertTenant } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { superAdminAuditRepository } from '@magick-agency/db/repositories/super-admin-audit.repository';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
 import { superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 
@@ -46,6 +48,7 @@ vi.mock('../../../src/cache/redis-cache.js', () => ({
 
 const { superAdminRoutes } = await import('../../../src/api/routes/super-admin.routes.js');
 const { getDiallingPolicyService } = await import('../../../src/dialling-policy/dialling-policy.service.js');
+const { checkDestination } = await import('../../../src/dialling-policy/destinations.js');
 
 const ADMIN_EMAIL = 'ops@example.com';
 const ADMIN_PASSWORD = 'TestPassword123!';
@@ -170,6 +173,44 @@ describe('super-admin dialling policy (integration)', () => {
     expect(audit[1]!.details.after.calling_ceiling).toEqual({ start: '09:00', end: '18:00' });
   });
 
+  it('a failed audit write leaves no change: the policy, its cache and the trail stay as they were (SEC19e)', async () => {
+    const service = getDiallingPolicyService();
+    expect((await put(tenantId, { max_abandonment_ceiling_pct: 15, reason: 'First' })).statusCode).toBe(200);
+    expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(15);
+    const spy = vi.spyOn(superAdminAuditRepository, 'log').mockRejectedValueOnce(new Error('audit insert failed'));
+    try {
+      const res = await put(tenantId, {
+        max_abandonment_ceiling_pct: 25, allowed_calling_codes: ['91', '971'], reason: 'Second',
+      });
+      expect(res.statusCode).toBe(500);
+      // Written on the change's own transaction, not the pool.
+      expect(spy.mock.calls[0]![1], 'the audit row was not written in the change\'s transaction').toBeDefined();
+    } finally {
+      spy.mockRestore();
+    }
+    const { rows } = await getTestPool().query(
+      `SELECT max_abandonment_ceiling_pct, allowed_calling_codes FROM tenant_dialling_policy WHERE tenant_id = $1`, [tenantId],
+    );
+    expect(rows).toEqual([{ max_abandonment_ceiling_pct: 15, allowed_calling_codes: null }]);
+    expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(15);
+    expect((await get(tenantId)).json().overrides.max_abandonment_ceiling_pct).toBe(15);
+    expect(await auditRows()).toHaveLength(1);
+  });
+
+  it('saves a NANP area beside `1`; the tenant then reaches that area and not another (SEC14a)', async () => {
+    const res = await put(tenantId, { allowed_calling_codes: ['91', '1', '1-876'], reason: 'US, Canada and Jamaica' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().overrides.allowed_calling_codes).toEqual(['91', '1', '1-876']);
+    const { rows } = await getTestPool().query(
+      `SELECT allowed_calling_codes FROM tenant_dialling_policy WHERE tenant_id = $1`, [tenantId],
+    );
+    expect(rows).toEqual([{ allowed_calling_codes: ['91', '1', '1-876'] }]);
+    const { allowedCallingCodes } = await getDiallingPolicyService().forTenant(tenantId);
+    expect(checkDestination('+18765550100', allowedCallingCodes)).toMatchObject({ ok: true, callingCode: '1-876' });
+    expect(checkDestination('+12125550100', allowedCallingCodes)).toMatchObject({ ok: true, callingCode: '1' });
+    expect(checkDestination('+18095550100', allowedCallingCodes)).toMatchObject({ ok: false, callingCode: '1-809' });
+  });
+
   it("drops this process's cached policy for the tenant at once", async () => {
     const service = getDiallingPolicyService();
     expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(10);
@@ -224,6 +265,9 @@ describe('super-admin dialling policy (integration)', () => {
       { allowed_calling_codes: ['+91'], reason: 'r' },
       { allowed_calling_codes: ['91', '91'], reason: 'r' },
       { allowed_calling_codes: '*', reason: 'r' },
+      // SEC14a: an area `1` already covers, or one that is not three digits.
+      { allowed_calling_codes: ['1', '1-212'], reason: 'r' },
+      { allowed_calling_codes: ['1-87'], reason: 'r' },
       { max_abandonment_ceiling_pct: 15, reason: 'r', extra: true },
       { max_abandonment_ceiling_pct: 15, reason: 'x'.repeat(501) },
     ];

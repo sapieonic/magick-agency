@@ -242,7 +242,9 @@ assist") are sent on every connect, a re-minted one included.
     goes back to the campaigns. On a soft-phone session, Reconnect opens the soft phone again
     (the server rehydrates a session that is still live). The server also sends it, with reason
     `access_removed`, when an admin removed the agent's seat, once no call is in flight
-    (docs/security.md SEC29); the app needs nothing new for it.
+    (docs/security.md SEC29), and with reason `signed_out` when the agent was signed out of all
+    devices (SEC34); the app needs nothing new for either: its next request is refused
+    `session_revoked` and the gate signs out with its notice.
   - 4409: superseded by another device. The on-duty service and the audio stop at once, and the
     notification loses Mute / Hang up: the call moved, and nothing on this phone may end it (a
     notification hang-up carries no call id, so it is ignored when this phone holds no call).

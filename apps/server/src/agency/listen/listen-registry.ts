@@ -57,6 +57,11 @@ export interface ListenAccessSubject {
   readonly listenerUserId: string;
   /** The call's `recording_requested` (LS4: the unrecorded flag matters only when false). */
   readonly recording: boolean;
+  /**
+   * Epoch ms the listen was admitted, for a session (SEC34: a sign-out everywhere at or after it
+   * ends it). Absent at the upgrade, which a sign-out reaches through the revocation generation.
+   */
+  readonly startedAt?: number;
 }
 
 /** One open listen session, as the socket presents it to the registry. */

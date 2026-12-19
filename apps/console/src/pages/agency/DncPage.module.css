@@ -159,6 +159,13 @@
   color: var(--danger);
 }
 
+/* An entry that cannot be removed (an erasure's, SEC9a): the lock sits where Remove would. */
+.locked {
+  display: inline-flex;
+  color: var(--text-muted);
+  padding: 4px;
+}
+
 .pager {
   display: flex;
   align-items: center;

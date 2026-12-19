@@ -237,6 +237,48 @@ describe('SEC14, SEC15: roster ingest refuses a destination the tenant may not c
   });
 });
 
+describe('SEC14a: `1` lets the US and Canada in, not a NANP area of its own', () => {
+  const KEY = `agency-ingest/${TENANT}/u1/nanp.csv`;
+
+  it('accepts New York and Toronto under `1`, refuses Jamaica, and takes Jamaica once `1-876` is listed', async () => {
+    await setPolicy(TENANT, { codes: ['91', '1'] });
+    s3.files.set(KEY, [
+      'Name,Mobile',
+      'Asha,+12125550101',      // 2  New York: accepted
+      'Bilal,+14165550102',     // 3  Toronto: accepted
+      'Carol,+18765550103',     // 4  Jamaica: not allowed by `1`
+      '',
+    ].join('\n'));
+    const campaignId = (await insertAgencyCampaign()).id as string;
+    const job = await agencyIngestJobRepository.create({
+      tenant_id: TENANT, account_id: ACCOUNT, campaign_id: campaignId, s3_key: KEY, file_name: 'nanp.csv',
+      phone_column: 'Mobile', default_country_code: '91',
+    });
+    await agencyIngestService.run({ job, campaignId });
+    const done = (await agencyIngestJobRepository.findById(job.id, TENANT))!;
+    expect(Number(done.accepted)).toBe(2);
+    expect(done.rejected_by_reason).toMatchObject({ destination_not_allowed: 1 });
+    const csv = s3.uploads.get(rejectedExportKey(TENANT, job.id))!;
+    expect(csv).toContain('Your organisation may not call numbers in this country (country code 1-876)');
+    await platformAuditLogger.flush();
+    const { rows } = await getTestPool().query(
+      `SELECT details FROM platform_audit_log WHERE action = 'dialling.destination_refused'`,
+    );
+    expect(rows).toEqual([{ details: { calling_code: '1-876', reason: 'country_not_allowed', path: 'roster_ingest', rows: 1 } }]);
+
+    await getTestPool().query(
+      `UPDATE tenant_dialling_policy SET allowed_calling_codes = $2 WHERE tenant_id = $1`, [TENANT, ['91', '1', '1-876']],
+    );
+    setDiallingPolicyReader(new DiallingPolicyService()); // a fresh reader: the old one cached the list
+    const again = await agencyIngestJobRepository.create({
+      tenant_id: TENANT, account_id: ACCOUNT, campaign_id: (await insertAgencyCampaign()).id as string, s3_key: KEY,
+      file_name: 'nanp.csv', phone_column: 'Mobile', default_country_code: '91',
+    });
+    await agencyIngestService.run({ job: again, campaignId: again.campaign_id! });
+    expect(Number((await agencyIngestJobRepository.findById(again.id, TENANT))!.accepted)).toBe(3);
+  });
+});
+
 describe('SEC19a: a ceiling a super admin widened holds on every live dial path', () => {
   /** Tue 2026-08-11, 8:30 PM in Kolkata: inside 9 AM–9 PM, outside the platform's 8 AM–7 PM. */
   const EVENING = new Date('2026-08-11T15:00:00Z');

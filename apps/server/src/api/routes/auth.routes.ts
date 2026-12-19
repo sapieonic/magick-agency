@@ -16,6 +16,7 @@ import {
   sessionUser,
 } from '../../auth/session-payload.js';
 import { getPool } from '@magick-agency/db';
+import { signInsRevoked } from '../../rbac/membership-changed.js';
 import { createChildLogger } from '@magick-agency/observability';
 import type { SessionEnded, SessionRefusal, SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
 import { parseOr400 } from './helpers/parse-or-400.js';
@@ -274,6 +275,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     if (!request.user) return reply.code(401).send({ error: 'Unauthorized' });
     const revoked = await userRepository.revokeSessions(request.user.id);
     if (!revoked) return reply.code(401).send({ error: 'Unauthorized', message: 'User not found.' });
+    // Their open stations and listens end too (SEC34): a socket is not a request the session check sees.
+    await signInsRevoked(revoked.id);
     const cleared = await invalidateUserCacheForRevocation(revoked.id, revoked.firebase_uid);
     log.info({ userId: revoked.id }, 'Signed out everywhere by the person (SEC22)');
     if (!cleared) return sendRevocationCacheUnavailable(request, reply);

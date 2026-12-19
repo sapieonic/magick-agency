@@ -928,7 +928,11 @@ export type AgencyDestinationRefusalReason = (typeof AGENCY_DESTINATION_REFUSAL_
 export interface AgencySoftphoneDestinationRefusal extends AgencySoftphoneErrorResponse {
   code: 'destination_not_allowed';
   reason: AgencyDestinationRefusalReason;
-  /** The number's country calling code (`91`, `44`), digits only; NULL when it could not be read. */
+  /**
+   * The number's destination: its country calling code (`91`, `44`), digits only, or for a NANP
+   * area outside the US and Canada `1-` and the area code (`1-876`, SEC14a); NULL when it could not
+   * be read.
+   */
   calling_code: string | null;
 }
 
