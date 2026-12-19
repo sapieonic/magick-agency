@@ -308,6 +308,29 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   _Tests:_ `test/integration/api/call-settings.test.ts` (SEC19c's describe), console
   `pages/CallsSettingsPage.test.tsx`. Closes the open item that the window had no settings screen.
 
+- **SEC19d. Campaign templates are held to the organisation's limits as campaigns are.** A
+  template's create and replace (`POST`, `PUT /proxy/agency/campaign-templates`) read the
+  organisation's highest pause limit (SEC17) when the sections set one and refuse a value above it
+  with the campaign create's key and message (`400 campaign_template_section_invalid`,
+  `details.abandonment_ceiling_pct`); a replace keeps the value it replaces, unchanged, as a
+  campaign keeps its stored one. Organisation templates are held to it too. Before this a
+  template could hold any pause limit up to 100%, and a campaign filled in from it failed to save.
+  The calling hours are judged as a campaign's are: never refused against the organisation's
+  ceiling, clipped where calls are placed (SEC11), with the editor naming the ceiling (SEC19b);
+  refusing them would make templates stricter than the campaigns they fill in. New campaign's
+  fill-in (`GET /campaign-templates/effective`, the create's own fill-in and an apply, one
+  function) lowers a template's pause limit that is above the highest now (a super admin lowered
+  it after the template was saved) to that highest and notes `pause_limit_lowered` ("The
+  template's pause limit is higher than your organisation now allows, so this campaign starts at
+  your organisation's highest."), so the campaign it fills in saves. A fill-in whose policy read
+  fails uses the platform's highest, the narrower side. _Where:_
+  `proxy-agency-campaign-templates/validate.ts` (`sectionConfigIssues`' `limits`), `write.ts`,
+  `agency/campaign-templates/resolve-effective.ts` (`withServerNotes`), the note code in
+  `packages/contracts/src/agency/campaign-template-sections.ts`, console `templateCopy.ts`
+  (`noteSentence`). _Tests:_ `test/integration/api/campaign-templates-routes.test.ts` (SEC19d's
+  describe), `test/unit/agency/campaign-templates-server.test.ts`, console
+  `utils/campaignTemplateForm.test.ts`.
+
 Open with Manas: whether a contact's outcome-granted hours override should also need a
 supervisor (SEC13 keeps it, inside the ceiling).
 
