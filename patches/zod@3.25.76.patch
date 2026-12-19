@@ -1,0 +1,102 @@
+diff --git a/v3/types.cjs b/v3/types.cjs
+index 11ed4dfc4745f9af1f1501874576b78b77d294ef..864f7afa804ac916f0584cc7517975f8a4d8ada6 100644
+--- a/v3/types.cjs
++++ b/v3/types.cjs
+@@ -1765,6 +1765,8 @@ ZodVoid.create = (params) => {
+         ...processCreateParams(params),
+     });
+ };
++// SEC120: the most element issues one array reports before it stops parsing
++const ZOD_ARRAY_MAX_ELEMENT_ISSUES = 100;
+ class ZodArray extends ZodType {
+     _parse(input) {
+         const { ctx, status } = this._processInputParams(input);
+@@ -1791,6 +1793,9 @@ class ZodArray extends ZodType {
+                     message: def.exactLength.message,
+                 });
+                 status.dirty();
++                // SEC120 (GHSA-mrhx-c7xc-m3w5 backport): an oversized array fails before any element is parsed
++                if (tooBig)
++                    return parseUtil_js_1.INVALID;
+             }
+         }
+         if (def.minLength !== null) {
+@@ -1817,6 +1822,8 @@ class ZodArray extends ZodType {
+                     message: def.maxLength.message,
+                 });
+                 status.dirty();
++                // SEC120 (GHSA-mrhx-c7xc-m3w5 backport): an oversized array fails before any element is parsed
++                return parseUtil_js_1.INVALID;
+             }
+         }
+         if (ctx.common.async) {
+@@ -1826,9 +1833,15 @@ class ZodArray extends ZodType {
+                 return parseUtil_js_1.ParseStatus.mergeArray(status, result);
+             });
+         }
+-        const result = [...ctx.data].map((item, i) => {
+-            return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+-        });
++        // SEC120: stop once the elements have raised ZOD_ARRAY_MAX_ELEMENT_ISSUES issues, so an
++        // unbounded array of bad elements cannot allocate one issue per element (memory exhaustion)
++        const issuesAtStart = ctx.common.issues.length;
++        const result = [];
++        for (let i = 0; i < ctx.data.length; i++) {
++            result.push(def.type._parseSync(new ParseInputLazyPath(ctx, ctx.data[i], ctx.path, i)));
++            if (ctx.common.issues.length - issuesAtStart >= ZOD_ARRAY_MAX_ELEMENT_ISSUES)
++                return parseUtil_js_1.INVALID;
++        }
+         return parseUtil_js_1.ParseStatus.mergeArray(status, result);
+     }
+     get element() {
+diff --git a/v3/types.js b/v3/types.js
+index 40b11c0f01b2af54e0ed48e198607bd8836d9a63..4cbc19571fb75304b04e4967e43cff0ad1ab18ca 100644
+--- a/v3/types.js
++++ b/v3/types.js
+@@ -1744,6 +1744,8 @@ ZodVoid.create = (params) => {
+         ...processCreateParams(params),
+     });
+ };
++// SEC120: the most element issues one array reports before it stops parsing
++const ZOD_ARRAY_MAX_ELEMENT_ISSUES = 100;
+ export class ZodArray extends ZodType {
+     _parse(input) {
+         const { ctx, status } = this._processInputParams(input);
+@@ -1770,6 +1772,9 @@ export class ZodArray extends ZodType {
+                     message: def.exactLength.message,
+                 });
+                 status.dirty();
++                // SEC120 (GHSA-mrhx-c7xc-m3w5 backport): an oversized array fails before any element is parsed
++                if (tooBig)
++                    return INVALID;
+             }
+         }
+         if (def.minLength !== null) {
+@@ -1796,6 +1801,8 @@ export class ZodArray extends ZodType {
+                     message: def.maxLength.message,
+                 });
+                 status.dirty();
++                // SEC120 (GHSA-mrhx-c7xc-m3w5 backport): an oversized array fails before any element is parsed
++                return INVALID;
+             }
+         }
+         if (ctx.common.async) {
+@@ -1805,9 +1812,15 @@ export class ZodArray extends ZodType {
+                 return ParseStatus.mergeArray(status, result);
+             });
+         }
+-        const result = [...ctx.data].map((item, i) => {
+-            return def.type._parseSync(new ParseInputLazyPath(ctx, item, ctx.path, i));
+-        });
++        // SEC120: stop once the elements have raised ZOD_ARRAY_MAX_ELEMENT_ISSUES issues, so an
++        // unbounded array of bad elements cannot allocate one issue per element (memory exhaustion)
++        const issuesAtStart = ctx.common.issues.length;
++        const result = [];
++        for (let i = 0; i < ctx.data.length; i++) {
++            result.push(def.type._parseSync(new ParseInputLazyPath(ctx, ctx.data[i], ctx.path, i)));
++            if (ctx.common.issues.length - issuesAtStart >= ZOD_ARRAY_MAX_ELEMENT_ISSUES)
++                return INVALID;
++        }
+         return ParseStatus.mergeArray(status, result);
+     }
+     get element() {

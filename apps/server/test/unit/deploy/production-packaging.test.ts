@@ -193,6 +193,17 @@ describe('docker/Dockerfile and docker/entrypoint.sh', () => {
     expect(offenders).toEqual([]);
   });
 
+  // SEC120: pnpm refuses to install without every patch pnpm-workspace.yaml names, even one for
+  // a package the filtered install leaves out.
+  it('copies the dependency patches before each image installs', () => {
+    for (const name of ['Dockerfile', 'web.Dockerfile']) {
+      const file = read(name);
+      const copy = file.search(/^COPY patches\/ patches\/$/m);
+      expect(copy, `${name} copies patches/`).toBeGreaterThan(-1);
+      expect(copy, `${name} copies patches/ before its install`).toBeLessThan(file.search(/^RUN pnpm install /m));
+    }
+  });
+
   it('runs migrations, then execs the server, failing the start if migrations fail', () => {
     const entrypoint = read('entrypoint.sh');
     expect(entrypoint).toMatch(/^set -e$/m);

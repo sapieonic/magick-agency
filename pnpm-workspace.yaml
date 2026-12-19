@@ -1,5 +1,28 @@
 packages:
   - apps/*
   - packages/*
+
 onlyBuiltDependencies:
   - esbuild
+
+# SEC120 (docs/security.md §7): zod 3 has no release with the fix for GHSA-mrhx-c7xc-m3w5; this
+# patch backports it (an array over its .max() fails before its elements are parsed) and stops an
+# array's parse after 100 element issues. Every `pnpm install` needs patches/ (the Dockerfiles
+# copy it). Drop the patch when the server moves to zod 4.
+patchedDependencies:
+  zod@3.25.76: patches/zod@3.25.76.patch
+
+# SEC121: advisories `pnpm audit` still reports that do not reach this service, each with why.
+# CI runs `pnpm audit --prod --audit-level=high`; an advisory leaves this list when its fix lands.
+auditConfig:
+  ignoreGhsas:
+    # zod 3.25.76, high: fixed here by the patch above (SEC120); upstream fixed only 4.6.6.
+    - GHSA-mrhx-c7xc-m3w5
+    # @grpc/grpc-js 1.9 under firebase 11 (console), high: a gRPC *server* flaw; the console only
+    # imports firebase/app and firebase/auth, and Firestore's browser build does not use grpc-js.
+    # The fix needs firebase 12+ (a major).
+    - GHSA-m9gg-hp2v-232j
+    # unzipper 0.10 under exceljs (report renderer), high: zip slip in Extract. exceljs only uses
+    # it in its workbook *reader*; the renderer only writes workbooks and the server reads uploads
+    # with its own reader (agency-xlsx.ts). exceljs 4.4.0 is the latest and pins unzipper ^0.10.
+    - GHSA-2756-j7rr-9464

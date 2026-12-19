@@ -18,6 +18,8 @@ FROM node:22-slim AS web-builder
 WORKDIR /repo
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+# The dependency patches pnpm-workspace.yaml names (SEC120): every install needs them.
+COPY patches/ patches/
 COPY apps/console/package.json apps/console/
 COPY apps/super-admin/package.json apps/super-admin/
 COPY packages/contracts/package.json packages/contracts/

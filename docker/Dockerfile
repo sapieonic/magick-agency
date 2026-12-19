@@ -34,6 +34,8 @@ RUN corepack enable
 # Manifests first, so the dependency layer is cached until a lockfile or
 # package.json changes.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
+# The dependency patches pnpm-workspace.yaml names (SEC120): every install needs them.
+COPY patches/ patches/
 COPY apps/server/package.json apps/server/
 # The report renderer (RP15) is a devDependency of the server, for
 # AGENCY_REPORTS_RENDERER=inline in development and the server's tests. This image does not carry
