@@ -58,7 +58,7 @@ Q6. Each section owns its own range of IDs so that work on several sections can 
 | F32 | Remove succeeds while the membership cache is stale | §2 |
 | F33 | Credential key sits beside the database URL | §7 |
 | F34 | No per-tenant spend alerting | §7 |
-| F35 | Release app not obfuscated | §8 |
+| F35 | Release app not obfuscated | §7 |
 
 ## §1 Dialling compliance (SEC1–SEC19)
 

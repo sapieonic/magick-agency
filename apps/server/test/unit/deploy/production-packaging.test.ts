@@ -206,10 +206,12 @@ describe('docker/Dockerfile and docker/entrypoint.sh', () => {
 
   // SEC127: a tag such as `node:22-slim` is moved by its publisher; a digest is not. The server
   // image and the production Redis are rebuilt and pulled from exactly what was tested.
-  it('pins the server image base and the production Redis by digest', () => {
-    const froms = [...read('Dockerfile').matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
-    expect(froms.length).toBeGreaterThan(0);
-    for (const ref of froms) expect(ref, `Dockerfile FROM ${ref}`).toMatch(/@sha256:[0-9a-f]{64}$/);
+  it('pins the server and web image bases and the production Redis by digest', () => {
+    for (const name of ['Dockerfile', 'web.Dockerfile']) {
+      const froms = [...read(name).matchAll(/^FROM (\S+)/gm)].map((m) => m[1]);
+      expect(froms.length).toBeGreaterThan(0);
+      for (const ref of froms) expect(ref, `${name} FROM ${ref}`).toMatch(/@sha256:[0-9a-f]{64}$/);
+    }
     expect(service('redis')).toMatch(/^ {4}image: redis:\S+@sha256:[0-9a-f]{64}$/m);
   });
 
