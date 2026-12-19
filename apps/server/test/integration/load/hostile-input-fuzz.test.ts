@@ -50,6 +50,12 @@ vi.mock('../../../src/storage/s3.js', () => ({
   isS3NotFound: () => false,
   deleteFile: async () => undefined,
   uploadFile: async () => undefined,
+  // A CSV upload streams (docs/security.md SEC87): drained, as S3 would.
+  uploadStream: async (_key: string, body: AsyncIterable<Buffer>) => {
+    let n = 0;
+    for await (const chunk of body) n += chunk.length;
+    return n;
+  },
   getFile: async () => Buffer.from('Name,Mobile\nA,9876543210\n'),
   headFile: async () => ({ contentLength: 24 }),
   getFileStream: async () => { const { Readable } = await import('node:stream'); return { body: Readable.from([Buffer.from('Name,Mobile\nA,9876543210\n')]), contentLength: 24 }; },
