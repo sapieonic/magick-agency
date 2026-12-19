@@ -48,6 +48,15 @@ describe('summaryQueue', () => {
     );
   });
 
+  it("pool: the fallback's window is held to the tenant's ceiling, 8 AM–7 PM when none is given (SEC19a)", () => {
+    // 20:30 UTC on an all-day UTC campaign: outside 8 AM–7 PM, inside a 9 AM–9 PM ceiling.
+    const evening = new Date('2026-11-20T20:30:00Z');
+    expect(summaryQueue(pool, 'agent-1', failed, null, evening).reason).toBe('outside_calling_hours');
+    expect(summaryQueue(pool, 'agent-1', failed, null, evening, { start: '09:00', end: '21:00' }).reason).toBe('queue_empty');
+    expect(summaryQueue(pool, 'agent-1', failed, null, new Date('2026-11-20T21:05:00Z'), { start: '09:00', end: '21:00' }).reason)
+      .toBe('outside_calling_hours');
+  });
+
   it('strict / preferred: a failed read is rethrown unchanged (the tally has no stand-in for the agent\'s own queue)', () => {
     expect(() => summaryQueue(strict, 'agent-1', failed, later, now)).toThrow('statement timeout');
     expect(() => summaryQueue({ ...strict, assignment_mode: 'preferred' }, 'agent-1', failed, later, now)).toThrow('statement timeout');

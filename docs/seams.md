@@ -663,8 +663,9 @@ engine ask only through `DiallingPolicyReader`:
 
 `setDiallingPolicyReader` / `getDiallingPolicyReader` / `resetDiallingPolicyReader` (tests). Until
 one is registered the default reads the platform's defaults alone. `callingCeilingForDisplay`
-answers a ceiling for a read that must not fail (the queue, the stats, a callback's time),
-falling back to `AGENCY_PLATFORM_CALLING_CEILING`. The seam also re-exports `admitOutboundLeg`,
+answers a ceiling for a read that must not fail (the queue, the stats, a callback's time, My
+contacts' queue fallback), falling back to `AGENCY_PLATFORM_CALLING_CEILING` only when the
+tenant's cannot be read (a tenant's own may be wider, up to 8 AM–9 PM, SEC19a). The seam also re-exports `admitOutboundLeg`,
 the bridge's check: the first statement after the tenant-access guard in
 `core/webrtc-bridge-manager.ts` `placeOutboundLeg` (SEC12).
 

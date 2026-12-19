@@ -174,8 +174,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   later, wrap-up redial and inbound follow-up callbacks. The platform's ceiling is 8 AM–7 PM
   (`AGENCY_PLATFORM_CALLING_CEILING`, config `dialling.ceiling`, env
   `DIALLING_DEFAULT_CEILING`; production refuses a wider one at start). A super admin may set a
-  tenant's own (SEC19), only inside the platform's. No campaign window, note, supervisor or
-  super admin can widen it. Inbound calls are not held to it: the customer called us. The zone
+  tenant's own (SEC19), narrower or wider than the platform's but never outside the absolute
+  bound, 8 AM–9 PM (SEC19a). No campaign window, note or supervisor can widen a tenant's ceiling. Inbound calls are not held to it: the customer called us. The zone
   is the contact's, else the campaign's (or, untagged, the account's) default, else
   `Asia/Kolkata`. A ceiling is a daytime span, `start < end`; `24:00` is allowed as an end.
 - **SEC11. The window under the ceiling.** The window a call is judged by is the campaign's (or
@@ -237,6 +237,31 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   routes are not tenant-scoped requests, so the tenant-access request gate does not apply, as for
   the Access tab. The policy is stored in `tenant_dialling_policy` (`0109_tenant_dialling_policy.sql`); the cache in
   the serving process is dropped at once, any other within 30 s.
+
+- **SEC19a. A tenant's ceiling may be wider than the platform's, up to an absolute bound.**
+  Ruling SEC-B as Manas gave it: 8 AM–7 PM is the default; a super admin may set a different
+  ceiling per tenant (9 AM–9 PM for a client that is not a lender, say). The `PUT` takes any
+  daytime span inside `AGENCY_ABSOLUTE_CALLING_BOUND` (`packages/contracts`, 08:00 to 21:00, not
+  configurable) and refuses one outside it, 400 on `calling_ceiling` ("The calling hours must lie
+  between 08:00 and 21:00 …"); audited as before. The `GET` names the bound
+  (`calling_ceiling_bound`), which the Dialling tab's form and copy use. The platform's default
+  (`DIALLING_DEFAULT_CEILING`) still may not widen 8 AM–7 PM in production; its boot refusal now
+  names the per-tenant way and the bound. Every dial path (pacing's gates, the agent's own dial,
+  the wrap-up redial, My contacts, the soft phone's pre-dial, the bridge's leg guard) and every
+  reading that schedules or shows a time (a callback's dial time, the queue state, My contacts'
+  queue fallback, the stats strip's next opening, the soft phone's refusal) reads the TENANT's
+  ceiling through the seam's reader (`DiallingPolicyService`, cached 30 s per tenant: one Map
+  lookup on the pacing hot path). `AGENCY_PLATFORM_CALLING_CEILING` is used only as the default a
+  tenant with no row is held to (through `config.dialling`) and as the fallback of a display whose
+  read failed, never as a dial's ceiling. _Why:_ the platform's ceiling suits lenders and
+  collections; other clients may lawfully call later, and the bound keeps every tenant inside
+  hours no customer should be called outside. _Where:_ `insideAbsoluteCallingBound` in
+  `api/routes/super-admin/dialling-policy.ts`; `config/blocks/platform.ts`;
+  `apps/super-admin/src/pages/super-admin/tenant-dialling/`. _Tests:_
+  `test/integration/api/super-admin-dialling-policy.test.ts`,
+  `test/integration/agency/dialling-policy-paths.test.ts` (a 9 AM–9 PM tenant dialled at 8:30 PM
+  and refused at 9:05 PM on pacing, the soft phone and the bridge; a tenant with no row refused at
+  8:30 PM), `test/unit/config/dialling-ceiling-config.test.ts`.
 
 Open with Manas: whether a contact's outcome-granted hours override should also need a
 supervisor (SEC13 keeps it, inside the ceiling); the console offers a pause limit up to 10% even where a super admin raised the

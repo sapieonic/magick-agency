@@ -239,8 +239,8 @@ export const restoreTenantAccessSchema = z.object({
 
 /**
  * `PUT /super-admin/tenants/:id/dialling-policy` (`UpdateTenantDiallingPolicyBody`, docs/security.md
- * SEC19). Shape and each value's own rule here; the ceiling inside the platform's is the route's
- * (it reads the config).
+ * SEC19). Shape and each value's own rule here; the ceiling inside the absolute bound (SEC19a) is
+ * the route's.
  */
 const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
 const callingCeilingSchema = z

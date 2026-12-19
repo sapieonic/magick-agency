@@ -128,7 +128,11 @@ function DiallingPolicyForm({ tenantId, policy, onSaved }: {
             </label>
           </div>
         )}
-        <p className={pageStyles.hint}>24-hour HH:MM. Only inside the platform’s hours: nothing can widen them.</p>
+        <p className={pageStyles.hint} data-testid="ceiling-hint">
+          24-hour HH:MM, in the customer’s local time. The platform’s hours suit lenders and collections.
+          You may set narrower or wider hours for this organisation (9:00 AM to 9:00 PM for a client that is not a
+          lender, say), but never outside {clock(policy.calling_ceiling_bound.start)} to {clock(policy.calling_ceiling_bound.end)}.
+        </p>
       </fieldset>
 
       <fieldset className={styles.group}>

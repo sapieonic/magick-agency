@@ -7,7 +7,10 @@
  *    pause limit the campaign was given before SEC17, and leaves a raised tenant's alone;
  *  - SEC14, SEC15: roster ingest refuses a number in a country the tenant may not call, or in a
  *    blocked range, as `destination_not_allowed`, names it in the rejected-rows CSV and audits
- *    the count per calling code.
+ *    the count per calling code;
+ *  - SEC19a: a tenant whose super admin set 9 AM–9 PM is dialled at 8:30 PM customer time on every
+ *    live path (pacing's gates, the soft phone's pre-dial, the bridge's leg guard), each reading the
+ *    row through the seam's reader, and refused at 9:05 PM; a tenant with no row keeps 8 AM–7 PM.
  * The live dial paths are the unit suites' (`pre-dial-gates-policy`, `calling-ceiling`,
  * `bridge-dialling-policy-guard`).
  */
@@ -58,16 +61,23 @@ const { agencyIngestService } = await import('../../../src/agency/agency-ingest.
 const { agencyIngestJobRepository } = await import('../../../src/agency/agency-ingest-job.repository.js');
 const { rejectedExportKey } = await import('../../../src/agency/agency-ingest-keys.js');
 const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
+const { evaluatePreDialGates } = await import('../../../src/agency/pre-dial-gates.js');
+const { runManualPredial } = await import('../../../src/agency/softphone/manual-predial.js');
+const { admitOutboundLeg } = await import('../../../src/seams/dialling-policy.js');
+const policyModule = await import('../../../src/dialling-policy/policy.js');
+const { SOFTPHONE_SETTINGS_DEFAULTS } = await import('../../../src/db/repositories/agency.repository.js');
+const { ACCOUNT_CALLING_WINDOW_DEFAULTS } = await import('../../../src/db/repositories/agency/call-settings.repository.js');
 
 const TENANT = DEFAULTS.tenantId;
 const ACCOUNT = DEFAULTS.accountId;
 const unwired = getDiallingPolicyReader();
 
-async function setPolicy(tenantId: string, cols: { max?: number; codes?: string[] }) {
+async function setPolicy(tenantId: string, cols: { max?: number; codes?: string[]; ceiling?: { start: string; end: string } }) {
   await getTestPool().query(
-    `INSERT INTO tenant_dialling_policy (tenant_id, max_abandonment_ceiling_pct, allowed_calling_codes)
-     VALUES ($1, $2, $3)`,
-    [tenantId, cols.max ?? null, cols.codes ?? null],
+    `INSERT INTO tenant_dialling_policy
+            (tenant_id, max_abandonment_ceiling_pct, allowed_calling_codes, calling_ceiling_start, calling_ceiling_end)
+     VALUES ($1, $2, $3, $4::time, $5::time)`,
+    [tenantId, cols.max ?? null, cols.codes ?? null, cols.ceiling?.start ?? null, cols.ceiling?.end ?? null],
   );
 }
 
@@ -224,5 +234,96 @@ describe('SEC14, SEC15: roster ingest refuses a destination the tenant may not c
       { tenant_id: TENANT, details: { calling_code: '44', reason: 'country_not_allowed', path: 'roster_ingest', rows: 2 } },
       { tenant_id: TENANT, details: { calling_code: expect.any(String), reason: 'blocked_range', path: 'roster_ingest', rows: 1 } },
     ]);
+  });
+});
+
+describe('SEC19a: a ceiling a super admin widened holds on every live dial path', () => {
+  /** Tue 2026-08-11, 8:30 PM in Kolkata: inside 9 AM–9 PM, outside the platform's 8 AM–7 PM. */
+  const EVENING = new Date('2026-08-11T15:00:00Z');
+  /** The same day, 9:05 PM in Kolkata: outside both. */
+  const LATE = new Date('2026-08-11T15:35:00Z');
+  const PHONE = '+919812345678';
+  /** A campaign that runs all day: the ceiling alone decides. */
+  const allDay = {
+    calling_window_start: '00:00:00', calling_window_end: '24:00:00', calling_days: [1, 2, 3, 4, 5, 6, 7],
+    default_timezone: 'Asia/Kolkata',
+  };
+
+  beforeEach(() => {
+    // The production platform default, 8 AM–7 PM (the test env opens it to the whole day).
+    const { platformDiallingPolicy } = policyModule;
+    setDiallingPolicyReader(new DiallingPolicyService(undefined, undefined, () => ({
+      ...platformDiallingPolicy(), callingCeiling: { start: '08:00', end: '19:00' },
+    })));
+  });
+
+  /** Pacing's gates (as the tick calls them, with the policy the seam reads): dial or not. */
+  async function pacingDials(tenantId: string, now: Date): Promise<boolean> {
+    const policy = await getDiallingPolicyReader().forTenant(tenantId);
+    const decision = await evaluatePreDialGates(
+      {
+        campaign: { id: 'c1', tenant_id: tenantId, account_id: ACCOUNT, ...allDay },
+        contact: { id: 'k1', phone_e164: PHONE, timezone: null },
+        now,
+        policy,
+      },
+      { dnc: { check: async () => 'clear' } as never },
+    );
+    return decision.action === 'dial';
+  }
+
+  /** The soft phone's pre-dial, untagged, under the account's all-day window: allowed, or the refusal's code. */
+  async function softphoneDials(tenantId: string, now: Date): Promise<true | string> {
+    const policy = await getDiallingPolicyReader().forTenant(tenantId);
+    const result = await runManualPredial(
+      {
+        tenantId, accountId: ACCOUNT, to: PHONE, defaultCountryCode: '91', tag: null,
+        accountNumbers: ['+919000000001'], settings: { ...SOFTPHONE_SETTINGS_DEFAULTS }, allowRecording: false, now,
+        actor: { userId: 'u1', supervise: true }, policy,
+        accountWindow: { ...ACCOUNT_CALLING_WINDOW_DEFAULTS, calling_days: [1, 2, 3, 4, 5, 6, 7] },
+      },
+      {
+        dnc: { checkEntry: async () => ({ result: 'clear' }) } as never,
+        findRosterMatches: async () => [],
+        findInFlightInAccount: async () => null,
+        findBusyInboundInAccount: async () => null,
+        findDedicatedCallerIds: async () => new Map(),
+      },
+    );
+    return result.ok ? true : result.refusal.code;
+  }
+
+  /** The bridge's guard on every outbound leg. */
+  async function bridgeAdmits(tenantId: string, now: Date): Promise<true | string> {
+    const admission = await admitOutboundLeg({
+      tenantId, accountId: ACCOUNT, destinationE164: PHONE, customerTimezone: 'Asia/Kolkata', now,
+    });
+    return admission.ok ? true : admission.code;
+  }
+
+  it('dials a 9 AM–9 PM tenant at 8:30 PM and refuses it at 9:05 PM, on pacing, the soft phone and the bridge', async () => {
+    await setPolicy(TENANT, { ceiling: { start: '09:00', end: '21:00' } });
+
+    expect(await pacingDials(TENANT, EVENING)).toBe(true);
+    expect(await softphoneDials(TENANT, EVENING)).toBe(true);
+    expect(await bridgeAdmits(TENANT, EVENING)).toBe(true);
+
+    expect(await pacingDials(TENANT, LATE)).toBe(false);
+    expect(await softphoneDials(TENANT, LATE)).toBe('outside_calling_hours');
+    expect(await bridgeAdmits(TENANT, LATE)).toBe('outside_calling_ceiling');
+  });
+
+  it('keeps a tenant with no row of its own on 8 AM–7 PM: refused at 8:30 PM on every path', async () => {
+    const other = (await insertTenant()).id;
+    await setPolicy(TENANT, { ceiling: { start: '09:00', end: '21:00' } });
+
+    expect(await pacingDials(other, EVENING)).toBe(false);
+    expect(await softphoneDials(other, EVENING)).toBe('outside_calling_hours');
+    expect(await bridgeAdmits(other, EVENING)).toBe('outside_calling_ceiling');
+    // 6:30 PM is inside the platform's ceiling.
+    const sixThirty = new Date('2026-08-11T13:00:00Z');
+    expect(await pacingDials(other, sixThirty)).toBe(true);
+    expect(await softphoneDials(other, sixThirty)).toBe(true);
+    expect(await bridgeAdmits(other, sixThirty)).toBe(true);
   });
 });

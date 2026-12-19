@@ -7,7 +7,9 @@ import {
 
 /**
  * The Dialling tab's form (docs/security.md SEC19), pure so its rules are tested without a page.
- * Each of the three limits is either the platform's (`own: false`) or the tenant's own value.
+ * Each of the three limits is either the platform's (`own: false`) or the tenant's own value. The
+ * calling hours may be narrower or wider than the platform's, inside the absolute bound the policy
+ * names (`calling_ceiling_bound`, 8 AM–9 PM; SEC19a).
  */
 export interface DiallingPolicyFormState {
   ceilingOwn: boolean;
@@ -65,7 +67,7 @@ export function bodyFromForm(
   policy: SuperAdminTenantDiallingPolicy,
 ): { body: UpdateTenantDiallingPolicyBody } | { problem: string } {
   const change: Omit<UpdateTenantDiallingPolicyBody, 'reason'> = {};
-  const { overrides, platform } = policy;
+  const { overrides } = policy;
 
   if (!form.ceilingOwn) {
     if (overrides.calling_ceiling !== null) change.calling_ceiling = null;
@@ -74,9 +76,11 @@ export function bodyFromForm(
     const end = form.ceilingEnd.trim();
     if (!HHMM.test(start) || !HHMM.test(end)) return { problem: 'Enter the calling hours as HH:MM, like 09:00.' };
     if (minutes(start) >= minutes(end)) return { problem: 'The calling hours must start before they end.' };
-    if (minutes(start) < minutes(platform.calling_ceiling.start) || minutes(end) > minutes(platform.calling_ceiling.end)) {
+    // SEC19a: narrower or wider than the platform's, never outside the absolute bound (the server's).
+    const bound = policy.calling_ceiling_bound;
+    if (minutes(start) < minutes(bound.start) || minutes(end) > minutes(bound.end)) {
       return {
-        problem: `The calling hours must lie inside the platform's, ${platform.calling_ceiling.start} to ${platform.calling_ceiling.end}.`,
+        problem: `The calling hours must lie between ${clock(bound.start)} and ${clock(bound.end)}: no organisation may call outside them.`,
       };
     }
     const stored = overrides.calling_ceiling;

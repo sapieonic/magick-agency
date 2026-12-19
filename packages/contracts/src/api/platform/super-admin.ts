@@ -260,6 +260,11 @@ export interface SuperAdminTenantDiallingPolicy {
     max_abandonment_ceiling_pct: number | null;
   };
   dialled_calling_codes: string[];
+  /**
+   * The outer limit a tenant's ceiling may be set to (SEC19a, `AGENCY_ABSOLUTE_CALLING_BOUND`):
+   * 08:00 to 21:00. A ceiling may be narrower or wider than `platform`'s, never outside this.
+   */
+  calling_ceiling_bound: { start: string; end: string };
   /** ISO; null when the tenant has no row (every value the platform's). */
   updated_at: string | null;
 }
@@ -267,7 +272,8 @@ export interface SuperAdminTenantDiallingPolicy {
 /**
  * `PUT /super-admin/tenants/:id/dialling-policy` (SEC19). A key left out is unchanged; `null` puts
  * it back to the platform's. At least one key. `calling_ceiling`: `HH:MM`, start before end,
- * inside the platform's ceiling (nothing widens it, SEC10). `allowed_calling_codes`: 1 to 50
+ * inside `calling_ceiling_bound` (08:00 to 21:00, SEC19a): narrower or wider than the platform's
+ * 8 AM–7 PM, never past the bound. `allowed_calling_codes`: 1 to 50
  * distinct codes, none in the blocked ranges (SEC15). `max_abandonment_ceiling_pct`: above 0, at
  * most 100. `reason` (1..500) goes on the super-admin audit row with the values before and after.
  * A bad body is `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
