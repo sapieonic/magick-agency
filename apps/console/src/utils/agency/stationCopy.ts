@@ -244,7 +244,8 @@ export const STATION_COPY = {
 
   // 05c Don't call again
   stopCallingTitle: 'Stop calling this customer?',
-  stopCallingBody: 'We will not call this number again for this work. You cannot change this later.',
+  // SEC5: the mark reaches every work (campaign) of the account, not this one alone.
+  stopCallingBody: 'We will not call this number again for any work in this account. You cannot change this later.',
   noGoBack: 'No, go back',
   yesStopCalls: 'Yes, stop calls',
   stoppingCalls: 'Stopping…',

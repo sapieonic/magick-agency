@@ -40,7 +40,19 @@ vi.mock('@magick-agency/db/repositories/account.repository', () => ({
 vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
   agencyCampaignRepository: { findById: mocks.findCampaignById },
 }));
-vi.mock('../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLogger: { log: mocks.auditLog } }));
+// SEC104: the add and the removal write their audit row in their own transaction. The fake
+// transaction hands every statement one client, recorded so a case can see the row went on it.
+const tx = vi.hoisted(() => ({ client: { query: () => Promise.resolve({ rows: [] }) }, auditClients: [] as unknown[] }));
+vi.mock('@magick-agency/db', () => ({ getPool: () => ({}) }));
+vi.mock('@magick-agency/db/utils/transaction', () => ({
+  withTransaction: async (fn: (client: unknown) => Promise<unknown>) => fn(tx.client),
+}));
+vi.mock('../../../src/audit/platform/audit-logger.js', () => ({
+  platformAuditLogger: {
+    log: mocks.auditLog,
+    logInTransaction: async (client: unknown, event: unknown) => { tx.auditClients.push(client); mocks.auditLog(event); },
+  },
+}));
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),
   createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
@@ -53,6 +65,7 @@ vi.mock('../../../src/api/middleware/tenant-context.middleware.js', () => ({
 // (see the route's header).
 
 import { dncRoutes } from '../../../src/api/routes/dnc.routes.js';
+import { auditNumberHash } from '../../../src/audit/number-hash.js';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const ACCOUNT = '22222222-2222-4222-8222-222222222222';
@@ -104,6 +117,7 @@ async function buildApp(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  tx.auditClients.length = 0;
   mocks.list.mockResolvedValue({ entries: [], total: 0 });
   mocks.add.mockResolvedValue({ added: 1, already_present: 0, invalid: 0, results: [] });
   mocks.remove.mockResolvedValue({ id: 'e1', phone_e164: '+15551230001' });
@@ -590,6 +604,18 @@ describe('POST /dnc — attribution and scope', () => {
     await app.close();
   });
 
+  it('400s the erasure source: only "Erase this number" writes it (docs/security.md SEC113)', async () => {
+    const { app } = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/dnc/',
+      payload: { phone_numbers: ['+15551230001'], source: 'erasure' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(mocks.add).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it('400s an empty list and a list past the cap', async () => {
     const { app } = await buildApp();
 
@@ -811,7 +837,7 @@ describe('DELETE /dnc/:id', () => {
     // all — asserted via `toHaveBeenCalledWith` so an explicit `undefined`
     // third argument (which would change nothing about the query but would
     // change this assertion) is also caught.
-    expect(mocks.remove).toHaveBeenCalledWith('e1', TENANT);
+    expect(mocks.remove).toHaveBeenCalledWith('e1', TENANT, undefined, { client: tx.client, removedBy: USER });
     await app.close();
   });
 
@@ -825,7 +851,7 @@ describe('DELETE /dnc/:id', () => {
     // sibling-account entry — `dncRepository.deleteById` refuses the delete
     // (returns null) when `account_id` does not match, which this route
     // reports as an ordinary 404.
-    expect(mocks.remove).toHaveBeenCalledWith('e1', TENANT, ACCOUNT);
+    expect(mocks.remove).toHaveBeenCalledWith('e1', TENANT, ACCOUNT, { client: tx.client, removedBy: USER });
     await app.close();
   });
 
@@ -994,10 +1020,23 @@ describe('platform audit trail', () => {
       details: {
         scope: 'campaign',
         source: 'agent',
+        // SEC102: a keyed hash of the number, so a complaint can be matched, never the number.
+        number_hash: auditNumberHash('+15551230001'),
         campaign_id: '33333333-3333-4333-8333-333333333333',
       },
     });
     expect(JSON.stringify(mocks.auditLog.mock.calls[0]![0])).not.toContain('+15551230001');
+    expect(JSON.stringify(mocks.auditLog.mock.calls[0]![0])).not.toContain('15551230001');
+    // SEC104: written on the removal's own transaction.
+    expect(tx.auditClients).toEqual([tx.client]);
+    await app.close();
+  });
+
+  it('POST /dnc writes its audit row on the add\'s own transaction (SEC104)', async () => {
+    const { app } = await buildApp();
+    await app.inject({ method: 'POST', url: '/dnc/', payload: { phone_numbers: ['+15551230001'] } });
+    expect(mocks.add).toHaveBeenCalledWith(expect.anything(), { client: tx.client });
+    expect(tx.auditClients).toEqual([tx.client]);
     await app.close();
   });
 

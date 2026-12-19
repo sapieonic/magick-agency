@@ -6,12 +6,15 @@ import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { dncPhoneSearch, dncService, DNC_ADD_MAX_NUMBERS } from '../../dnc/dnc.service.js';
 import { DNC_SOURCES, dncScopeLabel, dncScopeUuid } from '../../dnc/dnc.repository.js';
-import { DNC_ENTRY_SCOPES, type DncEntryScope } from '@magick-agency/contracts/api/agency/dnc';
+import { DNC_ENTRY_SCOPES, DNC_WRITABLE_SOURCES, type DncEntryScope } from '@magick-agency/contracts/api/agency/dnc';
 import { agencyCampaignRepository } from '../../db/repositories/agency.repository.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../audit/platform/audit-actor.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
+import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { auditNumberHash } from '../../audit/number-hash.js';
 
 const log = createChildLogger({ component: 'dnc-routes' });
 
@@ -72,7 +75,8 @@ const addSchema = z.object({
    */
   account_id: dncScopeUuid().nullish(),
   campaign_id: dncScopeUuid().nullish(),
-  source: z.enum(DNC_SOURCES).default('api'),
+  // Never `erasure`: only an erasure writes it (SEC113).
+  source: z.enum(DNC_WRITABLE_SOURCES).default('api'),
   reason: z.string().max(1000).optional(),
 });
 
@@ -320,50 +324,56 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
       stored = { accountId: null, campaignId: null, coverAccountId: undefined };
     }
 
-    const summary = await dncService.add({
-      tenantId: request.tenantId!,
-      ...(stored.accountId !== null ? { accountId: stored.accountId } : {}),
-      ...(stored.campaignId !== null ? { campaignId: stored.campaignId } : {}),
-      // DS4: a narrower add skips a number a wider entry already blocks there.
-      ...(stored.coverAccountId !== undefined ? { coverAccountId: stored.coverAccountId } : {}),
-      phoneNumbers: body.phone_numbers,
-      source: body.source,
-      ...(body.reason !== undefined ? { reason: body.reason } : {}),
-      // Attribution is derived from the session, never from the body. A
-      // client-supplied `added_by` would make the audit trail of who suppressed
-      // a number self-reported.
-      ...(request.user?.id ? { addedBy: request.user.id } : {}),
-    });
     const storedRow = { account_id: stored.accountId, campaign_id: stored.campaignId };
     const auditAccountId = stored.accountId ?? stored.coverAccountId ?? null;
 
-    // Platform audit trail, distinct from the DNC-specific log line
-    // above. No phone numbers in `details` — `phone_numbers` is PII and
-    // `summary.results` carries `phone_e164` per row; only the count and the
-    // per-outcome breakdown are recorded.
-    platformAuditLogger.log({
-      tenant_id: request.tenantId!,
-      ...(auditAccountId !== null
-        ? { account_id: auditAccountId }
-        : request.accountId ? { account_id: request.accountId } : {}),
-      ...requestAuditActor(request),
-      action: 'dnc_entry.created',
-      resource_type: 'dnc_entry',
-      ...(stored.campaignId !== null ? { campaign_id: stored.campaignId } : {}),
-      details: {
-        // The STORED scope, via the shared helper, never the request's ids: a campaign add
-        // that named its account too stores the campaign alone, and the audit records the
-        // reach the rows have. See `dncScopeLabel`.
-        scope: dncScopeLabel(storedRow),
+    // The rows and their audit row in ONE transaction (SEC104): a DNC add is security-critical,
+    // so it never commits without its row, nor its row without it.
+    const summary = await withTransaction(async (client) => {
+      const written = await dncService.add({
+        tenantId: request.tenantId!,
+        ...(stored.accountId !== null ? { accountId: stored.accountId } : {}),
+        ...(stored.campaignId !== null ? { campaignId: stored.campaignId } : {}),
+        // DS4: a narrower add skips a number a wider entry already blocks there.
+        ...(stored.coverAccountId !== undefined ? { coverAccountId: stored.coverAccountId } : {}),
+        phoneNumbers: body.phone_numbers,
         source: body.source,
-        requested: body.phone_numbers.length,
-        added: summary.added,
-        already_present: summary.already_present,
-        already_covered: summary.already_covered,
-        invalid: summary.invalid,
+        ...(body.reason !== undefined ? { reason: body.reason } : {}),
+        // Attribution is derived from the session, never from the body. A
+        // client-supplied `added_by` would make the audit trail of who suppressed
+        // a number self-reported.
+        ...(request.user?.id ? { addedBy: request.user.id } : {}),
+      }, { client });
+
+      // Platform audit trail, distinct from the DNC-specific log line
+      // above. No phone numbers in `details` — `phone_numbers` is PII and
+      // `summary.results` carries `phone_e164` per row; only the count and the
+      // per-outcome breakdown are recorded.
+      await platformAuditLogger.logInTransaction(client, {
+        tenant_id: request.tenantId!,
+        ...(auditAccountId !== null
+          ? { account_id: auditAccountId }
+          : request.accountId ? { account_id: request.accountId } : {}),
+        ...requestAuditActor(request),
+        action: 'dnc_entry.created',
+        resource_type: 'dnc_entry',
         ...(stored.campaignId !== null ? { campaign_id: stored.campaignId } : {}),
-      },
-    });
+        details: {
+          // The STORED scope, via the shared helper, never the request's ids: a campaign add
+          // that named its account too stores the campaign alone, and the audit records the
+          // reach the rows have. See `dncScopeLabel`.
+          scope: dncScopeLabel(storedRow),
+          source: body.source,
+          requested: body.phone_numbers.length,
+          added: written.added,
+          already_present: written.already_present,
+          already_covered: written.already_covered,
+          invalid: written.invalid,
+          ...(stored.campaignId !== null ? { campaign_id: stored.campaignId } : {}),
+        },
+      });
+      return written;
+    }, { pool: getPool() });
 
     return reply.code(200).send(summary);
   });
@@ -383,9 +393,39 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
     preHandler: requirePermission('agency.dnc.manage'),
   }, async (request, reply) => {
     const callerAccountId = callerAccountScope(request);
-    const removed = callerAccountId !== null
-      ? await dncService.remove(request.params.id, request.tenantId!, callerAccountId)
-      : await dncService.remove(request.params.id, request.tenantId!);
+    // The soft delete (SEC101) and its audit row in ONE transaction (SEC104). The row carries a
+    // keyed hash of the number (SEC102), never the number, so a later complaint can be matched to
+    // this removal without the trail holding it.
+    const removed = await withTransaction(async (client) => {
+      const entry = await dncService.remove(
+        request.params.id,
+        request.tenantId!,
+        callerAccountId ?? undefined,
+        { client, removedBy: request.user?.id ?? null },
+      );
+      if (!entry) return null;
+      await platformAuditLogger.logInTransaction(client, {
+        tenant_id: request.tenantId!,
+        ...(entry.account_id
+          ? { account_id: entry.account_id }
+          : request.accountId ? { account_id: request.accountId } : {}),
+        ...requestAuditActor(request),
+        action: 'dnc_entry.deleted',
+        resource_type: 'dnc_entry',
+        resource_id: entry.id,
+        ...(entry.campaign_id ? { campaign_id: entry.campaign_id } : {}),
+        details: {
+          // Read from the deleted ROW, not from a request that carries no scope —
+          // and through the same helper as the add, so an un-suppression can never
+          // be recorded at a different reach than the suppression it reverses.
+          scope: dncScopeLabel(entry),
+          source: entry.source,
+          number_hash: auditNumberHash(entry.phone_e164),
+          ...(entry.campaign_id ? { campaign_id: entry.campaign_id } : {}),
+        },
+      });
+      return entry;
+    }, { pool: getPool() });
     if (!removed) {
       return reply.code(404).send({ error: 'Not Found', message: 'DNC entry not found' });
     }
@@ -394,28 +434,6 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
       { tenantId: request.tenantId, entryId: removed.id, actor: request.user?.id },
       'DNC entry removed via API',
     );
-
-    // Un-suppression is the reverse of the compliance write above and gets the
-    // same audit treatment: scope, not the raw `phone_e164` on `removed`.
-    platformAuditLogger.log({
-      tenant_id: request.tenantId!,
-      ...(removed.account_id
-        ? { account_id: removed.account_id }
-        : request.accountId ? { account_id: request.accountId } : {}),
-      ...requestAuditActor(request),
-      action: 'dnc_entry.deleted',
-      resource_type: 'dnc_entry',
-      resource_id: removed.id,
-      ...(removed.campaign_id ? { campaign_id: removed.campaign_id } : {}),
-      details: {
-        // Read from the deleted ROW, not from a request that carries no scope —
-        // and through the same helper as the add, so an un-suppression can never
-        // be recorded at a different reach than the suppression it reverses.
-        scope: dncScopeLabel(removed),
-        source: removed.source,
-        ...(removed.campaign_id ? { campaign_id: removed.campaign_id } : {}),
-      },
-    });
 
     return reply.code(200).send({ removed });
   });

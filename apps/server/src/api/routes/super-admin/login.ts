@@ -18,7 +18,7 @@ import { config } from '../../../config/index.js';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
 import type { SuperAdminRecord } from '@magick-agency/db/models/super-admin.model';
 import { createChildLogger } from '@magick-agency/observability';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import {
   superAdminLoginSchema,
   superAdminMfaEnrolConfirmSchema,
@@ -120,7 +120,9 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
       // The sign-in is complete; a count left behind lapses with its window.
       log.warn({ err, adminId: admin.id }, 'Super-admin sign-in: could not clear the failure count');
     }
-    void recordSuperAdminAudit({
+    // Awaited (SEC105): a sign-in that cannot be audited is not completed (the writer answers 500
+    // and keeps the entry in its ERROR log line).
+    await writeSuperAdminAudit({
       admin_id: admin.id, admin_email: admin.email,
       action: audit.action, resource_type: 'super_admin', resource_id: admin.id, details: audit.details,
     });

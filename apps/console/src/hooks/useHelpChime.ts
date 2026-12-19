@@ -23,7 +23,7 @@ export function resetHeardAlertsForTests(): void {
   baselined.clear();
 }
 
-const ALL_KINDS: readonly AgencyFloorAlertKind[] = ['help', 'break_over', 'disconnected'];
+const ALL_KINDS: readonly AgencyFloorAlertKind[] = ['help', 'break_over', 'disconnected', 'dnc_override'];
 
 /**
  * The supervisor's chime (LF4, LF31; AS16): once per new alert on the page, on by default, muted

@@ -104,6 +104,8 @@ const EXPECTED_TABLES = [
   'super_admin_recovery_codes',
   // a tenant's dialling policy, set by a super admin (0109, docs/security.md §1.2)
   'tenant_dialling_policy',
+  // a removed DNC entry kept (0125) and a tenant's own retention period (0126), docs/security.md §6
+  'dnc_entry_removals', 'tenant_data_retention',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

@@ -216,7 +216,15 @@ export interface AgencyDispositionResponse extends AgencyCampaignScoped {
 /**
  * How far a mark-DNC reaches. The **only** thing a client asserts about scope.
  *
- *   * `campaign` — the campaign the marked attempt belongs to, and nothing else.
+ *   * `account` — **the default** (SEC5, docs/security.md §1.1; supersedes B8's campaign
+ *     default): every campaign of the account the marked attempt belongs to, now and in
+ *     future. The dialer runtime writes an account-scoped `dnc_entries` row (`account_id <id>,
+ *     campaign_id NULL`), which every campaign dial of that account reads. A customer who asked
+ *     us to stop calling does not tell one campaign from another, so the agent's mark covers
+ *     the whole account; it also suppresses every roster row of the marked campaign carrying
+ *     the number.
+ *   * `campaign` — the campaign the marked attempt belongs to, and nothing else. Still
+ *     accepted when asked for explicitly (an API caller, an older app); no console offers it.
  *     The dialer runtime writes a campaign-scoped `dnc_entries` row (`account_id NULL,
  *     campaign_id <id>`); the dial-time check reads that table widened by scope (decision
  *     B8), so the row stops that campaign's dials and no other's, and the mark also
@@ -230,11 +238,17 @@ export interface AgencyDispositionResponse extends AgencyCampaignScoped {
  *     and labels it in those words, and an agent may read that promise out to a customer,
  *     so it has to be the thing that actually happens.
  *
- * Both scopes suppress the roster rows in front of the agent identically — that
+ * Every scope suppresses the roster rows in front of the agent identically — that
  * write is not conditional on scope, because the contact on the line leaves the
  * campaign either way and immediately.
  */
-export type AgencyDncScope = 'campaign' | 'tenant';
+export type AgencyDncScope = 'account' | 'campaign' | 'tenant';
+
+/**
+ * The scope of a mark-DNC whose request names none (SEC5, docs/security.md §1.1): the account.
+ * One definition, read by the internal handler that writes the row and the public layer's audit.
+ */
+export const AGENCY_DNC_DEFAULT_SCOPE: AgencyDncScope = 'account';
 
 /**
  * Mark the contact on the line as Do Not Call.
@@ -245,15 +259,15 @@ export type AgencyDncScope = 'campaign' | 'tenant';
  */
 export interface AgencyDncRequest extends AgencyActorFields {
   /**
-   * How far this mark reaches. **Absent means `campaign`** — see
-   * {@link AgencyDncScope}.
+   * How far this mark reaches. **Absent means `account`** — see
+   * {@link AgencyDncScope} (SEC5, docs/security.md §1.1; B8's campaign default is
+   * superseded).
    *
-   * The default is the NARROWER scope deliberately: a caller that knows nothing
-   * about scope — an older console, a script, the public API layer before its passthrough
-   * shipped — must fail safe rather than escalate. The reverse default would have
-   * every ignorant caller silently suppressing numbers across campaigns the
-   * customer never mentioned, which is precisely the behaviour campaign-scoping
-   * exists to remove.
+   * The default is the account because a customer who asks not to be called means
+   * us, not one campaign: a campaign-only default left the account's other campaigns
+   * free to ring them. It is still narrower than the escalation: a caller that knows
+   * nothing about scope never writes the tenant-wide row, which stays behind
+   * `agency.dnc.manage` on a membership of the whole organisation (DS3).
    *
    * ⚠️ The client asserts the SCOPE and **never a campaign id**, which is why
    * there is no `campaign_id` field on this body and must not become one. The
@@ -263,7 +277,7 @@ export interface AgencyDncRequest extends AgencyActorFields {
    * `agent_user_id` from the session rather than trusting the body.
    *
    * An unrecognised value is `400 invalid_dnc_scope`, not a quiet fall back to
-   * `campaign`. A console that misspells `tenant` is telling a customer their
+   * the default. A console that misspells `tenant` is telling a customer their
    * number is suppressed workspace-wide and permanently; writing the
    * campaign-scoped row instead would make that statement false with a 200 and a
    * green dashboard behind it.

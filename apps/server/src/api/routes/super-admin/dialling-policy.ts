@@ -27,7 +27,7 @@ import { createChildLogger } from '@magick-agency/observability';
 import { canonicalUuidOrNull } from '../../../utils/uuid.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { updateTenantDiallingPolicySchema } from '../../validators/super-admin.validator.js';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import {
   platformDiallingPolicy,
   resolveDiallingPolicy,
@@ -132,7 +132,7 @@ export async function registerSuperAdminDiallingPolicyRoutes(authApp: FastifyIns
     getDiallingPolicyService().invalidate(id);
     const after = bodyOf(id, row);
     log.info({ tenantId: id, adminId: request.superAdmin!.id, changed: Object.keys(patch) }, 'Tenant dialling policy changed');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'update_dialling_policy',

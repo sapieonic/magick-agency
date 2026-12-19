@@ -3,6 +3,7 @@ import { createChildLogger } from '@magick-agency/observability';
 import type { AgencyCallOrigin, AgencyClientKind, AgencyAgentLiveState } from '@magick-agency/contracts/agency';
 import type { AgencyFloorTotals } from '@magick-agency/contracts/api/agency/floor';
 import { AGENCY_HELP_EXPIRY_MS, type AgencySessionHelp } from '@magick-agency/contracts/agency';
+import { AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS } from '@magick-agency/contracts/api/agency/floor';
 import { TtlCache } from '@magick-agency/db/utils/ttl-cache';
 import { getAccountId, getTenantId } from '../../middleware/auth.middleware.js';
 import {
@@ -47,8 +48,9 @@ const log = createChildLogger({ component: 'agency-floor' });
  *    alerts (`agency/floor-alerts.ts`): two small reads (`AgencyFloorAlertsRepository`: the open
  *    Need help requests, and the sessions on a break or whose station went at least the threshold
  *    ago), the gone ones' liveness (`connectedBySession`; unknown never alerts) and, for each
- *    disconnected one, the call it is on. `help` alerts whatever the flag says: the public layer
- *    drops them while it is off. No names: the public layer's.
+ *    disconnected one, the call it is on; and (SEC4) the account's soft-phone calls placed through
+ *    a DNC entry in the last `AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS`. `help` alerts whatever the flag
+ *    says: the public layer drops them while it is off. No names: the public layer's.
  */
 
 /**
@@ -251,9 +253,11 @@ export async function registerFloorRoutes(sub: FastifyInstance, runtime: AgencyR
     const disconnects = runtime.stationDisconnects;
     const since = disconnects.disconnectedSince(disconnects.goneSessionIds({ tenantId, accountId }));
     const gone = goneLongEnough(since, now);
-    const [help, sessions] = await Promise.all([
+    const [help, sessions, dncOverrides] = await Promise.all([
       agencyFloorAlertsRepository.openHelp(tenantId, accountId, AGENCY_HELP_EXPIRY_MS),
       agencyFloorAlertsRepository.breakOrGoneSessions(tenantId, accountId, gone),
+      // SEC4: the account's DNC overrides of the last 30 minutes, one alert each.
+      agencyFloorAlertsRepository.recentDncOverrides(tenantId, accountId, new Date(now.getTime() - AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS)),
     ]);
     // The read returns every open session among `gone`: one it left out has ended (however and
     // wherever it ended), so it is forgotten here, and the memory holds only sessions still open.
@@ -272,7 +276,7 @@ export async function registerFloorRoutes(sub: FastifyInstance, runtime: AgencyR
       }),
     ] as const)));
     const body: CoreFloorAlertsResponse = {
-      alerts: buildFloorAlerts({ help, sessions, disconnectedSince: since, connected, callIds, now }),
+      alerts: buildFloorAlerts({ help, sessions, disconnectedSince: since, connected, callIds, dncOverrides, now }),
       as_of: now.toISOString(),
     };
     return reply.send(body);

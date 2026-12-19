@@ -144,12 +144,19 @@ const ALL_MIGRATIONS = [
   '0102_unreachable_outcome',
   '0103_campaign_call_tones',
   '0104_campaign_agent_visibility',
+  '0105_softphone_dnc_override_policy',
+  '0106_dnc_entry_origin_campaign',
   '0109_tenant_dialling_policy',
   '0110_account_calling_window',
   '0113_user_sessions_revoked_at',
   '0117_super_admin_mfa',
   '0123_inbound_caller_id_verification',
   '0124_inbound_caller_id_verification_validate',
+  '0125_dnc_entry_removals',
+  '0126_data_retention',
+  '0127_dnc_source_erasure',
+  '0128_dnc_source_erasure_validate',
+  '0129_calls_destination_index',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

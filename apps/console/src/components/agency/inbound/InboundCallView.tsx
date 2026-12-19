@@ -259,10 +259,8 @@ export function InboundCallView({
     );
   }
 
-  // Marking the number reaches the matched work, else the whole account; an outcome, its list's.
-  const stopBody = stopAsk !== null
-    ? call.match ? STATION_COPY.stopCallingBody : SIDE_COPY.stopBodyAll
-    : call.match ? SIDE_COPY.stopBodyWork(call.match.campaign_name) : SIDE_COPY.stopBodyAll;
+  // Marking the number, or an outcome that stops calls, reaches the whole account (SEC5).
+  const stopBody = SIDE_COPY.stopBodyAll;
 
   return (
     <>

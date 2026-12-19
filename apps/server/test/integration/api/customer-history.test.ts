@@ -1044,10 +1044,12 @@ describe('the rate limit (CH11)', () => {
 });
 
 describe('the route table', () => {
-  it('the number never travels in a URL (CH6): three POSTs and one GET, no params; no request this suite sent carried the number', async () => {
+  // Since docs/security.md SEC111 the family has a fourth POST, `erase`, by search id like the rest.
+  it('the number never travels in a URL (CH6): four POSTs and one GET, no params; no request this suite sent carried the number', async () => {
     const family = routes.filter((r) => r.url.startsWith('/proxy/agency/customers') && r.method !== 'HEAD');
     expect(family.map((r) => `${String(r.method)} ${r.url}`).sort()).toEqual([
       'GET /proxy/agency/customers/options',
+      'POST /proxy/agency/customers/erase',
       'POST /proxy/agency/customers/export', 'POST /proxy/agency/customers/search', 'POST /proxy/agency/customers/timeline',
     ]);
     for (const r of family) expect(r.url).not.toContain(':');
@@ -1060,14 +1062,16 @@ describe('the route table', () => {
     }
   });
 
-  it('every route of the family checks agency.customer_history.read in its pre-handler', () => {
+  it('every route of the family checks agency.customer_history.read in its pre-handler; erase also agency.dnc.manage (SEC111)', () => {
     const family = routes.filter((r) => r.url.startsWith('/proxy/agency/customers') && r.method !== 'HEAD');
-    expect(family).toHaveLength(4);
+    expect(family).toHaveLength(5);
+    const checks = (r: RouteOptions) =>
+      ([r.preHandler].flat().filter(Boolean) as Array<{ name?: string; permission?: string }>).map((h) => [h.name, h.permission]);
     for (const r of family) {
-      const handlers = [r.preHandler].flat().filter(Boolean) as Array<{ name?: string; permission?: string }>;
-      expect(handlers.map((h) => [h.name, h.permission]), `${String(r.method)} ${r.url}`)
-        .toContainEqual(['rbacPreHandler', 'agency.customer_history.read']);
+      expect(checks(r), `${String(r.method)} ${r.url}`).toContainEqual(['rbacPreHandler', 'agency.customer_history.read']);
     }
+    const erase = family.find((r) => r.url === '/proxy/agency/customers/erase')!;
+    expect(checks(erase)).toContainEqual(['rbacPreHandler', 'agency.dnc.manage']);
   });
 });
 

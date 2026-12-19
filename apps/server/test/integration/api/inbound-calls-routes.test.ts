@@ -160,26 +160,29 @@ describe('the answered inbound call`s routes', () => {
     expect(JSON.stringify(rowsAudit)).not.toContain('secret note');
   });
 
-  it('a supervisor saves it on behalf; a suppress outcome lists the number at the campaign`s scope (dnc_entry.created)', async () => {
+  it('a supervisor saves it on behalf; a suppress outcome lists the number at the account`s scope, matched or not (SEC5, dnc_entry.created)', async () => {
     const c = await takenCall(agent(0));
     const saved = await call('POST', `/calls/${c.id}/disposition`, sup(), { code: 'do_not_call' });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.json()).toMatchObject({ call: { dispositioned_on_behalf: true, dispositioned_by_user_id: sup().id }, contact_state: 'suppressed' });
-    const { rows } = await q('SELECT campaign_id, account_id FROM dnc_entries WHERE phone_e164 = $1', [c.phone]);
-    expect(rows).toEqual([{ campaign_id: c.campaignId, account_id: null }]);
+    // The matched campaign is the mark's origin, so Insights still counts it there (0106).
+    const { rows } = await q('SELECT campaign_id, account_id, origin_campaign_id FROM dnc_entries WHERE phone_e164 = $1', [c.phone]);
+    expect(rows).toEqual([{ campaign_id: null, account_id: floor.account, origin_campaign_id: c.campaignId }]);
     expect((await audits('agency_inbound_call.dispositioned', c.id))[0]!.details).toEqual({ disposition_code: 'do_not_call', on_behalf: true });
     await drainAudits();
     const created = await q(`SELECT details FROM platform_audit_log WHERE action = 'dnc_entry.created' AND details->>'inbound_call_id' = $1`, [c.id]);
     expect(created.rows).toHaveLength(1);
+    expect(created.rows[0]!.details).toMatchObject({ scope: 'account' });
   });
 
-  it('Mark DNC: the matched campaign`s scope, else the account`s; audited', async () => {
+  it('Mark DNC: the account`s scope (SEC5); audited', async () => {
     const c = await takenCall(agent(0), { matched: false });
     const marked = await call('POST', `/calls/${c.id}/dnc`, agent(0), {});
     expect(marked.statusCode, marked.body).toBe(200);
     expect(marked.json()).toMatchObject({ call_id: c.id, phone_e164: c.phone, scope: 'account', dnc_recorded: true, contact_state: null });
-    const { rows } = await q('SELECT campaign_id, account_id FROM dnc_entries WHERE phone_e164 = $1', [c.phone]);
-    expect(rows).toEqual([{ campaign_id: null, account_id: floor.account }]);
+    // An unmatched caller has no campaign to count the mark under.
+    const { rows } = await q('SELECT campaign_id, account_id, origin_campaign_id FROM dnc_entries WHERE phone_e164 = $1', [c.phone]);
+    expect(rows).toEqual([{ campaign_id: null, account_id: floor.account, origin_campaign_id: null }]);
     expect((await audits('agency_inbound_call.dnc_marked', c.id))[0]!.details).toEqual({ scope: 'account', dnc_recorded: true });
   });
 

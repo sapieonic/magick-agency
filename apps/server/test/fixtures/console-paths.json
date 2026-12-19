@@ -1309,6 +1309,27 @@
     },
     {
       "method": "GET",
+      "path": "/super-admin/tenants/:id/retention",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "customer data retention (docs/security.md SEC100): the tenant's period, its own or the deployment's"
+    },
+    {
+      "method": "PUT",
+      "path": "/super-admin/tenants/:id/retention",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "customer data retention (SEC111): set the tenant's own period or follow the deployment's; audited in its transaction"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/tenants/:id/erasures",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "Erase this number across the tenant (SEC111): a customer's data deleted on request; audited in its transaction"
+    },
+    {
+      "method": "GET",
       "path": "/super-admin/tenants/:id/byoc-phone-numbers",
       "status": "not_served",
       "reason": "super-admin telephony providers / credentials / BYOC: not served (out of scope)"
@@ -3219,6 +3240,13 @@
       "source": "apps/console/src/api/customerHistory.ts",
       "status": "served",
       "reason": "customer history: one search's timeline as CSV, served by the public API layer at the console path (contracts api/agency/customer-history.ts, docs/customer-history.md)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/customers/erase",
+      "source": "apps/console/src/api/customerHistory.ts",
+      "status": "served",
+      "reason": "Erase this number: one search's number erased in the caller's accounts, served by the public API layer at the console path (contracts api/agency/customer-erasure.ts, docs/security.md SEC111)"
     },
     {
       "method": "GET",

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { superAdminMiddleware } from '../../auth/super-admin.middleware.js';
-import { recordSuperAdminAudit } from '../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../audit/super-admin-audit.js';
 import { telephonyProviderRepository } from '../../db/repositories/telephony-provider.repository.js';
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { PhoneNumberOtherTenantError, tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
@@ -218,7 +218,7 @@ export async function superAdminPhoneRoutes(
       { phoneNumberId: phoneNumber.id, phone: input.phone_number, telephonyCredentialId: credentialId },
       'Phone number created',
     );
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'create_phone_number',
@@ -311,7 +311,7 @@ export async function superAdminPhoneRoutes(
     if (phoneNumber.status === 'retired' || phoneNumber.status === 'deleted') await cascade(request, id, phoneNumber.status);
 
     log.info({ phoneNumberId: id }, 'Phone number updated');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'update_phone_number',
@@ -358,7 +358,7 @@ export async function superAdminPhoneRoutes(
     invalidateDialableCallerIds();
     await cascade(request, id, 'retired');
     log.info({ phoneNumberId: id }, 'Phone number retired');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'retire_phone_number',
@@ -391,7 +391,7 @@ export async function superAdminPhoneRoutes(
     }
 
     log.info({ phoneNumberId: id }, 'Phone number reactivated');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'reactivate_phone_number',
@@ -426,7 +426,7 @@ export async function superAdminPhoneRoutes(
     invalidateDialableCallerIds();
     await cascade(request, id, 'deleted');
     log.info({ phoneNumberId: id }, 'Phone number soft-deleted');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'delete_phone_number',
@@ -503,7 +503,7 @@ export async function superAdminPhoneRoutes(
     // moved, then retried) drops it from its dial pool at once. The whole cache is cleared.
     invalidateDialableCallerIds();
     log.info({ phoneNumberId: id, telephonyCredentialId: credentialId, tenantId: result.tenantId }, 'Phone number moved onto a tenant carrier account');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'pin_phone_number',
@@ -552,7 +552,7 @@ export async function superAdminPhoneRoutes(
       // an unassign drops them.
       invalidateDialableCallerIds();
       log.info({ phoneNumberId: id, tenantId: tenant_id }, 'Phone number assigned to tenant');
-      void recordSuperAdminAudit({
+      await writeSuperAdminAudit({
         admin_id: request.superAdmin!.id,
         admin_email: request.superAdmin!.email,
         action: 'assign_phone_number',
@@ -600,7 +600,7 @@ export async function superAdminPhoneRoutes(
     invalidateDialableCallerIds();
     await cascade(request, id, 'unassigned');
     log.info({ phoneNumberId: id, tenantId }, 'Phone number unassigned from tenant');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'unassign_phone_number',

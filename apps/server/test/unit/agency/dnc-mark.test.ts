@@ -151,6 +151,23 @@ describe('the write', () => {
     expect(mocks.insertMany).not.toHaveBeenCalled();
   });
 
+  it('SEC5: refuses an accountScope that is null or empty — an account mark never falls through to the tenant-wide row', async () => {
+    for (const accountScope of [null, '', 42] as unknown as string[]) {
+      const res = await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', accountScope });
+      expect(res, String(accountScope)).toMatchObject({ recorded: false, refused: 'invalid_dnc_scope', written: null });
+    }
+    expect(mocks.insertMany).not.toHaveBeenCalled();
+  });
+
+  it('SEC5: stores the origin campaign beside an account scope only, never beside a campaign or tenant-wide mark', async () => {
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', accountScope: ACCOUNT, originCampaignId: CAMPAIGN });
+    expect(mocks.insertMany.mock.calls[0]![0]).toMatchObject({ account_id: ACCOUNT, campaign_id: null, origin_campaign_id: CAMPAIGN });
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', campaignId: CAMPAIGN, originCampaignId: CAMPAIGN });
+    expect(mocks.insertMany.mock.calls[1]![0]).toMatchObject({ account_id: null, campaign_id: CAMPAIGN, origin_campaign_id: null });
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', originCampaignId: CAMPAIGN });
+    expect(mocks.insertMany.mock.calls[2]![0]).toMatchObject({ account_id: null, campaign_id: null, origin_campaign_id: null });
+  });
+
   it('tolerates an explicit account_id: null', async () => {
     const res = await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', accountId: null });
     expect(res.recorded).toBe(true);

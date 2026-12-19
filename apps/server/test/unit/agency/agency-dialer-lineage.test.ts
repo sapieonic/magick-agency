@@ -269,14 +269,14 @@ describe('More details follow the imports\' column order (AS20)', () => {
   const ROW = { ...COPIED_CONTACT, context: { Zone: 'North', 'Loan No': 'LN-1', Ab: 'x' } };
   const RETRY = { ...CAMPAIGN, root_campaign_id: 'camp-root' };
 
-  async function dialWith(dialer: AgencyDialer, campaign = RETRY) {
+  async function dialWith(dialer: AgencyDialer, campaign = RETRY, row = ROW, attemptId = 'att-1') {
     const stations = (dialer as any).stations as StationRegistry;
     const ws = fakeWs();
     await stations.attach({
       sessionId: 's1', campaignId: 'camp-child', tenantId: 't1', accountId: 'a1',
       agentUserId: 'user-1', ws: ws as any,
     });
-    await dialer.executeDial({ ...makeCmd(ROW), campaign });
+    await dialer.executeDial({ ...makeCmd(row), attemptId, campaign });
     return ws.sent.find((f) => f.event === 'reserved').attempt;
   }
 
@@ -299,7 +299,8 @@ describe('More details follow the imports\' column order (AS20)', () => {
     ingest.contextColumnOrder.mockResolvedValue(['Zone', 'Loan No', 'Ab']);
     const dialer = newDialer();
     await dialWith(dialer);
-    const second = await dialWith(dialer);
+    // Another customer: the first call is still live and holds its own number (SEC7).
+    const second = await dialWith(dialer, RETRY, { ...ROW, id: 'contact-2', phone_e164: '+919876543211' }, 'att-2');
     expect(ingest.contextColumnOrder).toHaveBeenCalledTimes(1);
     expect(second.facts.more.map((t: any) => t.column)).toEqual(['Zone', 'Loan No', 'Ab']);
   });

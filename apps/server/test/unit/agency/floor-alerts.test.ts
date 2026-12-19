@@ -8,7 +8,7 @@ import {
   workingState,
 } from '../../../src/agency/floor-alerts.js';
 import { StationDetachTimes } from '../../../src/agency/station-detach-times.js';
-import type { FloorAlertHelpRow, FloorAlertSessionRow } from '../../../src/db/repositories/agency.repository.js';
+import type { FloorAlertDncOverrideRow, FloorAlertHelpRow, FloorAlertSessionRow } from '../../../src/db/repositories/agency.repository.js';
 
 /**
  * The supervisors' alerts (agent station AS16; `agency/floor-alerts.ts`), pure: which conditions
@@ -157,6 +157,32 @@ describe('disconnected (BE-11)', () => {
     expect(build({
       sessions: [row], disconnectedSince: new Map([[S3, ago(30_000)]]), connected: new Map([[S3, false]]), callIds: new Map([[S3, 'call-9']]),
     })).toMatchObject([{ kind: 'disconnected', state: 'on_call', client_kind: 'mobile', call_id: 'call-9' }]);
+  });
+});
+
+describe('dnc_override (SEC4)', () => {
+  const override = (over: Partial<FloorAlertDncOverrideRow> = {}): FloorAlertDncOverrideRow => ({
+    call_id: 'call-1', session_id: S1, agent_user_id: 'agent-1', campaign_id: null, campaign_name: null,
+    dnc_entry_id: 'dnc-1', placed_at: ago(60_000), ...over,
+  });
+
+  it('one alert per soft-phone call placed through a DNC entry: id dnc_override:<call>, since the call was placed', () => {
+    const placed = ago(60_000);
+    expect(build({ dncOverrides: [override({ placed_at: placed })] })).toEqual([{
+      id: 'dnc_override:call-1', kind: 'dnc_override', session_id: S1, agent_user_id: 'agent-1',
+      campaign_id: null, campaign_name: null, since: placed.toISOString(), call_id: 'call-1', dnc_entry_id: 'dnc-1',
+    }]);
+  });
+
+  it('two overrides by the same agent are two alerts; the same rows read twice keep their ids', () => {
+    const rows = [override(), override({ call_id: 'call-2', placed_at: ago(30_000), campaign_id: 'c-1', campaign_name: 'Renewals' })];
+    const first = build({ dncOverrides: rows }).map((a) => a.id);
+    expect(first).toEqual(['dnc_override:call-1', 'dnc_override:call-2']);
+    expect(buildFloorAlerts({ help: [], sessions: [], disconnectedSince: new Map(), connected: new Map(), dncOverrides: rows, now: new Date(NOW.getTime() + 5_000) }).map((a) => a.id)).toEqual(first);
+  });
+
+  it('none passed, none raised', () => {
+    expect(build({})).toEqual([]);
   });
 });
 

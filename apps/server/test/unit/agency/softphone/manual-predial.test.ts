@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   assignedElsewhere,
+  dncOverrideAllowedBy,
   normalizeDialledNumber,
   pickRosterContact,
   runManualPredial,
@@ -21,6 +22,8 @@ import type { AgencyCampaignRecord, AgencyContactRecord } from '../../../../src/
 const NOW = new Date('2026-10-30T10:00:00Z'); // a Friday, 15:30 in Kolkata
 const AGENT = 'agent-1';
 const OTHER_AGENT = 'agent-2';
+/** SEC1: only a supervisor (or an agent the account allows) may override a DNC hit. */
+const SUPERVISOR = { userId: AGENT, supervise: true } as const;
 
 const tag = (over: Partial<AgencyCampaignRecord> = {}): AgencyCampaignRecord => ({
   id: 'camp-1', tenant_id: 't1', account_id: 'a1', name: 'Q4',
@@ -561,35 +564,73 @@ describe('DNC (SP1)', () => {
     expect(u.dnc.checkEntry).toHaveBeenCalledWith('t1', '+919811100001', { accountId: 'a1', everyCampaignOfAccount: true });
   });
 
-  it('untagged: a campaign-scoped hit refuses dnc_listed with that entry, and a note overrides it', async () => {
+  it('untagged: a supervisor gets dnc_listed with that entry for a campaign-scoped hit, and a note overrides it', async () => {
     const r = await runManualPredial(
-      input({ tag: null, accountNumbers: ['+15550000001'] }),
+      input({ tag: null, accountNumbers: ['+15550000001'], actor: SUPERVISOR }),
       deps({ dnc: { result: 'suppressed', entry: ENTRY } }),
     );
     expect(r.ok ? null : r.refusal).toMatchObject({ code: 'dnc_listed', entry: { id: 'dnc-1', scope: 'campaign' } });
     const o = await runManualPredial(
-      input({ tag: null, accountNumbers: ['+15550000001'], overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
+      input({ tag: null, accountNumbers: ['+15550000001'], actor: SUPERVISOR, overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
       deps({ dnc: { result: 'suppressed', entry: ENTRY } }),
     );
-    expect(o.ok && o.plan.dncOverride).toEqual({ note: 'The customer rang us asking to be called.', entryId: 'dnc-1' });
+    expect(o.ok && o.plan.dncOverride).toEqual({ note: 'The customer rang us asking to be called.', entryId: 'dnc-1', by: 'supervisor' });
     const down = await runManualPredial(
-      input({ tag: null, accountNumbers: ['+15550000001'], overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
+      input({ tag: null, accountNumbers: ['+15550000001'], actor: SUPERVISOR, overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
       deps({ dnc: { result: 'unavailable' } }),
     );
     expect(down.ok ? null : down.refusal.code).toBe('dnc_unavailable');
   });
 
-  it('a hit refuses with the entry; a DNC note overrides it and records the entry id', async () => {
-    const r = await runManualPredial(input(), deps({ dnc: { result: 'suppressed', entry: ENTRY } }));
+  it('a supervisor: a hit refuses with the entry; a DNC note overrides it and records the entry id', async () => {
+    const r = await runManualPredial(input({ actor: SUPERVISOR }), deps({ dnc: { result: 'suppressed', entry: ENTRY } }));
     expect(r.ok ? null : r.refusal).toEqual({
       code: 'dnc_listed',
       entry: { id: 'dnc-1', scope: 'campaign', reason: 'asked', created_at: '2026-10-01T00:00:00.000Z' },
     });
     const o = await runManualPredial(
-      input({ overrides: { dnc_note: ' The customer rang us asking to be called. ' } }),
+      input({ actor: SUPERVISOR, overrides: { dnc_note: ' The customer rang us asking to be called. ' } }),
       deps({ dnc: { result: 'suppressed', entry: ENTRY } }),
     );
-    expect(o.ok && o.plan.dncOverride).toEqual({ note: 'The customer rang us asking to be called.', entryId: 'dnc-1' });
+    expect(o.ok && o.plan.dncOverride).toEqual({ note: 'The customer rang us asking to be called.', entryId: 'dnc-1', by: 'supervisor' });
+  });
+
+  it('SEC1: an agent is refused dnc_override_not_allowed with the entry, with or without a note', async () => {
+    const bare = await runManualPredial(input(), deps({ dnc: { result: 'suppressed', entry: ENTRY } }));
+    expect(bare.ok ? null : bare.refusal).toEqual({
+      code: 'dnc_override_not_allowed',
+      entry: { id: 'dnc-1', scope: 'campaign', reason: 'asked', created_at: '2026-10-01T00:00:00.000Z' },
+    });
+    const noted = await runManualPredial(
+      input({ overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
+      deps({ dnc: { result: 'suppressed', entry: ENTRY } }),
+    );
+    expect(noted.ok ? null : noted.refusal.code).toBe('dnc_override_not_allowed');
+    const untagged = await runManualPredial(
+      input({ tag: null, accountNumbers: ['+15550000001'], overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
+      deps({ dnc: { result: 'suppressed', entry: ENTRY } }),
+    );
+    expect(untagged.ok ? null : untagged.refusal.code).toBe('dnc_override_not_allowed');
+  });
+
+  it('SEC1: with the account setting on, an agent gets dnc_listed and a note overrides it as the agent', async () => {
+    const settings = { ...SOFTPHONE_SETTINGS_DEFAULTS, agents_may_override_dnc: true };
+    const r = await runManualPredial(input({ settings }), deps({ dnc: { result: 'suppressed', entry: ENTRY } }));
+    expect(r.ok ? null : r.refusal.code).toBe('dnc_listed');
+    const o = await runManualPredial(
+      input({ settings, overrides: { dnc_note: 'The customer rang us asking to be called.' } }),
+      deps({ dnc: { result: 'suppressed', entry: ENTRY } }),
+    );
+    expect(o.ok && o.plan.dncOverride).toEqual({ note: 'The customer rang us asking to be called.', entryId: 'dnc-1', by: 'agent' });
+  });
+
+  it('SEC1: dncOverrideAllowedBy names the supervisor first, then the account setting, else nobody', () => {
+    const off = { ...SOFTPHONE_SETTINGS_DEFAULTS };
+    const on = { ...SOFTPHONE_SETTINGS_DEFAULTS, agents_may_override_dnc: true };
+    expect(dncOverrideAllowedBy(SUPERVISOR, off)).toBe('supervisor');
+    expect(dncOverrideAllowedBy(SUPERVISOR, on)).toBe('supervisor');
+    expect(dncOverrideAllowedBy({ supervise: false }, on)).toBe('agent');
+    expect(dncOverrideAllowedBy({ supervise: false }, off)).toBeNull();
   });
 
   it('a lookup failure refuses and is NOT overridable', async () => {

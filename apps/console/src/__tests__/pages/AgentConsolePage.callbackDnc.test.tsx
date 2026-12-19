@@ -474,24 +474,25 @@ describe('Don’t call again, with no outcome that stops calls (today’s mark)'
     expect(mocks.markContactDnc).not.toHaveBeenCalled();
   });
 
-  it('says who and what, for this work only, and that it cannot be undone', async () => {
+  it('says who and what, for every work of the account (SEC5), and that it cannot be undone', async () => {
     await onCallNoSuppress();
     press('d');
     const text = question()!.textContent ?? '';
     expect(text).toContain('Asha · +91 98200 41772');
     expect(text).toContain(STATION_COPY.stopCallingBody);
+    expect(text).toContain('any work in this account');
     // Never the wider, organisation-wide claim: that escalation is not on the station.
     expect(text).not.toContain('any campaign in this organisation');
   });
 
-  it('sends the campaign-scoped mark on Yes, and never offers the tenant-wide one, even to an owner', async () => {
+  it('sends the account-wide mark on Yes (SEC5), and never offers the tenant-wide one, even to an owner', async () => {
     await onCallNoSuppress();
     press('d');
     expect(screen.queryByRole('button', { name: /every campaign|whole organisation|all campaigns/i })).toBeNull();
     await act(async () => {
       fireEvent.click(yes());
     });
-    expect(mocks.markContactDnc).toHaveBeenCalledWith('att-1', { scope: 'campaign' }, 'tenant-1', 'account-1');
+    expect(mocks.markContactDnc).toHaveBeenCalledWith('att-1', { scope: 'account' }, 'tenant-1', 'account-1');
     expect(mocks.markContactDnc).toHaveBeenCalledTimes(1);
     // The question closes once the mark lands, and the result is said.
     expect(question()).toBeNull();

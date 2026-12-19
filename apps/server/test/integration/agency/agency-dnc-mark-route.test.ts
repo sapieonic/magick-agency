@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
-import { insertTenant, uuidFor } from '../setup/factories.js';
+import { insertAccount, insertTenant, uuidFor } from '../setup/factories.js';
 import { DEFAULTS as DB_DEFAULTS } from '../../../../../packages/db/test/integration/setup/factories.js';
 import {
   insertAgencyAttempt,
   insertAgencyCampaign,
   insertAgencyContact,
 } from './agency-factories.js';
+import { agencyInsightsReadRepository } from '../../../src/db/repositories/agency.repository.js';
 
 /*
  * Under decision B8 the DNC mark route writes the roster suppression, the optional disposition
@@ -191,6 +192,8 @@ describe('POST /api/v1/agency/attempts/:id/dnc (integration)', () => {
     await truncateAll();
     // `dnc_entries.tenant_id` references `tenants` (an FK that must be satisfied by seeding the tenant).
     await insertTenant({ id: TENANT });
+    // …and `dnc_entries.account_id` references `accounts`: the default mark is the account's (SEC5).
+    await insertAccount({ id: ACCOUNT, tenant_id: TENANT });
     flags.isEnabled.mockResolvedValue(true);
     app = Fastify({ logger: false });
     await app.register(async (scope) => agencyRoutes(scope, runtimeStub() as never), {
@@ -207,7 +210,7 @@ describe('POST /api/v1/agency/attempts/:id/dnc (integration)', () => {
 
   afterAll(closeTestPool);
 
-  it('defaults to campaign scope across HTTP, roster SQL and the dnc_entries row', async () => {
+  it('SEC5: defaults to account scope across HTTP, roster SQL and the dnc_entries row', async () => {
     const seeded = await seedAttempt();
 
     const response = await markDnc(seeded.attempt.id, {
@@ -232,16 +235,32 @@ describe('POST /api/v1/agency/attempts/:id/dnc (integration)', () => {
     expect(contacts.get(seeded.duplicate!.id)).toMatchObject({ state: 'suppressed', suppressed_reason: 'dnc' });
     expect(contacts.get(seeded.elsewhere!.id)).toMatchObject({ state: 'pending', suppressed_reason: null });
 
+    // The attempt's account, no campaign (SEC5: was the campaign under B8). The roster sweep
+    // above stays this campaign's; the dial-time check reads the row for every campaign of it.
     expect(await readDncEntries()).toEqual([{
       tenant_id: TENANT,
-      account_id: null,
-      campaign_id: seeded.campaign.id,
+      account_id: ACCOUNT,
+      campaign_id: null,
       phone_e164: PHONE,
       source: 'agent',
       reason: 'customer requested removal',
       added_by: AGENT_1,
     }]);
     expect(await readOutbox()).toEqual([]);
+
+    // Insights still counts the mark under the campaign it came from (SEC5, 0106's
+    // origin_campaign_id), and not under the account's other campaign.
+    const range = { tenantId: TENANT, from: new Date(Date.now() - 60_000), to: new Date(Date.now() + 60_000) };
+    expect(await agencyInsightsReadRepository.dncMarked({ ...range, campaignId: seeded.campaign.id }))
+      .toEqual([{ added_by: AGENT_1, count: 1 }]);
+    expect(await agencyInsightsReadRepository.dncMarked({ ...range, campaignId: seeded.elsewhere!.campaign_id })).toEqual([]);
+  });
+
+  it("an explicit scope 'campaign' still writes the campaign's row alone", async () => {
+    const seeded = await seedAttempt();
+    const response = await markDnc(seeded.attempt.id, { scope: 'campaign', agent_user_id: AGENT_1 });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await readDncEntries()).toEqual([expect.objectContaining({ account_id: null, campaign_id: seeded.campaign.id })]);
   });
 
   it('stores tenant scope without a campaign id while suppressing locally immediately', async () => {

@@ -119,6 +119,7 @@ describe('the call-fields editor', () => {
       analysis_profile_id: null,
       record_calls: true,
       default_caller_id: '+912248908888',
+      agents_may_override_dnc: true,
       updated_at: null,
     });
     expect(payloadFromDraft(draft)).toEqual({
@@ -127,6 +128,7 @@ describe('the call-fields editor', () => {
       analysis_profile_id: null,
       record_calls: true,
       default_caller_id: '+912248908888',
+      agents_may_override_dnc: true,
     });
     expect(validateSettingsDraft(draft)).toEqual({});
     const bad = { ...draft, catalog: [{ code: 'Bad Code', label: '' }] };
@@ -164,6 +166,11 @@ describe('refusal copy', () => {
     expect(SOFTPHONE_REFUSAL_COPY.wrong_session_kind).toMatch(/Close the soft phone, then open today’s work/);
     expect(SOFTPHONE_REFUSAL_COPY.call_not_found).toMatch(/Open the page again/);
     expect(SOFTPHONE_REFUSAL_COPY.fields_invalid).toMatch(/marked in Call details/);
+  });
+
+  it('SEC7: a customer another call is on says so, and when to try again', () => {
+    expect(refusalCopy({ code: 'customer_being_called', status: 409, message: 'x' }))
+      .toBe('This customer is being called right now. Try again when that call ends.');
   });
 
   it('a status change Redis did not take is not a call that was not placed', () => {

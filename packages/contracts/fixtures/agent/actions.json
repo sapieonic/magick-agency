@@ -53,7 +53,7 @@
     "updated_at": "2026-11-01T06:42:30.118Z"
   },
   "dnc_request": {
-    "scope": "campaign",
+    "scope": "account",
     "reason": "Customer asked not to be called about renewals."
   },
   "dnc_response": {

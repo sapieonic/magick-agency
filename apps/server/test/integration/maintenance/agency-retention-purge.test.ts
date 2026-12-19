@@ -18,7 +18,7 @@ const cfg = vi.hoisted(() => ({
   config: {
     server: { env: 'test' },
     retention: {
-      minDays: 30, agencyRetentionDays: undefined as number | undefined, agencyTranscriptRetentionDays: undefined as number | undefined,
+      minDays: 30, agencyRetentionDays: 3650, agencyTranscriptRetentionDays: undefined as number | undefined,
       agencyActionRunRetentionDays: 90,
     },
   },
@@ -36,8 +36,11 @@ describe('agency retention purge (integration)', () => {
   beforeAll(() => { initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 }); });
   beforeEach(async () => {
     await truncateAll();
-    cfg.config.retention.agencyRetentionDays = undefined;
+    // The longest period there is: a test that is about another step keeps every row (SEC100).
+    cfg.config.retention.agencyRetentionDays = 3650;
     cfg.config.retention.agencyTranscriptRetentionDays = undefined;
+    // The purge walks tenants from the tenants table: the factories' default tenant is one.
+    await insertTenant({ id: DEFAULTS.tenantId });
   });
   afterEach(() => undefined);
   afterAll(async () => { await closePool(); await closeTestPool(); });
@@ -132,7 +135,9 @@ describe('agency retention purge (integration)', () => {
       await client.query('SET LOCAL enable_seqscan = off');
       const cutoff = new Date(Date.now() - 85 * 86_400_000);
       for (const sql of [DELETE_OLD_CALL_STYLES_SQL, CALL_STYLE_COUNT_SQL]) {
-        const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, sql === CALL_STYLE_COUNT_SQL ? [cutoff] : [cutoff, 500]);
+        // The across-tenants parameters: the bound, no tenant with its own period, the deployment's cutoff.
+        const base = [cutoff, [], [], cutoff];
+        const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, sql === CALL_STYLE_COUNT_SQL ? base : [...base, 500]);
         const plan = rows.map((r) => r['QUERY PLAN']).join('\n');
         expect(plan, sql).toContain('idx_agency_call_style_started');
         expect(plan, sql).not.toMatch(/Seq Scan on agency_call_style/);
@@ -216,10 +221,13 @@ describe('agency retention purge (integration)', () => {
     expect((await pool.query(`SELECT 1 FROM dialer_analysis_jobs WHERE call_id = $1`, [call.id])).rows).toEqual([]);
   });
 
-  it('with no window configured nothing is deleted or nulled', async () => {
+  it('a call inside the period is kept, and so is its transcript with no transcript window (SEC100)', async () => {
+    // Was "with no window configured nothing is deleted": there is always a period now (180 days
+    // by default); the longest, 3650 days, keeps a call 3000 days old.
     const call = await insertWebrtcCall({ conversation_log: transcript('t'), call_analysis: analysis() });
     await age(call.id, 3000);
     const report = await runRetentionPurge();
+    expect(report.retention_days).toBe(3650);
     expect(report.tables).toEqual({});
     expect((await getTestPool().query(`SELECT conversation_log FROM agency_calls WHERE id = $1`, [call.id])).rows[0]!.conversation_log).not.toBeNull();
   });

@@ -21,6 +21,15 @@ void main() {
     expect(softphoneRefusalCopy[SoftphoneErrorCode.fieldsInvalid], contains('marked in Call details'));
   });
 
+  test('SEC1, SEC3: a DNC number an agent may not call says who must place it, and is not the override prompt', () {
+    expect(refusalCopy(body('dnc_override_not_allowed')), contains('Only a supervisor can call this number'));
+    expect(refusalCopy(body('dnc_override_limit_reached')), contains('Ask your supervisor to place this call'));
+  });
+
+  test('SEC7: a number another call is on says so and when to try again', () {
+    expect(refusalCopy(body('customer_being_called')), 'This customer is being called right now. Try again when that call ends.');
+  });
+
   test('contact assignment: a strict campaign’s contact of another agent, in the console’s words', () {
     expect(refusalCopy(body('contact_assigned_elsewhere')), 'This number belongs to another agent on this campaign.');
   });

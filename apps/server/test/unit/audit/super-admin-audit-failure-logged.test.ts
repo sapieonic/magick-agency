@@ -17,7 +17,7 @@ vi.mock('@magick-agency/db/repositories/super-admin-audit.repository', () => ({
   superAdminAuditRepository: { log: mocks.repoLog },
 }));
 
-import { recordSuperAdminAudit } from '../../../src/audit/super-admin-audit.js';
+import { recordSuperAdminAudit, SuperAdminAuditWriteError, writeSuperAdminAudit } from '../../../src/audit/super-admin-audit.js';
 
 const ENTRY = {
   admin_id: 'sa-1', admin_email: 'root@example.com',
@@ -63,6 +63,56 @@ describe('recordSuperAdminAudit', () => {
     for (const file of files) {
       const source = readFileSync(resolve(dir, file), 'utf8');
       expect(source, file).not.toMatch(/superAdminAuditRepository\.log\([\s\S]*?\}\)\.catch\(\(\) => \{\}\)/);
+    }
+  });
+});
+
+describe('writeSuperAdminAudit (SEC105): awaited, and the request fails when the row cannot be written', () => {
+  beforeEach(() => { vi.clearAllMocks(); });
+
+  it('writes the entry on the pool and resolves', async () => {
+    mocks.repoLog.mockResolvedValue(undefined);
+    await expect(writeSuperAdminAudit(ENTRY)).resolves.toBeUndefined();
+    expect(mocks.repoLog).toHaveBeenCalledTimes(1);
+    expect(mocks.repoLog).toHaveBeenCalledWith(ENTRY);
+  });
+
+  it('retries a failed pooled write and resolves when a retry lands', async () => {
+    mocks.repoLog.mockRejectedValueOnce(new Error('connection reset')).mockResolvedValue(undefined);
+    await expect(writeSuperAdminAudit(ENTRY)).resolves.toBeUndefined();
+    expect(mocks.repoLog).toHaveBeenCalledTimes(2);
+    expect(mocks.log.error).not.toHaveBeenCalled();
+  });
+
+  it('after its retries: logs the whole entry at ERROR and throws, so the route answers 500', async () => {
+    const err = new Error('database down');
+    mocks.repoLog.mockRejectedValue(err);
+    const write = writeSuperAdminAudit(ENTRY);
+    await expect(write).rejects.toBeInstanceOf(SuperAdminAuditWriteError);
+    await expect(write).rejects.toMatchObject({ statusCode: 500, action: 'revoke_membership' });
+    expect(mocks.repoLog).toHaveBeenCalledTimes(3);
+    expect(mocks.log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err, super_admin_audit_entry: ENTRY }),
+      expect.stringContaining('request fails'),
+    );
+  });
+
+  it('with a client: written on the caller\'s transaction, once, and its failure rejects (the caller rolls back)', async () => {
+    const client = { query: vi.fn() };
+    mocks.repoLog.mockResolvedValueOnce(undefined);
+    await writeSuperAdminAudit(ENTRY, { client });
+    expect(mocks.repoLog).toHaveBeenCalledWith(ENTRY, client);
+    mocks.repoLog.mockRejectedValueOnce(new Error('aborted'));
+    await expect(writeSuperAdminAudit(ENTRY, { client })).rejects.toThrow('aborted');
+    expect(mocks.repoLog).toHaveBeenCalledTimes(2);
+  });
+
+  it('every super-admin route writes through it, never fire-and-forget', () => {
+    const dir = resolve(__dirname, '../../../src/api/routes');
+    const files = (readdirSync(dir, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts'));
+    for (const file of files) {
+      const source = readFileSync(resolve(dir, file), 'utf8');
+      expect(source, file).not.toMatch(/recordSuperAdminAudit/);
     }
   });
 });

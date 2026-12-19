@@ -63,8 +63,11 @@
  *     as the tag's own dials check. Untagged: tenant, account, and a campaign-scoped
  *     entry of ANY campaign of the account (the default scope of an agent's station
  *     mark, which an untagged call would otherwise never meet). A hit is
- *     `dnc_listed` with the entry unless `dnc_note` overrides it; a lookup failure
- *     is `dnc_unavailable` and is NEVER overridable (fail closed, SP1).
+ *     `dnc_override_not_allowed` with the entry when the actor may not override it (SEC1:
+ *     not a supervisor, and the settings' `agents_may_override_dnc` off), note or no note;
+ *     else `dnc_listed` with the entry unless `dnc_note` overrides it. A lookup failure
+ *     is `dnc_unavailable` and is NEVER overridable (fail closed, SP1). The per-person cap on
+ *     overrides (SEC3) is counted in `placeCall`'s transaction, not here.
  *
  * Then what the dial uses: recording (the tag's `record_calls`, else the settings', under the
  * account's `allow_recording`: the bridge applies the same ceiling to the media leg, and the
@@ -105,8 +108,11 @@ export interface ManualDialPlan {
   callerId: string;
   /** The roster contact to claim (when `pending`) or link; null when untagged or no match. */
   contact: AgencyContactRecord | null;
-  /** SP1: the trimmed note and the entry it overrode. */
-  dncOverride: { note: string; entryId: string } | null;
+  /**
+   * SP1: the trimmed note and the entry it overrode; `by` is why the actor could (SEC1):
+   * `supervisor` (`agency.supervise`) or `agent` (the account lets agents override).
+   */
+  dncOverride: { note: string; entryId: string; by: DncOverrideAllowedBy } | null;
   /** SP2: the trimmed note. */
   hoursOverrideNote: string | null;
   /** SEC12: the zone the call's window and ceiling were read in, for the bridge's own ceiling check. */
@@ -174,6 +180,22 @@ export interface ManualPredialDeps {
 }
 
 type Refused = { ok: false; refusal: SoftphoneRefusal };
+
+/** SEC1: why an actor may call through a DNC entry. */
+export type DncOverrideAllowedBy = 'supervisor' | 'agent';
+
+/**
+ * SEC1 (docs/security.md §1.1): who may call a number on the DNC list from the soft phone. A
+ * supervisor (`agency.supervise`) always may; anyone else only while the account's soft-phone
+ * settings say agents may (`agents_may_override_dnc`, off by default). Null: nobody here may.
+ */
+export function dncOverrideAllowedBy(
+  actor: { supervise: boolean },
+  settings: Pick<AgencySoftphoneSettings, 'agents_may_override_dnc'>,
+): DncOverrideAllowedBy | null {
+  if (actor.supervise) return 'supervisor';
+  return settings.agents_may_override_dnc === true ? 'agent' : null;
+}
 
 /**
  * An override note: absent → null; out of bounds → the refusal; else the trimmed text.
@@ -397,21 +419,17 @@ export async function runManualPredial(
   if (dnc.result === 'unavailable') return { ok: false, refusal: { code: 'dnc_unavailable' } };
   if (dnc.result === 'unverifiable') return { ok: false, refusal: { code: 'invalid_number' } };
   if (dnc.result === 'suppressed') {
-    if (dncNote.note === null) {
-      return {
-        ok: false,
-        refusal: {
-          code: 'dnc_listed',
-          entry: {
-            id: dnc.entry.id,
-            scope: dnc.entry.scope,
-            reason: dnc.entry.reason,
-            created_at: dnc.entry.created_at.toISOString(),
-          },
-        },
-      };
-    }
-    dncOverride = { note: dncNote.note, entryId: dnc.entry.id };
+    const entry = {
+      id: dnc.entry.id,
+      scope: dnc.entry.scope,
+      reason: dnc.entry.reason,
+      created_at: dnc.entry.created_at.toISOString(),
+    };
+    // SEC1: an actor who may not override is told so, note or no note: a supervisor must call.
+    const by = dncOverrideAllowedBy(input.actor, input.settings);
+    if (by === null) return { ok: false, refusal: { code: 'dnc_override_not_allowed', entry } };
+    if (dncNote.note === null) return { ok: false, refusal: { code: 'dnc_listed', entry } };
+    dncOverride = { note: dncNote.note, entryId: dnc.entry.id, by };
   }
 
   return {

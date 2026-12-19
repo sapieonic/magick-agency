@@ -26,10 +26,15 @@ const dropAlert: AgencyFloorAlert = {
   state: 'available', client_kind: 'web', call_id: null,
 };
 
+const overrideAlert: AgencyFloorAlert = {
+  ...base, id: 'dnc_override:call-9', kind: 'dnc_override', since: '2026-11-20T10:29:00.000Z', call_id: 'call-9', dnc_entry_id: 'dnc-1',
+};
+
 describe('floorAlertText', () => {
   it('says each kind in plain words', () => {
     expect(floorAlertText(helpAlert(), AS_OF)).toBe('Ravi needs help');
     expect(floorAlertText(dropAlert, AS_OF)).toBe('Ravi is disconnected for under a minute');
+    expect(floorAlertText(overrideAlert, AS_OF)).toBe('Ravi called a number on the do-not-call list');
   });
 
   it('says how long a screen has been disconnected, from the alert’s since to the read’s as_of (BE-11)', () => {
@@ -60,6 +65,17 @@ describe('floorAlertItems', () => {
       expect.objectContaining({ id: 'disconnected:s-1:t', kind: 'disconnected', text: 'Ravi is disconnected for under a minute' }),
       expect.objectContaining({ id: 'help:s-1:t', kind: 'help', text: 'Ravi needs help' }),
     ]);
+  });
+});
+
+describe('a DNC override (SEC4)', () => {
+  it('is kept, keyed by its id, and leads to the call; the other kinds lead to Live floor', () => {
+    const [override, drop] = floorAlertItems([overrideAlert, dropAlert], AS_OF);
+    expect(override).toEqual({
+      id: 'dnc_override:call-9', kind: 'dnc_override', text: 'Ravi called a number on the do-not-call list',
+      chimeKey: 'dnc_override:call-9', href: '/agency/softphone/calls/call-9',
+    });
+    expect(drop!.href).toBeNull();
   });
 });
 

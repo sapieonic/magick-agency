@@ -151,8 +151,9 @@ describe('agent station: My day (BE-1) and the supervisor alerts (AS16)', () => 
   });
 
   it('declares the alert kinds and the disconnected threshold (SNAPSHOT)', () => {
-    expect([...AgencyApi.AGENCY_FLOOR_ALERT_KINDS]).toEqual(['help', 'break_over', 'disconnected']);
+    expect([...AgencyApi.AGENCY_FLOOR_ALERT_KINDS]).toEqual(['help', 'break_over', 'disconnected', 'dnc_override']);
     expect(AgencyApi.AGENCY_FLOOR_DISCONNECTED_ALERT_AFTER_MS).toBe(20_000);
+    expect(AgencyApi.AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS).toBe(30 * 60_000);
     // The union is discriminated by exactly the listed kinds.
     const kinds: Equals<AgencyApi.AgencyFloorAlert['kind'], (typeof AgencyApi.AGENCY_FLOOR_ALERT_KINDS)[number]> = true;
     // A help alert carries the floor's own request, `state_at_raise` included.

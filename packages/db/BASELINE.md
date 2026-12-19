@@ -112,7 +112,7 @@ Columns: `id`, `call_id`, `tenant_id`, `event_type`, `event_category`, `severity
 
 **`dnc_entries`**. The DNC list, scoped to a tenant, an account or a campaign (decision B8).
 
-Columns: `id`, `tenant_id`, `account_id`, `campaign_id`, `phone_e164`, `source`, `reason`, `added_by`, `created_at`.
+Columns: `id`, `tenant_id`, `account_id`, `campaign_id`, `phone_e164`, `source`, `reason`, `added_by`, `created_at`; 0106 adds `origin_campaign_id`.
 
 **`agency_ingest_jobs`**. CSV roster ingest jobs: the S3 object, column mapping, progress counters, rejected-rows export, status and errors. 0007 adds `dedupe_column` (the column whose value marks a duplicate row; see below), superseded by 0031's `dedupe_columns` (up to three columns combined).
 
@@ -2439,6 +2439,30 @@ existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
 
+### 0105 — `migrations/0105_softphone_dnc_override_policy.sql`
+
+Who may call a do-not-call number from the soft phone (docs/security.md §1.1, SEC1–SEC4).
+**`agents_may_override_dnc`** `BOOLEAN NOT NULL DEFAULT false` on `agency_softphone_settings`: off,
+only a supervisor (`agency.supervise`) may call a DNC-listed number with an override note.
+**`idx_agency_manual_calls_dnc_override`** on `agency_manual_calls (tenant_id, account_id,
+created_at DESC) WHERE dnc_override_entry_id IS NOT NULL`: the per-person daily cap (SEC3) and the
+supervisors' `dnc_override` alerts (SEC4). The column add is catalog-only; the index is
+`IF NOT EXISTS` (build it `CONCURRENTLY` first on a large table). Both after
+`SET LOCAL lock_timeout = '10s'`. **Down** drops the index and the column. **Tests**:
+`test/integration/db/softphone-dnc-override-policy-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0106 — `migrations/0106_dnc_entry_origin_campaign.sql`
+
+The campaign an agent's account-wide Do Not Call mark came from (docs/security.md §1.1, SEC5).
+**`origin_campaign_id`** `UUID NULL` on `dnc_entries`, no default and no foreign key: SEC5 writes an
+agent's mark for the account (`campaign_id` NULL), so Insights' "Do Not Call marks" of a campaign
+(`dncMarkedStatement`) also counts the rows whose origin is that campaign. A count, never a scope:
+the dial-time check and `uq_dnc_scope` ignore it, and the DNC routes never answer with it (the
+repository names its columns). Catalog-only, after `SET LOCAL lock_timeout = '10s'`. **Down** drops
+the column. **Tests**: `test/integration/db/dnc-entry-origin-campaign-migration.test.ts` and the
+down → up suite in `baseline-down-up.test.ts`.
+
 ### 0109 — `migrations/0109_tenant_dialling_policy.sql`
 
 A tenant's dialling policy, set by a super admin (docs/security.md §1.2, SEC10–SEC19). **`tenant_dialling_policy`**,
@@ -2510,6 +2534,73 @@ suite in `baseline-down-up.test.ts`.
 Validates 0123's CHECK in its own transaction (0024 / 0025's split), under SHARE UPDATE EXCLUSIVE;
 every older row holds the default, so it cannot fail. **Down** is a no-op (0123's Down drops it).
 **Tests**: as 0123.
+
+### 0125 — `migrations/0125_dnc_entry_removals.sql`
+
+A removed DNC entry is kept, not deleted (docs/security.md SEC101). **`dnc_entry_removals`**: the
+removed `dnc_entries` row copied whole under its own id (`id` PK, `tenant_id` → `tenants` CASCADE,
+`account_id` → `accounts` CASCADE, `campaign_id` without FK like the entry's), plus `deleted_at`
+(default now()), `deleted_by_user_id` (no FK: the record outlives the user) and `deleted_via`
+(`ck_dnc_entry_removals_via`: `dnc_page` or `erasure`). Indexes `idx_dnc_entry_removals_deleted
+(tenant_id, deleted_at)` for the retention purge and `idx_dnc_entry_removals_phone (tenant_id,
+phone_e164)` for an erasure. The removal is one statement (`WITH gone AS (DELETE … RETURNING *)
+INSERT … SELECT FROM gone`) in the transaction that writes its audit row. Every read of the block
+list keeps reading `dnc_entries` only, so a removed entry is absent everywhere with no read path
+changed, `uq_dnc_scope` keeps one live row per scope and number, and re-adding is an ordinary
+insert. A new empty table after `SET LOCAL lock_timeout = '10s'`. **Down** drops the table.
+**Tests**: `test/integration/db/dnc-entry-removals-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0126 — `migrations/0126_data_retention.sql`
+
+Customer data is kept for a period, then purged (docs/security.md SEC100, SEC103, SEC107).
+**`tenant_data_retention`**: a super-admin's period for one tenant (`tenant_id` PK → `tenants`
+CASCADE, `retention_days` with `ck_tenant_data_retention_days` 1–3650, `updated_by` →
+`super_admins` SET NULL, `updated_at`); no row means the deployment's `AGENCY_RETENTION_DAYS`
+(default 180). The route also holds a period at or above `RETENTION_MIN_DAYS`, a config value the
+database cannot see. **`agency_insights_mark_attempt_buckets()`** is replaced: its DELETE arm no
+longer marks buckets dirty in a transaction that has set `magick.retention_purge` to `on`
+(`SET LOCAL`, the purge and an erasure), so a campaign's Insights history (counts, no customer
+data) survives the purge of its attempts; every other delete, insert and update marks as 0012's
+did. A later migration that marks every bucket dirty (as 0074 did) would rebuild purged buckets
+as empty: it must leave out buckets older than the longest retention period.
+**`idx_agency_dnc_outbox_settled (tenant_id, updated_at) WHERE status IN ('landed','abandoned')`**:
+the purge's walk of a tenant's settled outbox rows. A new table, a function replaced (no table
+lock) and a small table's index, after `SET LOCAL lock_timeout = '10s'`. **Down** drops the index,
+puts 0012's function back and drops the table. **Tests**:
+`test/integration/db/data-retention-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0127 — `migrations/0127_dnc_source_erasure.sql`
+
+A Do Not Call entry an erasure writes says so (docs/security.md SEC113). **`ck_dnc_entries_source`**
+is replaced: 0001's four values (`agent`, `import`, `api`, `regulator`) plus `erasure`, added NOT
+VALID (every existing row already holds one of the four). The API's `POST /dnc` still accepts only
+the four (`DNC_WRITABLE_SOURCES`): `erasure` is written only by "Erase this number". DROP and ADD
+CONSTRAINT with no scan, after `SET LOCAL lock_timeout = '10s'`. **Down** puts the four-value CHECK
+back, NOT VALID, so a row an erasure wrote does not fail it. **Tests**:
+`test/integration/db/dnc-source-erasure-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
+### 0128 — `migrations/0128_dnc_source_erasure_validate.sql`
+
+Validates 0127's `ck_dnc_entries_source` in its own transaction (0041 / 0044's split):
+`VALIDATE CONSTRAINT` scans `dnc_entries` under SHARE UPDATE EXCLUSIVE, which blocks no reads or
+writes. **Down** is a no-op (0127's Down replaces the CHECK). **Tests**: as 0127.
+
+### 0129 — `migrations/0129_calls_destination_index.sql`
+
+An erasure finds every call record to the number (docs/security.md SEC112).
+**`idx_agency_calls_destination (tenant_id, destination_phone)`**: most of a number's call records
+are reached from the attempt, soft-phone call or inbound call that names them, but a record a
+process wrote before it stamped its attempt is named by nothing; its `destination_phone` is the
+customer's number. Without the index that read is a scan of the tenant's call history. `CREATE
+INDEX IF NOT EXISTS` (a large deployment builds it CONCURRENTLY before the deploy, `db-hygiene.md`
+§2) and the invalid-index check of 0072, after `SET LOCAL lock_timeout = '10s'`. **Down** drops it.
+**Tests**: `test/integration/db/calls-destination-index-migration.test.ts` (definition, the plan
+uses it, the invalid-index refusal, down → up) and the down → up suite in `baseline-down-up.test.ts`;
+the erasure's own statement is EXPLAINed in
+`apps/server/test/integration/maintenance/customer-erasure.test.ts`.
 
 ## Tests
 

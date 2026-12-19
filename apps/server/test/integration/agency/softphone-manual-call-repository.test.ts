@@ -175,6 +175,57 @@ describe('AgencyManualCallRepository (integration)', () => {
     });
   });
 
+  // ── the DNC override cap (SEC3) ───────────────────────────────────────────
+
+  describe('lockAndCountDncOverrides (SEC3)', () => {
+    const DAY = 24 * 60 * MIN;
+
+    it('counts only this person\'s overrides in this account since the given instant', async () => {
+      const agent = randomUUID();
+      const session = await insertSoftphoneSession({ agent_user_id: agent });
+      const settled = { state: 'ended', ended_at: new Date(), settled_at: new Date() };
+      await insertManualCall(session, { ...settled, dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.', created_at: new Date(Date.now() - 60 * MIN) });
+      await insertManualCall(session, { ...settled, dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.', created_at: new Date(Date.now() - 2 * MIN) });
+      await insertManualCall(session, { ...settled, dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.', created_at: new Date(Date.now() - DAY - MIN) });
+      await insertManualCall(session, { ...settled }); // no override
+      const colleague = await insertSoftphoneSession();
+      await insertManualCall(colleague, { ...settled, dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.' });
+      const elsewhere = await insertSoftphoneSession({ account_id: OTHER_ACCOUNT, agent_user_id: agent, left_at: new Date() });
+      await insertManualCall(elsewhere, { ...settled, dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.' });
+
+      const since = new Date(Date.now() - DAY);
+      const n = await withTransaction((client) => repo.lockAndCountDncOverrides({ ...SCOPE, agentUserId: agent, since }, { client }), { pool: getTestPool() });
+      expect(n).toBe(2);
+    });
+
+    it('under concurrency the cap holds: six racing override dials by one person with four used, exactly one more lands', async () => {
+      // FALSIFIED: without the advisory lock every racer counts 4 and inserts, and this reds.
+      const agent = randomUUID();
+      const old = await insertSoftphoneSession({ agent_user_id: agent });
+      const settled = { state: 'ended', ended_at: new Date(), settled_at: new Date() };
+      for (let i = 0; i < 4; i++) {
+        await insertManualCall(old, { ...settled, dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.' });
+      }
+      // One live session per person per tenant (uq_agency_agent_live_tenant): the racers stand on
+      // rows that have left, which `create` does not read; the lock is per person, not per session.
+      const sessions = await Promise.all(Array.from({ length: 6 }, () => insertSoftphoneSession({ agent_user_id: agent, left_at: new Date() })));
+      const since = new Date(Date.now() - DAY);
+      const placed = await Promise.all(sessions.map((session) => withTransaction(async (client) => {
+        const used = await repo.lockAndCountDncOverrides({ ...SCOPE, agentUserId: agent, since }, { client });
+        if (used >= 5) return false;
+        await client.query('SELECT pg_sleep(0.05)'); // widen the window a missing lock would lose
+        const created = await repo.create(createInput(session as Session, {
+          dncOverride: { note: 'The customer asked us to call today.', entryId: randomUUID() },
+        }), { client });
+        return created.ok;
+      }, { pool: getTestPool() })));
+      expect(placed.filter(Boolean)).toHaveLength(1);
+      const { rows } = await getTestPool().query(
+        'SELECT count(*)::int AS n FROM agency_manual_calls WHERE agent_user_id = $1 AND dnc_override_entry_id IS NOT NULL', [agent]);
+      expect(rows[0].n).toBe(5);
+    });
+  });
+
   // ── lifecycle ─────────────────────────────────────────────────────────────
 
   describe('advanceState', () => {

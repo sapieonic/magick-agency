@@ -18,41 +18,41 @@ const log = createChildLogger({ component: 'agency-dnc-mark' });
  *
  * Every decision below is about the customer.
  *
- * ── The mark is CAMPAIGN-SCOPED BY DEFAULT ───────────────────────────────────
+ * ── The mark is ACCOUNT-SCOPED BY DEFAULT (SEC5, docs/security.md §1.1) ─────
  *
- * A customer who asked one campaign to stop must not be removed from campaigns
- * they have never heard from. So the default is campaign-scoped: the caller passes
- * `campaignId` and the row is written `account_id IS NULL, campaign_id = <id>`.
- * The dial-time check ({@link DncRegistry.check}) widens by scope, so a campaign
- * row stops that campaign dialing the number and nobody else.
+ * B8 made an agent's mark campaign-scoped by default; SEC5 supersedes that. A
+ * customer who asks not to be called means us, not one campaign, and a
+ * campaign-only row left every other campaign of the account free to ring them.
+ * So every agent surface (the station's mark and its suppress outcomes, the soft
+ * phone, inbound) passes {@link DncMarkRequest.accountScope}, the account the call
+ * belongs to, and the row is written `account_id = <id>, campaign_id IS NULL`.
+ * The dial-time check ({@link DncRegistry.check}) widens by scope, so the row
+ * stops every campaign of that account dialling the number.
+ *
+ * A campaign-scoped row (`campaignId`, `account_id IS NULL, campaign_id = <id>`)
+ * is still written when the station's request asks for `scope: 'campaign'`
+ * explicitly (an older agent app, an API caller).
  *
  * ── …and the tenant-wide ESCALATION is still reachable, deliberately ─────────
  *
- * `campaignId` is OPTIONAL, and omitting it writes the tenant-wide row
+ * Omitting both `campaignId` and `accountScope` writes the tenant-wide row
  * (`account_id IS NULL AND campaign_id IS NULL`): the number is blocked in every
- * campaign the tenant runs, now and in future. The console offers that under a
- * permission and labels it "any campaign, forever"; the promise and the write have
- * to be the same thing. Which of the two happens is decided ONCE, at the route,
- * from the request's `scope` (absent ⇒ `campaign`, the narrower).
+ * campaign the tenant runs, now and in future. The station's route allows it only
+ * under `agency.dnc.manage` on a membership of the whole organisation (DS3); the
+ * promise and the write have to be the same thing. Which scope happens is decided
+ * ONCE, at the route, from the request's `scope` (absent ⇒ `account`, SEC5).
  *
- * ── The account scope belongs to ONE caller: the soft phone's untagged call ───
+ * ── The account is named by the SERVER, through `accountScope` only ─────────
  *
- * A station mark is a campaign or a tenant mark, and a caller that supplies an
- * `accountId` is REFUSED (`refused: 'invalid_dnc_scope'`, which the route maps to
- * its 400 of the same name): the station has no account affordance, and writing
- * one from there would look correct on the list while meaning something the agent
- * never said.
- *
- * The soft phone's mark on a call logged to NO campaign (Mark DNC, or a `suppress`
- * outcome; docs/softphone.md §4.1 step 7, §6) has no campaign to scope to, and a
- * tenant-wide row would be an escalation the station keeps behind
- * `agency.dnc.manage` — which an agent does not hold. So that path, and only that
- * path, passes {@link DncMarkRequest.accountScope}: the account the call belongs to,
- * written `account_id = <id>, campaign_id IS NULL`. It is the scope the untagged
- * pre-dial reads, and every campaign dial of that account reads it too
- * (`findSuppressed` widens by account). A separate, explicitly named field rather
- * than lifting the `accountId` refusal, so the station's guard stays exactly as it
- * was. `accountScope` together with a `campaignId` is refused: one scope per mark.
+ * A caller that supplies an `accountId` is REFUSED (`refused: 'invalid_dnc_scope'`,
+ * which the route maps to its 400 of the same name): the account a mark covers is
+ * always the one the server resolved the call to, passed as
+ * {@link DncMarkRequest.accountScope}, never a field a client could set. It is the
+ * scope the untagged soft-phone pre-dial reads, and every campaign dial of that
+ * account reads it too (`findSuppressed` widens by account). `accountScope` together
+ * with a `campaignId` is refused (one scope per mark), and so is an `accountScope`
+ * that is not a non-empty string: a row with no account and no campaign is the
+ * tenant-wide escalation, which an empty account must never become (SEC5).
  *
  * The reserved nil UUID (`SCOPE_SENTINEL`) is refused as a campaign or account id
  * for the reason `dncScopeUuid` documents: it is the value `uq_dnc_scope`
@@ -94,22 +94,31 @@ export interface DncMarkRequest {
    * could not find out. It omits it because the request asked for `scope:
    * 'tenant'`. The route defaults an ABSENT `scope` to `'campaign'`, so ignorance
    * still narrows rather than escalates. Do not make this required without moving
-   * the escalation somewhere else first.
+   * the escalation somewhere else first. (Since SEC5 the route's absent `scope` is
+   * `'account'`, {@link accountScope}; this field is the explicit `'campaign'` mark.)
    */
   campaignId?: string;
   /**
    * NOT SUPPORTED on this path — see the module header. Present only so a caller
    * that tries to pass one is refused with `invalid_dnc_scope` rather than having
    * the field silently dropped (the failure class this module exists to avoid).
-   * The soft phone's account-scoped mark is {@link accountScope}.
+   * The account-scoped mark is {@link accountScope}.
    */
   accountId?: string | null;
   /**
-   * The soft phone's mark on an UNTAGGED call, and nothing else: the account the call
-   * belongs to (the module header). Writes `account_id = <id>, campaign_id IS NULL`.
-   * Refused with a `campaignId` beside it, or as the nil UUID.
+   * The account the marked call belongs to, as the server resolved it (the module header;
+   * every agent surface's default since SEC5). Writes `account_id = <id>, campaign_id IS NULL`.
+   * Refused with a `campaignId` beside it, as the nil UUID, or when not a non-empty string.
    */
   accountScope?: string;
+  /**
+   * With {@link accountScope} only: the campaign whose call the account-wide mark came from
+   * (SEC5), stored as `dnc_entries.origin_campaign_id` (0106) so Insights still counts the mark
+   * under that campaign. A count, never a scope: the dial-time check does not read it. Ignored on
+   * a campaign or tenant-wide mark. Not written when the account already held the number (the
+   * existing row is kept as it is).
+   */
+  originCampaignId?: string;
   /** As stored on the roster row; normalized here, never trusted as-is. */
   phoneE164: string;
   /** Free text, stored on the entry. */
@@ -168,8 +177,8 @@ export interface DncMarkDeps {
 
 /**
  * Record a DNC entry, at the scope the request states — campaign-scoped when
- * `req.campaignId` is present, account-scoped when `req.accountScope` is (the soft
- * phone's untagged call only), tenant-wide when neither is. One transaction. See
+ * `req.campaignId` is present, account-scoped when `req.accountScope` is (every
+ * agent surface's default, SEC5), tenant-wide when neither is. One transaction. See
  * the module header for what happens on failure.
  */
 export async function markDnc(
@@ -179,11 +188,17 @@ export async function markDnc(
   if (
     (req.accountId !== undefined && req.accountId !== null) ||
     req.campaignId === SCOPE_SENTINEL ||
-    (req.accountScope !== undefined && (req.campaignId !== undefined || req.accountScope === SCOPE_SENTINEL))
+    (req.accountScope !== undefined && (
+      req.campaignId !== undefined
+      || req.accountScope === SCOPE_SENTINEL
+      // SEC5: a null or empty account must never fall through to the tenant-wide row.
+      || typeof req.accountScope !== 'string'
+      || req.accountScope === ''
+    ))
   ) {
     log.warn(
       { tenantId: req.tenantId, campaignId: req.campaignId, accountScoped: req.accountId != null || req.accountScope !== undefined },
-      'DNC mark refused: a station mark is campaign-scoped or tenant-wide, and only the soft phone\'s untagged mark is account-scoped',
+      'DNC mark refused: an account mark names its account through accountScope alone, one scope per mark',
     );
     return {
       recorded: false, alreadyPresent: false, phoneE164: null, written: null,
@@ -207,12 +222,14 @@ export async function markDnc(
     const { results } = await dncRepository.insertMany(
       {
         tenant_id: req.tenantId,
-        // NULL unless this is the soft phone's untagged mark (`accountScope`).
+        // NULL unless this is an account-scoped mark (`accountScope`, SEC5).
         account_id: req.accountScope ?? null,
         // `?? null` stores the SCOPE, it does not paper over a missing value: an
         // absent `campaignId` is a tenant-wide escalation, and NULL is how the row
         // says so.
         campaign_id: req.campaignId ?? null,
+        // SEC5: Insights' count of the campaign's marks; only beside an account scope.
+        origin_campaign_id: req.accountScope !== undefined ? req.originCampaignId ?? null : null,
         source: 'agent',
         reason: req.reason ?? null,
         added_by: req.addedBy ?? null,

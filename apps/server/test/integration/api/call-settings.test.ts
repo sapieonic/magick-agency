@@ -783,10 +783,10 @@ describe('Do Not Call from a call that is only filed under a campaign (CL6)', ()
     expect(mark.json()).toMatchObject({ scope: 'account', dnc_recorded: true });
     expect(await dnc(marked.phone)).toEqual([{ campaign_id: null, account_id: floor.account }]);
 
-    // A caller on the campaign's own list still stops that campaign alone.
+    // A caller on the campaign's own list: the account's too since SEC5 (was that campaign alone).
     const matched = await takenCall(agent(0), { match: true });
     expect((await request('POST', `/inbound/calls/${matched.id}/disposition`, agent(0), { code: 'do_not_call' })).statusCode).toBe(200);
-    expect(await dnc(matched.phone)).toEqual([{ campaign_id: staffed, account_id: null }]);
+    expect(await dnc(matched.phone)).toEqual([{ campaign_id: null, account_id: floor.account }]);
   });
 });
 

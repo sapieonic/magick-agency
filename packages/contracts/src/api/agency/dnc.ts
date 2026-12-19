@@ -14,17 +14,24 @@ import type { AgencyDncEntryScope } from '../../agency/softphone';
  * How a number got onto the list: `dnc_entries.source`, mirroring
  * `ck_dnc_entries_source`. The server's validators build their `z.enum` from it.
  */
-export const DNC_SOURCES = ['agent', 'import', 'api', 'regulator'] as const;
+export const DNC_SOURCES = ['agent', 'import', 'api', 'regulator', 'erasure'] as const;
 
 /** One of {@link DNC_SOURCES}. */
 export type DncSource = (typeof DNC_SOURCES)[number];
 
-/** Labels for the four sources. `agent` is the one an operator will see most. */
+/**
+ * The sources a `POST /dnc` may name. `erasure` is not one: only an erasure ("Erase this
+ * number", docs/security.md SEC113) writes it, so an entry that says so always is one.
+ */
+export const DNC_WRITABLE_SOURCES = ['agent', 'import', 'api', 'regulator'] as const satisfies readonly DncSource[];
+
+/** Labels for the sources. `agent` is the one an operator will see most. */
 export const DNC_SOURCE_LABELS: Record<DncSource, string> = {
   agent: 'Marked by an agent',
   import: 'Imported',
   api: 'Added via API',
   regulator: 'Regulator list',
+  erasure: 'Data erased on request',
 };
 
 /**

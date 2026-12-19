@@ -7,6 +7,7 @@ import {
   TENANT_ACCESS_REASONS,
   type StoredTenantAccessLevel,
 } from '@magick-agency/contracts/api/platform/tenant-access';
+import { DATA_RETENTION_MAX_DAYS } from '@magick-agency/contracts/api/platform/super-admin';
 import {
   DIALLING_POLICY_MAX_CALLING_CODES,
   DIALLING_POLICY_REASON_MAX,
@@ -271,3 +272,17 @@ export const updateTenantDiallingPolicySchema = z
     (b) => b.calling_ceiling !== undefined || b.allowed_calling_codes !== undefined || b.max_abandonment_ceiling_pct !== undefined,
     { message: 'Change at least one of calling_ceiling, allowed_calling_codes, max_abandonment_ceiling_pct' },
   );
+
+/**
+ * `PUT /super-admin/tenants/:id/retention` (`SetTenantRetentionBody`, docs/security.md SEC111): whole
+ * days up to `DATA_RETENTION_MAX_DAYS`, or null to follow the deployment's period. The floor
+ * (`RETENTION_MIN_DAYS`) is config, so the route checks it.
+ */
+export const setTenantRetentionSchema = z.object({
+  retention_days: z.union([z.number().int().min(1).max(DATA_RETENTION_MAX_DAYS), z.null()]),
+}).strict();
+
+/** `POST /super-admin/tenants/:id/erasures` (`SuperAdminCustomerErasureRequest`): an E.164 number. */
+export const superAdminErasureSchema = z.object({
+  phone_e164: z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'phone_e164 must be an E.164 number: + and 8 to 15 digits'),
+}).strict();

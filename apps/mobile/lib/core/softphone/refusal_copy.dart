@@ -22,12 +22,22 @@ const Map<SoftphoneErrorCode, String> softphoneRefusalCopy = {
   SoftphoneErrorCode.campaignNotTaggable:
       'You can’t log calls to that campaign. Pick another, or don’t log this call.',
   SoftphoneErrorCode.dncListed: 'This number is on the Do Not Call list.',
+  // SEC1: only a supervisor may call a listed number, unless the account lets agents.
+  SoftphoneErrorCode.dncOverrideNotAllowed:
+      'This customer asked us not to call them. Only a supervisor can call this number. '
+      'Ask your supervisor to place the call.',
+  // SEC3: the cap on overrides per person per day.
+  SoftphoneErrorCode.dncOverrideLimitReached:
+      'You have called the most numbers on the Do Not Call list allowed in a day. '
+      'Ask your supervisor to place this call.',
   SoftphoneErrorCode.dncUnavailable:
       'We couldn’t check the Do Not Call list just now, so the call wasn’t placed. Try again in a moment.',
   SoftphoneErrorCode.outsideCallingHours: 'This campaign is outside its calling hours.',
   SoftphoneErrorCode.overrideNoteInvalid: 'The note needs 10 to 500 characters.',
   SoftphoneErrorCode.contactInFlight:
       'The campaign is calling this customer right now. Wait for that call to finish, then try again.',
+  // SEC7: one number, one dial at a time.
+  SoftphoneErrorCode.customerBeingCalled: 'This customer is being called right now. Try again when that call ends.',
   SoftphoneErrorCode.sessionOnCampaign: 'You’re still at a campaign station.',
   SoftphoneErrorCode.sessionOnSoftphone: 'You’re on the soft phone. Close it before joining a campaign.',
   SoftphoneErrorCode.sessionNotFound: 'Your soft-phone session has ended. Open the soft phone again to make calls.',

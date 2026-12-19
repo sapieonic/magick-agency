@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { defaultPhoneCountryCode, E164_REGEX } from '../utils/phone-normalizer.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { parseSearchNumber, resolveSearchCountry } from '@magick-agency/domain/customer-search-number';
@@ -214,7 +215,11 @@ export class DncService {
    * pointless round-trip storm. The collapsed copies report the same outcome as
    * the first, which is what the operator means by "these 400 rows".
    */
-  async add(request: DncAddRequest): Promise<DncAddSummary> {
+  /**
+   * `opts.client` joins the caller's transaction (the route writes the add's audit row beside it,
+   * SEC104): the rows and their audit row commit together.
+   */
+  async add(request: DncAddRequest, opts: { client?: PoolClient } = {}): Promise<DncAddSummary> {
     /**
      * Two passes, because the write is one transaction.
      *
@@ -248,7 +253,7 @@ export class DncService {
             added_by: request.addedBy ?? null,
             phones: distinct,
             ...(request.coverAccountId !== undefined ? { coverage: { accountId: request.coverAccountId } } : {}),
-          })
+          }, opts.client ? { client: opts.client } : {})
         : { results: [] };
 
     const byPhone = new Map(written.results.map((r) => [r.phone_e164, r]));
@@ -388,22 +393,25 @@ export class DncService {
    * (`agency.dnc.manage`) while an agent's mark-DNC floors at `agent`. Adding
    * over-blocks at worst; removing under-blocks.
    *
-   * `accountScope` is omitted entirely (not passed as `undefined`) for a
-   * tenant-wide caller, so the repository call keeps its original two-argument
-   * shape rather than growing a third `undefined` that would change nothing
-   * about the query but would change every existing assertion on this call.
+   * `accountScope` is `undefined` for a tenant-wide caller. The removal is a soft delete (SEC101):
+   * the row is kept in `dnc_entry_removals` with `opts.removedBy`.
    */
-  async remove(id: string, tenantId: string, accountScope?: string): Promise<DncEntryRecord | null> {
-    const removed = accountScope !== undefined
-      ? await dncRepository.deleteById(id, tenantId, accountScope)
-      : await dncRepository.deleteById(id, tenantId);
+  async remove(
+    id: string,
+    tenantId: string,
+    accountScope?: string,
+    opts: { client?: Pick<PoolClient, 'query'>; removedBy?: string | null } = {},
+  ): Promise<DncEntryRecord | null> {
+    // SEC101: a soft delete, on the caller's transaction when it passes one (the route writes the
+    // removal's audit row beside it, SEC104).
+    const removed = await dncRepository.deleteById(id, tenantId, accountScope, { ...opts, via: 'dnc_page' });
     if (!removed) return null;
 
+    // Never the number (SEC110): the entry id finds it in `dnc_entry_removals`.
     log.info(
       {
         tenantId,
         entryId: id,
-        phoneE164: removed.entry.phone_e164,
         accountId: removed.entry.account_id,
         campaignId: removed.entry.campaign_id,
       },
