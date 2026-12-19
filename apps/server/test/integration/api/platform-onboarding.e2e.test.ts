@@ -53,6 +53,7 @@ import { createSuperAdmin } from '../../../scripts/create-super-admin.js';
 import { TEST_DB_URL, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import { TEST_REDIS_URL, flushTestRedis, closeTestRedis } from '../../helpers/test-redis.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
+import { signInSuperAdmin } from '../../helpers/super-admin-sign-in.js';
 import { config } from '../../../src/config/index.js';
 import { buildApp } from '../../../src/app.js';
 
@@ -104,13 +105,10 @@ describe('platform onboarding end to end (integration, real routes)', () => {
       email: 'root@agency.example', password: 'correct horse battery', name: 'Root', system: true,
     });
     expect(root.ok).toBe(true);
-    const login = await app.inject({
-      method: 'POST',
-      url: '/super-admin/login',
-      payload: { email: 'root@agency.example', password: 'correct horse battery' },
-    });
-    expect(login.statusCode).toBe(200);
-    const saAuth = { authorization: `Bearer ${login.json().token as string}` };
+    // Both steps (docs/security.md §3): the password, then setting up two-step sign-in.
+    const signedIn = await signInSuperAdmin(app, 'root@agency.example', 'correct horse battery');
+    expect(signedIn.recoveryCodes).toHaveLength(10);
+    const saAuth = { authorization: `Bearer ${signedIn.token}` };
 
     // 2 — tenant create: pending_ owner stub, default account, no pooled number, and
     // the owner's invitation (minted; mail unconfigured here, and the answer says so).

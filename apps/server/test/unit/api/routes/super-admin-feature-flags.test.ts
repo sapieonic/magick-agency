@@ -24,11 +24,12 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../../helpers/super-admin-token.js';
 
 const JWT_SECRET = 'test-secret-1234567890';
 
 const mocks = vi.hoisted(() => ({
-  superAdminRepo: { findById: vi.fn() },
+  superAdminRepo: { findById: vi.fn(), findSessionById: vi.fn() },
   tenantRepo: { findById: vi.fn() },
   auditLog: vi.fn().mockResolvedValue(undefined),
   // The flag handler's collaborators, called in-process.
@@ -102,11 +103,7 @@ const T2 = '22222222-2222-4222-8222-222222222222';
 const GHOST = '99999999-9999-4999-8999-999999999999';
 
 function makeToken(overrides: Record<string, unknown> = {}): string {
-  return jwt.sign(
-    { sub: SA_ID, email: 'admin@test.com', type: 'super_admin', ...overrides },
-    JWT_SECRET,
-    { expiresIn: '1h' },
-  );
+  return signTestSuperAdminToken({ sub: SA_ID, email: 'admin@test.com', ...overrides }, JWT_SECRET);
 }
 function authHeaders(): Record<string, string> {
   return { authorization: `Bearer ${makeToken()}`, 'content-type': 'application/json' };
@@ -125,6 +122,9 @@ describe('super-admin feature-flags routes', () => {
     vi.clearAllMocks();
     mocks.superAdminRepo.findById.mockResolvedValue({
       id: SA_ID, email: 'admin@test.com', name: 'Admin', status: 'active',
+    });
+    mocks.superAdminRepo.findSessionById.mockResolvedValue({
+      id: SA_ID, email: 'admin@test.com', name: 'Admin', status: 'active', token_version: 1,
     });
     mocks.tenantRepo.findById.mockResolvedValue({ id: TENANT_1, name: 'Tenant One' });
     mocks.flagRepo.findGlobal.mockResolvedValue([]);

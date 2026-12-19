@@ -136,6 +136,11 @@ const PUBLIC_ROUTES = new Set([
   'GET /invites/:token',
   'POST /invites/:token/claim',
   'POST /super-admin/login',
+  // The second sign-in step (docs/security.md SEC40–SEC44): no session yet, only the challenge
+  // token the password step answers, checked by the route itself.
+  'POST /super-admin/login/mfa/enrol',
+  'POST /super-admin/login/mfa/enrol/confirm',
+  'POST /super-admin/login/mfa/verify',
 ]);
 
 function classify(route: string): RouteClass {

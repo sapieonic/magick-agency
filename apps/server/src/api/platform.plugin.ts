@@ -17,6 +17,7 @@ import { superAdminFeatureFlagsRoutes } from './routes/super-admin-feature-flags
 import { superAdminUsageCountsRoutes } from './routes/super-admin-usage-counts.routes.js';
 import { superAdminAccountSettingsRoutes } from './routes/super-admin-account-settings.routes.js';
 import { superAdminTelephonyCredentialRoutes } from './routes/super-admin-telephony-credentials.routes.js';
+import { SuperAdminLoginGuard, redisLoginGuardStore } from '../auth/super-admin-login-guard.js';
 
 /**
  * Every prefix the platform plugin registers a route plugin under. The route-table tests
@@ -87,7 +88,11 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
 
   // The super-admin tree exists only with its JWT secret.
   if (config.superAdmin) {
-    await app.register(superAdminRoutes, { prefix: P.superAdmin });
+    // The sign-in lockout counts in Redis (SEC45); the routing-only app (no ctx) counts in-process.
+    await app.register(superAdminRoutes, {
+      prefix: P.superAdmin,
+      ...(opts.ctx ? { loginGuard: new SuperAdminLoginGuard(redisLoginGuardStore(opts.ctx.redis, config.redis.keyPrefix)) } : {}),
+    });
     await app.register(superAdminPhoneRoutes, { prefix: P.superAdmin });
     await app.register(superAdminFeatureFlagsRoutes, { prefix: P.superAdmin });
     await app.register(superAdminUsageCountsRoutes, { prefix: P.superAdmin });

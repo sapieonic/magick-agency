@@ -32,7 +32,7 @@ describe('superAdminLoginSchema', () => {
 });
 
 describe('createSuperAdminSchema', () => {
-  const valid = { email: 'admin@example.com', password: 'password123', name: 'Admin' };
+  const valid = { email: 'admin@example.com', password: 'password12345', name: 'Admin' };
 
   it('should accept valid input', () => {
     expect(createSuperAdminSchema.parse(valid).email).toBe('admin@example.com');
@@ -42,8 +42,17 @@ describe('createSuperAdminSchema', () => {
     expect(() => createSuperAdminSchema.parse({ ...valid, password: 'short' })).toThrow();
   });
 
-  it('should accept password exactly 8 characters', () => {
-    expect(createSuperAdminSchema.parse({ ...valid, password: '12345678' })).toBeTruthy();
+  // docs/security.md SEC49: new passwords are at least 12 characters (was 8).
+  it('should reject a password of 11 characters, which 8 used to allow', () => {
+    expect(() => createSuperAdminSchema.parse({ ...valid, password: '12345678901' })).toThrow(/at least 12 characters/);
+  });
+
+  it('should accept password exactly 12 characters', () => {
+    expect(createSuperAdminSchema.parse({ ...valid, password: '123456789012' })).toBeTruthy();
+  });
+
+  it('should reject a password over 200 characters', () => {
+    expect(() => createSuperAdminSchema.parse({ ...valid, password: 'a'.repeat(201) })).toThrow();
   });
 
   it('should reject empty name', () => {

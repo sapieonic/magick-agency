@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => {
   return {
     touched,
     untouchable,
-    superAdminRepository: { findById: vi.fn() },
+    superAdminRepository: { findById: vi.fn(), findSessionById: vi.fn() },
     tenantRepository: { findById: vi.fn() },
     accountRepository: { findByIdInTenant: vi.fn() },
     userRepository: { resolveByProvenEmail: vi.fn() },
@@ -102,6 +102,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 import Fastify from 'fastify';
 import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../../helpers/super-admin-token.js';
 import { superAdminRoutes } from '../../../../src/api/routes/super-admin.routes.js';
 import { membershipNotificationsSettled, onMembershipChanged } from '../../../../src/rbac/membership-changed.js';
 import { UNVERIFIED_ADDRESS_HOLDER } from '../../../../src/auth/firebase-identity.js';
@@ -137,7 +138,7 @@ const NEW_TENANT = '99999999-9999-4999-8999-999999999999';
 const OWNER_MEMBERSHIP = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 function token(secret = SECRET): string {
-  return jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, secret, { expiresIn: '1h' });
+  return signTestSuperAdminToken({ sub: ADMIN.id, email: ADMIN.email }, secret);
 }
 const auth = () => ({ authorization: `Bearer ${token()}` });
 
@@ -197,6 +198,7 @@ beforeEach(async () => {
   installClient();
   mocks.connect.mockResolvedValue(mocks.client);
   mocks.superAdminRepository.findById.mockImplementation(async (id: string) => (id === ADMIN.id ? ADMIN : null));
+  mocks.superAdminRepository.findSessionById.mockImplementation(async (id: string) => (id === ADMIN.id ? { token_version: 1, ...ADMIN } : null));
   mocks.tenantRepository.findById.mockImplementation(async (id: string) => (id === TENANT ? { id: TENANT, name: 'Acme' } : null));
   mocks.accountRepository.findByIdInTenant.mockImplementation(async (id: string, tenantId: string) =>
     (id === ACCOUNT && tenantId === TENANT ? { id: ACCOUNT, tenant_id: TENANT } : null));

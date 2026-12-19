@@ -15,6 +15,7 @@ vi.hoisted(() => {
   process.env['SUPER_ADMIN_JWT_SECRET'] = 'seam-wiring-test-secret-0123456789';
 });
 
+import { superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -78,9 +79,8 @@ describe('concurrency seam wiring in the built app (integration)', () => {
       [randomUUID(), EMAIL, await bcrypt.hash(PASSWORD, 10)],
     );
 
-    const login = await app.inject({ method: 'POST', url: '/super-admin/login', payload: { email: EMAIL, password: PASSWORD } });
-    expect(login.statusCode).toBe(200);
-    const auth = { authorization: `Bearer ${login.json().token}` };
+    // Both sign-in steps (docs/security.md §3): password, then enrolment with a TOTP code.
+    const auth = { authorization: `Bearer ${await superAdminSessionToken(app, EMAIL, PASSWORD)}` };
     const url = `/super-admin/tenants/${tenant.id}/accounts/${account.id}/concurrency`;
 
     const put = await app.inject({ method: 'PUT', url, headers: auth, payload: { max_concurrent_calls: 7 } });

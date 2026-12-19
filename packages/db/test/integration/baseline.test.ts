@@ -100,6 +100,8 @@ const EXPECTED_TABLES = [
   'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
   // tenant access: one row per tenant on hold (0101, docs/tenant-access.md)
   'tenant_access',
+  // super-admin recovery codes for two-step sign-in (0117, docs/security.md SEC43)
+  'super_admin_recovery_codes',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [

@@ -17,11 +17,50 @@ export const superAdminLoginSchema = z.object({
   password: z.string().min(1),
 });
 
+/**
+ * A new or changed super-admin password (docs/security.md SEC49): at least
+ * {@link SUPER_ADMIN_PASSWORD_MIN} characters, at most 200 (bcrypt reads 72 bytes; the bound keeps a
+ * huge body off the hash). The sign-in itself takes any length, so a password set under the old
+ * minimum of 8 keeps working until it is changed.
+ */
+export const SUPER_ADMIN_PASSWORD_MIN = 12;
+const newSuperAdminPassword = (label: string) => z.string()
+  .min(SUPER_ADMIN_PASSWORD_MIN, `${label} must be at least ${SUPER_ADMIN_PASSWORD_MIN} characters`)
+  .max(200, `${label} must be at most 200 characters`);
+
 export const createSuperAdminSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  password: newSuperAdminPassword('Password'),
   name: z.string().min(1).max(100),
 });
+
+/** The MFA challenge token the password step answers (SEC44); a JWT, bounded. */
+const challengeToken = z.string().min(1).max(2048);
+
+/** `POST /super-admin/login/mfa/enrol` (SEC40). */
+export const superAdminMfaEnrolStartSchema = z.object({
+  challenge_token: challengeToken,
+}).strict();
+
+/** `POST /super-admin/login/mfa/enrol/confirm` (SEC40): the first code from the new authenticator. */
+export const superAdminMfaEnrolConfirmSchema = z.object({
+  challenge_token: challengeToken,
+  code: z.string().trim().max(32),
+}).strict();
+
+/**
+ * `POST /super-admin/login/mfa/verify` (SEC41, SEC43): a code or a recovery code, exactly one. The
+ * shapes are checked by the route, not here, so a malformed code fails as a wrong one does (one
+ * 401 for every failure, SEC44).
+ */
+export const superAdminMfaVerifySchema = z.object({
+  challenge_token: challengeToken,
+  code: z.string().max(32).optional(),
+  recovery_code: z.string().max(64).optional(),
+}).strict().refine(
+  (b) => (b.code === undefined) !== (b.recovery_code === undefined),
+  { message: 'Send either code or recovery_code' },
+);
 
 export const createTenantSchema = z.object({
   name: z.string().min(1).max(200),
@@ -55,12 +94,17 @@ export const addUserToTenantSchema = z.object({
 
 export const changePasswordSchema = z.object({
   current_password: z.string().min(1, 'Current password is required'),
-  new_password: z.string().min(8, 'New password must be at least 8 characters'),
+  new_password: newSuperAdminPassword('New password'),
 });
 
 export const resetAdminPasswordSchema = z.object({
   admin_password: z.string().min(1, 'Your password is required'),
-  new_password: z.string().min(8, 'New password must be at least 8 characters'),
+  new_password: newSuperAdminPassword('New password'),
+});
+
+/** `POST /super-admin/admins/:id/mfa/reset` (SEC46): the acting admin's own password. */
+export const resetAdminMfaSchema = z.object({
+  admin_password: z.string().min(1, 'Your password is required'),
 });
 
 /**

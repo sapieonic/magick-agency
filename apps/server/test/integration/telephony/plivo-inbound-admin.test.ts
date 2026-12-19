@@ -25,7 +25,7 @@ vi.hoisted(() => {
   });
 });
 
-import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
@@ -87,7 +87,7 @@ describe('inbound on a Plivo credential, operator side (integration, mock Plivo)
   beforeEach(async () => {
     await audit.drain();
     rig = await startPlivoRig({ bootstraps: false });
-    auth = { authorization: `Bearer ${jwt.sign({ sub: ADMIN, email: 'plivo-e2e@example.com', type: 'super_admin' }, process.env['SUPER_ADMIN_JWT_SECRET']!)}` };
+    auth = { authorization: `Bearer ${signTestSuperAdminToken({ sub: ADMIN, email: 'plivo-e2e@example.com' }, process.env['SUPER_ADMIN_JWT_SECRET']!)}` };
     numberId = (await getTestPool().query<{ id: string }>('SELECT id FROM phone_numbers WHERE phone_number = $1', [CALLER_ID])).rows[0]!.id;
     // The tenant's number already answers on an app of theirs (an IVR): Link must keep it, Unlink restore it.
     rig.carrier.addApplication({
