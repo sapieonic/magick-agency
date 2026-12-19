@@ -11,7 +11,7 @@ vi.mock('../../../../src/auth/super-admin.middleware.js', () => ({
     req.superAdmin = { id: 'super-1', email: 'admin@example.com' };
   },
 }));
-vi.mock('../../../../src/audit/super-admin-audit.js', () => ({ recordSuperAdminAudit: mocks.audit }));
+vi.mock('../../../../src/audit/super-admin-audit.js', () => ({ writeSuperAdminAudit: mocks.audit }));
 vi.mock('../../../../src/telephony/credentials/index.js', () => ({
   getTelephonyCredentialService: () => { throw new Error('tests pass a service'); },
   getTelephonyInboundService: () => { throw new Error('tests pass an inbound service'); },
@@ -220,6 +220,17 @@ describe('super-admin telephony credential routes', () => {
     expect(mocks.audit).toHaveBeenCalledWith(expect.objectContaining({
       action: 'rotate_telephony_credential', details: expect.objectContaining({ secret_version: 2 }),
     }));
+  });
+
+  it.each([
+    ['rotate', 'PUT', '/secret', { fields: { auth_token: CANARY }, expected_version: 1 }],
+    ['revoke', 'POST', '/revoke', undefined],
+    ['disable', 'POST', '/disable', undefined],
+  ] as const)('SEC105: %s answers 500 when its audit row cannot be written (the write is awaited)', async (_what, method, path, payload) => {
+    mocks.audit.mockRejectedValueOnce(new Error('audit insert failed'));
+    const res = await app.inject({ method, url: `/super-admin/telephony-credentials/${ID}${path}`, ...(payload ? { payload } : {}) });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).not.toContain(CANARY);
   });
 
   it.each(['verify', 'disable', 'enable'])('POST …/:id/%s calls the service and audits', async (action) => {

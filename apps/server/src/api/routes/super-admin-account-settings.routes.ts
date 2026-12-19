@@ -7,7 +7,7 @@ import { getConcurrencyControl } from '../../seams/concurrency-control.js';
 import { loadAgencyAccountSettings } from '../../settings/agency-account-settings.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { updateAgencyAccountSettingsSchema } from '../validators/super-admin.validator.js';
-import { recordSuperAdminAudit } from '../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../audit/super-admin-audit.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 
 const log = createChildLogger({ component: 'super-admin-account-settings-routes' });
@@ -84,7 +84,7 @@ export async function superAdminAccountSettingsRoutes(app: FastifyInstance): Pro
     const settings = await loadAgencyAccountSettings(tenantId, account);
 
     log.info({ tenantId, accountId }, 'Super admin updated account settings');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'update_account_settings', resource_type: 'account', resource_id: accountId,
       details: {

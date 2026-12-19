@@ -969,6 +969,27 @@ locals {
       },
     ]
 
+    # ── Audit trail durability (docs/security.md §6, SEC104) ────────────────
+    #
+    # The buffered audit writers give up on a batch after their retries and keep it, whole, in an
+    # ERROR log line instead of dropping it. Every such batch is an audit row missing from its
+    # table until an operator writes it back. Sparse counter: new-series guard.
+    "audit" = [
+      {
+        uid  = "agy-audit-events-spilled"
+        name = "Audit events could not be written to the database"
+        # Any spill: threshold 0 over a 15m window, for 0s.
+        expr          = "sum by (service_name, table, critical) (((audit_events_spilled_total{${local.agency}} unless audit_events_spilled_total{${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(audit_events_spilled_total{${local.agency}}[15m]))"
+        op            = "gt"
+        threshold     = 0
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Audit events were kept in the log because the database refused them"
+        description   = "audit_events_spilled_total{table=\"{{ $labels.table }}\", critical=\"{{ $labels.critical }}\"} advanced in the last 15m on {{ $labels.service_name }}: the buffered audit writer failed to write a batch to {{ $labels.table }} after its retries and kept it, whole, in an ERROR log line ('Audit events could not be written to the database — kept in this log line', component=audit-spill, field audit_events) instead of the table. Nothing was dropped, but the trail in the console is missing those rows until they are written back. Read the err on that line: it is almost always agency's Postgres. Once it is healthy, write the events back from the log line (docs/operations.md, 'Audit events kept in the log'). critical=true means a security-critical action (a DNC change, a DNC or hours override, an erasure) came through the buffer instead of its own transaction: file it as a bug against the call site too."
+      },
+    ]
+
     # ── Liveness, process health, metrics pipeline ────────────────────────
     #
     # On agency's selector only, like every rule here.

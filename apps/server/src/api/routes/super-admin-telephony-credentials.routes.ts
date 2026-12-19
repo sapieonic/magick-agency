@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { superAdminMiddleware } from '../../auth/super-admin.middleware.js';
-import { recordSuperAdminAudit } from '../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../audit/super-admin-audit.js';
 import { createChildLogger } from '@magick-agency/observability';
 import type { TelephonyCredentialRecord } from '@magick-agency/db/models/telephony-credential.model';
 import {
@@ -133,8 +133,13 @@ async function concurrencyInUse(rows: readonly TelephonyCredentialRecord[]): Pro
   }
 }
 
-function audit(request: FastifyRequest, action: string, row: TelephonyCredentialRecord, extra: Record<string, unknown> = {}) {
-  void recordSuperAdminAudit({
+/**
+ * The credential's super-admin audit row, awaited (SEC105): a credential created, renamed, capped,
+ * rotated, verified, disabled, enabled, revoked or synced is security-critical, and a request whose
+ * row cannot be written answers 500 (`writeSuperAdminAudit`).
+ */
+async function audit(request: FastifyRequest, action: string, row: TelephonyCredentialRecord, extra: Record<string, unknown> = {}): Promise<void> {
+  await writeSuperAdminAudit({
     admin_id: request.superAdmin!.id,
     admin_email: request.superAdmin!.email,
     action,
@@ -219,7 +224,7 @@ export async function superAdminTelephonyCredentialRoutes(
     });
     if (!r.ok) return sendFailure(reply, r);
     log.info({ credentialId: r.value.id, tenantId: r.value.tenant_id, provider: r.value.provider }, 'Telephony credential created');
-    audit(request, 'create_telephony_credential', r.value);
+    await audit(request, 'create_telephony_credential', r.value);
     return reply.code(201).send({ credential: r.value });
   });
 
@@ -231,7 +236,7 @@ export async function superAdminTelephonyCredentialRoutes(
     if (!b.success) return badRequest(reply, b.error);
     const r = await service().rename(p.data.id, b.data.label, request.superAdmin!.id);
     if (!r.ok) return sendFailure(reply, r);
-    audit(request, 'update_telephony_credential', r.value);
+    await audit(request, 'update_telephony_credential', r.value);
     return reply.send({ credential: r.value });
   });
 
@@ -256,7 +261,7 @@ export async function superAdminTelephonyCredentialRoutes(
       log.warn({ err, credentialId: r.value.id }, 'Could not drop the cached carrier account cap; it expires within seconds');
     }
     log.info({ credentialId: r.value.id, maxConcurrentCalls: r.value.max_concurrent_calls }, 'Telephony credential concurrency cap set');
-    audit(request, 'set_telephony_credential_concurrency', r.value, {
+    await audit(request, 'set_telephony_credential_concurrency', r.value, {
       previous_max_concurrent_calls: before?.max_concurrent_calls ?? null,
     });
     return reply.send({ credential: r.value });
@@ -273,7 +278,7 @@ export async function superAdminTelephonyCredentialRoutes(
     });
     if (!r.ok) return sendFailure(reply, r);
     log.info({ credentialId: r.value.id, secretVersion: r.value.secret_version }, 'Telephony credential secret rotated');
-    audit(request, 'rotate_telephony_credential', r.value);
+    await audit(request, 'rotate_telephony_credential', r.value);
     return reply.send({ credential: r.value });
   });
 
@@ -284,7 +289,7 @@ export async function superAdminTelephonyCredentialRoutes(
       if (!p.success) return reply.code(404).send({ error: 'not_found', message: 'Credential not found' });
       const r = await run(service(), p.data.id, request.superAdmin!.id);
       if (!r.ok) return sendFailure(reply, r);
-      audit(request, action, r.value);
+      await audit(request, action, r.value);
       return reply.send({ credential: r.value });
     };
 
@@ -307,7 +312,7 @@ export async function superAdminTelephonyCredentialRoutes(
     const r = await service().revoke(p.data.id, request.superAdmin!.id);
     if (!r.ok) return sendFailure(reply, r);
     log.info({ credentialId: r.value.credential.id, shredded: r.value.shredded }, 'Telephony credential revoked');
-    audit(request, 'revoke_telephony_credential', r.value.credential, { shredded: r.value.shredded });
+    await audit(request, 'revoke_telephony_credential', r.value.credential, { shredded: r.value.shredded });
     return reply.send({ credential: r.value.credential });
   });
 
@@ -332,7 +337,7 @@ export async function superAdminTelephonyCredentialRoutes(
       credentialId: credential.id, listed: sync.listed, added: sync.added.length, reactivated: sync.reactivated.length,
       takenOver: sync.taken_over.length, retired: sync.retired.length, conflicts: sync.conflicts.length, active: sync.active_numbers,
     }, 'Telephony credential numbers synced');
-    audit(request, 'sync_telephony_credential_numbers', credential, {
+    await audit(request, 'sync_telephony_credential_numbers', credential, {
       listed: sync.listed, active_numbers: sync.active_numbers,
       added: sync.added, reactivated: sync.reactivated, taken_over: sync.taken_over, retired: sync.retired, conflicts: sync.conflicts,
     });

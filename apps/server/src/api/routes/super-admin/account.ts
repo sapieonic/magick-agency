@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { changePasswordSchema } from '../../validators/super-admin.validator.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
@@ -51,7 +51,7 @@ export async function registerSuperAdminAccountRoutes(authApp: FastifyInstance):
     await superAdminRepository.updatePasswordHash(adminId, newHash);
 
     log.info({ adminId }, 'Super admin changed own password');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: adminId, admin_email: request.superAdmin!.email,
       action: 'change_password', resource_type: 'super_admin', resource_id: adminId,
       details: {},

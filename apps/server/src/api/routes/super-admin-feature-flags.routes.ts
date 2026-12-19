@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { superAdminMiddleware } from '../../auth/super-admin.middleware.js';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
-import { recordSuperAdminAudit } from '../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../audit/super-admin-audit.js';
 import { featureFlagRepository } from '@magick-agency/db/repositories/feature-flag.repository';
 import { getFeatureFlagService } from '../../feature-flags/index.js';
 import { allFlags, getFlag, resolveEnvDefault } from '../../feature-flags/registry.js';
@@ -215,7 +215,7 @@ export async function superAdminFeatureFlagsRoutes(app: FastifyInstance): Promis
         reason: body.reason ?? null,
       }, updatedBy);
     }
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'feature_flag.override.upserted',
@@ -271,7 +271,7 @@ export async function superAdminFeatureFlagsRoutes(app: FastifyInstance): Promis
         flag_key: flag.key, scope_type: body.scope_type, old_value: prior?.value ?? null,
       }, updatedBy);
     }
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'feature_flag.override.deleted',
@@ -331,7 +331,7 @@ export async function superAdminFeatureFlagsRoutes(app: FastifyInstance): Promis
     }
 
     // One summary audit row carrying the full tenant list.
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'feature_flag.override.bulk',

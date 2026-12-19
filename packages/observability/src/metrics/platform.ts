@@ -87,3 +87,19 @@ export function trackPushSend(platform: PushMetricPlatform, result: PushSendMetr
   agencyPushSendsTotal.inc({ platform, result });
   if (seconds !== undefined) agencyPushSendSeconds.observe({ platform }, Math.max(0, seconds));
 }
+
+// ─── Audit trail durability (docs/security.md §6, SEC104) ───────────────────────────────────
+
+/** The audit tables a buffered write goes to. */
+export type AuditSpillTable = 'audit_logs' | 'platform_audit_log';
+
+/**
+ * Audit events the buffered writers could not write after their retries and wrote instead, whole,
+ * to an ERROR log line ("Audit events could not be written to the database — kept in this log
+ * line", field `audit_events`). Never dropped: the log line is the durable copy until an operator
+ * replays it. `critical` is "true" when the batch held an action the security-critical set names
+ * (SEC104), which should have been written in its action's own transaction.
+ */
+export const auditEventsSpilledTotal = counter<'table' | 'critical'>(meter, 'audit_events_spilled_total', {
+  description: 'Audit events the buffered writer could not write to the database after its retries and kept in an ERROR log line instead, by table and whether the batch held a security-critical action',
+});

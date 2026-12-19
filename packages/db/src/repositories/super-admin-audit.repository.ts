@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 
 export interface SuperAdminAuditRecord {
@@ -29,8 +30,10 @@ export class SuperAdminAuditRepository {
     resource_type: string;
     resource_id?: string;
     details?: Record<string, unknown>;
-  }): Promise<void> {
-    const pool = getPool();
+  }, client?: Pick<PoolClient, 'query'>): Promise<void> {
+    // `client` joins the caller's transaction, so the row commits with the change it records
+    // (docs/security.md SEC105); without one it is written on the pool.
+    const pool = client ?? getPool();
     await pool.query(
       `INSERT INTO super_admin_audit_log (admin_id, admin_email, action, resource_type, resource_id, details)
        VALUES ($1, $2, $3, $4, $5, $6)`,

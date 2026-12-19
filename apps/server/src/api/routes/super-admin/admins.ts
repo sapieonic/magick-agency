@@ -6,7 +6,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
 import { superAdminAuditRepository } from '@magick-agency/db/repositories/super-admin-audit.repository';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import { createChildLogger } from '@magick-agency/observability';
 import {
   createSuperAdminSchema,
@@ -47,7 +47,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     });
 
     log.info({ adminId: admin.id, email }, 'Super admin created new admin');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'create_admin', resource_type: 'super_admin', resource_id: admin.id,
       details: { email, name },
@@ -89,7 +89,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     await superAdminRepository.deactivate(id);
 
     log.info({ adminId: id, removedBy: request.superAdmin!.id }, 'Super admin removed another admin');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'remove_admin', resource_type: 'super_admin', resource_id: id,
       details: { email: target.email, name: target.name },
@@ -125,7 +125,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     }
 
     log.info({ adminId: id, reactivatedBy: request.superAdmin!.id }, 'Super admin reactivated another admin');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'reactivate_admin', resource_type: 'super_admin', resource_id: id,
       details: { email: target.email, name: target.name },
@@ -175,7 +175,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     await superAdminRepository.updatePasswordHash(id, newHash);
 
     log.info({ adminId: id, resetBy: request.superAdmin!.id }, 'Super admin reset another admin password');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'reset_admin_password', resource_type: 'super_admin', resource_id: id,
       details: { email: target.email },
