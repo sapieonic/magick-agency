@@ -75,6 +75,7 @@ const PINNED = [
   'POST /proxy/agency/softphone/calls/:id/dnc',
   'POST /proxy/agency/softphone/calls/:id/hangup',
   'POST /proxy/agency/softphone/sessions',
+  'POST /users/:id/sign-out-everywhere',
   'PUT /notifications/preferences',
   'PUT /proxy/agency/push-devices/:deviceId',
 ];

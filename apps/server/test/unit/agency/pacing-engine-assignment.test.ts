@@ -899,3 +899,21 @@ describe('the owner sweeps run from the leader, throttled, beside the tick (CA5,
     }
   });
 });
+
+describe('an agent whose seat was removed is offered nothing (SEC30)', () => {
+  it('skips a session whose agent no longer holds a seat reaching it, from the next tick', async () => {
+    repos.session.findLiveForCampaign.mockResolvedValue(
+      SESSIONS.map((s: any) => ({ ...s, seat_active: s.id !== 's2' })),
+    );
+    repos.contact.probeAgentQueues.mockResolvedValue(probe(['u1', 'u2', 'u3']));
+    const agents = makeAgents({ s1: 'available', s2: 'available', s3: 'available' });
+    const { e } = engine(makeStations(['s1', 's2', 's3']), agents);
+
+    await e.tickOnce('camp-1');
+
+    // u2 was removed: not probed, not reserved, nothing claimed for them.
+    expect(repos.contact.probeAgentQueues).toHaveBeenCalledWith('camp-1', ['u1', 'u3'], expect.anything());
+    expect(agents.reserve.mock.calls.map((c) => c[0])).toEqual(['s1', 's3']);
+    expect(repos.contact.claimForAgents).toHaveBeenCalledWith('camp-1', ['u1', 'u3'], 'strict');
+  });
+});

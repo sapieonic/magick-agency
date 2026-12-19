@@ -653,11 +653,12 @@ describe('(g) every authenticated invite/user route runs session → tenant cont
     .map((r) => `${r.method} ${r.url}`)
     .sort();
 
-  it('the authenticated route set is exactly the six this audit covers (a new route fails here)', () => {
+  it('the authenticated route set is exactly the seven this audit covers (a new route fails here)', () => {
     expect([...new Set(authenticated())]).toEqual([
       'DELETE /users/:id/membership',
       'GET /users/:id/access',
       'POST /invites/resend',
+      'POST /users/:id/sign-out-everywhere',
       'POST /users/invite',
       'PUT /users/:id/access',
       'PUT /users/:id/role',
@@ -671,6 +672,8 @@ describe('(g) every authenticated invite/user route runs session → tenant cont
     { method: 'POST', url: '/users/invite', permission: 'user.invite', payload: { email: 'x@corp.test', role: 'agent' } },
     { method: 'PUT', url: `/users/${randomUUID()}/role`, permission: 'user.update_role', payload: { role: 'viewer' } },
     { method: 'DELETE', url: `/users/${randomUUID()}/membership`, permission: 'user.remove' },
+    // SEC22: an admin signs a member out of every device; the same permission and reach as Remove.
+    { method: 'POST', url: `/users/${randomUUID()}/sign-out-everywhere`, permission: 'user.remove' },
     { method: 'POST', url: '/invites/resend', permission: 'user.invite', payload: { membership_id: randomUUID() } },
   ];
 

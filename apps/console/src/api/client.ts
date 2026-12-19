@@ -2,7 +2,7 @@ import { getAuth } from 'firebase/auth';
 import { CLIENT_HEADERS } from '../config';
 import { captureApiError } from './error-analytics';
 import { clearSessionStart } from '../utils/session';
-import { isLoginPath, sessionExpiredLoginUrl } from '../utils/returnPath';
+import { isLoginPath, sessionExpiredLoginUrl, type SessionEndReason } from '../utils/returnPath';
 import { parseApiErrorBody } from '@magick-agency/web-ui/apiErrorBody';
 import { retryAfterSecondsFromUnknown } from '../utils/poll-backoff';
 import { errorCode, errorStatus } from '../utils/agencyErrors';
@@ -51,6 +51,16 @@ export class ApiError extends Error {
       ?? undefined;
     this.retryAfterSeconds = parsed;
   }
+}
+
+/**
+ * Which notice the sign-in page shows after a 401 (SEC21): `session_revoked` (the person signed out
+ * of every device, or was removed from their last organisation) is "signed out", anything else
+ * (the sign-in's age, a token that no longer verifies) "expired".
+ */
+export function sessionEndReason(details: unknown): SessionEndReason {
+  const code = details && typeof details === 'object' ? (details as { code?: unknown }).code : undefined;
+  return code === 'session_revoked' ? 'signed_out' : 'expired';
 }
 
 export async function apiFetch<T>(
@@ -114,7 +124,7 @@ export async function apiFetch<T>(
       if (!isLoginPath(window.location.pathname)) {
         // Carries where they were, so re-authentication returns them there
         // instead of dumping everyone on `/app`.
-        window.location.href = sessionExpiredLoginUrl();
+        window.location.href = sessionExpiredLoginUrl(sessionEndReason(details));
       }
     }
     signalTenantAccess(res, tenantId, details);

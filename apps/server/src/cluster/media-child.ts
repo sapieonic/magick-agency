@@ -21,6 +21,7 @@ import type net from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
 import type { AgencyRuntime } from '../agency/runtime.js';
+import { StationSeatGuard } from '../agency/station-seat-guard.js';
 import type { WebRtcBridgeManager } from '../core/webrtc-bridge-manager.js';
 import type { TelephonyGuardHost } from '../core/telephony-guard-host.js';
 import { setPacingInvalidationBus, type PacingInvalidationBus } from '../agency/pacing/invalidation-bus.js';
@@ -190,13 +191,19 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   channel.onEvent('concurrency.invalidate_credential', ({ credentialId }) => {
     guardHost.credentialConcurrencyGuard.invalidateCap(credentialId);
   });
+  // SEC29: a worker ends only the stations it holds (`endDetached: false`); the primary ends the rest.
+  runtime.seats = new StationSeatGuard(runtime, { endDetached: false });
   // ── Live call listening (docs/listening.md, LS10, LS5) ──────────────────────
   // A supervisor's membership changed: re-check their sessions here against the database, failing
   // closed on a revocation, not on a seat added (LS22 w). Or their newer listen elsewhere
   // supersedes these: end exactly those.
   channel.onEvent('listen.revoke', ({ tenantId, userId, reason, listenIds, change }) => {
     if (reason === 'superseded') void runtime.listen.endSessions(listenIds ?? [], 'superseded');
-    else void runtime.listen.revokeUser(tenantId, userId, change ?? 'revoked');
+    else {
+      void runtime.listen.revokeUser(tenantId, userId, change ?? 'revoked');
+      // SEC29: the same relay ends a removed agent's station if this worker holds it.
+      if ((change ?? 'revoked') === 'revoked') void runtime.seats?.recheckUser(tenantId, userId);
+    }
   });
   // A listen admitted here ends the supervisor's older listens past the cap, ranked across every
   // worker (LS22 v): those this worker holds here, the others' through the primary.

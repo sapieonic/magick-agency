@@ -44,6 +44,7 @@ import { publishPacingInvalidation } from './pacing/invalidation-bus.js';
 import { DedicatedCallerIdCache } from './pacing/dedicated-caller-ids.js';
 import { queuedBreakReleaseOf } from './reserved-agent.js';
 import type { InboundConnector } from './inbound/inbound-connector.js';
+import type { StationSeatGuard } from './station-seat-guard.js';
 import { InboundCallService } from './inbound/inbound-disposition.js';
 import { AwayRingService, returnFromAwayRing } from './away-ring.js';
 import { config } from '../config/index.js';
@@ -211,6 +212,12 @@ export class AgencyRuntime {
    * inbound calls; null before, after its stop, and in a media worker.
    */
   inbound: InboundConnector | null = null;
+  /**
+   * SEC29: ends the station of an agent whose seat was removed (`station-seat-guard.ts`). Set by
+   * the process that holds stations (`bootstrap/agency.ts`; each media worker in `media-child.ts`);
+   * null in a runtime built for tests. Read by the station's presence renewal (the backstop).
+   */
+  seats: StationSeatGuard | null = null;
   /** The answered inbound call's finish (read, notes, hang up, outcome, DNC) and the outcome lapse. */
   readonly inboundCalls: InboundCallService;
   /**
@@ -1110,6 +1117,7 @@ export class AgencyRuntime {
   async stopShard(): Promise<void> {
     // The listens first (each ends `server_shutdown`, its row closed) while the bridge still runs.
     await this.listen.shutdown();
+    this.seats?.stop();
     this.stopStationSweep();
     this.teamDialActivity.stop();
     this.dialer.stop();
@@ -1164,6 +1172,7 @@ export class AgencyRuntime {
     // Live listens end `server_shutdown` (rows closed) while the bridge and the pool still run.
     // Usually done already: the listener route ends them as HTTP closes (`proxy-agency-listen.routes.ts`).
     await this.listen.shutdown();
+    this.seats?.stop();
     this.reaper.stop();
     this.stopStationSweep();
     this.abandonmentMetrics?.stop();

@@ -181,16 +181,17 @@ describe('canManageRole', () => {
 });
 
 /**
- * Which invitations must be claimed with the invited address (decision B25).
+ * Which invitations must be claimed with the invited address (decision B25, amended by
+ * docs/security.md SEC31: every role but `agent`).
  *
  * Written out role by role rather than derived from the hierarchy, so moving the
- * floor — `>=` to `>`, or `account_admin` to `tenant_admin` — fails here instead
+ * floor — `>=` to `>`, or `viewer` to `operator` — fails here instead
  * of being echoed back by a test that computes what the function computes.
  */
 const MATCHING_ADDRESS: Record<Role, boolean> = {
   agent: false,
-  viewer: false,
-  operator: false,
+  viewer: true,
+  operator: true,
   account_admin: true,
   tenant_admin: true,
   tenant_owner: true,
@@ -202,8 +203,14 @@ describe('seatsRequireInvitedAddress', () => {
     expect(seatsRequireInvitedAddress(['tenant_admin', 'agent'])).toBe(true);
   });
 
-  it('is false for seats below account_admin, and for none', () => {
-    expect(seatsRequireInvitedAddress(['agent', 'viewer', 'operator'])).toBe(false);
+  it('is true for a viewer or operator seat beside an agent seat (SEC31)', () => {
+    expect(seatsRequireInvitedAddress(['agent', 'viewer'])).toBe(true);
+    expect(seatsRequireInvitedAddress(['operator'])).toBe(true);
+  });
+
+  it('is false for agent seats only, and for none', () => {
+    expect(seatsRequireInvitedAddress(['agent'])).toBe(false);
+    expect(seatsRequireInvitedAddress(['agent', 'agent'])).toBe(false);
     expect(seatsRequireInvitedAddress([])).toBe(false);
   });
 });
@@ -213,20 +220,24 @@ describe('inviteRequiresMatchingAddress', () => {
     expect(inviteRequiresMatchingAddress(role)).toBe(MATCHING_ADDRESS[role]);
   });
 
-  it('covers exactly account_admin and above, and the table covers every role', () => {
+  it('covers exactly viewer and above, and the table covers every role', () => {
     expect(Object.keys(MATCHING_ADDRESS).sort()).toEqual([...ROLES].sort());
     expect(ROLES.filter(inviteRequiresMatchingAddress)).toEqual([
+      'viewer',
+      'operator',
       'account_admin',
       'tenant_admin',
       'tenant_owner',
     ]);
   });
 
-  it('starts at the floor that can invite people', () => {
-    // The seats whose holders can mint further invitations are exactly the ones
-    // a leaked mail must not hand over by itself.
+  it('covers every seat that can invite people, and every seat that reads beyond its own calls (SEC31)', () => {
+    // A leaked mail must not hand over by itself a seat that mints further invitations, nor
+    // one that reads the organisation's calls and reports. The agent, who sees only their own
+    // work at a station, keeps the flexible claim.
     for (const role of ROLES) {
-      expect(inviteRequiresMatchingAddress(role)).toBe(hasPermission(role, 'user.invite'));
+      if (hasPermission(role, 'user.invite')) expect(inviteRequiresMatchingAddress(role)).toBe(true);
     }
+    expect(ROLES.filter((role) => !inviteRequiresMatchingAddress(role))).toEqual(['agent']);
   });
 });

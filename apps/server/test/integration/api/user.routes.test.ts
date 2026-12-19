@@ -24,6 +24,8 @@ vi.mock('../../../src/auth/session.middleware.js', () => ({
   sessionMiddleware: async (request: any) => {
     request.user = { id: request.headers['x-user-id'] };
   },
+  // SEC21: the cached user row's drop when a removal or a sign-out ends the person's sign-ins.
+  invalidateUserCacheForRevocation: async () => true,
 }));
 
 vi.mock('../../../src/api/middleware/tenant-context.middleware.js', () => ({
@@ -89,10 +91,6 @@ describe('user routes (integration)', () => {
     await app.ready();
   });
 
-  afterAll(async () => {
-    await closePool();
-    await closeTestPool();
-  });
 
   // ── POST /users/invite ─────────────────────────────────────────────────
 
@@ -495,4 +493,123 @@ describe('user routes (integration)', () => {
       expect(res.json().error).toBe('Not Found');
     });
   });
+});
+
+/**
+ * SEC25, SEC27, SEC28, SEC21 on real Postgres: an organisation-wide Remove takes every seat in one
+ * write with one audit row per seat, a removal from the last organisation ends the person's
+ * sign-ins, and the retry after a 503 answers 200 `already_removed`. SEC22: an admin's Sign out of
+ * all devices records the instant.
+ */
+describe('user routes — Remove and Sign out of all devices (integration, SEC21–SEC28)', () => {
+  let app: ReturnType<typeof Fastify>;
+  let tenant: any;
+  let north: any;
+  let south: any;
+  let owner: any;
+
+  const asOwner = () => ({ 'x-user-id': owner.id, 'x-tenant-id': tenant.id, 'x-user-role': 'tenant_owner' });
+
+  beforeEach(async () => {
+    await truncateAll();
+    tenant = await insertTenant();
+    north = await insertAccount({ tenant_id: tenant.id });
+    south = await insertAccount({ tenant_id: tenant.id });
+    owner = await insertUser();
+    await insertMembership({ user_id: owner.id, tenant_id: tenant.id, account_id: null, role: 'tenant_owner' });
+    app = Fastify();
+    await app.register(userRoutes, { prefix: '/users' });
+    await app.ready();
+  });
+
+
+  async function seats(userId: string) {
+    const { rows } = await getTestPool().query<{ account_id: string | null; status: string }>(
+      'SELECT account_id, status FROM memberships WHERE user_id = $1 ORDER BY account_id NULLS FIRST', [userId],
+    );
+    return rows;
+  }
+
+  async function revokedAt(userId: string): Promise<Date | null> {
+    const { rows } = await getTestPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [userId]);
+    return rows[0].sessions_revoked_at;
+  }
+
+  it('removes the organisation seat and both account seats, writes one audit row each, and ends the sign-ins', async () => {
+    const person = await insertUser();
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: null, role: 'viewer' });
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: north.id, role: 'agent' });
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: south.id, role: 'operator' });
+
+    const res = await app.inject({ method: 'DELETE', url: `/users/${person.id}/membership`, headers: asOwner() });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ message: 'Membership removed', removed: 3 });
+    expect((await seats(person.id)).map((s) => s.status)).toEqual(['revoked', 'revoked', 'revoked']);
+    const { rows: audit } = await getTestPool().query(
+      `SELECT resource_id, user_id, details FROM platform_audit_log
+        WHERE action = 'user.membership_removed' AND tenant_id = $1`, [tenant.id],
+    );
+    expect(audit).toHaveLength(3);
+    expect(audit.every((r: any) => r.resource_id === person.id && r.user_id === owner.id)).toBe(true);
+    expect(await revokedAt(person.id)).toBeInstanceOf(Date);
+  });
+
+  it('keeps the sign-ins of a person who still has a seat in another organisation', async () => {
+    const other = await insertTenant();
+    const person = await insertUser();
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: null, role: 'agent' });
+    await insertMembership({ user_id: person.id, tenant_id: other.id, account_id: null, role: 'agent' });
+
+    const res = await app.inject({ method: 'DELETE', url: `/users/${person.id}/membership`, headers: asOwner() });
+
+    expect(res.statusCode).toBe(200);
+    expect(await revokedAt(person.id)).toBeNull();
+  });
+
+  it('a second Remove of the same person answers 200 already_removed and writes nothing more', async () => {
+    const person = await insertUser();
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: north.id, role: 'agent' });
+    await app.inject({ method: 'DELETE', url: `/users/${person.id}/membership`, headers: asOwner() });
+
+    const again = await app.inject({ method: 'DELETE', url: `/users/${person.id}/membership`, headers: asOwner() });
+
+    expect(again.statusCode).toBe(200);
+    expect(again.json()).toEqual({ message: 'Membership removed', removed: 0, already_removed: true });
+    const { rows } = await getTestPool().query(
+      `SELECT count(*)::int AS n FROM platform_audit_log WHERE action = 'user.membership_removed' AND resource_id = $1`,
+      [person.id],
+    );
+    expect(rows[0].n).toBe(1);
+  });
+
+  it('refuses to remove the last owner through any of their seats', async () => {
+    const res = await app.inject({
+      method: 'DELETE', url: `/users/${owner.id}/membership`,
+      headers: { ...asOwner(), 'x-user-id': (await insertUser()).id },
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect((await seats(owner.id)).map((s) => s.status)).toEqual(['active']);
+  });
+
+  it('an admin signs a member out of every device: the instant is recorded and answered', async () => {
+    const person = await insertUser();
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: null, role: 'agent' });
+
+    const res = await app.inject({ method: 'POST', url: `/users/${person.id}/sign-out-everywhere`, headers: asOwner() });
+
+    expect(res.statusCode).toBe(200);
+    const at = await revokedAt(person.id);
+    expect(at).toBeInstanceOf(Date);
+    expect(res.json()).toEqual({ signed_out_at: at!.toISOString() });
+    // Their access is unchanged.
+    expect((await seats(person.id)).map((s) => s.status)).toEqual(['active']);
+  });
+});
+
+// One pool for both blocks above: closed once, after the last.
+afterAll(async () => {
+  await closePool();
+  await closeTestPool();
 });

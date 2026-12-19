@@ -236,6 +236,45 @@ export interface SessionRefusal {
   message: string;
 }
 
+/**
+ * Why a signed-in request was refused 401 by the server's own session rules (docs/security.md
+ * SEC21–SEC24), on the body's `code`:
+ * - `session_revoked`: the person was signed out everywhere (by themselves or an admin), removed
+ *   from their last seat or deactivated after this sign-in began;
+ * - `session_too_old`: the sign-in began longer ago than the server's maximum session age.
+ * Every other 401 has no `code`. A client treats all of them as "sign in again"; the code only
+ * chooses the words.
+ */
+export type SessionEndedCode = 'session_revoked' | 'session_too_old';
+
+export const SESSION_ENDED_CODES = [
+  'session_revoked',
+  'session_too_old',
+] as const satisfies readonly SessionEndedCode[];
+
+const _allSessionEndedCodesListed: AllListed<
+  SessionEndedCode,
+  typeof SESSION_ENDED_CODES
+> = true;
+void _allSessionEndedCodesListed;
+
+/** The 401 body of a sign-in the session rules ended. */
+export interface SessionEnded {
+  error: 'Unauthorized';
+  code: SessionEndedCode;
+  message: string;
+}
+
+/**
+ * `POST /auth/sign-out-everywhere` (the person themselves) and
+ * `POST /users/:id/sign-out-everywhere` (an admin who manages them): every sign-in that began at or
+ * before `signed_out_at` is refused from now on (`session_revoked`), this one included.
+ */
+export interface SignOutEverywhereResponse {
+  /** ISO-8601. */
+  signed_out_at: string;
+}
+
 export interface TenantMember {
   membership: Membership;
   user: User;

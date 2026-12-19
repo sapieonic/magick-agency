@@ -445,6 +445,9 @@ export class UserRepository {
     if (fields.status !== undefined) {
       setClauses.push(`status = $${paramIndex++}`);
       values.push(fields.status);
+      // Deactivating a person ends every sign-in they hold (SEC21): were the row ever made active
+      // again, a token from before the deactivation must not come back to life with it.
+      if (fields.status !== 'active') setClauses.push('sessions_revoked_at = now()');
     }
 
     if (setClauses.length === 0) return this.findById(id);
@@ -456,6 +459,27 @@ export class UserRepository {
     );
     return result.rows[0] || null;
   }
+
+  /**
+   * Sign the person out everywhere (docs/security.md SEC21): every sign-in that began at or before
+   * now is refused by the session middleware from here on. Returns the row's identity for the cache
+   * eviction (`invalidateUserCache` needs the Firebase uid), or null when there is no such user.
+   * `client` joins a caller's transaction.
+   */
+  async revokeSessions(id: string, client?: Pick<PoolClient, 'query'>): Promise<RevokedSessions | null> {
+    const result = await (client ?? getPool()).query<RevokedSessions>(
+      `UPDATE users SET sessions_revoked_at = now() WHERE id = $1 RETURNING id, firebase_uid, sessions_revoked_at`,
+      [id],
+    );
+    return result.rows[0] ?? null;
+  }
+}
+
+/** A revocation written: whose, and when (the cache eviction needs the Firebase uid). */
+export interface RevokedSessions {
+  id: string;
+  firebase_uid: string;
+  sessions_revoked_at: Date;
 }
 
 export const userRepository = new UserRepository();

@@ -33,6 +33,7 @@ export type {
   AgencyAwayRingEnded,
   AgencyIdleOfflineSession,
   AgencySoftphoneJoinResult,
+  AgencySessionWithSeat,
 } from './agency/agent-session.repository.js';
 export {
   AgencyPushDeviceRepository,

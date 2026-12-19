@@ -7,11 +7,13 @@ const mocks = vi.hoisted(() => ({
   useTenant: vi.fn(),
   useTheme: vi.fn(),
   writeText: vi.fn(),
+  signOutEverywhere: vi.fn(),
 }));
 
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: mocks.useAuth }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('../../contexts/ThemeContext', () => ({ useTheme: mocks.useTheme }));
+vi.mock('../../api/auth', () => ({ signOutEverywhere: mocks.signOutEverywhere }));
 
 import { ProfileMenu } from '../../components/layout/ProfileMenu';
 
@@ -257,5 +259,48 @@ describe('ProfileMenu — who, theme and sign out', () => {
     }
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByTestId('profile-menu')).toBeNull();
+  });
+});
+
+describe('ProfileMenu — Sign out of all devices (SEC22)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('asks first, then ends every sign-in on the server and signs this browser out', async () => {
+    mocks.signOutEverywhere.mockResolvedValue({ signed_out_at: '2026-12-01T10:00:00.000Z' });
+    renderTopBar();
+    openMenu();
+    fireEvent.click(screen.getByTestId('profile-menu-sign-out-everywhere'));
+    expect(mocks.signOutEverywhere).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.textContent).toContain('including this browser and the agent app');
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }));
+
+    await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+    expect(mocks.signOutEverywhere).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps them signed in here and says so when the server could not do it', async () => {
+    mocks.signOutEverywhere.mockRejectedValue(new Error('down'));
+    renderTopBar();
+    openMenu();
+    fireEvent.click(screen.getByTestId('profile-menu-sign-out-everywhere'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }));
+
+    const alert = await screen.findByTestId('profile-menu-everywhere-error');
+    expect(alert.textContent).toBe('Could not sign you out of your other devices. Please try again.');
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it('cancelling sends nothing', () => {
+    renderTopBar();
+    openMenu();
+    fireEvent.click(screen.getByTestId('profile-menu-sign-out-everywhere'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(mocks.signOutEverywhere).not.toHaveBeenCalled();
+    expect(logout).not.toHaveBeenCalled();
   });
 });

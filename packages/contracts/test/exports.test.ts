@@ -72,7 +72,7 @@ import {
   type AgencyStationManualCallFrame,
   type AgencyStationServerFrame,
 } from '../src/agency';
-import { ACCOUNT_NAME_MAX_LENGTH, CREATE_ACCOUNT_ERROR_CODES, SESSION_REFUSAL_CODES } from '../src/api/platform/auth';
+import { ACCOUNT_NAME_MAX_LENGTH, CREATE_ACCOUNT_ERROR_CODES, SESSION_ENDED_CODES, SESSION_REFUSAL_CODES } from '../src/api/platform/auth';
 import { MEMBER_ACCESS_ERROR_CODES, type MemberAccessErrorCode } from '../src/api/platform/team';
 import {
   TELEPHONY_CREDENTIAL_ERROR_CODES,
@@ -156,6 +156,10 @@ describe('package surface', () => {
 
   it('declares the session refusals agency answers with', () => {
     expect([...SESSION_REFUSAL_CODES]).toEqual(['email_unverified', 'no_membership']);
+  });
+
+  it('declares the codes of a sign-in the server ended (SEC21–SEC24; SNAPSHOT, written out by hand)', () => {
+    expect([...SESSION_ENDED_CODES]).toEqual(['session_revoked', 'session_too_old']);
   });
 
   it('declares the account-create refusals, distinct (SNAPSHOT, written out by hand)', () => {

@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
     create: vi.fn(),
     reactivateWithRole: vi.fn(),
     updateRoleGuardingLastOwner: vi.fn(),
-    removeGuardingLastOwner: vi.fn(),
+    revokeSeatsGuardingLastOwner: vi.fn(),
   },
   userRepository: {
     findByProvenEmail: vi.fn(),
@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../../../src/auth/session.middleware.js', () => ({
   sessionMiddleware: async () => {},
   invalidateUserCache: vi.fn(),
+  invalidateUserCacheForRevocation: vi.fn(async () => true),
 }));
 vi.mock('../../../../src/api/middleware/tenant-context.middleware.js', () => ({
   tenantContextMiddleware: async () => {},
@@ -119,7 +120,7 @@ function expectNothingWritten() {
   expect(mocks.membershipRepository.create).not.toHaveBeenCalled();
   expect(mocks.membershipRepository.reactivateWithRole).not.toHaveBeenCalled();
   expect(mocks.membershipRepository.updateRoleGuardingLastOwner).not.toHaveBeenCalled();
-  expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+  expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   expect(mocks.userRepository.create).not.toHaveBeenCalled();
   expect(mocks.issueInvite).not.toHaveBeenCalled();
   expect(mocks.closeAllForUser).not.toHaveBeenCalled();
@@ -203,10 +204,10 @@ describe('with a membership present the fail-closed check is invisible (same beh
   });
 
   it('DELETE /users/:id/membership by a tenant_owner for a viewer reaches the guarded remove', async () => {
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: undefined });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: true, value: { removed: [], sessionsRevoked: null } });
     const app = await buildApp({ role: 'tenant_owner', account_id: null });
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
     expect(res.statusCode).not.toBe(403);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalled();
   });
 });

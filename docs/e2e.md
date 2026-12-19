@@ -70,7 +70,9 @@ server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
   Playwright routes the SDK's two Google hosts to the fake (`fixtures/test.ts`). The server runs
   with `FIREBASE_AUTH_EMULATOR_HOST`, which puts `firebase-admin` in emulator mode: it accepts the
   fake's unsigned tokens and looks each user up on the simulator. That variable is set in the
-  e2e environment only.
+  e2e environment only, and the server runs with `NODE_ENV=development` there (`src/env.ts`,
+  `src/run.ts`): with `NODE_ENV=production` the server refuses to boot while the variable is set
+  (docs/security.md SEC20), so never switch the e2e server to production mode.
 - **The production bundles are tested.** `src/run.ts` builds both UIs (into `apps/e2e/.run/`,
   never over a developer's `dist/`) with the fake Firebase settings, and the edge serves them on
   one origin with the API, as `docker/nginx.conf` does.

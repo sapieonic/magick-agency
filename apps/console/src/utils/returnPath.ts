@@ -393,9 +393,14 @@ export function currentPath(location: {
   return `${location.pathname}${location.search ?? ''}${location.hash ?? ''}`;
 }
 
+/** Why the sign-in page is shown after a 401: timed out, or ended on purpose (SEC21). */
+export type SessionEndReason = 'expired' | 'signed_out';
+
 /**
  * The `?session=expired` sign-in URL, carrying where the user was — at whichever
- * door suits where they were.
+ * door suits where they were. `?session=signed_out` when the server said the sign-in was ended
+ * on purpose (`session_revoked`, SEC21: Sign out of all devices, or the person removed from their
+ * last organisation), so the sign-in page does not blame a timer.
  *
  * ── The door is chosen from where the session lapsed ───────────────────────
  * This is the commoner entrance for agency staff, and the one where landing on
@@ -424,7 +429,7 @@ export function currentPath(location: {
  * outside React's render tree (an `apiFetch` response handler and an auth
  * callback), which is also why they navigate with `location.href` at all.
  */
-export function sessionExpiredLoginUrl(): string {
+export function sessionExpiredLoginUrl(reason: SessionEndReason = 'expired'): string {
   /**
    * Built through {@link currentPath} rather than by concatenating the three
    * `window.location` fields inline. In a real browser they are always strings, but
@@ -434,7 +439,7 @@ export function sessionExpiredLoginUrl(): string {
    * preserve.
    */
   const next = safeReturnPath(currentPath(window.location));
-  const params = new URLSearchParams({ session: 'expired' });
+  const params = new URLSearchParams({ session: reason });
   /**
    * Omitted rather than sent empty when there is nothing useful to return to:
    * the current URL is `/login` itself, the guard rejected it, or it is the bare

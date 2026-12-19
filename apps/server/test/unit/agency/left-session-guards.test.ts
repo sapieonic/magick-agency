@@ -88,6 +88,8 @@ const { repos } = vi.hoisted(() => ({
       findById: vi.fn(),
       // The station attach's session read (it also records `client_kind`): the row `findById` gives.
       readForStationAttach: vi.fn((id: string) => repos.session.findById(id)),
+      // SEC29: the renewal's read where the seat guard runs (the row with `seat_active`).
+      findByIdWithSeat: vi.fn(),
       setState: vi.fn().mockResolvedValue(undefined),
       leave: vi.fn().mockResolvedValue(undefined),
       joinOrRehydrate: vi.fn(),
@@ -534,6 +536,48 @@ describe('a station socket outliving its session', () => {
 
     expect(closedWith).toBeNull();
     expect(h.sent.some((f) => f.event === 'pong')).toBe(true);
+  });
+});
+
+// ─── SEC29: the renewal is the backstop for a removed seat ───────────────────
+
+describe('a station whose agent lost their seat (SEC29)', () => {
+  async function pingWithSeat(seatActive: boolean, outcome: 'ended' | 'deferred' | 'kept') {
+    const seatGone = vi.fn(async () => outcome);
+    h.runtime.seats = { seatGone };
+    repos.session.findByIdWithSeat.mockReset().mockResolvedValue({ ...LIVE, seat_active: seatActive });
+
+    const ws = await h.app.injectWS('/api/v1/agency/station/sess-1?token=tok');
+    await vi.waitFor(() => expect(h.sent.some((f) => f.event === 'ready')).toBe(true));
+    ws.send(JSON.stringify({ event: 'ping', ts: 1 }));
+    await vi.waitFor(() => expect(repos.session.findByIdWithSeat).toHaveBeenCalledWith('sess-1'));
+    await vi.waitFor(() => expect(seatActive ? h.sent.some((f) => f.event === 'pong') : seatGone.mock.calls.length > 0).toBe(true));
+    // Let a pong (or its absence) land.
+    await new Promise((r) => setTimeout(r, 20));
+    ws.terminate();
+    return { seatGone };
+  }
+
+  it('reads the seat with the row, and renews as before while a seat reaches the session', async () => {
+    const { seatGone } = await pingWithSeat(true, 'kept');
+
+    expect(seatGone).not.toHaveBeenCalled();
+    expect(h.runtime.agents.renew).toHaveBeenCalledWith('sess-1', 'available', expect.any(Number));
+  });
+
+  it('hands a seatless session to the guard, and renews nothing once it is ended', async () => {
+    const { seatGone } = await pingWithSeat(false, 'ended');
+
+    expect(seatGone).toHaveBeenCalledWith(expect.objectContaining({ id: 'sess-1', seat_active: false }));
+    expect(h.runtime.agents.renew).not.toHaveBeenCalled();
+    expect(h.sent.some((f) => f.event === 'pong')).toBe(false);
+  });
+
+  it('keeps renewing while the end is deferred for a live call (the call must not lose its agent)', async () => {
+    const { seatGone } = await pingWithSeat(false, 'deferred');
+
+    expect(seatGone).toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.runtime.agents.renew).toHaveBeenCalled());
   });
 });
 

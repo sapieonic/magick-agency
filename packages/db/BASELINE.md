@@ -2464,6 +2464,17 @@ that never set it), `calling_days` (SMALLINT[] NOT NULL, default every day, ISO 
 `Asia/Kolkata`, non-blank by `ck_agency_call_settings_timezone`). Constant defaults, no rewrite;
 `lock_timeout` 10 s. **Down** drops the columns and CHECKs. **Tests**: as 0109's.
 
+### 0113 — `migrations/0113_user_sessions_revoked_at.sql`
+
+The server's per-person sign-out (docs/security.md SEC21). **`sessions_revoked_at`** `TIMESTAMPTZ`
+NULL on `users`: every sign-in whose `auth_time` is at or before it is refused 401
+`session_revoked` by the session middleware and `POST /auth/session`. Set by Sign out of all
+devices (the person, or an admin who manages them), by a removal that leaves the person no active
+seat in any organisation (in the removal's transaction) and by deactivating the user row. NULL:
+never revoked. A catalog-only add after `SET LOCAL lock_timeout = '10s'`. **Down** drops the
+column. **Tests**: `test/integration/db/user-sessions-revoked-at-migration.test.ts` and the down →
+up suite in `baseline-down-up.test.ts`.
+
 ### 0117 — `migrations/0117_super_admin_mfa.sql`
 
 Super-admin two-step sign-in and revocable sessions (docs/security.md §3, SEC40–SEC48). On

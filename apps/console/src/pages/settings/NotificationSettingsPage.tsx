@@ -51,6 +51,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   digests: 'Summaries',
   campaigns: 'Campaigns',
   agency: 'Agency dialer',
+  team: 'Team',
 };
 
 const FREQUENCY_LABELS: Record<NotificationFrequency, string> = {

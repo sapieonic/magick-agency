@@ -149,7 +149,7 @@ by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 | Block | Top-level keys |
 |---|---|
 | `base.ts` | `server`, `db`, `redis`, `otel`, `processes` |
-| `platform.ts` | `firebase`, `superAdmin`, `mailjet`, `brand`, `invites`, `localCache`, `consoleBaseUrl`, `auditPartitions`, `userRateLimit`, `mobile`, `push`, `dialling` (docs/security.md SEC10, SEC14: `DIALLING_DEFAULT_CEILING`, `DIALLING_DEFAULT_CALLING_CODES`) |
+| `platform.ts` | `firebase`, `superAdmin`, `mailjet`, `brand`, `invites`, `localCache`, `consoleBaseUrl`, `auditPartitions`, `userRateLimit`, `mobile`, `push`, `dialling` (docs/security.md SEC10, SEC14: `DIALLING_DEFAULT_CEILING`, `DIALLING_DEFAULT_CALLING_CODES`), `sessions` (docs/security.md §2: `AUTH_SESSION_MAX_AGE_HOURS`, `FIREBASE_AUTH_EMULATOR_HOST`) |
 | `agency.ts` | `agency` |
 | `voice.ts` | `concurrency`, `telephony`, `telephonyCredentials`, `rateLimit`, `s3`, `staticCallTts`, `audio`, `analytics` |
 | `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `twilioRecording`, `recordingUrlSigningSecret`, `retention`, `talkingStyle` (docs/talking-style.md §10.7: `TALKING_STYLE_MIN_TALK_SECONDS`, `TALKING_STYLE_MAX_MOMENTS`) |

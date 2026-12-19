@@ -12,6 +12,26 @@ export type LastOwnerGuardResult<T> =
   | { ok: true; value: T }
   | { ok: false; reason: 'not_found' | 'role_changed' | 'last_owner' };
 
+/** A seat the route judged before {@link MembershipRepository.revokeSeatsGuardingLastOwner}: its id and the role it was judged on. */
+export interface ExpectedSeat {
+  id: string;
+  role: MembershipRole;
+}
+
+/** What {@link MembershipRepository.revokeSeatsGuardingLastOwner} wrote. */
+export interface RevokedSeats {
+  /** The seats revoked, as they were before (their role and account). */
+  removed: MembershipRecord[];
+  /**
+   * Set when the person was left with no active seat anywhere, so their sign-ins were revoked in
+   * the same transaction (SEC21): their id, Firebase uid (for the cache eviction) and the instant.
+   */
+  sessionsRevoked: { id: string; firebase_uid: string; sessions_revoked_at: Date } | null;
+}
+
+/** Runs inside a guarded write's transaction, after the write: what it writes commits or rolls back with it. */
+export type InTransaction<A extends unknown[]> = (client: PoolClient, ...args: A) => Promise<void>;
+
 /**
  * One seat a member should hold after {@link MembershipRepository.replaceAccess}:
  * `account_id` null is the organisation-wide seat.
@@ -693,20 +713,101 @@ export class MembershipRepository {
     }
   }
 
-  /** Demote a membership, refusing to leave the tenant with no owner. */
+  /**
+   * Demote a membership, refusing to leave the tenant with no owner. `afterWrite` (the route's
+   * audit row, SEC27) runs in the same transaction, with the row before and after.
+   */
   async updateRoleGuardingLastOwner(
     membershipId: string,
     tenantId: string,
     expectedRole: MembershipRole,
     role: MembershipRole,
+    afterWrite?: InTransaction<[before: MembershipRecord, after: MembershipRecord]>,
   ): Promise<LastOwnerGuardResult<MembershipRecord>> {
     return this.withLastOwnerGuard(membershipId, tenantId, expectedRole, async (client, target) => {
       const result = await client.query<MembershipRecord>(
         `UPDATE memberships SET role = $1 WHERE id = $2 RETURNING *`,
         [role, target.id],
       );
-      return result.rows[0]!;
+      const after = result.rows[0]!;
+      if (afterWrite) await afterWrite(client, target, after);
+      return after;
     });
+  }
+
+  /**
+   * Revoke several of one person's seats in a tenant at once, refusing to leave the tenant with no
+   * owner (SEC25, `DELETE /users/:id/membership`).
+   *
+   * One transaction: the person's user row first (as `replaceAccess` and an invite lock it), then
+   * the same locking as {@link withLastOwnerGuard}: every active owner row of the tenant (in id
+   * order, so two removals queue rather than deadlock), then the seats named, in id order. Then, against the locked rows:
+   *  - none of the named seats is still active: `not_found` (removed meanwhile);
+   *  - some are gone or any role differs from the one the route judged (`expected`): `role_changed`,
+   *    since the route's "can the caller manage every one of these seats" was made on a stale read;
+   *  - the seats include owner rows and revoking them leaves no active owner: `last_owner`.
+   * Otherwise each is set `revoked` (rows are never deleted), `afterWrite` runs (the route's audit
+   * rows, so they commit or roll back with the removal), and, when the person is left with no active
+   * seat in any organisation, their sign-ins are revoked (`users.sessions_revoked_at`, SEC21).
+   *
+   * A seat of the person's that the route did not name (one in another account, for an
+   * account-scoped caller) is not touched, and `expected` does not need to list it.
+   */
+  async revokeSeatsGuardingLastOwner(
+    tenantId: string,
+    userId: string,
+    expected: readonly ExpectedSeat[],
+    afterWrite?: InTransaction<[removed: MembershipRecord[]]>,
+  ): Promise<LastOwnerGuardResult<RevokedSeats>> {
+    if (expected.length === 0) return { ok: false, reason: 'not_found' };
+    const ids = [...new Set(expected.map((e) => e.id))].sort();
+    return withTransaction(async (client, tx) => {
+      // The person's user row first, as `replaceAccess` and an invite's seat write take it, so the
+      // three queue in one order (no deadlock with this transaction's write of the same row below).
+      await client.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId]);
+      const owners = await client.query<{ id: string }>(
+        `SELECT id FROM memberships
+          WHERE tenant_id = $1 AND role = 'tenant_owner' AND status = 'active'
+          ORDER BY id
+          FOR UPDATE`,
+        [tenantId],
+      );
+      const found = await client.query<MembershipRecord>(
+        `SELECT * FROM memberships
+          WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND user_id = $3 AND status = 'active'
+          ORDER BY id
+          FOR UPDATE`,
+        [ids, tenantId, userId],
+      );
+      const rows = found.rows;
+      if (rows.length === 0) {
+        await tx.rollback();
+        return { ok: false, reason: 'not_found' };
+      }
+      const roleOf = new Map(expected.map((e) => [e.id, e.role]));
+      if (rows.length !== ids.length || rows.some((r) => roleOf.get(r.id) !== r.role)) {
+        await tx.rollback();
+        return { ok: false, reason: 'role_changed' };
+      }
+      const ownerRowsRemoved = rows.filter((r) => r.role === 'tenant_owner').length;
+      if (ownerRowsRemoved > 0 && (owners.rowCount ?? 0) - ownerRowsRemoved < 1) {
+        await tx.rollback();
+        return { ok: false, reason: 'last_owner' };
+      }
+      await client.query(
+        `UPDATE memberships SET status = 'revoked' WHERE id = ANY($1::uuid[]) AND status = 'active'`,
+        [ids],
+      );
+      if (afterWrite) await afterWrite(client, rows);
+      const revoked = await client.query<{ id: string; firebase_uid: string; sessions_revoked_at: Date }>(
+        `UPDATE users SET sessions_revoked_at = now()
+          WHERE id = $1
+            AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.status = 'active')
+          RETURNING id, firebase_uid, sessions_revoked_at`,
+        [userId],
+      );
+      return { ok: true, value: { removed: rows, sessionsRevoked: revoked.rows[0] ?? null } };
+    }, { pool: getPool() });
   }
 
   /** Revoke a membership, refusing to leave the tenant with no owner. */
