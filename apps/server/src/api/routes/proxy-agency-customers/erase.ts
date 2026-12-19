@@ -5,8 +5,8 @@
  * account admin and above); for a caller who holds it across the organisation (organisation admin
  * or owner), across the whole organisation. Part of `proxy-agency-customers.routes.ts`.
  *
- * Guards, in this order: session and tenant context (the family's hooks); `agency.dnc.manage` on the
- * request's membership; the body (`400 invalid_search_request`); the search (`404 search_expired`).
+ * Guards, in this order: session and tenant context (the family's hooks); the family's
+ * `agency.customer_history.read`, then `agency.dnc.manage`, on the request's membership; the body (`400 invalid_search_request`); the search (`404 search_expired`).
  * Not the dialer flag and not the search cap: an erasure is a legal obligation, owed whatever the
  * account's switches, and it is allowed while the account is on hold (write-allow-list.ts). A call
  * with the number in progress is `409 call_in_progress` and nothing is erased.
@@ -46,7 +46,8 @@ export const CALL_IN_PROGRESS_BODY: CustomerErasureConflict = {
 
 export async function registerCustomerEraseRoute(app: FastifyInstance, deps: CustomerRoutesDeps): Promise<void> {
   app.post('/customers/erase', {
-    preHandler: requirePermission('agency.dnc.manage'),
+    // The family's read permission (its search id is a search's), then the erasure's own.
+    preHandler: [requirePermission('agency.customer_history.read'), requirePermission('agency.dnc.manage')],
   }, async (request, reply) => {
     const body = await parseBody(eraseRequestSchema, request, reply);
     if (!body) return reply;
