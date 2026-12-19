@@ -48,6 +48,7 @@ vi.mock('../../../src/cache/redis-cache.js', () => ({
 
 const { superAdminRoutes } = await import('../../../src/api/routes/super-admin.routes.js');
 const { getDiallingPolicyService } = await import('../../../src/dialling-policy/dialling-policy.service.js');
+const { checkDestination } = await import('../../../src/dialling-policy/destinations.js');
 
 const ADMIN_EMAIL = 'ops@example.com';
 const ADMIN_PASSWORD = 'TestPassword123!';
@@ -196,6 +197,20 @@ describe('super-admin dialling policy (integration)', () => {
     expect(await auditRows()).toHaveLength(1);
   });
 
+  it('saves a NANP area beside `1`; the tenant then reaches that area and not another (SEC14a)', async () => {
+    const res = await put(tenantId, { allowed_calling_codes: ['91', '1', '1-876'], reason: 'US, Canada and Jamaica' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().overrides.allowed_calling_codes).toEqual(['91', '1', '1-876']);
+    const { rows } = await getTestPool().query(
+      `SELECT allowed_calling_codes FROM tenant_dialling_policy WHERE tenant_id = $1`, [tenantId],
+    );
+    expect(rows).toEqual([{ allowed_calling_codes: ['91', '1', '1-876'] }]);
+    const { allowedCallingCodes } = await getDiallingPolicyService().forTenant(tenantId);
+    expect(checkDestination('+18765550100', allowedCallingCodes)).toMatchObject({ ok: true, callingCode: '1-876' });
+    expect(checkDestination('+12125550100', allowedCallingCodes)).toMatchObject({ ok: true, callingCode: '1' });
+    expect(checkDestination('+18095550100', allowedCallingCodes)).toMatchObject({ ok: false, callingCode: '1-809' });
+  });
+
   it("drops this process's cached policy for the tenant at once", async () => {
     const service = getDiallingPolicyService();
     expect((await service.forTenant(tenantId)).maxAbandonmentCeilingPct).toBe(10);
@@ -250,6 +265,9 @@ describe('super-admin dialling policy (integration)', () => {
       { allowed_calling_codes: ['+91'], reason: 'r' },
       { allowed_calling_codes: ['91', '91'], reason: 'r' },
       { allowed_calling_codes: '*', reason: 'r' },
+      // SEC14a: an area `1` already covers, or one that is not three digits.
+      { allowed_calling_codes: ['1', '1-212'], reason: 'r' },
+      { allowed_calling_codes: ['1-87'], reason: 'r' },
       { max_abandonment_ceiling_pct: 15, reason: 'r', extra: true },
       { max_abandonment_ceiling_pct: 15, reason: 'x'.repeat(501) },
     ];

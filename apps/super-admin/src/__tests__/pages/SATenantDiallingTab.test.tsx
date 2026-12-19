@@ -32,7 +32,7 @@ vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
 }));
 
 import SATenantDetailPage from '../../pages/super-admin/SATenantDetailPage';
-import { bodyFromForm, formFromPolicy, parseCodes } from '../../pages/super-admin/tenant-dialling/diallingPolicyForm';
+import { bodyFromForm, codesLine, formFromPolicy, parseCodes } from '../../pages/super-admin/tenant-dialling/diallingPolicyForm';
 
 const PLATFORM = {
   calling_ceiling: { start: '08:00', end: '19:00' },
@@ -170,7 +170,7 @@ describe('bodyFromForm', () => {
     expect(parseCodes('+91, 44 1')).toEqual(['91', '44', '1']);
     expect(bodyFromForm({ ...form, codes: '91, 91', reason: 'r' }, OWN)).toEqual({ problem: 'A country code is listed twice.' });
     expect(bodyFromForm({ ...form, codes: '9100', reason: 'r' }, OWN)).toEqual({
-      problem: 'A country code is one to three digits, like 91 or 44.',
+      problem: 'A country code is one to three digits, like 91 or 44, or 1- and an area code, like 1-876.',
     });
     expect(bodyFromForm({ ...form, maxPct: '0', reason: 'r' }, OWN)).toEqual({
       problem: 'The highest pause limit must be a number above 0 and at most 100.',
@@ -178,5 +178,22 @@ describe('bodyFromForm', () => {
     expect(bodyFromForm({ ...form, codes: '+91, 44, 1', reason: 'r' }, OWN)).toEqual({
       body: { allowed_calling_codes: ['91', '44', '1'], reason: 'r' },
     });
+  });
+
+  it('takes a NANP area outside the US and Canada as `1-876`, and refuses one `1` already covers (SEC14a)', () => {
+    expect(parseCodes('+1, +1-876 1-242')).toEqual(['1', '1-876', '1-242']);
+    expect(bodyFromForm({ ...form, codes: '91, 1, +1-876', reason: 'r' }, OWN)).toEqual({
+      body: { allowed_calling_codes: ['91', '1', '1-876'], reason: 'r' },
+    });
+    expect(bodyFromForm({ ...form, codes: '1, 1-212', reason: 'r' }, OWN)).toEqual({
+      problem: '1-212 is not a country of its own: 1 covers the US and Canada. List 1- and an area code only for another country that shares +1, like 1-876 for Jamaica.',
+    });
+    expect(bodyFromForm({ ...form, codes: '1-87', reason: 'r' }, OWN)).toEqual({
+      problem: 'A country code is one to three digits, like 91 or 44, or 1- and an area code, like 1-876.',
+    });
+  });
+
+  it('shows `1` as the US and Canada, and an area as itself', () => {
+    expect(codesLine(['91', '1', '1-876'])).toBe('+91, +1 (US and Canada), +1-876');
   });
 });

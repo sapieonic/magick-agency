@@ -78,7 +78,7 @@ import { findTaggableCampaign } from './taggable-campaign.js';
 import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
 import { callingCeilingForDisplay, getDiallingPolicyReader } from '../../seams/dialling-policy.js';
 import { ACCOUNT_CALLING_WINDOW_DEFAULTS } from '../../db/repositories/agency/call-settings.repository.js';
-import { callingCodeOf } from '../../dialling-policy/destinations.js';
+import { destinationOf } from '../../dialling-policy/destinations.js';
 import { reportDestinationRefused } from '../../dialling-policy/events.js';
 import { DialLocks, type DialLockHandle } from '../dial-lock.js';
 
@@ -537,7 +537,7 @@ export class SoftphoneService {
         // tenant's policy changed between the two. Answered as the pre-dial would have, never
         // overridable.
         if (dialed.failure === 'destination_not_allowed') {
-          return refuse({ code: 'destination_not_allowed', reason: 'country_not_allowed', calling_code: callingCodeOf(plan.destinationE164) });
+          return refuse({ code: 'destination_not_allowed', reason: 'country_not_allowed', calling_code: destinationOf(plan.destinationE164) });
         }
         if (dialed.failure === 'outside_calling_hours') {
           return refuse({ code: 'outside_calling_hours', ...plan.window, next_open_at: null, limit: 'ceiling', overridable: false });

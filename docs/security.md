@@ -247,7 +247,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`destination_not_allowed`, with `reason` and `calling_code`), at every dial path's gate (a
   pacing or retry contact is suppressed `destination_not_allowed`; wrap-up redial says so), at the
   bridge, and at roster import, where the row is rejected `destination_not_allowed` with a reason
-  that says how to fix it. Existing `+91` rosters are unchanged.
+  that says how to fix it. Existing `+91` rosters are unchanged. `1` is the US and Canada only;
+  another NANP country or territory is listed by its area code, `1-876` (SEC14a).
 - **SEC15. The built-in block.** Whatever the allow-list, no call reaches the international
   network and premium global services (`800`, `808`, `870`, `878`, `881`, `882`, `883`, `888`,
   `979`, `991`: ITU-T E.164 "Global services") or NANP's premium codes (`1900`, `1976`)
@@ -378,6 +379,47 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   this the change committed first and its row was written after, so a failed row left a change no
   trail recorded (SEC105). _Where:_ `api/routes/super-admin/dialling-policy.ts`. _Tests:_
   `test/integration/api/super-admin-dialling-policy.test.ts` ("a failed audit write leaves no change").
+
+- **SEC14a. `1` is the US and Canada; every other NANP area is listed itself.** `+1` is shared by
+  the North American Numbering Plan's 25 countries and territories, and the Caribbean ones are
+  where much toll fraud lands ("one-ring" calls, revenue share), billed as international. Allowing
+  `1` used to allow all of them. Now a number on one of these area codes is its own destination,
+  `1-` and the area code, and the allow-list must name it: 242 Bahamas, 246 Barbados, 264 Anguilla,
+  268 Antigua and Barbuda, 284 British Virgin Islands, 340 US Virgin Islands, 345 Cayman Islands,
+  441 Bermuda, 473 Grenada, 649 Turks and Caicos, 658 and 876 Jamaica, 664 Montserrat,
+  670 Northern Mariana Islands, 671 Guam, 684 American Samoa, 721 Sint Maarten, 758 Saint Lucia,
+  767 Dominica, 784 Saint Vincent and the Grenadines, 787 and 939 Puerto Rico, 809, 829 and 849
+  Dominican Republic, 868 Trinidad and Tobago, 869 Saint Kitts and Nevis
+  (`NANP_SEPARATE_AREA_CODES`, in the contract so the super-admin form checks what the server
+  does). Source: NANPA's NANP area codes by country and territory, cross-checked against the ITU-T
+  E.164 list's `1` entries (2026). The US territories among them are in the US but are named the
+  same way, as the review asked: an organisation that calls Puerto Rico says so.
+  - The check, the verdict and every refusal name the destination (`calling_code: '1-876'` in the
+    soft phone's 403, the bridge, the gates, the import's reason "country code 1-876", the
+    `dialling.destination_refused` audit row and the metric's label), and the first call to an area
+    is a first foreign destination of its own (SEC16, `dialled_calling_codes` holds `1-876`). The
+    wire's type is unchanged (a string); the console and the app show it as `+1-876`.
+  - A super admin lists an area as `1-876` (a `+` is dropped). `1-212`, which `1` covers, and any
+    other area are refused (400 at the `PUT`, and the form says why). The form's hint says `1` is
+    the US and Canada only, and the summary shows `+1 (US and Canada)`. The database's CHECKs take
+    `1-` and three digits in both lists (`0138_tenant_dialling_nanp_areas.sql`).
+  - `*` (dev and tests) still reaches every area. The platform default
+    (`DIALLING_DEFAULT_CALLING_CODES`) takes country codes only: an area is allowed per tenant.
+  - _Known limits._ A tenant that had `1` and called the islands is refused there from this
+    release until a super admin lists the areas: before releasing, look for tenants whose allowed
+    list holds `1` (the platform default is `91`, so only a super admin's list can). An
+    area code NANPA opens in one of these places later is covered by `1` until it is added to the
+    list, which is reviewed with the E.164 list. NANP's non-geographic codes (toll-free `8xx`,
+    `5xx`) are not separated; `900` and `976` stay blocked (SEC15).
+
+  _Where:_ `apps/server/src/dialling-policy/destinations.ts` (`destinationOf`,
+  `isListableCallingCode`, `checkDestination`), `packages/contracts/src/api/platform/super-admin.ts`,
+  `agency/softphone/softphone-service.ts`, `packages/db/migrations/0138_tenant_dialling_nanp_areas.sql`,
+  the super-admin `tenant-dialling/diallingPolicyForm.ts` and `SATenantDiallingTab.tsx`. _Tests:_
+  `test/unit/dialling-policy/destinations.test.ts`, `test/integration/api/super-admin-dialling-policy.test.ts`
+  and `test/integration/agency/dialling-policy-paths.test.ts` (SEC14a's cases),
+  `packages/db/test/integration/db/tenant-dialling-policy-migrations.test.ts` (0138), super-admin
+  `SATenantDiallingTab.test.tsx`.
 
 Open with Manas: whether a contact's outcome-granted hours override should also need a
 supervisor (SEC13 keeps it, inside the ceiling).

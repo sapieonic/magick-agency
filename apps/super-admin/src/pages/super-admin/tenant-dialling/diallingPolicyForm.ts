@@ -1,6 +1,7 @@
 import {
   DIALLING_POLICY_MAX_CALLING_CODES,
   DIALLING_POLICY_REASON_MAX,
+  NANP_SEPARATE_AREA_CODES,
   type SuperAdminTenantDiallingPolicy,
   type UpdateTenantDiallingPolicyBody,
 } from '@magick-agency/contracts/api/platform/super-admin';
@@ -16,7 +17,7 @@ export interface DiallingPolicyFormState {
   ceilingStart: string;
   ceilingEnd: string;
   codesOwn: boolean;
-  /** As typed: codes separated by commas or spaces, a `+` allowed. */
+  /** As typed: codes separated by commas or spaces, a `+` allowed; `1-876` for a NANP area (SEC14a). */
   codes: string;
   maxOwn: boolean;
   /** As typed. */
@@ -42,7 +43,7 @@ export function formFromPolicy(policy: SuperAdminTenantDiallingPolicy): Dialling
   };
 }
 
-/** `+91, 44 1` → `['91', '44', '1']`: digits only, in the order typed. */
+/** `+91, 44 1, +1-876` → `['91', '44', '1', '1-876']`: without the `+`, in the order typed. */
 export function parseCodes(text: string): string[] {
   return text
     .split(/[\s,]+/)
@@ -95,7 +96,16 @@ export function bodyFromForm(
     if (codes.length > DIALLING_POLICY_MAX_CALLING_CODES) {
       return { problem: `List at most ${DIALLING_POLICY_MAX_CALLING_CODES} country codes.` };
     }
-    if (codes.some((c) => !/^[1-9]\d{0,2}$/.test(c))) return { problem: 'A country code is one to three digits, like 91 or 44.' };
+    if (codes.some((c) => !/^[1-9]\d{0,2}$/.test(c) && !/^1-\d{3}$/.test(c))) {
+      return { problem: 'A country code is one to three digits, like 91 or 44, or 1- and an area code, like 1-876.' };
+    }
+    // SEC14a: `1` is the US and Canada; only another country that shares +1 is listed by area code.
+    const notArea = codes.find((c) => c.startsWith('1-') && !isNanpArea(c.slice(2)));
+    if (notArea) {
+      return {
+        problem: `${notArea} is not a country of its own: 1 covers the US and Canada. List 1- and an area code only for another country that shares +1, like 1-876 for Jamaica.`,
+      };
+    }
     if (new Set(codes).size !== codes.length) return { problem: 'A country code is listed twice.' };
     const stored = overrides.allowed_calling_codes;
     if (!stored || stored.join(',') !== codes.join(',')) change.allowed_calling_codes = codes;
@@ -128,8 +138,16 @@ export function clock(hhmm: string): string {
   return `${h12}:${String(m).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
-/** The countries as a line: `+91, +44`, or `Any country` for `*`. */
+/** A NANP area outside the US and Canada, listed on its own (SEC14a). */
+function isNanpArea(area: string): boolean {
+  return (NANP_SEPARATE_AREA_CODES as readonly string[]).includes(area);
+}
+
+/**
+ * The countries as a line: `+91, +44`, `+1 (US and Canada)` (SEC14a: `1` is only those two),
+ * `+1-876`, or `Any country` for `*`.
+ */
 export function codesLine(codes: string[] | '*'): string {
   if (codes === '*') return 'Any country';
-  return codes.length === 0 ? 'None' : codes.map((c) => `+${c}`).join(', ');
+  return codes.length === 0 ? 'None' : codes.map((c) => (c === '1' ? '+1 (US and Canada)' : `+${c}`)).join(', ');
 }

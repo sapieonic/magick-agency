@@ -145,7 +145,9 @@ function DiallingPolicyForm({ tenantId, policy, onSaved }: {
           <input type="text" value={form.codes} onChange={(e) => set({ codes: e.target.value })} aria-label="Country codes" placeholder="91, 44" />
         )}
         <p className={pageStyles.hint}>
-          Country calling codes, separated by commas. Premium and international network ranges are always blocked.
+          Country calling codes, separated by commas. 1 is the US and Canada only: list another country that
+          shares +1 by its area code, like 1-876 for Jamaica or 1-809 for the Dominican Republic. Premium and
+          international network ranges are always blocked.
         </p>
       </fieldset>
 

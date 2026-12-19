@@ -239,7 +239,11 @@ export interface SuperAdminTenantAccessImpact {
 export interface SuperAdminDiallingPolicyValues {
   /** `HH:MM` in the customer's local time; `end` may be `24:00`. */
   calling_ceiling: { start: string; end: string };
-  /** Country calling codes (`91`, `44`), digits only. `*` (any) only from a non-production default. */
+  /**
+   * Country calling codes (`91`, `44`), digits only, where `1` is the US and Canada; another NANP
+   * country or territory is named by `1-` and its area code (`1-876`, {@link NANP_SEPARATE_AREA_CODES},
+   * SEC14a). `*` (any) only from a non-production default.
+   */
   allowed_calling_codes: string[] | '*';
   /** Percent, above 0 and at most 100. */
   max_abandonment_ceiling_pct: number;
@@ -274,7 +278,8 @@ export interface SuperAdminTenantDiallingPolicy {
  * it back to the platform's. At least one key. `calling_ceiling`: `HH:MM`, start before end,
  * inside `calling_ceiling_bound` (08:00 to 21:00, SEC19a): narrower or wider than the platform's
  * 8 AM–7 PM, never past the bound. `allowed_calling_codes`: 1 to 50
- * distinct codes, none in the blocked ranges (SEC15). `max_abandonment_ceiling_pct`: above 0, at
+ * distinct codes, none in the blocked ranges (SEC15); `1-876` names a NANP area outside the US and
+ * Canada (SEC14a). `max_abandonment_ceiling_pct`: above 0, at
  * most 100. `reason` (1..500) goes on the super-admin audit row with the values before and after.
  * A bad body is `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
  */
@@ -289,6 +294,17 @@ export interface UpdateTenantDiallingPolicyBody {
 export const DIALLING_POLICY_REASON_MAX = 500;
 /** The most country codes an allow-list holds. */
 export const DIALLING_POLICY_MAX_CALLING_CODES = 50;
+
+/**
+ * NANP area codes outside the US and Canada (docs/security.md SEC14a). `1` in an allow-list is the
+ * US and Canada only: a number on one of these is its own destination, listed as `1-` and the area
+ * code (`1-876` Jamaica). Source: NANPA's NANP area codes by country and territory, cross-checked
+ * against the ITU-T E.164 list (2026); the server's `dialling-policy/destinations.ts` names each.
+ */
+export const NANP_SEPARATE_AREA_CODES = [
+  '242', '246', '264', '268', '284', '340', '345', '441', '473', '649', '658', '664', '670', '671',
+  '684', '721', '758', '767', '784', '787', '809', '829', '849', '868', '869', '876', '939',
+] as const;
 
 /** `POST /super-admin/tenants` — `createTenantSchema` (name 1..200, owner_name 1..100). */
 export interface CreateTenantBody {
