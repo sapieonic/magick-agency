@@ -724,6 +724,32 @@ describe('My calls: the final review\'s fixes (2026-12-19)', () => {
     expect(screen.queryByTestId('my-calls-outcome-hint')).toBeNull();
   });
 
+  it('lets the playing mark go when its row leaves the list, so a later load hides the old table', async () => {
+    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function noop() { /* jsdom has no media */ });
+    const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function noop() { /* jsdom has no media */ });
+    try {
+      mocks.getMyCalls.mockResolvedValueOnce(page([{ ...ANSWERED, can_play: true }]));
+      mocks.fetchMyRecording.mockResolvedValue({ status: 'ready', url: 'blob:rec' });
+      await renderPage();
+      fireEvent.click(screen.getByTestId('my-call-i-1-play'));
+      fireEvent.play(await screen.findByTestId('my-call-i-1-audio'));
+      // The next chip's rows do not hold the playing call.
+      mocks.getMyCalls.mockResolvedValueOnce(page([DIALLER]));
+      fireEvent.click(screen.getByTestId('my-calls-type-dialler'));
+      await screen.findByTestId('my-call-row-d-1');
+      await waitFor(() => expect(screen.queryByTestId('my-call-i-1-audio')).toBeNull());
+      // A load that is still on its way shows no table of the previous search.
+      let answer: (value: unknown) => void = () => {};
+      mocks.getMyCalls.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+      fireEvent.click(screen.getByTestId('my-calls-type-all'));
+      await waitFor(() => expect(screen.queryByTestId('my-call-row-d-1')).toBeNull());
+      answer(page([DIALLER]));
+    } finally {
+      pause.mockRestore();
+      load.mockRestore();
+    }
+  });
+
   it('plays one recording at a time: starting one pauses the other', async () => {
     const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function noop() { /* jsdom has no media */ });
     const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function noop() { /* jsdom has no media */ });

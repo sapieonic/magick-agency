@@ -137,6 +137,11 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
   const noticeParams = useRef<string | null>(null);
   /** The row whose recording plays: starting one pauses any other (one at a time). */
   const [playing, setPlaying] = useState<string | null>(null);
+  // A row that leaves the list unmounts its player without a `pause` reaching React, so the mark
+  // would stick and keep the last table on screen through every later load: let it go with its row.
+  useEffect(() => {
+    if (playing !== null && !rows.some((row) => `${row.type}:${row.id}` === playing)) setPlaying(null);
+  }, [rows, playing]);
   /** Where focus goes when the chip or "Show all my calls" takes away what had it. */
   const topRef = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
