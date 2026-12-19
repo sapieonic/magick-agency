@@ -46,11 +46,14 @@ const log = createChildLogger({ component: 'agency-dial-lock' });
 
 /**
  * How long a lock lives unrenewed. Short, so a holder that died frees the number soon; renewed
- * every {@link DIAL_LOCK_RENEW_MS} while the call lives.
+ * every {@link DIAL_LOCK_RENEW_MS} while the call lives. A liveness window, as the agent's idle
+ * lease is, and no longer than it (45 s): every Redis TTL under `src/agency` stays within the
+ * agent lease's ceiling (the T-L4c guard in `test/integration/agency/chaos/lease-renewer-killed.test.ts`,
+ * which names this one by file).
  */
-export const DIAL_LOCK_TTL_MS = 2 * 60_000;
+export const DIAL_LOCK_TTL_MS = 45_000;
 /** A third of the TTL: two renewals can fail before the lock lapses under a live call. */
-export const DIAL_LOCK_RENEW_MS = 40_000;
+export const DIAL_LOCK_RENEW_MS = 15_000;
 /**
  * The longest a holder keeps renewing. A call this long is far past any real conversation; the
  * cap bounds what a holder that never hears its call end (a lost `ended` event) can block.

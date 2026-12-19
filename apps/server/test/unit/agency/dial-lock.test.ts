@@ -5,7 +5,8 @@
  * `test/integration/agency/dial-lock.test.ts`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DIAL_LOCK_TTL_MS, DialLocks, dialLockDigits } from '../../../src/agency/dial-lock.js';
+import { DIAL_LOCK_RENEW_MS, DIAL_LOCK_TTL_MS, DialLocks, dialLockDigits } from '../../../src/agency/dial-lock.js';
+import { AGENT_LEASE_MS } from '../../../src/agency/agent-state-machine.js';
 
 const SCOPE = { tenantId: 't-1', accountId: 'a-1', phone: '+919820041772' };
 const TIMING = { ttlMs: 1_000, renewMs: 300, maxHoldMs: 5_000 };
@@ -64,8 +65,9 @@ describe('DialLocks, in this process', () => {
     expect(await locks.acquire(SCOPE, 'attempt:a3')).toEqual({ ok: false, heldBy: 'manual:s2' });
   });
 
-  it('keeps the default TTL short, so a holder that died frees the number in minutes', () => {
-    expect(DIAL_LOCK_TTL_MS).toBeLessThanOrEqual(5 * 60_000);
+  it('keeps the default TTL short, so a holder that died frees the number within an agent lease', () => {
+    expect(DIAL_LOCK_TTL_MS).toBeLessThanOrEqual(Math.max(...Object.values(AGENT_LEASE_MS)));
+    expect(DIAL_LOCK_RENEW_MS * 3).toBeLessThanOrEqual(DIAL_LOCK_TTL_MS);
   });
 });
 

@@ -127,10 +127,10 @@ missing account would otherwise widen a mark to every account of the organisatio
 the dialler takes a short lock on the number's digits within the account (Redis `SET … NX PX`,
 key `agency:dial-lock:<tenant>:<account>:<digits>`): pacing's reserved dials (early and late
 binding), predictive's pooled dials, an agent's own dial and a wrap-up redial (all through
-`AgencyDialer`), and the soft phone (`SoftphoneService.placeCall`, after the pre-dial checks and
-before anything is written). The holder renews it every 40 s while the call lives and releases it
+`AgencyDialer`), and the soft phone (`SoftphoneService.placeCall`, after the pre-dial checks, in the
+call's transaction under the session lock, before anything is written). The holder renews it every 15 s while the call lives and releases it
 when the call ends (the dialer's `forgetAttempt`, the soft phone's `untrack`); a holder that dies
-leaves it to lapse within 2 minutes, and a holder that never hears its call end stops renewing
+leaves it to lapse within 45 seconds (no longer than an agent's lease), and a holder that never hears its call end stops renewing
 after 4 hours. Release compares the holder's token, so a stale holder cannot free the next one's
 lock. Inbound calls take no lock: the customer is calling us, and the busy probe's inbound arm
 already keeps outbound dials off a number on an inbound call. _Why:_ the busy probe (MC4) is a

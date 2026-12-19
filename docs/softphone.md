@@ -182,14 +182,16 @@ Owned by `AgencyRuntime`. One call at a time per session.
    campaign-scoped entry of any campaign of the account (`findMatchingEntryForAccount`), so a
    campaign-scoped row (B8's station default before SEC5, or an explicit `scope: 'campaign'`) stops
    an untagged call too.
-   Then the number lock (SEC7, `docs/security.md` §1.1): the dial takes the account's lock on
-   the destination's digits, held by `manual:<session>`; a number another dial of the account holds
-   (pacing, a pooled dial, another agent's soft phone) refuses `customer_being_called` (409) with no
-   override, before anything is written. The lock goes to the `ManualDialer` with the call and is
-   released at `untrack`; a refusal or an error before the dial releases it at once. A Redis error
-   lets the dial go unlocked (SEC8). This is the lock the reads above are not: it closes the race
-   they leave and covers an untagged call, which claims no contact.
-3. **Insert** the manual-call row (`queued`) and, for a roster match in `pending`, claim the
+3. **The number lock (SEC7, `docs/security.md` §1.1)**, in the transaction under the session
+   lock, after the session's own unsettled call is checked (so a second dial from one session
+   still meets `manual_call_live`): the dial takes the account's lock on the destination's digits,
+   held by `manual:<session>`; a number another dial of the account holds (pacing, a pooled dial,
+   another agent's soft phone) refuses `customer_being_called` (409) with no override, and the
+   transaction rolls back, so nothing is written. The lock goes to the `ManualDialer` with the call
+   and is released at `untrack`; a refusal or an error before the dial releases it at once. A Redis
+   error lets the dial go unlocked (SEC8). This is the lock the reads in step 2 are not: it closes
+   the race they leave and covers an untagged call, which claims no contact. Then **insert** the
+   manual-call row (`queued`) and, for a roster match in `pending`, claim the
    contact (`pending → in_flight`, `FOR UPDATE SKIP LOCKED`, recording its prior state). A
    contact in any other state is linked, not claimed.
 4. **Dial agent first**: `createBridgedCall` with the session's station socket and the

@@ -75,7 +75,7 @@ import type { SoftphoneActor, SoftphoneRefusal, SoftphoneResult } from './types.
 import { callbackBookerOf } from '../call-later.js';
 import { findTaggableCampaign } from './taggable-campaign.js';
 import { getTenantAccessGate } from '../../seams/tenant-access-gate.js';
-import { DialLocks } from '../dial-lock.js';
+import { DialLocks, type DialLockHandle } from '../dial-lock.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -370,19 +370,9 @@ export class SoftphoneService {
     }
     const plan = predial.plan;
 
-    // ── One number, one dial at a time (SEC7, docs/security.md §1.1) ───────────
-    // Another call is ringing or talking to this customer in this account (another agent's
-    // soft phone, a paced dial): refused before anything is written. The session's own call
-    // answers first, as after the pre-dial. Released on every way out below, unless the dial
-    // took it over. A Redis error takes nothing and lets the dial go (SEC8).
-    const numberLock = await this.dialLocks.acquire(
-      { tenantId: actor.tenantId, accountId: actor.accountId, phone: plan.destinationE164 },
-      `manual:${session.id}`,
-    );
-    if (!numberLock.ok) {
-      const own = await this.pendingRefusal(session.id);
-      return refuse(own ?? { code: 'customer_being_called' });
-    }
+    // The number's lock (SEC7), taken in step 3 below: released on every way out, unless the
+    // dial took it over.
+    let numberLock: DialLockHandle | null = null;
     let numberHandedOver = false;
     try {
 
@@ -423,6 +413,21 @@ export class SoftphoneService {
           await client.query('ROLLBACK');
           return refuse(await this.unsettledRefusal(existing));
         }
+        // ── One number, one dial at a time (SEC7, docs/security.md §1.1) ─────────
+        // Another call is ringing or talking to this customer in this account (another agent's
+        // soft phone, a paced dial): refused before anything is written. Taken under the session
+        // lock, so a second dial from THIS session meets the first's row just above
+        // (`manual_call_live`, with the call), never the first's lock. A Redis error takes
+        // nothing and lets the dial go (SEC8).
+        const taken = await this.dialLocks.acquire(
+          { tenantId: actor.tenantId, accountId: actor.accountId, phone: plan.destinationE164 },
+          `manual:${session.id}`,
+        );
+        if (!taken.ok) {
+          await client.query('ROLLBACK');
+          return refuse({ code: 'customer_being_called' });
+        }
+        numberLock = taken.handle;
         // SEC3: a DNC override is capped per person per account over a rolling window, counted
         // here under a per-person advisory lock so two overriding dials cannot both pass the cap.
         // A count that cannot be read refuses the dial (fail closed): nothing has been written.
@@ -496,7 +501,7 @@ export class SoftphoneService {
       // From here the manual dialer owns the number's lock: it lets it go when the call leaves it
       // (`ManualDialer.untrack`), on every way out of the dial.
       numberHandedOver = true;
-      const dialed = await this.deps.manual.dial(call, { dialLock: numberLock.handle, socket, ...softphoneCarrier(tag, available, plan.callerId) });
+      const dialed = await this.deps.manual.dial(call, { dialLock: numberLock ?? undefined, socket, ...softphoneCarrier(tag, available, plan.callerId) });
       if (!dialed.ok) return refuse({ code: dialed.failure });
 
       const fresh = await agencyManualCallRepository.findById(call.id, { tenantId: actor.tenantId, accountId: actor.accountId });
@@ -507,7 +512,7 @@ export class SoftphoneService {
         hoursOverrideNote: plan.hoursOverrideNote,
       };
     } finally {
-      if (!numberHandedOver) await numberLock.handle.release();
+      if (!numberHandedOver) await numberLock?.release();
     }
   }
 
