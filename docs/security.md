@@ -79,7 +79,7 @@ and `apps/mobile/lib/core/softphone/refusal_copy.dart`. Supersedes
 SP1's "any caller with a note" (docs/softphone.md).
 
 **SEC2. The setting that lets agents override again.** `agents_may_override_dnc` on the account's
-soft-phone settings (migration 0105), off by default, so every existing account takes SEC1's rule
+soft-phone settings (migration `0105`), off by default, so every existing account takes SEC1's rule
 on deploy. An account admin (`softphone.manage`) turns it on in Settings › Soft phone ("Do-not-call
 list"). An absent value on a settings update keeps the stored one. _Why:_ SEC-A. _Where:_
 `softphone-settings.repository.ts`, the settings routes, `SoftphoneSettingsPage`.
@@ -107,7 +107,7 @@ The dial-time check reads the row for every campaign of the account. `scope: 'ca
 written when a request asks for it (an older agent app, an API caller), and `scope: 'tenant'` stays
 the escalation behind `agency.dnc.manage` (DS3). The confirmation says "We will not call this
 number again for any work in this account". So that Insights still counts a mark under the campaign
-it came from, the row records that campaign in `origin_campaign_id` (migration 0106): the station's
+it came from, the row records that campaign in `origin_campaign_id` (migration `0106`): the station's
 campaign, a soft-phone call's tag when the number is on its list, an inbound call's match. It is a
 count, never a scope. The DNC routes do not answer with it (the repository names its columns).
 _Why:_ a customer who says "take me off your list" means us, not one campaign; a campaign-only mark
