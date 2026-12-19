@@ -44,10 +44,17 @@ export interface ChallengeClaims {
 
 interface TokenSubject { id: string; email: string; token_version: number }
 
-export function signSession(secret: string, admin: TokenSubject, authTime: number): { token: string; expires_in: number } {
+/**
+ * A session token: an hour, or less when the sign-in (`authTime`) is near
+ * {@link SESSION_MAX_AGE_SECONDS} old, so no token, refreshed or not, outlives that (SEC48).
+ */
+export function signSession(
+  secret: string, admin: TokenSubject, authTime: number, nowSeconds: number = Math.floor(Date.now() / 1000),
+): { token: string; expires_in: number } {
   const claims: SessionClaims = { sub: admin.id, email: admin.email, type: 'super_admin', ver: admin.token_version, auth_time: authTime };
-  const token = jwt.sign(claims, secret, { algorithm: ALGORITHM, expiresIn: SESSION_TTL_SECONDS, audience: SESSION_AUD });
-  return { token, expires_in: SESSION_TTL_SECONDS };
+  const expiresIn = Math.max(0, Math.min(SESSION_TTL_SECONDS, authTime + SESSION_MAX_AGE_SECONDS - nowSeconds));
+  const token = jwt.sign(claims, secret, { algorithm: ALGORITHM, expiresIn, audience: SESSION_AUD });
+  return { token, expires_in: expiresIn };
 }
 
 export function signChallenge(secret: string, admin: TokenSubject, stage: MfaStage): { token: string; expires_in: number } {

@@ -124,7 +124,8 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
       admin_id: admin.id, admin_email: admin.email,
       action: audit.action, resource_type: 'super_admin', resource_id: admin.id, details: audit.details,
     });
-    const session = signSession(secret, { id: admin.id, email: admin.email, token_version: tokenVersion }, Math.floor(now() / 1000));
+    const at = Math.floor(now() / 1000);
+    const session = signSession(secret, { id: admin.id, email: admin.email, token_version: tokenVersion }, at, at);
     return reply.header('cache-control', 'no-store').send({
       token: session.token,
       expires_in: session.expires_in,

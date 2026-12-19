@@ -8,7 +8,7 @@ import {
   memoryLoginGuardStore, type LoginGuardStore,
 } from '../../../src/auth/super-admin-login-guard.js';
 import {
-  CHALLENGE_TTL_SECONDS, SESSION_AUD, SESSION_TTL_SECONDS, signChallenge, signSession, superAdminBootProblems,
+  CHALLENGE_TTL_SECONDS, SESSION_AUD, SESSION_MAX_AGE_SECONDS, SESSION_TTL_SECONDS, signChallenge, signSession, superAdminBootProblems,
   verifyChallenge, verifySession,
 } from '../../../src/auth/super-admin-session.js';
 
@@ -99,12 +99,25 @@ describe('per-address lockout (SEC45)', () => {
 
 describe('session and challenge tokens (SEC44, SEC47, SEC48)', () => {
   it('a session carries the token version and the sign-in time, for one hour', () => {
-    const { token, expires_in } = signSession(SECRET, ADMIN, 1_700_000_000);
+    const now = Math.floor(Date.now() / 1000);
+    const { token, expires_in } = signSession(SECRET, ADMIN, now);
     expect(expires_in).toBe(SESSION_TTL_SECONDS);
     expect(SESSION_TTL_SECONDS).toBe(3600);
     const claims = verifySession(token, SECRET)!;
-    expect(claims).toMatchObject({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin', ver: 3, auth_time: 1_700_000_000 });
+    expect(claims).toMatchObject({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin', ver: 3, auth_time: now });
     expect((jwt.decode(token) as { exp: number; iat: number }).exp - (jwt.decode(token) as { iat: number }).iat).toBe(3600);
+  });
+
+  it('no session outlives 12 hours from the sign-in: near the end it is shorter than an hour', () => {
+    expect(SESSION_MAX_AGE_SECONDS).toBe(12 * 3600);
+    const now = Math.floor(Date.now() / 1000);
+    const late = signSession(SECRET, ADMIN, now - SESSION_MAX_AGE_SECONDS + 600, now);
+    expect(late.expires_in).toBe(600);
+    expect((jwt.decode(late.token) as { exp: number }).exp).toBe(now + 600);
+    expect(verifySession(late.token, SECRET)).not.toBeNull();
+    const over = signSession(SECRET, ADMIN, now - SESSION_MAX_AGE_SECONDS - 1, now);
+    expect(over.expires_in).toBe(0);
+    expect(verifySession(over.token, SECRET)).toBeNull();
   });
 
   it('a challenge is no session, and a session is no challenge', () => {
@@ -112,7 +125,8 @@ describe('session and challenge tokens (SEC44, SEC47, SEC48)', () => {
     expect(challenge.expires_in).toBe(CHALLENGE_TTL_SECONDS);
     expect(verifySession(challenge.token, SECRET)).toBeNull();
     expect(verifyChallenge(challenge.token, SECRET)).toMatchObject({ sub: ADMIN.id, stage: 'verify', ver: 3 });
-    const session = signSession(SECRET, ADMIN, 1);
+    const session = signSession(SECRET, ADMIN, Math.floor(Date.now() / 1000));
+    expect(verifySession(session.token, SECRET)).not.toBeNull();
     expect(verifyChallenge(session.token, SECRET)).toBeNull();
   });
 
@@ -121,7 +135,7 @@ describe('session and challenge tokens (SEC44, SEC47, SEC48)', () => {
     expect(verifySession(legacy, SECRET)).toBeNull();
     const legacyWithAud = jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, SECRET, { audience: SESSION_AUD });
     expect(verifySession(legacyWithAud, SECRET)).toBeNull();
-    const other = signSession('another-secret-of-thirty-two-chars!!', ADMIN, 1).token;
+    const other = signSession('another-secret-of-thirty-two-chars!!', ADMIN, Math.floor(Date.now() / 1000)).token;
     expect(verifySession(other, SECRET)).toBeNull();
     const hs512 = jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin', ver: 1, auth_time: 1 }, SECRET, { algorithm: 'HS512', audience: SESSION_AUD });
     expect(verifySession(hs512, SECRET)).toBeNull();
