@@ -35,6 +35,31 @@ void main() {
       expect(r.nextOpenAt, DateTime.utc(2026, 11, 2, 3, 30));
     });
 
+    test('outside_calling_hours from a server before SEC11 reads as an overridable window refusal', () {
+      final r = ErrorBody.fromJson(sp('refusal_outside_hours')).outsideHours!;
+      expect(r.limit, HoursLimit.window);
+      expect(r.overridable, isTrue);
+      expect(r.ceilingStart, isNull);
+    });
+
+    test('outside_calling_hours under the ceiling (SEC11, SEC13) reads its ceiling, limit and overridable', () {
+      final r = ErrorBody.fromJson(sp('refusal_outside_hours_ceiling')).outsideHours!;
+      expect(r.timezoneSource, HoursTimezoneSource.accountDefault);
+      expect(r.ceilingStart, '08:00');
+      expect(r.ceilingEnd, '19:00');
+      expect(r.limit, HoursLimit.ceiling);
+      expect(r.overridable, isFalse);
+    });
+
+    test('destination_not_allowed (SEC14) reads its reason and calling code', () {
+      final body = ErrorBody.fromJson(sp('refusal_destination_not_allowed'));
+      expect(body.softphoneCode, SoftphoneErrorCode.destinationNotAllowed);
+      final r = body.destinationNotAllowed!;
+      expect(r.reason, DestinationRefusalReason.countryNotAllowed);
+      expect(r.callingCode, '44');
+      expect(ErrorBody.fromJson(sp('refusal_outside_hours')).destinationNotAllowed, isNull);
+    });
+
     test('contact_in_flight and session_on_campaign read their fields', () {
       final flight = ErrorBody.fromJson(sp('refusal_contact_in_flight')).contactInFlight!;
       expect(flight.campaignId, 'c0ffee00-1111-4222-8333-444455556666');

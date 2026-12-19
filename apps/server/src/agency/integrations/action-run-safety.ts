@@ -153,7 +153,8 @@ export function safetySubjectOf(
     outcomeCode: facts.disposition_code ?? facts.auto_disposition_code,
     phone: gone ? null : (cap?.to ?? facts.phone_e164),
     cap,
-    window: gone ? null : resolveCallingWindow(facts, { timezone: facts.contact_timezone }),
+    // No calling ceiling: an automation sends a message, never a call (the ceiling, SEC10, holds calls).
+    window: gone ? null : resolveCallingWindow(facts, { timezone: facts.contact_timezone }, null),
   };
 }
 

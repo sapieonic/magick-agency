@@ -286,6 +286,10 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'phone_number.accounts_changed', label: "Number's accounts changed", group: 'Team', product: 'platform' },
   // Under Team, with the account: the hold is on the whole organisation (docs/tenant-access.md).
   { value: 'tenant.access_changed', label: 'Account access changed', group: 'Team', product: 'platform' },
+  // Where calls may go (docs/security.md SEC16), under Calls: a call refused for its destination,
+  // and the first call to a new country.
+  { value: 'dialling.destination_refused', label: 'Call refused: country or number range not allowed', group: 'Calls', product: 'platform' },
+  { value: 'dialling.first_foreign_destination', label: 'First call to a new country', group: 'Calls', product: 'platform' },
 ] as const satisfies readonly AuditActionOption[];
 
 /**

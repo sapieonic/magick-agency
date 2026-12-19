@@ -1490,6 +1490,12 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
           _dialError = copy;
           return;
         }
+        if (!hours.overridable || hours.limit == HoursLimit.ceiling) {
+          // SEC11, SEC13: no "Call anyway" for this caller (the ceiling, or an agent).
+          _override = null;
+          _dialError = hoursRefusalLine(hours);
+          return;
+        }
         _override = _Override(
           describeHoursRefusal(
             hours,
@@ -1501,6 +1507,10 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
           overrides,
           number,
         );
+      case SoftphoneErrorCode.destinationNotAllowed:
+        _override = null;
+        final destination = refusal.destinationNotAllowed;
+        _dialError = destination != null ? destinationRefusalLine(destination) : copy;
       case SoftphoneErrorCode.overrideNoteInvalid:
         if (_override != null) {
           _overrideError = refusal.message.isNotEmpty ? refusal.message : copy;

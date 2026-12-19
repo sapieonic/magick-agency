@@ -27,6 +27,7 @@ import { webrtcCallRepository } from '@magick-agency/db/repositories/agency-call
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { getBridgeAnalysisHooks } from '../seams/bridge-analysis-hooks.js';
 import { getTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { admitOutboundLeg } from '../seams/dialling-policy.js';
 import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import { auditLogger } from '../audit/audit-logger.js';
 import {
@@ -778,6 +779,21 @@ export class WebRtcBridgeManager {
     // there is nothing to release or tear down. An in-memory read through the seam.
     if (getTenantAccessGate().refusesOutbound(params.tenantId)) {
       throw new WebRtcCallError(TENANT_ACCESS_REFUSAL_MESSAGE, 'tenant_read_only', 423);
+    }
+    // The dialling policy's bottom guard (docs/security.md SEC12): the destination's country and
+    // range (SEC14, SEC15) and the platform's calling ceiling in the customer's zone (SEC10), for
+    // every outbound leg whichever path placed it. Also before any slot or row. Inbound legs
+    // (`acceptInboundCall`) never come here: a call the customer places is not held to either.
+    const admission = await admitOutboundLeg({
+      tenantId: params.tenantId,
+      accountId: params.accountId,
+      destinationE164: params.destinationPhone,
+      customerTimezone: params.customerTimezone ?? null,
+    });
+    if (!admission.ok) {
+      throw admission.code === 'destination_not_allowed'
+        ? new WebRtcCallError('This number is in a country or range the account may not call', 'destination_not_allowed', 403)
+        : new WebRtcCallError('Outside the calling hours every call is held to', 'outside_calling_ceiling', 409);
     }
     // No provider named: the service's own VoiceLink account.
     const provider = params.provider || 'voicelink';

@@ -144,6 +144,8 @@ const ALL_MIGRATIONS = [
   '0102_unreachable_outcome',
   '0103_campaign_call_tones',
   '0104_campaign_agent_visibility',
+  '0109_tenant_dialling_policy',
+  '0110_account_calling_window',
   '0117_super_admin_mfa',
   '0123_inbound_caller_id_verification',
   '0124_inbound_caller_id_verification_validate',

@@ -104,6 +104,7 @@ describe('spreadsheet formulas (IM6): the downloads are opened in Excel or Sheet
       ROW_REASON.missingPhone('Mobile'), ROW_REASON.invalidPhone('+12', '91'), ROW_REASON.duplicatePhone(2),
       ROW_REASON.duplicateKey('Loan No', 2), ROW_REASON.ragged(4, 3), ROW_REASON.valueTooLarge('Notes', 8192),
       ROW_REASON.rowTooLarge(65536), ROW_REASON.dnc('campaign'), ROW_REASON.alreadyInCampaign(),
+      ROW_REASON.destination('country_not_allowed', '44'), ROW_REASON.destination('blocked_range', '882'),
     ];
     for (const reason of reasons) expect(reason).not.toMatch(/^[=+\-@\t\r]/);
     expect(ROW_REASON.duplicatePhone(2)).toBe(

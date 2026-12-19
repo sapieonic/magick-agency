@@ -155,12 +155,14 @@ describe('the submitted outcome', () => {
 
 describe('the roster decision', () => {
   const window = { calling_window_start: '09:00:00', calling_window_end: '17:00:00', calling_days: [1, 2, 3, 4, 5], default_timezone: 'UTC' };
+  /** A calling ceiling that clips nothing; the ceiling's own case is below. */
+  const ALL_DAY = { start: '00:00', end: '24:00' };
 
   it('charges the placed call: attemptsUsed = stored + 1 (settleFromManual makes the bump)', () => {
     const entry = CATALOG.find((d) => d.code === 'retry_twice')!;
-    const placed = manualDispositionDecision({ entry, now: NOW, callbackAt: null, placed: true, contact: { attempt_count: 1, timezone: null }, tag: window });
+    const placed = manualDispositionDecision({ entry, now: NOW, callbackAt: null, placed: true, contact: { attempt_count: 1, timezone: null }, tag: window, ceiling: ALL_DAY });
     expect(placed.decision.contactState).toBe('exhausted');
-    const unplaced = manualDispositionDecision({ entry, now: NOW, callbackAt: null, placed: false, contact: { attempt_count: 1, timezone: null }, tag: window });
+    const unplaced = manualDispositionDecision({ entry, now: NOW, callbackAt: null, placed: false, contact: { attempt_count: 1, timezone: null }, tag: window, ceiling: ALL_DAY });
     expect(unplaced.decision.contactState).toBe('pending');
     expect(unplaced.nextAttemptAt?.toISOString()).toBe('2026-10-30T11:00:00.000Z'); // a retry is not deferred
   });
@@ -168,11 +170,11 @@ describe('the roster decision', () => {
   it('suppress beats everything; terminal completes', () => {
     const dnc = manualDispositionDecision({
       entry: CATALOG.find((d) => d.code === 'dnc')!, now: NOW, callbackAt: new Date('2026-11-02T10:00:00Z'),
-      placed: true, contact: null, tag: null,
+      placed: true, contact: null, tag: null, ceiling: ALL_DAY,
     });
     expect(dnc.decision).toMatchObject({ contactState: 'suppressed', suppressedReason: 'dnc' });
     expect(dnc.nextAttemptAt).toBeNull();
-    expect(manualDispositionDecision({ entry: CATALOG[0]!, now: NOW, callbackAt: null, placed: true, contact: null, tag: null })
+    expect(manualDispositionDecision({ entry: CATALOG[0]!, now: NOW, callbackAt: null, placed: true, contact: null, tag: null, ceiling: ALL_DAY })
       .decision.contactState).toBe('completed');
   });
 
@@ -180,16 +182,27 @@ describe('the roster decision', () => {
     // Saturday 10:00 UTC → the window next opens Monday 09:00 UTC.
     const r = manualDispositionDecision({
       entry: CATALOG.find((d) => d.code === 'call_back')!, now: NOW,
-      callbackAt: new Date('2026-10-31T10:00:00Z'), placed: true, contact: { attempt_count: 0, timezone: null }, tag: window,
+      callbackAt: new Date('2026-10-31T10:00:00Z'), placed: true, contact: { attempt_count: 0, timezone: null }, tag: window, ceiling: ALL_DAY,
     });
     expect(r.decision.contactState).toBe('pending');
     expect(r.nextAttemptAt?.toISOString()).toBe('2026-11-02T09:00:00.000Z');
     // Untagged: no window to defer into.
     const u = manualDispositionDecision({
       entry: CATALOG.find((d) => d.code === 'call_back')!, now: NOW,
-      callbackAt: new Date('2026-10-31T10:00:00Z'), placed: true, contact: null, tag: null,
+      callbackAt: new Date('2026-10-31T10:00:00Z'), placed: true, contact: null, tag: null, ceiling: ALL_DAY,
     });
     expect(u.nextAttemptAt?.toISOString()).toBe('2026-10-31T10:00:00.000Z');
+  });
+
+  it('a callback lands inside the tenant\'s calling ceiling too (SEC11)', () => {
+    // A 07:00–21:00 window under the 08:00–19:00 ceiling: Friday 20:00 UTC → Monday 08:00 UTC.
+    const wide = { ...window, calling_window_start: '07:00:00', calling_window_end: '21:00:00' };
+    const r = manualDispositionDecision({
+      entry: CATALOG.find((d) => d.code === 'call_back')!, now: NOW,
+      callbackAt: new Date('2026-10-30T20:00:00Z'), placed: true, contact: { attempt_count: 0, timezone: null }, tag: wide,
+      ceiling: { start: '08:00', end: '19:00' },
+    });
+    expect(r.nextAttemptAt?.toISOString()).toBe('2026-11-02T08:00:00.000Z');
   });
 });
 

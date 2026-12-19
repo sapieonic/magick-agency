@@ -26,11 +26,12 @@ import { TenantServiceTab } from './tenant-detail/TenantServiceTab';
 import { TenantMembersTab } from './tenant-detail/TenantMembersTab';
 import { CreateAccountModal } from './tenant-detail/CreateAccountModal';
 import { SATenantAccessTab } from './tenant-access/SATenantAccessTab';
+import { SATenantDiallingTab } from './tenant-dialling/SATenantDiallingTab';
 import { OnHoldBadge } from './tenant-access/OnHoldBadge';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import styles from './SATenantDetailPage.module.css';
 
-type TenantTab = 'overview' | 'service' | 'flags' | 'members' | 'access';
+type TenantTab = 'overview' | 'service' | 'flags' | 'members' | 'access' | 'dialling';
 
 const TABS: Array<{ id: TenantTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -38,6 +39,7 @@ const TABS: Array<{ id: TenantTab; label: string }> = [
   { id: 'flags', label: 'Feature Flags' },
   { id: 'members', label: 'Members' },
   { id: 'access', label: 'Access' },
+  { id: 'dialling', label: 'Dialling' },
 ];
 
 export default function SATenantDetailPage() {
@@ -314,6 +316,9 @@ export default function SATenantDetailPage() {
           onChanged={setAccessLevel}
         />
       )}
+
+      {/* ── Dialling: calling hours, countries, highest pause limit (docs/security.md SEC19) ── */}
+      {tab === 'dialling' && id && <SATenantDiallingTab tenantId={id} />}
 
       {showCreateAccount && (
         <CreateAccountModal

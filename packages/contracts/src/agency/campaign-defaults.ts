@@ -177,6 +177,22 @@ export const AGENCY_UNANSWERED_RETRY_DEFAULTS = Object.freeze({
 export const AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT = 3;
 
 /**
+ * The highest abandonment ceiling an account admin may set on a campaign, as a percentage
+ * (docs/security.md SEC17, Manas's ruling SEC-D), and what every campaign's guardrail runs at
+ * most at. A super admin may allow a tenant more (`max_abandonment_ceiling_pct` on the tenant's
+ * dialling policy, audited); a campaign stored above its tenant's maximum keeps its row and is
+ * clipped to it at run time (SEC18).
+ */
+export const AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT = 10;
+
+/**
+ * The platform's calling ceiling (docs/security.md SEC10, ruling SEC-B): no call before 8 AM or
+ * from 7 PM in the customer's local time, whatever a campaign's or an account's window says. A
+ * super admin may set another per tenant. `HH:MM`, the start inclusive and the end exclusive.
+ */
+export const AGENCY_PLATFORM_CALLING_CEILING = Object.freeze({ start: '08:00', end: '19:00' } as const);
+
+/**
  * The `agency_campaigns` column DEFAULTs that are a choice rather than an empty value, as a
  * campaign create that omits the field stores them: the carrier (the service's own VoiceLink
  * account), the calling hours (09:00 to 20:00, Monday to Friday, in UTC; `HH:MM:SS`, as Postgres

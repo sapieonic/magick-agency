@@ -47,6 +47,10 @@ export type {
   AgencySoftphoneErrorResponse,
   AgencySoftphoneOutcomesTemplate,
   AgencySoftphoneOutsideHoursRefusal,
+  AgencySoftphoneDestinationRefusal,
+  AgencyCallingWindowTimezoneSource,
+  AgencyCallingHoursLimit,
+  AgencyDestinationRefusalReason,
   AgencySoftphoneProfileSummary,
   AgencySoftphoneSessionOnCampaignRefusal,
   AgencySoftphoneSessionOnSoftphoneRefusal,
@@ -77,6 +81,9 @@ export {
   SOFTPHONE_OVERRIDE_NOTE_MAX,
   SOFTPHONE_OVERRIDE_NOTE_MIN,
   SOFTPHONE_TAGGABLE_CAMPAIGN_STATUSES,
+  AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES,
+  AGENCY_CALLING_HOURS_LIMITS,
+  AGENCY_DESTINATION_REFUSAL_REASONS,
 } from '../../agency';
 /** The runtime list of {@link Core.AgencySoftphoneErrorCode}; the console keys its copy off it. */
 export { AGENCY_SOFTPHONE_ERROR_CODES } from '../../errors';

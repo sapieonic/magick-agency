@@ -5,6 +5,7 @@
  */
 import type { FastifyRequest, FastifyReply, preHandlerAsyncHookHandler } from 'fastify';
 import { getTenantId, getAccountId } from '../../middleware/auth.middleware.js';
+import { getDiallingPolicyReader } from '../../../seams/dialling-policy.js';
 import { getFeatureFlagService, FLAGS } from '../../../feature-flags/index.js';
 import { agencyCampaignRepository } from '../../../db/repositories/agency.repository.js';
 import { announcementRepository } from '@magick-agency/db/repositories/announcement.repository';
@@ -156,15 +157,34 @@ export function campaignOf(request: FastifyRequest): AgencyCampaignRecord {
  *
  * Returns false only when it has already replied.
  */
-export function configRejected(
+export async function configRejected(
+  request: FastifyRequest,
   reply: FastifyReply,
   body: unknown,
   base: CampaignConfigBase,
-): boolean {
-  const issues = validateAgencyCampaignConfig(body, base);
+): Promise<boolean> {
+  const issues = validateAgencyCampaignConfig(body, base, {
+    ...(await abandonmentCapFor(request, body)),
+  });
   if (issues.length === 0) return false;
   replyValidationFailed(reply, issuesToDetails(issues));
   return true;
+}
+
+/**
+ * SEC17: the tenant's maximum pause limit, read only when the body sets one (the tenant's
+ * dialling policy, 10% unless a super admin raised it). A read that fails throws: the write is
+ * refused (5xx) rather than stored unchecked.
+ */
+async function abandonmentCapFor(
+  request: FastifyRequest,
+  body: unknown,
+): Promise<{ maxAbandonmentCeilingPct?: number }> {
+  if (body === null || typeof body !== 'object' || (body as Record<string, unknown>)['abandonment_ceiling_pct'] === undefined) {
+    return {};
+  }
+  const policy = await getDiallingPolicyReader().forTenant(getTenantId(request));
+  return { maxAbandonmentCeilingPct: policy.maxAbandonmentCeilingPct };
 }
 
 /** Which of the three carrier fields `body` carries: what `campaignCarrierRefusal` judges. */

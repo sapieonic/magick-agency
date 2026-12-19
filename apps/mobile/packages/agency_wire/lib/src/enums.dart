@@ -600,12 +600,14 @@ enum ManualCallListStatus implements WireEnum {
 }
 
 /// Whose timezone a calling-hours refusal was judged in: the matched
-/// contact's, or the campaign's default.
+/// contact's, the campaign's default, or (an untagged call, SEC13) the
+/// account's.
 ///
-/// Contract: `AgencySoftphoneOutsideHoursRefusal['timezone_source']`.
+/// Contract: `AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES` (`agency/softphone.ts`).
 enum HoursTimezoneSource implements WireEnum {
   contact('contact'),
   campaignDefault('campaign_default'),
+  accountDefault('account_default'),
   unknown('');
 
   const HoursTimezoneSource(this.wire);
@@ -614,6 +616,41 @@ enum HoursTimezoneSource implements WireEnum {
 
   static final _byWire = wireIndex(values);
   static HoursTimezoneSource fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
+/// Which limit closed a calling-hours refusal: the campaign's (or account's)
+/// own window, or the tenant's calling ceiling, which nobody can override
+/// (SEC10, SEC11).
+///
+/// Contract: `AGENCY_CALLING_HOURS_LIMITS` (`agency/softphone.ts`).
+enum HoursLimit implements WireEnum {
+  window('window'),
+  ceiling('ceiling'),
+  unknown('');
+
+  const HoursLimit(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static HoursLimit fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
+/// Why a destination was refused: a blocked premium or international-network
+/// range, or a country the organisation may not call (SEC14, SEC15).
+///
+/// Contract: `AGENCY_DESTINATION_REFUSAL_REASONS` (`agency/softphone.ts`).
+enum DestinationRefusalReason implements WireEnum {
+  blockedRange('blocked_range'),
+  countryNotAllowed('country_not_allowed'),
+  unknown('');
+
+  const DestinationRefusalReason(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static DestinationRefusalReason fromWire(String? raw) => _byWire[raw] ?? unknown;
 }
 
 /// Whether a call's media leg still exists, on a call detail.

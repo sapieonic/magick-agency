@@ -102,6 +102,8 @@ const EXPECTED_TABLES = [
   'tenant_access',
   // super-admin recovery codes for two-step sign-in (0117, docs/security.md SEC43)
   'super_admin_recovery_codes',
+  // a tenant's dialling policy, set by a super admin (0109, docs/security.md §1.2)
+  'tenant_dialling_policy',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
@@ -132,6 +134,7 @@ const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
   ['trg_agency_inbound_calls_updated_at', 'agency_inbound_calls'],
   ['trg_agency_push_devices_updated_at', 'agency_push_devices'],
   ['trg_agency_call_settings_updated_at', 'agency_call_settings'],
+  ['trg_tenant_dialling_policy_updated_at', 'tenant_dialling_policy'],
 ];
 
 const ALL_TRIGGERS: Array<[trigger: string, table: string]> = [

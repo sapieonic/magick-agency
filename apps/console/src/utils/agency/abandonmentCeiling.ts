@@ -1,4 +1,7 @@
-import { AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT } from '@magick-agency/contracts/agency';
+import {
+  AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT,
+  AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
+} from '@magick-agency/contracts/agency';
 import { clampPercent, pct } from '../format/number';
 
 /**
@@ -26,10 +29,12 @@ import { clampPercent, pct } from '../format/number';
  * campaign in the offered range still reads on the builder's own scale.
  *
  * ── The range ───────────────────────────────────────────────────────────────
- * The server accepts `> 0` and `<= 100` (`validateAbandonmentCeiling`, the column
- * CHECK). The console offers {@link ABANDONMENT_CEILING_MIN_PCT} to
- * {@link ABANDONMENT_CEILING_MAX_PCT}: below 0.5% one abandoned call in 200
- * answered pauses the campaign, and above 10% the guardrail is no longer a
+ * The column accepts `> 0` and `<= 100`; the server refuses a new value above the
+ * organisation's maximum, 10% unless a super admin raised it (docs/security.md SEC17,
+ * `validateAbandonmentCeiling`), and runs a stored one above it at the maximum (SEC18).
+ * The console offers {@link ABANDONMENT_CEILING_MIN_PCT} to
+ * {@link ABANDONMENT_CEILING_MAX_PCT}, the platform's maximum: below 0.5% one abandoned
+ * call in 200 answered pauses the campaign, and above 10% the guardrail is no longer a
  * guardrail. Above {@link ABANDONMENT_CEILING_REFERENCE_PCT} the field warns but
  * does not refuse: 3% is the limit most dropped-call rules set, and whether a
  * campaign falls under one is the account's call, not the form's.
@@ -47,7 +52,8 @@ export const DEFAULT_ABANDONMENT_CEILING_PCT = AGENCY_DEFAULT_ABANDONMENT_CEILIN
 /** The common regulatory dropped-call limit. Above it the field warns. */
 export const ABANDONMENT_CEILING_REFERENCE_PCT = 3;
 export const ABANDONMENT_CEILING_MIN_PCT = 0.5;
-export const ABANDONMENT_CEILING_MAX_PCT = 10;
+/** SEC17: the platform's maximum an account admin may set, from the contract. */
+export const ABANDONMENT_CEILING_MAX_PCT = AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT;
 /** One decimal place: the step the slider, the keys and the box offer. */
 export const ABANDONMENT_CEILING_STEP_PCT = 0.1;
 /** The right-hand end of the editable meter, and of Insights' while nothing is above it. */

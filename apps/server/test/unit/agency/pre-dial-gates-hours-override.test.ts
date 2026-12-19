@@ -28,6 +28,13 @@ const CAMPAIGN = {
   calling_days: [1, 2, 3, 4, 5],
   default_timezone: 'Asia/Kolkata',
 };
+/**
+ * The tenant's dialling policy opened to any hour and any country, so the cases below decide on
+ * the campaign's window alone (the ceiling and the destination have their own cases,
+ * `pre-dial-gates-policy.test.ts`).
+ */
+const OPEN_POLICY = { callingCeiling: { start: '00:00', end: '24:00' }, allowedCallingCodes: '*' as const };
+
 const GRANTED = { id: 'contact-1', phone_e164: '+14155550100', timezone: null as string | null, override_calling_hours: true };
 const NOT_GRANTED = { ...GRANTED, override_calling_hours: false };
 
@@ -48,7 +55,7 @@ beforeEach(() => {
 describe('PreDialGateOptions.callingHoursOverride', () => {
   it('a closed window passes with the override AND a valid note, and says so', async () => {
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS }, deps, { callingHoursOverride: { note: NOTE } });
+      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY }, deps, { callingHoursOverride: { note: NOTE } });
     expect(d.action).toBe('dial');
     if (d.action !== 'dial') throw new Error('unreachable');
     expect(d.callingHoursOverridden).toBe(true);
@@ -59,7 +66,7 @@ describe('PreDialGateOptions.callingHoursOverride', () => {
 
   it('without the contact\'s override, the note alone does not open the window', async () => {
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: NOT_GRANTED, now: AFTER_HOURS }, deps, { callingHoursOverride: { note: NOTE } });
+      { campaign: CAMPAIGN, contact: NOT_GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY }, deps, { callingHoursOverride: { note: NOTE } });
     expect(d).toMatchObject({ action: 'defer', gate: 'calling_hours', deferUntil: new Date('2026-08-12T03:30:00Z') });
   });
 
@@ -71,18 +78,18 @@ describe('PreDialGateOptions.callingHoursOverride', () => {
     ['an overlong note', 'x'.repeat(501)],
   ])('the override without a valid note (%s) does not open the window', async (_label, note) => {
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS }, deps, { callingHoursOverride: { note } });
+      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY }, deps, { callingHoursOverride: { note } });
     expect(d.action).toBe('defer');
   });
 
   it('without the option, a granted contact is deferred exactly as before', async () => {
-    const d = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS }, deps);
+    const d = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY }, deps);
     expect(d).toMatchObject({ action: 'defer', gate: 'calling_hours' });
   });
 
   it('an open window is not "overridden": nothing to spend', async () => {
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: GRANTED, now: IN_HOURS }, deps, { callingHoursOverride: { note: NOTE } });
+      { campaign: CAMPAIGN, contact: GRANTED, now: IN_HOURS, policy: OPEN_POLICY }, deps, { callingHoursOverride: { note: NOTE } });
     expect(d.action).toBe('dial');
     if (d.action !== 'dial') throw new Error('unreachable');
     expect(d.callingHoursOverridden).toBeUndefined();
@@ -91,20 +98,20 @@ describe('PreDialGateOptions.callingHoursOverride', () => {
   it('DNC still suppresses a contact holding the override, with the note, outside the window', async () => {
     check.mockResolvedValue('suppressed');
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS }, deps, { callingHoursOverride: { note: NOTE } });
+      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY }, deps, { callingHoursOverride: { note: NOTE } });
     expect(d).toEqual({ action: 'suppress', gate: 'dnc', suppressedReason: 'dnc' });
   });
 
   it('an unanswerable DNC registry still halts (fails closed) under the override', async () => {
     check.mockResolvedValue('unavailable');
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS }, deps, { callingHoursOverride: { note: NOTE } });
+      { campaign: CAMPAIGN, contact: GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY }, deps, { callingHoursOverride: { note: NOTE } });
     expect(d).toEqual({ action: 'halt', gate: 'dnc_unavailable' });
   });
 
   it('an invalid number is still suppressed, before the window is read', async () => {
     const d = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: { ...GRANTED, phone_e164: 'not-a-number' }, now: AFTER_HOURS },
+      { campaign: CAMPAIGN, contact: { ...GRANTED, phone_e164: 'not-a-number' }, now: AFTER_HOURS, policy: OPEN_POLICY },
       deps, { callingHoursOverride: { note: NOTE } });
     expect(d).toMatchObject({ action: 'suppress', gate: 'phone_invalid' });
     expect(check).not.toHaveBeenCalled();
@@ -112,7 +119,7 @@ describe('PreDialGateOptions.callingHoursOverride', () => {
 
   it('an unresolvable window is not overridable (there is no window to be outside of)', async () => {
     const d = await evaluatePreDialGates(
-      { campaign: { ...CAMPAIGN, default_timezone: 'Not/AZone' }, contact: GRANTED, now: AFTER_HOURS },
+      { campaign: { ...CAMPAIGN, default_timezone: 'Not/AZone' }, contact: GRANTED, now: AFTER_HOURS, policy: OPEN_POLICY },
       deps, { callingHoursOverride: { note: NOTE } });
     expect(d).toMatchObject({ action: 'defer', gate: 'calling_hours_unresolvable' });
   });

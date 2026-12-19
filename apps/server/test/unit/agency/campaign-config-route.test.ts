@@ -44,6 +44,9 @@ vi.mock('../../../src/config/index.js', () => ({
     // The campaign plugin's stats route reads this when it registers.
     agency: { campaignStatsCacheMs: 2_000 },
     telephony: { vobiz: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/vobiz' } },
+    // SEC17: a body setting the pause limit reads the tenant's maximum through the dialling
+    // policy seam, whose default reader is the platform's (`config.dialling`).
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
   },
 }));
 

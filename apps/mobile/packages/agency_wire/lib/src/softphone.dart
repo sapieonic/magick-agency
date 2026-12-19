@@ -1738,7 +1738,9 @@ final class SoftphoneDncListedRefusal {
   int get hashCode => Object.hash(entry, message);
 }
 
-/// 409 `outside_calling_hours` (SP2): redial with `overrides.hours_note`.
+/// 409 `outside_calling_hours` (SP2, SEC11, SEC13). A supervisor may redial
+/// with `overrides.hours_note` when [overridable]; nobody may when [limit] is
+/// the ceiling.
 ///
 /// Contract: `AgencySoftphoneOutsideHoursRefusal`.
 @immutable
@@ -1748,27 +1750,49 @@ final class SoftphoneOutsideHoursRefusal {
     required this.timezoneSource,
     String? timezoneSourceRaw,
     this.nextOpenAt,
+    this.ceilingStart,
+    this.ceilingEnd,
+    this.limit = HoursLimit.window,
+    this.overridable = true,
     required this.message,
   }) : timezoneSourceRaw = timezoneSourceRaw ?? timezoneSource.wire;
 
   factory SoftphoneOutsideHoursRefusal.fromJson(Map<String, Object?> j) {
     final source = j.str('timezone_source');
+    final ceiling = j.objOrNull('ceiling');
+    final limit = j.strOrNull('limit');
     return SoftphoneOutsideHoursRefusal(
       window: CallingWindow.fromJson(j.obj('window')),
       timezoneSource: HoursTimezoneSource.fromWire(source),
       timezoneSourceRaw: source,
       nextOpenAt: j.timeOrNull('next_open_at'),
+      ceilingStart: ceiling?.strOrNull('start'),
+      ceilingEnd: ceiling?.strOrNull('end'),
+      // A server before SEC11 sends no `limit`: the window closed it.
+      limit: limit == null ? HoursLimit.window : HoursLimit.fromWire(limit),
+      // A server before SEC13 sends no `overridable`: a note was enough.
+      overridable: j.boolOrNull('overridable') ?? true,
       message: j.strOrNull('message') ?? '',
     );
   }
 
-  /// In [window].timezone, the contact's or the campaign default's ([timezoneSource]).
+  /// In [window].timezone, the contact's, the campaign default's or the account's ([timezoneSource]).
   final CallingWindow window;
   final HoursTimezoneSource timezoneSource;
   final String timezoneSourceRaw;
 
-  /// When the window next opens; null when it never does (no calling days).
+  /// When the window (under the ceiling) next opens; null when it never does.
   final DateTime? nextOpenAt;
+
+  /// The tenant's calling ceiling, `HH:MM` in [window].timezone; null from a server before SEC11.
+  final String? ceilingStart;
+  final String? ceilingEnd;
+
+  /// Which closed the call: the window, or the ceiling (never overridable).
+  final HoursLimit limit;
+
+  /// Whether this caller may place it with `overrides.hours_note` now.
+  final bool overridable;
   final String message;
 
   @override
@@ -1777,10 +1801,46 @@ final class SoftphoneOutsideHoursRefusal {
       other.window == window &&
       other.timezoneSourceRaw == timezoneSourceRaw &&
       other.nextOpenAt == nextOpenAt &&
+      other.ceilingStart == ceilingStart &&
+      other.ceilingEnd == ceilingEnd &&
+      other.limit == limit &&
+      other.overridable == overridable &&
       other.message == message;
 
   @override
-  int get hashCode => Object.hash(window, timezoneSourceRaw, nextOpenAt, message);
+  int get hashCode =>
+      Object.hash(window, timezoneSourceRaw, nextOpenAt, ceilingStart, ceilingEnd, limit, overridable, message);
+}
+
+/// 403 `destination_not_allowed` (SEC14, SEC15): the organisation may not
+/// call this number's country, or it is in a blocked range. No override.
+///
+/// Contract: `AgencySoftphoneDestinationRefusal`.
+@immutable
+final class SoftphoneDestinationRefusal {
+  const SoftphoneDestinationRefusal({required this.reason, this.callingCode, required this.message});
+
+  factory SoftphoneDestinationRefusal.fromJson(Map<String, Object?> j) => SoftphoneDestinationRefusal(
+    reason: DestinationRefusalReason.fromWire(j.strOrNull('reason')),
+    callingCode: j.strOrNull('calling_code'),
+    message: j.strOrNull('message') ?? '',
+  );
+
+  final DestinationRefusalReason reason;
+
+  /// The number's country calling code (`91`, `44`); null when it could not be read.
+  final String? callingCode;
+  final String message;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SoftphoneDestinationRefusal &&
+      other.reason == reason &&
+      other.callingCode == callingCode &&
+      other.message == message;
+
+  @override
+  int get hashCode => Object.hash(reason, callingCode, message);
 }
 
 /// 409 `contact_in_flight`: a campaign attempt is live on the matched contact.
@@ -1964,6 +2024,13 @@ enum SoftphoneErrorCode implements WireEnum {
   /// dial named none. Also from the inbound outcome route, for a call filed
   /// under no campaign.
   campaignRequired('campaign_required'),
+
+  /// 403 (SEC13): an hours note from someone who may not call outside the
+  /// window. Only a supervisor may. Nothing was dialled.
+  hoursOverrideNotAllowed('hours_override_not_allowed'),
+
+  /// See [SoftphoneDestinationRefusal].
+  destinationNotAllowed('destination_not_allowed'),
   unknown('');
 
   const SoftphoneErrorCode(this.wire);

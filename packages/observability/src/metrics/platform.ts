@@ -87,3 +87,28 @@ export function trackPushSend(platform: PushMetricPlatform, result: PushSendMetr
   agencyPushSendsTotal.inc({ platform, result });
   if (seconds !== undefined) agencyPushSendSeconds.observe({ platform }, Math.max(0, seconds));
 }
+
+/**
+ * A call refused because of where it was going (docs/security.md SEC16): the built-in block of
+ * international-network and premium ranges, or a country the tenant has not allowed. `path` is
+ * the dial path that refused it (`softphone`, `roster_ingest`, `pre_dial`, `bridge`), `reason`
+ * `blocked_range | country_not_allowed`. The calling code is bounded (about 240 values) and is
+ * the only thing of the number kept: no number, no tenant.
+ */
+export const diallingDestinationRefusalsTotal = counter<'path' | 'reason' | 'calling_code'>(
+  meter,
+  'dialling_destination_refusals_total',
+  { description: 'Calls refused for their destination, by dial path, reason and country calling code' },
+);
+
+/** A tenant's first call to a country other than the home one (SEC16), by its calling code. */
+export const diallingFirstForeignDestinationTotal = counter<'calling_code'>(
+  meter,
+  'dialling_first_foreign_destination_total',
+  { description: 'Tenants placing their first call to a new non-home country, by calling code' },
+);
+
+/** A call refused because the customer's local time was outside the tenant's calling ceiling (SEC10), by dial path. */
+export const diallingCeilingRefusalsTotal = counter<'path'>(meter, 'dialling_ceiling_refusals_total', {
+  description: 'Calls refused at the bridge for being outside the calling ceiling, by dial path',
+});

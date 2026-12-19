@@ -29,6 +29,7 @@
  *
  * Forgotten when the campaign is no longer led, running or predictive (the engine's call).
  */
+import { effectiveAbandonmentLimits } from '../../dialling-policy/abandonment.js';
 import {
   adjustBrake,
   brakeRatio,
@@ -111,13 +112,27 @@ export interface PredictivePacingDeps {
   takeWaiting: (campaignId: string) => number;
 }
 
-/** The brake's settings from the campaign's columns (§5); a missing one reads as its default. */
+/**
+ * The brake's settings from the campaign's columns (§5); a missing one reads as its default.
+ *
+ * `tenantMaxAbandonmentPct` (SEC18): the tenant's maximum pause limit. When the campaign's own
+ * pause limit is above it, the campaign runs at the maximum, and its target is kept under that
+ * (`effectiveAbandonmentLimits`): a target the clipped limit no longer sits above is put at two
+ * thirds of it. Absent (the stats reads), the campaign's own target.
+ */
 export function brakeSettingsOf(
-  campaign: Pick<AgencyCampaignRecord, 'predictive_ceiling' | 'predictive_target_abandoned_pct' | 'predictive_min_agents'>,
+  campaign: Pick<AgencyCampaignRecord, 'predictive_ceiling' | 'predictive_target_abandoned_pct' | 'predictive_min_agents'>
+    & Partial<Pick<AgencyCampaignRecord, 'abandonment_ceiling_pct'>>,
+  tenantMaxAbandonmentPct?: number,
 ): BrakeSettings {
+  let targetAbandonedPct = num(campaign.predictive_target_abandoned_pct);
+  const pauseLimit = num(campaign.abandonment_ceiling_pct);
+  if (tenantMaxAbandonmentPct !== undefined && pauseLimit !== undefined && targetAbandonedPct !== undefined) {
+    targetAbandonedPct = effectiveAbandonmentLimits(pauseLimit, targetAbandonedPct, tenantMaxAbandonmentPct).targetPct;
+  }
   return brakeSettings({
     ceiling: num(campaign.predictive_ceiling),
-    targetAbandonedPct: num(campaign.predictive_target_abandoned_pct),
+    targetAbandonedPct,
     minimumAgents: num(campaign.predictive_min_agents),
   });
 }
@@ -193,9 +208,9 @@ export class PredictivePacingState {
 
   constructor(private readonly deps: PredictivePacingDeps) {}
 
-  /** Start a campaign at 1:1, or refresh its settings and zone from its row. */
-  track(campaign: AgencyCampaignRecord): void {
-    const settings = brakeSettingsOf(campaign);
+  /** Start a campaign at 1:1, or refresh its settings and zone from its row (and its tenant's maximum pause limit, SEC18). */
+  track(campaign: AgencyCampaignRecord, tenantMaxAbandonmentPct?: number): void {
+    const settings = brakeSettingsOf(campaign, tenantMaxAbandonmentPct);
     const entry = this.entries.get(campaign.id);
     if (entry) {
       entry.settings = settings;

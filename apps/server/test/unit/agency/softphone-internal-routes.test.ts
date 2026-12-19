@@ -178,7 +178,13 @@ describe('POST /softphone/calls', () => {
     { code: 'override_note_invalid', details: [{ path: 'overrides.dnc_note', message: 'm' }] },
     { code: 'fields_invalid', details: [{ path: 'fields.x', message: 'm' }] },
     { code: 'contact_in_flight', campaign_id: CAMPAIGN, contact_id: 'c' },
-    { code: 'outside_calling_hours', window: { start: '09:00', end: '18:00', days: [1], timezone: 'Asia/Kolkata' }, timezone_source: 'contact', next_open_at: null },
+    {
+      code: 'outside_calling_hours', window: { start: '09:00', end: '18:00', days: [1], timezone: 'Asia/Kolkata' }, timezone_source: 'contact',
+      next_open_at: null, ceiling: { start: '08:00', end: '19:00' }, limit: 'window', overridable: false,
+    },
+    // SEC13: an agent's note on a window only a supervisor may open; SEC14: a country not allowed.
+    { code: 'hours_override_not_allowed' },
+    { code: 'destination_not_allowed', reason: 'country_not_allowed', calling_code: '44' },
     { code: 'dnc_listed', entry: { id: 'e', scope: 'tenant', reason: null, created_at: 'x' } }, { code: 'dnc_unavailable' },
     { code: 'manual_call_live', call: call as never }, { code: 'outcome_pending', call: call as never },
     { code: 'concurrency_limit' }, { code: 'station_unavailable' }, { code: 'dial_failed' },

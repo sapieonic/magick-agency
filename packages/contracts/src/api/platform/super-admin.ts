@@ -233,6 +233,57 @@ export interface SuperAdminTenantAccessImpact {
   inbound_numbers: number;
 }
 
+// ─── Dialling policy (docs/security.md §1.2, SEC19) ──────────────────────────
+
+/** A tenant's three dialling limits: the calling ceiling (SEC10), the countries (SEC14), the most abandonment (SEC17). */
+export interface SuperAdminDiallingPolicyValues {
+  /** `HH:MM` in the customer's local time; `end` may be `24:00`. */
+  calling_ceiling: { start: string; end: string };
+  /** Country calling codes (`91`, `44`), digits only. `*` (any) only from a non-production default. */
+  allowed_calling_codes: string[] | '*';
+  /** Percent, above 0 and at most 100. */
+  max_abandonment_ceiling_pct: number;
+}
+
+/**
+ * `GET /super-admin/tenants/:id/dialling-policy`, and the 200 of the PUT. `effective` is what the
+ * tenant dials under; `platform` the defaults; `overrides` what this tenant's row sets (null: the
+ * platform's). `dialled_calling_codes`: the non-home countries the tenant has called (SEC16).
+ */
+export interface SuperAdminTenantDiallingPolicy {
+  tenant_id: string;
+  effective: SuperAdminDiallingPolicyValues;
+  platform: SuperAdminDiallingPolicyValues;
+  overrides: {
+    calling_ceiling: { start: string; end: string } | null;
+    allowed_calling_codes: string[] | null;
+    max_abandonment_ceiling_pct: number | null;
+  };
+  dialled_calling_codes: string[];
+  /** ISO; null when the tenant has no row (every value the platform's). */
+  updated_at: string | null;
+}
+
+/**
+ * `PUT /super-admin/tenants/:id/dialling-policy` (SEC19). A key left out is unchanged; `null` puts
+ * it back to the platform's. At least one key. `calling_ceiling`: `HH:MM`, start before end,
+ * inside the platform's ceiling (nothing widens it, SEC10). `allowed_calling_codes`: 1 to 50
+ * distinct codes, none in the blocked ranges (SEC15). `max_abandonment_ceiling_pct`: above 0, at
+ * most 100. `reason` (1..500) goes on the super-admin audit row with the values before and after.
+ * A bad body is `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
+ */
+export interface UpdateTenantDiallingPolicyBody {
+  calling_ceiling?: { start: string; end: string } | null;
+  allowed_calling_codes?: string[] | null;
+  max_abandonment_ceiling_pct?: number | null;
+  reason: string;
+}
+
+/** The longest `reason` a dialling-policy change takes. */
+export const DIALLING_POLICY_REASON_MAX = 500;
+/** The most country codes an allow-list holds. */
+export const DIALLING_POLICY_MAX_CALLING_CODES = 50;
+
 /** `POST /super-admin/tenants` — `createTenantSchema` (name 1..200, owner_name 1..100). */
 export interface CreateTenantBody {
   name: string;

@@ -55,6 +55,8 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'dnc_entry_scopes': DncEntryScope.values,
   'manual_call_list_statuses': ManualCallListStatus.values,
   'hours_timezone_sources': HoursTimezoneSource.values,
+  'hours_limits': HoursLimit.values,
+  'destination_refusal_reasons': DestinationRefusalReason.values,
   'call_availabilities': CallAvailability.values,
   // Contact assignment: the agent's queue, own contacts and retry.
   'assignment_modes': AssignmentMode.values,

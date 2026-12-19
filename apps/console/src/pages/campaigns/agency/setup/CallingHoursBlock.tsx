@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { PillGroup } from '../../../../components/campaign-setup';
 import type { CallingWindowState } from '../../../../utils/agencyCampaignConfigForm';
 import {
+  ceilingNote,
   HOURS_PRESETS,
   DAY_PILLS,
   dayPillValues,
@@ -65,6 +66,9 @@ export function CallingHoursBlock({ window, onChange, errors, readOnly = false, 
         <p className={styles.hint} data-testid="hours-zone">
           {`In each customer’s own time zone; ${window.timezone} when it is not known.`}
         </p>
+      )}
+      {ceilingNote(window) && (
+        <p className={styles.hint} data-testid="hours-ceiling">{ceilingNote(window)}</p>
       )}
       <PillGroup
         multiple

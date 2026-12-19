@@ -31,6 +31,10 @@ export const SA_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: 'PUT', path: '/super-admin/tenants/:id/access' },
   { method: 'POST', path: '/super-admin/tenants/:id/access/restore' },
 
+  // Dialling policy (docs/security.md SEC19): the tenant page's Dialling tab.
+  { method: 'GET', path: '/super-admin/tenants/:id/dialling-policy' },
+  { method: 'PUT', path: '/super-admin/tenants/:id/dialling-policy' },
+
   { method: 'GET', path: '/super-admin/tenants/:id/accounts' },
   { method: 'POST', path: '/super-admin/tenants/:id/accounts' },
   { method: 'GET', path: '/super-admin/tenants/:id/accounts/:accountId/concurrency' },

@@ -149,7 +149,7 @@ by `test/unit/config/blocks-disjoint.test.ts`). The keys each block declares:
 | Block | Top-level keys |
 |---|---|
 | `base.ts` | `server`, `db`, `redis`, `otel`, `processes` |
-| `platform.ts` | `firebase`, `superAdmin`, `mailjet`, `brand`, `invites`, `localCache`, `consoleBaseUrl`, `auditPartitions`, `userRateLimit`, `mobile`, `push` |
+| `platform.ts` | `firebase`, `superAdmin`, `mailjet`, `brand`, `invites`, `localCache`, `consoleBaseUrl`, `auditPartitions`, `userRateLimit`, `mobile`, `push`, `dialling` (docs/security.md SEC10, SEC14: `DIALLING_DEFAULT_CEILING`, `DIALLING_DEFAULT_CALLING_CODES`) |
 | `agency.ts` | `agency` |
 | `voice.ts` | `concurrency`, `telephony`, `telephonyCredentials`, `rateLimit`, `s3`, `staticCallTts`, `audio`, `analytics` |
 | `analysis.ts` | `postCallAnalysis`, `dialerAnalysis`, `voicelinkRecording`, `plivoRecording`, `twilioRecording`, `recordingUrlSigningSecret`, `retention`, `talkingStyle` (docs/talking-style.md §10.7: `TALKING_STYLE_MIN_TALK_SECONDS`, `TALKING_STYLE_MAX_MOMENTS`) |
@@ -647,6 +647,34 @@ Tests: `test/unit/seams/tenant-access-gate.test.ts` (the default, set and reset)
 its order), `test/unit/cluster/media-child-invalidations.test.ts` and
 `test/unit/cluster/ipc-protocol.test.ts` (the relay), `test/unit/bootstrap/agency-tenant-access-wiring.test.ts`
 (the hold hook and the station relay); each call site's tests are in docs/tenant-access.md §9.
+
+### 3.8 Every dial path and the bridge → platform (dialling policy)
+
+`apps/server/src/seams/dialling-policy.ts` (docs/security.md SEC10–SEC19). A tenant's dialling
+policy (the calling ceiling, the allowed countries, the highest pause limit, the countries already
+called) is the platform area's (`apps/server/src/dialling-policy/`: the `tenant_dialling_policy`
+table, its 30 s cache, the super-admin routes); the agency dial paths, the guardrail and the voice
+engine ask only through `DiallingPolicyReader`:
+
+- `forTenant(tenantId)`: the policy resolved over the platform's defaults (`config.dialling`).
+  Rejects only when it cannot be read and nothing is cached: the caller places no call.
+- `noteDialledCode(tenantId, code)`: a call to a non-home country is being placed; true when it is
+  the tenant's first (the caller audits it).
+
+`setDiallingPolicyReader` / `getDiallingPolicyReader` / `resetDiallingPolicyReader` (tests). Until
+one is registered the default reads the platform's defaults alone. `callingCeilingForDisplay`
+answers a ceiling for a read that must not fail (the queue, the stats, a callback's time),
+falling back to `AGENCY_PLATFORM_CALLING_CEILING`. The seam also re-exports `admitOutboundLeg`,
+the bridge's check: the first statement after the tenant-access guard in
+`core/webrtc-bridge-manager.ts` `placeOutboundLeg` (SEC12).
+
+The implementation is the process's `DiallingPolicyService`, registered by `bootstrap/platform.ts`
+and, in a media worker, by `cluster/media-child-main.ts`.
+
+Tests: `test/unit/core/bridge-dialling-policy-guard.test.ts` (the bridge's check),
+`test/unit/agency/pre-dial-gates-policy.test.ts`, `test/unit/agency/calling-ceiling.test.ts`,
+`test/unit/agency/abandonment-tenant-maximum.test.ts`, and
+`packages/db/test/integration/db/tenant-dialling-policy-migrations.test.ts`.
 
 ## 4. Shared infrastructure
 

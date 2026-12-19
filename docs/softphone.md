@@ -16,7 +16,7 @@ Rulings are Manas's of 2026-10-30 (`decisions.md`, "Soft phone"); the app's are 
 | # | Question | Ruling | What the code does |
 |---|---|---|---|
 | SP1 | Does DNC block soft-phone dials? | **Override with a note** | A DNC hit refuses the dial with `dnc_listed` and the matching entry; the agent may redial with an override note (10–500 chars). The note, the entry id and the actor are stored on the call and audited. A DNC **lookup failure** still refuses (fail closed) and cannot be overridden |
-| SP2 | Do calling hours apply? | **Override with a note** | A call logged to a campaign whose calling window is closed (contact timezone when the number is on the roster, else the campaign default) is refused with `outside_calling_hours`; the agent may redial with an override note. Untagged calls have no window |
+| SP2 | Do calling hours apply? | **Override with a note** | A call logged to a campaign whose calling window is closed (contact timezone when the number is on the roster, else the campaign default) is refused with `outside_calling_hours`; the agent may redial with an override note. Untagged calls have no window. **Superseded in part by SEC10, SEC11 and SEC13 (`docs/security.md` §1.2):** every call, untagged too, is held to the tenant's calling ceiling, which nothing overrides; an untagged call is judged by the account's own window; and only a supervisor or above may call with a note while the window is closed |
 | SP3 | VoiceLink cannot cancel a ringing call | **Accept** | Hang-up while ringing is hold-to-confirm and the console says the customer's phone may keep ringing. Nothing else is built for it |
 | SP4 | Who gets the soft phone? | **Every agent** in an account where `agency_softphone_enabled` is on | One permission at the agent floor; no per-agent switch |
 | SP5 | Metering | **Same agency rate** | Manual calls are counted in usage counts and sit in the `agency` call scope |
@@ -174,7 +174,10 @@ Owned by `AgencyRuntime`. One call at a time per session.
    (contact assignment, decision CA15), a picked contact assigned to another agent refuses
    `contact_assigned_elsewhere` (409) with no override, unless the caller supervises (the pool, the
    caller's own contacts and `pool` / `preferred` campaigns are not checked);
-   calling window (tagged) → `outside_calling_hours` unless overridden; DNC, one read →
+   the destination (SEC14, SEC15) → `destination_not_allowed` (403), no override; the calling
+   window (the tag's, or untagged the account's, SEC13) under the tenant's ceiling (SEC11) →
+   `outside_calling_hours` unless a supervisor overrides it inside the ceiling (an agent's note
+   → `hours_override_not_allowed`, 403); DNC, one read →
    `dnc_listed` unless overridden, lookup error → `dnc_unavailable` (503). Tagged, it reads the
    tag's own dials' scopes (tenant, account, the tag); untagged, tenant, account and a
    campaign-scoped entry of any campaign of the account (`findMatchingEntryForAccount`), so the
@@ -554,6 +557,10 @@ manual-call actions (not the account-wide settings one) and the reaper's `audit_
   account, reads that call in that account, says a supervisor can save an owed outcome, and can
   close it, with the session's own account (`leave` is scoped to it). The station shows the soft phone in place on `break/soft_phone`
   whatever the flag map says; only the switch to it needs the flag on.
+- **Calling hours and destinations (SEC11, SEC13, SEC14).** An `outside_calling_hours` refusal
+  that is not `overridable` for this caller (outside the ceiling, or an agent outside the window)
+  opens no dialog: the pad says when calls can be made, or that only a supervisor can call now. A
+  `destination_not_allowed` refusal says the country (or the blocked range) and offers nothing.
 - **Overrides (SP1, SP2).** A `dnc_listed` or `outside_calling_hours` refusal opens a dialog that
   shows what matched (the DNC entry's scope, reason and date; the window, timezone and next
   opening), says the call is logged with the agent's name and note, and requires a note of 10–500

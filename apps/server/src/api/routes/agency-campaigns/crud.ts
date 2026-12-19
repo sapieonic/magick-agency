@@ -270,7 +270,7 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // rules are a template's (`templateKeptRules`): a dotted name the template kept is kept on the
     // campaign made from it too, its run skipped as MV150 says.
     const kept = templateKeptRules(body);
-    if (configRejected(reply, body, kept ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: kept } : CAMPAIGN_CONFIG_COLUMN_DEFAULTS)) return reply;
+    if (await configRejected(request, reply, body, kept ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: kept } : CAMPAIGN_CONFIG_COLUMN_DEFAULTS)) return reply;
 
     // Campaign templates (CT9): the record of the template the public create filled the body from.
     // Only the public layer writes it (it takes out any a client sent, `create-fill.ts`); a
@@ -510,7 +510,7 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     const base = applied !== null && body['automation_rules'] !== undefined
       ? { ...campaign, kept_automation_rules: body['automation_rules'] }
       : campaign;
-    if (configRejected(reply, body, base)) return reply;
+    if (await configRejected(request, reply, body, base)) return reply;
     // BE-6: the roles and types against the campaign's customer list, after the shape check.
     if (await contextColumnsRejected(reply, body, campaign)) return reply;
     // BE-8: the script is stored with its texts trimmed (the rules counted them trimmed).

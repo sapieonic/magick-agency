@@ -245,6 +245,9 @@ describe('soft-phone codes', () => {
       'customer_on_inbound_call',
       // "Every call must belong to a campaign" (docs/call-log.md §5).
       'campaign_required',
+      // Calling hours and destinations (docs/security.md SEC13, SEC14).
+      'hours_override_not_allowed',
+      'destination_not_allowed',
     ]);
     expectUnique(AGENCY_SOFTPHONE_ERROR_CODES);
   });

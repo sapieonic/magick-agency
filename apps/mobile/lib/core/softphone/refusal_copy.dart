@@ -60,7 +60,43 @@ const Map<SoftphoneErrorCode, String> softphoneRefusalCopy = {
   // older build shows as it comes.
   SoftphoneErrorCode.campaignRequired:
       'Choose a campaign before you dial. Every call in this account must belong to a campaign.',
+  // SEC13: an agent's "Call anyway" outside the window; only a supervisor may.
+  SoftphoneErrorCode.hoursOverrideNotAllowed: 'Only a supervisor can call outside the calling hours.',
+  // SEC14, SEC15: no override.
+  SoftphoneErrorCode.destinationNotAllowed: 'Your organisation can’t call this number’s country or range.',
 };
+
+/// `HH:MM` as the app says a time: `8:00 AM`, `7:00 PM`, `12:00 AM` for midnight.
+String _clock(String value) {
+  final parts = value.split(':');
+  final h = (int.tryParse(parts.first) ?? 0) % 24;
+  final m = parts.length > 1 ? parts[1].padLeft(2, '0').substring(0, 2) : '00';
+  final h12 = h % 12 == 0 ? 12 : h % 12;
+  return '$h12:$m ${h < 12 ? 'AM' : 'PM'}';
+}
+
+/// The line for a calling-hours refusal that has no "Call anyway" for this
+/// caller (SEC11, SEC13): outside the ceiling nobody may call, and outside the
+/// window only a supervisor may.
+String hoursRefusalLine(SoftphoneOutsideHoursRefusal refusal) {
+  final start = refusal.ceilingStart;
+  final end = refusal.ceilingEnd;
+  if (refusal.limit == HoursLimit.ceiling) {
+    return start != null && end != null
+        ? 'Calls can only be made between ${_clock(start)} and ${_clock(end)} in the customer’s local time.'
+        : 'It’s outside the hours calls can be made. Try again later.';
+  }
+  return 'This number is outside its calling hours. Only a supervisor can call it now.';
+}
+
+/// The line for a `destination_not_allowed` refusal (SEC14, SEC15).
+String destinationRefusalLine(SoftphoneDestinationRefusal refusal) {
+  if (refusal.reason == DestinationRefusalReason.blockedRange) {
+    return 'This number is in a premium or international network range that can’t be called.';
+  }
+  final code = refusal.callingCode;
+  return 'Your organisation can’t call numbers in this country${code != null ? ' (+$code)' : ''}.';
+}
 
 /// What the refused request was doing, where one code means different things.
 ///

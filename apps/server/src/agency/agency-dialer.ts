@@ -62,6 +62,7 @@ import { CarrierRefusalBreaker, refusalStreakOf } from './carrier-refusal-breake
 import { classifyDialRefusal, dialWasSent } from '../core/bridge/dial-refusals.js';
 import type { BreakRegistry } from '@magick-agency/domain/break-manager';
 import { DEFERRED_HANGUP_MS, elapsedSeconds } from '@magick-agency/domain/timers';
+import { resolveCallingWindow } from './calling-hours.js';
 import { noAgentActionFor, noAgentActionKindOf } from './no-agent-actions.js';
 import { isAbandonedAttempt } from '@magick-agency/domain/abandonment-predicate';
 import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
@@ -172,13 +173,16 @@ export const PRE_CARRIER_FAILURE_REDIAL_DELAY_MS = 60_000;
  *  - `suppress_invalid`: the carrier will never dial this contact's number
  *    (`carrier_dial_not_sent`, `destination`). Suppressed `invalid`, uncharged, as the
  *    pre-dial gate's `phone_invalid` does.
+ *  - `suppress_destination`: the bridge's dialling-policy guard refused the number's country or
+ *    range (SEC12, SEC14). Suppressed `destination_not_allowed`, uncharged, as the pre-dial
+ *    gate's own destination check does.
  *  - `return_now`: back dialable at once, uncharged: a dial called off before it
  *    (`reservation_expired`), refused admission or a calls-per-second slot, or refused for
  *    the campaign's carrier account, which pauses the campaign.
  *  - `return_delayed`: back uncharged after {@link PRE_CARRIER_FAILURE_REDIAL_DELAY_MS}: a
  *    dial that failed in the bridge before the carrier was asked (`failed`).
  */
-type AbandonedContactFate = 'hold_unknown' | 'suppress_invalid' | 'return_now' | 'return_delayed';
+type AbandonedContactFate = 'hold_unknown' | 'suppress_invalid' | 'suppress_destination' | 'return_now' | 'return_delayed';
 
 /**
  * How long a `released` the agent never saw is kept for them to collect on
@@ -1057,8 +1061,14 @@ export class AgencyDialer implements PooledDialer {
     // The carrier cannot dial this contact's number at all (it passed our E.164 gate but
     // not the carrier's own check): terminal for the contact, as the pre-dial gate's
     // `phone_invalid` is, never a minute's hold that repeats for as long as the campaign runs.
+    // The bridge's dialling-policy guard (SEC12): a destination the tenant may not call is
+    // terminal for the contact as the pre-dial gate's `destination_not_allowed` is; a dial outside
+    // the calling ceiling (a policy that changed between the gate and the dial) waits its minute
+    // like any other failure, and the next tick's gate defers it to the ceiling's opening.
     const fate: AbandonedContactFate =
-      refusal.kind === 'not_sent' && refusal.reason === 'destination' ? 'suppress_invalid'
+      refusal.kind === 'not_sent' && refusal.reason === 'destination'
+        ? 'suppress_invalid'
+        : refusal.kind === 'dial_policy' && refusal.code === 'destination_not_allowed' ? 'suppress_destination'
         : outcomeUnknown ? 'hold_unknown'
           : reason !== 'failed' || capacityRefused ? 'return_now'
             : 'return_delayed';
@@ -1080,6 +1090,9 @@ export class AgencyDialer implements PooledDialer {
       accountId: cmd.accountId,
       callerId: cmd.callerId,
       destinationPhone: cmd.contact.phone_e164,
+      // The zone the bridge reads the calling ceiling in (SEC12): the contact's, else the
+      // campaign's, as the pre-dial gate read the window.
+      customerTimezone: resolveCallingWindow(cmd.campaign, cmd.contact, null).timezone,
       provider: cmd.campaign.telephony_provider,
       // The tenant carrier credential the campaign is pinned to (null: the service's own
       // account). The bridge pins it on the call row and dials on it, never on another.
@@ -1269,6 +1282,9 @@ export class AgencyDialer implements PooledDialer {
       // engine's `suppress` gate, which this mirrors).
       await agencyContactRepository.markState(cmd.contactId, 'suppressed', { suppressed_reason: 'invalid' })
         .catch((err) => log.error({ err, contactId: cmd.contactId }, 'Failed to suppress a contact the carrier cannot dial'));
+    } else if (fate === 'suppress_destination') {
+      await agencyContactRepository.markState(cmd.contactId, 'suppressed', { suppressed_reason: 'destination_not_allowed' })
+        .catch((err) => log.error({ err, contactId: cmd.contactId }, 'Failed to suppress a contact whose destination is not allowed'));
     } else if (fate === 'hold_unknown') {
       // Not to be dialled again yet, and counted: the hold and the our-fault charge are
       // one statement, so a contact whose dials keep ending this way is retired at the

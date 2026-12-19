@@ -7,12 +7,15 @@ import { registerSuperAdminTenantAccessRoutes } from './super-admin/tenant-acces
 import { registerSuperAdminAdminRoutes } from './super-admin/admins.js';
 import { registerSuperAdminConcurrencyRoutes } from './super-admin/concurrency.js';
 import { SuperAdminLoginGuard, memoryLoginGuardStore } from '../../auth/super-admin-login-guard.js';
+import { registerSuperAdminDiallingPolicyRoutes } from './super-admin/dialling-policy.js';
 
 /*
  * Super-admin routes, serving the super-admin console: the two-step sign-in (password 5/min,
  * then a TOTP or recovery code; `./super-admin/login.ts`, docs/security.md §3), `/me`,
  * `/change-password`, `/logout` and `/session/refresh`, tenants list/create/detail, a tenant's account access (hold, change,
- * impact, restore: `./super-admin/tenant-access.ts`), add user (with an `account_id`,
+ * impact, restore: `./super-admin/tenant-access.ts`), a tenant's dialling policy (calling ceiling,
+ * allowed countries, highest pause limit: `./super-admin/dialling-policy.ts`, docs/security.md
+ * SEC19), add user (with an `account_id`,
  * issuing an invite), users, role change and revoke on a membership, admins
  * (create, list, delete, reactivate, reset password), audit, accounts +
  * concurrency. Deliberately absent:
@@ -51,5 +54,6 @@ export async function superAdminRoutes(app: FastifyInstance, opts: SuperAdminRou
     await registerSuperAdminTenantAccessRoutes(authApp);
     await registerSuperAdminAdminRoutes(authApp);
     await registerSuperAdminConcurrencyRoutes(authApp);
+    await registerSuperAdminDiallingPolicyRoutes(authApp);
   }); // end authenticatedRoutes sub-plugin
 }

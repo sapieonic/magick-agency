@@ -173,7 +173,10 @@ export function describeHoursRefusal(
       value:
         refusal.timezone_source === 'contact'
           ? `${window.timezone}, the customer’s`
-          : `${window.timezone}, the work’s own (this number is not on its list)`,
+          : refusal.timezone_source === 'account_default'
+            // SEC13: a call saved to no work is held to the account's own calling hours.
+            ? `${window.timezone}, your account’s (this call is not saved to any work)`
+            : `${window.timezone}, the work’s own (this number is not on its list)`,
     },
     {
       label: 'Opens again',

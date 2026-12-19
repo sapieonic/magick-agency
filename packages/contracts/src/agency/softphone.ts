@@ -837,16 +837,54 @@ export interface AgencySoftphoneDncListedRefusal extends AgencySoftphoneErrorRes
 }
 
 /**
- * 409 `outside_calling_hours` (SP2): the tagged campaign's window is closed for
- * this number, in the contact's timezone when the number is on the roster, else
- * the campaign default. Redial with `overrides.hours_note` to place it anyway.
+ * Where an `outside_calling_hours` window's zone came from: the matched roster contact's, the
+ * tagged campaign's default, or (an untagged call, docs/security.md SEC13) the account's.
+ */
+export const AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES = ['contact', 'campaign_default', 'account_default'] as const;
+export type AgencyCallingWindowTimezoneSource = (typeof AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES)[number];
+
+/**
+ * Which limit closed the call: the campaign's (or, untagged, the account's) own `window`, or the
+ * tenant's calling `ceiling` (SEC10), which nobody can override.
+ */
+export const AGENCY_CALLING_HOURS_LIMITS = ['window', 'ceiling'] as const;
+export type AgencyCallingHoursLimit = (typeof AGENCY_CALLING_HOURS_LIMITS)[number];
+
+/**
+ * 409 `outside_calling_hours` (SP2, docs/security.md SEC11, SEC13): the calling window is closed
+ * for this number: the tagged campaign's (in the contact's timezone when the number is on the
+ * roster, else the campaign default), or, untagged, the account's own window (its zone), each
+ * under the tenant's calling `ceiling`. A supervisor may redial with `overrides.hours_note` when
+ * `overridable` (the window is closed but the ceiling is open); an agent may not
+ * (`hours_override_not_allowed`), and nobody may outside the ceiling.
  */
 export interface AgencySoftphoneOutsideHoursRefusal extends AgencySoftphoneErrorResponse {
   code: 'outside_calling_hours';
   window: AgencyCallingWindow;
-  timezone_source: 'contact' | 'campaign_default';
-  /** ISO-8601: when the window next opens; NULL when it never does (no calling days). */
+  timezone_source: AgencyCallingWindowTimezoneSource;
+  /** ISO-8601: when the window (under the ceiling) next opens; NULL when it never does. */
   next_open_at: string | null;
+  /** SEC11: the tenant's calling ceiling, `HH:MM`, read in `window.timezone`. Absent from a server before SEC11. */
+  ceiling?: { start: string; end: string };
+  /** Which closed it: the window, or the ceiling. Absent from a server before SEC11 (read as `window`). */
+  limit?: AgencyCallingHoursLimit;
+  /** Whether this caller may place it with `overrides.hours_note` now. Absent from a server before SEC13 (read as true). */
+  overridable?: boolean;
+}
+
+/**
+ * Why a destination was refused (SEC14, SEC15): a blocked international-network or premium range,
+ * or a country the organisation may not call.
+ */
+export const AGENCY_DESTINATION_REFUSAL_REASONS = ['blocked_range', 'country_not_allowed'] as const;
+export type AgencyDestinationRefusalReason = (typeof AGENCY_DESTINATION_REFUSAL_REASONS)[number];
+
+/** 403 `destination_not_allowed` (SEC14, SEC15): the number may not be called from this organisation. No override. */
+export interface AgencySoftphoneDestinationRefusal extends AgencySoftphoneErrorResponse {
+  code: 'destination_not_allowed';
+  reason: AgencyDestinationRefusalReason;
+  /** The number's country calling code (`91`, `44`), digits only; NULL when it could not be read. */
+  calling_code: string | null;
 }
 
 /**

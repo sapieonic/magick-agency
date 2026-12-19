@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { envBoolean, type Env } from '../env.js';
+import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
+import { blankAsUnset, envBoolean, type Env } from '../env.js';
 import { DEFAULT_RATE_LIMIT_USER_MAX } from '../../api/middleware/rate-limit-defaults.js';
 import { APNS_ENVIRONMENTS, parseApnsKey, parseFcmServiceAccount } from '../../notifications/push/credentials.js';
 import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email.layout.js';
@@ -190,6 +191,70 @@ const pushSchema = z.object({
   apns: pushApnsSchema.optional(),
 });
 
+/**
+ * `dialling` (docs/security.md SEC12, SEC14): the platform's defaults for a tenant whose
+ * dialling policy (`tenant_dialling_policy`, a super admin's) leaves a column unset.
+ *
+ *  - `ceiling` (`DIALLING_DEFAULT_CEILING`, default `08:00-19:00`, SEC-B): the calling ceiling,
+ *    `HH:MM-HH:MM`, start before end (`24:00` a lawful end). In production it may narrow the
+ *    8 AM–7 PM ceiling, never widen it: a wider value is refused at load, so only a super admin's
+ *    per-tenant setting, which is audited, can widen it for a tenant.
+ *  - `callingCodes` (`DIALLING_DEFAULT_CALLING_CODES`, default the home code,
+ *    `DEFAULT_PHONE_COUNTRY_CODE` else `91`): the country calling codes calls may go to, comma
+ *    separated digits, or `*` for any. `*` is refused in production: it is for tests and dev
+ *    machines that dial other countries' test numbers. The built-in block (SEC15) applies to `*`
+ *    too.
+ *  - `production`: set by the env reader when `NODE_ENV=production`.
+ */
+const DIALLING_PLATFORM_CEILING = AGENCY_PLATFORM_CALLING_CEILING;
+
+function minutesOf(hhmm: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h === 24 && mi === 0) return 1440;
+  return h <= 23 && mi <= 59 ? h * 60 + mi : null;
+}
+
+const diallingSchema = z.object({
+  ceiling: z.preprocess(blankAsUnset, z.string().default(`${DIALLING_PLATFORM_CEILING.start}-${DIALLING_PLATFORM_CEILING.end}`)),
+  callingCodes: z.preprocess(blankAsUnset, z.string().default('91')),
+  production: z.boolean().default(false),
+}).transform((data, ctx) => {
+  const parts = /^\s*(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})\s*$/.exec(data.ceiling);
+  const start = parts ? minutesOf(parts[1]!) : null;
+  const end = parts ? minutesOf(parts[2]!) : null;
+  if (!parts || start === null || end === null || start >= end) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ceiling'], message: 'DIALLING_DEFAULT_CEILING must be HH:MM-HH:MM with the start before the end, e.g. 08:00-19:00' });
+    return z.NEVER;
+  }
+  if (data.production && (start < minutesOf(DIALLING_PLATFORM_CEILING.start)! || end > minutesOf(DIALLING_PLATFORM_CEILING.end)!)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom, path: ['ceiling'],
+      message: 'DIALLING_DEFAULT_CEILING may not widen 08:00-19:00 in production (SEC-B): a super admin sets a wider ceiling per tenant',
+    });
+    return z.NEVER;
+  }
+  const raw = data.callingCodes.trim();
+  let callingCodes: string[] | '*';
+  if (raw === '*') {
+    if (data.production) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['callingCodes'], message: 'DIALLING_DEFAULT_CALLING_CODES=* is for tests and dev machines; list the codes in production' });
+      return z.NEVER;
+    }
+    callingCodes = '*';
+  } else {
+    const codes = raw.split(',').map((c) => c.trim().replace(/^\+/, ''));
+    if (codes.length === 0 || codes.some((c) => !/^[1-9]\d{0,2}$/.test(c))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['callingCodes'], message: 'DIALLING_DEFAULT_CALLING_CODES must be country calling codes, comma separated (e.g. 91 or 91,44), or *' });
+      return z.NEVER;
+    }
+    callingCodes = [...new Set(codes)];
+  }
+  return { ceiling: { start: parts[1]!, end: parts[2]! }, callingCodes };
+});
+
 export const platformConfigSchema = z.object({
   firebase: firebaseSchema.optional(),
   superAdmin: superAdminSchema,
@@ -203,6 +268,7 @@ export const platformConfigSchema = z.object({
   userRateLimit: userRateLimitSchema.default({}),
   mobile: mobileSchema.default({}),
   push: pushSchema.default({}),
+  dialling: diallingSchema.default({}),
 });
 
 /** Drop unset values so `.default({})` blocks see an absent key, not `{ x: undefined }`. */
@@ -257,6 +323,11 @@ export function readPlatformEnv(env: Env): Record<string, unknown> {
       iosStoreUrl: env['MOBILE_IOS_STORE_URL'],
       androidStoreUrl: env['MOBILE_ANDROID_STORE_URL'],
     }),
+    dialling: {
+      ceiling: env['DIALLING_DEFAULT_CEILING'],
+      callingCodes: env['DIALLING_DEFAULT_CALLING_CODES'] || env['DEFAULT_PHONE_COUNTRY_CODE']?.replace(/^\+/, '') || undefined,
+      production: env['NODE_ENV'] === 'production',
+    },
     push: {
       fcm: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64']
         ? { serviceAccountJsonB64: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64'] }

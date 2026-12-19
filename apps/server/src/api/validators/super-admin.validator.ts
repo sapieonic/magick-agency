@@ -8,6 +8,12 @@ import {
   type StoredTenantAccessLevel,
 } from '@magick-agency/contracts/api/platform/tenant-access';
 import {
+  DIALLING_POLICY_MAX_CALLING_CODES,
+  DIALLING_POLICY_REASON_MAX,
+} from '@magick-agency/contracts/api/platform/super-admin';
+import { isValidCallingCeiling } from '../../agency/calling-hours.js';
+import { isListableCallingCode } from '../../dialling-policy/destinations.js';
+import {
   WEBRTC_MAX_DURATION_MAX_SECONDS,
   WEBRTC_MAX_DURATION_MIN_SECONDS,
 } from '../../settings/agency-account-settings.js';
@@ -230,3 +236,38 @@ export const setTenantAccessSchema = z.object({
 export const restoreTenantAccessSchema = z.object({
   internal_note: trimmedNullable(TENANT_ACCESS_INTERNAL_NOTE_MAX),
 });
+
+/**
+ * `PUT /super-admin/tenants/:id/dialling-policy` (`UpdateTenantDiallingPolicyBody`, docs/security.md
+ * SEC19). Shape and each value's own rule here; the ceiling inside the platform's is the route's
+ * (it reads the config).
+ */
+const HHMM = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
+const callingCeilingSchema = z
+  .object({ start: z.string().regex(HHMM, 'Use HH:MM'), end: z.string().regex(HHMM, 'Use HH:MM') })
+  .strict()
+  .refine((c) => isValidCallingCeiling(c), { message: 'The ceiling must start before it ends' });
+
+export const updateTenantDiallingPolicySchema = z
+  .object({
+    calling_ceiling: z.union([callingCeilingSchema, z.null()]).optional(),
+    allowed_calling_codes: z
+      .union([
+        z
+          .array(z.string().refine(isListableCallingCode, { message: 'Not a country calling code that can be allowed' }))
+          .min(1)
+          .max(DIALLING_POLICY_MAX_CALLING_CODES)
+          .refine((codes) => new Set(codes).size === codes.length, { message: 'A code is listed twice' }),
+        z.null(),
+      ])
+      .optional(),
+    max_abandonment_ceiling_pct: z
+      .union([z.number().finite().gt(0).max(100), z.null()])
+      .optional(),
+    reason: z.string().trim().min(1).max(DIALLING_POLICY_REASON_MAX),
+  })
+  .strict()
+  .refine(
+    (b) => b.calling_ceiling !== undefined || b.allowed_calling_codes !== undefined || b.max_abandonment_ceiling_pct !== undefined,
+    { message: 'Change at least one of calling_ceiling, allowed_calling_codes, max_abandonment_ceiling_pct' },
+  );

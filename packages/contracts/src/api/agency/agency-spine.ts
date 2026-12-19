@@ -273,6 +273,8 @@ export const SUPPRESSED_REASON_LABELS: Record<string, string> = {
   invalid: 'Not a dialable number',
   max_attempts: 'Every permitted retry was used',
   manual: 'Removed by a supervisor',
+  // SEC14, SEC15 (docs/security.md): the tenant may not call the number's country or range.
+  destination_not_allowed: 'Country or number range not allowed',
   // The contacts list's filter value for a suppression with no reason recorded (NULL), so the
   // Insights roster's "suppressed, other" opens a list of exactly the rows it counts.
   none: 'No reason recorded',

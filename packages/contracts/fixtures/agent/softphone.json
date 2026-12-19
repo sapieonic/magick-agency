@@ -804,6 +804,39 @@
     "timezone_source": "contact",
     "next_open_at": "2026-11-02T03:30:00.000Z"
   },
+  "refusal_outside_hours_ceiling": {
+    "error": "Conflict",
+    "message": "Calls can only be made between 8:00 AM and 7:00 PM in the customer's local time.",
+    "code": "outside_calling_hours",
+    "window": {
+      "start": "09:00:00",
+      "end": "20:00:00",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "timezone": "Asia/Kolkata"
+    },
+    "timezone_source": "account_default",
+    "next_open_at": "2026-11-02T02:30:00.000Z",
+    "ceiling": {
+      "start": "08:00",
+      "end": "19:00"
+    },
+    "limit": "ceiling",
+    "overridable": false
+  },
+  "refusal_destination_not_allowed": {
+    "error": "Forbidden",
+    "message": "Your organisation cannot call numbers in this country (+44).",
+    "code": "destination_not_allowed",
+    "reason": "country_not_allowed",
+    "calling_code": "44"
+  },
   "refusal_contact_in_flight": {
     "error": "Conflict",
     "message": "A campaign call to this contact is in progress.",
