@@ -317,6 +317,7 @@ describe('sendInviteEmail', () => {
     // One recipient, and only the invitee — never a CC of the supervisor, which
     // would disclose the invited address to somebody the invite is not for.
     expect(sent.to).toEqual([{ email: 'newagent@example.com' }]);
+    expect(sent.tenantId).toBe(TENANT); // counted toward the tenant's usage (SEC130)
     expect(sent.subject).toBe("You've been added to the Magick Agency Dialer");
     // Both parts carry the link. The text part is what a plain-text client and a
     // corporate gateway show, and it is the only thing a screen reader in plain

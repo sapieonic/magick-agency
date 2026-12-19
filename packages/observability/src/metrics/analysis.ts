@@ -140,3 +140,32 @@ export const STYLE_CAP_REASONS = ['full', 'spread', 'before_day'] as const satis
 export const agencyStyleCapReachedTotal = counter<'tenant_id' | 'reason'>(meter, 'agency_style_cap_reached_total', {
   description: 'Calls stored capped by the tenant\'s spread daily talking style allowance, by tenant and reason: full (the whole day\'s cap taken), spread (what the spread allowed so far) or before_day (the day\'s allowance not open yet). A tenant with a cap of 0 is not counted',
 });
+
+// ── Per-tenant usage (SEC130, docs/security.md §7) ──
+// What each tenant spends on the AI vendors, so a day far above its usual one shows (the
+// `tenant-usage` alert group). Counted when the analysis or transcript is stored: a request that
+// failed is not counted. `tenant_id` is bounded by the tenant count.
+
+/** The `kind` of `tenant_usage_ai_tokens_total`: prompt, or output as billed (Gemini's thinking added). */
+export type TenantAiTokenKind = 'prompt' | 'completion';
+export const TENANT_AI_TOKEN_KINDS = ['prompt', 'completion'] as const satisfies readonly TenantAiTokenKind[];
+
+const tenantUsageAiTokensTotal = counter<'tenant_id' | 'kind'>(meter, 'tenant_usage_ai_tokens_total', {
+  description: 'Tokens of stored post-call analyses, by tenant and kind: prompt, or completion (the output as billed, thinking included)',
+});
+
+const tenantUsageTranscriptionSecondsTotal = counter<'tenant_id'>(meter, 'tenant_usage_transcription_seconds_total', {
+  description: 'Seconds of call audio transcribed for stored transcripts, by tenant',
+});
+
+/** Add a stored analysis's tokens. Never throws: it runs after the analysis is written. */
+export function trackTenantAiTokens(tenantId: string, kind: TenantAiTokenKind, tokens: number): void {
+  if (!(tokens > 0)) return;
+  try { tenantUsageAiTokensTotal.inc({ tenant_id: tenantId, kind }, tokens); } catch { /* a lost count, never a lost analysis */ }
+}
+
+/** Add a stored transcript's audio length. Never throws. */
+export function trackTenantTranscriptionSeconds(tenantId: string, seconds: number): void {
+  if (!(seconds > 0)) return;
+  try { tenantUsageTranscriptionSecondsTotal.inc({ tenant_id: tenantId }, seconds); } catch { /* a lost count */ }
+}

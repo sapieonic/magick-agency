@@ -168,6 +168,7 @@ export async function sendAgencyReportReadyEmails(
         subject: rendered.subject,
         textBody: rendered.textBody,
         htmlBody: rendered.htmlBody,
+        tenantId: run.tenant_id,
       });
       await notificationDeliveryRepository
         .recordOutcome(claim.id, ok ? 'sent' : 'failed', ok ? null : 'transport reported failure')

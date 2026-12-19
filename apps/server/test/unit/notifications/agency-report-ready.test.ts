@@ -119,7 +119,7 @@ describe('sendAgencyReportReadyEmails', () => {
     const counts = await sendAgencyReportReadyEmails(runRecord({ status: 'ready', requested_by: AGENT, email_me: true, audience: 'self' }), { retentionDays: 90 });
     expect(counts).toEqual({ sent: 1, skipped: 0, failed: 0 });
     expect(m.sendEmail).toHaveBeenCalledWith(expect.objectContaining({
-      to: [{ email: '5555@x.example' }], subject: 'Your agent review for Priya S is ready',
+      to: [{ email: '5555@x.example' }], subject: 'Your agent review for Priya S is ready', tenantId: TENANT,
     }));
     expect(m.claim).toHaveBeenCalledWith(expect.objectContaining({
       eventKey: 'agency.report.ready', dedupeKey: `report:${RUN}`, tenantId: TENANT, accountId: ACCOUNT,

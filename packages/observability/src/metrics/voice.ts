@@ -381,3 +381,27 @@ export function trackRecordingFetchFailure(
 ): void {
   safeEmit('recording-fetch-failure', () => recordingFetchFailuresTotal.inc({ provider, surface, reason }));
 }
+
+// ── Per-tenant usage (SEC130, docs/security.md §7) ────────────────────────────
+// What each tenant spends on carriers, counted where it happens, so a day far above the tenant's
+// usual one shows (the `tenant-usage` alert group: a stolen login dialling out, a runaway
+// campaign). `tenant_id` only, a deliberate exception to the no-tenant-label rule on the call
+// path: it is bounded by the tenant count, one series per tenant per counter.
+const tenantUsageDialsTotal = counter<'tenant_id'>(meter, 'tenant_usage_dials_total', {
+  description: 'Outbound carrier legs the carrier accepted (campaign, soft phone and callback dials), by tenant',
+});
+
+const tenantUsageTalkSecondsTotal = counter<'tenant_id'>(meter, 'tenant_usage_talk_seconds_total', {
+  description: 'Talk time of ended calls in seconds (from the answer, or from the bind where talk counts from it), by tenant',
+});
+
+/** Count one outbound leg the carrier accepted. Guarded: it runs on the dial path. */
+export function trackTenantDialPlaced(tenantId: string): void {
+  safeEmit('tenant-usage-dial', () => tenantUsageDialsTotal.inc({ tenant_id: tenantId }));
+}
+
+/** Add an ended call's talk time. Guarded: it runs on the teardown path. A call never answered adds nothing. */
+export function trackTenantTalkSeconds(tenantId: string, seconds: number): void {
+  if (!(seconds > 0)) return;
+  safeEmit('tenant-usage-talk', () => tenantUsageTalkSecondsTotal.inc({ tenant_id: tenantId }, seconds));
+}

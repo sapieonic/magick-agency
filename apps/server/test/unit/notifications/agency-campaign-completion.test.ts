@@ -311,8 +311,9 @@ describe('sending', () => {
     expect(result).toEqual({ sent: true, recipients: 2 });
     expect(mocks.sendEmail).toHaveBeenCalledTimes(2);
     const params = mocks.sendEmail.mock.calls.map(
-      (call) => call[0] as { to: Array<{ email: string }>; subject: string; textBody: string },
+      (call) => call[0] as { to: Array<{ email: string }>; subject: string; textBody: string; tenantId?: string },
     );
+    expect(params.map((p) => p.tenantId)).toEqual([TENANT, TENANT]); // per-tenant usage (SEC130)
     expect(params.map((p) => p.to)).toEqual([
       [{ email: 'a@example.com' }],
       [{ email: 'b@example.com' }],

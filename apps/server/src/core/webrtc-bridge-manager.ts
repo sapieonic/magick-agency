@@ -68,7 +68,8 @@ import {
 import { isAcceptableAlawMessage, rawDataToBuffer } from './bridge/browser-leg-media.js';
 import { LISTEN_TAP_DEFAULT_FAULT_BUDGET } from './bridge/listen-tap.js';
 import {
-  RELAY_DWELL_SAMPLE_EVERY, trackCarrierDialRefusal, trackRelayDwell, trackWebsocketSendBackpressure,
+  RELAY_DWELL_SAMPLE_EVERY, trackCarrierDialRefusal, trackRelayDwell, trackTenantDialPlaced, trackTenantTalkSeconds,
+  trackWebsocketSendBackpressure,
 } from '@magick-agency/observability/metrics/voice';
 import {
   CarrierDialNotSentError, carrierAuthRejectionReason, isCarrierDialAborted, isDialOutcomeUnknown,
@@ -1061,6 +1062,8 @@ export class WebRtcBridgeManager {
       });
       session.providerCallId = result.providerCallId || null;
       session.providerRequestId = result.providerRequestId || null;
+      // Per-tenant usage (SEC130): a leg the carrier took, whatever it becomes.
+      trackTenantDialPlaced(params.tenantId);
       this.armRingDeadline(session, adapter);
     } catch (err) {
       // Torn down while the dial waited to be sent, and the adapter sent nothing: the leg
@@ -3783,7 +3786,9 @@ export class WebRtcBridgeManager {
     });
 
     // No settlement step: there is no billing in v1 (decision S6); the terminal row
-    // above carries the usage facts for metering later.
+    // above carries the usage facts for metering later. The per-tenant usage counter
+    // (SEC130) is what the spend alerts read.
+    trackTenantTalkSeconds(session.tenantId, talkTime);
 
     // Post-call analysis enqueue (agency_call_analysis), through the analysis seam
     // with the facts read off the session. Fire-and-forget so a gate/enqueue failure
