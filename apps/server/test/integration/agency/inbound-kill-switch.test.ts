@@ -101,7 +101,7 @@ function harness(enabled: () => Promise<boolean>) {
 }
 
 const arrival = (toE164: string): InboundCallArrival => ({
-  credentialId: cred, tenantId: X, provider: 'plivo', credentialStatus: 'active',
+  credentialId: cred, tenantId: X, provider: 'plivo', credentialStatus: 'active', callerIdVerification: 'unknown',
   carrierCallId: `CA-${randomUUID()}`, fromE164: '+447700900123', toE164,
 });
 

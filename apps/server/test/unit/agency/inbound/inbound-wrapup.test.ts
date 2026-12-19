@@ -51,6 +51,12 @@ describe('the panel`s outcome_due_at follows the window', () => {
     expect(inboundCallToWire({ ...ended, wrapup_seconds: null }, ctx, null).outcome_due_at).toBe('2026-11-09T12:05:30.000Z');
     expect(inboundCallToWire({ ...ended, settled_at: new Date() }, ctx, null).outcome_due_at).toBeNull();
   });
+
+  it('carries whether the carrier vouched for the caller; a row without it reads unknown, never verified (SEC93)', () => {
+    expect(inboundCallToWire({ ...ended, caller_id_verification: 'verified' }, ctx, null).caller_id_verification).toBe('verified');
+    expect(inboundCallToWire({ ...ended, caller_id_verification: 'unverified' }, ctx, null).caller_id_verification).toBe('unverified');
+    expect(inboundCallToWire(ended, ctx, null).caller_id_verification).toBe('unknown');
+  });
 });
 
 describe('returnsToPool: a settled inbound call returns its agent only from the state it holds them in (SWE-M1)', () => {

@@ -729,6 +729,14 @@
       "push"
     ]
   },
+  "caller_id_verifications": {
+    "source": "packages/contracts/src/agency/inbound.ts#AGENCY_CALLER_ID_VERIFICATIONS",
+    "values": [
+      "verified",
+      "unverified",
+      "unknown"
+    ]
+  },
   "inbound_ring_results": {
     "source": "packages/contracts/src/agency/inbound.ts#AGENCY_INBOUND_RING_RESULTS",
     "values": [
