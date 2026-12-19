@@ -183,6 +183,16 @@ describe('CSV (RFC 4180)', () => {
     expect(toCsv(['a', 'b', 'c', 'd'], [[null, undefined, Number.NaN, true]])).toBe('a,b,c,d\r\n,,,true\r\n');
   });
 
+  it('guards a text cell that a spreadsheet would run as a formula (SEC66), and never a number', () => {
+    // An agent's name comes from their own sign-in profile, so it can be anything.
+    expect(toCsv(['Agent', 'Dials'], [['=HYPERLINK("https://x.example","Priya")', 3], ['+91 98765 43210', -2], ['@SUM(A1)', 0], [' -cmd', 1]])).toBe(
+      'Agent,Dials\r\n"\'=HYPERLINK(""https://x.example"",""Priya"")",3\r\n\'+91 98765 43210,-2\r\n\'@SUM(A1),0\r\n\' -cmd,1\r\n',
+    );
+    expect(toCsv(['Reason'], [['\tcmd'], ['\rcmd'], ['Priya - team lead']])).toBe('Reason\r\n\'\tcmd\r\n"\'\rcmd"\r\nPriya - team lead\r\n');
+    const csv = csvFromColumns([{ header: 'Uploaded by', value: (r: { by: string }) => r.by }], [{ by: '-2+3' }]);
+    expect(csv).toBe("Uploaded by\r\n'-2+3\r\n");
+  });
+
   it('builds from column definitions', () => {
     const csv = csvFromColumns([{ header: 'n', value: (r: { n: number }) => r.n }], [{ n: 1 }, { n: 2 }]);
     expect(csv).toBe('n\r\n1\r\n2\r\n');
