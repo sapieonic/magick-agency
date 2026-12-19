@@ -40,6 +40,7 @@ import type {
   AgencyNotesRequest,
   AgencyNotesResponse,
 } from '@magick-agency/contracts/agency';
+import { AGENCY_DNC_DEFAULT_SCOPE } from '@magick-agency/contracts/agency';
 import { requireOwnedAttempt, resolveCallbackDialTime, resolveReservedAgentUserId, sendActionError } from './helpers.js';
 
 const log = createChildLogger({ component: 'agency-routes' });
@@ -207,12 +208,13 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
       promiseDate: fields.promise?.date ?? null,
       promiseAmount: fields.promise?.amount ?? null,
     };
-    // ── A `suppress` outcome is a Do Not Call mark for this campaign (DS8) ──
+    // ── A `suppress` outcome is a Do Not Call mark for this account (DS8, SEC5) ──
     // The customer asked not to be called, so the number goes on the list, not only this one
     // contact: without a `dnc_entries` row another contact on the same number stayed dialable
-    // and a re-upload brought the number back. Campaign scope, as the station's own mark
-    // defaults to and as the soft phone and inbound write for the same outcome
-    // (`disposition:<code>`, by whoever filed it).
+    // and a re-upload brought the number back. Account scope (SEC5, docs/security.md §1.1:
+    // every campaign of the account, not only this one), as the station's own mark defaults
+    // to and as the soft phone and inbound write for the same outcome (`disposition:<code>`,
+    // by whoever filed it).
     //
     // Only on the outcome's FIRST write, and in one transaction with it (B8, as the DNC
     // route's optional disposition): a failed entry rolls the outcome back, so the agent's
@@ -254,7 +256,9 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
         if (updated && dncPhone && firstWrite) {
           dncMark = await markDnc({
             tenantId: attempt.tenant_id,
-            campaignId: campaign.id,
+            accountScope: attempt.account_id,
+            // SEC5, 0106: Insights still counts the mark under this campaign.
+            originCampaignId: campaign.id,
             phoneE164: dncPhone,
             reason: `disposition:${resolved.entry.code}`,
             addedBy: actor.actorUserId,
@@ -541,11 +545,12 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
   //      T, not dialed by the retry at T+5" true.
   //   2. **The compliance record**: a `dnc_entries` row written by `markDnc`
   //      (`agency/dnc-mark.ts`), whose reach is the request's `scope` — this
-  //      campaign by default, the whole tenant when the console escalates. The
+  //      account by default (SEC5), this campaign alone when asked for, the whole
+  //      tenant when the console escalates. The
   //      dial-time check (`DncRegistry.check`) reads that table, widened by
   //      scope. `dnc_recorded` reports whether the row landed.
   //
-  // ⚠️ The two scopes differ ONLY in the `dnc_entries` row. Write (1) is
+  // ⚠️ The scopes differ ONLY in the `dnc_entries` row. Write (1) is
   // unconditional: the contact in front of the agent leaves the roster the same
   // way either way. Making it conditional on scope would leave a `tenant` mark
   // relying on the dial-time check alone to keep this campaign's rows from
@@ -571,9 +576,12 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     //
     // ── The SCOPE, which is the field with the customer-facing promise on it ─
     //
-    // ABSENT ⇒ `campaign`, the NARROWER of the two. A caller that knows nothing
-    // about scope — an older console, a script — thereby fails safe instead of
-    // suppressing a number across campaigns the customer never mentioned.
+    // ABSENT ⇒ `account` (SEC5, docs/security.md §1.1; supersedes B8's campaign
+    // default): a customer who asks not to be called means every campaign of the
+    // account, and a campaign-only default left the others free to ring them. A
+    // caller that knows nothing about scope still never escalates to the tenant.
+    // `campaign` stays accepted when asked for explicitly (an older app, an API
+    // caller).
     //
     // An unrecognised value is REFUSED, not defaulted. The console's escalation
     // is labelled to the agent as "any campaign, forever" and an agent may read
@@ -583,10 +591,10 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
     //
     // ⚠️ The public API layer's `dncSchema` must keep declaring `scope`: if Zod
     // strips it there, the escalation silently becomes a campaign mark here.
-    if (body.scope !== undefined && body.scope !== 'campaign' && body.scope !== 'tenant') {
-      return sendActionError(reply, 400, 'invalid_dnc_scope', ['campaign', 'tenant']);
+    if (body.scope !== undefined && body.scope !== 'account' && body.scope !== 'campaign' && body.scope !== 'tenant') {
+      return sendActionError(reply, 400, 'invalid_dnc_scope', ['account', 'campaign', 'tenant']);
     }
-    const scope: AgencyDncScope = body.scope ?? 'campaign';
+    const scope: AgencyDncScope = body.scope ?? AGENCY_DNC_DEFAULT_SCOPE;
 
     let disposition: { entry: AgencyDisposition; actorUserId: string; onBehalf: boolean } | null = null;
     if (body.disposition_code !== undefined) {
@@ -647,7 +655,7 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
       // happen, and a DNC confirmation an agent reads out to a customer must not
       // be a guess. A throw is a 5xx with nothing claimed.
       //
-      // ⚠️ Unconditional in BOTH scopes, and not an oversight. A `tenant`
+      // ⚠️ Unconditional in EVERY scope, and not an oversight. A `tenant`
       // escalation's `dnc_entries` row also blocks this number at dial time
       // everywhere, but taking the rows off the roster here is what keeps them
       // from being claimed at all. The contact on the line leaves the roster the
@@ -718,10 +726,13 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
         tenantId: attempt.tenant_id,
         // ── The SCOPE of the `dnc_entries` row, and the ONE place it is set ──
         //
-        // Present ⇒ a CAMPAIGN-scoped row: the dial-time check stops this
+        // `account` (the default, SEC5) ⇒ an ACCOUNT-scoped row: the dial-time
+        // check stops every campaign of this account calling the number.
+        //
+        // `campaign` ⇒ a CAMPAIGN-scoped row: the dial-time check stops this
         // campaign calling the number, and other campaigns are untouched.
         //
-        // Absent ⇒ a TENANT-WIDE row, which blocks the number at dial time in
+        // `tenant`, neither field ⇒ a TENANT-WIDE row, which blocks the number at dial time in
         // every campaign the tenant runs, now and in future. That is not a
         // fallback or a leftover — it is the escalation the console offers under a
         // permission and describes to the agent as "any campaign, forever", and
@@ -730,10 +741,11 @@ export async function registerAttemptRoutes(sub: FastifyInstance, runtime: Agenc
         // false statement to a customer on an irreversible compliance action,
         // with a 200 and `dnc_recorded: true` behind it.
         //
-        // The campaign id is the server's own — `requireOwnedAttempt` resolved it
-        // from the attempt. The client asserts only which of the two scopes it
+        // The campaign and account ids are the server's own — `requireOwnedAttempt`
+        // resolved them from the attempt. The client asserts only which scope it
         // wants, never an id (`AgencyDncRequest.scope`).
         ...(scope === 'campaign' ? { campaignId: campaign.id } : {}),
+        ...(scope === 'account' ? { accountScope: attempt.account_id, originCampaignId: campaign.id } : {}),
         phoneE164: contact.phone_e164,
         ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
         // Who suppressed this number, for the compliance record. Two sources, in

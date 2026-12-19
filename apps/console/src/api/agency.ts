@@ -325,11 +325,12 @@ export async function redialFromWrapup(
  * suppresses the contact and writes the `dnc_entries` row in one transaction
  * (decision B8).
  *
- * **This path never writes an ACCOUNT-scoped row**: a station mark is one campaign or
- * every campaign (`markDnc` refuses an account). The dial-time check reads every scope
- * from the table itself, so `scope: 'campaign'` stops this campaign only and
- * `scope: 'tenant'` stops every campaign. So the confirmation may state an
- * organisation-wide scope only for the escalation, never for the default.
+ * **The mark is the account's by default** (SEC5, docs/security.md §1.1; supersedes
+ * B8's campaign default): `scope: 'account'` writes a row for the call's account, which
+ * the dial-time check reads for every campaign of that account. `scope: 'campaign'`
+ * (this campaign alone) is still accepted, and `scope: 'tenant'` stops every campaign of
+ * the organisation. The confirmation may state an organisation-wide scope only for that
+ * escalation, never for the default.
  *
  * `dnc_recorded: false` is a success with a smaller promise **on either scope**:
  * the roster rows are suppressed, but no list entry could be written (the number
@@ -340,9 +341,9 @@ export async function redialFromWrapup(
  * campaign from the attempt it is looking at, so naming one here would be the
  * client asserting a fact the server owns (the same reasoning the server's own
  * `createSessionSchema` applies to `agent_user_id`). Absent `scope` is defined,
- * server-side, as `'campaign'` — the narrower, fail-safe reading — and that is
- * exactly what the console's default sends explicitly rather than by omission,
- * so the request stays self-describing in a log or a test. The tenant-wide
+ * server-side, as `'account'` (SEC5), and that is exactly what the console sends
+ * explicitly rather than by omission, so the request stays self-describing in a log
+ * or a test. The tenant-wide
  * escalation sends `scope: 'tenant'` on purpose, and the server additionally floors
  * that path at `agency.dnc.manage`.
  */

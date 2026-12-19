@@ -173,7 +173,8 @@ abstract final class StationCopy {
   static const moreOutcomes = 'More';
   static String moreOutcomesHint(int n) => '$n more';
   static const stopCallingTitle = 'Stop calling this customer?';
-  static const stopCallingBody = 'We will not call this number again for this work. You cannot change this later.';
+  // SEC5: the mark reaches every work (campaign) of the account.
+  static const stopCallingBody = 'We will not call this number again for any work in this account. You cannot change this later.';
   static const noGoBack = 'No, go back';
   static const yesStopCalls = 'Yes, stop calls';
   static String savedAs(String label) => 'Saved · $label';
@@ -631,12 +632,9 @@ abstract final class InboundCopy {
   // ── Hang up ──
   static const hangupConnecting = 'Connecting you to the caller…';
 
-  // ── Don't call again (the console's `SIDE_COPY.stopBodyWork` / `stopBodyAll`) ──
-  /// The caller's number goes on the matched campaign's list ([work], its name), else the
-  /// account's.
-  static String stopCallingBody(String? work) => work == null || work.trim().isEmpty
-      ? 'We will not call this number again for any work in this account. You cannot change this later.'
-      : 'We will not call this number again for ${work.trim()}. You cannot change this later.';
+  // ── Don't call again (the console's `SIDE_COPY.stopBodyAll`) ──
+  /// The caller's number goes on the account's list, matched or not (SEC5).
+  static const stopCallingBody = 'We will not call this number again for any work in this account. You cannot change this later.';
   static const dncWithheld = 'The caller withheld their number.';
   static const dncNotMarked = 'The call moved on before this was saved, so nothing was changed.';
 

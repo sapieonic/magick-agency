@@ -400,9 +400,9 @@ export function SoftphoneScreen({
     );
   }
 
-  // Where the mark reaches is the server's rule (CL6, docs/call-log.md §5): the work's only when
-  // the number is on its list; a call merely saved to a work stops the number for the whole account.
-  const stopBody = call?.tag && call.contact ? SIDE_COPY.stopBodyWork(call.tag.campaign_name) : SIDE_COPY.stopBodyAll;
+  // Where the mark reaches is the server's rule: the whole account, whether or not the number is
+  // on a work's list (SEC5, docs/security.md §1.1; supersedes CL6's campaign case).
+  const stopBody = SIDE_COPY.stopBodyAll;
 
   return (
     <>

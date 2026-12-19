@@ -167,6 +167,7 @@
   "dnc_scopes": {
     "source": "packages/contracts/src/agency/actions.ts#AgencyDncScope",
     "values": [
+      "account",
       "campaign",
       "tenant"
     ]

@@ -32,7 +32,6 @@ export const SIDE_COPY = {
   fillCallDetails: 'Fill in the call details first.',
   closesAt: (time: string) => `If you do not choose, this call closes at ${time}.`,
   closing: 'Closing…',
-  stopBodyWork: (work: string) => `We will not call this number again for ${work}. You cannot change this later.`,
   stopBodyAll: 'We will not call this number again for any work in this account. You cannot change this later.',
   stoppedCalls: 'We will not call this number again.',
   callBackYourself: (when: string) => `This time is saved with the call. No one will call by themselves, so call back ${when} yourself.`,

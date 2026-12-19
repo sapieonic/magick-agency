@@ -179,8 +179,9 @@ Owned by `AgencyRuntime`. One call at a time per session.
    may not override (not supervising, and the account's `agents_may_override_dnc` off) is
    `dnc_override_not_allowed` (403) with the entry, note or no note (SEC1). Tagged, it reads the
    tag's own dials' scopes (tenant, account, the tag); untagged, tenant, account and a
-   campaign-scoped entry of any campaign of the account (`findMatchingEntryForAccount`), so the
-   campaign-scoped row an agent's station mark writes by default stops an untagged call too.
+   campaign-scoped entry of any campaign of the account (`findMatchingEntryForAccount`), so a
+   campaign-scoped row (B8's station default before SEC5, or an explicit `scope: 'campaign'`) stops
+   an untagged call too.
 3. **Insert** the manual-call row (`queued`) and, for a roster match in `pending`, claim the
    contact (`pending → in_flight`, `FOR UPDATE SKIP LOCKED`, recording its prior state). A
    contact in any other state is linked, not claimed.
@@ -234,10 +235,10 @@ Owned by `AgencyRuntime`. One call at a time per session.
    the settings' catalog, else (empty) the followed template catalog or the built-in one
    (`untagged-outcomes.ts`, CT11, read again at the outcome; a tag whose catalog is empty falls
    back to the built-in, still source `campaign`: a bridged call always owes an outcome); call fields with `required`
-   enforced; suppress codes write DNC in the same transaction (B8; campaign scope when the call
-   is tagged **and its number is on that campaign's list**, else the call's ACCOUNT: a call with
-   no tag, and since 2026-11-22 a tagged call whose number matched no roster contact, whose tag
-   is only where it was filed (CL6, `docs/call-log.md` §5, `manualDncScope`) — never tenant-wide,
+   enforced; suppress codes write DNC in the same transaction (B8; the call's ACCOUNT, always,
+   since SEC5 (`docs/security.md` §1.1, superseding the campaign case of CL6): a tagged call whose
+   number is on the tag's list names the tag as the entry's `origin_campaign_id`, so Insights still
+   counts it there (`manualDncScope`, `dncMarkScope`) — never tenant-wide,
    which the station keeps behind
    `agency.dnc.manage`; `markDnc`'s `accountScope`, used by this path only); then the contact
    settles (§5); then the Redis `manual` field is released.
@@ -390,7 +391,7 @@ from `audit` (a success without the envelope is a 502).
 | `PATCH /softphone/calls/:id` | `softphone.dial` | `{ fields?, notes? }` while live or awaiting an outcome → the row (`fields` per §3: omitted, or `{}` with no call fields in force, is unchanged) |
 | `POST /softphone/calls/:id/hangup` | `softphone.dial` | → the row; a supervisor may act on behalf |
 | `POST /softphone/calls/:id/disposition` | `softphone.dial` | `{ code, notes?, callback_at?, fields? }` → `AgencyManualCallDispositionResponse`; a supervisor may act on behalf. The same code again is a replay: notes and callback last-write-wins, and a corrected callback moves the `next_attempt_at` of the contact this call settled while it is still `pending` on that code (`rescheduleFromManualReplay`, as the station's replay moves its contact through `releaseFromDisposition`); no DNC mark, settlement or claim release repeats, and its audit row carries `replay: true` |
-| `POST /softphone/calls/:id/dnc` | `softphone.dial` | `{ reason? }`: campaign scope when tagged and the number is on the campaign's list, else the call's account (`scope: 'account'`: untagged, or tagged to a campaign whose list does not hold the number, CL6); never tenant-wide |
+| `POST /softphone/calls/:id/dnc` | `softphone.dial` | `{ reason? }`: the call's account, always (`scope: 'account'`, SEC5; the campaign case of CL6 is superseded); never tenant-wide |
 | `GET /softphone/calls` | `softphone.dial` | own calls; the account's with supervise. Query: `limit` (1–100, default 50), `cursor`, `agent_user_id` (an agent naming another agent: 403), `campaign_id` (uuid or `untagged`), `status`, `outcome`, `disposition_code`, `phone` (digits, suffix match), `contact_id` (the roster contact the call matched, claimed or linked, settled calls included: `idx_agency_manual_calls_contact_history`; an agent still sees only their own calls), `from`, `to` (exclusive). Rows carry `agent_name`, the media leg's `analysis_status` and, beside a `pending` one, `analysis_delay` (`vendor_unavailable` while the AI service refuses, decision AD1). Since 2026-11-22 the console's lists do not read it (the account's is All calls, the agent's is My calls: [`call-log.md`](call-log.md) §7); a roster contact's soft-phone calls (`contact_id`) and app builds from before then do |
 | `GET /softphone/calls/:id` | `softphone.dial` | `AgencyManualCallDetail`: the call (contact context, prior attempts, `agent_name`), `dispositioned_by_name`, the override notes, `call_availability`, and — with supervise only — the media leg (recording, transcript, AI analysis) with the attempt detail's entitlement strip (`allow_recording`, `analyze_calls` of the account). An agent reading their own call gets the call record with `media: null`: a call's media is `agency.supervise`'s, as a campaign call's is (`rbac.ts`); the internal handler and the public route both withhold it |
 | `GET /softphone/calls/:id/recording` | `agency.supervise` | the bytes through the authenticated proxy (no signed URL), range forwarded; 403 `capability_disabled` without `allow_recording`; 404 `call_never_placed` / `call_purged` / no recording; any call of the account. An agent's own call is refused too (RBAC 403; the internal handler refuses a non-supervise actor itself) |

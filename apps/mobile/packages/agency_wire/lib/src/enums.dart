@@ -249,9 +249,11 @@ enum WrapupHoldReason implements WireEnum {
   static WrapupHoldReason fromWire(String? raw) => _byWire[raw] ?? unknown;
 }
 
-/// Contract: `AgencyDncScope` (`agency/actions.ts`). An agent only ever marks
-/// `campaign`; `tenant` is the supervisor's escalation.
+/// Contract: `AgencyDncScope` (`agency/actions.ts`). An agent marks `account`
+/// (SEC5, docs/security.md §1.1: every campaign of the account; supersedes B8's
+/// `campaign`); `campaign` stays accepted; `tenant` is the supervisor's escalation.
 enum DncScope implements WireEnum {
+  account('account'),
   campaign('campaign'),
   tenant('tenant'),
   unknown('');
@@ -562,7 +564,7 @@ enum CallFieldType implements WireEnum {
 }
 
 /// How far a DNC entry reaches: the whole tenant, one account, or one campaign.
-/// Not [DncScope], which is what the STATION's mark accepts (`campaign|tenant`).
+/// Not [DncScope], which is what the STATION's mark accepts (`account|campaign|tenant`).
 ///
 /// Contract: `AgencyDncEntryScope`.
 enum DncEntryScope implements WireEnum {

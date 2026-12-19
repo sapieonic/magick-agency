@@ -1502,7 +1502,7 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     expect((await post(`/proxy/agency/sessions/${sessionId}/leave`, agent)).statusCode).toBe(200);
   }, 60_000);
 
-  it('every call must belong to a campaign (docs/call-log.md §5): an untagged dial is refused for agent and supervisor alike, before the fields; a call already owing its outcome finishes; a filed-only campaign\'s Do Not Call is the account\'s', async () => {
+  it('every call must belong to a campaign (docs/call-log.md §5): an untagged dial is refused for agent and supervisor alike, before the fields; a call already owing its outcome finishes; every Do Not Call is the account\'s (SEC5)', async () => {
     const agent = await user(tenant, account, 'agent');
     const boss = await user(tenant, account, 'account_admin');
     // `[]` is the built-in catalog, whose `do_not_call` suppresses.
@@ -1514,7 +1514,7 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
     const calls = async () => Number((await getTestPool().query(
       'SELECT count(*) AS n FROM agency_manual_calls WHERE session_id = $1', [sessionId])).rows[0].n);
     const dncRows = async (phone: string) => (await getTestPool().query(
-      'SELECT campaign_id, account_id FROM dnc_entries WHERE tenant_id = $1 AND phone_e164 = $2', [tenant, phone])).rows;
+      'SELECT campaign_id, account_id, origin_campaign_id FROM dnc_entries WHERE tenant_id = $1 AND phone_e164 = $2', [tenant, phone])).rows;
     /** Place, answer, hang up: the call owes its outcome. */
     const talk = async (body: Record<string, unknown>): Promise<string> => {
       const placed = await post('/proxy/agency/softphone/calls', agent, { session_id: sessionId, ...body });
@@ -1578,7 +1578,7 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
       expect(await manualRow(filed)).toMatchObject({ campaign_id: campaign.id, contact_id: null });
       const suppressed = await post(`/proxy/agency/softphone/calls/${filed}/disposition`, agent, { code: 'do_not_call' });
       expect(suppressed.statusCode, suppressed.body).toBe(200);
-      expect(await dncRows(offList)).toEqual([{ campaign_id: null, account_id: account }]);
+      expect(await dncRows(offList)).toEqual([{ campaign_id: null, account_id: account, origin_campaign_id: null }]);
       const created = (await auditRows('dnc_entry.created')).filter((r) => r.details?.manual_call_id === filed);
       expect(created).toHaveLength(1);
       expect(created[0].details).toMatchObject({ scope: 'account' });
@@ -1586,12 +1586,13 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
       const marked = await post(`/proxy/agency/softphone/calls/${filed}/dnc`, agent, {});
       expect(marked.json()).toMatchObject({ scope: 'account', dnc_recorded: true });
 
-      // A number on the campaign's own list still stops that campaign alone.
+      // A number on the campaign's own list is now the account's too (SEC5 supersedes B8).
       const matched = await talk({ to: onList, campaign_id: campaign.id });
       expect((await manualRow(matched)).contact_id).not.toBeNull();
       const own = await post(`/proxy/agency/softphone/calls/${matched}/disposition`, agent, { code: 'do_not_call' });
       expect(own.statusCode, own.body).toBe(200);
-      expect(await dncRows(onList)).toEqual([{ campaign_id: campaign.id, account_id: null }]);
+      // The tag whose list holds the number is the mark's origin: Insights still counts it there (0106).
+      expect(await dncRows(onList)).toEqual([{ campaign_id: null, account_id: account, origin_campaign_id: campaign.id }]);
 
       // Switched off again, a dial with no campaign is placed as before.
       expect((await put('/proxy/agency/call-settings', supervisor, { require_campaign: false })).statusCode).toBe(200);

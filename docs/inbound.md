@@ -615,7 +615,7 @@ reload is silent. The microphone arms on the offer and the uplink opens on `brid
 (`audioTarget`). End call (hold-to-confirm, or `E` twice) is offered only once connected. The tiles
 (the call's resolved `disposition_catalog`, rebuilt from `allowed_codes` on a refusal), notes
 autosave (`PATCH`, 700 ms), the call-later time, Don't call again (the row under the tiles or `D`:
-campaign scope when matched, else the account, a call only filed under a campaign included) and the keys are the soft phone's.
+the account's, matched or not, SEC5) and the keys are the soft phone's.
 For a caller on no list the end of the call also says where it is filed, "Filed under: General
 enquiries (this number is not on any list)", with **Change** while it can be moved
 ([`call-log.md`](call-log.md) §5): choosing another campaign loads its choices. A `ready` keeps the call (the server restates it right
@@ -681,7 +681,7 @@ The finish routes (`proxy-agency-inbound/calls.ts` → `agency/inbound-calls.ts`
 `inbound-disposition.ts`, not behind the flag): the call, its notes, hang up, the outcome (the
 catalog of IQ10, the soft phone's validation and decision, DNC for a suppress code, the contact
 settled forward only by `inbound-settlement.ts`, never charged, then the agent returned) and Mark
-DNC (the matched campaign's scope, else the account's), by the agent who took the call or a
+DNC (the account's, SEC5; a matched call's entry names the campaign as its `origin_campaign_id`), by the agent who took the call or a
 supervisor on behalf; audited `agency_inbound_call.dispositioned` / `.hung_up` / `.dnc_marked`.
 Since 2026-11-22 ([`call-log.md`](call-log.md) §5): a caller on no list is filed under the route's
 campaign for unknown callers and uses that campaign's catalog (the route's own catalog is for a

@@ -2193,9 +2193,9 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
       // (CallKit, the notification), which only the host sees.
       hangupFailure: _hangupFailure ?? host?.hangupFailure,
       dncEnabled: _dncEnabled,
-      // The server's rule (CL6): the campaign's list only when the number is on it; a call merely
-      // logged to a campaign stops the number for the whole account.
-      dncScopeLabel: call == null ? null : softphoneDncScopeLabel(call.contact == null ? null : call.tag?.campaignName),
+      // The server's rule (SEC5, supersedes CL6's campaign case): the mark stops the number for the
+      // whole account, whether or not it is on the campaign's list.
+      dncScopeLabel: call == null ? null : softphoneDncScopeLabel(null),
       dncInFlight: _dncInFlight,
       dncOutcome: _dncOutcome,
       dncFailure: _dncFailure,

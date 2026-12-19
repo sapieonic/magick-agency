@@ -1034,7 +1034,8 @@ every account the caller belongs to (CH2) where every internal handler is single
 One table, `dnc_entries`. Ingest drops suppressed numbers before they enter a roster. At dial time
 `agency/dnc-registry.ts` does one indexed read (`idx_dnc_entries_tenant_phone`), widened by scope
 (tenant, account, campaign), and **fails closed**: a database error halts the dial and aborts the
-claimed batch. An agent's mark (`agency/dnc-mark.ts`) is campaign-scoped by default and written in
+claimed batch. An agent's mark (`agency/dnc-mark.ts`) is the call's account by default (SEC5, `docs/security.md`
+§1.1; it was the campaign's under B8) and written in
 the same transaction as the attempt bookkeeping. Operators manage the list at `/dnc`
 (`dnc/dnc.service.ts`, E.164 required), choosing every campaign, one account or one campaign for
 each add (DS1–DS4: every campaign needs a membership of the whole organisation; a campaign add is

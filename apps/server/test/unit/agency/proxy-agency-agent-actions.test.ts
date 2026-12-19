@@ -866,7 +866,8 @@ describe('mark-DNC — proxying and attribution', () => {
     const res = await app.inject({
       method: 'POST',
       url: `${PREFIX}/attempts/0a77e000-0000-4000-8000-000000000001/dnc`,
-      payload: { scope: 'account' },
+      // 'account' joined the enum (SEC5); a scope that is in none still never reaches the core.
+      payload: { scope: 'workspace' },
     });
 
     expect(res.statusCode).toBe(400);
@@ -1082,7 +1083,8 @@ describe('mark-DNC — platform audit trail', () => {
       user_id: AGENT_USER,
       action: 'dnc_entry.created',
       resource_type: 'dnc_entry',
-      details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: undefined },
+      // An absent scope is audited as where the row landed: the account (SEC5).
+      details: { attempt_id: '0a77e000-0000-4000-8000-000000000001', scope: 'account' },
     });
     await app.close();
   });

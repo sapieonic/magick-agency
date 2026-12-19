@@ -417,7 +417,7 @@ describe('a suppress outcome whose Do Not Call entry could not be written (DS8)'
 
   it('says the number could not go on the list on false, and claims nothing about the list otherwise', () => {
     expect(confirmationCopy({ dispositionLabel: 'Do not call', nextAttemptAt: null, dncRecorded: false })).toBe(
-      'Saved — Do not call. This contact won’t be dialled again. It couldn’t go on this campaign’s Do Not Call list '
+      'Saved — Do not call. This contact won’t be dialled again. It couldn’t go on this account’s Do Not Call list '
       + 'because the number isn’t in a form the list can hold, so a new upload could bring it back. Ask an admin to check the number.',
     );
     expect(confirmationCopy({ dispositionLabel: 'Do not call', nextAttemptAt: null, dncRecorded: true }))

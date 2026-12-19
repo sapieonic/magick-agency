@@ -438,8 +438,9 @@ describe('runtime routes through the real app (integration)', () => {
       expect(res.json()).toMatchObject({ contact_state: 'suppressed', dnc_recorded: true, campaign_id: w.campaign });
       expect(await contactState(w.contactB)).toBe('suppressed');
       expect((await attemptRow(w.attemptB)).disposition_code).toBe('interested');
-      const { rows } = await getTestPool().query('SELECT campaign_id, source, added_by FROM dnc_entries');
-      expect(rows).toEqual([{ campaign_id: w.campaign, source: 'agent', added_by: w.agentB.id }]);
+      // SEC5 (supersedes B8's scope): the mark is the account's, not the campaign's.
+      const { rows } = await getTestPool().query('SELECT campaign_id, account_id, source, added_by FROM dnc_entries');
+      expect(rows).toEqual([{ campaign_id: null, account_id: w.account, source: 'agent', added_by: w.agentB.id }]);
     });
   });
 

@@ -51,7 +51,7 @@ const dispositionSchema = z.object({
   campaign_id: z.string().uuid().optional(),
 }).strip();
 const campaignSchema = z.object({ campaign_id: z.string().uuid() }).strip();
-/** The client never asserts the scope: the matched campaign's, else the call's account. */
+/** The client never asserts the scope: the call's account (SEC5). */
 const dncSchema = z.object({ reason: z.string().max(1000).optional() }).strip();
 const emptyBody = z.object({}).strip();
 

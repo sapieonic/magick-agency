@@ -31,6 +31,11 @@ export interface DncEntryRecord {
   account_id: string | null;
   /** NULL ⇒ every campaign. No FK. */
   campaign_id: string | null;
+  /**
+   * The campaign whose call an agent's account-wide mark came from (SEC5, 0106): a count for
+   * Insights, never a scope. NULL on every other row. Not on the wire.
+   */
+  origin_campaign_id: string | null;
   phone_e164: string;
   source: DncSource;
   reason: string | null;
@@ -42,6 +47,8 @@ export interface DncEntryInput {
   tenant_id: string;
   account_id?: string | null;
   campaign_id?: string | null;
+  /** An agent's account-wide mark only: the campaign it came from (SEC5, 0106). */
+  origin_campaign_id?: string | null;
   source: DncSource;
   reason?: string | null;
   added_by?: string | null;
@@ -55,6 +62,18 @@ export interface DncEntryInput {
    * Ignored for a tenant-wide row, which nothing is wider than.
    */
   coverage?: { accountId: string | null };
+}
+
+/**
+ * The columns of a {@link DncEntryRecord}, optionally table-qualified. Every read names them
+ * rather than `*`, because the routes answer with these rows as they are: 0106's
+ * `origin_campaign_id` (the campaign an account-wide agent mark came from, a count for Insights,
+ * SEC5) is not on the wire and must not leak onto it.
+ */
+function entryColumns(alias?: string): string {
+  const p = alias ? `${alias}.` : '';
+  return ['id', 'tenant_id', 'account_id', 'campaign_id', 'phone_e164', 'source', 'reason', 'added_by', 'created_at']
+    .map((c) => `${p}${c}`).join(', ');
 }
 
 /**
@@ -293,10 +312,10 @@ export class DncRepository {
         }
         const inserted = await client.query<DncEntryRecord>(
           `INSERT INTO dnc_entries
-             (tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)
+             (tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, origin_campaign_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
            ON CONFLICT ${UQ_DNC_SCOPE_TARGET} DO NOTHING
-           RETURNING *`,
+           RETURNING ${entryColumns()}`,
           [
             input.tenant_id,
             input.account_id ?? null,
@@ -305,6 +324,7 @@ export class DncRepository {
             input.source,
             input.reason ?? null,
             input.added_by ?? null,
+            input.origin_campaign_id ?? null,
           ],
         );
 
@@ -315,7 +335,7 @@ export class DncRepository {
         }
 
         const existing = await client.query<DncEntryRecord>(
-          `SELECT * FROM dnc_entries
+          `SELECT ${entryColumns()} FROM dnc_entries
             WHERE tenant_id = $1
               AND COALESCE(account_id,  '${SCOPE_SENTINEL}'::uuid) = COALESCE($2::uuid, '${SCOPE_SENTINEL}'::uuid)
               AND COALESCE(campaign_id, '${SCOPE_SENTINEL}'::uuid) = COALESCE($3::uuid, '${SCOPE_SENTINEL}'::uuid)
@@ -415,7 +435,7 @@ export class DncRepository {
   async findMatchingEntry(scope: DncLookupScope, phone: string): Promise<DncEntryRecord | null> {
     const pool = getPool();
     const result = await pool.query<DncEntryRecord>(
-      `SELECT * FROM dnc_entries
+      `SELECT ${entryColumns()} FROM dnc_entries
         WHERE tenant_id = $1
           AND phone_e164 = $2
           AND (account_id  IS NULL OR account_id  = $3::uuid)
@@ -449,7 +469,7 @@ export class DncRepository {
   ): Promise<DncEntryRecord | null> {
     const pool = getPool();
     const result = await pool.query<DncEntryRecord>(
-      `SELECT d.* FROM dnc_entries d
+      `SELECT ${entryColumns('d')} FROM dnc_entries d
         WHERE d.tenant_id = $1::uuid
           AND d.phone_e164 = $2
           AND (d.account_id IS NULL OR d.account_id = $3::uuid)
@@ -467,7 +487,7 @@ export class DncRepository {
     // Tenant-scoped by construction — an entry id is not a capability.
     const pool = getPool();
     const result = await pool.query<DncEntryRecord>(
-      `SELECT * FROM dnc_entries WHERE id = $1 AND tenant_id = $2`,
+      `SELECT ${entryColumns()} FROM dnc_entries WHERE id = $1 AND tenant_id = $2`,
       [id, tenantId],
     );
     return result.rows[0] ?? null;
@@ -491,11 +511,11 @@ export class DncRepository {
     const pool = getPool();
     const result = accountScope !== undefined
       ? await pool.query<DncEntryRecord>(
-          `DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2::uuid AND ${ownedByAccountSql('$2', '$3')} RETURNING *`,
+          `DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2::uuid AND ${ownedByAccountSql('$2', '$3')} RETURNING ${entryColumns()}`,
           [id, tenantId, accountScope],
         )
       : await pool.query<DncEntryRecord>(
-          `DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+          `DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING ${entryColumns()}`,
           [id, tenantId],
         );
     const entry = result.rows[0];
@@ -588,7 +608,7 @@ export class DncRepository {
     const [total, rows] = await Promise.all([
       pool.query<{ count: string }>(`SELECT COUNT(*)::text AS count FROM dnc_entries WHERE ${where}`, params),
       pool.query<DncEntryRecord>(
-        `SELECT * FROM dnc_entries WHERE ${where}
+        `SELECT ${entryColumns()} FROM dnc_entries WHERE ${where}
           ORDER BY created_at DESC, id DESC
           LIMIT $${n + 1} OFFSET $${n + 2}`,
         [...params, filter.limit, filter.offset],
@@ -616,7 +636,7 @@ async function findCovering(
   // A number already listed at exactly this scope is `already_present`, whatever else covers it:
   // such a row sorts first and is dropped below, so the insert's `ON CONFLICT` reports it.
   const { rows } = await client.query<DncEntryRecord & { same_scope: boolean }>(
-    `SELECT DISTINCT ON (phone_e164) *,
+    `SELECT DISTINCT ON (phone_e164) ${entryColumns()},
             (COALESCE(account_id,  '${SCOPE_SENTINEL}'::uuid) = COALESCE($5::uuid, '${SCOPE_SENTINEL}'::uuid)
          AND COALESCE(campaign_id, '${SCOPE_SENTINEL}'::uuid) = COALESCE($4::uuid, '${SCOPE_SENTINEL}'::uuid)) AS same_scope
        FROM dnc_entries

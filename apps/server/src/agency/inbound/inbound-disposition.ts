@@ -22,8 +22,7 @@
  * the spine row saved and settled (`saveDisposition`, the soft phone's discipline: the same code
  * again is an idempotent replay, notes and callback last-write-wins, nothing settles twice; a
  * different code, or one after the lapse, is `inbound_outcome_already_saved`), then on a first
- * save: a suppress code's DNC mark (campaign scope when the caller MATCHED a campaign's list, else
- * the call's account, CL6: a campaign the call is only filed under never narrows the mark; never
+ * save: a suppress code's DNC mark (the call's account, SEC5, matched or not; never
  * tenant-wide) and the matched campaign's roster rows with the number, and the matched contact
  * settled forward only (`inbound-settlement.ts`). After the commit the session's `inbound` field
  * is cleared (by this id) and the agent returned (`releaseAgent`: a queued break applies, or the
@@ -529,8 +528,8 @@ export class InboundCallService {
   // ─── Mark DNC ────────────────────────────────────────────────────────────
 
   /**
-   * Mark the caller's number Do Not Call: the matched campaign's scope (and its roster rows with
-   * the number leave the roster), else the call's account; never tenant-wide. Any call the actor
+   * Mark the caller's number Do Not Call for the call's account (SEC5; the matched campaign's
+   * roster rows with the number leave the roster); never tenant-wide. Any call the actor
    * may see, live or settled. A withheld number records nothing.
    */
   async markDnc(
@@ -541,7 +540,7 @@ export class InboundCallService {
     const found = await this.visible(callId, actor);
     if (!found) return refuse({ code: 'inbound_call_not_found' });
     const row = found.call;
-    const scope = row.matched_campaign_id ? 'campaign' as const : 'account' as const;
+    const scope = 'account' as const;
     const fromE164 = row.from_e164;
     const recorded = fromE164 === null ? null : await withTransaction(async (client) => {
       if (row.matched_campaign_id) {
@@ -680,10 +679,9 @@ async function settleLapsedContact(call: AgencyInboundCallRecord, client: Pick<P
 }
 
 /**
- * Mark the caller's number (`fromE164`, the call's own) Do Not Call on the call's scope: the
- * matched campaign's, else the call's account; never tenant-wide. In the caller's transaction.
- * By the MATCH, never `campaign_id` (CL6): a call filed under a campaign by its route or at
- * wrap-up has that campaign only as a filing choice, and its mark covers the whole account.
+ * Mark the caller's number (`fromE164`, the call's own) Do Not Call for the call's account
+ * (SEC5, docs/security.md §1.1: every campaign of the account, matched or not; until SEC5 a
+ * matched call marked its campaign only); never tenant-wide. In the caller's transaction.
  * `entry`: the DNC row it landed on, for the audit (null when nothing was written).
  */
 async function markCallerDnc(
@@ -695,7 +693,15 @@ async function markCallerDnc(
 ): Promise<{ result: DncMarkResult; entry: InboundDncEntryWritten | null }> {
   const result = await markDnc({
     tenantId: row.tenant_id,
-    ...(row.matched_campaign_id ? { campaignId: row.matched_campaign_id } : { accountScope: row.account_id! }),
+    // A call the actor can see is in their account; the matched campaign is only a fallback for
+    // a row with no account, so the mark never widens to the tenant.
+    ...(row.account_id || !row.matched_campaign_id
+      ? {
+        accountScope: row.account_id!,
+        // SEC5, 0106: a matched caller's mark still counts under the matched campaign in Insights.
+        ...(row.matched_campaign_id ? { originCampaignId: row.matched_campaign_id } : {}),
+      }
+      : { campaignId: row.matched_campaign_id }),
     phoneE164: fromE164,
     ...(reason !== undefined ? { reason } : {}),
     addedBy,

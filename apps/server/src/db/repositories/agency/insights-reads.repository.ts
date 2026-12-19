@@ -268,11 +268,14 @@ export function softphoneCallsStatement(q: { campaignId: string; tenantId: strin
 }
 
 /**
- * Do Not Call entries agents wrote SCOPED TO THIS CAMPAIGN in `[from, to)`, by who wrote them
- * (`added_by`). A range of the tenant's entries on `idx_dnc_entries_tenant_created (tenant_id,
- * created_at DESC)`: it reads the tenant's entries of the range (imports included) and keeps the
- * campaign's agent marks, so its cost is the tenant's DNC writes in the range, not the campaign's
- * size. An agent's tenant-wide escalation names no campaign and is not counted here.
+ * Do Not Call entries agents wrote FROM THIS CAMPAIGN in `[from, to)`, by who wrote them
+ * (`added_by`): scoped to it (B8's campaign marks, and an explicit `scope: 'campaign'`), or the
+ * account's marks that came from its calls (`origin_campaign_id`, SEC5, 0106). A range of the
+ * tenant's entries on `idx_dnc_entries_tenant_created (tenant_id, created_at DESC)`: it reads the
+ * tenant's entries of the range (imports included) and keeps the campaign's agent marks, so its
+ * cost is the tenant's DNC writes in the range, not the campaign's size. An agent's tenant-wide
+ * escalation names no campaign and is not counted here, and nor is an account mark of a number the
+ * account already held (no row is written).
  */
 export function dncMarkedStatement(q: { campaignId: string; tenantId: string; from: Date; to: Date }): InsightsStatement {
   return {
@@ -281,7 +284,7 @@ export function dncMarkedStatement(q: { campaignId: string; tenantId: string; fr
         FROM dnc_entries d
        WHERE d.tenant_id = $1::uuid
          AND d.created_at >= $2::timestamptz AND d.created_at < $3::timestamptz
-         AND d.campaign_id = $4::uuid
+         AND (d.campaign_id = $4::uuid OR d.origin_campaign_id = $4::uuid)
          AND d.source = 'agent'
        GROUP BY d.added_by`,
     values: [q.tenantId, q.from, q.to, q.campaignId],

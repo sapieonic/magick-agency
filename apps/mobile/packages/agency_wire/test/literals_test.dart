@@ -139,7 +139,7 @@ const notOneToOne = {
 final Map<String, List<WireEnum>> appSends = {
   'client_kinds': [ClientKind.mobile],
   'station_media_formats': [MediaFormat.alaw8],
-  'dnc_scopes': [DncScope.campaign],
+  'dnc_scopes': [DncScope.account],
   'stats_bucket_units': [
     for (final u in StatsBucketUnit.values)
       if (!u.isUnknown) u,

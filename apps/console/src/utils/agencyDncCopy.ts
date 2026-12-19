@@ -13,30 +13,23 @@ import { apiErrorMessage, isTenantReadOnlyError } from '../api/client';
  * **never overstate a compliance action**."* That is a rule about a *response
  * field*, so it is logic, and logic gets tested.
  *
- * ── Campaign-scoped by default, tenant-wide as an explicit escalation ────────
- * These are two different promises to a customer, and the agent on the call is
- * the only person who knows which one was actually said. Most calls that end in
- * "take me off your list" mean *this* campaign; a customer who says "never
- * contact me again" means every campaign this tenant runs, forever. Defaulting
- * to the wider scope every time overstates what most calls actually asked for —
- * so the campaign-scoped mark (`scope: 'campaign'` on the request) is the
- * default action, and the tenant-wide mark (`scope: 'tenant'`) is a second,
- * harder-to-reach control an agent must choose on purpose. Absent `scope` is
- * defined server-side as campaign-scoped too, so an older client that sends
- * neither fails safe into the narrower reading rather than escalating by
- * accident; the API additionally floors `scope: 'tenant'` at `agency.dnc.manage` on a
- * membership of the whole organisation (DS3).
+ * ── Account-wide by default (SEC5, docs/security.md §1.1) ────────────────────
+ * B8 made the agent's mark campaign-scoped by default; SEC5 supersedes that. A
+ * customer who says "take me off your list" means us, not one campaign, and a
+ * campaign-only mark left every other campaign of the account free to ring them.
+ * So the station's mark sends `scope: 'account'`: the server writes a
+ * `dnc_entries` row for the call's account, and the dial-time check reads it for
+ * every campaign of that account. Absent `scope` is defined server-side as
+ * `account` too. `scope: 'campaign'` (this campaign alone) is still accepted from
+ * an older client, and `scope: 'tenant'` (every account of the organisation) is
+ * floored at `agency.dnc.manage` on a membership of the whole organisation (DS3).
  *
- * The tenant-wide scope is genuinely tenant-wide: the mark writes a `dnc_entries` row
- * with no account and no campaign, and the dial-time check reads that table itself,
- * widened by scope (decision B8; there is no copy of the list anywhere else). So that
- * escalation's confirmation may say "any campaign in this organisation" — but only
- * once `dnc_recorded` says the list write landed. Until then the honest claim is
- * the narrower one the server can make on its own: this campaign will not dial them
- * again.
+ * Whatever the scope, the wider promise is made only once `dnc_recorded` says the
+ * list write landed. Until then the honest claim is the narrower one the server
+ * can make on its own: this campaign's current contacts will not be dialled again.
  */
 
-export type DncScope = 'campaign' | 'tenant';
+export type DncScope = 'account' | 'campaign' | 'tenant';
 
 /** The dialog title. Deliberately a question — it is asking, not announcing. */
 export const DNC_CONFIRM_TITLE = 'Stop calling this number?';
@@ -85,11 +78,19 @@ export const DNC_CAMPAIGN_NOT_LISTED =
   'It couldn’t go on this campaign’s Do Not Call list because the number isn’t in a form the list can hold, so a new upload could bring it back. Ask an admin to check the number.';
 
 /**
+ * The account's twin of {@link DNC_CAMPAIGN_NOT_LISTED}: the tail of every `dnc_recorded: false`
+ * sentence for an account-wide mark (SEC5: the station's Mark DNC and a suppress outcome).
+ */
+export const DNC_ACCOUNT_NOT_LISTED =
+  'It couldn’t go on this account’s Do Not Call list because the number isn’t in a form the list can hold, so a new upload could bring it back. Ask an admin to check the number.';
+
+/**
  * A saved outcome that suppresses (DS8) whose Do Not Call entry could not be written
  * (`dnc_recorded: false` on the disposition answer): only this contact is suppressed, so say
  * that and no more. On `true` or absent nothing is added (absent: no entry was attempted).
+ * The entry a suppress outcome writes is the account's (SEC5).
  */
-export const SUPPRESS_OUTCOME_NOT_LISTED = `This contact won’t be dialled again. ${DNC_CAMPAIGN_NOT_LISTED}`;
+export const SUPPRESS_OUTCOME_NOT_LISTED = `This contact won’t be dialled again. ${DNC_ACCOUNT_NOT_LISTED}`;
 
 /**
  * What to tell the agent once it lands. Scoped to what the agent actually chose
@@ -107,6 +108,12 @@ export const SUPPRESS_OUTCOME_NOT_LISTED = `This contact won’t be dialled agai
  * campaign, so the copy must not claim the list.
  */
 export function dncOutcomeCopy(response: AgencyDncResponse, scope: DncScope): string {
+  if (scope === 'account') {
+    if (response.dnc_recorded) {
+      return `${response.phone_e164} won’t be dialled again by any campaign in this account. It’s on this account’s Do Not Call list.`;
+    }
+    return `${response.phone_e164} won’t be dialled again by this campaign’s current contacts. ${DNC_ACCOUNT_NOT_LISTED}`;
+  }
   if (scope === 'campaign') {
     if (response.dnc_recorded) {
       return `${response.phone_e164} won’t be dialled again by this campaign. It’s on this campaign’s Do Not Call list.`;

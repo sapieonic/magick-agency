@@ -776,10 +776,9 @@ export class SoftphoneService {
   // ─── Mark DNC (POST /calls/:id/dnc) ───────────────────────────────────────
 
   /**
-   * Mark the dialled number Do Not Call: campaign scope when the call is tagged and its
-   * number is on that campaign's list (and every roster row of that campaign carrying the
-   * number leaves the roster, as the station's mark does), the call's ACCOUNT when it is
-   * untagged or the campaign is only where the call was filed (CL6) — never tenant-wide,
+   * Mark the dialled number Do Not Call for the call's ACCOUNT (SEC5; every roster row of a
+   * tagged call's campaign carrying the number also leaves the roster, as the station's mark
+   * does) — never tenant-wide,
    * which is the station's `agency.dnc.manage` escalation (`dnc-mark.ts`) — one
    * transaction (B8). Allowed on any call the actor can see, live or settled.
    */
@@ -974,25 +973,29 @@ export class SoftphoneService {
 }
 
 /**
- * The scope of a soft-phone DNC mark ({@link manualDncScope}): the tag's campaign when the
- * number is on its list, else the account the call belongs to (`dnc-mark.ts`, `accountScope`),
- * so an agent's mark never writes a tenant-wide row.
+ * The scope of a soft-phone DNC mark ({@link manualDncScope}): the account the call belongs to
+ * (`dnc-mark.ts`, `accountScope`), so an agent's mark never writes a tenant-wide row. A tagged call
+ * whose number is on the tag's list (the case B8 and CL6 wrote as the campaign's) names the tag as
+ * the mark's origin, so Insights still counts it under that campaign (SEC5, 0106).
  */
 export function dncMarkScope(
   row: Pick<AgencyManualCallRecord, 'campaign_id' | 'contact_id' | 'account_id'>,
-): { campaignId: string } | { accountScope: string } {
-  return manualDncScope(row) === 'campaign' ? { campaignId: row.campaign_id! } : { accountScope: row.account_id };
+): { accountScope: string; originCampaignId?: string } {
+  return {
+    accountScope: row.account_id,
+    ...(row.campaign_id && row.contact_id ? { originCampaignId: row.campaign_id } : {}),
+  };
 }
 
 /**
- * How far a soft-phone call's Do Not Call mark reaches (CL6, docs/call-log.md §5): the
- * campaign's when the number is on that campaign's list (the call matched a roster contact), else
- * the call's account. A call logged to a campaign whose number is on no list has that campaign
- * only as a filing choice ("Log to"), so its mark covers the whole account, as an untagged
- * call's always has: filing every call under a campaign must not make "Don't call" smaller.
+ * How far a soft-phone call's Do Not Call mark reaches: the call's account, always (SEC5,
+ * docs/security.md §1.1). Until SEC5 a call that matched a roster contact of its campaign marked
+ * that campaign only (CL6); a customer who asks not to be called means every campaign of the
+ * account, so the mark covers all of them, whatever the call was logged to. The tag's roster
+ * rows carrying the number still leave its roster in the same transaction.
  */
 export function manualDncScope(
-  row: Pick<AgencyManualCallRecord, 'campaign_id' | 'contact_id'>,
+  _row: Pick<AgencyManualCallRecord, 'campaign_id' | 'contact_id'>,
 ): 'campaign' | 'account' {
-  return row.campaign_id && row.contact_id ? 'campaign' : 'account';
+  return 'account';
 }
