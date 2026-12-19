@@ -9,6 +9,7 @@ import { registerCustomerSearchRoute } from './proxy-agency-customers/search.js'
 import { registerCustomerTimelineRoute } from './proxy-agency-customers/timeline.js';
 import { registerCustomerExportRoute } from './proxy-agency-customers/export.js';
 import { registerCustomerOptionsRoute } from './proxy-agency-customers/options.js';
+import { registerCustomerEraseRoute } from './proxy-agency-customers/erase.js';
 import { useFamilyJsonParser, type CustomerRoutesDeps } from './proxy-agency-customers/shared.js';
 
 export interface ProxyAgencyCustomersOptions {
@@ -20,7 +21,7 @@ export interface ProxyAgencyCustomersOptions {
  * `packages/contracts/src/api/agency/customer-history.ts`): search one number and see every
  * interaction with it across the tenant's campaigns and the soft phone, in the accounts the caller
  * can see. Served at the console's paths under `/proxy/agency/customers/`; the three that carry a
- * number are `POST` so it travels in a body, never a URL (CH6). Read-only; the reads are this layer's own
+ * number are `POST` so it travels in a body, never a URL (CH6). Read-only but for `erase`; the reads are this layer's own
  * (`src/agency/customer-history/` over `db/repositories/agency/customer-history.repository.ts`).
  *
  *  - `search` (`./proxy-agency-customers/search.ts`): the number → the summary, the first page
@@ -28,6 +29,8 @@ export interface ProxyAgencyCustomersOptions {
  *  - `timeline` (`./timeline.ts`): a page by `search_id`, filters and keyset cursor.
  *  - `export` (`./export.ts`): the filtered timeline as CSV, capped at `exportMaxRows`.
  *  - `GET options` (`./options.ts`): the search box's default calling code; no number, no audit.
+ *  - `erase` (`./erase.ts`): "Erase this number", by `search_id` (docs/security.md SEC111). The one
+ *    write of the family, with guards of its own (`agency.dnc.manage`; no dialer flag, no search cap).
  *
  * Guards, in this order, on every route: session and tenant context (the hooks below);
  * `agency.customer_history.read` (floor `agent`, CH1); the dialer flag (`403 feature_disabled`);
@@ -73,4 +76,5 @@ export async function proxyAgencyCustomersRoutes(app: FastifyInstance, opts: Pro
   await registerCustomerSearchRoute(app, deps);
   await registerCustomerTimelineRoute(app, deps);
   await registerCustomerExportRoute(app, deps);
+  await registerCustomerEraseRoute(app, deps);
 }

@@ -6,7 +6,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { changePasswordSchema } from '../../validators/super-admin.validator.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
@@ -58,7 +58,7 @@ export async function registerSuperAdminAccountRoutes(authApp: FastifyInstance):
     }
 
     log.info({ adminId }, 'Super admin changed own password');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: adminId, admin_email: request.superAdmin!.email,
       action: 'change_password', resource_type: 'super_admin', resource_id: adminId,
       details: {},
@@ -82,10 +82,12 @@ export async function registerSuperAdminAccountRoutes(authApp: FastifyInstance):
     const moved = await superAdminRepository.bumpTokenVersion(admin.id, request.superAdminSession!.ver);
     if (moved) {
       log.info({ adminId: admin.id }, 'Super admin signed out');
-      void recordSuperAdminAudit({
+      // Awaited (SEC105). The sessions have already ended: a failed write is kept in its ERROR log
+      // line by the writer and does not turn a completed sign-out into an error.
+      await writeSuperAdminAudit({
         admin_id: admin.id, admin_email: admin.email,
         action: 'sign_out', resource_type: 'super_admin', resource_id: admin.id, details: {},
-      });
+      }).catch(() => undefined);
     }
     return reply.send({ success: true });
   });

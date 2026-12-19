@@ -10,7 +10,7 @@ import { membershipRepository } from '@magick-agency/db/repositories/membership.
 import { getPool } from '@magick-agency/db';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { tenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import { agencyCampaignAgentRepository } from '@magick-agency/db/repositories/agency-campaign-agent.repository';
 import type { MembershipRole } from '@magick-agency/db/models/membership.model';
 import { settledValue } from '../helpers/settled.js';
@@ -208,7 +208,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     }, ownerUserId);
 
     log.info({ tenantId: tenant.id, ownerEmail: owner_email }, 'Super admin created tenant');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'create_tenant', resource_type: 'tenant', resource_id: tenant.id,
       details: {
@@ -293,7 +293,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     const { account } = result;
 
     log.info({ tenantId, accountId: account.id }, 'Super admin created account');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'create_account', resource_type: 'account', resource_id: account.id,
       details: { tenant_id: tenantId, name: account.name, slug: account.slug },
@@ -399,7 +399,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     }, userId);
 
     log.info({ tenantId, email, role, accountId: contextAccountId }, 'Super admin added user to tenant');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'add_user_to_tenant', resource_type: 'membership', resource_id: tenantId,
       details: {
@@ -482,7 +482,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     }
 
     log.info({ tenantId, membershipId, from: target.role, to: role }, 'Super admin changed membership role');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'change_membership_role', resource_type: 'membership', resource_id: target.id,
       details: {
@@ -556,7 +556,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
       .find((m) => m.id === target.id) ?? { ...target, status: 'revoked' as const };
 
     log.info({ tenantId, membershipId, staffingClosed: staffingClosed.length }, 'Super admin revoked membership');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'revoke_membership', resource_type: 'membership', resource_id: target.id,
       details: {

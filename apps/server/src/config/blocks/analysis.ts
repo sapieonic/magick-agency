@@ -22,10 +22,11 @@ import { blankAsUnset, envBoolean, type Env } from '../env.js';
  *  - `twilioRecording.redirectHosts`: the same for a Twilio recording fetch
  *    (`TWILIO_RECORDING_REDIRECT_HOSTS`, empty by default, docs/twilio.md §2.8);
  *  - `recordingUrlSigningSecret` is read through config, never straight off `process.env`;
- *  - `retention` has no run-level window: `agencyRetentionDays` is optional and unset
- *    means the row purge does not run (Manas, 2026-10-09: deleting call records is not a
- *    safe default); `agencyTranscriptRetentionDays` defaults to 30 days (Manas,
- *    2026-10-09), so the transcript half runs out of the box;
+ *  - `retention`: `agencyRetentionDays` defaults to 180 days (docs/security.md SEC100, which
+ *    supersedes the 2026-10-09 ruling that an unset window kept call records for ever); an
+ *    explicit `AGENCY_RETENTION_DAYS` wins, and a super admin may set a tenant's own period
+ *    (`tenant_data_retention`). `agencyTranscriptRetentionDays` defaults to 30 days (Manas,
+ *    2026-10-09);
  *  - `postCallAnalysis.apiKey` falls back to GEMINI_API_KEY for gemini, ANTHROPIC_API_KEY for
  *    anthropic, and to OPENAI_API_KEY only when no base URL is set (OpenAI's key never goes to
  *    another host); `postCallAnalysis.fallback.apiKey` the same way, by the fallback's provider;
@@ -567,16 +568,25 @@ const twilioRecordingSchema = z.object({
   })).default([]),
 });
 
+/** The customer-data retention period when `AGENCY_RETENTION_DAYS` is unset (SEC100). */
+export const DEFAULT_AGENCY_RETENTION_DAYS = 180;
+
+/** The longest retention period a deployment or a tenant may have: ten years (SEC100). */
+export const MAX_AGENCY_RETENTION_DAYS = 3650;
+
 const retentionSchema = z.object({
   /** Slack incoming-webhook URL for purge run summaries. Unset = no Slack report. */
   slackWebhookUrl: z.string().url().optional(),
   /** Floor for `agencyRetentionDays` — guards against a fat-fingered env value wiping recent data. */
   minDays: z.coerce.number().int().min(1).default(30),
   /**
-   * Agency call-row retention: `agency_calls` rows, their analysis jobs, and the
-   * `audit_logs` partitions older than this are purged. Unset = rows are kept.
+   * The customer-data retention period (docs/security.md §6, SEC100, SEC103): calls, attempts,
+   * soft-phone and inbound calls, contacts, promises, analyses, automation runs, settled DNC
+   * outbox rows, removed DNC entries and roster files older than this are purged. Default 180
+   * days; an explicit `AGENCY_RETENTION_DAYS` wins; a tenant's own period
+   * (`tenant_data_retention`, set by a super admin) wins over both for that tenant. At most 3650.
    */
-  agencyRetentionDays: z.coerce.number().int().min(1).optional(),
+  agencyRetentionDays: z.coerce.number().int().min(1).max(MAX_AGENCY_RETENTION_DAYS).default(DEFAULT_AGENCY_RETENTION_DAYS),
   /**
    * Agency transcript retention: `conversation_log` / `transcript_meta` are nulled
    * after this many days while `call_analysis` survives to row expiry. Deliberately
@@ -590,17 +600,23 @@ const retentionSchema = z.object({
   /**
    * The automation run log (`agency_action_runs`, MV39): a run that has finished (sent, delivered,
    * read, failed, skipped or cancelled) more than this many days ago is deleted, or more than
-   * `agencyRetentionDays` ago when that is set and shorter (a run's payload carries the customer's
+   * the tenant's retention period ago when that is shorter (a run's payload carries the customer's
    * number and roster fields: call data). Pending and sending runs are never purged. Default 90.
    * Not floored by `minDays`: keeping a run log for less time is the conservative direction.
    */
   agencyActionRunRetentionDays: z.coerce.number().int().min(1).default(90),
   /** How often the purge runs (ms). Default daily. */
   purgeIntervalMs: z.coerce.number().int().min(1000).default(24 * 60 * 60 * 1000),
+  /**
+   * The scheduled purge counts what it would delete and deletes nothing (SEC103): for a
+   * deployment's first run, which takes every row older than its period at once. Read the
+   * report (the log line, or the Slack summary), then unset it. Default false.
+   */
+  purgeDryRun: envBoolean.default(false),
 }).superRefine((data, ctx) => {
   // `AGENCY_RETENTION_DAYS` deletes rows, so it answers to the retention floor
   // (`RETENTION_MIN_DAYS`). Refused at boot rather than clamped.
-  if (data.agencyRetentionDays !== undefined && data.agencyRetentionDays < data.minDays) {
+  if (data.agencyRetentionDays < data.minDays) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['agencyRetentionDays'],
@@ -743,6 +759,7 @@ export function readAnalysisEnv(env: Env): Record<string, unknown> {
       agencyTranscriptRetentionDays: env['AGENCY_TRANSCRIPT_RETENTION_DAYS'] ?? env['DIALER_TRANSCRIPT_RETENTION_DAYS'],
       agencyActionRunRetentionDays: env['AGENCY_ACTION_RUN_RETENTION_DAYS'],
       purgeIntervalMs: env['RETENTION_PURGE_INTERVAL_MS'],
+      purgeDryRun: env['RETENTION_PURGE_DRY_RUN'],
     },
     talkingStyle: {
       minTalkSeconds: env['TALKING_STYLE_MIN_TALK_SECONDS'],

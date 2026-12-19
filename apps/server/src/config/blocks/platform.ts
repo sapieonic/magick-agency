@@ -23,6 +23,12 @@ import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email
  *    parsed into keys at load, so a broken credential fails boot, not the first ring.
  *  - `sessions` (`AUTH_SESSION_MAX_AGE_HOURS`, `FIREBASE_AUTH_EMULATOR_HOST`): the server's own
  *    session rules (SEC20, SEC24); see the schema.
+ *  - `auditNumberHashSecret` (`AUDIT_NUMBER_HASH_SECRET`, docs/security.md SEC102): the HMAC key
+ *    an audit row's customer number is hashed with (a DNC removal, an erasure), so a later
+ *    complaint can be matched without the trail storing the number. Optional in the schema, as
+ *    `firebase` is; the platform plugin refuses to boot in production without it, and outside
+ *    production a fixed development key is used (`audit/number-hash.ts`). Never rotate it: a new
+ *    key cannot match the hashes written under the old one.
  *  - There are no peer-service, encryption, service-token, webhook, LLM, scheduler, SQS or
  *    credit blocks (no peer service, no API keys, no credits).
  */
@@ -308,6 +314,8 @@ export const platformConfigSchema = z.object({
   push: pushSchema.default({}),
   dialling: diallingSchema.default({}),
   sessions: sessionsSchema.default({}),
+  /** `AUDIT_NUMBER_HASH_SECRET`: at least 32 characters (SEC102). Required in production (platform plugin). */
+  auditNumberHashSecret: z.string().min(32, 'AUDIT_NUMBER_HASH_SECRET must be at least 32 characters').optional(),
 });
 
 /** Drop unset values so `.default({})` blocks see an absent key, not `{ x: undefined }`. */
@@ -349,6 +357,7 @@ export function readPlatformEnv(env: Env): Record<string, unknown> {
       maxEntries: env['LOCAL_CACHE_MAX_ENTRIES'],
     }),
     consoleBaseUrl: env['CONSOLE_BASE_URL'] || undefined,
+    auditNumberHashSecret: env['AUDIT_NUMBER_HASH_SECRET'] || undefined,
     auditPartitions: compact({
       enabled: env['AUDIT_PARTITION_MAINTENANCE_ENABLED'],
       retentionDays: env['AUDIT_RETENTION_DAYS'],
