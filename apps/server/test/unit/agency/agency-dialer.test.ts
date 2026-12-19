@@ -1500,3 +1500,106 @@ describe('one number, one dial at a time (SEC7)', () => {
     await vi.waitFor(async () => expect((await locks.acquire(scope, 'manual:s9')).ok).toBe(true));
   });
 });
+
+/**
+ * SEC7a: a dial that throws between taking the number and registering the attempt lets the number
+ * go. Nothing after that throw can find the attempt (`forgetAttempt` reads `liveByAttempt`), so a
+ * lock left behind was renewed for up to four hours and every dial to the customer in the account
+ * was refused `customer_being_called`.
+ */
+describe('a dial that throws before it is tracked lets the number go (SEC7a)', () => {
+  const scope = { tenantId: 't1', accountId: 'a1', phone: '+919876543210' };
+
+  async function setup(agents: AgentStateMachine = reservedAgents()) {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = { ...fakeBridge(), createUnboundBridgedCall: vi.fn(async () => ({ id: 'call-1' }) as any) };
+    const locks = new DialLocks(null, '');
+    const dialer = new AgencyDialer(
+      bridge as any, stations, agents, fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    await attachStation(stations, 's1', fakeWs());
+    return { dialer, bridge, locks };
+  }
+
+  const renewers = (dialer: AgencyDialer) => (dialer as unknown as { leaseRenewers: Map<string, unknown> }).leaseRenewers.size;
+
+  function pooledCmd() {
+    const { sessionId: _s, ownerReplica: _o, ...rest } = makeCmd('s1');
+    return { ...rest, pooled: true as const, clearance: { contactId: 'contact-1', checkedAt: new Date() } as never };
+  }
+
+  it('the lease CAS rejecting (a Redis error): the dial throws, the number is free', async () => {
+    const agents = new AgentStateMachine(null, '');
+    vi.spyOn(agents, 'transition').mockRejectedValue(new Error('redis down'));
+    const { dialer, bridge, locks } = await setup(agents);
+
+    await expect(dialer.executeDial(makeCmd('s1'))).rejects.toThrow('redis down');
+
+    expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+    expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+  });
+
+  it('the `dialing` write rejecting: the dial throws, the number is free and the lease renewer stopped', async () => {
+    repos.attempt.setState.mockImplementation(async (_id: string, state: string) => {
+      if (state === 'dialing') throw new Error('pg down');
+      return null;
+    });
+    try {
+      const { dialer, bridge, locks } = await setup();
+
+      await expect(dialer.executeDial(makeCmd('s1'))).rejects.toThrow('pg down');
+
+      expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+      expect(renewers(dialer), 'the agent lease renewer outlived the dial').toBe(0);
+      expect(dialer.activeAttemptIds()).toEqual([]);
+      expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+    } finally {
+      repos.attempt.setState.mockReset();
+      repos.attempt.setState.mockResolvedValue(null);
+    }
+  });
+
+  it('`stillAuthorised` throwing: the number is free', async () => {
+    const { dialer, locks } = await setup();
+    const stillAuthorised = () => { throw new Error('lease check failed'); };
+
+    await expect(dialer.executeDial(makeCmd('s1'), { stillAuthorised })).rejects.toThrow('lease check failed');
+
+    expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+  });
+
+  it('a pooled dial whose `dialing` write rejects: the dial throws, the number is free', async () => {
+    repos.attempt.setState.mockImplementation(async (_id: string, state: string) => {
+      if (state === 'dialing') throw new Error('pg down');
+      return null;
+    });
+    try {
+      const { dialer, bridge, locks } = await setup();
+
+      await expect(dialer.dialPooled(pooledCmd())).rejects.toThrow('pg down');
+
+      expect(bridge.createUnboundBridgedCall).not.toHaveBeenCalled();
+      expect(dialer.activeAttemptIds()).toEqual([]);
+      expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+    } finally {
+      repos.attempt.setState.mockReset();
+      repos.attempt.setState.mockResolvedValue(null);
+    }
+  });
+
+  it('a pooled dial whose `stillAuthorised` throws: the number is free', async () => {
+    const { dialer, locks } = await setup();
+    const stillAuthorised = () => { throw new Error('lease check failed'); };
+
+    await expect(dialer.dialPooled(pooledCmd(), { stillAuthorised })).rejects.toThrow('lease check failed');
+
+    expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+  });
+
+  it('the negative control: a dial that is placed still holds its number', async () => {
+    const { dialer, locks } = await setup();
+    await dialer.executeDial(makeCmd('s1'));
+    expect(await locks.acquire(scope, 'manual:s9')).toEqual({ ok: false, heldBy: 'attempt:att-1' });
+  });
+});

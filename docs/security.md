@@ -141,6 +141,22 @@ contact at all. _Where:_ `apps/server/src/agency/dial-lock.ts` (`DialLocks`), `a
 (`takeDialLock`, `releaseDialLock`), `softphone-service.ts` (`placeCall`), `manual-dialer.ts`.
 Per account, not per tenant, as the busy probe and the Do Not Call list (SEC5) are.
 
+**SEC7a. A dial that fails before it is tracked lets the number go.** Between taking the lock and
+registering the attempt in its live map, `executeDial` and `dialPooled` await the panel's read,
+the agent's lease CAS and the attempt's `dialing` write. Any of them throwing (Redis or Postgres
+erroring) used to leave the lock held: the callers (pacing, `LocalDialDispatcher`, the media child)
+end the attempt and return the agent, but none of them holds the lock, and the dialer's own release
+(`forgetAttempt`) finds attempts through that map. The renewer kept it for up to four hours and
+every dial to the customer in the account was refused `customer_being_called`. Now a throw in that
+stretch releases the lock and stops the agent's lease renewer if it was started
+(`dropUntrackedDial`), then rethrows to the caller as before. _Why:_ a review of SEC7 found the
+leak. _Where:_ `agency-dialer.ts` (`executeDial`, `dialPooled`, `dropUntrackedDial`); tests in
+`test/unit/agency/agency-dialer.test.ts` ("lets the number go (SEC7a)"). _Known limit:_ a throw
+after the registration and before the carrier call (`dialParamsFor`, the wrap-up redial hook)
+still leaves the attempt in the live map with its lock, as before. Nothing there awaits, so only a
+programming error can throw there. The agent itself was never leaked by this window: the caller
+returns it, and the stopped renewer lets a lease it cannot return lapse.
+
 **SEC8. A Redis error lets the dial go (fail open).** If Redis errors or times out on the lock,
 the dial is placed unlocked and a warning is logged. _Why:_ a double dial is a nuisance to one
 customer, while refusing every dial whenever Redis stumbles stops the whole floor; the dial
