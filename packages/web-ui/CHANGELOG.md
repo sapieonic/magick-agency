@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/sapieonic/magick-agency/compare/web-ui-v0.7.0...web-ui-v0.8.0) (2026-12-19)
+
+
+### Features
+
+* **web-ui,console,super-admin,mobile,server:** Newsprint palettes, generated app colours and Call coming on Live floor (B29, LF42) ([#181](https://github.com/sapieonic/magick-agency/issues/181)) ([b921c15](https://github.com/sapieonic/magick-agency/commit/b921c159c8001c3bc85c8f91fbcbc2eb8acf49f0))
+
 ## [0.7.0](https://github.com/sapieonic/magick-agency/compare/web-ui-v0.6.0...web-ui-v0.7.0) (2026-12-17)
 
 
