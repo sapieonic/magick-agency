@@ -41,10 +41,11 @@ describe('sessions config', () => {
   });
 
   it('refuses to boot with the emulator set in production, with or without a Firebase project (SEC20)', () => {
-    for (const env of [
+    const envs: Array<Record<string, string>> = [
       { NODE_ENV: 'production', FIREBASE_PROJECT_ID: 'prod', FIREBASE_AUTH_EMULATOR_HOST: 'localhost:9099' },
       { NODE_ENV: 'production', FIREBASE_AUTH_EMULATOR_HOST: 'localhost:9099' },
-    ]) {
+    ];
+    for (const env of envs) {
       const result = parse(env);
       expect(result.ok).toBe(false);
       if (!result.ok) {
