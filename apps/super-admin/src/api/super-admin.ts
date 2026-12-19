@@ -40,7 +40,13 @@ import type {
   SetTenantAccessResponse,
   RestoreTenantAccessBody,
   RestoreTenantAccessResponse,
+  SuperAdminTenantRetention,
+  SetTenantRetentionBody,
 } from '@magick-agency/contracts/api/platform/super-admin';
+import type {
+  CustomerErasureResponse,
+  SuperAdminCustomerErasureRequest,
+} from '@magick-agency/contracts/api/agency/customer-erasure';
 import type {
   AgencyAccountSettingsResponse,
   UpdateAgencyAccountSettingsBody,
@@ -237,6 +243,29 @@ export async function restoreTenantAccess(
   body: RestoreTenantAccessBody,
 ): Promise<RestoreTenantAccessResponse> {
   return saFetch(`${SA_BASE}/tenants/${tenantId}/access/restore`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+// ── Customer data (docs/security.md §6) ───────────────
+
+/** How long the tenant's customer data is kept: its own period or the deployment's. */
+export async function getTenantRetention(tenantId: string): Promise<SuperAdminTenantRetention> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/retention`);
+}
+
+/** Set the tenant's own period, or null to follow the deployment's. */
+export async function setTenantRetention(tenantId: string, body: SetTenantRetentionBody): Promise<SuperAdminTenantRetention> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/retention`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+}
+
+/** Erase one number's data across the tenant, and keep it off every campaign. */
+export async function eraseTenantNumber(tenantId: string, body: SuperAdminCustomerErasureRequest): Promise<CustomerErasureResponse> {
+  return saFetch(`${SA_BASE}/tenants/${tenantId}/erasures`, {
     method: 'POST',
     body: JSON.stringify(body),
   });

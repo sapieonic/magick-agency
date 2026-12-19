@@ -4,13 +4,15 @@ import { registerSuperAdminLoginRoute } from './super-admin/login.js';
 import { registerSuperAdminAccountRoutes } from './super-admin/account.js';
 import { registerSuperAdminTenantRoutes } from './super-admin/tenants.js';
 import { registerSuperAdminTenantAccessRoutes } from './super-admin/tenant-access.js';
+import { registerSuperAdminCustomerDataRoutes } from './super-admin/customer-data.js';
 import { registerSuperAdminAdminRoutes } from './super-admin/admins.js';
 import { registerSuperAdminConcurrencyRoutes } from './super-admin/concurrency.js';
 
 /*
  * Super-admin routes, serving the super-admin console: login (5/min), `/me`,
  * `/change-password`, tenants list/create/detail, a tenant's account access (hold, change,
- * impact, restore: `./super-admin/tenant-access.ts`), add user (with an `account_id`,
+ * impact, restore: `./super-admin/tenant-access.ts`), a tenant's customer data (its retention
+ * period, erasing one number: `./super-admin/customer-data.ts`, docs/security.md SEC111), add user (with an `account_id`,
  * issuing an invite), users, role change and revoke on a membership, admins
  * (create, list, delete, reactivate, reset password), audit, accounts +
  * concurrency. Deliberately absent:
@@ -37,6 +39,7 @@ export async function superAdminRoutes(app: FastifyInstance): Promise<void> {
     await registerSuperAdminAccountRoutes(authApp);
     await registerSuperAdminTenantRoutes(authApp);
     await registerSuperAdminTenantAccessRoutes(authApp);
+    await registerSuperAdminCustomerDataRoutes(authApp);
     await registerSuperAdminAdminRoutes(authApp);
     await registerSuperAdminConcurrencyRoutes(authApp);
   }); // end authenticatedRoutes sub-plugin

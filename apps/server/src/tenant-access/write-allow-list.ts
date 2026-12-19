@@ -89,6 +89,11 @@ export const TENANT_WRITE_ALLOW_LIST: ReadonlySet<string> = new Set([
   // Retry an on-demand report export that failed.
   'POST /proxy/agency/reports/:id/retry',
 
+  // ── A legal obligation (docs/security.md SEC115) ──
+  // "Erase this number": a customer's request to have their data erased must be met whatever the
+  // account's access; it starts no work and places no call, it deletes data and blocks the number.
+  'POST /proxy/agency/customers/erase',
+
   // ── Own settings (TA3: one's own notification preferences and push-device registration) ──
   'PUT /notifications/preferences',
   // The agent app's push device: register on sign-in.

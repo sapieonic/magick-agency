@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   searchCustomers: vi.fn(),
   getCustomerTimeline: vi.fn(),
   exportCustomerHistory: vi.fn(),
+  eraseCustomerNumber: vi.fn(),
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -35,6 +36,7 @@ vi.mock('../../api/customerHistory', () => ({
   searchCustomers: mocks.searchCustomers,
   getCustomerTimeline: mocks.getCustomerTimeline,
   exportCustomerHistory: mocks.exportCustomerHistory,
+  eraseCustomerNumber: mocks.eraseCustomerNumber,
   getCustomerSearchOptions: vi.fn().mockResolvedValue({ default_country_code: '+91' }),
 }));
 vi.mock('../../hooks/useFeatureFlagEnabled', () => ({
@@ -839,5 +841,58 @@ describe('the agent surface', () => {
     expect(screen.getByTestId('agent-nav-customers').getAttribute('aria-current')).toBe('page');
     expect(screen.getByTestId('customer-results-title').textContent).toBe('Results for +91 98765 43210');
     expect(screen.queryAllByTestId('customer-call-link')).toHaveLength(0);
+  });
+});
+
+describe('Erase this number (docs/security.md SEC111)', () => {
+  const ERASED = {
+    erased: {
+      contacts: 2, attempts: 3, softphone_calls: 0, inbound_calls: 1, call_records: 4, call_readings: 0,
+      voicemails: 1, automation_runs: 0, dnc_messages: 0, dnc_removals: 0, import_samples: 0,
+    },
+    dnc: 'added' as const,
+    files_not_deleted: 0,
+  };
+
+  it('is offered to an account admin, and erases by the search id only after the confirm', async () => {
+    const answer = customerHistoryFixture().search_response;
+    renderPage(answer);
+    const section = screen.getByTestId('customer-erase');
+    fireEvent.click(within(section).getByRole('button', { name: 'Erase this number' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('+91 98765 43210');
+    expect(mocks.eraseCustomerNumber).not.toHaveBeenCalled();
+    mocks.eraseCustomerNumber.mockResolvedValue(ERASED);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Erase' }));
+    await waitFor(() => expect(mocks.eraseCustomerNumber).toHaveBeenCalledWith({ search_id: answer.search_id }, 'tenant-1', ACCOUNT));
+    // The number never travels in the request: only the search id (CH6).
+    expect(Object.keys(mocks.eraseCustomerNumber.mock.calls[0]![0] as object)).toEqual(['search_id']);
+    expect(JSON.stringify(mocks.eraseCustomerNumber.mock.calls[0]![0])).not.toContain('9876543210');
+    const note = await screen.findByTestId('customer-erase-note');
+    expect(note.textContent).toContain('Deleted 2 roster rows, 3 call attempts, 1 inbound call, 4 call records, 1 voicemail.');
+    expect(note.textContent).toContain('now on the Do Not Call list');
+  });
+
+  it('Cancel erases nothing', async () => {
+    renderPage(customerHistoryFixture().search_response);
+    fireEvent.click(within(screen.getByTestId('customer-erase')).getByRole('button', { name: 'Erase this number' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    expect(mocks.eraseCustomerNumber).not.toHaveBeenCalled();
+  });
+
+  it('a call in progress (409) is said in plain words', async () => {
+    renderPage(customerHistoryFixture().search_response);
+    fireEvent.click(within(screen.getByTestId('customer-erase')).getByRole('button', { name: 'Erase this number' }));
+    mocks.eraseCustomerNumber.mockRejectedValue(new ApiError(409, { code: 'call_in_progress' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Erase' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('in progress or being wrapped up');
+  });
+
+  it.each(['operator', 'viewer', 'agent'] as const)('is not offered to a %s', (role) => {
+    mocks.useTenant.mockReturnValue({
+      tenantId: 'tenant-1', accountId: ACCOUNT, role, accountResolution: 'ready', accountError: null, reloadAccounts: vi.fn(),
+    });
+    renderPage(customerHistoryFixture().search_response);
+    expect(screen.queryByTestId('customer-erase')).toBeNull();
   });
 });

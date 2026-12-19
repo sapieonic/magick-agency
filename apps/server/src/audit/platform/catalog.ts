@@ -279,6 +279,13 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'campaign_template.applied',
   'dnc_entry.created',
   'dnc_entry.deleted',
+  // "Erase this number" (docs/security.md SEC111–SEC116): a customer's data deleted on their
+  // request, from the console (a human actor) or by a super admin (the SYSTEM actor; who, on the
+  // `super_admin_audit_log` row `erase_customer_data`). Filed under the tenant, with the caller's
+  // account when there is one; `resource_type` `customer_data`, no `resource_id`. `details` carry
+  // `{ number_hash, scope: 'tenant' | 'accounts', account_ids, counts, dnc, via }`: a keyed hash of
+  // the number (SEC102), never the number. Written in the erasure's own transaction (SEC104).
+  'customer_data.erased',
   // ── Membership invitations ─────────────────────────────────────────────────
   // Two actions rather than one with a state field, because they are written by
   // two different principals, minutes or days apart, and only one of them is a
@@ -383,6 +390,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'phone_number',
   // The tenant itself (`tenants.id`): its account access (docs/tenant-access.md TA12).
   'tenant',
+  // One customer's data, named by a keyed hash of their number in `details` (SEC111): no row id.
+  'customer_data',
 ] as const;
 
 export type PlatformAuditResourceType = (typeof PLATFORM_AUDIT_RESOURCE_TYPES)[number];

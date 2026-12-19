@@ -171,7 +171,9 @@ export type RetentionStep =
   | 'action_runs'
   | 'integration_events'
   | 'voicemails'
-  | 'roster_files';
+  | 'roster_files'
+  /** An erasure's stored files (voicemails) that could not be deleted (SEC114). Not a purge step. */
+  | 'erasure_files';
 
 export const retentionRowsDeletedTotal = counter<'table' | 'source'>(meter, 'retention_rows_deleted_total', {
   description: 'Rows of customer data deleted (or, for roster files and voicemails, stored objects removed) by the retention purge (source=purge) or an erasure (source=erasure), by table',

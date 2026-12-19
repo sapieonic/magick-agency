@@ -17,6 +17,7 @@ import { AgentSurfaceShell } from '../../components/agency/AgentSurfaceShell';
 import { CustomerSearchBox } from '../../components/agency/customers/CustomerSearchBox';
 import { CustomerHistorySummary, DncStatus } from '../../components/agency/customers/CustomerHistorySummary';
 import { CustomerTimelineList } from '../../components/agency/customers/CustomerTimeline';
+import { CustomerEraseSection } from '../../components/agency/customers/CustomerEraseSection';
 import {
   CustomerTimelineFiltersBar,
   EMPTY_FILTER_FORM,
@@ -120,7 +121,7 @@ export function isEmptyCustomerHistory(answer: CustomerSearchResponse): boolean 
 }
 
 function CustomerHistoryResults({ answer, resultsPath }: { answer: CustomerSearchResponse; resultsPath: string }) {
-  const { tenantId, accountId } = useTenant();
+  const { tenantId, accountId, role } = useTenant();
   const navigate = useNavigate();
   const [initialForm] = useState(() => carriedForm(answer.search_id));
   const startsFiltered = initialForm !== null && hasAnyFilter(initialForm);
@@ -369,6 +370,11 @@ function CustomerHistoryResults({ answer, resultsPath }: { answer: CustomerSearc
             )}
           </section>
         </>
+      )}
+
+      {/* SEC111: account admin and above (the route's `agency.dnc.manage`). */}
+      {role !== undefined && hasPermission(role, 'agency.dnc.manage') && !expired && (
+        <CustomerEraseSection searchId={answer.search_id} display={answer.key.display} tenantId={tenant} accountId={account} />
       )}
     </div>
   );

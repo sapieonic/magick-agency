@@ -62,6 +62,7 @@ export const PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY = [
   { value: 'phone_number', label: 'Phone number' },
   // The tenant itself: its access level (docs/tenant-access.md TA12), set by a super-admin.
   { value: 'tenant', label: 'Organisation' },
+  { value: 'customer_data', label: 'Customer data' },
 ] as const satisfies readonly AuditResourceTypeOption[];
 
 /** {@link PLATFORM_AUDIT_RESOURCE_TYPE_VOCABULARY}'s labels by wire value. */

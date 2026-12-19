@@ -52,6 +52,7 @@ const PINNED = [
   'POST /proxy/agency/campaigns/:id/stop',
   'POST /proxy/agency/coaching/query',
   'POST /proxy/agency/compare/query',
+  'POST /proxy/agency/customers/erase',
   'POST /proxy/agency/customers/export',
   'POST /proxy/agency/customers/search',
   'POST /proxy/agency/customers/timeline',

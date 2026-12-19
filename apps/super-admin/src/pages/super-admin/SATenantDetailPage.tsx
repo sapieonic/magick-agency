@@ -26,11 +26,12 @@ import { TenantServiceTab } from './tenant-detail/TenantServiceTab';
 import { TenantMembersTab } from './tenant-detail/TenantMembersTab';
 import { CreateAccountModal } from './tenant-detail/CreateAccountModal';
 import { SATenantAccessTab } from './tenant-access/SATenantAccessTab';
+import { SATenantDataTab } from './tenant-data/SATenantDataTab';
 import { OnHoldBadge } from './tenant-access/OnHoldBadge';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import styles from './SATenantDetailPage.module.css';
 
-type TenantTab = 'overview' | 'service' | 'flags' | 'members' | 'access';
+type TenantTab = 'overview' | 'service' | 'flags' | 'members' | 'access' | 'data';
 
 const TABS: Array<{ id: TenantTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -38,6 +39,7 @@ const TABS: Array<{ id: TenantTab; label: string }> = [
   { id: 'flags', label: 'Feature Flags' },
   { id: 'members', label: 'Members' },
   { id: 'access', label: 'Access' },
+  { id: 'data', label: 'Data' },
 ];
 
 export default function SATenantDetailPage() {
@@ -314,6 +316,9 @@ export default function SATenantDetailPage() {
           onChanged={setAccessLevel}
         />
       )}
+
+      {/* ── Data: the retention period, erasing one number (docs/security.md §6) ── */}
+      {tab === 'data' && id && <SATenantDataTab tenantId={id} tenantName={tenant.name} />}
 
       {showCreateAccount && (
         <CreateAccountModal

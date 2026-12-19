@@ -7,6 +7,7 @@ import {
   TENANT_ACCESS_REASONS,
   type StoredTenantAccessLevel,
 } from '@magick-agency/contracts/api/platform/tenant-access';
+import { DATA_RETENTION_MAX_DAYS } from '@magick-agency/contracts/api/platform/super-admin';
 import {
   WEBRTC_MAX_DURATION_MAX_SECONDS,
   WEBRTC_MAX_DURATION_MIN_SECONDS,
@@ -186,3 +187,17 @@ export const setTenantAccessSchema = z.object({
 export const restoreTenantAccessSchema = z.object({
   internal_note: trimmedNullable(TENANT_ACCESS_INTERNAL_NOTE_MAX),
 });
+
+/**
+ * `PUT /super-admin/tenants/:id/retention` (`SetTenantRetentionBody`, docs/security.md SEC111): whole
+ * days up to `DATA_RETENTION_MAX_DAYS`, or null to follow the deployment's period. The floor
+ * (`RETENTION_MIN_DAYS`) is config, so the route checks it.
+ */
+export const setTenantRetentionSchema = z.object({
+  retention_days: z.union([z.number().int().min(1).max(DATA_RETENTION_MAX_DAYS), z.null()]),
+}).strict();
+
+/** `POST /super-admin/tenants/:id/erasures` (`SuperAdminCustomerErasureRequest`): an E.164 number. */
+export const superAdminErasureSchema = z.object({
+  phone_e164: z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'phone_e164 must be an E.164 number: + and 8 to 15 digits'),
+}).strict();
