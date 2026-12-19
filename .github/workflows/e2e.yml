@@ -51,6 +51,40 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # Real decoders for the server's recording uploads (19-predictive uploads a WAV clip; without
+      # them every upload is refused as undecodable), and `pnpm e2e` refuses to start without them.
+      # The same steps and cache key as ci.yml's: cached as .deb files per runner image, so a hit
+      # installs them with dpkg and never reaches the package mirror. Nothing to do when the image
+      # already has them; a set dpkg refuses falls back to apt-get.
+      - id: apt
+        run: |
+          if dpkg -s mpg123 sndfile-programs >/dev/null 2>&1; then echo "installed=true" >> "$GITHUB_OUTPUT"; fi
+          echo "key=apt-audio-$ImageOS-$ImageVersion-v1" >> "$GITHUB_OUTPUT"
+      - if: steps.apt.outputs.installed != 'true'
+        id: apt-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.apt.outputs.key }}
+      - if: steps.apt.outputs.installed != 'true'
+        name: Install the audio decoders
+        timeout-minutes: 5
+        run: |
+          DEBS="$HOME/apt-debs"; PKGS="mpg123 sndfile-programs"
+          if [ "${{ steps.apt-cache.outputs.cache-hit }}" != 'true' ]; then
+            sudo mkdir -p "$DEBS/partial"
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends --download-only -o Dir::Cache::Archives="$DEBS" $PKGS
+            # apt's root-only lock would stop the cache from saving the directory.
+            sudo rm -rf "$DEBS/partial" "$DEBS/lock" && sudo chown -R "$(id -u):$(id -g)" "$DEBS"
+          fi
+          sudo dpkg -i "$DEBS"/*.deb || { sudo apt-get update && sudo apt-get install -y --fix-broken --no-install-recommends $PKGS; }
+      - if: steps.apt.outputs.installed != 'true' && steps.apt-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.apt.outputs.key }}
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium for Playwright
         run: pnpm --filter @magick-agency/e2e exec playwright install --with-deps chromium

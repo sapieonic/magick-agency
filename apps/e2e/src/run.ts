@@ -1,7 +1,7 @@
 /**
  * The one command: `pnpm e2e [-- <playwright args>]`.
  *
- *  1. refuse unsafe targets and busy ports;
+ *  1. refuse unsafe targets, busy ports and a machine without the audio decoders;
  *  2. Postgres and Redis up (`infra.ts`), a fresh migrated `magick_agency_e2e`, an empty Redis db;
  *  3. build the console and super-admin against the fake Firebase (into `.run/`, never over a
  *     developer's `dist/`; `--skip-build` reuses the last e2e build);
@@ -22,7 +22,7 @@ import {
   E2E_ROOT, REPO_ROOT, RUN_DIR, SERVER_DIR, SUPER_ADMIN, FIREBASE_PROJECT_ID, VOICELINK,
   assertSafeTargets, databaseUrl, ports, serverEnv, uiBuildEnv, urls,
 } from './env.js';
-import { ensureInfra, freshDatabase, portOpen, takeRunLock, type Infra, type RunLock } from './infra.js';
+import { assertAudioDecoders, ensureInfra, freshDatabase, portOpen, takeRunLock, type Infra, type RunLock } from './infra.js';
 import { Simulator } from './sim/index.js';
 import { runSeed } from './sim/personas.js';
 import { superAdminLogin } from './fixtures/world.js';
@@ -116,6 +116,7 @@ async function stopChild(child: ChildProcess | null): Promise<void> {
 
 async function main(): Promise<number> {
   assertSafeTargets();
+  assertAudioDecoders();
   mkdirSync(RUN_DIR, { recursive: true });
   for (const [name, port] of Object.entries(ports)) {
     if (await portOpen(port)) throw new Error(`port ${port} (${name}) is in use: is another e2e stack running? (E2E_${name.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}_PORT moves it)`);
