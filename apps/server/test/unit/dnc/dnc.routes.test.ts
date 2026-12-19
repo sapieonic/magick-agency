@@ -855,6 +855,22 @@ describe('DELETE /dnc/:id', () => {
     await app.close();
   });
 
+  it('refuses an erasure\'s entry 409 dnc_erasure_locked, with the sentence the page shows (SEC9a)', async () => {
+    const { DncEntryLockedError } = await import('../../../src/dnc/dnc.repository.js');
+    mocks.remove.mockRejectedValueOnce(new DncEntryLockedError('e1'));
+    const { app } = await buildApp('account_admin', ACCOUNT);
+
+    const res = await app.inject({ method: 'DELETE', url: '/dnc/e1' });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({
+      error: 'Conflict',
+      code: 'dnc_erasure_locked',
+      message: "This number was erased at the customer's request and stays blocked.",
+    });
+    await app.close();
+  });
+
   it('404s (not the removed row) when an account-scoped caller\'s delete does not own the entry', async () => {
     mocks.remove.mockResolvedValue(null);
     const { app } = await buildApp('account_admin', ACCOUNT);

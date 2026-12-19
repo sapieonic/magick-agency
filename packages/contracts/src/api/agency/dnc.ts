@@ -25,6 +25,25 @@ export type DncSource = (typeof DNC_SOURCES)[number];
  */
 export const DNC_WRITABLE_SOURCES = ['agent', 'import', 'api', 'regulator'] as const satisfies readonly DncSource[];
 
+/**
+ * The sources whose entries cannot be removed (docs/security.md SEC9a). An `erasure` entry is what
+ * keeps an erased customer's number blocked; removing it would make them callable again and copy
+ * the number into the removals table the erasure emptied. `DELETE /dnc/:id` refuses it
+ * `409 dnc_erasure_locked`, and the Do Not Call page offers no Remove on it.
+ */
+export const DNC_LOCKED_SOURCES = ['erasure'] as const satisfies readonly DncSource[];
+
+/** Whether an entry of this source can be removed from the Do Not Call page. */
+export function dncSourceRemovable(source: DncSource): boolean {
+  return !(DNC_LOCKED_SOURCES as readonly DncSource[]).includes(source);
+}
+
+/** `DELETE /dnc/:id`'s refusal of an entry {@link DNC_LOCKED_SOURCES} names: 409. */
+export const DNC_ERASURE_LOCKED_CODE = 'dnc_erasure_locked';
+
+/** The sentence that refusal carries, and the page shows beside such an entry. */
+export const DNC_ERASURE_LOCKED_MESSAGE = "This number was erased at the customer's request and stays blocked.";
+
 /** Labels for the sources. `agent` is the one an operator will see most. */
 export const DNC_SOURCE_LABELS: Record<DncSource, string> = {
   agent: 'Marked by an agent',

@@ -152,6 +152,90 @@ describe('DELETE /dnc/:id is a soft delete (SEC101)', () => {
   });
 });
 
+describe('an erasure\'s entry cannot be removed (SEC9a)', () => {
+  /** The entry an erasure writes (SEC113): `source: 'erasure'`, here on the account, or organisation-wide. */
+  async function erasureEntry(accountId: string | null): Promise<string> {
+    const { rows } = await getTestPool().query<{ id: string }>(
+      `INSERT INTO dnc_entries (tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by)
+       VALUES ($1, $2, NULL, $3, 'erasure', 'The customer asked for their data to be erased', $4) RETURNING id`,
+      [t, accountId, PHONE, adminUserId],
+    );
+    return rows[0]!.id;
+  }
+
+  async function removalsKept(): Promise<number> {
+    return (await getTestPool().query('SELECT count(*)::int AS n FROM dnc_entry_removals WHERE tenant_id = $1', [t])).rows[0].n;
+  }
+
+  it('DELETE answers 409 dnc_erasure_locked; the number stays blocked, nothing is kept in removals or audited', async () => {
+    const id = await erasureEntry(a1);
+    expect(await blocked()).toBe(true);
+
+    const res = await remove(id);
+
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json()).toEqual({
+      error: 'Conflict',
+      code: 'dnc_erasure_locked',
+      message: "This number was erased at the customer's request and stays blocked.",
+    });
+    expect(await blocked()).toBe(true);
+    expect((await getTestPool().query('SELECT source FROM dnc_entries WHERE id = $1', [id])).rows).toEqual([{ source: 'erasure' }]);
+    // The number is not copied back into the table the erasure emptied (SEC108).
+    expect(await removalsKept()).toBe(0);
+    expect(await auditRows('dnc_entry.deleted')).toHaveLength(0);
+  });
+
+  it('an organisation-wide erasure entry is refused the same way to an organisation admin', async () => {
+    const id = await erasureEntry(null);
+    expect((await remove(id)).statusCode).toBe(409);
+    expect(await blocked()).toBe(true);
+    expect(await removalsKept()).toBe(0);
+  });
+
+  it('beyond an account admin\'s reach it is the same 404 as any entry they cannot remove', async () => {
+    const id = await erasureEntry(null);
+    const accountAdmin = await insertUser({ display_name: 'North Admin' });
+    await insertMembership({ user_id: accountAdmin.id, tenant_id: t, account_id: a1, role: 'account_admin' });
+
+    const res = await app.inject({
+      method: 'DELETE', url: `/dnc/${id}`,
+      headers: { authorization: `Bearer tok:${accountAdmin.firebase_uid}`, 'x-tenant-id': t, 'x-account-id': a1 },
+    });
+
+    expect(res.statusCode, res.body).toBe(404);
+    expect(await blocked()).toBe(true);
+  });
+
+  it('an account admin is refused their own account\'s erasure entry 409', async () => {
+    const id = await erasureEntry(a1);
+    const accountAdmin = await insertUser({ display_name: 'North Admin' });
+    await insertMembership({ user_id: accountAdmin.id, tenant_id: t, account_id: a1, role: 'account_admin' });
+
+    const res = await app.inject({
+      method: 'DELETE', url: `/dnc/${id}`,
+      headers: { authorization: `Bearer tok:${accountAdmin.firebase_uid}`, 'x-tenant-id': t, 'x-account-id': a1 },
+    });
+
+    expect(res.statusCode, res.body).toBe(409);
+    expect(res.json().code).toBe('dnc_erasure_locked');
+    expect(await blocked()).toBe(true);
+  });
+
+  it('another entry for the same number is still removable beside it, and the erasure\'s still blocks', async () => {
+    await erasureEntry(a1);
+    const added = await app.inject({
+      method: 'POST', url: '/dnc', headers: { ...headers(), 'content-type': 'application/json' },
+      payload: JSON.stringify({ phone_numbers: [PHONE], scope: 'tenant', reason: 'asked' }),
+    });
+    expect(added.json(), added.body).toMatchObject({ added: 1 });
+
+    expect((await remove(added.json().results[0].entry_id as string)).statusCode).toBe(200);
+    expect(await blocked()).toBe(true);
+    expect(await removalsKept()).toBe(1);
+  });
+});
+
 describe('the removal audit row: in the transaction, with a keyed hash of the number (SEC102, SEC104)', () => {
   it('is written with the removal (no buffer flush) and never holds the number', async () => {
     const id = await add();

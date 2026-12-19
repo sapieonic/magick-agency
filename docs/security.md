@@ -177,6 +177,30 @@ it again once the other call has likely ended; the reserved agent is freed. _Whe
 _Known limit:_ an agent's own station dial or wrap-up redial that meets a held number is let go
 the same way, and the agent is not told why; the number is back on their list after the delay.
 
+**SEC9a. An erasure's Do Not Call entry cannot be removed.** The entry an erasure writes
+(`source: 'erasure'`, SEC113) is what keeps an erased customer from being called again. `DELETE
+/dnc/:id` refuses it `409 dnc_erasure_locked`, "This number was erased at the customer's request
+and stays blocked.", and changes nothing: the entry stays, nothing is copied into
+`dnc_entry_removals` (which would hold the number the erasure deleted, SEC108) and no
+`dnc_entry.deleted` row is written. The lock is in the removal statement itself
+(`removeEntrySql` never deletes a source in `DNC_LOCKED_SOURCES`), so any later caller of it is held
+too; when nothing was removed, one read in the caller's own reach tells a locked entry from a
+missing one, and a locked entry outside that reach (an account admin and an organisation-wide
+entry) is the same 404 as any other. The Do Not Call page shows a lock with that sentence where
+Remove would be, and the source's tooltip says it. There is no other path that deletes a
+`dnc_entries` row: no bulk removal, no import that replaces the list, and accounts and tenants are
+never hard-deleted (their cascade would be an operator's act on the database). The retention purge
+reads only `dnc_entry_removals`, which an erasure's entry never reaches. A number blocked by an
+erasure can still be blocked more widely or narrowly beside it, and those other entries remain
+removable. _Why:_ a review found that SEC113 refused writing the source but not removing it, so an
+account admin could unblock an erased customer and recreate their number in the removals table.
+_Where:_ `DNC_LOCKED_SOURCES`, `dncSourceRemovable`, `DNC_ERASURE_LOCKED_CODE` and its message
+(`packages/contracts/src/api/agency/dnc.ts`); `dnc.repository.ts` (`removeEntrySql`,
+`DncEntryLockedError`, `deleteById`), `dnc.routes.ts`; console `DncPage.tsx`. _Tests:_
+`test/integration/api/dnc-soft-delete.test.ts`, `test/unit/dnc/dnc.repository.test.ts`,
+`test/unit/dnc/dnc.routes.test.ts`, console `pages/DncPage.test.tsx` (SEC9a's describes). The agent
+app has no Do Not Call page, so it never meets the refusal.
+
 **Open (not built).** India's national Do Not Disturb registry (TRAI's NCPR) is not checked: the
 list covers only the numbers this service was told about. Scrubbing against the registry needs a
 data source and a contract, a product decision for Manas.
@@ -857,7 +881,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 | SEC111 | **Who may erase, and where.** In the console, customer history offers **Erase this number** under the search result, behind a confirm, to holders of `agency.dnc.manage` (account admin and above; never an operator, viewer or agent). `POST /proxy/agency/customers/erase` takes the caller's own search id (`search_id`), never the number, so the number never travels again and the search's tenant and user binding is the check (`404 search_expired` otherwise). An account admin erases in the accounts where they hold the permission; an organisation admin or owner erases across the whole organisation, rows with no account included. A super-admin erases across a tenant with `POST /super-admin/tenants/:id/erasures` (`phone_e164`, E.164 only) from the tenant page's **Data** tab. Not gated by the dialer flag or the search cap: it is a legal obligation. |
 | SEC112 | **What an erasure deletes**, in one transaction with its audit row: the roster rows with the number (their attempts, outcomes, notes, promises and assignment history), the soft-phone calls dialled to it or logged to those rows, the inbound calls from it, every call record of those calls and every call record to the number (`idx_agency_calls_destination`, 0129, for a record nothing names), their analysis jobs, talking style readings and coaching-plan evidence (0093's trigger), the automation runs of those attempts and the WhatsApp runs addressed to the number, the settled DNC messages to MagickVoice, the removed DNC entries (SEC108) and the rows holding the number in a roster import's review sample. A live call (a roster row in flight or connected, an attempt not ended or in wrap-up, a soft-phone call not settled, an inbound call not ended, a run being sent) refuses the whole erasure with `409 call_in_progress`, nothing changed. A second erasure finds nothing and answers zeros. The answer is counts only. |
 | SEC108 | **An erasure deletes the number's removed DNC entries** (`dnc_entry_removals`) in its reach: they hold the number in clear. |
-| SEC113 | **The number stays blocked.** After deleting, the erasure puts the number on the Do Not Call list with `source: 'erasure'` (0127, validated by 0128; shown as "Data erased on request"): once, for every campaign, for an organisation-wide erasure; else on each account erased in, unless a wider entry already blocks it there. An entry already there is kept as it is (`dnc: 'already_listed'`). A pending DNC message to MagickVoice is kept so the block lands there. `POST /dnc` cannot write this source (`DNC_WRITABLE_SOURCES`). |
+| SEC113 | **The number stays blocked.** After deleting, the erasure puts the number on the Do Not Call list with `source: 'erasure'` (0127, validated by 0128; shown as "Data erased on request"): once, for every campaign, for an organisation-wide erasure; else on each account erased in, unless a wider entry already blocks it there. An entry already there is kept as it is (`dnc: 'already_listed'`). A pending DNC message to MagickVoice is kept so the block lands there. `POST /dnc` cannot write this source (`DNC_WRITABLE_SOURCES`), and `DELETE /dnc/:id` cannot remove it (SEC9a). |
 | SEC114 | **Stored files go after the commit.** An erased inbound call's voicemail is deleted from the bucket once the rows are gone. A file the bucket refuses is counted in `files_not_deleted`, logged with its key (an id, never the number) and counted in `retention_step_failures_total{step="erasure_files"}`, which alerts; an operator deletes it by hand (docs/operations.md "Retention purge"). |
 | SEC115 | **An erasure is allowed while an account is on hold.** `POST /proxy/agency/customers/erase` is on the tenant-access write allow-list (`write-allow-list.ts`) as a legal obligation; the super-admin route is not tenant-scoped. |
 | SEC116 | **What an erasure does not reach**, and why: audit rows (they hold hashes, ids and counts; a customer-history search row records the search, with the number, until its audit partition is dropped); a roster import's uploaded files (not rewritten; they go with their import at the retention period); recordings held at the carrier (no delete API is wired; they age out at the carrier); report artefacts already rendered (the bucket's lifecycle rule); listen sessions (no number); the search store's Redis entry (its TTL); and data MagickVoice holds (an erasure there is requested in MagickVoice). |

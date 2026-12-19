@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
-import { DNC_SOURCES, type DncSource } from '@magick-agency/contracts/api/agency/dnc';
+import { DNC_LOCKED_SOURCES, DNC_SOURCES, type DncSource } from '@magick-agency/contracts/api/agency/dnc';
 import { endsWithDigitsSql } from '../db/sql-utils.js';
 
 /**
@@ -102,13 +102,34 @@ export interface DncInsertManyResult {
 export type DncRemovalVia = 'dnc_page' | 'erasure';
 
 /**
+ * `source` is not one that cannot be removed (SEC9a, `DNC_LOCKED_SOURCES`: an erasure's entry).
+ * Literals, not a parameter: the list is the contract's constant, never input.
+ */
+const LOCKED_SOURCE_LIST = DNC_LOCKED_SOURCES.map((x) => `'${x}'`).join(', ');
+export const REMOVABLE_SOURCE_SQL = `source NOT IN (${LOCKED_SOURCE_LIST})`;
+const LOCKED_SOURCE_SQL = `source IN (${LOCKED_SOURCE_LIST})`;
+
+/**
+ * An entry an erasure wrote, asked to be removed (SEC9a). The route answers it
+ * `409 dnc_erasure_locked`; nothing was changed.
+ */
+export class DncEntryLockedError extends Error {
+  constructor(readonly entryId: string) {
+    super('This Do Not Call entry was written by an erasure and cannot be removed');
+    this.name = 'DncEntryLockedError';
+  }
+}
+
+/**
  * The soft delete of the entries `where` matches (SEC101): one statement that deletes them from
  * `dnc_entries`, keeps each in `dnc_entry_removals` with `removedBy` (a uuid placeholder) and `via`,
- * and returns the deleted rows.
+ * and returns the deleted rows. Never an entry of a locked source (SEC9a), whatever `where` says:
+ * removing an erasure's entry would make the customer callable again and copy their number into
+ * `dnc_entry_removals`, which the erasure emptied (SEC108).
  */
 export function removeEntrySql(where: string, removedBy: string, via: string): string {
   return `WITH gone AS (
-         DELETE FROM dnc_entries WHERE ${where} RETURNING *
+         DELETE FROM dnc_entries WHERE (${where}) AND ${REMOVABLE_SOURCE_SQL} RETURNING *
        ), kept AS (
          INSERT INTO dnc_entry_removals
            (id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at,
@@ -531,6 +552,9 @@ export class DncRepository {
    * the removal and its row commit together. `opts.removedBy` is the remover's user id;
    * `opts.via` how (`dnc_page`, the default, or `erasure`).
    *
+   * An entry an erasure wrote is never removed (SEC9a): {@link DncEntryLockedError}, nothing
+   * changed. The happy path stays one statement; the lock is read only when nothing was removed.
+   *
    * `accountScope`, when passed, additionally requires the row to BELONG to that
    * account (DS6): its own account row, or a row of one of its campaigns (a campaign
    * entry is stored `account_id NULL`, so an equality on `account_id` alone left an
@@ -546,17 +570,30 @@ export class DncRepository {
   ): Promise<DncDeleteResult | null> {
     const db = opts.client ?? getPool();
     const via: DncRemovalVia = opts.via ?? 'dnc_page';
-    const result = accountScope !== undefined
+    const scoped = accountScope !== undefined;
+    const where = scoped
+      ? `id = $1 AND tenant_id = $2::uuid AND ${ownedByAccountSql('$2', '$3')}`
+      : 'id = $1 AND tenant_id = $2';
+    const result = scoped
       ? await db.query<DncEntryRecord>(
-          removeEntrySql(`id = $1 AND tenant_id = $2::uuid AND ${ownedByAccountSql('$2', '$3')}`, '$4', '$5'),
+          removeEntrySql(where, '$4', '$5'),
           [id, tenantId, accountScope, opts.removedBy ?? null, via],
         )
       : await db.query<DncEntryRecord>(
-          removeEntrySql('id = $1 AND tenant_id = $2', '$3', '$4'),
+          removeEntrySql(where, '$3', '$4'),
           [id, tenantId, opts.removedBy ?? null, via],
         );
     const entry = result.rows[0];
-    return entry ? { entry } : null;
+    if (entry) return { entry };
+    // Nothing removed: missing, out of the caller's reach, or locked (SEC9a). Only the last is
+    // told apart, and only within the same reach, so a locked entry the caller cannot remove
+    // anyway (another account's, the organisation's) still reads as missing.
+    const locked = await db.query(
+      `SELECT 1 FROM dnc_entries WHERE ${where} AND ${LOCKED_SOURCE_SQL}`,
+      scoped ? [id, tenantId, accountScope] : [id, tenantId],
+    );
+    if (locked.rows.length > 0) throw new DncEntryLockedError(id);
+    return null;
   }
 
   /**
