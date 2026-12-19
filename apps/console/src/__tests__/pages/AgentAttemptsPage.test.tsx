@@ -772,23 +772,18 @@ describe('My calls: the final review\'s fixes (2026-12-19)', () => {
     }
   });
 
-  it('a recording that cannot be had gives up the mark, so another row still plays', async () => {
-    const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function noop() { /* jsdom has no media */ });
-    const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function noop() { /* jsdom has no media */ });
-    try {
-      mocks.getMyCalls.mockResolvedValue(page([{ ...ANSWERED, can_play: true }, { ...DIALLER, can_play: true }]));
-      mocks.fetchMyRecording.mockImplementation(async (_type: string, id: string) =>
-        id === 'i-1' ? { status: 'unavailable', message: 'gone' } : { status: 'ready', url: 'blob:rec' });
-      await renderPage();
-      fireEvent.click(screen.getByTestId('my-call-i-1-play'));
-      await screen.findByTestId('my-call-i-1-play-error');
-      pause.mockClear();
-      fireEvent.click(screen.getByTestId('my-call-d-1-play'));
-      const second = await screen.findByTestId('my-call-d-1-audio');
-      expect(pause.mock.contexts).not.toContain(second);
-    } finally {
-      pause.mockRestore();
-      load.mockRestore();
-    }
+  it('a recording that cannot be had gives up the mark, so a later load hides the old table', async () => {
+    mocks.getMyCalls.mockResolvedValueOnce(page([{ ...ANSWERED, can_play: true }]));
+    mocks.fetchMyRecording.mockResolvedValue({ status: 'unavailable', message: 'gone' });
+    await renderPage();
+    fireEvent.click(screen.getByTestId('my-call-i-1-play'));
+    await screen.findByTestId('my-call-i-1-play-error');
+    // A load still on its way shows no table of the previous search.
+    let answer: (value: unknown) => void = () => {};
+    mocks.getMyCalls.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByTestId('my-calls-type-dialler'));
+    await waitFor(() => expect(screen.queryByTestId('my-call-row-i-1')).toBeNull());
+    answer(page([DIALLER]));
+    await screen.findByTestId('my-call-row-d-1');
   });
 });
