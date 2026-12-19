@@ -100,6 +100,8 @@ const EXPECTED_TABLES = [
   'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
   // tenant access: one row per tenant on hold (0101, docs/tenant-access.md)
   'tenant_access',
+  // a tenant's dialling policy, set by a super admin (0109, docs/security.md §1.2)
+  'tenant_dialling_policy',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
@@ -130,6 +132,7 @@ const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
   ['trg_agency_inbound_calls_updated_at', 'agency_inbound_calls'],
   ['trg_agency_push_devices_updated_at', 'agency_push_devices'],
   ['trg_agency_call_settings_updated_at', 'agency_call_settings'],
+  ['trg_tenant_dialling_policy_updated_at', 'tenant_dialling_policy'],
 ];
 
 const ALL_TRIGGERS: Array<[trigger: string, table: string]> = [

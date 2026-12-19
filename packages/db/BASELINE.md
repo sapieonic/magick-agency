@@ -2439,6 +2439,31 @@ existing rows once under the same lock.
 **Down** drops the column. **Tests**: `test/integration/db/campaign-agent-visibility-migration.test.ts`
 and the down → up suite in `baseline-down-up.test.ts`.
 
+### 0109 — `migrations/0109_tenant_dialling_policy.sql`
+
+A tenant's dialling policy, set by a super admin (docs/security.md §1.2, SEC10–SEC19). **`tenant_dialling_policy`**,
+one optional row per tenant (`tenant_id` the key, `ON DELETE CASCADE`): `calling_ceiling_start` /
+`calling_ceiling_end` (TIME, both or neither, `start < end`, `ck_tenant_dialling_policy_ceiling`: the
+hours of the customer's day no call is placed outside, SEC10), `allowed_calling_codes` (TEXT[], 1–50
+codes of 1–3 digits, `ck_tenant_dialling_policy_codes`: the countries calls may go to, SEC14),
+`max_abandonment_ceiling_pct` (DOUBLE PRECISION in (0, 100], `ck_tenant_dialling_policy_abandonment`,
+SEC17), each NULL for the platform's default; `dialled_calling_codes` (TEXT[] NOT NULL DEFAULT '{}', at
+most 300: the non-home codes already called, so the first call to each is audited once, SEC16);
+`updated_by` (a super admin, `ON DELETE SET NULL`) and the `update_updated_at` trigger. No CHECK on
+`agency_campaigns` changes (SEC-D: campaigns above a tenant's maximum are clipped at run time).
+`lock_timeout` 10 s. **Down** drops the table. **Tests**:
+`test/integration/db/tenant-dialling-policy-migrations.test.ts` and the down → up suite.
+
+### 0110 — `migrations/0110_account_calling_window.sql`
+
+The account's own calling window, for a soft-phone call filed under no campaign (docs/security.md
+SEC13). Four columns on **`agency_call_settings`**: `calling_window_start` / `calling_window_end` (TIME
+NOT NULL, default `00:00` / `24:00`: the whole day, so the tenant's ceiling alone holds an account
+that never set it), `calling_days` (SMALLINT[] NOT NULL, default every day, ISO 1–7 by
+`ck_agency_call_settings_calling_days`) and `default_timezone` (VARCHAR(64) NOT NULL, default
+`Asia/Kolkata`, non-blank by `ck_agency_call_settings_timezone`). Constant defaults, no rewrite;
+`lock_timeout` 10 s. **Down** drops the columns and CHECKs. **Tests**: as 0109's.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

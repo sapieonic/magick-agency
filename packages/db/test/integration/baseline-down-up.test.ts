@@ -144,6 +144,8 @@ const ALL_MIGRATIONS = [
   '0102_unreachable_outcome',
   '0103_campaign_call_tones',
   '0104_campaign_agent_visibility',
+  '0109_tenant_dialling_policy',
+  '0110_account_calling_window',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */
