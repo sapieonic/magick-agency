@@ -63,6 +63,7 @@ vi.mock('../../../src/storage/s3.js', () => ({
 
 import { randomUUID } from 'node:crypto';
 import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
+import { invalidateUserCacheForRevocation } from '../../../src/auth/session.middleware.js';
 import type { LightMyRequestResponse, RouteOptions } from 'fastify';
 import { getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
@@ -251,6 +252,13 @@ describe('hostile input at volume, every route from onRoute (integration, load)'
       // the fuzz admin's token version back, so the routes after it are still reached signed in.
       if (route.url === '/super-admin/logout') {
         await getTestPool().query(`UPDATE super_admins SET token_version = 1 WHERE email = 'fuzz@load.example.com'`);
+      }
+      // So does the person's own "Sign out of all devices" (SEC22): clear the supervisor's
+      // revocation and its cached user row, so the routes after it are still reached signed in.
+      if (route.url === '/auth/sign-out-everywhere') {
+        const me = floor.supervisors[0]!;
+        await getTestPool().query('UPDATE users SET sessions_revoked_at = NULL WHERE id = $1', [me.id]);
+        expect(await invalidateUserCacheForRevocation(me.id, me.uid)).toBe(true);
       }
     }
     console.log(`[hostile-input-fuzz] ${sent} hostile requests over ${routes.length} routes`);

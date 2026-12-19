@@ -22,7 +22,10 @@ vi.mock('@magick-agency/db/connection', async () => {
 // `processes.mediaWorkers` is what the runtime hands the engine (PD5): one scenario sets it to 1
 // before building its world, as a server started with `MEDIA_WORKERS=1` would.
 const cfg = vi.hoisted(() => ({
-  config: { redis: { keyPrefix: '' }, telephony: {}, processes: { mediaWorkers: 0 } },
+  config: {
+    redis: { keyPrefix: '' }, telephony: {}, processes: { mediaWorkers: 0 },
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
+  },
 }));
 vi.mock('../../../src/config/index.js', () => cfg);
 // The campaign's clip, resolved from its `abandon_announcement_id` as the real lookup does (no id,
