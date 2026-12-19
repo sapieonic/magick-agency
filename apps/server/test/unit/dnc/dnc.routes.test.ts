@@ -604,6 +604,18 @@ describe('POST /dnc — attribution and scope', () => {
     await app.close();
   });
 
+  it('400s the erasure source: only "Erase this number" writes it (docs/security.md SEC113)', async () => {
+    const { app } = await buildApp();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/dnc/',
+      payload: { phone_numbers: ['+15551230001'], source: 'erasure' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(mocks.add).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it('400s an empty list and a list past the cap', async () => {
     const { app } = await buildApp();
 
