@@ -22,6 +22,7 @@ import {
   insertUser,
   insertMembership,
 } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { onMembershipChanged, membershipNotificationsSettled } from '../../../src/rbac/membership-changed.js';
 
 // ── Hoisted mocks ──────────────────────────────────────────────────────────
 
@@ -845,6 +846,39 @@ describe('auth routes (integration)', () => {
       const fresh = await app.inject({ method: 'POST', url: '/auth/session', payload: { id_token: 'new' } });
       expect(fresh.statusCode).toBe(200);
       await app.close();
+    });
+
+    it('tells the membership subscribers once for each organisation the person has a seat in, so open stations and listens end (SEC34)', async () => {
+      const tenantA = await insertTenant();
+      const tenantB = await insertTenant();
+      const user = await insertUser({ firebase_uid: 'fb-sign-out-34', email: 'agent-so34@example.com' });
+      const accountA = await insertAccount({ tenant_id: tenantA.id });
+      await insertMembership({ user_id: user.id, tenant_id: tenantA.id, account_id: null, role: 'agent' });
+      await insertMembership({ user_id: user.id, tenant_id: tenantA.id, account_id: accountA.id, role: 'agent' });
+      await insertMembership({ user_id: user.id, tenant_id: tenantB.id, account_id: null, role: 'agent' });
+      mocks.sessionMiddleware.mockImplementation(async (request: any) => {
+        const result = await getTestPool().query('SELECT * FROM users WHERE id = $1', [request.headers['x-test-user-id']]);
+        request.user = result.rows[0];
+      });
+      const told: Array<[string, string, string]> = [];
+      const unsubscribe = onMembershipChanged((tenantId, userId, change) => { told.push([tenantId, userId, change]); });
+      try {
+        const app = Fastify();
+        await app.register(authRoutes, { prefix: '/auth' });
+        await app.ready();
+        const out = await app.inject({
+          method: 'POST', url: '/auth/sign-out-everywhere', headers: { 'x-test-user-id': user.id },
+        });
+        expect(out.statusCode).toBe(200);
+        await membershipNotificationsSettled();
+        expect(told.sort()).toEqual([
+          [tenantA.id, user.id, 'revoked'],
+          [tenantB.id, user.id, 'revoked'],
+        ].sort());
+        await app.close();
+      } finally {
+        unsubscribe();
+      }
     });
 
     it('neither session body sends when the sign-ins were last ended (SEC33)', async () => {

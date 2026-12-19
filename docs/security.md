@@ -600,7 +600,7 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `test/integration/agency/sign-out-everywhere-station.test.ts`, `test/integration/agency/station-seat.test.ts`,
   `test/unit/agency/station-seat-guard.test.ts`, `test/unit/agency/left-session-guards.test.ts`,
   `test/unit/agency/pacing-engine-assignment.test.ts`, `test/unit/agency/listen/listen-registry.test.ts`,
-  `test/unit/api/routes/user.routes.test.ts` (SEC34's cases).
+  `test/unit/api/routes/user.routes.test.ts`, `test/integration/api/auth.routes.test.ts` (SEC34's cases).
 
 ## §3 Super-admin sign-in (SEC40–SEC59)
 
