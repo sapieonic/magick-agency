@@ -1044,6 +1044,12 @@ agent's Missed calls (above).
   campaign whose supervisor turned call tones off (`call_tones: false` on the join, AS24) plays no
   get-ready tone whatever Sounds says, and ⋮ More › Sound says so; the inbound chime and the
   vibration stay, and a change reaches the agent on their next join.
+- **A ringing tone while the agent's own power dial rings** (AS25, `docs/agent-station.md`): while a
+  hidden dial rings for them (late binding's `dial_activity`) the engine's ringback plays with no
+  call (on Android a playout-only `AudioTrack`, no microphone; not yet on iPhone); on early binding
+  it follows the get-ready chime until `bridged` or `released`. It is turned off ahead of a call's
+  start, arm and uplink, never plays on a resync or a predictive campaign, and Me → Sounds off (at
+  once) or call tones off silences it.
 - **The screens** (`lib/features/station/parts/inbound_views.dart`, reading only
   `StationView.inbound`): the offer (the caller's name, else number, else "Number withheld"; "Your
   customer" and why, or whose customer they usually are; Recording; the DNC badge and why they are
