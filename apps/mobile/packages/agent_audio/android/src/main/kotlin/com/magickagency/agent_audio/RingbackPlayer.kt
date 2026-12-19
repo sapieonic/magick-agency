@@ -13,9 +13,14 @@ import android.util.Log
  *
  * The audio mode and focus are the prepared session's ([AudioSessionController.prepare]).
  * [EngineSlot] starts it and stops it before a call engine starts. Created, started and stopped
- * on the main thread.
+ * on the main thread. If its output dies on its own, [onDied] tells the plugin, which hands it to
+ * [EngineSlot.toneDied] on the main thread to restart (bounded).
  */
-internal class RingbackPlayer(private val format: WireFormat) : TonePlayer {
+internal class RingbackPlayer(
+    private val format: WireFormat,
+    /** Its thread left on its own (a write failed): called once, on that thread. */
+    private val onDied: (RingbackPlayer) -> Unit = {},
+) : TonePlayer {
     @Volatile private var running = false
 
     /** The thread left on its own (a write failed): [EngineSlot] replaces it on the next ask. */
@@ -68,6 +73,7 @@ internal class RingbackPlayer(private val format: WireFormat) : TonePlayer {
                     if (running) {
                         Log.w(TAG, "Ringback write failed ($w)")
                         died = true
+                        onDied(this)
                     }
                     return
                 }
@@ -76,6 +82,7 @@ internal class RingbackPlayer(private val format: WireFormat) : TonePlayer {
             if (running) {
                 Log.w(TAG, "Ringback stopped: ${e.message}")
                 died = true
+                onDied(this)
             }
         }
     }
