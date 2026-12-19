@@ -24,7 +24,7 @@
   padding: 0;
   list-style: none;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
 }
 
 /* Reason on the left, its limit on the right; the error under both. Wraps on a phone. */

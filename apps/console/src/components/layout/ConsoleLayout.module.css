@@ -15,7 +15,7 @@
 
 .skipLink:focus {
   top: 8px;
-  color: white;
+  color: var(--on-accent);
 }
 
 .layout {

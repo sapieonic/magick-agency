@@ -36,7 +36,7 @@
 .count {
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--bg-tertiary, var(--bg-secondary));
+  background: var(--bg-tertiary);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0;
@@ -175,15 +175,15 @@
 }
 
 .stateBand:first-child {
-  border-radius: 6px 3px 3px 6px;
+  border-radius: var(--radius) 3px 3px var(--radius);
 }
 
 .stateBand:last-child {
-  border-radius: 3px 6px 6px 3px;
+  border-radius: 3px var(--radius) var(--radius) 3px;
 }
 
 .stateBand:only-child {
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 
 .legend {
@@ -264,7 +264,7 @@
   width: fit-content;
   margin-top: 16px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: var(--warning);
   font-size: 11.5px;
@@ -576,7 +576,7 @@
   gap: 6px;
   padding: 5px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--bg-primary);
   color: var(--text-secondary);
   font-size: 12px;

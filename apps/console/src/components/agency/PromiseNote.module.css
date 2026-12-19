@@ -31,7 +31,7 @@
   font-weight: 600;
   line-height: 1.7;
   white-space: nowrap;
-  background: var(--bg-tertiary, var(--bg-secondary));
+  background: var(--bg-tertiary);
   color: var(--text-secondary);
 }
 

@@ -98,8 +98,8 @@
 }
 
 .state[data-state='completed'] {
-  background: var(--success-subtle, rgba(47, 158, 68, 0.12));
-  color: var(--success, #2f9e44);
+  background: var(--success-subtle);
+  color: var(--success);
 }
 
 /*
@@ -107,13 +107,13 @@
   one that is coloured rather than left as a grey pill among six.
 */
 .state[data-state='suppressed'] {
-  background: var(--warning-subtle, rgba(245, 166, 35, 0.12));
-  color: var(--warning, #f5a623);
+  background: var(--warning-subtle);
+  color: var(--warning);
 }
 
 .state[data-state='exhausted'] {
-  background: var(--danger-subtle, rgba(214, 69, 69, 0.12));
-  color: var(--danger, #d64545);
+  background: var(--danger-subtle);
+  color: var(--danger);
 }
 
 /*

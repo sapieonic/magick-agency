@@ -152,17 +152,18 @@ export const SENTIMENT_LABELS: Record<string, string> = {
  * truth: this used to be redeclared privately in four places (the call-detail
  * sections, the prior-call briefing card, the campaign detail page and the
  * thread timeline), which meant a palette change had to be made four times.
- * Unknown labels get the neutral grey rather than a missing colour.
+ * Unknown labels get the neutral grey rather than a missing colour. Values are palette tokens
+ * (B29), so a palette switch re-colours every badge and bar with no edit here.
  */
 export function getSentimentColor(label: string | null | undefined): string {
   // Tolerate a missing label: callers read it off optional analysis payloads
   // (`sentiment?.label`, `analysis_sentiment_label`), so a null/undefined here
   // means "no sentiment yet", which is the neutral case — not a crash.
   const lower = label?.toLowerCase();
-  if (lower === 'positive') return '#3fcf9e';
-  if (lower === 'negative') return '#ef6b6b';
-  if (lower === 'mixed') return '#e8a63f';
-  return '#6b6b84';
+  if (lower === 'positive') return 'var(--success)';
+  if (lower === 'negative') return 'var(--danger)';
+  if (lower === 'mixed') return 'var(--warning)';
+  return 'var(--text-muted)';
 }
 
 /**
@@ -181,13 +182,13 @@ export function getSentimentColor(label: string | null | undefined): string {
  * "expired" means the carrier never delivered anything to try with.
  */
 export const ANALYSIS_STATUS_COLORS: Record<string, string> = {
-  awaiting_recording: '#e8a63f',
-  pending: '#e8a63f',
-  completed: '#3fcf9e',
-  failed: '#ef6b6b',
-  skipped: '#6b6b84',
-  expired: '#6b6b84',
-  deleted: '#6b6b84',
+  awaiting_recording: 'var(--warning)',
+  pending: 'var(--warning)',
+  completed: 'var(--success)',
+  failed: 'var(--danger)',
+  skipped: 'var(--text-muted)',
+  expired: 'var(--text-muted)',
+  deleted: 'var(--text-muted)',
 };
 
 /** Plain-language labels for the call-summary stage. */

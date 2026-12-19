@@ -62,17 +62,17 @@
 }
 
 .typeSwatch[data-type='inbound'] {
-  background: var(--success, #2f9e44);
+  background: var(--success);
 }
 
 /* To follow up is owed work, not a type: the warning colour. */
 .typeChip[data-warning] {
-  border-color: var(--warning, #f5a623);
-  color: var(--warning, #f5a623);
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .typeChip[data-warning][aria-pressed='true'] {
-  background: var(--warning-subtle, rgba(245, 166, 35, 0.12));
-  border-color: var(--warning, #f5a623);
-  color: var(--warning, #f5a623);
+  background: var(--warning-subtle);
+  border-color: var(--warning);
+  color: var(--warning);
 }

@@ -13,21 +13,19 @@
   inherited by two tables that render no colour at all. So the shared sheet stays
   shared, and everything specific to a heatmap lives here.
 
-  ── The palette is defined THREE times on purpose ────────────────────────────
-  A colour defined only inside a media query borrows the host theme, which is the
-  defect this block exists to avoid. So:
+  ── The ramp is built from palette tokens (B29) ───────────────────────────
+  Every colour here is a `color-mix()` of contract tokens, never a literal, so the
+  ramp follows the palette and the theme with no block of its own: the palette
+  (docs/theming.md) is emitted for `:root` and `[data-theme='light']`, and these
+  definitions resolve against whichever is in force. Each step mixes the accent
+  FILL into the card (`--bg-secondary`), so in a dark theme the ramp deepens from
+  the card toward the fill and in a light one from white toward it.
 
-    1. bare `:root` — the complete palette. This app's `:root` is DARK
-       (`global.css` sets `color-scheme: dark` there and overrides to light under
-       `[data-theme='light']`), so the bare block is the dark ramp. That polarity is
-       the repo's, not an inversion of intent: every colour has a definition that
-       does not depend on a media query or an attribute.
-    2. `@media (prefers-color-scheme: light)` guarded `:root:not([data-theme='dark'])`
-       — the frame before `ThemeProvider`'s effect stamps the attribute, on a
-       browser that prefers light. Without this the first paint of a light-mode
-       session shows a dark ramp on a light page.
-    3. the explicit `[data-theme='light']` block — the reader's own choice, which
-       wins in both directions because it is what the provider actually sets.
+  Text: steps 0–3 carry `--text-primary`, step 4 `--on-accent`. Measured in both
+  themes of both palettes, every step clears 4.5:1 (the figures are 10px, so the
+  large-text allowance does not apply): ink stays legible on step 3 even in the
+  light theme, where white had been 3.6:1, and step 4 is close enough to the fill
+  that its own label reads on it.
 
   ── Sequential single hue, never red → green ─────────────────────────────────
   One hue, five steps, light to dark. Diverging red/green is the most common
@@ -41,83 +39,30 @@
 */
 
 :root {
-  /* Dark: a tint of the accent over the card, deepening to the accent itself. */
-  --bh-step-0-bg: rgba(124, 92, 252, 0.14);
-  --bh-step-1-bg: rgba(124, 92, 252, 0.28);
-  --bh-step-2-bg: rgba(124, 92, 252, 0.44);
-  --bh-step-3-bg: rgba(124, 92, 252, 0.64);
-  --bh-step-4-bg: rgba(124, 92, 252, 0.88);
-  --bh-step-0-fg: #d9d4f7;
-  --bh-step-1-fg: #e6e2fb;
-  --bh-step-2-fg: #f1eeff;
-  --bh-step-3-fg: #ffffff;
-  --bh-step-4-fg: #ffffff;
+  --bh-step-0-bg: color-mix(in srgb, var(--accent-fill) 14%, var(--bg-secondary));
+  --bh-step-1-bg: color-mix(in srgb, var(--accent-fill) 28%, var(--bg-secondary));
+  --bh-step-2-bg: color-mix(in srgb, var(--accent-fill) 44%, var(--bg-secondary));
+  --bh-step-3-bg: color-mix(in srgb, var(--accent-fill) 64%, var(--bg-secondary));
+  --bh-step-4-bg: color-mix(in srgb, var(--accent-fill) 92%, var(--bg-secondary));
+  --bh-step-0-fg: var(--text-primary);
+  --bh-step-1-fg: var(--text-primary);
+  --bh-step-2-fg: var(--text-primary);
+  --bh-step-3-fg: var(--text-primary);
+  --bh-step-4-fg: var(--on-accent);
 
   /*
     Off the ramp, all three of them — and none of them is a pale step of it. A pale
     colour is still a position on the scale, which is the whole reason a thin cell
-    may not be given the ramp's bottom step.
+    may not be given the ramp's bottom step. They are the ink, thinned: neutral in
+    every palette.
   */
-  --bh-thin-bg: rgba(255, 255, 255, 0.05);
-  --bh-thin-stripe: rgba(255, 255, 255, 0.16);
-  --bh-thin-fg: #b4b4c2;
-  --bh-zero-bg: rgba(255, 255, 255, 0.025);
-  --bh-zero-fg: #8a8a9c;
+  --bh-thin-bg: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --bh-thin-stripe: var(--border);
+  --bh-thin-fg: var(--text-secondary);
+  --bh-zero-bg: color-mix(in srgb, var(--text-primary) 2.5%, transparent);
+  --bh-zero-fg: var(--text-muted);
   --bh-absent-bg: transparent;
-  --bh-absent-line: rgba(255, 255, 255, 0.06);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) {
-    --bh-step-0-bg: #ece8fd;
-    --bh-step-1-bg: #d6cdfa;
-    --bh-step-2-bg: #b5a4f4;
-    --bh-step-3-bg: #8e73ec;
-    --bh-step-4-bg: #6a4de4;
-    --bh-step-0-fg: #2b2350;
-    --bh-step-1-fg: #241d47;
-    --bh-step-2-fg: #1d1740;
-    /*
-      DARK on step 3, not white — the one contrast failure on this ramp.
-      #ffffff on #8e73ec computes to 3.61:1, and these figures are 10px, so
-      4.5:1 applies (not the 3:1 large-text allowance). #150f33 on the same
-      background is 5.06:1. Step 4 keeps white because #ffffff on #6a4de4 is
-      5.53:1 and a dark foreground there would be 3.04:1 — the flip is where
-      the ramp genuinely crosses over.
-    */
-    --bh-step-3-fg: #150f33;
-    --bh-step-4-fg: #ffffff;
-
-    --bh-thin-bg: rgba(84, 94, 126, 0.07);
-    --bh-thin-stripe: rgba(84, 94, 126, 0.26);
-    --bh-thin-fg: #4a5165;
-    --bh-zero-bg: rgba(84, 94, 126, 0.035);
-    --bh-zero-fg: #697084;
-    --bh-absent-bg: transparent;
-    --bh-absent-line: rgba(84, 94, 126, 0.1);
-  }
-}
-
-[data-theme='light'] {
-  --bh-step-0-bg: #ece8fd;
-  --bh-step-1-bg: #d6cdfa;
-  --bh-step-2-bg: #b5a4f4;
-  --bh-step-3-bg: #8e73ec;
-  --bh-step-4-bg: #6a4de4;
-  --bh-step-0-fg: #2b2350;
-  --bh-step-1-fg: #241d47;
-  --bh-step-2-fg: #1d1740;
-  /* 5.06:1 against #8e73ec, where white was 3.61:1. See the media block above. */
-  --bh-step-3-fg: #150f33;
-  --bh-step-4-fg: #ffffff;
-
-  --bh-thin-bg: rgba(84, 94, 126, 0.07);
-  --bh-thin-stripe: rgba(84, 94, 126, 0.26);
-  --bh-thin-fg: #4a5165;
-  --bh-zero-bg: rgba(84, 94, 126, 0.035);
-  --bh-zero-fg: #697084;
-  --bh-absent-bg: transparent;
-  --bh-absent-line: rgba(84, 94, 126, 0.1);
+  --bh-absent-line: var(--border-light);
 }
 
 /* ── The scroll box ─────────────────────────────────────────────────────── */

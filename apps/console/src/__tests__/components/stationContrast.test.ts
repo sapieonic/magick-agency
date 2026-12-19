@@ -39,27 +39,6 @@ function tokenInBothThemes(name: string): Array<[string, { dark: string; light: 
   });
 }
 
-/** The colour token a rule's `color` reads. */
-function colourTokenOf(selector: string): string {
-  const at = stationCss.indexOf(`${selector} {`);
-  expect(at).toBeGreaterThan(-1);
-  const rule = stationCss.slice(at, stationCss.indexOf('}', at));
-  expect(rule).toMatch(/background:\s*#fff\b/);
-  const m = /[^-]color:\s*var\((--[\w-]+)\)/.exec(rule);
-  if (!m) throw new Error(`no colour token on ${selector}`);
-  return m[1]!;
-}
-
-describe('05d’s red ring on its white pill', () => {
-  it('reads at 4.5:1 or more in the light theme and in the dark one', () => {
-    const token = colourTokenOf(".ring[data-over='true']");
-    for (const [id, { dark, light }] of tokenInBothThemes(token)) {
-      expect(contrast(light, '#ffffff'), id).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(dark, '#ffffff'), id).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-});
-
 /** The `color` and `background` tokens a rule reads (both `var(--token)`). */
 function tokensOf(selector: string): { color: string; background: string } {
   const at = stationCss.indexOf(`${selector} {`);
@@ -70,6 +49,17 @@ function tokensOf(selector: string): { color: string; background: string } {
   if (!color || !background) throw new Error(`no colour or background token on ${selector}`);
   return { color, background };
 }
+
+describe('05d’s red ring on its white pill', () => {
+  it('reads at 4.5:1 or more in the light theme and in the dark one', () => {
+    const { color, background } = tokensOf(".ring[data-over='true']");
+    const bg = new Map(tokenInBothThemes(background));
+    for (const [id, fg] of tokenInBothThemes(color)) {
+      expect(contrast(fg.light, bg.get(id)!.light), id).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(fg.dark, bg.get(id)!.dark), id).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
 
 describe('the script’s "not given" pill (AS19 S10)', () => {
   it('reads at 4.5:1 or more on its own background in the light theme and in the dark one', () => {

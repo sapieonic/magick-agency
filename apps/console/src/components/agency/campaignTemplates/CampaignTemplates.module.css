@@ -131,8 +131,9 @@
 }
 
 .source[data-source='campaign'] {
-  background: var(--live-fill);
-  color: var(--on-live);
+  /* A label, not something in motion: the accent's chip, never the live colour (B29). */
+  background: var(--accent-subtle);
+  color: var(--accent-hover);
 }
 
 .actions {

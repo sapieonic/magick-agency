@@ -90,7 +90,7 @@ button.trigger:hover {
   margin-left: 0.5rem;
   padding: 0.15rem 0.45rem;
   border: 1px solid var(--warning);
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--warning);
   font-size: 0.7rem;

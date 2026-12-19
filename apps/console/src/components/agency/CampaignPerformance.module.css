@@ -75,7 +75,7 @@
 .cardTag {
   flex-shrink: 0;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-muted);
   font-size: 10.5px;
@@ -175,7 +175,7 @@
   gap: 7px;
   margin-top: 2px;
   padding: 8px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: color-mix(in srgb, var(--warning) 62%, var(--text-primary));
   font-size: 11px;
@@ -295,11 +295,11 @@
 }
 
 .splitSeg:first-child {
-  border-radius: 6px 3px 3px 6px;
+  border-radius: var(--radius) 3px 3px var(--radius);
 }
 
 .splitSeg:last-child {
-  border-radius: 3px 6px 6px 3px;
+  border-radius: 3px var(--radius) var(--radius) 3px;
 }
 
 .segHuman {
@@ -328,7 +328,7 @@
   gap: 1px;
   overflow: hidden;
   margin-top: 14px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--border-light);
 }
 

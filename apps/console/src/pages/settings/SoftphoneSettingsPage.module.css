@@ -132,7 +132,7 @@
   gap: 10px;
   padding: 8px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   font-size: 13px;
   color: var(--text-primary);
 }
@@ -144,7 +144,7 @@
   min-width: 20px;
   padding: 1px 5px;
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
@@ -165,7 +165,7 @@
   gap: 10px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--bg-primary);
 }
 
@@ -248,7 +248,7 @@
   height: 32px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   cursor: pointer;
@@ -290,7 +290,7 @@
   margin: 0 0 12px;
   padding: 8px 12px;
   border-left: 3px solid var(--warning);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
   background: var(--warning-subtle);
   font-size: 13px;
   color: var(--text-primary);
@@ -300,7 +300,7 @@
 .unused {
   margin: 0 0 12px;
   padding: 8px 12px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--info-subtle);
   font-size: 13px;
   color: var(--text-secondary);

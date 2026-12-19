@@ -69,5 +69,5 @@
 }
 
 .step[data-step='missed'] .stepTitle {
-  color: var(--warning, #f5a623);
+  color: var(--warning);
 }

@@ -73,7 +73,7 @@
 .brand {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   flex: none;
   display: grid;
   place-items: center;
@@ -94,7 +94,7 @@
   gap: 8px;
   min-height: 48px;
   padding: 0 18px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 2px solid var(--st-stop);
   background: var(--bg-secondary);
   color: var(--st-problem-deep);
@@ -104,13 +104,13 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.help[data-open='true'] { background: var(--st-stop); color: #fff; }
+.help[data-open='true'] { background: var(--st-stop); color: var(--st-problem-ink); }
 .help[aria-disabled='true'] { cursor: progress; }
 
 .moreButton {
   width: 48px;
   height: 48px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   flex: none;
   display: grid;
   place-items: center;
@@ -140,7 +140,7 @@
   min-height: 52px;
   padding: 0 14px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: transparent;
   font-family: var(--font-display);
   font-size: 17px;
@@ -171,13 +171,13 @@
 .bandIcon {
   width: 68px;
   height: 68px;
-  border-radius: 18px;
+  border-radius: var(--radius-xl);
   flex: none;
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.2);
+  /* Chips on the band are its own ink, thinned (B29): they follow the band whatever its colours. */
+  background: color-mix(in srgb, currentColor 20%, transparent);
 }
-.band[data-tone='break'] .bandIcon { background: rgba(255, 255, 255, 0.45); }
 .bandText { flex: 1 1 auto; min-width: 0; }
 .bandText h1 { font-family: var(--font-display); font-size: 36px; font-weight: 800; line-height: 1.15; letter-spacing: -0.015em; margin: 0; }
 .bandText p { font-size: 19px; font-weight: 500; opacity: 0.95; margin: 2px 0 0; }
@@ -192,10 +192,12 @@
   border-radius: 999px;
   font-size: 14px;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.2);
+  background: color-mix(in srgb, currentColor 20%, transparent);
   white-space: nowrap;
 }
-.recDot { width: 10px; height: 10px; border-radius: 50%; background: #ff8f8f; box-shadow: 0 0 0 3px rgba(255, 143, 143, 0.35); flex: none; }
+/* The recording dot sits on the on-call band, which is one colour in both themes; no token is a
+   light red for a band yet (allow-listed in colourLiterals.test.ts). */
+.recDot { width: 10px; height: 10px; border-radius: 50%; background: #ff8f8f; box-shadow: 0 0 0 3px color-mix(in srgb, #ff8f8f 35%, transparent); flex: none; }
 .dots { display: inline-flex; gap: 6px; margin-left: 8px; }
 .dots i { width: 10px; height: 10px; border-radius: 50%; background: currentColor; animation: stDots 1.2s infinite ease-in-out; }
 .dots i:nth-child(1) { animation-delay: 0s; }
@@ -209,15 +211,16 @@
   gap: 12px;
   padding: 10px 18px 10px 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.18);
+  background: color-mix(in srgb, currentColor 18%, transparent);
   text-align: left;
 }
 .ring .num { font-size: 30px; line-height: 1; }
 .ring small { display: block; font-size: 13px; font-weight: 600; opacity: 0.9; }
-/* 05d on the band: white pill, red text. The red is the band's own (--st-problem, one value in
-   both themes, 5.6:1 on white), never --st-problem-deep, which is the dark theme's light red for
-   text on a dark page (about 3:1 on white). */
-.ring[data-over='true'] { background: #fff; color: var(--st-problem); }
+/* 05d on the band: white pill, red text, i.e. the problem band inverted: its ink as the ground and
+   its colour as the text (--st-problem, one value in both themes, 5.6:1 on white), never
+   --st-problem-deep, which is the dark theme's light red for text on a dark page (about 3:1 on
+   white). */
+.ring[data-over='true'] { background: var(--st-problem-ink); color: var(--st-problem); }
 .ring[data-over='true'] small { opacity: 1; }
 .ringSvg { width: 44px; height: 44px; transform: rotate(-90deg); flex: none; }
 .ringTrack { fill: none; stroke: currentColor; opacity: 0.3; stroke-width: 5; }
@@ -236,7 +239,7 @@
   font-size: 17px;
   font-weight: 600;
 }
-.bannerIcon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--st); color: var(--st-ink-c); flex: none; }
+.bannerIcon { width: 40px; height: 40px; border-radius: var(--radius-lg); display: grid; place-items: center; background: var(--st); color: var(--st-ink-c); flex: none; }
 .bannerText { flex: 1 1 auto; min-width: 0; }
 .bannerText b { font-family: var(--font-display); font-weight: 800; }
 .bannerText small { display: block; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
@@ -316,7 +319,7 @@
   gap: 12px;
   min-height: 56px;
   padding: 0 22px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   border: 2px solid var(--border-strong);
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -327,15 +330,17 @@
   cursor: pointer;
 }
 .btn small { font-family: inherit; font-weight: 600; color: var(--text-muted); }
-.btnBig { min-height: 68px; padding: 0 30px; font-size: 22px; font-weight: 800; border-radius: 16px; border: 0; }
-.btnGo { background: var(--st-go); color: #fff; box-shadow: 0 4px 0 var(--st-go-shadow); }
-.btnStop { background: var(--st-stop); color: #fff; box-shadow: 0 4px 0 var(--st-stop-shadow); }
+.btnBig { min-height: 68px; padding: 0 30px; font-size: 22px; font-weight: 800; border-radius: var(--radius-xl); border: 0; }
+.btnGo { background: var(--st-go); color: var(--st-ready-ink); box-shadow: 0 4px 0 var(--st-go-shadow); }
+.btnStop { background: var(--st-stop); color: var(--st-problem-ink); box-shadow: 0 4px 0 var(--st-stop-shadow); }
 .btnStopOutline { border-color: var(--st-stop); color: var(--st-problem-deep); }
 .btnBreak { background: var(--st-break); color: var(--st-break-ink); box-shadow: 0 4px 0 var(--st-break-shadow); }
-.btnBrand { background: var(--accent-fill); color: var(--on-accent); box-shadow: 0 4px 0 var(--accent-hover); }
+/* Its pressed edge is the fill a shade darker, as st-go-shadow is st-go's: `--accent-hover` is a
+   lighter blue in Newsprint's dark theme and drew a pale lip under a dark button. */
+.btnBrand { background: var(--accent-fill); color: var(--on-accent); box-shadow: 0 4px 0 color-mix(in srgb, var(--accent-fill) 72%, black); }
 .btnQuiet { border-color: transparent; background: transparent; color: var(--text-secondary); font-weight: 600; }
 .btnOn { background: var(--st-break-soft); border-color: var(--st-break); color: var(--st-break-deep); }
-.chipClose { display: inline-grid; place-items: center; width: 48px; height: 48px; margin: -6px -14px -6px 0; border: 0; border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+.chipClose { display: inline-grid; place-items: center; width: 48px; height: 48px; margin: -6px -14px -6px 0; border: 0; border-radius: var(--radius); background: transparent; color: inherit; cursor: pointer; }
 .chipClose:hover, .chipClose:focus-visible { background: color-mix(in srgb, var(--st-break) 30%, transparent); }
 .btn[aria-disabled='true'] { opacity: 0.55; cursor: not-allowed; }
 .btn[data-shake='true'], .picks[data-shake='true'] { animation: stShake 0.35s; }
@@ -346,18 +351,18 @@
   min-width: 28px;
   height: 26px;
   padding: 0 7px;
-  border-radius: 7px;
+  border-radius: var(--radius);
   font-family: inherit;
   font-size: 12px;
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.24);
+  background: color-mix(in srgb, currentColor 24%, transparent);
   color: inherit;
 }
 .btn:not(.btnBig) .key, .pick .key, .chip .key { background: var(--bg-tertiary); color: var(--text-secondary); }
-.btnBreak .key { background: rgba(255, 255, 255, 0.5); color: var(--st-break-ink); }
+.btnBreak .key { background: color-mix(in srgb, var(--st-break-ink) 14%, transparent); color: var(--st-break-ink); }
 
 /* The hold-to-end button: HoldToConfirmButton's mechanism, this station's size and words. */
-.endCall { min-height: 68px !important; height: 68px !important; min-width: 260px; padding: 0 30px !important; font-family: var(--font-display); font-size: 22px !important; font-weight: 800 !important; border-radius: 16px !important; background: var(--st-stop) !important; box-shadow: 0 4px 0 var(--st-stop-shadow); }
+.endCall { min-height: 68px !important; height: 68px !important; min-width: 260px; padding: 0 30px !important; font-family: var(--font-display); font-size: 22px !important; font-weight: 800 !important; border-radius: var(--radius-xl) !important; background: var(--st-stop) !important; box-shadow: 0 4px 0 var(--st-stop-shadow); }
 .endCallWrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
 
 /* ── Customer card ── */
@@ -365,7 +370,7 @@
 .avatar {
   width: 76px;
   height: 76px;
-  border-radius: 20px;
+  border-radius: var(--radius-2xl);
   flex: none;
   display: grid;
   place-items: center;
@@ -375,7 +380,7 @@
   font-weight: 800;
   font-size: 26px;
 }
-.avatarSm { width: 52px; height: 52px; border-radius: 14px; font-size: 18px; }
+.avatarSm { width: 52px; height: 52px; border-radius: var(--radius-lg); font-size: 18px; }
 .custName { font-family: var(--font-display); font-size: 32px; font-weight: 800; line-height: 1.15; letter-spacing: -0.01em; margin: 0; overflow-wrap: anywhere; }
 .custNameSm { font-size: 22px; }
 .custMeta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 4px; font-size: 17px; color: var(--text-secondary); }
@@ -385,7 +390,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--st-soft-c, var(--bg-tertiary));
   color: var(--st-deep-c, var(--text-secondary));
   font-weight: 700;
@@ -439,10 +444,10 @@
   min-width: 180px;
   max-width: min(300px, calc(100vw - 32px));
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--text-primary);
   color: var(--bg-secondary);
-  box-shadow: var(--shadow-lg, 0 10px 30px -8px rgba(0, 0, 0, 0.45));
+  box-shadow: var(--shadow-lg);
   pointer-events: none;
 }
 /* Shifted inside the card's column and flipped above near the window's bottom by FactTile (S11). */
@@ -463,7 +468,7 @@
   border: 2px solid color-mix(in srgb, var(--st-ready) 25%, transparent);
   min-width: 0;
 }
-.checkIcon { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: var(--bg-secondary); color: var(--st-ready-deep); flex: none; }
+.checkIcon { width: 48px; height: 48px; border-radius: var(--radius-lg); display: grid; place-items: center; background: var(--bg-secondary); color: var(--st-ready-deep); flex: none; }
 .check b { display: block; font-family: var(--font-display); font-size: 19px; font-weight: 700; }
 .check em { display: inline-flex; align-items: center; gap: 4px; font-style: normal; font-weight: 700; font-size: 15px; color: var(--st-ready-deep); }
 .check[data-state='bad'] { background: var(--st-problem-soft); border-color: var(--st-stop); }
@@ -519,7 +524,7 @@
   display: grid;
   place-items: center;
   color: var(--text-muted);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -529,7 +534,7 @@
 .pick[aria-pressed='true'], .pick[aria-checked='true'] { border: 3px solid var(--st-go); background: var(--st-ready-soft); }
 .pick[aria-pressed='true'] .pickIcon, .pick[aria-checked='true'] .pickIcon { background: var(--bg-secondary); }
 .pick[aria-pressed='true'][data-stop='true'] { border-color: var(--st-stop); background: var(--st-problem-soft); }
-.tick { position: absolute; top: -12px; right: -12px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--st-go); color: #fff; border: 3px solid var(--bg-secondary); }
+.tick { position: absolute; top: -12px; right: -12px; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--st-go); color: var(--st-ready-ink); border: 3px solid var(--bg-secondary); }
 .pick[data-stop='true'] .tick { background: var(--st-stop); }
 .pick[aria-disabled='true'] { opacity: 0.55; cursor: default; }
 .pick[data-icon='rupee'] { --st-soft-c: var(--st-ready-soft); --st-deep-c: var(--st-ready-deep); }
@@ -552,7 +557,7 @@
   gap: 8px;
   min-height: 52px;
   padding: 0 15px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   border: 2px solid var(--border-strong);
   background: var(--bg-secondary);
   color: var(--text-primary);
@@ -565,7 +570,7 @@
 .chip[aria-pressed='true'] { border-color: var(--st-oncall); background: var(--st-oncall-soft); color: var(--st-oncall-deep); }
 .chipInput { font: inherit; border: 0; background: transparent; color: inherit; min-height: 48px; padding: 0; }
 .chipInput::-webkit-calendar-picker-indicator { cursor: pointer; }
-.money { display: inline-flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 16px; border-radius: 14px; border: 2px solid var(--border-strong); background: var(--bg-secondary); }
+.money { display: inline-flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 16px; border-radius: var(--radius-lg); border: 2px solid var(--border-strong); background: var(--bg-secondary); }
 .money input { font-family: var(--font-display); font-weight: 800; font-size: 22px; width: 9ch; border: 0; background: transparent; color: var(--text-primary); }
 .fine { display: flex; align-items: center; gap: 8px; font-size: 15px; color: var(--text-muted); margin: 12px 0 0; }
 .fineStrong { color: var(--text-secondary); font-weight: 600; }
@@ -612,7 +617,7 @@
 /* ── Lists: My day, call-later, last calls ── */
 .stat { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px dashed var(--border); }
 .stat:last-child { border-bottom: 0; padding-bottom: 0; }
-.statIcon { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: var(--st-soft-c); color: var(--st-deep-c); flex: none; }
+.statIcon { width: 48px; height: 48px; border-radius: var(--radius-lg); display: grid; place-items: center; background: var(--st-soft-c); color: var(--st-deep-c); flex: none; }
 .statLabel { flex: 1 1 auto; min-width: 0; font-size: 18px; font-weight: 600; }
 .stat .num { font-size: 28px; white-space: nowrap; }
 .stat .num small { font-size: 17px; font-weight: 600; color: var(--text-muted); }
@@ -621,13 +626,13 @@
 .meterBig { height: 18px; width: 100%; margin-top: 18px; }
 .later { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 1px dashed var(--border); font-family: var(--font-display); font-size: 19px; font-weight: 700; list-style: none; }
 .later:last-child { border-bottom: 0; }
-.later time { min-width: 96px; text-align: center; padding: 6px 10px; border-radius: 10px; background: var(--st-coming-soft); color: var(--st-coming-deep); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.later[data-soon='true'] time { background: var(--st-coming); color: #fff; }
+.later time { min-width: 96px; text-align: center; padding: 6px 10px; border-radius: var(--radius); background: var(--st-coming-soft); color: var(--st-coming-deep); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.later[data-soon='true'] time { background: var(--st-coming); color: var(--st-coming-ink); }
 .later small { margin-left: auto; font-family: inherit; font-size: 14px; font-weight: 700; color: var(--st-coming-deep); white-space: nowrap; }
 .laterList { margin: 0; padding: 0; }
 .lastCall { display: flex; align-items: flex-start; gap: 14px; padding: 12px 0; border-bottom: 1px dashed var(--border); list-style: none; }
 .lastCall:last-child { border-bottom: 0; }
-.lastCall time { min-width: 96px; text-align: center; padding: 6px 10px; border-radius: 10px; background: var(--st-coming-soft); color: var(--st-coming-deep); font-family: var(--font-display); font-weight: 700; font-size: 19px; white-space: nowrap; }
+.lastCall time { min-width: 96px; text-align: center; padding: 6px 10px; border-radius: var(--radius); background: var(--st-coming-soft); color: var(--st-coming-deep); font-family: var(--font-display); font-weight: 700; font-size: 19px; white-space: nowrap; }
 .lastCall b { display: block; font-family: var(--font-display); font-size: 19px; font-weight: 700; }
 .lastCall span { display: block; font-size: 15px; color: var(--text-secondary); margin-top: 2px; overflow-wrap: anywhere; }
 
@@ -658,8 +663,8 @@
 .clock[data-over='true'] .num { color: var(--st-over-deep); }
 
 /* ── Dialogs ── */
-.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(23, 23, 43, 0.55); display: grid; place-items: center; padding: 24px; }
-.dialog { width: 100%; max-width: 880px; background: var(--bg-secondary); color: var(--text-primary); border-radius: 28px; padding: 32px; box-shadow: var(--shadow-lg); max-height: calc(100vh - 48px); overflow: auto; }
+.scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.6); display: grid; place-items: center; padding: 24px; }
+.dialog { width: 100%; max-width: 880px; background: var(--bg-secondary); color: var(--text-primary); border-radius: var(--radius-2xl); padding: 32px; box-shadow: var(--shadow-lg); max-height: calc(100vh - 48px); overflow: auto; }
 .dialogSm { max-width: 600px; }
 .dialog h2 { display: flex; align-items: center; gap: 14px; font-family: var(--font-display); font-size: 32px; font-weight: 800; margin: 0 0 8px; letter-spacing: -0.01em; }
 .dialog > p { font-size: 19px; color: var(--text-secondary); margin: 0 0 22px; }
@@ -690,7 +695,7 @@
   min-height: 48px;
   padding: 0 16px;
   border: 2px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--bg-primary);
   color: var(--text-primary);
   font: inherit;
@@ -702,7 +707,7 @@
 /* The transparent outline still draws in forced colours, where the box shadow does not. */
 .moreToggle:focus-visible { outline: 2px solid transparent; box-shadow: 0 0 0 3px var(--accent); }
 .moreList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 16px 0 0; }
-.moreRow { min-width: 0; padding: 10px 12px; border-radius: 12px; background: var(--bg-primary); }
+.moreRow { min-width: 0; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--bg-primary); }
 .moreRow dt { font-size: 14px; font-weight: 600; color: var(--text-muted); overflow-wrap: anywhere; }
 .moreRow dd { margin: 2px 0 0; font-family: var(--font-display); font-size: 18px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; white-space: pre-wrap; }
 .moreRow[data-new='true'] { animation: moreIn 260ms ease-out both; animation-delay: calc(var(--more-i, 0) * 60ms); }
@@ -733,7 +738,7 @@
 }
 @media (max-width: 720px) {
   .bandClock { font-size: 34px; }
-  .bandIcon { width: 52px; height: 52px; border-radius: 14px; }
+  .bandIcon { width: 52px; height: 52px; border-radius: var(--radius-lg); }
   .facts, .infoRow, .moreList { grid-template-columns: minmax(0, 1fr); }
   .tile { grid-column: 1 / -1; }
   .picks, .picks5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -755,7 +760,7 @@
   display: grid;
   place-items: center;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -787,7 +792,7 @@
 .scriptStep[data-state='done'] .scriptText { text-decoration: line-through; color: var(--text-muted); }
 .scriptNumber { width: 30px; height: 30px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 800; font-size: 15px; }
 .scriptStep[data-state='current'] .scriptNumber { background: var(--st); color: var(--st-ink-c); }
-.scriptStep[data-state='done'] .scriptNumber { background: var(--st-go); color: #fff; }
+.scriptStep[data-state='done'] .scriptNumber { background: var(--st-go); color: var(--st-ready-ink); }
 .scriptText { padding-top: 3px; min-width: 0; overflow-wrap: anywhere; }
 /*
   AS19: a key this customer has no value for, "Due date not given": set apart on its own grey
@@ -795,7 +800,7 @@
   (--text-muted there was 4.18:1 in light, under AA's 4.5:1 for small text). The pill is opaque,
   so the step or opening card under it does not change the ratio.
 */
-.scriptMissing { display: inline; padding: 1px 6px; border-radius: 6px; -webkit-box-decoration-break: clone; box-decoration-break: clone; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 600; font-size: 0.9em; }
+.scriptMissing { display: inline; padding: 1px 6px; border-radius: var(--radius); -webkit-box-decoration-break: clone; box-decoration-break: clone; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 600; font-size: 0.9em; }
 .scriptStep .scriptSay { margin-top: 6px; }
 
 /* ── Before work opens: the join screens ── */

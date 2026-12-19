@@ -12,7 +12,7 @@
   margin-bottom: 16px;
   border: 1px solid var(--warning);
   border-radius: var(--radius);
-  background: rgba(245, 166, 35, 0.08);
+  background: var(--warning-subtle);
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-secondary);

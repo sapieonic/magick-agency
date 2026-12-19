@@ -48,7 +48,7 @@
 .clearBtn:hover {
   background: var(--danger-subtle);
   color: var(--danger);
-  border-color: rgba(245, 101, 101, 0.2);
+  border-color: var(--danger-border);
 }
 
 .error {

@@ -16,7 +16,7 @@
   gap: 7px;
   padding: 7px 13px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-full, 999px);
+  border-radius: 999px;
   background: var(--bg-secondary);
   color: var(--text-secondary);
   font-size: 13px;
@@ -30,9 +30,9 @@
 }
 
 .item:hover {
-  background: var(--bg-tertiary, var(--bg-secondary));
+  background: var(--bg-tertiary);
   color: var(--text-primary);
-  border-color: var(--border-strong, var(--border));
+  border-color: var(--border-strong);
 }
 
 /*

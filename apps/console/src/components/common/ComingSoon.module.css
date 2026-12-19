@@ -59,7 +59,7 @@
   padding: 6px 9px;
   overflow: visible;
   clip: auto;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--text-primary);
   color: var(--bg-primary);
   font-size: 12px;

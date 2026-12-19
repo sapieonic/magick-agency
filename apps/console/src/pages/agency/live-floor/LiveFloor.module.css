@@ -256,7 +256,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--danger);
-  color: #fff;
+  color: var(--bg-secondary);
   font-size: 12px;
   font-weight: 700;
 }
@@ -319,7 +319,7 @@
   align-items: center;
   gap: 8px 14px;
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: var(--warning);
   font-size: 14px;
@@ -359,7 +359,7 @@
   align-items: start;
   gap: 4px 12px;
   padding: 11px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
 }
 
@@ -379,7 +379,7 @@
 .rowIcon {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   display: grid;
   place-items: center;
   color: var(--text-muted);
@@ -387,7 +387,7 @@
 
 .attentionRow[data-tone='danger'] .rowIcon {
   background: var(--danger);
-  color: #fff;
+  color: var(--bg-secondary);
 }
 
 .attentionRow[data-tone='warning'] .rowIcon {
@@ -578,7 +578,7 @@
 
 .bar {
   height: 7px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-tertiary);
   overflow: hidden;
 }
@@ -586,7 +586,7 @@
 .bar > i {
   display: block;
   height: 100%;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--accent-fill);
 }
 
@@ -705,7 +705,7 @@
   padding: 11px 12px;
   border: 1px solid var(--border);
   border-left: 4px solid var(--stripe);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--bg-elevated);
 }
 
@@ -736,7 +736,7 @@
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   display: grid;
   place-items: center;
   font-size: 13px;
@@ -773,7 +773,7 @@
   align-items: center;
   gap: 3px;
   padding: 1px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   font-size: 11.5px;
   font-weight: 600;
   background: var(--bg-tertiary);
@@ -887,7 +887,7 @@
   align-items: center;
   gap: 3px;
   background: var(--danger);
-  color: #fff;
+  color: var(--bg-secondary);
 }
 
 /* The message dialog and the hand-off dialog. */

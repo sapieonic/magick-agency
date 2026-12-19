@@ -105,8 +105,8 @@
     45deg,
     transparent,
     transparent 6px,
-    rgba(128, 128, 128, 0.06) 6px,
-    rgba(128, 128, 128, 0.06) 12px
+    var(--border-light) 6px,
+    var(--border-light) 12px
   );
 }
 
@@ -262,7 +262,7 @@
   height: 40px;
   padding: 0 var(--space-4, 16px);
   border: none;
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
   background: var(--accent-fill);
   color: var(--on-accent);
   font-size: var(--text-sm, 14px);

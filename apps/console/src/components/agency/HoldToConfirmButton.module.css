@@ -16,9 +16,11 @@
   height: 56px;
   padding: 0 var(--space-4, 16px);
   border: none;
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
   background: var(--danger);
-  color: #fff;
+  /* The ground as the label on a danger fill (global.css's .btn-danger rule): white on the light
+     danger of a dark theme is about 3:1. */
+  color: var(--bg-secondary);
   font-size: var(--text-sm, 14px);
   font-weight: 600;
   cursor: pointer;
@@ -32,7 +34,7 @@
   cursor: default;
 }
 
-/* The fill. A 24%-white overlay, left-to-right, driven ENTIRELY by `transform` —
+/* The fill. A 24% overlay of the label's own colour, left-to-right, driven ENTIRELY by `transform` —
    never `width`, which animates layout and janks on a screen that is also decoding
    audio, and a stuttering fill reads as an unresponsive button.
 
@@ -42,7 +44,7 @@
 .fill {
   position: absolute;
   inset: 0;
-  background: rgba(255, 255, 255, 0.24);
+  background: color-mix(in srgb, currentColor 24%, transparent);
   transform: scaleX(0);
   transform-origin: left center;
   pointer-events: none;

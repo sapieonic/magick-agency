@@ -241,7 +241,7 @@ export default function AnalysisProfilesPage() {
         key: 'is_default',
         label: '',
         render: (row: CallAnalysisProfile) =>
-          row.is_default ? <StatusBadge label="Default" color="#3fcf9e" /> : null,
+          row.is_default ? <StatusBadge label="Default" color="var(--success)" /> : null,
       },
       {
         key: 'updated_at',

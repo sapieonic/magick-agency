@@ -88,7 +88,7 @@
 .actionButton {
   min-height: 40px;
   padding: 0 14px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   font-size: 13px;
   font-weight: 600;
   line-height: 1;
@@ -164,7 +164,7 @@ a.actionButton {
   width: fit-content;
   margin-top: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--info-subtle);
   color: var(--text-secondary);
   font-size: 12px;
@@ -188,7 +188,7 @@ a.actionButton {
   max-width: 100%;
   margin-top: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: var(--text-primary);
   font-size: 13px;
@@ -209,8 +209,8 @@ a.actionButton {
   gap: 8px 10px;
   margin-top: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-tertiary, var(--info-subtle));
+  border-radius: var(--radius);
+  background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 1.5;
