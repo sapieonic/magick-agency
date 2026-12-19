@@ -4,8 +4,8 @@
   left: 16px;
   z-index: 10000;
   padding: 8px 16px;
-  background: var(--accent);
-  color: white;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   border-radius: var(--radius);
   font-size: 13px;
   font-weight: 600;
@@ -15,7 +15,7 @@
 
 .skipLink:focus {
   top: 8px;
-  color: white;
+  color: var(--on-accent);
 }
 
 .layout {
@@ -126,7 +126,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--scrim);
     z-index: 90;
     backdrop-filter: blur(2px);
   }

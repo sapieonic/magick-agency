@@ -102,18 +102,27 @@ object RingRules {
 }
 
 /**
- * The lock-screen ring's colours (`0xRRGGBB`), white text on each. Chosen for WCAG AA (4.5:1 or
- * more for the buttons' text, [RingContrast]); the JVM test checks them.
+ * The lock-screen ring's colours (`0xRRGGBB`): hand-kept native copies of the default palette's
+ * station colours (packages/web-ui/src/theme/palettes; tooling/palette-dart.test.mjs checks they
+ * still match). The screen is the Call coming band, its title in the band's ink; Answer is go and
+ * Decline is stop, each with white text. WCAG AA (4.5:1 or more for every text, [RingContrast]);
+ * the JVM test checks them.
  */
 object RingScreenColours {
-    const val BACKGROUND = 0x111827
+    /** `st-coming`: the Call coming band. */
+    const val BACKGROUND = 0x0D0D0D
+
+    /** `st-coming-ink`: the title on the band, the ringing call's mark. */
+    const val TITLE = 0xC5FF2E
+
+    /** `st-go-ink` and `st-stop-ink`: the buttons' text. */
     const val TEXT = 0xFFFFFF
 
-    /** Green 700: 5.0:1 with white (green 600, 0x16A34A, was 3.3:1). */
-    const val ANSWER = 0x15803D
+    /** `st-go`: 5.0:1 with white. */
+    const val ANSWER = 0x1A7F45
 
-    /** Red 600: 4.8:1 with white. */
-    const val DECLINE = 0xDC2626
+    /** `st-stop`: 5.9:1 with white. */
+    const val DECLINE = 0xC8102E
 }
 
 /** WCAG 2's contrast ratio between two `0xRRGGBB` colours. */

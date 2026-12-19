@@ -508,7 +508,7 @@ describe('stateSummary — agents_by_state as one line', () => {
     // A supervisor glancing at this wants "who is working" before "who is not".
     expect(
       stateSummary({ offline: 1, available: 2, reserved: 1, on_call: 3, wrapup: 1, break: 2 }),
-    ).toBe('3 on a call · 1 wrapping up · 1 reserved · 2 available · 2 on break · 1 offline');
+    ).toBe('3 on a call · 1 wrapping up · 1 with a call coming · 2 available · 2 on break · 1 offline');
   });
 
   it('drops the zeroes the API seeds every state with', () => {
@@ -569,7 +569,7 @@ describe('floorStateSlices — the summary bar’s bands', () => {
 describe('floorZeroStates — the collapsed legend item', () => {
   it('names the empty states in one quiet line', () => {
     expect(floorZeroStates({ offline: 0, available: 3, reserved: 0, on_call: 4, wrapup: 1, break: 1 }))
-      .toBe('Reserved 0 · Offline 0');
+      .toBe('Call coming 0 · Offline 0');
   });
 
   it('is null when every state has somebody in it', () => {
@@ -714,6 +714,12 @@ describe('floorStateLabel — the state as a supervisor reads it', () => {
     expect(floorStateLabel({ state: 'break', break_reason: 'Lunch' })).toBe('On break · Lunch');
     expect(floorStateLabel({ state: 'break', break_reason: null })).toBe('On break');
     expect(floorStateLabel({ state: 'on_call', break_reason: null })).toBe(AGENCY_FLOOR_STATE_LABELS.on_call);
+  });
+
+  it('names a call being put through "Call coming", the station’s words, never the wire’s "Reserved" (LF42)', () => {
+    expect(AGENCY_FLOOR_STATE_LABELS.reserved).toBe('Call coming');
+    expect(floorStateLabel({ state: 'reserved', break_reason: null })).toBe('Call coming');
+    expect(floorStateLabel({ state: 'on_call', break_reason: null })).toBe('On a call');
   });
 
   it('names an inbound call, offered (reserved) or connected (on a call), as "Inbound call" (P2)', () => {

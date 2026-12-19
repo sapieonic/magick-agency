@@ -15,7 +15,7 @@ import '../logic/en_in_format.dart';
 ///
 /// Grouped, never stacked: every conversation is also a dial, so a stacked
 /// column would draw a number that does not exist. Dials are accent and
-/// conversations ember, and a legend names both (identity is never carried by
+/// conversations live, and a legend names both (identity is never carried by
 /// colour alone). Tapping a day labels its two values; a screen reader gets a
 /// summary of the whole chart and one node per day, and "Show the numbers"
 /// repeats everything as text. Part-days are drawn faded.
@@ -66,7 +66,7 @@ class _BucketChartState extends State<BucketChart> {
                   series: series,
                   selected: _selected,
                   dials: t.accent,
-                  conversations: t.ember,
+                  conversations: t.live,
                   grid: t.border,
                   axis: t.borderStrong,
                   highlight: t.bgTertiary,
@@ -98,7 +98,7 @@ class _BucketChartState extends State<BucketChart> {
                 runSpacing: Space.xs,
                 children: [
                   _LegendItem(color: t.accent, label: 'Dials'),
-                  _LegendItem(color: t.ember, label: 'Conversations'),
+                  _LegendItem(color: t.live, label: 'Conversations'),
                 ],
               ),
             ),

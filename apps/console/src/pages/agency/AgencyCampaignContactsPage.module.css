@@ -12,7 +12,7 @@
   margin-bottom: 16px;
   border: 1px solid var(--warning);
   border-radius: var(--radius);
-  background: rgba(245, 166, 35, 0.08);
+  background: var(--warning-subtle);
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-secondary);
@@ -118,7 +118,7 @@
       `::-moz-progress-bar`; WebKit needs `::-webkit-progress-bar` for the track.
       Hence the track colour appearing twice.
 
-   Ember, because a CSV import is the platform working and the bar's only content
+   `--live`, because a CSV import is the platform working and the bar's only content
    is how far along it is. */
 .progress progress[value] {
   -webkit-appearance: none;
@@ -136,12 +136,12 @@
 }
 
 .progress progress[value]::-webkit-progress-value {
-  background: var(--ember);
+  background: var(--live);
   border-radius: 999px;
 }
 
 .progress progress[value]::-moz-progress-bar {
-  background: var(--ember);
+  background: var(--live);
   border-radius: 999px;
 }
 

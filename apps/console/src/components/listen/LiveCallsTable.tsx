@@ -185,7 +185,7 @@ export function LiveCallsTable({ campaignId, headingLevel = 'h1', onCount }: Liv
         {/* Nothing in progress: the empty state says so; "0 in progress" beside it is noise. */}
         {liveCount !== null && liveCount > 0 ? (
           <span className={styles.countPill} data-testid="live-calls-count">
-            <LiveDot live={liveCount > 0} size={7} />
+            <LiveDot live={liveCount > 0} size={7} color="currentColor" />
             {inProgressLabel(liveCount)}
           </span>
         ) : null}

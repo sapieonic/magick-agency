@@ -93,12 +93,15 @@ export const INTEGRATION = { db: 'packages/db', server: 'apps/server' };
  * The mobile workflow (apps/mobile is Flutter, not a pnpm package): the app, the contracts its
  * wire types are checked against, the literal extractor, and every domain rule agency_wire ports
  * by hand (the search box's number rule; AS19 S7: the card's rules, the parse rule, the name
- * guess, the hero rule, the phone rule and the chosen tiles, held to `fact-rules.json`).
+ * guess, the hero rule, the phone rule and the chosen tiles, held to `fact-rules.json`), and the
+ * web palettes the app's colours are generated from with their generator (docs/theming.md §7).
  */
 export const MOBILE_PREFIXES = [
   'apps/mobile/',
   'packages/contracts/',
   'tooling/contracts-literals.',
+  'packages/web-ui/src/theme/',
+  'tooling/palette-dart.',
   'packages/domain/src/context-columns.ts',
   'packages/domain/src/context-facts.ts',
   'packages/domain/src/context-hero.ts',

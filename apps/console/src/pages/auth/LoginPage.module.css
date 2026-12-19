@@ -12,9 +12,8 @@
 .bgGlow {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(ellipse at 20% 30%, rgba(124, 92, 252, 0.18), transparent 50%),
-    radial-gradient(ellipse at 80% 70%, rgba(20, 184, 166, 0.12), transparent 50%);
+  /* The palette's faint accent wash (B29): `none` in a flat palette. */
+  background: var(--gradient-surface);
   pointer-events: none;
 }
 
@@ -27,7 +26,7 @@
   max-width: 900px;
   margin-bottom: 16px;
   background: var(--accent-subtle);
-  border: 1px solid rgba(124, 92, 252, 0.25);
+  border: 1px solid var(--accent-glow);
   border-radius: var(--radius-lg);
   padding: 10px 40px 10px 14px;
   display: flex;
@@ -65,13 +64,6 @@
   opacity: 1;
 }
 
-[data-theme='light'] .bgGlow {
-  background:
-    radial-gradient(ellipse at 20% 28%, rgba(106, 77, 228, 0.14), transparent 52%),
-    radial-gradient(ellipse at 80% 74%, rgba(13, 148, 136, 0.1), transparent 48%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 55%);
-}
-
 /* ── Two-column layout ────────────────────────── */
 
 .layout {
@@ -94,31 +86,17 @@
 
 /* ── Left Panel ───────────────────────────────── */
 
+/* The panel is the accent as an image, so everything on it is `--on-accent` (B29): white on the
+   fill in every palette, never a literal. Quieter copy is the same ink, thinned. */
 .leftPanel {
   flex: 1;
-  background: var(--gradient-purple);
+  background: var(--accent-gradient);
   padding: 48px 40px;
   display: flex;
   flex-direction: column;
   gap: 40px;
   position: relative;
   overflow: hidden;
-}
-
-.leftPanel::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse at 80% 10%, rgba(255, 255, 255, 0.1), transparent 50%),
-    radial-gradient(ellipse at 20% 90%, rgba(0, 0, 0, 0.15), transparent 50%);
-  pointer-events: none;
-}
-
-[data-theme='light'] .leftPanel::before {
-  background:
-    radial-gradient(ellipse at 80% 10%, rgba(255, 255, 255, 0.22), transparent 50%),
-    radial-gradient(ellipse at 20% 90%, rgba(47, 34, 112, 0.1), transparent 52%);
 }
 
 .brand {
@@ -129,7 +107,7 @@
   font-family: var(--font-display);
   font-size: 26px;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--on-accent);
   letter-spacing: -0.02em;
   margin-bottom: 10px;
 }
@@ -142,7 +120,7 @@
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: rgba(255, 255, 255, 0.92);
+  color: color-mix(in srgb, var(--on-accent) 92%, transparent);
 }
 
 .tricolor {
@@ -166,13 +144,10 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  /* Saffron-cream — `--text-secondary` on the dark card was a whisper. */
-  color: #f0c27a;
+  /* Saffron, pulled toward the ink so it reads as text on the card in either theme (cream on
+     dark, a deep saffron on paper): `--text-secondary` on the dark card was a whisper. */
+  color: color-mix(in srgb, var(--tricolor-saffron) 60%, var(--text-primary));
   margin: -18px 0 22px;
-}
-
-[data-theme='light'] .festiveCardMark {
-  color: #8a5a12;
 }
 
 .festiveCardMark::before,
@@ -187,20 +162,19 @@
   border-radius: 1px;
 }
 
-/* Independence Day: saffron / green glows instead of the year-round purple / teal.
-   Dark gets a stronger wash — 0.22 saffron on #0c0c11 was barely a tint. */
+/* Independence Day: saffron / green washes from the flag's own colours (global.css, not the
+   palette's). Dark gets a stronger wash — 0.22 saffron on a near-black page was barely a tint. */
 .festive .bgGlow {
   background:
-    radial-gradient(ellipse at 12% 8%, rgba(255, 153, 51, 0.42), transparent 48%),
-    radial-gradient(ellipse at 88% 92%, rgba(19, 136, 8, 0.34), transparent 46%),
-    radial-gradient(ellipse at 50% 50%, rgba(255, 255, 255, 0.04), transparent 55%);
+    radial-gradient(ellipse at 12% 8%, color-mix(in srgb, var(--tricolor-saffron) 42%, transparent), transparent 48%),
+    radial-gradient(ellipse at 88% 92%, color-mix(in srgb, var(--tricolor-green) 34%, transparent), transparent 46%);
 }
 
 .festive .leftPanel {
   background:
-    linear-gradient(180deg, rgba(255, 153, 51, 0.34), transparent 32%),
-    linear-gradient(0deg, rgba(19, 136, 8, 0.3), transparent 30%),
-    var(--gradient-purple);
+    linear-gradient(180deg, color-mix(in srgb, var(--tricolor-saffron) 34%, transparent), transparent 32%),
+    linear-gradient(0deg, color-mix(in srgb, var(--tricolor-green) 30%, transparent), transparent 30%),
+    var(--accent-gradient);
 }
 
 /* Tricolor cap across the login card so the flag isn't only a 4px viewport hairline. */
@@ -223,21 +197,20 @@
 
 [data-theme='light'] .festive .bgGlow {
   background:
-    radial-gradient(ellipse at 18% 22%, rgba(255, 153, 51, 0.22), transparent 52%),
-    radial-gradient(ellipse at 82% 78%, rgba(19, 136, 8, 0.14), transparent 50%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 55%);
+    radial-gradient(ellipse at 18% 22%, color-mix(in srgb, var(--tricolor-saffron) 22%, transparent), transparent 52%),
+    radial-gradient(ellipse at 82% 78%, color-mix(in srgb, var(--tricolor-green) 14%, transparent), transparent 50%);
 }
 
 [data-theme='light'] .festive .leftPanel {
   background:
-    linear-gradient(180deg, rgba(255, 153, 51, 0.22), transparent 28%),
-    linear-gradient(0deg, rgba(19, 136, 8, 0.2), transparent 26%),
-    var(--gradient-purple);
+    linear-gradient(180deg, color-mix(in srgb, var(--tricolor-saffron) 22%, transparent), transparent 28%),
+    linear-gradient(0deg, color-mix(in srgb, var(--tricolor-green) 20%, transparent), transparent 26%),
+    var(--accent-gradient);
 }
 
 .brandTagline {
   font-size: 15px;
-  color: rgba(255, 255, 255, 0.8);
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
   line-height: 1.5;
   font-weight: 400;
 }
@@ -259,30 +232,30 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius);
-  background: rgba(255, 255, 255, 0.15);
+  background: color-mix(in srgb, var(--on-accent) 15%, transparent);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #ffffff;
+  color: var(--on-accent);
   flex-shrink: 0;
 }
 
 .featureTitle {
   font-size: 14px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--on-accent);
   margin-bottom: 3px;
 }
 
 .featureDesc {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.7);
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
   line-height: 1.5;
 }
 
 .leftFooter {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.5);
+  color: color-mix(in srgb, var(--on-accent) 90%, transparent);
   position: relative;
   margin-top: auto;
 }
@@ -317,7 +290,7 @@
   font-size: 24px;
   font-weight: 800;
   text-align: center;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -343,7 +316,7 @@
 .tab {
   flex: 1;
   padding: 8px 16px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   font-size: 13px;
   font-weight: 500;
   color: var(--text-muted);
@@ -384,8 +357,7 @@
 }
 
 [data-theme='light'] .phoneInput {
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  background: var(--bg-secondary);
 }
 
 .phoneInput:focus-within {
@@ -431,7 +403,7 @@
   padding: 8px 12px;
   background: var(--danger-subtle);
   border-radius: var(--radius);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
 }
 
 .divider {
@@ -469,7 +441,7 @@
 
 .googleBtn:hover:not(:disabled) {
   background: var(--bg-elevated);
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-strong);
 }
 
 .forgotLink {

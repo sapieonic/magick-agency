@@ -12,4 +12,6 @@ credentials (tenants' own carrier accounts, docs/carriers.md), limits, feature f
 - Shared components and helpers come from `packages/web-ui`; add there, not here, anything the
   console also needs.
 - Branding guards (`src/__tests__/branding/`) must stay green.
+- Colours only through palette tokens, corners from `--radius*` (`docs/theming.md` §3):
+  `src/__tests__/noColourLiterals.test.ts` fails otherwise.
 - `pnpm test` from this directory; TZ is pinned to UTC in `vite.config.ts`.

@@ -35,7 +35,7 @@ void main() {
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
-      theme: buildTheme(AppTokens.dark, Brightness.dark),
+      theme: buildTheme(activePalette, Brightness.dark),
       builder: (context, app) => MediaQuery(
         data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
         child: app!,

@@ -111,7 +111,8 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #fff;
+  /* A thumb is the label of a filled control: white or near it in every palette. */
+  background: var(--on-accent);
   box-shadow: var(--shadow-sm);
   transition: transform var(--transition);
 }

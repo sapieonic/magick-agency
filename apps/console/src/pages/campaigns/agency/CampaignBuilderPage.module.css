@@ -137,11 +137,12 @@
 }
 
 /*
-  Start campaign is green (CS15). The fill is `--success` deepened, so its white label clears
-  AA in both themes: the token itself is a status colour, too light to carry white text.
+  Start campaign is green (CS15): the palette's success fill with its own label. `--success` is
+  a status colour tuned as text, too light to carry a label.
 */
 .start {
-  background: color-mix(in srgb, var(--success) 62%, black);
+  background: var(--success-fill);
+  color: var(--on-success);
   box-shadow: var(--shadow-sm);
 }
 

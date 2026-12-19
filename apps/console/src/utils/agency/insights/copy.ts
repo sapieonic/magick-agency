@@ -11,6 +11,7 @@ import type {
 import { DISPLAY_LOCALE, formatCount, plural } from '../../format/number';
 import { durationWords } from '../../format/duration';
 import { zoneFormatter } from '../../format/zone';
+import { CALL_COMING_LABEL } from '../../agencyAgentFloor';
 import { abandonClipLink, agentsLink, contactsLink, contactsUploadLink, settingsLink } from './links';
 
 /**
@@ -66,10 +67,11 @@ export function formatZoned(iso: string | null | undefined, zone: string, withDa
   return formatter.format(at);
 }
 
+/** The allocation table's "Now" column. A ringing call is Call coming, as everywhere (LF42). */
 export const AGENT_STATE_LABELS: Record<AgencyAgentState, string> = {
   offline: 'Offline',
   available: 'Available',
-  reserved: 'Being connected',
+  reserved: CALL_COMING_LABEL,
   on_call: 'On a call',
   wrapup: 'Wrap-up',
   break: 'On break',

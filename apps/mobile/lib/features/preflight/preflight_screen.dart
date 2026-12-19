@@ -266,7 +266,7 @@ class _PreflightScreenState extends ConsumerState<PreflightScreen> with WidgetsB
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text(PreflightCopy.cancel)),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            style: FilledButton.styleFrom(backgroundColor: t.accent),
+            style: FilledButton.styleFrom(backgroundColor: t.accentFill, foregroundColor: t.onAccent),
             child: const Text(PreflightCopy.switchConfirmAction),
           ),
         ],

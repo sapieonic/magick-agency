@@ -131,8 +131,12 @@
 }
 
 .source[data-source='campaign'] {
-  background: var(--ember-subtle);
-  color: var(--ember);
+  /* A label, not something in motion, so never the live colour (B29); and not the account
+     template's accent chip it sits beside on Review: an ink outline on no ground, readable in
+     every palette and theme as body text is. */
+  background: transparent;
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .actions {
@@ -326,7 +330,7 @@
   font-size: 12px;
 }
 
-/* New campaign's banner and the campaign Settings note: violet, as the account template chip. */
+/* New campaign's banner and the campaign Settings note: in the accent, as the account template chip. */
 .banner {
   display: flex;
   flex-direction: column;

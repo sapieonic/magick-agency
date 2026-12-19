@@ -255,8 +255,8 @@
   justify-content: center;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-danger);
   font-size: 12px;
   font-weight: 700;
 }
@@ -319,7 +319,7 @@
   align-items: center;
   gap: 8px 14px;
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: var(--warning);
   font-size: 14px;
@@ -359,7 +359,7 @@
   align-items: start;
   gap: 4px 12px;
   padding: 11px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
 }
 
@@ -379,15 +379,15 @@
 .rowIcon {
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   display: grid;
   place-items: center;
   color: var(--text-muted);
 }
 
 .attentionRow[data-tone='danger'] .rowIcon {
-  background: var(--danger);
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-danger);
 }
 
 .attentionRow[data-tone='warning'] .rowIcon {
@@ -578,7 +578,7 @@
 
 .bar {
   height: 7px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-tertiary);
   overflow: hidden;
 }
@@ -586,8 +586,8 @@
 .bar > i {
   display: block;
   height: 100%;
-  border-radius: 4px;
-  background: var(--accent);
+  border-radius: calc(var(--radius) / 2);
+  background: var(--accent-fill);
 }
 
 /* ── Agents ──────────────────────────────────────────────────────────────── */
@@ -637,8 +637,11 @@
 
 .chip[data-state='help'] > i { background: var(--danger); }
 .chip[data-state='on_call'] > i { background: var(--info); }
+/* Call coming is the station's coming colours (st-coming, AS1, LF42): `-deep` as a mark on the
+   page, `-soft` its tint, as the other states use their text colour and `-subtle`. */
+.chip[data-state='coming'] > i { background: var(--st-coming-deep); }
 .chip[data-state='available'] > i { background: var(--success); }
-.chip[data-state='wrapup'] > i { background: var(--accent); }
+.chip[data-state='wrapup'] > i { background: var(--accent-fill); }
 .chip[data-state='break'] > i { background: var(--warning); }
 
 .floorLinks ul {
@@ -705,11 +708,12 @@
   padding: 11px 12px;
   border: 1px solid var(--border);
   border-left: 4px solid var(--stripe);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--bg-elevated);
 }
 
 .agentCard[data-stripe='on_call'] { --stripe: var(--info); }
+.agentCard[data-stripe='coming'] { --stripe: var(--st-coming-deep); }
 .agentCard[data-stripe='available'] { --stripe: var(--success); }
 .agentCard[data-stripe='wrapup'] { --stripe: var(--accent); }
 .agentCard[data-stripe='break'] { --stripe: var(--warning); }
@@ -736,7 +740,7 @@
   flex: none;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   display: grid;
   place-items: center;
   font-size: 13px;
@@ -746,6 +750,7 @@
 }
 
 .avatar[data-state='on_call'] { background: var(--info-subtle); color: var(--info); }
+.avatar[data-state='coming'] { background: var(--st-coming-soft); color: var(--st-coming-deep); }
 .avatar[data-state='available'] { background: var(--success-subtle); color: var(--success); }
 .avatar[data-state='wrapup'] { background: var(--accent-subtle); color: var(--accent); }
 .avatar[data-state='break'] { background: var(--warning-subtle); color: var(--warning); }
@@ -773,7 +778,7 @@
   align-items: center;
   gap: 3px;
   padding: 1px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   font-size: 11.5px;
   font-weight: 600;
   background: var(--bg-tertiary);
@@ -781,6 +786,7 @@
 }
 
 .stateTag[data-state='on_call'] { background: var(--info-subtle); color: var(--info); }
+.stateTag[data-state='coming'] { background: var(--st-coming-soft); color: var(--st-coming-deep); }
 .stateTag[data-state='available'] { background: var(--success-subtle); color: var(--success); }
 .stateTag[data-state='wrapup'] { background: var(--accent-subtle); color: var(--accent); }
 .stateTag[data-state='break'] { background: var(--warning-subtle); color: var(--warning); }
@@ -886,8 +892,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  background: var(--danger);
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-danger);
 }
 
 /* The message dialog and the hand-off dialog. */

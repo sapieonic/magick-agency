@@ -21,7 +21,7 @@ void main() {
       ProviderScope(
         overrides: [softphoneViewProvider.overrideWithValue(const SoftphoneView())],
         child: MaterialApp(
-          theme: buildTheme(AppTokens.dark, Brightness.dark),
+          theme: buildTheme(activePalette, Brightness.dark),
           home: Scaffold(body: card),
         ),
       ),
@@ -87,6 +87,9 @@ void main() {
       expect(inButton('softphone-open', find.byType(CircularProgressIndicator)), findsOneWidget);
       expect(inButton('softphone-open', find.byIcon(Icons.phone_outlined)), findsNothing);
       expect(tester.widget<ButtonStyleButton>(find.byKey(const Key('softphone-open'))).onPressed, isNull);
+      // The button is disabled, on Material's pale disabled fill: the spinner is a text colour.
+      final t = Theme.of(tester.element(find.byKey(const Key('softphone-open')))).extension<AppTokens>()!;
+      expect(tester.widget<CircularProgressIndicator>(inButton('softphone-open', find.byType(CircularProgressIndicator))).color, t.textSecondary);
 
       await pumpCard(tester, ClosedCard(state: const SoftphoneScreenClosed(), onOpen: () {}, onOpenSettings: () {}));
       expect(inButton('softphone-open', find.byType(CircularProgressIndicator)), findsNothing);

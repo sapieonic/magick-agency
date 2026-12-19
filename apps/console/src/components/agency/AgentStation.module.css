@@ -160,14 +160,14 @@
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--warning, #d29922);
+  color: var(--warning);
 }
 
 .mutedDot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--warning, #d29922);
+  background: var(--warning);
 }
 
 /*
@@ -193,7 +193,7 @@
   margin-left: 8px;
   padding: 2px 10px;
   border: 1px solid var(--danger);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: calc(var(--radius) / 2);
   background: transparent;
   color: var(--danger);
   font-size: 0.875rem;
@@ -294,9 +294,9 @@
   height: 48px;
   padding: 0 24px;
   border: none;
-  border-radius: var(--radius-md, 8px);
-  background: var(--accent);
-  color: var(--bg-primary);
+  border-radius: var(--radius);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
@@ -346,7 +346,7 @@
   min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   background: var(--bg-secondary);
   padding: 16px;
 }
@@ -492,7 +492,7 @@
   font-size: 11px;
   line-height: 1;
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-tertiary);
   color: var(--text-muted);
 }
@@ -503,7 +503,7 @@
   height: 32px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 4px);
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-primary);
   color: var(--text-primary);
   font-size: 13px;
@@ -770,7 +770,7 @@
   line-height: 1;
   padding: 4px 6px;
   text-align: center;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   border: 1px solid var(--border);
@@ -785,9 +785,9 @@
 .hangup {
   height: 56px;
   border: none;
-  border-radius: var(--radius-md, 8px);
-  background: var(--danger);
-  color: var(--bg-primary);
+  border-radius: var(--radius);
+  background: var(--danger-fill);
+  color: var(--on-danger);
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
@@ -812,9 +812,9 @@
   display: inline-block;
   margin-top: 16px;
   padding: 8px 16px;
-  border-radius: var(--radius-md, 8px);
-  background: var(--accent);
-  color: #fff;
+  border-radius: var(--radius);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: var(--text-sm, 14px);
   font-weight: 600;
   text-decoration: none;
@@ -920,9 +920,9 @@ button.fatalEscape {
   min-height: 40px;
   padding: 0 18px;
   border: none;
-  border-radius: var(--radius-md, 8px);
-  background: var(--accent);
-  color: #fff;
+  border-radius: var(--radius);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 0.9375rem;
   font-weight: 600;
   cursor: pointer;
@@ -946,7 +946,7 @@ button.fatalEscape {
   min-height: 40px;
   padding: 0 18px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-primary);
   font-size: 0.9375rem;
@@ -957,8 +957,8 @@ button.fatalEscape {
 /* Pressed state carries colour as well as `aria-pressed`, so the toggle is not
    distinguishable by assistive technology alone. */
 .mute[aria-pressed='true'] {
-  border-color: var(--warning, #d29922);
-  color: var(--warning, #d29922);
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .mute:disabled {
@@ -992,8 +992,8 @@ button.fatalEscape {
 
 /* An open request: the same control, now the way to cancel it, marked in the warning tone. */
 .needHelpButton[data-open='true'] {
-  border-color: var(--warning, #d29922);
-  color: var(--warning, #d29922);
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .needHelpStatus,
@@ -1005,7 +1005,7 @@ button.fatalEscape {
 }
 
 .needHelpStatus[data-tone='open'] {
-  color: var(--warning, #d29922);
+  color: var(--warning);
   font-weight: 600;
 }
 
@@ -1014,14 +1014,14 @@ button.fatalEscape {
 }
 
 .needHelpRefusal {
-  color: var(--warning, #d29922);
+  color: var(--warning);
 }
 
 .needHelpDismiss {
   min-height: 32px;
   padding: 0 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   font-size: 0.8125rem;
@@ -1072,8 +1072,8 @@ button.fatalEscape {
   margin: 0;
   padding: 8px 20px;
   font-size: 0.875rem;
-  color: var(--warning, #d29922);
-  background: color-mix(in srgb, var(--warning, #d29922) 8%, transparent);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
 }
 
 /*
@@ -1141,7 +1141,7 @@ button.fatalEscape {
 .lostDisposition {
   margin: 12px 0 0;
   font-size: 0.875rem;
-  color: var(--warning, #d29922);
+  color: var(--warning);
 }
 
 /* Beside the submit control, never a toast. */

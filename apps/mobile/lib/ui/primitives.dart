@@ -11,7 +11,7 @@ extension ToneColors on Tone {
   Color fg(AppTokens t) => switch (this) {
         Tone.neutral => t.textSecondary,
         Tone.accent => t.accentHover,
-        Tone.live => t.ember,
+        Tone.live => t.live,
         Tone.ok => t.success,
         Tone.warn => t.warning,
         Tone.danger => t.danger,
@@ -20,7 +20,7 @@ extension ToneColors on Tone {
   Color bg(AppTokens t) => switch (this) {
         Tone.neutral => t.bgTertiary,
         Tone.accent => t.accentSubtle,
-        Tone.live => t.emberSubtle,
+        Tone.live => t.liveSubtle,
         Tone.ok => t.successSubtle,
         Tone.warn => t.warningSubtle,
         Tone.danger => t.dangerSubtle,
@@ -60,7 +60,7 @@ class StatusPill extends StatelessWidget {
   }
 }
 
-/// The ember "live" dot. It pulses; under reduced motion it becomes a dot
+/// The "live" dot. It pulses; under reduced motion it becomes a dot
 /// inside a static ring, so it stays distinct from a plain warning dot
 /// (the web console's `LiveDot` rule).
 class LiveDot extends StatefulWidget {
@@ -94,7 +94,7 @@ class _LiveDotState extends State<LiveDot> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.color ?? context.tokens.ember;
+    final color = widget.color ?? context.tokens.live;
     final s = widget.size;
     final still = MediaQuery.disableAnimationsOf(context);
     return ExcludeSemantics(
@@ -163,31 +163,6 @@ class AppCard extends StatelessWidget {
         border: Border.all(color: borderColor ?? t.border),
       ),
       child: Padding(padding: padding, child: child),
-    );
-  }
-}
-
-/// The one ember-filled action per screen ("Go on duty", "Resume taking calls").
-class EmberButton extends StatelessWidget {
-  const EmberButton({super.key, required this.label, required this.onPressed, this.icon});
-
-  final String label;
-  final VoidCallback? onPressed;
-  final IconData? icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.tokens;
-    return FilledButton.icon(
-      onPressed: onPressed,
-      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 20),
-      label: Text(label),
-      style: FilledButton.styleFrom(
-        backgroundColor: t.emberDeep,
-        foregroundColor: t.onAccent,
-        disabledBackgroundColor: t.bgTertiary,
-        minimumSize: const Size.fromHeight(52),
-      ),
     );
   }
 }

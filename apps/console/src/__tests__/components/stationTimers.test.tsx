@@ -1,7 +1,8 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
 import { LAST_CALL_BANNER_MS, TimedBanner } from '../../components/agency/station/StationFrame';
-import { CallLaterCard, nextCallLaterChange } from '../../components/agency/station/StationScreens';
+import { BreakCard, CallLaterCard, nextCallLaterChange } from '../../components/agency/station/StationScreens';
+import { serverClock } from '../../hooks/useServerClock';
 import type { MyCallLaters } from '../../pages/agency/station/useMyDay';
 
 /**
@@ -76,5 +77,24 @@ describe('the call-later list', () => {
     expect(nextCallLaterChange([{ dueAt: t - 45_000 }], t)).toBe(t + 15_000);
     expect(nextCallLaterChange([{ dueAt: t + 120_000 }], t)).toBe(t + 60_000);
     expect(nextCallLaterChange([], t)).toBeNull();
+  });
+});
+
+describe('07’s break clock', () => {
+  const clock = serverClock(0);
+
+  it('shows a quiet dash, marked empty, while the break’s start is not known', () => {
+    render(<BreakCard label="Lunch" since={null} clock={clock} limitMinutes={null} over={false} />);
+    const num = screen.getByTestId('break-elapsed');
+    expect(num.textContent).toBe('—');
+    // `.clock .num[data-empty='true']` sets it at label size in the muted ink, not a 104px rule.
+    expect(num.getAttribute('data-empty')).toBe('true');
+  });
+
+  it('shows the running time, not marked empty, once the start is known', () => {
+    render(<BreakCard label="Lunch" since="2026-11-20T09:58:30.000Z" clock={clock} limitMinutes={15} over={false} />);
+    const num = screen.getByTestId('break-elapsed');
+    expect(num.textContent).toBe('1:30');
+    expect(num.hasAttribute('data-empty')).toBe(false);
   });
 });

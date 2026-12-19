@@ -39,7 +39,7 @@ class StationTopBar extends ConsumerWidget {
         children: [
           ExcludeSemantics(
             child: DecoratedBox(
-              decoration: BoxDecoration(color: t.accent, borderRadius: BorderRadius.circular(Radii.md)),
+              decoration: BoxDecoration(color: t.accentFill, borderRadius: BorderRadius.circular(Radii.md)),
               child: SizedBox.square(
                 dimension: 40,
                 child: Center(
@@ -134,7 +134,7 @@ class NeedHelpButton extends ConsumerWidget {
             cancelling ? StationCopy.cancellingHelp : (clock.isEmpty ? StationCopy.helpAskedLabel : StationCopy.helpAsked(clock)),
             key: const Key('help-asked'),
             maxLines: 2,
-            style: text.labelLarge!.copyWith(color: s.onAction),
+            style: text.labelLarge!.copyWith(color: s.onStop),
           );
       return Row(
         mainAxisSize: MainAxisSize.min,

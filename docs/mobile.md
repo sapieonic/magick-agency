@@ -270,7 +270,8 @@ lock, the app gate's 401 rules and the media path are as they were.
 screen; every screen is a `StationPage` (`parts/layouts.dart`): the top bar (`parts/top_bar.dart`:
 the agent and the work, Need help, ⋮ More), a full-width band in the state's colour with its icon,
 title and subtitle (`widgets/state_band.dart`; the colours are `StateTokens` in
-`app/theme/tokens.dart`, mirrored from `agent-station/mockups/tokens.css`, light and dark), the
+`app/theme/tokens.dart`, the palette's `st-*` tokens generated from the web palettes, light and dark,
+[`theming.md`](theming.md) §7), the
 content, and the main action full width at the bottom in thumb reach (`widgets/action_buttons.dart`,
 64 dp). What does not belong to the state is hidden, not greyed; the one exception is Save on What
 happened?, faded until it is ready, whose press says what is missing ("Choose one first."). At 200%
@@ -501,7 +502,7 @@ None of this has been checked on a real phone yet.
   masked by the server and never reaches the app on that route; the card shows it as it arrived.
 - **Light by default (AS14).** The app opens light whatever the phone's setting until the agent
   turns the dark theme on (the Me tab, or ⋮ More → Sound); every station screen is tested in light
-  and its colours' contrast in both.
+  and its colours' contrast in both, for every palette ([`theming.md`](theming.md) §7).
 
 **The optional fields and where they show** (stream F, AS18): the bootstrap's `script` (the script
 cards) and `phone_display` (`StationView.maskPhone`); `Disposition.icon`, `BreakReason.icon`
@@ -1715,7 +1716,8 @@ phone (below).
 
 ```
 lib/
-  app/        router (gate-driven redirects), tabbed shell, theme tokens mirrored from packages/web-ui
+  app/        router (gate-driven redirects), tabbed shell, theme (colours generated from the web
+              palettes into theme/palettes.g.dart, theming.md §7)
   core/
     api/        ApiClient: bearer, scope headers, X-Client, request ids, typed errors
     auth/       the app gate: client-config → Firebase user → session → accounts → ready
@@ -1964,6 +1966,12 @@ from the browser or file manager it was opened from.
   phone with it off does not buzz; the fix would be the `Vibrator` service through a platform
   channel (`VIBRATE` is already in the manifest). Neither is made: there is no Android SDK here to
   compile the Kotlin, and iOS does not build.
+- **The generated palettes (2026-12-19, B29) are widget-tested only.** Newsprint, the default,
+  and classic are checked by `flutter test` and the generator's own tests, not seen on a phone.
+  The native screens' colour edits (the two Android `launch_background.xml`, iOS's
+  `LaunchScreen.storyboard`, the ring screen's `RingCopy.kt`) were checked as text against the
+  palette (`tooling/palette-dart.test.mjs`) but not built here (no Android SDK; iOS does not
+  build); the Mobile workflow's debug Android build is where the Android ones are first compiled ([`theming.md`](theming.md) §7).
 - **No real device or carrier.** Nothing has run on a real phone, a real carrier call, or a real Firebase or Google sign-in. Without a carrier a soft-phone dial ends `failed` and unplaced, which tests only that path; ringing, the answer and A-law media need the VoiceLink sandbox.
 - **The get-ready tone (2026-12-17, AS23) has run only against the fakes.** `flutter test` drives the
   controller and a fake engine; the tone has not been heard on a phone, and it inherits the

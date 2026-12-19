@@ -35,7 +35,7 @@ class SoftphoneStatusBand extends ConsumerWidget {
       SoftphoneRailTone.warning => (t.warning, t.warningSubtle),
       SoftphoneRailTone.danger => (t.danger, t.dangerSubtle),
     };
-    // Ember is what the platform is doing: a ringing customer, a reconnect.
+    // Live is what the platform is doing: a ringing customer, a reconnect.
     final moving = s.phase == SoftphonePhase.ringing || s.phase == SoftphonePhase.dialing || s.link == StationLink.reconnecting;
     final from = rail.timerFrom;
 
@@ -44,7 +44,7 @@ class SoftphoneStatusBand extends ConsumerWidget {
       action = FilledButton(
         key: const Key('softphone-reconnect'),
         onPressed: s.busy != SoftphoneSessionBusy.none ? null : () => ref.read(softphoneActionsProvider).reconnect(),
-        style: FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onAccent),
+        style: FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onDanger),
         child: const Text(SoftphoneCopy.reconnect),
       );
     } else if (s.link == StationLink.superseded) {
@@ -62,10 +62,10 @@ class SoftphoneStatusBand extends ConsumerWidget {
       child: StatusBand(
         title: rail.label,
         subtitle: rail.detail,
-        color: moving ? t.ember : color,
-        background: moving ? t.emberSubtle : background,
+        color: moving ? t.live : color,
+        background: moving ? t.liveSubtle : background,
         leading: moving ? const LiveDot(size: 10) : null,
-        trailing: from == null ? null : _RailTimer(since: from, now: now, color: moving ? t.ember : color),
+        trailing: from == null ? null : _RailTimer(since: from, now: now, color: moving ? t.live : color),
         bottom: action == null ? null : Align(alignment: AlignmentDirectional.centerStart, child: action),
       ),
     );

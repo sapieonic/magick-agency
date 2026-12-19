@@ -88,7 +88,7 @@
 .actionButton {
   min-height: 40px;
   padding: 0 14px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   font-size: 13px;
   font-weight: 600;
   line-height: 1;
@@ -103,18 +103,20 @@ a.actionButton {
   gap: 7px;
 }
 
+/* Secondary actions in the palette's secondary-button colours (`button-secondary-*`, as
+   `.btn-secondary`), on the card ground: one look beside every other secondary action. */
 .secondaryAction,
 .iconAction {
-  border: 1px solid var(--border);
+  border: 1px solid var(--button-secondary-border);
   background: var(--bg-secondary);
-  color: var(--text-secondary);
+  color: var(--button-secondary-text);
   box-shadow: var(--shadow-sm);
 }
 
 .secondaryAction:hover,
 .iconAction:hover {
   border-color: var(--border-strong);
-  background: var(--bg-elevated);
+  background: var(--button-secondary-hover-bg);
   color: var(--text-primary);
 }
 
@@ -164,7 +166,7 @@ a.actionButton {
   width: fit-content;
   margin-top: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--info-subtle);
   color: var(--text-secondary);
   font-size: 12px;
@@ -188,7 +190,7 @@ a.actionButton {
   max-width: 100%;
   margin-top: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: var(--text-primary);
   font-size: 13px;
@@ -209,8 +211,8 @@ a.actionButton {
   gap: 8px 10px;
   margin-top: 10px;
   padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg-tertiary, var(--info-subtle));
+  border-radius: var(--radius);
+  background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 1.5;
@@ -247,7 +249,7 @@ a.actionButton {
   position: absolute;
   inset: 0 auto 0 0;
   width: 3px;
-  background: var(--accent);
+  background: var(--accent-fill);
   content: '';
 }
 

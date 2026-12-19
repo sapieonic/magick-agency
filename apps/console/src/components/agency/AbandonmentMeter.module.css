@@ -2,8 +2,8 @@
   The abandonment meter (`AbandonmentMeter.tsx`). The track and the ceiling line
   are the console's existing ceiling meter (`CampaignPerformance.module.css`
   `.meterTrack` / `.meterCeiling`); the fill is the Insights one (success, danger
-  when above the ceiling). Tokens only, from `packages/web-ui/src/global.css`, so it reads
-  in both themes. Everything is a `span` set to block: the read-only meter is drawn
+  when above the ceiling). Palette tokens only (`packages/web-ui/src/theme`, docs/theming.md),
+  so it reads in every palette and both themes. Everything is a `span` set to block: the read-only meter is drawn
   inside the Insights KPI's `sub`, which is itself a span.
 */
 
@@ -157,7 +157,7 @@
 }
 
 .meter[data-tone='target'] .fill {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 /* Over the target: amber, a warning that the brake is holding, not the pause limit's red. */

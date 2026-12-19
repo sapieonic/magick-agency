@@ -15,7 +15,7 @@
   gap: 0;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 3px;
 }
 
@@ -25,7 +25,7 @@
   gap: 6px;
   padding: 6px 14px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   font-size: 13px;
@@ -40,8 +40,8 @@
 }
 
 .pillActive {
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .dateRange {
@@ -58,8 +58,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--text-secondary);
-  /* Render the native picker chrome dark to match the app shell. */
-  color-scheme: dark;
+  /* The native picker's chrome follows the theme: `color-scheme` is inherited from the root,
+     which global.css sets per theme (a fixed `dark` here hid the picker's icon in light). */
 }
 
 .dateInput:focus {
@@ -94,7 +94,7 @@
 .clearBtn:hover {
   background: var(--danger-subtle);
   color: var(--danger);
-  border-color: rgba(245, 101, 101, 0.2);
+  border-color: var(--danger-border);
 }
 
 .error {

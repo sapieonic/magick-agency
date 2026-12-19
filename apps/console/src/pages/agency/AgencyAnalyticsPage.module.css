@@ -43,9 +43,9 @@
   flex-direction: column;
   gap: var(--space-3, 12px);
   padding: var(--space-4, 16px);
-  border: 1px solid var(--border-subtle, var(--border));
-  border-radius: var(--radius-lg, 12px);
-  background: var(--bg-secondary, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
 }
 
 .campaignHeader {
@@ -111,7 +111,7 @@
 .tab {
   padding: 6px 14px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;

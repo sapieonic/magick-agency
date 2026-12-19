@@ -38,7 +38,7 @@
 /* `unknown` is styled as muted text, NOT as a warning: "we couldn't check" is
    not a problem with the agent, and colouring it like one would send a
    supervisor after a fault of ours as if it were a fault of theirs. */
-.fact dd[data-tone='ok'] { color: var(--success, #16a34a); }
+.fact dd[data-tone='ok'] { color: var(--success); }
 .fact dd[data-tone='bad'] { color: var(--warning); }
 .fact dd[data-tone='unknown'] { color: var(--text-muted); }
 

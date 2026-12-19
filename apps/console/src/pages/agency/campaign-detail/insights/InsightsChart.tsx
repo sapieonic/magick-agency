@@ -123,9 +123,18 @@ export function InsightsChart({
               </g>
             );
           })}
+          {/* The bars are solid accent fill (3:1 on the card in every palette), so the ceiling and
+              the rate line, drawn over them, each sit on a halo of the card's ground to stay legible
+              where they cross a bar. */}
           {reference ? (
-            <line className={styles.ceiling} x1={PAD_LEFT} x2={width - padRight} y1={yLine(reference.value)} y2={yLine(reference.value)} data-testid="chart-reference" />
+            <>
+              <line className={styles.halo} x1={PAD_LEFT} x2={width - padRight} y1={yLine(reference.value)} y2={yLine(reference.value)} data-halo="" />
+              <line className={styles.ceiling} x1={PAD_LEFT} x2={width - padRight} y1={yLine(reference.value)} y2={yLine(reference.value)} data-testid="chart-reference" />
+            </>
           ) : null}
+          {segments.map((s) => (
+            <polyline key={`halo-${s}`} className={styles.halo} points={s} data-halo="" />
+          ))}
           {segments.map((s) => (
             <polyline key={s} className={styles.line} points={s} />
           ))}

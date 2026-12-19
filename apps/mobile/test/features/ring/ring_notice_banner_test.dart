@@ -16,7 +16,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          theme: buildTheme(AppTokens.light, Brightness.light),
+          theme: buildTheme(activePalette, Brightness.light),
           home: Scaffold(
             body: Consumer(
               builder: (context, ref, _) {

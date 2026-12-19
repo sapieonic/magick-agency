@@ -45,6 +45,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
+  /* The rows sit on the card, as every other table's do, not on the page. */
+  background: var(--bg-secondary);
 }
 
 .table table {

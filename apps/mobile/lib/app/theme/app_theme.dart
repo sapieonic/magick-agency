@@ -3,23 +3,43 @@ import 'package:flutter/services.dart';
 
 import 'tokens.dart';
 
-/// Builds the app's [ThemeData] for one token set.
+/// Builds the app's [ThemeData] for one palette and theme (`buildTheme(activePalette, …)`).
 ///
 /// Material components pick their colours from the [ColorScheme] derived
 /// here, so a stock `FilledButton` or `TextField` already looks like the
 /// product; screens only reach for [AppTokens] for the semantic colours
-/// Material has no slot for (ember, success, warning).
-ThemeData buildTheme(AppTokens t, Brightness brightness) {
+/// Material has no slot for (live, success, warning).
+///
+/// Material paints `primary` as a FILL (buttons, switches, checkboxes, the date picker's day), so
+/// it is [AppTokens.accentFill] with [AppTokens.onAccent]; where Material would draw `primary` as
+/// text or a line (a focused field's label and cursor, a selected list tile, today in the date
+/// picker) the theme names [AppTokens.accent] instead, as a palette's text blue can be lighter
+/// than its fill blue.
+///
+/// The palette's shape decides the rest: the radius scale ([AppPalette.radius]), and its
+/// elevation. A `glow` palette keeps Material's accent-tinted raised surfaces; `soft` and `flat`
+/// paint every surface its own colour (`surfaceTint` transparent), and a `flat` palette, with no
+/// shadow to lift anything, rules its fields' edges in [AppTokens.borderStrong].
+ThemeData buildTheme(AppPalette palette, Brightness brightness) {
+  final t = palette.tokens(brightness);
+  final flat = palette.elevation == PaletteElevation.flat;
+  final r = palette.radius;
+  final (rSm, rMd, rLg, rXl) = (r, r * 1.5, r * 2, r * 2.5);
   final scheme = ColorScheme(
     brightness: brightness,
-    primary: t.accent,
+    primary: t.accentFill,
     onPrimary: t.onAccent,
     primaryContainer: t.accentSubtle,
     onPrimaryContainer: t.textPrimary,
-    secondary: t.ember,
-    onSecondary: t.onAccent,
+    // Material's second voice is the palette's ink, opaque, with the page on it; its container a
+    // grey tray with ink. (Live's fill was here before: a 12% lime tint in a dark Newsprint, so a
+    // widget that defaulted to it drew a see-through fill.)
+    secondary: t.textPrimary,
+    onSecondary: t.bgPrimary,
+    secondaryContainer: t.bgTertiary,
+    onSecondaryContainer: t.textPrimary,
     error: t.dangerDeep,
-    onError: t.onAccent,
+    onError: t.onDanger,
     errorContainer: t.dangerSubtle,
     onErrorContainer: t.danger,
     surface: t.bgPrimary,
@@ -32,15 +52,20 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
     surfaceContainerHighest: t.bgElevated,
     outline: t.borderStrong,
     outlineVariant: t.border,
+    // Shadows are neutral black in every palette (the web's shadows are lists, not one colour).
     shadow: const Color(0xFF000000),
-    scrim: const Color(0xCC050508),
+    scrim: t.scrim,
     inverseSurface: t.textPrimary,
     onInverseSurface: t.bgPrimary,
     inversePrimary: t.accentHover,
+    surfaceTint: palette.elevation == PaletteElevation.glow ? t.accentFill : const Color(0x00000000),
   );
 
   final text = _textTheme(t);
-  final rounded = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md));
+  final rounded = RoundedRectangleBorder(borderRadius: BorderRadius.circular(rMd));
+  final fieldEdge = flat ? t.borderStrong : t.border;
+  OutlineInputBorder field(Color color, [double width = 1]) =>
+      OutlineInputBorder(borderRadius: BorderRadius.circular(rSm), borderSide: BorderSide(color: color, width: width));
   const minButton = Size(Space.touch, Space.touch);
 
   return ThemeData(
@@ -51,7 +76,7 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
     canvasColor: t.bgPrimary,
     fontFamily: Fonts.body,
     textTheme: text,
-    extensions: [t, if (brightness == Brightness.dark) StateTokens.dark else StateTokens.light],
+    extensions: [t, palette.states(brightness)],
     splashFactory: InkSparkle.splashFactory,
     materialTapTargetSize: MaterialTapTargetSize.padded,
     visualDensity: VisualDensity.standard,
@@ -71,7 +96,7 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(Radii.md),
+        borderRadius: BorderRadius.circular(rMd),
         side: BorderSide(color: t.border),
       ),
     ),
@@ -103,12 +128,35 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
       fillColor: t.bgSecondary,
       contentPadding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.md),
       labelStyle: TextStyle(color: t.textSecondary),
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith(
+        (s) => TextStyle(
+          color: s.contains(WidgetState.error)
+              ? t.danger
+              : s.contains(WidgetState.focused)
+                  ? t.accent
+                  : t.textSecondary,
+        ),
+      ),
       hintStyle: TextStyle(color: t.textMuted),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: t.border)),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: t.border)),
-      focusedBorder:
-          OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: t.accent, width: 1.5)),
-      errorBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.sm), borderSide: BorderSide(color: t.danger)),
+      // Material writes a field's error (its `errorText`, the over-limit counter, the error cursor)
+      // in `colorScheme.error`, which is the danger FILL ([AppTokens.dangerDeep]): too light a text
+      // on a sheet in some palettes. Error words take the danger TEXT colour.
+      errorStyle: TextStyle(color: t.danger),
+      border: field(fieldEdge),
+      enabledBorder: field(fieldEdge),
+      disabledBorder: field(t.border),
+      focusedBorder: field(t.accent, 1.5),
+      errorBorder: field(t.danger),
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: t.accent,
+      selectionColor: t.accent.withValues(alpha: 0.4),
+      selectionHandleColor: t.accent,
+    ),
+    listTileTheme: ListTileThemeData(selectedColor: t.accent),
+    datePickerTheme: DatePickerThemeData(
+      todayForegroundColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? t.onAccent : t.accent),
+      todayBorder: BorderSide(color: t.accent),
     ),
     chipTheme: ChipThemeData(
       backgroundColor: t.bgTertiary,
@@ -134,11 +182,14 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
       modalBackgroundColor: t.bgSecondary,
       showDragHandle: true,
       dragHandleColor: t.borderStrong,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(Radii.xl))),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(rXl))),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: t.bgSecondary,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.lg)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(rLg),
+        side: flat ? BorderSide(color: t.borderStrong) : BorderSide.none,
+      ),
       titleTextStyle: text.titleLarge,
       contentTextStyle: text.bodyMedium,
     ),
@@ -146,7 +197,7 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
       behavior: SnackBarBehavior.floating,
       backgroundColor: t.bgElevated,
       contentTextStyle: text.bodyMedium,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(rSm)),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: t.accent, linearTrackColor: t.bgTertiary),
     segmentedButtonTheme: SegmentedButtonThemeData(
@@ -158,6 +209,17 @@ ThemeData buildTheme(AppTokens t, Brightness brightness) {
         side: BorderSide(color: t.border),
       ),
     ),
+  );
+}
+
+/// A picker's `builder` (`showTimePicker(builder: errorTextAsDanger)`): Material's time picker
+/// writes "Enter a valid time" in `colorScheme.error`, the danger FILL, not through the field
+/// theme's `errorStyle`; under this its error words take the danger TEXT colour, as a field's do.
+Widget errorTextAsDanger(BuildContext context, Widget? child) {
+  final theme = Theme.of(context);
+  return Theme(
+    data: theme.copyWith(colorScheme: theme.colorScheme.copyWith(error: context.tokens.danger)),
+    child: child!,
   );
 }
 

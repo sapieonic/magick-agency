@@ -42,7 +42,11 @@ show `—` too (their printed counts are in the PR); a unit file it changed show
 printed that day, which also corrects an older stale count. So do the files its phase 2 added
 (2026-12-06, the counts in the PR); a file it changed keeps its earlier count. The files tenant
 access phase 1 (TA1–TA51, 2026-12-13) added show `—` (their printed counts are in the PR); a file it
-changed keeps its earlier count.
+changed keeps its earlier count. The files the palettes (B29, 2026-12-19) and Live floor's Call
+coming (LF42) added show the counts printed that day by Vitest, `node --test` and `flutter test`
+(Dart files too, unmarked); a TypeScript or tooling file they changed shows the count printed that
+day, which also corrects an older stale count, and a Dart file they changed keeps its earlier
+count, but for `station_contrast_test.dart`, re-counted as printed.
 
 For how the pieces fit together, read [`architecture.md`](architecture.md); for boundaries,
 [`seams.md`](seams.md).
@@ -974,7 +978,7 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/api/routes/helpers/parse-or-400.test.ts` | 4 |
 | `apps/server/test/unit/api/routes/helpers/path-params.test.ts` | 3 |
 | `apps/server/test/unit/api/routes/helpers/refusal.test.ts` (with `retryAfterSeconds`, `Retry-After` and `retry_after_seconds` after the message; mutation-checked) | 4 |
-| `apps/server/test/unit/api/routes/invites.routes.test.ts` (with the claim re-checking the claimant's listens, LS22 l, without waiting for it, LS22 w) | 141 |
+| `apps/server/test/unit/api/routes/invites.routes.test.ts` (with the claim re-checking the claimant's listens, LS22 l, without waiting for it, LS22 w) | 142 |
 | `apps/server/test/unit/api/routes/membership-fail-closed.test.ts` | 7 |
 | `apps/server/test/unit/api/routes/notification.routes.test.ts` | 14 |
 | `apps/server/test/unit/api/routes/phone-numbers-byoc-merge.test.ts` | 6 |
@@ -1237,7 +1241,7 @@ Files: `call-duration-limits.ts`, `env.ts`, `index.ts`, `load.ts`, `schema.ts`
 | `apps/server/test/unit/config/analysis-config.test.ts` (with `PLIVO_RECORDING_REDIRECT_HOSTS`, RC4: empty by default, a lower-cased list, and the refusals at load; the `anthropic` provider and the fallback provider, refused without a key or as the primary again; the Anthropic settings refused unless the primary or the fallback is `anthropic`) | 50 |
 | `apps/server/test/unit/config/blocks-disjoint.test.ts` | 2 |
 | `apps/server/test/unit/config/floor-sizing-defaults.test.ts` | 3 |
-| `apps/server/test/unit/config/config.test.ts` (with `agency.listen`) | 22 |
+| `apps/server/test/unit/config/config.test.ts` (with `agency.listen`; the mail accent's default, `DEFAULT_BRAND_ACCENT`) | 23 |
 | `apps/server/test/unit/config/db-session-config.test.ts` (`DB_*_TIMEOUT_MS`: off by default, the refusals, `dbSessionOptions`, each process's `application_name`) | 7 |
 | `apps/server/test/unit/config/open-questions-config.test.ts` | 38 |
 | `apps/server/test/unit/config/otel-config.test.ts` | 4 |
@@ -1459,7 +1463,7 @@ Files: `agency-campaign-completion.ts`, `agency-report-ready.ts`, `engine/audien
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/notifications/agency-campaign-completion.test.ts` | 45 |
+| `apps/server/test/unit/notifications/agency-campaign-completion.test.ts` (with the configured accent, `DEFAULT_BRAND_ACCENT` without one) | 47 |
 | `apps/server/test/unit/notifications/agency-campaign-unsubscribe.test.ts` | 8 |
 | `apps/server/test/unit/notifications/agency-report-ready.test.ts` | 13 |
 | `apps/server/test/unit/notifications/agent-invite.template.test.ts` | 29 |
@@ -1853,11 +1857,16 @@ Files: `README.md`, `dashboards/magick-agency-overview.json`, `scripts/metric-de
 
 `contracts-literals.mjs` regenerates `packages/contracts/fixtures/agent/literals.json`, the literal unions the agent app switches on (85 vocabularies, the inbound ones, `station_capabilities` and the agent station's (tile icons, number display, call-later sources, fact roles and types, script placeholders and AS19's fixed ones, My day's) included, and the numbers it says or acts on: the close codes, `help_expiry_ms`), and with `--check` fails when it is stale ([`mobile.md`](mobile.md), "Wire types").
 
-Files: `ci-scope.mjs`, `ci-scope.test.mjs`, `contracts-literals.mjs`, `release-please.test.mjs`, `test-env.ts`, `vitest-decorator-transform.ts`
+`palette-dart.mjs` generates the agent app's colours from the web palettes into
+`apps/mobile/lib/app/theme/palettes.g.dart` (the mapping, classic's overrides, the phone's contrast
+and opacity checks), and with `--check` fails when it is stale (B29, [`theming.md`](theming.md) §7).
+
+Files: `ci-scope.mjs`, `ci-scope.test.mjs`, `contracts-literals.mjs`, `palette-dart.mjs`, `palette-dart.test.mjs`, `release-please.test.mjs`, `test-env.ts`, `vitest-decorator-transform.ts`
 
 | Test file | Cases |
 |---|---|
-| `tooling/ci-scope.test.mjs` (`pnpm test:tooling`, node:test) | 20 |
+| `tooling/ci-scope.test.mjs` (`pnpm test:tooling`, node:test) | 21 |
+| `tooling/palette-dart.test.mjs` (node:test: colour parsing and contrast, the mapping, classic pinned to the app before B29, the one known shortfall, opacity, the native screens' copies, the Dart source) | 14 |
 | `tooling/release-please.test.mjs` (`pnpm test:release`, node:test) | 10 |
 
 ## `packages/contracts`
@@ -2269,12 +2278,20 @@ and, beside them, the vendors' own names that only super-admin's `operatorCarrie
 (`telephonyProviders.ts`), a bounded `allSettled`-style fan-out (`concurrency.ts`:
 `mapWithConcurrency`), the headers every API request carries (`clientHeaders.ts`: the originator and
 `X-Client: <originator>/<version>`, the server's log context), and the stylesheet both apps'
-`main.tsx` import (`global.css`: theme tokens, the agent station's state tokens (`--st-<state>`,
-`-ink`, `-soft`, `-deep` for start, ready, coming, oncall, happened, break, over, problem and quiet,
-plus `--st-go` and `--st-stop`; AS1, in both theme blocks, bands keeping their fills), base
-elements, `.toast-container`).
+`main.tsx` import (`global.css`: the non-colour tokens (fonts, layout sizes, the transition), the
+tricolour, base elements, `.toast-container`; no colour token since B29), and the palette system in
+`theme/` (B29, `docs/theming.md`): the token contract (`tokens.ts`: every colour token by purpose,
+grouped, the agent station's state tokens `--st-<state>`, `-ink`, `-soft`, `-deep` among them, AS1),
+one file per palette (`palettes/classic.ts`, `palettes/newsprint.ts`, plain data) and the registry
+(`palettes/index.ts`, `DEFAULT_PALETTE_ID`), the derived values (`derive.ts`: radius scale, accent
+glow, `withAlpha`, `shade`), the emitter (`css.ts`: `paletteCss`, `applyPalette`, which both apps'
+`main.tsx` call before the first render), exported as `@magick-agency/web-ui/theme`, and the
+pre-paint tags both apps' vite configs inline into `index.html` (`prepaint.ts`:
+`prepaintTags`, `@magick-agency/web-ui/theme/prepaint`). `testing/colourScan.ts`
+(`@magick-agency/web-ui/testing/colourScan`, test code only) is the colour-literal and fixed-radius
+scanner the three web guards share (`docs/theming.md` §3).
 
-Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `format.ts`, `global.css`, `telephonyProviders.ts`
+Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `format.ts`, `global.css`, `telephonyProviders.ts`, `theme/index.ts`, `theme/tokens.ts`, `theme/derive.ts`, `theme/css.ts`, `theme/prepaint.ts`, `theme/palettes/index.ts`, `theme/palettes/classic.ts`, `theme/palettes/newsprint.ts`, `testing/colourScan.ts`
 
 | Test file | Cases |
 |---|---|
@@ -2283,9 +2300,13 @@ Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `fo
 | `packages/web-ui/test/concurrency.test.ts` | 9 |
 | `packages/web-ui/test/errors.test.ts` | 21 |
 | `packages/web-ui/test/format.test.ts` | 50 |
+| `packages/web-ui/test/noColourLiterals.test.ts` (no colour literal or fixed corner of 4px or more outside the palettes, the allow-list exact both ways; the shared scanner's own cases) | 19 |
 | `packages/web-ui/test/noParentBrand.test.ts` | 4 |
 | `packages/web-ui/test/telephonyProviders.test.ts` | 12 |
-| `packages/web-ui/test/themeTokenParity.test.ts` | 4 |
+| `packages/web-ui/test/theme/palettes.test.ts` (every token in every palette and theme; AS1's band rules for every palette, classic's flow shortfalls listed; the registry; Newsprint's shape, series and Live floor's colours; plain data loaded by Node) | 37 |
+| `packages/web-ui/test/theme/css.test.ts` (the emitted CSS, the glow, `withAlpha`, `global.css`, `applyPalette`) | 26 |
+| `packages/web-ui/test/theme/contrast.test.ts` (the WCAG pairs per palette, classic's shortfalls exact; Newsprint none) | 3 |
+| `packages/web-ui/test/theme/prepaint.test.ts` (the inlined palette and the theme script) | 10 |
 
 ### `packages/web-ui/src/components/`
 
@@ -2392,14 +2413,18 @@ Files: `abandonClips.ts` (the account's abandon clips, docs/predictive.md PR16: 
 
 ### `apps/console/src/brand/`
 
-Brand pack loading and types (decision B17).
+Brand pack loading and types (decision B17), and the brand's overrides of the palette (B29: the
+pack names its `palette`; optional `colors` and `style` are written into `<style id="brand-accent">`
+after the palette's, `brandCss`), and `prepaint.ts`, the vite plugin that inlines the brand's palette
+and the theme script into `index.html` (`docs/theming.md` §6).
 
-Files: `index.ts`, `load-brand.ts`, `types.ts`
+Files: `index.ts`, `load-brand.ts`, `prepaint.ts`, `types.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/console/src/brand/index.test.ts` | 14 |
-| `apps/console/src/brand/load-brand.test.ts` | 37 |
+| `apps/console/src/__tests__/brand/prepaintPlugin.test.ts` (the brand's palette inlined; the page opening in the theme `ThemeContext` will render) | 2 |
+| `apps/console/src/brand/index.test.ts` | 19 |
+| `apps/console/src/brand/load-brand.test.ts` | 40 |
 
 ### `apps/console/src/components/`
 
@@ -2461,7 +2486,7 @@ Campaign setup's presentation pieces (CS, `docs/campaign-setup.md` §2), with no
 | `apps/console/src/__tests__/components/HoldToConfirmButton.test.tsx` | 44 |
 | `apps/console/src/__tests__/components/HomeRedirect.test.tsx` | 8 |
 | `apps/console/src/__tests__/components/InsightsHeadline.test.tsx` | ~26 |
-| `apps/console/src/__tests__/components/InsightsSections.test.tsx` | ~72 |
+| `apps/console/src/__tests__/components/InsightsSections.test.tsx` | 72 |
 | `apps/console/src/__tests__/components/MyContactsPanel.test.tsx` | 23 |
 | `apps/console/src/__tests__/components/NotesField.test.tsx` | 22 |
 | `apps/console/src/__tests__/components/PageDescription.test.tsx` | 3 |
@@ -2718,7 +2743,7 @@ Files: `CustomerWaitingPill.tsx` (+ `.module.css`), `Inbound.module.css`, `Inbou
 
 React contexts: auth, tenant, theme and the rest (the toast context is in `packages/web-ui`). `AuthContext.tsx`'s invite-credential flow is in `authInvite.ts` (`useInviteJoin`, `useInviteCredentialFlow`) and its 6-hour cap check in `useSessionWatchdog.ts`; the context API is unchanged. `UrlScopeContext.tsx` owns the browser history and the tenant/account scope its URL carries, in two contexts: the scope (`useUrlScope`; `useUrlHistory` where the real history is required) changes only with the tenant or account, the location (`useUrlLocation`, for `ScopedRouter`) on every navigation. Its `go` is the one way between scopes (`force: true` passes every navigation blocker: `TenantContext`'s move off an account taken away). It wraps its history's `push`, `replace` and `go` once with the navigation blockers (`utils/navigationBlockers.ts`) and holds Back and Forward in its one listener against the same stack, measuring each step from where the browser really is, so a second Back before the page is put back is undone too (`useUnsavedChangesGuard`). `TenantContext` requires that provider, adopts the URL's tenant and account, reloads the console at the new account's home on a switch (`utils/pageLoad.ts`; a tenant switch resolves the tenant's first account first and loads its scope), and falls back to the saved choice in `localStorage` only on an unscoped URL or one the viewer cannot open, which it never saves.
 
-Files: `AuthContext.tsx`, `FeatureFlagsContext.tsx`, `GovernanceContext.tsx`, `TenantAccessContext.tsx` (tenant access: `useTenantAccess`, docs/tenant-access.md §8.2), `TenantContext.tsx`, `ThemeContext.tsx`, `UrlScopeContext.tsx`, `authInvite.ts`, `useSessionWatchdog.ts`
+Files: `AuthContext.tsx`, `FeatureFlagsContext.tsx`, `GovernanceContext.tsx`, `TenantAccessContext.tsx` (tenant access: `useTenantAccess`, docs/tenant-access.md §8.2), `TenantContext.tsx`, `ThemeContext.tsx`, `UrlScopeContext.tsx`, `authInvite.ts`, `themeChoice.ts` (the theme's storage key and default, read by `ThemeContext` and the pre-paint), `useSessionWatchdog.ts`
 
 | Test file | Cases |
 |---|---|
@@ -2876,8 +2901,10 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AgentConsolePage.test.tsx` (one state, one screen; the keyboard path through a whole call; focus once per call; the hang-up, the refusal, the missed release, the queued break, 12 and 10) | 42 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.screens.test.tsx` (the redesign's screens the older files do not reach: Start of day's checks and 01b, Enter as the main action, My day from my-day and its fallback, the call-later list and Finish work's line, the tiles and follow-up, Save before a tile is picked, Save & take break, Which break?'s limits, read aloud and Speak a note, 04's card; 03 and 04 with typed facts, the call-later tag, the masked number and the script; 04 with AS19's chosen facts and "not given" in What to say; the supervisor's tile pictures drawn with the shared `TileIcon`) | 26 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.review.test.tsx` (the console station review's fixes: a refused break said on Which break? by its code, by Take break and by Save & take break, which then saves nothing; `E` `E` while a call rings and on a call; `A` and Need help on Start of day and 01b; the supervisor's hold after Save; 05d's red ring and banner; the call cut by the internet; 08's static spoken subtitle; `R`; the queued break's ✕ failing or finding the break started; Which break? closing for a call; Read aloud off a live call and stopped on a screen change; My calls masking from ⋮ More) | 24 |
-| `apps/console/src/__tests__/components/stationTimers.test.tsx` (02b's banner goes after 6 s on one timer and leaves none; the call-later list renders again only when a minute changes it) | 3 |
-| `apps/console/src/__tests__/components/stationContrast.test.ts` (05d's red ring on its white pill at 4.5:1 or more in both themes, from the tokens; the script's "not given" pill likewise, AS19 S10) | 2 |
+| `apps/console/src/__tests__/components/stationTimers.test.tsx` (02b's banner goes after 6 s on one timer and leaves none; the call-later list renders again only when a minute changes it; 07's break clock a quiet dash, marked empty, until the break's start is known) | 5 |
+| `apps/console/src/__tests__/components/stationContrast.test.ts` (05d's red ring on its white pill at 4.5:1 or more in both themes of every palette, from the tokens, each a plain hex; the script's "not given" pill likewise, AS19 S10) | 2 |
+| `apps/console/src/__tests__/components/stateColoursCss.test.ts` (one state, one colour, AS1, LF42: Live floor's chip dots, and the Agents tab, the occupancy bar, Insights' Now column and the handled-call cost taking the same token per state; chart bars and their swatches `accent-fill`) | 11 |
+| `apps/console/src/__tests__/components/templateSourceChipsCss.test.ts` (Review's section source chips told apart, the campaign's not in the template's accent, none in the live colour) | 3 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.floorAssist.test.tsx` (floor assist on the station, LF24–LF26: Need help offered, raised, cancelled, every refusal, restored from `ready.help`, answered and cleared only for its own `raised_at`; supervisor messages as text, announced politely, never taking focus, one at a time under the band with the rest counted and after the call controls in the DOM; the polite region never clobbered, the same words said again, one region through a move to an inbound call; no "cancelled" for an answered request; the break against its limit, 07 and 08; LF39's events: `surface` and `on_call` by the screen (a campaign call ringing, bridged, owing its outcome; inbound offered and connected), messages once per id) | 43 |
 | `apps/console/src/__tests__/pages/SoftphonePage.floorAssist.test.tsx` (LF39 (a): Need help and supervisors' messages on `/dialer/phone`, behind the flag: raise, cancel, answered, expired, restored on reconnect, refusals; messages once per id with `on_call`) | 13 |
 | `apps/console/src/__tests__/pages/useStationHelp.telemetry.test.tsx` (LF39 (c), through the real reducer: each Need help event once per request across reconnects, slow replies, a cancel won or lost, a failed raise, an older request's expiry before a new raise's reply; nothing for `session_ended`; no names or ids; frames in one render, the 60 s window and the press under a real clock offset; only the request's own failure refused, a token failure `network`) | 54 |
@@ -2926,9 +2953,9 @@ Files: `SoftphoneCallDetailPage.tsx`, `closeSoftphoneSession.ts`, `useSoftphoneS
 | Test file | Cases |
 |---|---|
 | `apps/console/src/__tests__/pages/SoftphoneSupervisor.test.tsx` (a soft-phone call's page) | 5 |
-| `apps/console/src/__tests__/pages/HomePage.test.tsx` (and a card's stale Pause or Resume reading the board at once; the grouped calling-hours Got it held per campaign across the filter; Needs you now and Campaigns in their scroll panes, every row and campaign counted) | 52 |
+| `apps/console/src/__tests__/pages/HomePage.test.tsx` (and a card's stale Pause or Resume reading the board at once; the grouped calling-hours Got it held per campaign across the filter; Needs you now and Campaigns in their scroll panes, every row and campaign counted) | 56 |
 | `apps/console/src/__tests__/pages/HomePage.assist.test.tsx` (Live floor's Phase 3: Need help's row, red card and chip, the chime once per new request, muted and without storage, Talk and Send reminder and each refusal; Need help raised with no call said as it was raised on the row and the card, I'm coming in one press from either and its refusal (BE-9); a dropped screen past 20 s a row, its card saying for how long (BE-11); Give to free agents previewed then committed, only the plan's receivers counted and named, never on pool, a stale preview confirmed again, nothing while the flags are off; Needs you now not re-rendered by a floor read that only moves the server clock, Listen on the latest one; `agency_supervisor_message_sent` with its `kind` for Talk, Send reminder and I'm coming, nothing on a refusal (LF39)) | 29 |
-| `apps/console/src/__tests__/pages/HomePage.floor.test.tsx` (Live floor's Phase 2: the cards ranked and filtered, Listen, Make available and its drawer read from each floor, Join coming soon and no Talk or Send reminder with floor assist off, the fallback, Retry after a refusal, the server's clock, breaks over the limit off the badge and their Got it, a break crossing the limit on its card and in Needs you now together, an equal read re-rendering no card, an open Need help read again re-rendering none, Agents working, Will pay, who paused) | 27 |
+| `apps/console/src/__tests__/pages/HomePage.floor.test.tsx` (Live floor's Phase 2: the cards ranked and filtered, Listen, Make available and its drawer read from each floor, Join coming soon and no Talk or Send reminder with floor assist off, the fallback, Retry after a refusal, the server's clock, breaks over the limit off the badge and their Got it, a break crossing the limit on its card and in Needs you now together, an equal read re-rendering no card, an open Need help read again re-rendering none, Agents working, Will pay, who paused; a call being put through as Call coming in its own colours and chip, the chip kept with nobody in it, LF42) | 29 |
 | `apps/console/src/__tests__/pages/FloorPane.test.tsx` (Live floor's two panes: the heading outside the scroll box, "N more below" counted and counting down as it scrolls, the reveal bringing the first hidden item to the top and focusing it or the box, less motion jumping) | 8 |
 | `apps/console/src/__tests__/pages/CallbacksPage.test.tsx` (the account's list: rows with no number, tabs and filter in the URL, Load more with each row once, a late answer dropped, empty (naming a campaign the board does not), error and refusal) | 13 |
 | `apps/console/src/__tests__/pages/InboundRecordings.test.tsx` | 11 |
@@ -2958,7 +2985,7 @@ Campaign setup's rules (CS, `docs/campaign-setup.md`), pure, in `campaignSetup/`
 | `apps/console/src/__tests__/utils/agencyActivityCopy.test.ts` | 110 |
 | `apps/console/src/__tests__/utils/agencyOutcomeDispositions.test.ts` | 27 |
 | `apps/console/src/__tests__/utils/agencyAgentCallerIdCopy.test.ts` | 7 |
-| `apps/console/src/__tests__/utils/agencyAgentFloor.test.ts` (and the long-break risk on the reason's limit, never on the soft phone, LF33) | 72 |
+| `apps/console/src/__tests__/utils/agencyAgentFloor.test.ts` (and the long-break risk on the reason's limit, never on the soft phone, LF33; `reserved` named "Call coming", LF42) | 73 |
 | `apps/console/src/__tests__/utils/agencyAgentPerformance.test.ts` | 73 |
 | `apps/console/src/__tests__/utils/agencyAssignmentCopy.test.ts` (with the agent's My customers words: never the server's sentence, no station jargon) | 24 |
 | `apps/console/src/__tests__/utils/agencyAssignmentOps.test.ts` | 21 |
@@ -3080,8 +3107,8 @@ Files: `audioTarget.ts`, `callFields.ts`, `callLabels.ts`, `callState.ts`, `fiel
 | `apps/console/src/__tests__/utils/softphoneRingback.test.ts` | 4 |
 | `apps/console/src/__tests__/utils/agencyHome.test.ts` | 55 |
 | `apps/console/src/__tests__/utils/homeAcks.test.ts` | 8 |
-| `apps/console/src/__tests__/utils/liveFloor.test.ts` | 26 |
-| `apps/console/src/__tests__/utils/liveFloorAgents.test.ts` (and Need help's rows, order and chip, break rows on the reason's limit, LF28, LF33) | 36 |
+| `apps/console/src/__tests__/utils/liveFloor.test.ts` (with a call being put through counted as Call coming, LF42) | 28 |
+| `apps/console/src/__tests__/utils/liveFloorAgents.test.ts` (and Need help's rows, order and chip, break rows on the reason's limit, LF28, LF33; Call coming's card, its line and clock, the agent still working, LF42) | 37 |
 | `apps/console/src/__tests__/utils/floorAssist.test.ts` (messages and their refusals, Send reminder's words, Need help's keys, the chime's setting without storage, its silence and one play at most waiting on a suspended context, the hand-off's offer and words (its receivers the plan's, not every free agent), the Callbacks page's words and paging, a campaign's link to it) | 26 |
 | `apps/console/src/__tests__/utils/campaignSettingsSections.test.ts` | 7 |
 | `apps/console/src/__tests__/utils/stationSettings.test.ts` (the station's campaign settings, AS6, AS9, AS19, BE-6, BE-8: read from the campaign, malformed as unset; the target's 1–2,000 and `null`; the mask; the script's keys per campaign, bounds by code point, 12 steps, the server's words for an unknown key, the trimmed payload, the caret insert and swapping a word; the facts' two-roles and hidden rules, the merge into the stored display, Text as no entry, the offered columns; a legacy card's pre-fill in the old card's order with its role columns as money and a date (R10, S9); the name and place guess (S1, S2); a new fact's unique name and key, Full and Half's key, one highlight first, the list's refusals, a phone-typed name or place refused (S3(e)); the changes counted, only changed settings sent, only changed ones judged) | 53 |
@@ -3104,6 +3131,7 @@ Scenario, flow, guard and setup tests that span several modules.
 | `apps/console/src/__tests__/branding/noAiVendor.test.ts` (no AI vendor or model name in shipped source) | 2 |
 | `apps/console/src/__tests__/branding/noParentBrand.test.ts` | 5 |
 | `apps/console/src/__tests__/client.test.ts` | 26 |
+| `apps/console/src/__tests__/colourLiterals.test.ts` (B29: no colour literal in shipped source but the allow-list, exact both ways with reasons; no fixed corner of 4px or more; scanned once per run) | 7 |
 | `apps/console/src/__tests__/devProxyPrefixes.test.ts` | 2 |
 | `apps/console/src/__tests__/registration/agency-login-registration.test.ts` | 13 |
 | `apps/console/src/__tests__/registration/analysis-profiles-registration.test.tsx` | 3 |
@@ -3116,10 +3144,15 @@ Scenario, flow, guard and setup tests that span several modules.
 
 App shell: `App.tsx`, `main.tsx` (imports `@magick-agency/web-ui/global.css`; applies the theme before the first render), `config.ts`, `brand.ts`, `theme.ts` (AS14: light unless the operator chose dark, the choice alone stored under `magick-agency-super-admin-theme-choice`, storage that throws read as no choice; `useTheme` behind the sidebar's Dark theme switch).
 
-Files: `App.tsx`, `brand.ts`, `config.ts`, `main.tsx`, `theme.ts`, `vite-env.d.ts`
+Also `prepaint.ts` (the vite plugin inlining `DEFAULT_PALETTE_ID`'s palette and the theme script into
+`index.html`, `docs/theming.md` §6) and `themeChoice.ts` (the theme's storage key and default, read
+by `theme.ts` and the pre-paint).
+
+Files: `App.tsx`, `brand.ts`, `config.ts`, `main.tsx`, `prepaint.ts`, `theme.ts`, `themeChoice.ts`, `vite-env.d.ts`
 
 | Test file | Cases |
 |---|---|
+| `apps/super-admin/src/__tests__/prepaint.test.ts` (the palette inlined; the script opening in `initialTheme()`'s theme for every stored state) | 2 |
 | `apps/super-admin/src/__tests__/theme.test.tsx` (AS14: light with no choice and nothing stored, the saved choice kept, an odd value or throwing storage as none, the sidebar switch turning dark on and off and saving each) | 5 |
 
 ### `apps/super-admin/src/api/`
@@ -3219,6 +3252,7 @@ Scenario, flow, guard and setup tests that span several modules.
 | `apps/super-admin/src/__tests__/App.test.tsx` | 4 |
 | `apps/super-admin/src/__tests__/branding/brandAssets.test.ts` | 5 |
 | `apps/super-admin/src/__tests__/branding/noParentBrand.test.ts` | 5 |
+| `apps/super-admin/src/__tests__/noColourLiterals.test.ts` (B29: no colour literal and no fixed corner of 4px or more; an empty allow-list) | 7 |
 | `apps/super-admin/src/__tests__/saStatus.test.ts` | 21 |
 
 ## `apps/report-renderer`
@@ -3366,18 +3400,20 @@ after it (`softphone_controller_test.dart` counts its `softphoneTest(` helper), 
 calls added or changed on 2026-11-10. The Kotlin tests of `agent_audio` and of the app's
 ring run from `apps/mobile/android` (`./gradlew :agent_audio:testDebugUnitTest`,
 `./gradlew :app:testDevDebugUnitTest`); CI runs both after the debug Android build. The files Mode B
-added (2026-11-12) are counted the same static way.
+added (2026-11-12) are counted the same static way. The files the palettes added (2026-12-19), and
+`station_contrast_test.dart`, show the count `flutter test` printed, unmarked.
 
 ### `apps/mobile/lib/` (`main.dart`, `app/`, `ui/`)
 
 Start-up (`main.dart`: client identity and Firebase, each failure logged and survived), the
 root widget, the router (the gate's redirect, then the station's, which holds a live or owed
 soft-phone call on its screen), the tab shell (the Phone tab at index 1 where the soft phone is
-available), the splash, theme tokens mirrored from `packages/web-ui` and the station's state colours
-(`StateTokens`, from `docs/agent-station/mockups/tokens.css`; light until the agent picks dark, AS14),
-and shared widgets.
+available), the splash, the theme (its colours generated from the web palettes into
+`app/theme/palettes.g.dart` by `tooling/palette-dart.mjs`, the station's state colours, `StateTokens`,
+among them; `palette.dart` picks the palette; light until the agent picks dark, AS14; B29,
+`docs/theming.md` §7), and shared widgets.
 
-Files: `main.dart`, `app/app.dart`, `app/providers.dart`, `app/router.dart`, `app/routes.dart`, `app/shell.dart` (`ShellContent`: a supervisor's message over the tab, one row while the keyboard is up, the test harnesses' shell using it too; `ShellBody`: each tab built with the `MediaQuery` the shell's `Scaffold` gives its body, so the keyboard is made room for once), `app/splash_screen.dart`, `app/theme/app_theme.dart`, `app/theme/tokens.dart`, `ui/primitives.dart`, `ui/keyboard.dart` (whether the on-screen keyboard is up, read from the window, over 100 dp; `RevealWhileTyping`, a note brought into view with its label and save status while typing (the line being typed alone when they cannot all fit), and `KeepTypingInView`, again when its scrolling column gets shorter)
+Files: `main.dart`, `app/app.dart`, `app/providers.dart`, `app/router.dart`, `app/routes.dart`, `app/shell.dart` (`ShellContent`: a supervisor's message over the tab, one row while the keyboard is up, the test harnesses' shell using it too; `ShellBody`: each tab built with the `MediaQuery` the shell's `Scaffold` gives its body, so the keyboard is made room for once), `app/splash_screen.dart`, `app/theme/app_theme.dart`, `app/theme/palette.dart`, `app/theme/palettes.g.dart` (generated), `app/theme/tokens.dart`, `ui/primitives.dart`, `ui/keyboard.dart` (whether the on-screen keyboard is up, read from the window, over 100 dp; `RevealWhileTyping`, a note brought into view with its label and save status while typing (the line being typed alone when they cannot all fit), and `KeepTypingInView`, again when its scrolling column gets shorter)
 
 | Test file | Cases |
 |---|---|
@@ -3386,6 +3422,8 @@ Files: `main.dart`, `app/app.dart`, `app/providers.dart`, `app/router.dart`, `ap
 | `apps/mobile/test/app/supervisor_message_banner_test.dart` (LF36: the banner above every tab and over a call, never a dialog; the sender and time, "Show N more messages" as a 48 dp button opening every queued message oldest first, each Dismiss by id, Dismiss all (a button's own flags, its label), the same button reading Show less, a new one joining the open list, closed again with one left; with no bound given at most a third of a 360×800 window, the list scrolling inside, 200% text open; each said once, one queued at mount too, nothing said again on a dismissal, opening or closing the list, both ways: announced where the platform takes it (iOS, no live region) and by the banner's one-pixel live region where it does not (Android, heard by the embedding's rule; the same words in a new message said again); plain text, 48 dp; a 500-character message at 200% text; focus: the one button keeps it opening and closing and says expanded, a dismissed message's focus to the next Dismiss else the one before, the list closing by itself keeps focus in the banner, with nothing in it focused nothing takes focus; each Dismiss names whose message; LF36 decided 2026-11-26: Dismiss all leaves "3 messages dismissed" and a 48 dp Undo (its label, said once, politely, both ways, not again as the keyboard moves, one row), Undo in the window bringing them back oldest first with the list open as it was and nothing said again (shut if a call arrived in the window), no Undo dismissing each by id through the seam when the window ends (6 s; 12 s with a screen reader) and not before, a message arriving in the window shown with Undo under it, both ways (Undo puts the others back before it; no Undo dismisses only the others), a second Dismiss all sending the first, the banner going sending one pending, focus to Undo and then the button from the keyboard and none taken by a tap; See all with the keyboard up (48 dp, its label, its words or "All 3", one row): the note lets go of focus, `TextInput.hide`, the list open once the keyboard is down, focus to the button when pressed from a keyboard, Undo's line one row with the keyboard up; the open list closing as a campaign call comes and as it connects and on an inbound offer, not for wrap-up or waiting, nothing dismissed, focus in the list to the button and never taken from elsewhere, not reopening after the keyboard; a message arriving while open scrolled into view (animated, at once with reduced motion, never under a finger), no focus moved, said once both ways) | 43 |
 | `apps/mobile/test/app/supervisor_message_room_test.dart` (LF36's room, in the real shell with the app's fonts: at most about a third of the room under the status bar (never under one 64 dp row), no overflow and a stated least height for the tab, on 360×640, 360×800 and 411×917 with and without a 300–330 dp keyboard, 800×360 with and without a 180 dp keyboard, 100% and 200% text, twenty messages or a 500-character one; one 64 dp row on any phone while the keyboard is up; no room for the list: no toggle, with the keyboard up standing up a 48 dp "See all N" inside the one row, none of its words cut short (the message keeping at least half the row beside it), on a phone on its side, keyboard up or down, "Turn your phone upright to see all N messages", words and not a button, the list there once upright; See all whole at 320, 360 and 411 dp × 100%, 150% and 200% text × 3 and 20 messages (no paragraph exceeding its lines, "See all N", "All N" or its icon alone, its label the whole sentence, 48 dp, one row, the message at least half the row); on its side with the keyboard up no See all and, upright later, the list still shut; See all pressed then turned on its side, the wish gone, upright again still shut; and in a short window standing up (split screen) "· N more messages"; the keyboard closing the open list on the testers' phone and opening it again as it goes; one message at 64 dp with no See all; Undo's line after Dismiss all within a third and one row with the keyboard up, its Undo 48 dp, on 360×640, 360×800 and 411×917 at 100% and 200%) | 47 |
 | `apps/mobile/test/app/splash_screen_test.dart` | ~2 |
+| `apps/mobile/test/app/theme_errors_test.dart` (a field's error and counter, and the time picker's under `errorTextAsDanger`, in `danger`, every palette and theme) | 6 |
+| `apps/mobile/test/app/colour_literals_test.dart` (the matcher both ways; no colour literal in `lib/` outside the theme but the Google "G") | 3 |
 | `apps/mobile/test/core/foundation_test.dart` | ~20 |
 
 ### `apps/mobile/lib/core/` (`api/`, `auth/`, `flags/`, `session/`, `telemetry/`, `env.dart`)
@@ -3737,7 +3775,7 @@ Files: `preflight/device_preflight_checks.dart`, `preflight/preflight_checks.dar
 | `apps/mobile/test/features/preflight/device_preflight_checks_test.dart` | ~15 |
 | `apps/mobile/test/features/preflight/preflight_screen_test.dart` (Start of day: the tiles, 01b's band, steps and fix where Start work was, Start work's press handed to the station; the join screens in the station's words, as the console's `StationJoinScreens`) | 22 |
 | `apps/mobile/test/features/station/station_a11y_test.dart` (Slide to end call: short slides, one fire, haptics, a call ending under it, none on Call coming, the screen reader's confirm; announcements; 200% text; the call-arrival and connect buzzes only while Me → Vibration is on, LF39) | 17 |
-| `apps/mobile/test/features/station/station_contrast_test.dart` (with every `StationTone`, light and dark: band ink, deep on card and tint, go and stop) | ~5 |
+| `apps/mobile/test/features/station/station_contrast_test.dart` (generated per palette in the registry and theme: the registry and the active palette, the radius scale, the one known shortfall still short; every label and solid ground opaque, status and live on their tints, the fills' labels, each `StationTone`'s band ink and deep on card and tint, go and stop) | 141 |
 | `apps/mobile/test/features/station/station_floor_assist_test.dart` (LF35, LF38: Need help in the top bar behind the flag, on every working screen (on calls only after an older server's `help_not_on_call`), asking, "Help asked · 0:42" ticking and cancelling, only the status a live region (never the ticking age), Cancel's semantics, open between calls without a new raise, the answer's notice as a live region and its dismiss, Need help pressed again after a message answered it, a refusal apart from the action error, 48 dp and its hint, 200% text; the break against its limit: left rounded up (never "0:00 left"), Break over in red-orange with how late, none without a limit or on a reserved code, 200% text; a supervisor's open list of messages over the station in the app's shell closing as a call comes and as it connects, not in wrap-up, nothing dismissed) | 22 |
 | `apps/mobile/test/features/station/station_copy_jargon_test.dart` (AS15, spec §6.6: every literal of `StationCopy`, `InboundCopy`, `FloorAssistCopy` and `PreflightCopy`, read from the source, and the soft phone's What happened? lines with the shared block and promise lines, say none of the jargon list in `test/support/station_jargon.dart`) | 6 |
 | `apps/mobile/test/features/station/station_dial_activity_test.dart` (Ready's "Dialling a customer…", the count line, ringing over No calls right now, stopped calls unchanged, the live region only while dialling, 200% text) | 7 |

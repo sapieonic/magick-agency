@@ -11,7 +11,7 @@
   border: 1px solid var(--border);
   border-left: 3px solid var(--warning);
   border-radius: var(--radius);
-  background: rgba(245, 166, 35, 0.06);
+  background: var(--warning-subtle);
   font-size: 12px;
   line-height: 1.6;
   color: var(--text-secondary);

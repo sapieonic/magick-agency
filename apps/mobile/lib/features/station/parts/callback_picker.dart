@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/theme/app_theme.dart' show errorTextAsDanger;
 import '../../../app/theme/tokens.dart';
 import '../../../core/station/station_view.dart';
 import '../logic/disposition_form.dart';
@@ -94,7 +95,7 @@ class CallbackPicker extends ConsumerWidget {
       context: context,
       initialTime: TimeOfDay.fromDateTime(start),
       helpText: StationCopy.callbackTimeHelp,
-      builder: guarded,
+      builder: (context, child) => errorTextAsDanger(context, guarded(context, child)),
     );
     // The wrap-up (and the form [onPick] fills) may be gone by now.
     if (time == null || !context.mounted || !scope(container.read(stationViewProvider))) return;

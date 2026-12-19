@@ -44,7 +44,7 @@ Future<void> showDncSheet(BuildContext context) async {
               FilledButton(
                 key: const Key('dnc-confirm'),
                 onPressed: () => Navigator.of(context).pop(true),
-                style: FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onAccent),
+                style: FilledButton.styleFrom(backgroundColor: t.dangerDeep, foregroundColor: t.onDanger),
                 child: const Text(SoftphoneCopy.dncConfirm),
               ),
               const SizedBox(height: Space.sm),

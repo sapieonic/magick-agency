@@ -84,7 +84,7 @@ Future<GoRouter> pumpShell(WidgetTester tester, ProviderContainer c, {String ini
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: c,
-      child: MaterialApp.router(theme: buildTheme(AppTokens.dark, Brightness.dark), routerConfig: router),
+      child: MaterialApp.router(theme: buildTheme(activePalette, Brightness.dark), routerConfig: router),
     ),
   );
   await tester.pumpAndSettle();

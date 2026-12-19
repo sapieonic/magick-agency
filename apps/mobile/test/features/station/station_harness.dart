@@ -450,12 +450,11 @@ Future<StationHarness> pumpStation(
   );
   addTearDown(router.dispose);
 
-  final tokens = brightness == Brightness.dark ? AppTokens.dark : AppTokens.light;
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp.router(
-        theme: buildTheme(tokens, brightness),
+        theme: buildTheme(activePalette, brightness),
         routerConfig: router,
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context)

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { envBoolean, type Env } from '../env.js';
 import { DEFAULT_RATE_LIMIT_USER_MAX } from '../../api/middleware/rate-limit-defaults.js';
 import { APNS_ENVIRONMENTS, parseApnsKey, parseFcmServiceAccount } from '../../notifications/push/credentials.js';
+import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email.layout.js';
 
 /**
  * Platform config: identity, tenancy, invites, super-admin, notifications.
@@ -51,12 +52,14 @@ const brandSchema = z.object({
   name: z.string().min(1).default('Magick Agency'),
   /**
    * `PLATFORM_BRAND_ACCENT`. Validated as a hex triplet: it goes straight into an
-   * inline `style` attribute AND a `bgcolor` of mail sent outside the tenant.
+   * inline `style` attribute AND a `bgcolor` of mail sent outside the tenant. Defaults to
+   * `DEFAULT_BRAND_ACCENT`, the one place the mail accent is written (it follows the default
+   * palette's light `accent-fill` by hand).
    */
   accent: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, 'PLATFORM_BRAND_ACCENT must be a #RRGGBB hex colour')
-    .default('#7c5cfc'),
+    .default(DEFAULT_BRAND_ACCENT),
   /** `PLATFORM_BRAND_LOGO_URL`. Optional — a wrong logo is worse than none. */
   logoUrl: z.string().url().optional(),
 });

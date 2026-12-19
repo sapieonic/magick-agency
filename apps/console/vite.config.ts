@@ -6,6 +6,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { loadBrandConfig, injectBrandName, injectBrandFavicon } from './src/brand/load-brand';
 import type { Brand } from './src/brand/types';
+import { prepaintPlugin } from './src/brand/prepaint';
 
 /*
  * Vite config: the TZ pin, the brand plugin and defines, and the
@@ -83,7 +84,7 @@ const API_PREFIXES = [
 ];
 
 export default defineConfig({
-  plugins: [react(), brandPlugin(brand)],
+  plugins: [react(), brandPlugin(brand), prepaintPlugin(brand)],
   // The active brand's optional static assets (`brands/<id>/public/`), served at
   // the site root: the default `magick-agency` pack ships its logo and favicon there.
   // A pack without the folder gets `false`, which turns public-dir copying off

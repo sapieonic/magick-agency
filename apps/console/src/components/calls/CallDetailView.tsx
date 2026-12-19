@@ -221,16 +221,21 @@ function toTranscriptEntries(entries: DialerTranscriptEntry[]): TranscriptSectio
   }));
 }
 
+/**
+ * A call record's status as a palette token (B29): the badge derives its tint from whatever it is
+ * given, so a palette switch re-colours these with no edit here. A call still going is `live` (what
+ * the platform is doing); one that ended reads as a status.
+ */
 const STATUS_COLOR_MAP: Record<string, string> = {
-  completed: '#3fcf9e',
-  failed: '#ef6b6b',
-  in_progress: '#7c5cfc',
-  ringing: '#56b8f0',
-  initiating: '#14b8a6',
-  no_answer: '#e8a63f',
-  busy: '#f97316',
-  unreachable: '#e8a63f',
-  canceled: '#6b6b84',
+  completed: 'var(--success)',
+  failed: 'var(--danger)',
+  in_progress: 'var(--live)',
+  ringing: 'var(--info)',
+  initiating: 'var(--info)',
+  no_answer: 'var(--warning)',
+  busy: 'var(--warning)',
+  unreachable: 'var(--warning)',
+  canceled: 'var(--text-muted)',
 };
 
 /** Statuses that mean the call did not complete normally — surface the error block. */

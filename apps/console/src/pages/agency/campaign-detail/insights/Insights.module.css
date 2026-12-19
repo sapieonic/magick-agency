@@ -1,6 +1,6 @@
 /*
-  The Insights tab. Built on the console's own tokens (`packages/web-ui/src/global.css`)
-  and the detail page's card language: one bordered surface per panel, a display
+  The Insights tab. Built on the palette tokens (`packages/web-ui/src/theme`,
+  docs/theming.md) and the detail page's card language: one bordered surface per panel, a display
   heading, a muted caption, tabular figures. Status colours (`--success`,
   `--warning`, `--danger`) mean good / watch / bad and nothing else.
 */
@@ -267,10 +267,6 @@
   height: 100%;
 }
 
-.segCompleted { background: var(--success); }
-.segExhausted { background: var(--orange); }
-.segSuppressed { background: var(--danger); }
-
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -294,6 +290,12 @@
   border-radius: 3px;
   background: var(--text-muted);
 }
+
+/* The roster's segments, in the bar and as its legend's swatches: after `.swatch`, which they
+   share a weight with, so a swatch takes its segment's colour rather than the grey default. */
+.segCompleted { background: var(--success); }
+.segExhausted { background: var(--orange); }
+.segSuppressed { background: var(--danger); }
 
 .funnel {
   display: flex;
@@ -323,14 +325,14 @@
 
 .funnelBar {
   height: 8px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-tertiary);
   overflow: hidden;
 }
 
 .funnelFill {
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .funnelRow[data-indent='true'] .funnelFill {
@@ -559,7 +561,7 @@
   display: inline-block;
   margin-left: 6px;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--warning-subtle);
   color: var(--warning);
   font-size: 11px;
@@ -575,11 +577,14 @@
   background: var(--text-muted);
 }
 
-.stateDot[data-state='on_call'] { background: var(--ember); }
-.stateDot[data-state='wrapup'] { background: var(--info); }
-.stateDot[data-state='available'],
-.stateDot[data-state='reserved'] { background: var(--success); }
+/* Live floor's state colours (AS1, LF42; `AgentFloor.module.css` says which). */
+.stateDot[data-state='on_call'] { background: var(--info); }
+.stateDot[data-state='wrapup'] { background: var(--accent-fill); }
+.stateDot[data-state='available'] { background: var(--success); }
+/* Call coming: the station's coming colour (st-coming, AS1, LF42). */
+.stateDot[data-state='reserved'] { background: var(--st-coming-deep); }
 .stateDot[data-state='break'] { background: var(--warning); }
+.stateDot[data-state='offline'] { background: var(--text-muted); }
 
 .success {
   color: var(--success);
@@ -628,13 +633,17 @@
   font-variant-numeric: tabular-nums;
 }
 
-.bar { fill: var(--accent); opacity: 0.6; }
-.line { fill: none; stroke: var(--ember); stroke-width: 2; }
-.dot { fill: var(--ember); }
+/* A bar is a fill: `--accent-fill`, as its legend swatch is, never the accent's text colour (the
+   two differ in Newsprint dark). Solid, so it clears 3:1 on the card in every palette; the line
+   and the ceiling over it each sit on a halo of the card's ground. */
+.bar { fill: var(--accent-fill); }
+.halo { fill: none; stroke: var(--bg-secondary); stroke-width: 5; stroke-linejoin: round; }
+.line { fill: none; stroke: var(--live); stroke-width: 2; }
+.dot { fill: var(--live); }
 .ceiling { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 4 3; }
 
-.swatchBar { background: var(--accent); opacity: 0.6; }
-.swatchLine { background: var(--ember); }
+.swatchBar { background: var(--accent-fill); }
+.swatchLine { background: var(--live); }
 .swatchCeiling { background: var(--danger); }
 
 .chartControls {
@@ -912,7 +921,7 @@
   display: flex;
   gap: 2px;
   height: 10px;
-  border-radius: 5px;
+  border-radius: calc(var(--radius) / 2);
   overflow: hidden;
 }
 
@@ -930,7 +939,7 @@
   padding: 0;
   list-style: none;
   font-size: 13px;
-  color: var(--text-secondary, var(--text-muted));
+  color: var(--text-secondary);
 }
 
 .typeStackLegend li {
@@ -940,7 +949,7 @@
 }
 
 .typeStackLegend strong {
-  color: var(--text-primary, inherit);
+  color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -954,7 +963,7 @@
 
 .typeStackSegment[data-type='dialler'],
 .typeStackSwatch[data-type='dialler'] {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .typeStackSegment[data-type='soft_phone'],
@@ -964,7 +973,7 @@
 
 .typeStackSegment[data-type='inbound'],
 .typeStackSwatch[data-type='inbound'] {
-  background: var(--success, #2f9e44);
+  background: var(--success);
 }
 
 /* A line of its own under a KPI's figure (the Predictive dialling panel: the count, the pause limit). */

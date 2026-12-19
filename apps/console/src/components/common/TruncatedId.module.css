@@ -11,7 +11,7 @@
   padding: 1px 4px;
   margin: -1px -4px;
   border: none;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: none;
   font: inherit;
   color: inherit;
@@ -19,11 +19,13 @@
 }
 
 .id:hover {
-  background: var(--color-surface-hover, rgba(127, 127, 127, 0.12));
+  /* A tint of the ink, not a ground token: it shows on whatever the cell sits on (a white card in
+     light, where the elevated ground is all but white too, or a hovered row in dark). */
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
 .id:focus-visible {
-  outline: 2px solid var(--color-focus, #4c8dff);
+  outline: 2px solid var(--border-focus);
   outline-offset: 1px;
 }
 
@@ -33,5 +35,5 @@
 
 .check {
   flex: none;
-  color: var(--color-success, #2e7d4f);
+  color: var(--success);
 }

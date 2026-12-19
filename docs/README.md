@@ -117,6 +117,12 @@ stops, and nothing resumes by itself on restore. Built and reviewed on the serve
 console, the console and the agent app. The notice level, a scheduled freeze, feature
 entitlements and an IP allow-list (phases 2–4) are not built ([`tenant-access.md`](tenant-access.md)).
 
+Palettes (2026-12-19, B29): every colour both web consoles and the agent app paint comes from one
+palette; Newsprint (black ink, white paper, one Klein blue, lime for live) is the default, Classic
+the old look kept for rollback. The app's colours are generated from the same files, guards refuse
+a colour literal in any of the four, and Live floor shows a ringing call as Call coming (LF42).
+Nothing has run on a real phone ([`theming.md`](theming.md), [`status.md`](status.md)).
+
 **Not done.** The launch (importing existing tenants and data, the DNC rollback mirror, dashboards).
 Agency's alert rules and dashboard are written (`grafana/`) but not applied to Grafana yet. The production image and compose file exist (`docker/`)
 but have not been verified end to end on a real host. `aws/terraform` provisions the S3 bucket and
@@ -143,9 +149,10 @@ Details and next steps: [`status.md`](status.md).
 | [`intent-and-plan.md`](intent-and-plan.md) | What it is for, the settled product decisions, why it is built this way, the delivery phases, invariants, out of scope |
 | [`architecture.md`](architecture.md) | How it is built: packages, server composition and start/stop order, the public API layer and internal handler instance, identity, dialer runtime, voice engine, analysis, DNC, audit, UIs, observability, tests, CI |
 | [`modules.md`](modules.md) | Every module and file group, what it does, and which test files cover it |
-| [`decisions.md`](decisions.md) | Every decision by ID: settled S1–S8, launch decisions, build decisions B1–B27, rulings Q1–Q9 and later rulings (inbound's are IB1–IB8, IQ1–IQ74 and Mode B's N1–N5; live call listening's LS1–LS22; tenant access's TA1–TA51, indexed there and in full in `tenant-access.md`), still open with owner |
+| [`decisions.md`](decisions.md) | Every decision by ID: settled S1–S8, launch decisions, build decisions B1–B29, rulings Q1–Q9 and later rulings (inbound's are IB1–IB8, IQ1–IQ74 and Mode B's N1–N5; live call listening's LS1–LS22; tenant access's TA1–TA51, indexed there and in full in `tenant-access.md`), still open with owner |
 | [`seams.md`](seams.md) | Where files go, module-area files and config keys, the cross-module seams, shared infrastructure |
 | [`mobile.md`](mobile.md) | The agent mobile app (`apps/mobile`, Flutter): V1 scope, the foreground rule and `device_away`, how it talks to the server and the station socket (`client=mobile`, `media=alaw8`, `caps=inbound`), the soft phone, Missed calls and inbound calls on the phone, ringing the phone while away (Mode B: the Android native ring, the ring channel, the iOS design), the app's structure, builds and releases, what is not verified |
+| [`theming.md`](theming.md) | Palettes and the colour token contract for both web UIs and the agent app (`packages/web-ui/src/theme/`): Newsprint (the default) and Classic, what stays outside them (report PDFs, the mail accent, the app's native screens), the guards, adding a palette and changing or rolling back the default, how a brand pack overrides one, the app's colours generated from them (§7), what is open (B29) |
 | [`softphone.md`](softphone.md) | The soft phone: manual calls outside pacing, the campaign tag, roster settlement, DNC and hours overrides, the switch from a campaign; Manas's rulings SP1–SP7 |
 | [`campaign-templates.md`](campaign-templates.md) | Campaign templates (designed 2026-11-21, rulings locked 2026-11-22, behind `agency_campaign_templates_enabled`): named templates at the organisation and at each account, New campaign filled in from the default chain section by section, each campaign keeping its own copy, the soft phone's outcomes following the account's default template; rulings CT1–CT23, the sections, the data model, the routes, the console, the build plan and its status |
 | [`customer-history.md`](customer-history.md) | Customer history: one phone number searched across the tenant's campaigns and the soft phone, and the calls the number made to us (inbound calls, CL39–CL42); decisions CH1–CH14, the number rule shared by console, server and app, the API (the number only in `POST` bodies, a short-lived search id), the summary and the timeline, visibility, audit and rate limit, the v2 key-column design |

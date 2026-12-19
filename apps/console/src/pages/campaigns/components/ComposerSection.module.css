@@ -1,6 +1,6 @@
 .section {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--bg-secondary);
   overflow: hidden;
 }

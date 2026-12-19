@@ -145,9 +145,9 @@
 .warning {
   margin: 0;
   padding: 9px 12px;
-  border: 1px solid var(--warning, var(--border-strong));
+  border: 1px solid var(--warning);
   border-radius: var(--radius);
-  background: var(--warning-subtle, var(--bg-tertiary));
+  background: var(--warning-subtle);
   color: var(--text-secondary);
   font-size: 12px;
   line-height: 1.6;

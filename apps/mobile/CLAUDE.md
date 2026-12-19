@@ -20,6 +20,7 @@ flutter test
 (cd packages/agency_wire && dart test)
 (cd packages/agent_audio && flutter test)
 node ../../tooling/contracts-literals.mjs --check
+node ../../tooling/palette-dart.mjs --check          # colours vs the web palettes (dart on PATH, Node 22.18+)
 flutter run --flavor dev --dart-define-from-file=env/dev.local.json   # Android; iOS has no flavours
 ```
 
@@ -41,7 +42,14 @@ flutter run --flavor dev --dart-define-from-file=env/dev.local.json   # Android;
   20 ms frame. Native audio lives in `packages/agent_audio` (Kotlin and Swift).
 - **Telemetry** (`lib/core/telemetry/`): logs and PostHog events are PII-masked, and event names
   match the console's (`apps/console/src/analytics/`).
-- Theme tokens in `lib/app/theme/` mirror `packages/web-ui/src/global.css` by hand.
+- **Colours are generated** from the web palettes (`packages/web-ui/src/theme/palettes`) into
+  `lib/app/theme/palettes.g.dart` by `node ../../tooling/palette-dart.mjs` (`--check` in CI);
+  never edit that file or write a colour literal (`test/app/colour_literals_test.dart` fails one
+  outside `lib/app/theme/`). `paletteId` in `lib/app/theme/palette.dart` picks the palette
+  (`--dart-define=PALETTE=<id>`). Fills use `accentFill`/`onAccent` and `liveFill`/`onLive`,
+  never the text colour; error words use `danger`. The native launch screens and the ring screen
+  (`RingCopy.kt`) keep hand copies of the default palette, checked by
+  `tooling/palette-dart.test.mjs`; see `docs/theming.md` §7.
 - Config is build-time only (`env/*.json`, no secrets). Personal copies go in
   `env/*.local.json` (git-ignored); never commit Firebase keys.
 - `pubspec.yaml` `version:` belongs to release-please (component `mobile`, `release-type: dart`);

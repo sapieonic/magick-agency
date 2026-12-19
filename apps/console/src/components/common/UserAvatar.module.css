@@ -4,8 +4,8 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  background: var(--gradient-purple);
-  color: #fff;
+  background: var(--accent-gradient);
+  color: var(--on-accent);
   font-weight: 600;
   overflow: hidden;
 }

@@ -71,7 +71,7 @@
 }
 
 .changePwBtn:hover {
-  color: var(--primary);
+  color: var(--accent);
 }
 
 .logoutBtn {
@@ -103,7 +103,7 @@
 .modalBackdrop {
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--scrim);
   backdrop-filter: blur(2px);
 }
 
@@ -145,7 +145,7 @@
   padding: 8px 12px;
   background: var(--danger-subtle);
   border-radius: var(--radius);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
 }
 
 .successMsg {
@@ -206,7 +206,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--scrim);
     z-index: 90;
     backdrop-filter: blur(2px);
   }

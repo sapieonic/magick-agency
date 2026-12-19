@@ -58,7 +58,7 @@
 
 .scopeCardActive {
   border-color: var(--accent);
-  background: linear-gradient(135deg, rgba(124, 92, 252, 0.14), rgba(20, 184, 166, 0.07));
+  background: var(--accent-subtle);
 }
 
 .scopeTitle {
@@ -93,6 +93,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
+  /* The rows sit on the card, as every other table's do, not on the page. */
+  background: var(--bg-secondary);
 }
 
 .table table {

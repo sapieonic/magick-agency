@@ -293,12 +293,12 @@ describe('the campaign cards', () => {
 });
 
 describe('the agents', () => {
-  it('counts each state across the shown campaigns, a call being connected as on a call', () => {
+  it('counts each state across the shown campaigns, a call being put through as Call coming (LF42)', () => {
     const chips = agentChips([
       read('c1', { stats: stats({ agents_live: 6, agents_by_state: { offline: 1, available: 2, reserved: 1, on_call: 2, wrapup: 1, break: 0 } }) }),
       read('c2', { stats: stats({ agents_live: 3, agents_by_state: { offline: 0, available: 0, reserved: 0, on_call: 1, wrapup: 0, break: 2 } }) }),
     ]);
-    expect(chips).toEqual({ total: 9, counts: { on_call: 4, available: 2, wrapup: 1, break: 2 }, partial: false });
+    expect(chips).toEqual({ total: 9, counts: { on_call: 3, coming: 1, available: 2, wrapup: 1, break: 2 }, partial: false });
   });
 
   it('says the chips are partial when a campaign’s states are not known', () => {
@@ -308,7 +308,7 @@ describe('the agents', () => {
   });
 
   it('calls wrap-up "Choosing outcome" on Live floor only: the campaign floor keeps its words', () => {
-    expect(AGENT_CHIPS.map((c) => c.label)).toEqual(['On a call', 'Ready', 'Choosing outcome', 'Break']);
+    expect(AGENT_CHIPS.map((c) => c.label)).toEqual(['On a call', 'Call coming', 'Ready', 'Choosing outcome', 'Break']);
     expect(CHOOSING_OUTCOME_LABEL).toBe('Choosing outcome');
     expect(AGENCY_FLOOR_STATE_LABELS.wrapup).not.toBe(CHOOSING_OUTCOME_LABEL);
   });

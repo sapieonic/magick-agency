@@ -1,257 +1,39 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
 
+/* ── Tokens ─────────────────────────────────────────────────────────────────────
+   Colour tokens are not defined here. They come from the active palette
+   (`src/theme/`, B29, docs/theming.md), inlined into each app's `index.html` as
+   `<style id="palette">` at build time (`theme/prepaint.ts`; `main.tsx`'s
+   `applyPalette` keeps it): `:root` is the dark theme and
+   `[data-theme='light']` the light one, with the radius scale, the shadows and the
+   accent glow. A brand pack's overrides (`<style id="brand-accent">`, the console's
+   `src/brand/`) come after it.
+
+   What stays here is what no palette changes: the fonts, the layout sizes, the
+   transition curve, `color-scheme`, and the India tricolour. */
 :root {
   color-scheme: dark;
-  /* Neutral ladder. Lifted off pure black (#0a0a0f crushed to black on OLED, so
-     the first elevation step was invisible) and de-tinted — blue now leads red
-     by ~5 rather than ~14, leaving the brand accent as the only saturated thing
-     on screen. Steps are perceptually even so hierarchy reads without borders. */
-  --bg-primary: #0c0c11;
-  --bg-secondary: #131318;
-  --bg-tertiary: #1a1a21;
-  --bg-elevated: #212128;
-  /* Text ramp. Primary steps back from near-white (pure white on a dark base is
-     fatiguing over a long session); secondary and muted lose their violet cast
-     and gain contrast. --text-muted is the most-used token in the app (hints,
-     meta, secondary chrome), so lifting it was the single biggest legibility
-     win; form labels moved off it entirely, onto --text-secondary. */
-  --text-primary: #f1f1f5;
-  --text-secondary: #b4b4c2;
-  --text-muted: #8a8a9c;
-  --accent: #7c5cfc;
-  --accent-hover: #9b82ff;
-  --accent-subtle: rgba(124, 92, 252, 0.12);
-  --accent-glow: rgba(124, 92, 252, 0.25);
-
-  /* ── Ember ────────────────────────────────────────────────────────────────
-     A second, FIXED, brand-independent hue beside the accent.
-
-     `--accent` is injected per brand at build time (brands/<name>/brand.config
-     .json -> __BRAND__ -> derived in src/brand/index.ts), so it cannot be turned
-     orange without turning every whitelabel orange. Ember is the way round that:
-
-       Ember colours what the platform is DOING, never what it is CALLED.
-
-     So it gets only what is literally in motion — live indicators, progress
-     fills, ONE primary action per page, the primary chart series. The mark, the
-     wordmark, nav, avatars, links, labels and tabs all stay on `--accent`; every
-     status, validation and error surface stays on `--danger` / `--warning`.
-
-     That last rule is load-bearing, because the hues are close: ember sits at
-     50deg and `--warning` at 75deg, the narrowest pair in the palette, so hue
-     alone will not separate them at badge size. What does: EMBER ALWAYS MOVES,
-     WARNING NEVER DOES. A pulsing dot is ember; a static triangle is warning.
-     Widening the gap by pushing warning toward yellow was tried and rejected —
-     it drops light-theme warning to 3.37:1, under AA.
-
-     BUT MOTION IS NOT ALWAYS AVAILABLE, and the rule above must not be read as
-     if it were. The reduced-motion block at the foot of this file is a global
-     `*` kill-switch, so for a reader who prefers reduced motion NOTHING moves,
-     the separator collapses, and ember and warning are left 25deg apart with no
-     other distinction. That is the whole of the difference between "in flight"
-     and "needs your attention", removed by an OS setting.
-
-     So an ember indicator owes a STATIC signal too. `LiveDot`
-     (src/components/common/) is the shared answer: its halo stops animating
-     under reduced motion and becomes a persistent ring, so a still
-     dot-inside-a-ring stays distinct from a plain warning dot with no motion at
-     all. `AgentConsolePage.module.css` and `StateRail.module.css` had already
-     arrived at the same principle for their own indicators — reduced motion is
-     not no signal. Anything hand-rolling an ember indicator instead of using
-     `LiveDot` inherits this obligation.
-
-     Measured, not eyeballed: #fa8231 is oklch(0.730 0.171 50) and reads 7.32:1
-     on `--bg-secondary`, so it is the more legible of the two brand hues
-     (`--accent-hover` manages 6.20).
-
-     NOT to be confused with `--orange` below. That one is a CHART SERIES colour
-     used positionally beside `--pink` / `--teal`, and the two land inches apart
-     inside a chart card — keeping them separate is what keeps "orange the
-     series" and "orange the signal" tellable apart. */
-  --ember: #fa8231;
-  --ember-hover: #ffa251;
-  --ember-deep: #c65100;
-  --ember-subtle: rgba(250, 130, 49, 0.13);
-  --ember-faint: rgba(250, 130, 49, 0.06);
-  --ember-glow: rgba(250, 130, 49, 0.5);
-  --gradient-ember: linear-gradient(135deg, #c65100, #fa8231);
-  /* The ember button fill is NOT `--gradient-ember`, and the difference is a
-     contrast one. `--ember` is tuned to be legible AS TEXT on a dark ground
-     (7.32:1), which is exactly what makes it a poor GROUND for white text —
-     white on #fa8231 is 2.53:1. So the button runs across the dark half of the
-     ramp instead: both stops clear AA with a white label (6.72:1 and 4.59:1).
-     For scale, the violet primary button this sits beside manages 2.73:1, so
-     this is the more legible of the two rather than a concession. */
-  --button-ember-bg: linear-gradient(135deg, #9c3f00, #c65100);
-  /* Semantics are luminance-matched to each other: previously mint success read
-     far brighter than red danger, so a row of status badges ranked itself by
-     hue instead of by meaning. */
-  --success: #3fcf9e;
-  --success-subtle: rgba(63, 207, 158, 0.12);
-  --warning: #e8a63f;
-  --warning-subtle: rgba(232, 166, 63, 0.12);
-  --danger: #ef6b6b;
-  --danger-hover: #e05252;
-  --danger-subtle: rgba(239, 107, 107, 0.12);
-  --danger-border: rgba(239, 107, 107, 0.22);
-  --info: #56b8f0;
-  --info-subtle: rgba(86, 184, 240, 0.12);
-  --teal: #14b8a6;
-  --pink: #ec4899;
-  --orange: #f97316;
-  /* India tricolour. Dark white is paper on near-black; light white is a
-     step below card white so the middle band doesn't vanish into
-     `--bg-primary` / `--bg-secondary`. */
+  /* India tricolour. Not palette data: a flag's colours are not a matter of theme.
+     Dark white is paper on near-black; light white is a step below card white so
+     the middle band does not vanish into the page or a card. */
   --tricolor-saffron: #ff9933;
   --tricolor-white: #f4f4f4;
   --tricolor-green: #138808;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-light: rgba(255, 255, 255, 0.045);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --border-focus: rgba(124, 92, 252, 0.5);
-  --radius: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
-  --radius-2xl: 20px;
   --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', monospace;
   --sidebar-width: 240px;
   --sidebar-width-collapsed: 68px;
   --topbar-height: 56px;
-  /* Two-layer shadows — a tight contact shadow plus a wide, offset ambient.
-     A single soft blur reads as fog; the contact layer is what makes a surface
-     look like it is resting on the page rather than floating over it. */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 2px 4px rgba(0, 0, 0, 0.3), 0 8px 20px -6px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 4px 8px rgba(0, 0, 0, 0.3), 0 20px 40px -12px rgba(0, 0, 0, 0.55);
-  /* Fallbacks only — the real values are derived per brand in src/brand/index.ts. */
-  --shadow-glow: 0 4px 14px -6px rgba(124, 92, 252, 0.45);
-  --shadow-glow-strong: 0 8px 22px -6px rgba(124, 92, 252, 0.55);
   /* Slightly quicker and more decelerated than the stock Material curve, which
      made colour changes feel sluggish. (A separate longer `--transition-surface`
      was tried and dropped: nothing consumed it, and retiming every moving
      surface is a bigger change than a palette pass should carry.) */
   --transition: 140ms cubic-bezier(0.2, 0, 0, 1);
-  --gradient-purple: linear-gradient(135deg, #7c5cfc, #b982ff);
-  /* Primary-button fill. Defaults to the accent gradient; the brand's
-     `style.flatButtons` overrides this to a solid accent. */
-  --button-primary-bg: var(--gradient-purple);
-  --gradient-teal: linear-gradient(135deg, #14b8a6, #22d3ee);
-  /* Announcements' channel identity. Lives here rather than in the one module
-     that uses it so the theme-parity test can see both halves — a themed value
-     defined inside a CSS Module is invisible to that guard, which is exactly the
-     kind of thing that later rots in one theme only. */
-  --gradient-pink: linear-gradient(135deg, #ec4899, #f472b6);
-  --gradient-warm: linear-gradient(135deg, #f97316, #ef6b6b);
-  --gradient-blue: linear-gradient(135deg, #3b82f6, #8b5cf6);
-  /* Accent-only. The teal second stop made this wash a second brand hue
-     competing with the accent — and it did not follow whitelabel accents. */
-  --gradient-surface: linear-gradient(135deg, rgba(124, 92, 252, 0.06), transparent 70%);
-  /* Agent station state colours (AS1, docs/agent-station/design-spec.md §1). One state, one
-     colour, on console and phone. --st-<state> fills the full-width band, -ink is text on it,
-     -soft a pale tint for tiles and chips, -deep that colour as text on the page. The band and
-     its ink are the same in both themes (a band is read from across the floor); the tint and the
-     text colour follow the theme. --st-go / --st-stop: go-forward and stop buttons. */
-  --st-start: #2d3047; --st-start-ink: #ffffff; --st-start-soft: #23253a; --st-start-deep: #c9cbe0;
-  --st-ready: #077461; --st-ready-ink: #ffffff; --st-ready-soft: #0e2b26; --st-ready-deep: #3fcf9e;
-  --st-coming: #0a6fae; --st-coming-ink: #ffffff; --st-coming-soft: #0d2636; --st-coming-deep: #56b8f0;
-  --st-oncall: #1d4fb8; --st-oncall-ink: #ffffff; --st-oncall-soft: #131f3d; --st-oncall-deep: #8fb0ff;
-  --st-happened: #6a4de4; --st-happened-ink: #ffffff; --st-happened-soft: #1f1a3a; --st-happened-deep: #b9a8ff;
-  --st-break: #f0b548; --st-break-ink: #2e1d00; --st-break-soft: #32270f; --st-break-deep: #e8a63f;
-  --st-over: #c2410c; --st-over-ink: #ffffff; --st-over-soft: #36190c; --st-over-deep: #ff9a6b;
-  --st-problem: #be3440; --st-problem-ink: #ffffff; --st-problem-soft: #371418; --st-problem-deep: #ef6b6b;
-  --st-quiet: #4a5165; --st-quiet-ink: #ffffff; --st-quiet-soft: #1f2128; --st-quiet-deep: #b4b4c2;
-  --st-go: #077461; --st-go-shadow: #05574a;
-  --st-stop: #be3440; --st-stop-shadow: #942631;
-  --st-break-shadow: #c98f22;
 }
 
 [data-theme='light'] {
   color-scheme: light;
-  /* De-blued: #f3f5fb / #e9edf6 read as cold paper. These sit near-neutral so
-     white cards separate by shadow rather than by hue. */
-  --bg-primary: #f5f6f8;
-  --bg-secondary: #ffffff;
-  --bg-tertiary: #ebecf0;
-  --bg-elevated: #fafafc;
-  --text-primary: #17172b;
-  --text-secondary: #4a5165;
-  --text-muted: #697084;
-  --accent: #6a4de4;
-  --accent-hover: #5a40ce;
-  --accent-subtle: rgba(106, 77, 228, 0.1);
-  --accent-glow: rgba(106, 77, 228, 0.14);
-
-  /* Ember, light. A bright orange fails AA on white, so light ember is a burnt
-     orange rather than the dark board's hue: #bd4f05 is oklch(0.563 0.158 45)
-     and measures 4.90:1 on white and 4.53:1 on `--bg-primary` — both clear AA.
-     `--ember-deep` goes *lighter* than the base here rather than darker, so the
-     gradient still runs dark -> light in the same direction as it does in dark
-     theme. The usage rule lives on the `:root` block; it is identical here. */
-  --ember: #bd4f05;
-  --ember-hover: #a33f04;
-  --ember-deep: #cf6117;
-  --ember-subtle: rgba(189, 79, 5, 0.1);
-  --ember-faint: rgba(189, 79, 5, 0.05);
-  --ember-glow: rgba(189, 79, 5, 0.34);
-  --gradient-ember: linear-gradient(135deg, #cf6117, #bd4f05);
-  /* Light theme, same rule, the other side of the ramp: #a33f04 -> #bd4f05 is
-     6.42:1 and 4.90:1 with a white label. The mockup's lighter #cf6117 stop
-     measures 3.91:1 and is deliberately not used here. */
-  --button-ember-bg: linear-gradient(135deg, #a33f04, #bd4f05);
-  /* Luminance-matched against white: #0ea5e9 was too light to read and
-     #dc3545 too dark, so info whispered while danger shouted. */
-  --success: #0f9b80;
-  --success-subtle: rgba(15, 155, 128, 0.1);
-  --warning: #b8801c;
-  --warning-subtle: rgba(184, 128, 28, 0.1);
-  /* Kept at >=4.5:1 on white (4.67). An earlier softening to #d64550 measured
-     4.35 and quietly dropped danger below AA — the most-used semantic in the
-     app, so the softening is not worth the contrast. */
-  --danger: #d03f4b;
-  --danger-hover: #bf3742;
-  --danger-subtle: rgba(208, 63, 75, 0.09);
-  --danger-border: rgba(208, 63, 75, 0.22);
-  --info: #0b8fd4;
-  --info-subtle: rgba(11, 143, 212, 0.1);
-  --teal: #0d9488;
-  --pink: #db2777;
-  --orange: #ea580c;
   --tricolor-white: #cfd1d8;
-  --border: rgba(84, 94, 126, 0.16);
-  --border-light: rgba(84, 94, 126, 0.08);
-  --border-strong: rgba(84, 94, 126, 0.24);
-  --border-focus: rgba(106, 77, 228, 0.36);
-  /* Contact + ambient, same as dark. The old single wide blur with no contact
-     layer left cards looking pasted onto the page. */
-  --shadow-sm: 0 1px 2px rgba(28, 35, 60, 0.06), 0 2px 8px rgba(28, 35, 60, 0.04);
-  --shadow-md: 0 2px 6px rgba(28, 35, 60, 0.06), 0 12px 28px -8px rgba(28, 35, 60, 0.1);
-  --shadow-lg: 0 4px 10px rgba(28, 35, 60, 0.06), 0 24px 56px -16px rgba(28, 35, 60, 0.14);
-  --shadow-glow: 0 2px 6px -2px rgba(106, 77, 228, 0.28), 0 12px 24px -14px rgba(106, 77, 228, 0.34);
-  --shadow-glow-strong: 0 3px 8px -2px rgba(106, 77, 228, 0.34), 0 16px 32px -14px rgba(106, 77, 228, 0.42);
-  --gradient-purple: linear-gradient(135deg, #7255ea, #9a7cff);
-  --gradient-teal: linear-gradient(135deg, #149f95, #4fc9d5);
-  --gradient-pink: linear-gradient(135deg, #db2777, #f0609b);
-  --gradient-warm: linear-gradient(135deg, #ef7c35, #ef6684);
-  --gradient-blue: linear-gradient(135deg, #3a6df0, #8666ef);
-  --gradient-surface: linear-gradient(135deg, rgba(106, 77, 228, 0.05), transparent 70%);
-  /* Agent station state colours (AS1, docs/agent-station/design-spec.md §1). One state, one
-     colour, on console and phone. --st-<state> fills the full-width band, -ink is text on it,
-     -soft a pale tint for tiles and chips, -deep that colour as text on the page. The band and
-     its ink are the same in both themes (a band is read from across the floor); the tint and the
-     text colour follow the theme. --st-go / --st-stop: go-forward and stop buttons. */
-  --st-start: #2d3047; --st-start-ink: #ffffff; --st-start-soft: #eceef4; --st-start-deep: #2d3047;
-  --st-ready: #077461; --st-ready-ink: #ffffff; --st-ready-soft: #e1f4ef; --st-ready-deep: #06614f;
-  --st-coming: #0a6fae; --st-coming-ink: #ffffff; --st-coming-soft: #e2f1fb; --st-coming-deep: #085c91;
-  --st-oncall: #1d4fb8; --st-oncall-ink: #ffffff; --st-oncall-soft: #e6edfb; --st-oncall-deep: #1a45a0;
-  --st-happened: #6a4de4; --st-happened-ink: #ffffff; --st-happened-soft: #efebfd; --st-happened-deep: #5a40ce;
-  --st-break: #f0b548; --st-break-ink: #2e1d00; --st-break-soft: #fdf3dc; --st-break-deep: #7a4f06;
-  --st-over: #c2410c; --st-over-ink: #ffffff; --st-over-soft: #fde9df; --st-over-deep: #a33608;
-  --st-problem: #be3440; --st-problem-ink: #ffffff; --st-problem-soft: #fbe6e8; --st-problem-deep: #a82a36;
-  --st-quiet: #4a5165; --st-quiet-ink: #ffffff; --st-quiet-soft: #eceef2; --st-quiet-deep: #3d4356;
-  --st-go: #077461; --st-go-shadow: #05574a;
-  --st-stop: #be3440; --st-stop-shadow: #942631;
-  --st-break-shadow: #c98f22;
 }
 
 *,
@@ -266,25 +48,17 @@ html, body, #root {
   height: 100%;
 }
 
+/* `--page-wash` is the palette's image over the page colour: `none` for a plain
+   page, a faint accent wash in classic's light theme. */
 body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  background: var(--bg-primary);
+  background: var(--page-wash), var(--bg-primary);
+  background-attachment: fixed;
   color: var(--text-primary);
   line-height: 1.6;
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-/* A single, very faint accent wash from the top. The previous three-layer
-   purple + teal radial gradient was a landing-page gesture: it tinted every
-   page, fought the brand accent on whitelabels, and shifted the perceived
-   colour of any card laid over it. */
-[data-theme='light'] body {
-  background:
-    radial-gradient(120% 50% at 50% 0%, rgba(106, 77, 228, 0.045), transparent 70%),
-    var(--bg-primary);
-  background-attachment: fixed;
 }
 
 input, textarea, select, button {
@@ -307,11 +81,22 @@ input:where(:not([type='checkbox'], [type='radio'])), textarea, select {
   transition: border-color var(--transition), box-shadow var(--transition);
 }
 
+/* In light theme a field is the card colour (white paper) on the page, not the
+   page colour. The selector stays (0,1,1) on purpose: modules that restyle a
+   select in light theme already outweigh it (see Pagination.module.css). */
 [data-theme='light'] input:where(:not([type='checkbox'], [type='radio'])),
 [data-theme='light'] textarea,
 [data-theme='light'] select {
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  background-color: var(--bg-secondary);
+}
+
+/* A heavier rule under the pointer. Written to weigh (0,0,1), no more than the
+   bare field rule above (which it follows, so it wins), so any module's own
+   border, an invalid state's included, still outweighs it. */
+input:where(:not([type='checkbox'], [type='radio'])):where(:hover:not(:disabled, :focus)),
+textarea:where(:hover:not(:disabled, :focus)),
+select:where(:hover:not(:disabled, :focus)) {
+  border-color: var(--border-strong);
 }
 
 input::placeholder, textarea::placeholder {
@@ -362,7 +147,9 @@ input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, sele
   margin: 0;
   padding: 0;
   border: 1.5px solid var(--border-strong);
-  border-radius: 5px;
+  /* 5px in classic (radius 8), 2.5px in Newsprint (radius 4): the box follows the
+     palette's corners rather than one of its own. */
+  border-radius: calc(var(--radius) * 0.625);
   background-color: var(--bg-primary);
   background-repeat: no-repeat;
   background-position: center;
@@ -380,22 +167,36 @@ input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, sele
   border-color: var(--accent);
 }
 
+/* A filled control, so the fill colour, not the text one. */
 :where(input[type='checkbox'], input[type='radio']):checked,
 :where(input[type='checkbox']):indeterminate {
-  background-color: var(--accent);
-  border-color: var(--accent);
+  background-color: var(--accent-fill);
+  border-color: var(--accent-fill);
 }
 
-:where(input[type='checkbox']):checked {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E");
+/* The tick and the dash are drawn by a pseudo-element painted `--on-accent` and
+   cut to shape by a mask, so they follow the palette like everything else. (A
+   data-URI SVG cannot read a custom property: the stroke colour in the two
+   URIs below is never painted, only its alpha is read as the mask.) A browser
+   that drew no pseudo-element on a checkbox would still show the box filled. */
+:where(input[type='checkbox']):checked::before,
+:where(input[type='checkbox']):indeterminate::before {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: var(--on-accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5 6.5 11.5 12.5 5'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
 }
 
-:where(input[type='checkbox']):indeterminate {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ffffff' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+:where(input[type='checkbox']):indeterminate::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M4 8h8'/%3E%3C/svg%3E");
 }
 
 :where(input[type='radio']):checked {
-  background-image: radial-gradient(circle at center, #ffffff 0 3px, transparent 3px);
+  background-image: radial-gradient(circle at center, var(--on-accent) 0 3px, transparent 3px);
 }
 
 :where(input[type='checkbox'], input[type='radio']):focus-visible {
@@ -412,9 +213,15 @@ input:where(:not([type='checkbox'], [type='radio'])):focus, textarea:focus, sele
 select {
   cursor: pointer;
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%236b6b84' viewBox='0 0 16 16'%3E%3Cpath d='M8 11L3 6h10z'/%3E%3C/svg%3E");
+  /* The chevron, a down-pointing triangle 8px by 4px, drawn by a conic gradient
+     in the hint colour so it follows the palette and the theme (the SVG it
+     replaces had its colour baked in). One layer, so a module that sets only
+     `background-color` keeps it; one that sets the `background` shorthand
+     drops it (Pagination.module.css says how to keep it). */
+  background-image: conic-gradient(from -45deg at 50% 100%, var(--text-muted) 90deg, transparent 0);
+  background-size: 8px 4px;
   background-repeat: no-repeat;
-  background-position: right 12px center;
+  background-position: right 14px center;
   padding-right: 32px;
 }
 
@@ -468,7 +275,7 @@ a:focus-visible,
 
 .btn-primary {
   background: var(--button-primary-bg);
-  color: white;
+  color: var(--on-accent);
   box-shadow: var(--shadow-sm), var(--shadow-glow);
 }
 
@@ -476,44 +283,12 @@ a:focus-visible,
    layout into a shimmer on dense toolbars and reads as a 2020 dark-mode tell;
    changing the fill and shadow is the quieter, more expensive-looking signal. */
 .btn-primary:hover:not(:disabled) {
-  color: white !important;
+  color: var(--on-accent) !important;
   filter: brightness(1.08);
   box-shadow: var(--shadow-sm), var(--shadow-glow-strong);
 }
 
 .btn-primary:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-/* The single ember call-to-action.
-
-   Deliberately a SEPARATE class rather than a retheme of `--button-primary-bg`:
-   that token is brand-controlled (src/brand/index.ts derives it, and a brand can
-   flatten it via `style.flatButtons`), so pointing it at ember would turn every
-   primary button in the app orange — the "full sweep" this palette exists to
-   avoid. Ember marks the ONE action per page that starts something; every other
-   primary button on that page stays `.btn-primary`. Two ember buttons on one
-   screen means neither is the primary action. */
-.btn-ember {
-  background: var(--button-ember-bg);
-  color: white;
-  box-shadow: var(--shadow-sm), 0 4px 14px -6px var(--ember-glow);
-}
-
-/* DEEPENS on hover, where `.btn-primary` brightens.
-   Not a stylistic difference — `--button-ember-bg`'s stops were chosen to clear
-   AA with a white label, so brightening them necessarily erodes the one property
-   they were picked for: `brightness(1.08)` takes the dark theme's light stop
-   from 4.59:1 to 4.02 and the light theme's from 4.90 to 4.31, i.e. the button
-   fails AA exactly while the pointer is on it. Deepening moves the same
-   dimension the other way: every stop lands between 5.26:1 and 7.52:1. */
-.btn-ember:hover:not(:disabled) {
-  color: white !important;
-  filter: brightness(0.92);
-  box-shadow: var(--shadow-sm), 0 8px 22px -6px var(--ember-glow);
-}
-
-.btn-ember:active:not(:disabled) {
   transform: scale(0.97);
 }
 
@@ -523,24 +298,29 @@ a:focus-visible,
   border: 1px solid var(--danger-border);
 }
 
+/* Filled on hover: the palette's danger fill and its own label (4.5:1 or better,
+   test/theme/contrast.test.ts). `--danger` is tuned as text, not as a ground. */
 .btn-danger:hover:not(:disabled) {
-  background: var(--danger);
-  color: white;
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border-color: var(--danger-fill);
 }
 
 .btn-danger:active:not(:disabled) {
   transform: scale(0.97);
 }
 
+/* One look for every secondary action, the palette's (`button-secondary-*`): classic a grey
+   tray with a hairline, Newsprint paper with an ink rule. Module buttons drawn as a secondary
+   action read the same tokens rather than restating a look of their own. */
 .btn-secondary {
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-  border: 1px solid var(--border);
+  background: var(--button-secondary-bg);
+  color: var(--button-secondary-text);
+  border: 1px solid var(--button-secondary-border);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-elevated);
+  background: var(--button-secondary-hover-bg);
   color: var(--text-primary) !important;
   border-color: var(--border-strong);
 }
@@ -549,13 +329,29 @@ a:focus-visible,
   transform: scale(0.97);
 }
 
-/* `.btn-primary`/`.btn-ember`/`.btn-secondary`/`.btn-danger` are also used on
-   `<Link>` (an
+/* A disabled button in a `quiet` palette (`shape.disabled`, on `<html data-disabled-style>`;
+   Newsprint): no fill and no fading, a blank instead. The tertiary ground, the muted label
+   (4.5:1 on it, test/theme/contrast.test.ts) and a plain rule, so the label stays legible and the
+   control plainly does nothing. In a `fade` palette (classic) `button:disabled` above fades the
+   control as it is. Weighted to beat a module's own fill on the same button (Start campaign). */
+[data-disabled-style='quiet'] :is(.btn-primary, .btn-secondary, .btn-danger):disabled {
+  opacity: 1;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  border-color: var(--border);
+  box-shadow: none;
+  filter: none;
+}
+
+[data-disabled-style='quiet'] .btn-primary:disabled {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+/* `.btn-primary`/`.btn-secondary`/`.btn-danger` are also used on `<Link>` (an
    `<a>`), which never matches the bare `button` selector above — without this,
    a link styled as a secondary action rendered as unpadded text next to its
    button siblings instead of a matching pill. */
 a.btn-primary,
-a.btn-ember,
 a.btn-secondary,
 a.btn-danger {
   cursor: pointer;
@@ -613,7 +409,7 @@ thead th {
 }
 
 [data-theme='light'] thead th {
-  background: rgba(248, 250, 255, 0.94);
+  background: color-mix(in srgb, var(--bg-secondary) 94%, transparent);
   backdrop-filter: blur(8px);
 }
 
@@ -655,7 +451,7 @@ a:hover {
   background: var(--accent-subtle);
   color: var(--accent-hover);
   padding: 3px 10px;
-  border-radius: 20px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 500;
   font-family: var(--font-mono);
@@ -684,9 +480,10 @@ a:hover {
 }
 
 /* Toast notifications */
+/* Below the top bar, so a toast never covers the account menu or the station's Need help. */
 .toast-container {
   position: fixed;
-  top: 16px;
+  top: calc(var(--topbar-height) + 16px);
   right: 16px;
   z-index: 10000;
   display: flex;
@@ -709,16 +506,13 @@ a:hover {
   border-radius: 3px;
 }
 
+[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+}
+
+/* After the light rule, which weighs the same, so it wins on hover in both themes. */
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
-}
-
-[data-theme='light'] ::-webkit-scrollbar-thumb {
-  background: rgba(84, 94, 126, 0.24);
-}
-
-[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(84, 94, 126, 0.38);
 }
 
 /* Skeleton loading */

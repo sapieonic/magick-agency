@@ -78,7 +78,7 @@
   margin: 0;
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
   background: var(--warning-subtle);
   color: var(--text-primary);
   font-size: 13px;
@@ -94,7 +94,7 @@
   gap: 8px;
   margin: 0;
   padding: 8px 10px;
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius);
   background: var(--accent-subtle);
   color: var(--text-secondary);
   font-size: 12px;
@@ -119,7 +119,7 @@
   height: 56px;
   padding: 0 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   background: var(--bg-primary);
 }
 
@@ -131,7 +131,7 @@
 .countryCode {
   flex: none;
   padding: 4px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -172,7 +172,7 @@
   height: 36px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -202,7 +202,7 @@
   gap: 2px;
   height: 52px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   background: var(--bg-tertiary);
   color: var(--text-primary);
   cursor: pointer;
@@ -260,7 +260,7 @@
   height: 52px;
   width: 100%;
   border: none;
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   font-size: 16px;
   font-weight: 700;
   cursor: pointer;
@@ -276,7 +276,7 @@
   align-items: center;
   padding: 1px 6px;
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
@@ -292,7 +292,7 @@
 .inlineError {
   margin: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--danger-subtle);
   color: var(--text-primary);
   font-size: 13px;
@@ -327,7 +327,7 @@
   gap: 2px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg-primary);
 }
 
@@ -353,7 +353,7 @@
   margin: 0;
   padding: 10px 12px;
   border-left: 3px solid var(--warning);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
   background: var(--warning-subtle);
   color: var(--text-primary);
   font-size: 13px;
@@ -368,7 +368,7 @@
   gap: 12px;
   padding: 12px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--bg-primary);
 }
 
@@ -379,7 +379,7 @@
   justify-content: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--accent-subtle);
   color: var(--accent);
   font-family: var(--font-display);
@@ -422,7 +422,7 @@
   gap: 10px;
   padding: 12px;
   border: 1px dashed var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
 }
 
 .contactHead {
@@ -510,7 +510,7 @@
 .sourceBadge {
   flex: none;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--accent-subtle);
   color: var(--accent);
   font-size: 10px;
@@ -541,7 +541,7 @@
   gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg-primary);
 }
 
@@ -585,7 +585,7 @@
   height: 32px;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-size: 12px;
@@ -700,7 +700,7 @@
   margin: 0 0 14px;
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--bg-primary);
 }
 
@@ -752,7 +752,7 @@
 
 .headerNavItem {
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 500;

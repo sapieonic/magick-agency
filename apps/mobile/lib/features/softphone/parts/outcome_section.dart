@@ -2,6 +2,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/theme/app_theme.dart' show errorTextAsDanger;
 import '../../../app/theme/tokens.dart';
 import '../../../core/softphone/softphone_view.dart';
 import '../../../core/station/station_view.dart' show DispositionOption;
@@ -205,7 +206,12 @@ class _CallbackChooser extends ConsumerWidget {
       helpText: StationCopy.callbackDateHelp,
     );
     if (date == null || !context.mounted || container.read(softphoneViewProvider).callId != callId) return;
-    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(start), helpText: StationCopy.callbackTimeHelp);
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(start),
+      helpText: StationCopy.callbackTimeHelp,
+      builder: errorTextAsDanger,
+    );
     // The call (and the outcome this time is for) may be gone by now.
     if (time == null || !context.mounted || container.read(softphoneViewProvider).callId != callId) return;
     onPick(combinePicked(date, time.hour, time.minute), CallbackChoice.picked);

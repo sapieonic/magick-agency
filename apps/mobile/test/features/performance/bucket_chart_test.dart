@@ -10,7 +10,7 @@ import 'package:magick_agency_agent/features/performance/widgets/bucket_chart.da
 import 'support.dart';
 
 Widget _wrap(Widget child) => MaterialApp(
-      theme: buildTheme(AppTokens.dark, Brightness.dark),
+      theme: buildTheme(activePalette, Brightness.dark),
       home: Scaffold(body: SingleChildScrollView(padding: const EdgeInsets.all(16), child: child)),
     );
 
@@ -82,11 +82,11 @@ void main() {
     BucketChartPainter painter(int? selected, BucketSeries s) => BucketChartPainter(
           series: s,
           selected: selected,
-          dials: AppTokens.dark.accent,
-          conversations: AppTokens.dark.ember,
-          grid: AppTokens.dark.border,
-          axis: AppTokens.dark.borderStrong,
-          highlight: AppTokens.dark.bgTertiary,
+          dials: activePalette.dark.accent,
+          conversations: activePalette.dark.live,
+          grid: activePalette.dark.border,
+          axis: activePalette.dark.borderStrong,
+          highlight: activePalette.dark.bgTertiary,
           tickStyle: const TextStyle(),
           valueStyle: const TextStyle(),
           textScaler: TextScaler.noScaling,

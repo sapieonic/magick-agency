@@ -231,8 +231,10 @@ class ClosedCard extends ConsumerWidget {
           key: const Key('softphone-open'),
           onPressed: askingPermission || onHold ? null : onOpen,
           // While the prompts are up the spinner takes the icon's place: one at a time, never both.
+          // The button is disabled then, so the spinner is a text colour, not onAccent (white on
+          // Material's pale disabled fill in a light theme).
           icon: askingPermission
-              ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.onAccent))
+              ? SizedBox.square(dimension: 16, child: CircularProgressIndicator(strokeWidth: 2, color: t.textSecondary))
               : const Icon(Icons.phone_outlined),
           label: const Text(SoftphoneCopy.open),
           style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),

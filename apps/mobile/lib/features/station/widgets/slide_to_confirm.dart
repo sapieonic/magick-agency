@@ -128,7 +128,7 @@ class _SlideToConfirmState extends State<SlideToConfirm> with SingleTickerProvid
     final text = Theme.of(context).textTheme;
     final showBusy = widget.busy || _firing;
     final track = widget.enabled ? s.stop : t.bgTertiary;
-    final ink = widget.enabled ? s.onAction : t.textMuted;
+    final ink = widget.enabled ? s.onStop : t.textMuted;
     return Semantics(
       button: true,
       enabled: _armed,
@@ -215,7 +215,7 @@ class _SlideToConfirmState extends State<SlideToConfirm> with SingleTickerProvid
                             child: DecoratedBox(
                               key: const Key('slide-knob'),
                               decoration: BoxDecoration(
-                                color: widget.enabled ? s.onAction : t.bgSecondary,
+                                color: widget.enabled ? s.onStop : t.bgSecondary,
                                 borderRadius: BorderRadius.circular(Radii.md),
                               ),
                               child: Icon(widget.icon, color: widget.enabled ? s.stop : t.textMuted, size: 28),

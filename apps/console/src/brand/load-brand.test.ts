@@ -68,6 +68,9 @@ beforeAll(() => {
   writeBrand('empty-name', JSON.stringify({ name: '', shortName: 'X', colors: { accent: '#010203', accentHover: '#040506' } }));
   writeBrand('no-shortname', JSON.stringify({ name: 'X', colors: { accent: '#010203', accentHover: '#040506' } }));
   writeBrand('no-colors', JSON.stringify({ name: 'X', shortName: 'X' }));
+  writeBrand('null-colors', JSON.stringify({ name: 'X', shortName: 'X', colors: null }));
+  writeBrand('classic-palette', JSON.stringify({ name: 'X', shortName: 'X', palette: 'classic' }));
+  writeBrand('unknown-palette', JSON.stringify({ name: 'X', shortName: 'X', palette: 'neon' }));
   writeBrand('no-accent-hover', JSON.stringify({ name: 'X', shortName: 'X', colors: { accent: '#010203' } }));
   writeBrand('with-assets', JSON.stringify({
     name: 'Assets', shortName: 'AS', logo: '/mark.svg', favicon: '/icon.png', colors: COLORS,
@@ -97,14 +100,15 @@ describe('loadBrandConfig — default brand', () => {
     const b = loadBrandConfig(REAL_BRANDS, 'magick-agency');
     expect(b.name).toBe('Magick Agency');
     expect(b.shortName).toBe('MA');
-    expect(b.colors.accent).toMatch(/^#[0-9a-fA-F]{6}$/);
-    expect(b.colors.accentHover).toMatch(/^#[0-9a-fA-F]{6}$/);
   });
 
-  it('carries the default light-theme accents', () => {
+  // B29: the default brand runs on the Newsprint palette and leaves its accent alone, so the
+  // palette is the one place the product's colours are set. Rolling back is "palette": "classic".
+  it('runs on the newsprint palette and states no colours of its own', () => {
     const b = loadBrandConfig(REAL_BRANDS, 'magick-agency');
-    expect(b.colors.accentLight).toBe('#6a4de4');
-    expect(b.colors.accentLightHover).toBe('#5a40ce');
+    expect(b.palette).toBe('newsprint');
+    expect(b.colors).toBeUndefined();
+    expect(b.style).toBeUndefined();
   });
 
   it('ships the logo and favicon, and both files exist in its public/', () => {
@@ -147,8 +151,12 @@ describe('loadBrandConfig — error paths', () => {
     expect(() => loadBrandConfig(TMP_BRANDS, 'no-shortname')).toThrow(/"shortName" is required/);
   });
 
-  it('throws when colors is missing', () => {
-    expect(() => loadBrandConfig(TMP_BRANDS, 'no-colors')).toThrow(/colors\.accent/);
+  it('throws when colors is set but not an object', () => {
+    expect(() => loadBrandConfig(TMP_BRANDS, 'null-colors')).toThrow(/colors\.accent/);
+  });
+
+  it('throws on a palette no palette file has', () => {
+    expect(() => loadBrandConfig(TMP_BRANDS, 'unknown-palette')).toThrow(/"palette" must be one of .*classic.*newsprint/);
   });
 
   it('throws when accentHover is missing', () => {
@@ -157,24 +165,34 @@ describe('loadBrandConfig — error paths', () => {
 });
 
 describe('loadBrandConfig — optional fields', () => {
+  it('accepts a brand with no colours: the palette keeps its own accent', () => {
+    const b = loadBrandConfig(TMP_BRANDS, 'no-colors');
+    expect(b.colors).toBeUndefined();
+    expect(b.palette).toBeUndefined();
+  });
+
+  it('passes through a known palette', () => {
+    expect(loadBrandConfig(TMP_BRANDS, 'classic-palette').palette).toBe('classic');
+  });
+
   it('omits light accents and tagline when not provided', () => {
     const b = loadBrandConfig(TMP_BRANDS, 'valid-minimal');
     expect(b.tagline).toBeUndefined();
-    expect(b.colors.accentLight).toBeUndefined();
-    expect(b.colors.accentLightHover).toBeUndefined();
+    expect(b.colors?.accentLight).toBeUndefined();
+    expect(b.colors?.accentLightHover).toBeUndefined();
   });
 
   it('passes through tagline and both light accents when present', () => {
     const b = loadBrandConfig(TMP_BRANDS, 'with-light');
     expect(b.tagline).toBe('Hello');
-    expect(b.colors.accentLight).toBe('#0a0b0c');
-    expect(b.colors.accentLightHover).toBe('#0d0e0f');
+    expect(b.colors?.accentLight).toBe('#0a0b0c');
+    expect(b.colors?.accentLightHover).toBe('#0d0e0f');
   });
 
   it('passes through accentLight even when accentLightHover is absent', () => {
     const b = loadBrandConfig(TMP_BRANDS, 'light-partial');
-    expect(b.colors.accentLight).toBe('#0a0b0c');
-    expect(b.colors.accentLightHover).toBeUndefined();
+    expect(b.colors?.accentLight).toBe('#0a0b0c');
+    expect(b.colors?.accentLightHover).toBeUndefined();
   });
 
   // Decision B17: there is no `promotions` flag, so nothing about promotions is

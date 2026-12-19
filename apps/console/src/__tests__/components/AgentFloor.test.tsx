@@ -454,8 +454,8 @@ describe('the floor summary card', () => {
     // Busiest first, and the zeroes collapsed rather than given a swatch each.
     expect(within(card).getByText('On a call')).toBeTruthy();
     expect(within(card).getByText('Available')).toBeTruthy();
-    expect(within(card).getByText('Wrapping up 0 · Reserved 0 · On break 0 · Offline 0')).toBeTruthy();
-    expect(within(card).queryByText('Reserved')).toBeNull();
+    expect(within(card).getByText('Wrapping up 0 · Call coming 0 · On break 0 · Offline 0')).toBeTruthy();
+    expect(within(card).queryByText('Call coming')).toBeNull();
   });
 
   it('answers “how many are free” and “how much has this shift done”', () => {
@@ -486,7 +486,7 @@ describe('the floor summary card', () => {
     // which is not the same as an empty floor, and must not be drawn as one.
     renderFloor({ stats: stats(floor) });
     expect(screen.queryByTestId('floor-state-summary')).toBeNull();
-    expect(screen.queryByText(/Reserved 0/)).toBeNull();
+    expect(screen.queryByText(/Call coming 0/)).toBeNull();
     expect(screen.getByTestId('floor-available').textContent).toBe('2');
   });
 });

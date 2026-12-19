@@ -37,6 +37,7 @@ import { formatAmountShort, sumPromiseAmounts } from '../../utils/format/promise
 import { sortByRank, homeBadgeCount, homeRank } from '../../utils/agency/home';
 import { ackOf, stillAcknowledged } from '../../utils/agency/homeAcks';
 import { AGENCY_FLOOR_STATE_LABELS } from '../../utils/agencyAgentFloor';
+import { STATION_COPY } from '../../utils/agency/stationCopy';
 import { listenRefusalMessage, notListenableCopy } from '../../utils/listen/listenCopy';
 import { listenTargetFor } from '../../utils/listen/liveCallsTable';
 import { campaign, floorRow } from '../helpers/home';
@@ -64,16 +65,35 @@ const CALL = (over: Partial<NonNullable<AgencyFloorAgent['call']>> = {}): NonNul
 });
 
 describe('the floor row on the campaign floor’s rules', () => {
-  it('counts a call being connected as on a call, and has a state for each chip', () => {
-    expect(floorCardState(floorRow('a', { state: 'reserved' }))).toBe('on_call');
+  it('shows a call being put through as Call coming, as the station does (LF42), and has a state for each chip', () => {
+    // Ringing, outbound or an inbound call offered: the customer is not connected yet.
+    expect(floorCardState(floorRow('a', { state: 'reserved' }))).toBe('coming');
+    expect(floorCardState(floorRow('a', { state: 'reserved', on_inbound_call: true }))).toBe('coming');
+    // Connected (the row carries its call): on a call, whatever the state says.
+    expect(floorCardState(floorRow('a', { state: 'reserved', call: CALL() }))).toBe('on_call');
     expect(floorCardState(floorRow('a', { state: 'on_call' }))).toBe('on_call');
     expect(floorCardState(floorRow('a', { state: 'wrapup' }))).toBe('wrapup');
     expect(floorCardState(floorRow('a', { state: 'offline' }))).toBe('offline');
     expect(FLOOR_CARD_LABELS).toEqual({
-      on_call: 'On a call', available: 'Ready', wrapup: 'Choosing outcome', softphone: 'On soft phone', break: 'Break', offline: 'Offline',
+      on_call: 'On a call', coming: 'Call coming', available: 'Ready', wrapup: 'Choosing outcome', softphone: 'On soft phone', break: 'Break', offline: 'Offline',
     });
+    // One state, one word: the campaign floor and the station call it the same.
+    expect(AGENCY_FLOOR_STATE_LABELS.reserved).toBe(FLOOR_CARD_LABELS.coming);
+    expect(STATION_COPY.comingTitle).toBe(FLOOR_CARD_LABELS.coming);
     // Choosing outcome is Live floor's word alone.
     expect(AGENCY_FLOOR_STATE_LABELS.wrapup).toBe('Wrapping up');
+  });
+
+  it('says what a Call coming card is waiting for, clocks it from the ring, and keeps the agent working', () => {
+    const fmt = (iso: string) => iso;
+    const ringing = floorRow('a', { state: 'reserved', state_since: ago(0, 8) });
+    expect(floorNowLine(ringing, fmt)).toBe('Connecting a call');
+    expect(floorNowLine(floorRow('a', { state: 'reserved', on_inbound_call: true }), fmt)).toBe('Inbound call ringing');
+    expect(floorTimerAnchor(ringing)).toBe(ago(0, 8));
+    expect(floorCard(ringing, NOW).elapsedMs).toBe(8000);
+    expect(stripeTone(floorCard(ringing, NOW))).toBe('coming');
+    // Busy, never free: on shift, as on a call is.
+    expect(floorAgentsWorking({ totals: { on_shift: 1, assigned: 1 } } as AgencyFloorResponse, [ringing], 'c1', [])).toEqual({ working: 1, assigned: null });
   });
 
   it('puts a soft-phone session on a call while it has one, and on the soft phone (never a break) while it has none', () => {
@@ -146,15 +166,18 @@ describe('the cards’ order', () => {
 
   it('filters by the chips, counting each state from the rows', () => {
     const rows = [floorRow('a'), floorRow('b', { state: 'reserved' }), floorRow('c', { state: 'on_call', call: CALL() }), floorRow('d', { session_id: null, state: 'offline', state_since: null })];
-    expect(floorStateCounts(rows)).toEqual({ total: 4, help: 0, counts: { on_call: 2, available: 1, wrapup: 0, softphone: 0, break: 0, offline: 1 } });
+    expect(floorStateCounts(rows)).toEqual({ total: 4, help: 0, counts: { on_call: 1, coming: 1, available: 1, wrapup: 0, softphone: 0, break: 0, offline: 1 } });
     const cards = rankFloorCards(rows, NOW);
-    expect(cardsInState(cards, 'on_call').map((c) => c.row.agent_user_id)).toEqual(['b', 'c']);
+    expect(cardsInState(cards, 'on_call').map((c) => c.row.agent_user_id)).toEqual(['c']);
+    expect(cardsInState(cards, 'coming').map((c) => c.row.agent_user_id)).toEqual(['b']);
+    // The chips' order: on a call, then Call coming, then ready.
+    expect(cards.map((c) => c.row.agent_user_id)).toEqual(['c', 'b', 'a', 'd']);
     expect(cardsInState(cards, 'all')).toHaveLength(4);
   });
 
   it('counts the agents asking for help beside their state, and filters to them (LF4)', () => {
     const rows = [floorRow('a'), floorRow('c', { state: 'on_call', call: CALL(), help: HELP() }), floorRow('w', { state: 'wrapup', help: HELP(ago(2)) })];
-    expect(floorStateCounts(rows)).toEqual({ total: 3, help: 2, counts: { on_call: 1, available: 1, wrapup: 1, softphone: 0, break: 0, offline: 0 } });
+    expect(floorStateCounts(rows)).toEqual({ total: 3, help: 2, counts: { on_call: 1, coming: 0, available: 1, wrapup: 1, softphone: 0, break: 0, offline: 0 } });
     expect(cardsInState(rankFloorCards(rows, NOW), 'help').map((c) => c.row.agent_user_id)).toEqual(['w', 'c']);
   });
 

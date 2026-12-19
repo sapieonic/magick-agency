@@ -21,7 +21,7 @@ void main() {
       testWidgets(name, (tester) async {
         await tester.pumpWidget(
           MaterialApp(
-            theme: buildTheme(AppTokens.light, Brightness.light),
+            theme: buildTheme(activePalette, Brightness.light),
             home: Scaffold(
               body: Center(
                 child: HoldToConfirmBar(

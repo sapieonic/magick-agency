@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { prepaintPlugin } from './src/prepaint';
 
 // Pinned on the MAIN thread (as in the console's vite config): a TZ set
 // inside a worker changes process.env and nothing about new Date().
@@ -12,7 +13,7 @@ if (process.env['VITEST']) process.env['TZ'] = 'UTC';
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as { version: string };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), prepaintPlugin()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

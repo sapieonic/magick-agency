@@ -33,7 +33,7 @@
 }
 
 .rule[data-invalid] {
-  border-color: var(--danger, var(--border-strong));
+  border-color: var(--danger);
 }
 
 .legend {

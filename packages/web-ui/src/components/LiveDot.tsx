@@ -14,7 +14,7 @@ interface LiveDotProps {
   /** Diameter in px. Call sites run 6–8 depending on the type beside them. */
   size?: number;
   /**
-   * Any CSS colour, including `currentColor`. Ember is the default and should
+   * Any CSS colour, including `currentColor`. `--live` is the default and should
    * stay the common case — pass this only where the colour already carries state
    * the dot must not overwrite, e.g. a call pill that is amber while ringing and
    * red on failure.
@@ -40,7 +40,7 @@ export function LiveDot({ live, size = 8, color, className }: LiveDotProps) {
     <span
       className={classes}
       // `color` drives both the dot and its halo; omitting it leaves the
-      // module's ember default in force rather than resolving it here.
+      // module's `--live` default in force rather than resolving it here.
       style={{ width: size, height: size, ...(color ? { color } : null) }}
       aria-hidden="true"
     />

@@ -51,7 +51,7 @@ const INVITED_EMAIL = 'newagent@acme.test';
 
 const mocks = vi.hoisted(() => ({
   config: {
-    brand: { name: 'Magick Agency', accent: '#7c5cfc' },
+    brand: { name: 'Magick Agency', accent: '#1f3bd6' },
     invites: { tokenTtlDays: 7 },
     consoleBaseUrl: 'https://app.example.com',
   },

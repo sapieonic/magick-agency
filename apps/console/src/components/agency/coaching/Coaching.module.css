@@ -317,7 +317,7 @@
   color: var(--text-muted);
   padding: 2px;
   cursor: help;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
 }
 
 .info:focus-visible,
@@ -373,7 +373,7 @@
   cursor: pointer;
   padding: 4px;
   display: inline-flex;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
 }
 
 .expand[aria-expanded='true'] svg {
@@ -705,7 +705,7 @@ progress.bar {
   color: var(--text-muted);
   cursor: pointer;
   padding: 4px;
-  border-radius: 6px;
+  border-radius: var(--radius);
 }
 
 .sheetFoot {
@@ -923,7 +923,7 @@ progress.bar {
   border: 1px solid var(--border-strong);
   background: var(--bg-secondary);
   color: var(--text-secondary);
-  border-radius: 6px;
+  border-radius: var(--radius);
   padding: 2px 8px;
   cursor: pointer;
 }

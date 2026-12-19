@@ -65,7 +65,7 @@
   height: 26px;
   padding: 0 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-family: inherit;
@@ -154,7 +154,7 @@
   width: 32px;
   height: 32px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text-muted);
 }
@@ -284,8 +284,8 @@
   place-items: center;
   width: 52px;
   height: 52px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, currentColor 20%, transparent);
 }
 
 .previewBandTitle {

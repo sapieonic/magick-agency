@@ -55,7 +55,7 @@ export function SuperAdminSidebar({ onClose }: Props) {
   return (
     <aside className={styles.sidebar}>
       <div className={styles.logoSection}>
-        <Logo size={26} />
+        <Logo size={22} />
         <span className={styles.logo}>{brand.name}</span>
         <span className={styles.badge}>Admin</span>
         <button

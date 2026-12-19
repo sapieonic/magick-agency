@@ -289,8 +289,8 @@ class _LiveCall extends StatelessWidget {
     final who = call.agent == null ? null : personName(call.agent);
     return AppCard(
       key: Key('customer-live-$index'),
-      color: t.emberSubtle,
-      borderColor: t.emberSubtle,
+      color: t.liveSubtle,
+      borderColor: t.liveSubtle,
       child: Row(
         children: [
           const LiveDot(),

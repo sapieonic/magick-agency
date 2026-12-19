@@ -1,7 +1,11 @@
+import type { Elevation, PaletteId } from '@magick-agency/web-ui/theme';
+
 /**
- * Accent colors. Prefer `#rrggbb` hex so the subtle/glow/focus variants can be
- * alpha-derived from the value; any valid CSS color is accepted, but non-hex
- * values are used as-is for those derived variants (no alpha applied).
+ * Optional accent override, laid over the palette's accent family (B29). Prefer `#rrggbb`
+ * hex so the subtle/glow/focus variants can be alpha-derived from the value; any valid CSS
+ * color is accepted, but non-hex values are used as-is for those derived variants (no alpha
+ * applied). The accent is used as text AND as the fill under white labels, so pick one that
+ * reads at 4.5:1 both ways.
  */
 export interface BrandColors {
   /** Primary brand color (dark theme). */
@@ -15,25 +19,25 @@ export interface BrandColors {
 }
 
 /** Corner-radius feel. A preset, or a base radius in px (the lg/xl/2xl scale is
- *  derived from it). Defaults to `default` (8px). */
+ *  derived from it). Unset = the palette's radius. */
 export type BrandRadius = 'sharp' | 'default' | 'soft' | number;
 
 /** Surface depth treatment for the accent glow on buttons/cards.
- *  `glow` = today's accent halo, `soft` = a neutral shadow, `flat` = none. */
-export type BrandElevation = 'flat' | 'soft' | 'glow';
+ *  `glow` = an accent-tinted shadow, `soft` = a neutral shadow, `flat` = none. */
+export type BrandElevation = Elevation;
 
-/** Optional non-color style levers. All optional and fail-closed to the default
- *  look, so an absent/partial `style` reproduces the original design. */
+/** Optional non-color style levers, laid over the palette's `shape`. All optional: an
+ *  absent field leaves the palette's own choice in force. */
 export interface BrandStyle {
-  /** Corner radius across the app. Default: `default` (8px base). */
+  /** Corner radius across the app. Default: the palette's `shape.radius`. */
   radius?: BrandRadius;
-  /** Accent glow/elevation treatment. Default: `glow`. */
+  /** Accent glow/elevation treatment. Default: the palette's `shape.elevation`. */
   elevation?: BrandElevation;
-  /** Angle (deg) of the accent gradient (wordmark, panel, gradient buttons).
-   *  Default: 135. */
+  /** Angle (deg) of the accent gradient built from the brand's `colors` (avatars, panels,
+   *  gradient buttons). Default: 135. No effect without `colors`. */
   gradientAngle?: number;
-  /** Render primary buttons as a solid accent fill instead of the gradient.
-   *  Default: false. */
+  /** Render primary buttons as a solid `--accent-fill` instead of the palette's
+   *  `button-primary-bg`. Default: false. */
   flatButtons?: boolean;
 }
 
@@ -58,7 +62,11 @@ export interface Brand {
    * Decision B17: there is no `promotions` flag; the console has no
    * promotional UI (such as a login "free credits" banner).
    */
+  /** The palette this brand runs on (`packages/web-ui/src/theme/palettes/`, B29). Unset = the
+   *  default palette (`DEFAULT_PALETTE_ID`). */
+  palette?: PaletteId;
   /** Optional non-color style levers (corner radius, elevation, etc.). */
   style?: BrandStyle;
-  colors: BrandColors;
+  /** Optional accent override. Unset = the palette's own accent. */
+  colors?: BrandColors;
 }

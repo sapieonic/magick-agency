@@ -36,13 +36,13 @@
 }
 
 .state[data-state='suppressed'] {
-  border-color: var(--warning, #f5a623);
-  color: var(--warning, #f5a623);
+  border-color: var(--warning);
+  color: var(--warning);
 }
 
 .state[data-state='completed'] {
-  border-color: var(--success, #2f9e44);
-  color: var(--success, #2f9e44);
+  border-color: var(--success);
+  color: var(--success);
 }
 
 .summary {
@@ -60,9 +60,9 @@
   display: block;
   padding: 10px 12px;
   margin: 0 0 16px;
-  border: 1px solid var(--warning, #f5a623);
+  border: 1px solid var(--warning);
   border-radius: var(--radius);
-  background: rgba(245, 166, 35, 0.1);
+  background: var(--warning-subtle);
   color: var(--text-primary);
   font-size: 13px;
   line-height: 1.5;
@@ -245,5 +245,5 @@
   margin: 0;
   font-size: 13px;
   text-align: center;
-  color: var(--danger, #d64545);
+  color: var(--danger);
 }

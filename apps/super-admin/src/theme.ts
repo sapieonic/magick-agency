@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
+import { SA_DEFAULT_THEME, SA_THEME_CHOICE_KEY } from './themeChoice';
 
 /**
  * The super-admin console's theme (AS14): light unless the operator chose dark here. The tokens
- * are web-ui's (`global.css`): its root block is the dark theme and `[data-theme='light']` the
- * light one, so the theme is the `data-theme` attribute on `<html>`.
+ * are the palette's (B29, `@magick-agency/web-ui/theme`): its `:root` block is the dark theme and
+ * `[data-theme='light']` the light one, so the theme is the `data-theme` attribute on `<html>`.
  *
  * **Only a choice is stored**, under this app's own key (written by {@link useTheme}'s `toggle`,
  * never on load), so its absence means "never chose" and the default can change without
@@ -12,7 +13,7 @@ import { useCallback, useState } from 'react';
  */
 export type Theme = 'light' | 'dark';
 
-export const SA_THEME_CHOICE_KEY = 'magick-agency-super-admin-theme-choice';
+export { SA_THEME_CHOICE_KEY };
 
 /** The operator's saved choice, or null when they never chose (or storage cannot be read). */
 export function readThemeChoice(): Theme | null {
@@ -26,7 +27,7 @@ export function readThemeChoice(): Theme | null {
 
 /** The theme a page opens in: the saved choice, else light. */
 export function initialTheme(): Theme {
-  return readThemeChoice() ?? 'light';
+  return readThemeChoice() ?? SA_DEFAULT_THEME;
 }
 
 /** Put `theme` on the document (`<html data-theme>`). */

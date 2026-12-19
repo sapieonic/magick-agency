@@ -184,10 +184,11 @@
     background: var(--bg-elevated);
   }
 
-  /* Subtle border on the right of the frozen column */
+  /* A rule on the right of the frozen column, in the palette's own line colour
+     (a dark drop shadow vanished on the dark grounds and smudged the light). */
   .table th:first-child,
   .table td:first-child {
-    box-shadow: 2px 0 4px rgba(0, 0, 0, 0.15);
+    box-shadow: inset -1px 0 0 var(--border-strong);
     clip-path: inset(0 -4px 0 0);
   }
 }

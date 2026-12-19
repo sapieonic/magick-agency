@@ -94,7 +94,7 @@ void main() {
     ]);
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
-      child: MaterialApp.router(theme: buildTheme(AppTokens.dark, Brightness.dark), routerConfig: router),
+      child: MaterialApp.router(theme: buildTheme(activePalette, Brightness.dark), routerConfig: router),
     ));
     await flush(tester);
     await flush(tester);

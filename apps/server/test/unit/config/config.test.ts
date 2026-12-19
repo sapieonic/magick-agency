@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from '../../../src/config/load.js';
+import { DEFAULT_BRAND_ACCENT } from '../../../src/notifications/templates/invite-email.layout.js';
 
 const valid = {
   DATABASE_URL: 'postgresql://u:p@localhost:5436/magick_agency',
@@ -13,6 +14,17 @@ describe('parseConfig', () => {
     if (!result.ok) return;
     expect(result.config.server.port).toBe(3021);
     expect(result.config.db.url).toBe(valid.DATABASE_URL);
+  });
+
+  it('brand.accent: the mails\' one default (Newsprint\'s Klein blue) unless PLATFORM_BRAND_ACCENT is set', () => {
+    const accent = (env: Record<string, string>) => {
+      const result = parseConfig({ ...valid, ...env });
+      return result.ok ? result.config.brand.accent : null;
+    };
+    expect(accent({})).toBe(DEFAULT_BRAND_ACCENT);
+    expect(DEFAULT_BRAND_ACCENT).toBe('#1f3bd6');
+    expect(accent({ PLATFORM_BRAND_ACCENT: '#0a7e3d' })).toBe('#0a7e3d');
+    expect(accent({ PLATFORM_BRAND_ACCENT: 'purple' })).toBeNull();
   });
 
   it('agency.insightsRollup: 15 s and 200 buckets by default, read from the env, bounded', () => {

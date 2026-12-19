@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./global.css": "./src/global.css",
+    "./theme": "./src/theme/index.ts",
     "./components/*": "./src/components/*.tsx",
     "./contexts/*": "./src/contexts/*.tsx",
     "./hooks/*": "./src/hooks/*.ts",

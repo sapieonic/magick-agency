@@ -65,7 +65,7 @@ a.tile {
 
 a.tile:hover {
   border-color: var(--st-go);
-  box-shadow: var(--shadow-md, var(--shadow-sm));
+  box-shadow: var(--shadow-md);
 }
 
 a.tile:focus-visible {
@@ -130,9 +130,9 @@ a.tile:focus-visible {
   gap: 10px;
   min-height: 56px;
   padding: 0 24px;
-  border-radius: 14px;
+  border-radius: var(--radius-lg);
   background: var(--st-go);
-  color: #fff;
+  color: var(--st-go-ink);
   box-shadow: 0 4px 0 var(--st-go-shadow);
   font-family: var(--font-display);
   font-size: 20px;

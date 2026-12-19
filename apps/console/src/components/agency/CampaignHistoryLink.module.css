@@ -6,10 +6,12 @@
   gap: 7px;
   min-height: 40px;
   padding: 0 14px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  /* The palette's secondary-button colours (`button-secondary-*`, as `.btn-secondary`), on the
+     card ground: it sits among the campaign header's secondary actions. */
+  border: 1px solid var(--button-secondary-border);
+  border-radius: var(--radius);
   background: var(--bg-secondary);
-  color: var(--text-secondary);
+  color: var(--button-secondary-text);
   font-size: 13px;
   font-weight: 600;
   line-height: 1;
@@ -20,7 +22,7 @@
 
 .link:hover {
   border-color: var(--border-strong);
-  background: var(--bg-elevated);
+  background: var(--button-secondary-hover-bg);
   color: var(--text-primary);
 }
 

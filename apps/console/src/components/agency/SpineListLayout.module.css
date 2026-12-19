@@ -231,8 +231,8 @@
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg-elevated, var(--bg-secondary));
-  box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.35));
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
 }
 
 .multiSelectOption {
@@ -240,7 +240,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 1.3;
@@ -248,7 +248,7 @@
 }
 
 .multiSelectOption:hover {
-  background: var(--bg-hover, rgba(124, 92, 252, 0.08));
+  background: var(--accent-subtle);
   color: var(--text-primary);
 }
 
@@ -263,7 +263,7 @@
   padding: 6px;
   border: none;
   border-top: 1px solid var(--border);
-  border-radius: 0 0 6px 6px;
+  border-radius: 0 0 var(--radius) var(--radius);
   background: transparent;
   color: var(--text-muted);
   font-size: 12px;
@@ -324,8 +324,18 @@
   color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
-  /* Render the native date picker chrome dark to match the app shell. */
-  color-scheme: dark;
+  /* The native picker's chrome follows the theme (`color-scheme` inherited from the root, set per
+     theme in global.css). */
+}
+
+/* A date field draws its own calendar button (the native picker's, which opens it), so the
+   decorative icon in front of it goes: two calendars side by side read as two controls. */
+.inputWrap:has(> .fieldInput[type='date']) > .inputIcon {
+  display: none;
+}
+
+.fieldInput[type='date'] {
+  padding-left: 10px;
 }
 
 .fieldInput:focus {

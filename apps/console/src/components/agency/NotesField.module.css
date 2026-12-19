@@ -21,7 +21,7 @@
   font-size: 11px;
   line-height: 1;
   padding: 2px 5px;
-  border-radius: 4px;
+  border-radius: calc(var(--radius) / 2);
   background: var(--bg-tertiary);
   color: var(--text-muted);
 }
@@ -35,7 +35,7 @@
   resize: vertical;
   padding: var(--space-2, 8px);
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: var(--radius);
   background: var(--bg-secondary);
   color: var(--text-primary);
 }

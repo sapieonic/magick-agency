@@ -34,7 +34,7 @@
   flex-shrink: 0;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: color-mix(in srgb, var(--warning) 16%, transparent);
   color: var(--warning);
 }
@@ -134,7 +134,7 @@
   min-height: 36px;
   padding: 0 13px;
   border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--bg-secondary);
   color: color-mix(in srgb, var(--warning) 70%, var(--text-primary));
   font-size: 12.5px;

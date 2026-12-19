@@ -17,9 +17,8 @@
 .bgGlow {
   position: absolute;
   inset: 0;
-  background:
-    radial-gradient(ellipse at 20% 30%, rgba(124, 92, 252, 0.18), transparent 50%),
-    radial-gradient(ellipse at 80% 70%, rgba(20, 184, 166, 0.12), transparent 50%);
+  /* The palette's faint accent wash (none in a flat palette such as Newsprint). */
+  background: var(--gradient-surface);
   pointer-events: none;
 }
 
@@ -53,7 +52,7 @@
   font-size: 24px;
   font-weight: 800;
   text-align: center;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -83,5 +82,5 @@
   padding: 8px 12px;
   background: var(--danger-subtle);
   border-radius: var(--radius);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
 }

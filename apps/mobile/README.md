@@ -16,7 +16,8 @@ apps/mobile/
   pubspec.yaml          the app, and the root of a Dart pub workspace (the two packages below)
   lib/
     main.dart           start-up: env, client identity, Firebase, providers
-    app/                router, tabbed shell, theme (tokens mirrored from packages/web-ui)
+    app/                router, tabbed shell, theme (colours generated from packages/web-ui's
+                        palettes into theme/palettes.g.dart, docs/theming.md §7)
     core/
       api/              ApiClient: Firebase bearer, X-Tenant-Id/X-Account-Id, X-Client, typed errors
       auth/             the app gate (signed out → ready), Firebase sign-in
@@ -84,6 +85,7 @@ flutter test                          # the app
 (cd packages/agency_wire && dart test)
 (cd packages/agent_audio && flutter test)
 node ../../tooling/contracts-literals.mjs --check   # TS literal unions vs the Dart enums' source
+node ../../tooling/palette-dart.mjs --check         # the app's colours vs the web palettes (Node 22.18+)
 ```
 
 ## Releases and builds

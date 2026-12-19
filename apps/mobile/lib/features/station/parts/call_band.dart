@@ -26,10 +26,10 @@ class CallPage extends StatelessWidget {
       StationPage(band: const CallStateBand(), body: body, actions: actions, onCall: true, revealOnPush: revealOnPush);
 }
 
-/// The band of a call screen (design-spec §2): Call coming (blue), On call (deep blue, the talk
-/// timer and "Recorded"), What happened? (purple, the time left), and, outranking the call's own
-/// state, a line that dropped (red: Call problem, "Call is kept for 0:12") and the phone taking the
-/// audio (red: the customer cannot hear you). An agent whose line is gone must not be told they are
+/// The band of a call screen (design-spec §2), each in its state's palette colour
+/// ([StationTone]): Call coming, On call (the talk timer and "Recorded"), What happened? (the time
+/// left), and, outranking the call's own state, a line that dropped (problem: Call problem, "Call is
+/// kept for 0:12") and the phone taking the audio (problem: the customer cannot hear you). An agent whose line is gone must not be told they are
 /// "On call" and nothing else.
 class CallStateBand extends ConsumerWidget {
   const CallStateBand({super.key});
@@ -212,7 +212,7 @@ class _ConnectingDotsState extends State<_ConnectingDots> with SingleTickerProvi
 
   @override
   Widget build(BuildContext context) {
-    final ink = DefaultTextStyle.of(context).style.color ?? Colors.white;
+    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.onCall.ink;
     return ExcludeSemantics(
       child: DecoratedBox(
         decoration: BoxDecoration(color: ink.withValues(alpha: 0.18), borderRadius: BorderRadius.circular(Radii.pill)),
@@ -274,7 +274,7 @@ class TalkTimer extends StatelessWidget {
                     key: const Key('recording'),
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.fiber_manual_record, size: 12, color: Color(0xFFFF6B6B)),
+                      Icon(Icons.fiber_manual_record, size: 12, color: context.stateTokens.recording),
                       const SizedBox(width: 4),
                       Text(StationCopy.recorded, style: text.labelMedium!.copyWith(color: ink, fontWeight: FontWeight.w600)),
                     ],
@@ -328,8 +328,9 @@ class LapseCountdown extends StatelessWidget {
   }
 }
 
-/// What happened? (05): purple, "Choose one. Then press Save.", and the time left in a ring. When the
-/// time runs out with nothing saved the band turns red-orange and reads "Time is over 0:00" (05d):
+/// What happened? (05): the happened band, "Choose one. Then press Save.", and the time left in a
+/// ring. When the time runs out with nothing saved the band turns to over and reads "Time is over
+/// 0:00" (05d):
 /// nothing is picked for the agent, and the screen says so beneath. A supervisor's hold says who it
 /// waits on instead of counting.
 class _WrapupBand extends StatelessWidget {
@@ -405,7 +406,7 @@ class _TimeLeft extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ink = DefaultTextStyle.of(context).style.color ?? Colors.white;
+    final ink = DefaultTextStyle.of(context).style.color ?? context.stateTokens.happened.ink;
     final text = Theme.of(context).textTheme;
     final clock = formatClock(Duration(seconds: seconds), padMinutes: false);
     return Semantics(

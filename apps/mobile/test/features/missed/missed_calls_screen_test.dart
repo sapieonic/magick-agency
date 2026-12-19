@@ -78,7 +78,7 @@ void main() {
     if (signals != null) container.read(testSignalsProvider.notifier).set(signals);
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
-      child: MaterialApp.router(theme: buildTheme(AppTokens.dark, Brightness.dark), routerConfig: router),
+      child: MaterialApp.router(theme: buildTheme(activePalette, Brightness.dark), routerConfig: router),
     ));
     await flush(tester);
     await flush(tester);
@@ -299,7 +299,7 @@ void main() {
       container.read(softphoneAvailabilityProvider);
       await tester.pumpWidget(UncontrolledProviderScope(
         container: container,
-        child: MaterialApp.router(theme: buildTheme(AppTokens.dark, Brightness.dark), routerConfig: router),
+        child: MaterialApp.router(theme: buildTheme(activePalette, Brightness.dark), routerConfig: router),
       ));
       await flush(tester);
       await flush(tester);
@@ -482,7 +482,7 @@ void main() {
       await tester.pumpWidget(UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          theme: buildTheme(AppTokens.dark, Brightness.dark),
+          theme: buildTheme(activePalette, Brightness.dark),
           // The shell's indexed stack turns a tab's tickers off while another is in front.
           home: ValueListenableBuilder<bool>(
             valueListenable: onScreen,

@@ -4,7 +4,7 @@
   gap: 12px;
   padding: 16px;
   background: var(--danger-subtle);
-  border: 1px solid rgba(245, 101, 101, 0.2);
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius-lg);
 }
 
@@ -32,15 +32,16 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--danger);
-  background: rgba(245, 101, 101, 0.1);
-  border: 1px solid rgba(245, 101, 101, 0.25);
+  background: var(--danger-subtle);
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius);
   cursor: pointer;
   transition: all var(--transition);
 }
 
+/* Filled on hover: the palette's danger fill and its own label (4.5:1 or better). */
 .retryButton:hover {
-  background: var(--danger);
-  color: white;
-  border-color: var(--danger);
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border-color: var(--danger-fill);
 }

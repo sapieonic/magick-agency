@@ -146,7 +146,7 @@ vi.mock('../../../../src/config/index.js', () => ({
     // invite and would otherwise throw inside the route's guard, turning every
     // case below into a silent `reason: 'failed'`.
     invites: { tokenTtlDays: 7 },
-    brand: { name: 'Magick Agency', accent: '#7c5cfc' },
+    brand: { name: 'Magick Agency', accent: '#1f3bd6' },
   },
 }));
 vi.mock('@magick-agency/observability', () => ({
