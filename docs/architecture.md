@@ -1032,7 +1032,7 @@ every account the caller belongs to (CH2) where every internal handler is single
   attempts, soft-phone and inbound calls, contacts, roster uploads, settled DNC messages, removed DNC
   entries) deleted past each tenant's period (`AGENCY_RETENTION_DAYS`, default 180, or the tenant's
   own; `retention-periods.ts`, `retention-tenant-rows.ts`; docs/security.md SEC100, SEC103). Runs 60 s
-  after boot, then daily. "Erase this number" (`agency/customer-erasure.ts`, SEC111–SEC116) deletes
+  after boot, then daily. "Erase this number" (`agency/customer-erasure.ts`, SEC111–SEC117) deletes
   one number's rows on request.
 
 ## DNC (B8)

@@ -393,14 +393,18 @@ export function currentPath(location: {
   return `${location.pathname}${location.search ?? ''}${location.hash ?? ''}`;
 }
 
-/** Why the sign-in page is shown after a 401: timed out, or ended on purpose (SEC21). */
-export type SessionEndReason = 'expired' | 'signed_out';
+/**
+ * Why the sign-in page is shown after a 401: timed out, ended on purpose (SEC21), or a sign-in
+ * older than the server's maximum age (`session_too_old`, SEC24, SEC33).
+ */
+export type SessionEndReason = 'expired' | 'signed_out' | 'too_old';
 
 /**
  * The `?session=expired` sign-in URL, carrying where the user was — at whichever
  * door suits where they were. `?session=signed_out` when the server said the sign-in was ended
  * on purpose (`session_revoked`, SEC21: Sign out of all devices, or the person removed from their
- * last organisation), so the sign-in page does not blame a timer.
+ * last organisation), so the sign-in page does not blame a timer; `?session=too_old` when the
+ * sign-in is older than the server allows (`session_too_old`, SEC24), which is not the six hours.
  *
  * ── The door is chosen from where the session lapsed ───────────────────────
  * This is the commoner entrance for agency staff, and the one where landing on

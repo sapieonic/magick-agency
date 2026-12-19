@@ -150,24 +150,34 @@ describe('session and challenge tokens (SEC44, SEC47, SEC48)', () => {
   });
 });
 
-describe('boot problems (SEC50, SEC52)', () => {
+describe('boot problems (SEC50, SEC52, SEC53)', () => {
+  const KEYRING = { keyring: `v1:${Buffer.alloc(32, 1).toString('base64')}` };
+  const NO_KEY = { keyring: '' };
+  const KMS_ONLY = { keyring: ' , ', kmsKeyId: 'arn:aws:kms:ap-south-1:123456789012:key/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' };
+
   it('nothing when the super-admin tree is off', () => {
-    expect(superAdminBootProblems({ superAdmin: undefined, mfaKeyringConfigured: false })).toEqual([]);
+    expect(superAdminBootProblems({ superAdmin: undefined, telephonyCredentials: NO_KEY })).toEqual([]);
   });
 
   it('nothing with a 32-character secret and a keyring', () => {
-    expect(superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(32) }, mfaKeyringConfigured: true })).toEqual([]);
+    expect(superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(32) }, telephonyCredentials: KEYRING })).toEqual([]);
+  });
+
+  it('nothing with a KMS key and no keyring: the secrets seal under KMS (SEC53)', () => {
+    expect(superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(32) }, telephonyCredentials: KMS_ONLY })).toEqual([]);
   });
 
   it('a secret of 16 to 31 characters is reported (boot goes on)', () => {
-    const problems = superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(31) }, mfaKeyringConfigured: true });
+    const problems = superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(31) }, telephonyCredentials: KEYRING });
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/SUPER_ADMIN_JWT_SECRET is shorter than 32 characters/);
   });
 
-  it('no keyring is reported: two-step sign-in cannot seal secrets', () => {
-    const problems = superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(48) }, mfaKeyringConfigured: false });
-    expect(problems).toEqual([expect.stringMatching(/TELEPHONY_CREDENTIAL_KEYS is not set/)]);
+  it('no key at all is reported: two-step sign-in cannot seal secrets', () => {
+    for (const telephonyCredentials of [NO_KEY, { keyring: ' , ' }]) {
+      const problems = superAdminBootProblems({ superAdmin: { jwtSecret: 'x'.repeat(48) }, telephonyCredentials });
+      expect(problems).toEqual([expect.stringMatching(/Neither TELEPHONY_CREDENTIAL_KMS_KEY_ID nor TELEPHONY_CREDENTIAL_KEYS is set/)]);
+    }
   });
 });
 

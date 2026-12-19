@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { initialsFor } from '../../utils/initials';
-import { allowedAvatarUrl } from '../../utils/avatarUrl';
+import { allowedAvatarUrl } from '@magick-agency/domain/avatar-url';
 import styles from './UserAvatar.module.css';
 
 export interface AvatarUser {

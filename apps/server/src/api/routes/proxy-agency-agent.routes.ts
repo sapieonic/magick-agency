@@ -719,28 +719,11 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
           ...(actor.actor.on_behalf ? { on_behalf: true } : {}),
         },
       });
-      // A suppress outcome's Do Not Call entry (DS8) gets the same `dnc_entry.created` row as
-      // the station's Mark DNC, the soft phone's and inbound's, so the DNC trail lists every
-      // entry whatever surface made it. Only when a NEW row was recorded; no phone number.
+      // A suppress outcome's Do Not Call entry (DS8) gets its `dnc_entry.created` row from the
+      // runtime, in the outcome's transaction (SEC104, `agency/attempts.ts`), as the station's
+      // mark, the soft phone's and inbound's do.
       const dncEntry = dispositionDncEntry(result.body);
-      if (dncEntry?.created && dncEntry.id) {
-        platformAuditLogger.log({
-          ...accountAudit(request),
-          ...resolvedUserAuditActor(request, actor.actor.agent_user_id),
-          action: 'dnc_entry.created',
-          resource_type: 'dnc_entry',
-          resource_id: dncEntry.id,
-          ...(campaignId ? { campaign_id: campaignId } : {}),
-          details: {
-            attempt_id: request.params.id,
-            // A suppress outcome's entry is the account's (SEC5), as the station's mark defaults to.
-            scope: 'account',
-            disposition_code: parsed.data.disposition_code,
-            ...(campaignId ? { campaign_id: campaignId } : {}),
-            ...(actor.actor.on_behalf ? { on_behalf: true } : {}),
-          },
-        });
-      } else if (dncEntry && !dncEntry.recorded) {
+      if (dncEntry && !dncEntry.recorded) {
         log.warn({ tenantId: request.tenantId, attemptId: request.params.id },
           'Suppress outcome recorded, but the contact\'s number is not usable E.164: no Do Not Call entry was written');
       }
@@ -907,28 +890,8 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
         'Agent marked contact do-not-call',
       );
 
-      // Compliance audit row. Deliberately NO phone number in `details` — the
-      // internal handler's response carries `phone_e164`, but that is PII, and
-      // the row records only that a suppression happened and its scope.
-      // `entry_id` is included when the (untyped, passed-through) response
-      // happens to carry one.
-      const entryId = stringField(result.body, 'entry_id');
-      const campaignId = stringField(result.body, 'campaign_id');
-      platformAuditLogger.log({
-        ...accountAudit(request),
-        ...resolvedUserAuditActor(request, actor.actor.agent_user_id),
-        action: 'dnc_entry.created',
-        resource_type: 'dnc_entry',
-        ...(entryId ? { resource_id: entryId } : {}),
-        ...(campaignId ? { campaign_id: campaignId } : {}),
-        details: {
-          attempt_id: request.params.id,
-          // Where the row landed: the scope asked for, else the handler's default (SEC5).
-          scope: parsed.data.scope ?? AGENCY_DNC_DEFAULT_SCOPE,
-          ...(campaignId ? { campaign_id: campaignId } : {}),
-          ...(actor.actor.on_behalf ? { on_behalf: true } : {}),
-        },
-      });
+      // The compliance row (`dnc_entry.created`, no phone number) is the runtime's, written in the
+      // mark's transaction (SEC104, `agency/attempts.ts`).
     }
     return reply.code(result.status).send(maskAnswer ? maskedDncAnswer(result.body) : result.body);
   });

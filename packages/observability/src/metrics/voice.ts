@@ -357,7 +357,7 @@ export function trackRecordingDiscardedUnrequested(provider: string): void {
 /** Why a recording fetch did not return the audio (RC3; `recording_fetch_failures_total`'s `reason`). */
 export type RecordingFetchFailureReason =
   | 'access_refused' | 'access_error' | 'host_not_allowed' | 'redirect_refused' | 'too_many_redirects'
-  | 'upstream_unauthorized' | 'upstream_not_found' | 'upstream_status' | 'timeout' | 'network';
+  | 'upstream_unauthorized' | 'upstream_not_found' | 'upstream_status' | 'timeout' | 'network' | 'too_large';
 
 // ── Recording fetch failures (RC3) ────────────────────────────────────────────
 // A recording fetch that did not return the audio: the playback proxy (`surface="playback"`; the
@@ -368,7 +368,8 @@ export type RecordingFetchFailureReason =
 // recording hosts), `redirect_refused` (a redirect hop's host is off them; the log names the
 // host, never the URL), `too_many_redirects`, `upstream_unauthorized` (401 or 403 from the
 // carrier), `upstream_not_found` (404 or 410), `upstream_status` (any other non-2xx), `timeout`,
-// `network`. `provider` is the call's carrier. No tenant, account or call ids.
+// `network`, `too_large` (playback only: over the proxy's byte cap, declared or streamed,
+// docs/security.md SEC84). `provider` is the call's carrier. No tenant, account or call ids.
 const recordingFetchFailuresTotal = counter<'provider' | 'surface' | 'reason'>(meter, 'recording_fetch_failures_total', {
   description: 'Recording fetches that did not return the audio, by provider, surface (playback, analysis) and reason',
 });

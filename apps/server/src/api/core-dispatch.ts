@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
 import { isUnsafeCorePath } from '../proxy/safe-core-path.js';
@@ -6,6 +7,7 @@ import {
   templateApplyHeaderValue,
 } from './middleware/headers.js';
 import type { TemplateSourceRefs } from '../agency/campaign-templates/template-source.js';
+import { resolveCoreRoute } from './core-owners.js';
 
 /*
  * `callCore`: how the public API layer's handlers reach the internal handler instance
@@ -21,7 +23,8 @@ import type { TemplateSourceRefs } from '../agency/campaign-templates/template-s
  *  - the body gate: a body (and a JSON content type) is sent only for POST/PUT/PATCH and
  *    only when truthy;
  *  - JSON on both sides, so a handler's `Date` reaches the caller as an ISO string;
- *  - `rawResponse` (a Buffer), and text for a non-JSON body;
+ *  - `rawResponse` (a Buffer), and text for a non-JSON body; {@link callCoreStream} for a body
+ *    that must not be held whole (a recording, docs/security.md SEC84);
  *  - the tenancy header contract: `x-mgkvc-tenant` / `x-mgkvc-account` (the private
  *    instance refuses a request without either — see `core-handlers.ts`);
  *  - the traversal refusal (`isUnsafeCorePath`), answered with a fixed 400.
@@ -146,9 +149,91 @@ export async function injectLocal(app: FastifyInstance, args: CoreInjectArgs): P
  * Throws when the handler table was never built (a wiring defect).
  */
 export async function callCore(req: CoreCallRequest): Promise<CoreCallResult> {
+  const built = buildCoreInject(req);
+  if ('refused' in built) return built.refused;
+  const { app, args } = built;
+  const local = (a: CoreInjectArgs): Promise<CoreInjectResult> => injectLocal(app, a);
+  const res = coreInjector ? await coreInjector(args, local) : await local(args);
+
+  const outHeaders = toHeaders(res.headers);
+  let body: unknown;
+  if (req.rawResponse) {
+    body = res.rawPayload;
+  } else if (outHeaders.get('content-type')?.includes('application/json')) {
+    body = JSON.parse(res.rawPayload.toString('utf8'));
+  } else {
+    body = res.rawPayload.toString('utf8');
+  }
+  return { status: res.statusCode, body, headers: outHeaders };
+}
+
+/** An internal answer whose body is a stream: read as it is written, never accumulated. */
+export interface CoreStreamResult {
+  status: number;
+  headers: Headers;
+  /**
+   * The handler's body as it writes it, with back-pressure (the handler's writes wait while this
+   * is not read). Destroying it before its end ends the handler's response too, so the handler's
+   * own source (a carrier's recording body) is released at once.
+   */
+  body: Readable;
+}
+
+/**
+ * {@link callCore} for an answer that must not be held in memory whole: a recording's bytes
+ * (docs/security.md SEC84). The same request building, tenancy headers and path refusal; the
+ * answer comes back as soon as the handler sends its headers, its body a stream (light-my-request's
+ * `payloadAsStream`). Runs on this process's instance only: the media-worker injector forwards a
+ * request as one buffered IPC message, so a route streamed here must be classified `none` in
+ * `core-owners.ts` (it is checked, and a session-owned route throws, a wiring defect). The
+ * caller owns `body`: pipe it to the client, or destroy it.
+ */
+export async function callCoreStream(req: Omit<CoreCallRequest, 'rawResponse'>): Promise<CoreStreamResult> {
+  const built = buildCoreInject(req);
+  if ('refused' in built) {
+    const headers = new Headers(built.refused.headers);
+    headers.set('content-type', 'application/json');
+    return { status: built.refused.status, headers, body: Readable.from([Buffer.from(JSON.stringify(built.refused.body))]) };
+  }
+  const { app, args } = built;
+  const owner = resolveCoreRoute(args.method, args.url);
+  if (owner && owner.owner !== 'none') {
+    throw new Error(`callCoreStream: ${args.method} ${req.path} is owned by a session (${owner.owner}) and cannot be streamed`);
+  }
+  const res = await app.inject({
+    method: args.method,
+    url: args.url,
+    headers: args.headers,
+    ...(args.payload !== undefined ? { payload: args.payload } : {}),
+    payloadAsStream: true,
+  });
+  const body = res.stream();
+  // The handler's response (light-my-request's) does not hear its reader go away: end it when
+  // the stream is destroyed before its end, so the handler's source is released with it.
+  const handlerResponse = (res.raw as { res?: { destroy?: (err?: Error) => void } }).res;
+  body.once('close', () => {
+    if (!body.readableEnded) handlerResponse?.destroy?.();
+  });
+  return { status: res.statusCode, headers: toHeaders(res.headers), body };
+}
+
+function toHeaders(raw: CoreInjectResult['headers']): Headers {
+  const out = new Headers();
+  for (const [name, value] of Object.entries(raw)) {
+    if (value === undefined) continue;
+    if (Array.isArray(value)) for (const v of value) out.append(name, String(v));
+    else out.set(name, String(value));
+  }
+  return out;
+}
+
+/** The internal request `callCore` sends for `req`, or the fixed answer that refuses it unsent. */
+function buildCoreInject(
+  req: Omit<CoreCallRequest, 'rawResponse'>,
+): { app: FastifyInstance; args: CoreInjectArgs } | { refused: CoreCallResult } {
   if (isUnsafeCorePath(req.path)) {
     log.warn({ path: req.path, tenantId: req.tenantId }, 'Rejected path-escaping core path');
-    return { status: 400, body: { ...UNSAFE_CORE_PATH_BODY }, headers: new Headers() };
+    return { refused: { status: 400, body: { ...UNSAFE_CORE_PATH_BODY }, headers: new Headers() } };
   }
   const app = coreApp;
   if (!app) throw new Error('internal handlers are not registered (agencyPlugin did not build them)');
@@ -191,38 +276,24 @@ export async function callCore(req: CoreCallRequest): Promise<CoreCallResult> {
     } catch (err) {
       if (!(err instanceof RangeError)) throw err;
       return {
-        status: 400,
-        body: { error: 'Bad Request', message: 'The request body is nested too deeply.' },
-        headers: new Headers({ 'content-type': 'application/json' }),
+        refused: {
+          status: 400,
+          body: { error: 'Bad Request', message: 'The request body is nested too deeply.' },
+          headers: new Headers({ 'content-type': 'application/json' }),
+        },
       };
     }
   }
 
-  const args: CoreInjectArgs = {
-    method: req.method,
-    url: `/api/v1${req.path}${queryString}`,
-    headers,
-    ...(payload !== undefined ? { payload } : {}),
+  return {
+    app,
+    args: {
+      method: req.method,
+      url: `/api/v1${req.path}${queryString}`,
+      headers,
+      ...(payload !== undefined ? { payload } : {}),
+    },
   };
-  const local = (a: CoreInjectArgs): Promise<CoreInjectResult> => injectLocal(app, a);
-  const res = coreInjector ? await coreInjector(args, local) : await local(args);
-
-  const outHeaders = new Headers();
-  for (const [name, value] of Object.entries(res.headers)) {
-    if (value === undefined) continue;
-    if (Array.isArray(value)) for (const v of value) outHeaders.append(name, String(v));
-    else outHeaders.set(name, String(value));
-  }
-
-  let body: unknown;
-  if (req.rawResponse) {
-    body = res.rawPayload;
-  } else if (outHeaders.get('content-type')?.includes('application/json')) {
-    body = JSON.parse(res.rawPayload.toString('utf8'));
-  } else {
-    body = res.rawPayload.toString('utf8');
-  }
-  return { status: res.statusCode, body, headers: outHeaders };
 }
 
 /** A {@link callCore} request whose tenancy is the request's tenant context. */

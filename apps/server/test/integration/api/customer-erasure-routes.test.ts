@@ -22,6 +22,7 @@ vi.mock('../../../src/auth/firebase.js', () => ({ initFirebase: vi.fn(), verifyI
 vi.mock('../../../src/storage/s3.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/storage/s3.js')>()),
   deleteFile: vi.fn(async () => undefined),
+  deleteAllVersions: vi.fn(async () => 0),
   isStorageConfigured: () => true,
 }));
 

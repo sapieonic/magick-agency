@@ -5,6 +5,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   ListObjectsV2Command,
+  ListObjectVersionsCommand,
   GetObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
@@ -89,6 +90,50 @@ export async function deleteFile(key: string): Promise<void> {
       Key: key,
     }));
     log.info({ key }, 'File deleted from S3');
+  });
+}
+
+/**
+ * Delete one key and every version of it the bucket keeps (docs/security.md SEC117). With
+ * versioning on (aws/terraform s3.tf, 30-day noncurrent expiry), `deleteFile` only adds a delete
+ * marker and the bytes stay as a noncurrent version; an erasure must not leave them. Lists the
+ * versions and delete markers under the key (paginated), keeps those of exactly this key (the list
+ * is by prefix), and deletes each by its VersionId. On a bucket without versioning the one version
+ * is `null`, so the same calls delete the object. Throws when a page's delete reports an error, so
+ * the caller counts the file as not deleted. Returns how many versions and markers went; 0 when
+ * the key had none. Needs s3:ListBucketVersions and s3:DeleteObjectVersion (aws/terraform/iam.tf).
+ */
+export async function deleteAllVersions(key: string): Promise<number> {
+  return withSpan('s3.delete_all_versions', { 'storage.key': key }, async () => {
+    const client = getClient();
+    let deleted = 0;
+    let keyMarker: string | undefined;
+    let versionIdMarker: string | undefined;
+    do {
+      const listed = await client.send(new ListObjectVersionsCommand({
+        Bucket: audioBucket, Prefix: key, KeyMarker: keyMarker, VersionIdMarker: versionIdMarker,
+      }));
+      const objects = [...(listed.Versions ?? []), ...(listed.DeleteMarkers ?? [])]
+        .filter((v) => v.Key === key && v.VersionId)
+        .map((v) => ({ Key: key, VersionId: v.VersionId! }));
+      if (objects.length > 0) {
+        const res = await client.send(
+          new DeleteObjectsCommand({ Bucket: audioBucket, Delete: { Objects: objects, Quiet: true } }),
+        );
+        if (res.Errors && res.Errors.length > 0) {
+          throw new Error(`Failed to delete ${res.Errors.length} version(s) of ${key}`);
+        }
+        deleted += objects.length;
+      }
+      if (listed.IsTruncated) {
+        keyMarker = listed.NextKeyMarker;
+        versionIdMarker = listed.NextVersionIdMarker;
+      } else {
+        keyMarker = undefined;
+      }
+    } while (keyMarker);
+    log.info({ key, deleted }, 'Deleted every version of an object from S3');
+    return deleted;
   });
 }
 

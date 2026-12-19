@@ -126,7 +126,8 @@ INTEGRATION_LANE=rest pnpm test:integration        # skip the ~2 min wall-clock 
   integration jobs); they fail rather than skip without them.
 - First super-admin (no seeded credentials):
   `SUPER_ADMIN_PASSWORD=… pnpm tsx scripts/create-super-admin.ts --email … --name …`
-  (password 12+). Sign-in is in two steps and needs `TELEPHONY_CREDENTIAL_KEYS` set: the first
+  (password 12+). Sign-in is in two steps and needs a credential key set (`TELEPHONY_CREDENTIAL_KEYS` or
+  `TELEPHONY_CREDENTIAL_KMS_KEY_ID`, SEC53): the first
   sets up an authenticator (docs/security.md §3). `--reset-mfa --email …` clears an admin's
   two-step sign-in (break-glass, SEC46). Integration tests sign in through
   `test/helpers/super-admin-sign-in.ts`; unit route tests sign a session with

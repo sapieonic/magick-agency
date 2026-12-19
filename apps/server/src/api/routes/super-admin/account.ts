@@ -47,7 +47,13 @@ export async function registerSuperAdminAccountRoutes(authApp: FastifyInstance):
 
     const valid = await bcrypt.compare(current_password, admin.password_hash);
     if (!valid) {
-      return reply.code(401).send({ error: 'Unauthorized', message: 'Current password is incorrect' });
+      // 422, not 401 (docs/security.md SEC54): the super-admin console reads every 401 as "the
+      // session has ended" and signs the admin out, so a mistyped current password must not be
+      // one. The session is fine; only this form's answer is wrong. As the re-auth password of
+      // the admins' routes (`admins.ts`).
+      return reply.code(422).send({
+        error: 'Unprocessable Entity', code: 'current_password_wrong', message: 'Your current password is wrong.',
+      });
     }
 
     const newHash = await bcrypt.hash(new_password, BCRYPT_ROUNDS);

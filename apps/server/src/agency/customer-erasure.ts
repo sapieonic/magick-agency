@@ -1,5 +1,5 @@
 /**
- * "Erase this number" (docs/security.md §6, SEC111–SEC116): a customer's data deleted on their
+ * "Erase this number" (docs/security.md §6, SEC111–SEC117): a customer's data deleted on their
  * request, in the accounts the caller may erase in. The routes are the console's
  * (`POST /proxy/agency/customers/erase`, account admin and above) and the super-admin's
  * (`POST /super-admin/tenants/:id/erasures`); the wire is `packages/contracts/src/api/agency/customer-erasure.ts`.
@@ -35,7 +35,8 @@
  * route's 409), and nothing is erased. Deleting them under the agent would break the call.
  *
  * ── After the commit ───────────────────────────────────────────────────────────
- * The stored voicemails of the inbound calls deleted are removed from the bucket. A file that cannot
+ * The stored voicemails of the inbound calls deleted are removed from the bucket, every version the
+ * bucket keeps of each (SEC117). A file that cannot
  * be (the bucket down, a permission missing) is counted in `files_not_deleted`, logged with its key
  * (an id, never the number) and the metric `retention_step_failures_total{step="erasure_files"}`,
  * which alerts: the rows are gone, so an operator deletes it by hand.
@@ -54,7 +55,7 @@ import {
 import type { CustomerErasureCounts, CustomerErasureResponse } from '@magick-agency/contracts/api/agency/customer-erasure';
 import { dncRepository } from '../dnc/dnc.repository.js';
 import { RETENTION_PURGE_SETTING_SQL } from '../maintenance/retention-periods.js';
-import { deleteFile, isStorageConfigured } from '../storage/s3.js';
+import { deleteAllVersions, isStorageConfigured } from '../storage/s3.js';
 
 const log = createChildLogger({ component: 'customer-erasure' });
 
@@ -286,14 +287,17 @@ const COUNT_TABLES: ReadonlyArray<[keyof CustomerErasureCounts, RetentionTable]>
   ['dnc_removals', 'dnc_entry_removals'], ['import_samples', 'agency_ingest_jobs'],
 ];
 
-/** Remove the stored voicemails of the calls erased, after the commit. */
+/**
+ * Remove the stored voicemails of the calls erased, after the commit: every version the bucket
+ * keeps, not just the current one, so no copy waits out the 30-day noncurrent expiry (SEC117).
+ */
 async function deleteVoicemails(keys: readonly string[], tenantId: string): Promise<{ deleted: number; failed: number }> {
   let deletedCount = 0;
   let failed = 0;
   for (const key of keys) {
     try {
       if (!isStorageConfigured()) throw new Error('Object storage is not configured');
-      await deleteFile(key);
+      await deleteAllVersions(key);
       deletedCount += 1;
     } catch (err) {
       failed += 1;

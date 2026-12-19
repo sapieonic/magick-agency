@@ -439,7 +439,7 @@ TRUST_PROXY_HOPS=2
 | `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design |
 | `TELEPHONY_ENABLED_PROVIDERS`, `VOICELINK_BASE_URL`, `VOICELINK_USERNAME`, `VOICELINK_PASSWORD` | From VoiceLink |
 | `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48`. A super-admin secret under 32 characters logs an error at every boot (under 16 the server does not start) |
-| `TELEPHONY_CREDENTIAL_KEYS`, `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | `v1:<openssl rand -base64 32>` and `v1`. Required: super-admin two-step sign-in seals each admin's authenticator secret with it, and without it no super-admin can sign in (docs/security.md SEC52). The same keyring seals tenants' carrier accounts (8.6). Back it up apart from the database |
+| `TELEPHONY_CREDENTIAL_KEYS`, `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | `v1:<openssl rand -base64 32>` and `v1`. Required unless `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set (8.6): super-admin two-step sign-in seals each admin's authenticator secret with the credential key, and without one no super-admin can sign in (docs/security.md SEC52, SEC53). The same key seals tenants' carrier accounts (8.6). Back it up apart from the database |
 | `AUDIT_NUMBER_HASH_SECRET` | A third random string, `openssl rand -base64 48`. Required: the server refuses to start in production without it (docs/security.md SEC102). Never change it afterwards |
 | `AGENCY_RETENTION_DAYS`, `RETENTION_PURGE_DRY_RUN` | Leave unset for 180 days. On a deployment that already holds older data, set `RETENTION_PURGE_DRY_RUN=true` for the first run (`docs/operations.md` "Retention purge") |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` | From Mailjet; the sender must be on the domain verified in 4.2 |
@@ -1368,8 +1368,11 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   `SUPER_ADMIN_JWT_SECRET is shorter than 32 characters` at every boot until replaced.
 - `TELEPHONY_CREDENTIAL_KEYS`: add a new id and make it the active one; keep every old id listed
   while anything is sealed under it (carrier credentials, MagickVoice keys, super-admins'
-  authenticator secrets). An admin whose secret was sealed under a dropped id cannot sign in until
-  their two-step sign-in is reset (8.3).
+  authenticator secrets). `node dist/rewrap-telephony-credentials.js` moves all three under the
+  active key (its `--dry-run` counts what is left); drop an old id only once the dry run reports
+  nothing. The same script moves them to KMS (`docs/operations.md`, "Moving the credential key to
+  KMS"). An admin whose secret was sealed under a dropped id cannot sign in until their two-step
+  sign-in is reset (8.3).
 - `RECORDING_URL_SIGNING_SECRET`: changing it breaks recording links already handed out.
 - `AUDIT_NUMBER_HASH_SECRET`: never rotate it. Audit rows hold a hash of a customer's number made
   with it, and a new key no longer matches them to a complaint.
@@ -1396,7 +1399,7 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | The console's *EC2 Instance Connect* tab fails to connect | TCP 22 not open to the Instance Connect range, or the `ec2-instance-connect` package missing | `enable_instance_connect = true` in `aws/terraform`; `sudo apt-get install -y ec2-instance-connect` over Session Manager |
 | Console loads, but every API call fails and the browser console says `blocked by CORS policy` | The console's origin is not in `CORS_ALLOWED_ORIGINS` (a typo, a trailing slash, an old name), or the `web` image was built with `CONSOLE_API_BASE_URL` and the server was not restarted with the allow-list | Fix `CORS_ALLOWED_ORIGINS`, restart `server`; check with the `curl` in step 7.3 |
 | Super-admin domain answers 403 | Your IP is not in the Caddyfile's allow-list (it changed, or you are on another network) | Update `remote_ip`, `sudo systemctl reload caddy`; the tunnel still works meanwhile |
-| Super-admin sign-in says two-step sign-in is unavailable (503 `mfa_unavailable`) | `TELEPHONY_CREDENTIAL_KEYS` is not set (boot logged an error), or the admin's secret was sealed under a key id no longer in it | Set the keyring (6.3) and recreate the server; for one admin, reset their two-step sign-in (8.3) |
+| Super-admin sign-in says two-step sign-in is unavailable (503 `mfa_unavailable`) | Neither `TELEPHONY_CREDENTIAL_KEYS` nor `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set (boot logged an error), or the admin's secret was sealed under a key no longer configured (the keyring removed before the rewrap script ran) | Set the key (6.3, 8.6) and recreate the server; put the old keyring back and run the rewrap script; for one admin, reset their two-step sign-in (8.3) |
 | Super-admin sign-in says "Sign-in is unavailable right now" (503) | Redis did not answer: the lockout count is kept there and sign-in fails closed without it | Check `docker compose ps` and Redis's logs; sign-in works again once `/readyz` is 200 |
 | "Too many failed sign-ins. Try again in 15 minutes." | Ten failed passwords or codes for that address | Wait 15 minutes. A code that keeps failing means the phone's clock is off: set it to automatic |
 | Server exits with `unable to verify the first certificate` | `DB_SSL_CA` missing or wrong | Redo step 6.1; test with step 5.1 |

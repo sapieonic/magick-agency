@@ -161,14 +161,14 @@ describe('apiFetch — 401 session expiry', () => {
     expect(mocks.signOut).toHaveBeenCalledTimes(1);
   });
 
-  it('a sign-in past the server\u2019s maximum age (session_too_old) reads as expired (SEC24)', async () => {
+  it('a sign-in past the server\u2019s maximum age (session_too_old) says too_old, not the six-hour expiry (SEC24, SEC33)', async () => {
     const loc = stubLocation('/app/dashboard');
     markSessionStart(1000);
     mocks.fetch.mockResolvedValue(errJson(401, { error: 'Unauthorized', code: 'session_too_old', message: 'x' }));
 
     await expect(apiFetch('/api/example')).rejects.toBeInstanceOf(ApiError);
 
-    expect(new URL(loc.href, 'https://app.example').searchParams.get('session')).toBe('expired');
+    expect(new URL(loc.href, 'https://app.example').searchParams.get('session')).toBe('too_old');
   });
 
   it('omits next= from the bare root, which the catch-all already sends to /app', async () => {
