@@ -224,18 +224,16 @@ void main() {
       });
     });
 
-    test('an interruption (a cellular call, another app) silences it until it ends', () {
+    test('an interruption that never ends (a music app took focus for good) does not silence it', () {
       fakeAsync((async) {
         final r = _Rig(async);
         r.orchestrator.open(_note);
+        // Native reports a permanent focus loss while idle as began, with no ended to follow.
+        r.event(const audio.AudioInterruptionBegan(reason: audio.InterruptionReason.focusLoss));
         r.sync(waiting);
-        expect(r.engine.ringback, isTrue);
-        r.event(const audio.AudioInterruptionBegan(reason: audio.InterruptionReason.phoneCall));
-        expect(r.engine.ringback, isFalse);
+        expect(r.engine.ringback, isTrue, reason: 'the next hidden dial still rings');
+        r.sync(AudioTarget.idle);
         r.sync(waiting);
-        expect(r.engine.ringback, isFalse, reason: 'a station change does not bring it back');
-        r.event(const audio.AudioInterruptionEnded(reason: audio.InterruptionReason.phoneCall, shouldResume: true));
-        expect(r.engine.ringback, isTrue);
         expect(r.engine.lifecycle.skip(2), ['ringback.on', 'ringback.off', 'ringback.on']);
       });
     });
