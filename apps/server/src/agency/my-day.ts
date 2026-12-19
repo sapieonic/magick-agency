@@ -25,6 +25,8 @@ import { localDayEnd, localDayStart } from './calling-hours.js';
 import { customerNameFrom } from '@magick-agency/domain/customer-name';
 import { effectiveCatalog } from './disposition-policy.js';
 import { ownerModeOf } from './pacing/agent-queue.js';
+import { masksNumbersFor } from './visibility/policy.js';
+import { agentCustomerName } from './visibility/strip.js';
 
 /**
  * `GET /my-day`'s query: `campaign_id` (a UUID, given once) and nothing else. Lower-cased. An
@@ -139,23 +141,30 @@ export interface MyCallLaterRead {
 
 /** `AgencyMyCallLater` from the read, the campaign's routing and `now`. */
 export function myCallLater(
-  campaign: Pick<AgencyCampaignRecord, 'assignment_mode' | 'callback_fallback' | 'context_display'>,
+  campaign: Pick<AgencyCampaignRecord, 'assignment_mode' | 'callback_fallback' | 'context_display'>
+    & Partial<Pick<AgencyCampaignRecord, 'phone_display'>>,
   read: MyCallLaterRead,
   now: Date,
 ): AgencyMyCallLater {
-  const rows: AgencyMyCallLaterRow[] = read.rows.map((r) => ({
-    contact_id: r.contact_id,
-    customer_name: callLaterCustomerName(r.context, campaign.context_display),
-    due_at: r.due_at.toISOString(),
-    overdue: r.due_at.getTime() < now.getTime(),
-  }));
+  // AV3: a name that looks like a number is masked where the campaign hides numbers from agents,
+  // on My day and on My calls' callbacks due alike (review fix 2026-12-19).
+  const masked = masksNumbersFor(campaign);
+  const rows: AgencyMyCallLaterRow[] = read.rows.map((r) => {
+    const name = callLaterCustomerName(r.context, campaign.context_display);
+    return {
+      contact_id: r.contact_id,
+      customer_name: name === null ? null : agentCustomerName(name, masked),
+      due_at: r.due_at.toISOString(),
+      overdue: r.due_at.getTime() < now.getTime(),
+    };
+  });
   return { rows, today: read.today, overdue: read.overdue, ...callLaterRouting(campaign) };
 }
 
 /** The whole `AgencyMyDay`. */
 export function buildMyDay(
   campaign: Pick<AgencyCampaignRecord, 'id' | 'assignment_mode' | 'callback_fallback' | 'context_display'
-    | 'disposition_catalog' | 'daily_target_calls'>,
+    | 'disposition_catalog' | 'daily_target_calls'> & Partial<Pick<AgencyCampaignRecord, 'phone_display'>>,
   window: MyDayWindow,
   counts: MyDayCounts,
   callLater: MyCallLaterRead,

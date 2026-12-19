@@ -9,7 +9,7 @@ export const MY_RECORDING_COPY = {
   notAllowed: 'Your supervisor has not allowed you to play this recording.',
   recordingOff: 'Recording is turned off for this account.',
   gone: 'This recording is no longer available.',
-  notRecorded: 'This call was not recorded.',
+  notRecorded: 'This recording is not ready, or the call was not recorded.',
   neverPlaced: 'This call was not placed, so it has no recording.',
   cannotPlayHere: 'This recording cannot be played here. Ask your supervisor.',
   failed: 'The recording could not be loaded. Try again.',

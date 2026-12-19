@@ -79,8 +79,6 @@ import {
   toMyCallRow,
 } from '../../agency/call-lists.js';
 import { DEFAULT_ALLOW_RECORDING } from '../../settings/agency-account-settings.js';
-import { masksNumbersFor } from '../../agency/visibility/policy.js';
-import { agentCustomerName } from '../../agency/visibility/strip.js';
 import { multiParam } from '../../agency/spine-filters.js';
 import { sendRefusal } from './helpers/refusal.js';
 import { assignmentEnabledFor } from './proxy-agency-assignment/shared.js';
@@ -138,15 +136,18 @@ export interface ProxyAgencyCallListsOptions {
  *
  * `campaign` is the list's Campaign filter: the rows of that campaign alone, and none under "No
  * campaign" (a callback is booked on a campaign's contact, so it always has one). `total` stays
- * the whole count, the number on the To follow up chip, which no filter narrows.
+ * the whole count, the number on the To follow up chip, which no filter narrows. `contact` (My
+ * calls' customer filter, CL64) is that customer's callback alone, read with the contact in the
+ * statement (one more read, on the contact's campaign), so the per-campaign cap cannot drop it.
+ * `campaign` is compared as given: the route lower-cases it.
  */
 export async function myCallbacksDue(
   deps: CallListsRouteDeps,
-  q: { tenantId: string; accountId: string; userId: string; now: Date; campaign?: string },
+  q: { tenantId: string; accountId: string; userId: string; now: Date; campaign?: string; contact?: { id: string; campaign_id: string } },
 ): Promise<{ rows: AgencyMyCallbackDue[]; total: number }> {
   const staffed = await deps.staffedCampaigns(q.tenantId, q.accountId, q.userId);
   const lists = await Promise.all(staffed.map(async (campaign) => {
-    const read = await deps.callLaters({
+    const input = {
       campaignId: campaign.id,
       agentUserId: q.userId,
       ownerMode: ownerModeOf(campaign) !== null,
@@ -154,15 +155,22 @@ export async function myCallbacksDue(
       dueBefore: myDayWindow(campaign.default_timezone, q.now).end,
       now: q.now,
       limit: AGENCY_MY_CALL_LATER_ROWS_MAX,
-    });
+    };
+    const one = q.contact?.campaign_id === campaign.id ? q.contact.id : null;
+    const [read, contactRead] = await Promise.all([
+      deps.callLaters(input),
+      one ? deps.callLaters({ ...input, contactId: one }) : Promise.resolve(null),
+    ]);
     const later = myCallLater(campaign, read, q.now);
+    // Under the customer filter the rows are that customer's (none on another campaign); the total stays whole.
+    const shownRows = q.contact ? (contactRead ? myCallLater(campaign, contactRead, q.now).rows : []) : later.rows;
     return {
-      rows: later.rows.map((r) => ({
+      rows: shownRows.map((r) => ({
         contact_id: r.contact_id,
         campaign_id: campaign.id,
         campaign_name: campaign.name,
-        // AV3: a name that looks like a number is masked where the campaign hides numbers.
-        customer_name: r.customer_name === null ? null : agentCustomerName(r.customer_name, masksNumbersFor(campaign)),
+        // AV3: masked in `myCallLater` where the campaign hides numbers (a number-like name).
+        customer_name: r.customer_name,
         due_at: r.due_at,
         overdue: r.overdue,
       })),
@@ -278,9 +286,12 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
     const forwarded = forwardAllowedQuery(request.query, MY_CALLS_QUERY_PARAMS);
     if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
     const {
-      type: rawType, campaign_id: rawCampaign, from, to, include_counts: rawCounts,
+      type: rawType, campaign_id: campaignAsGiven, from, to, include_counts: rawCounts,
       disposition_code: rawCodes, contact_id: rawContact,
     } = forwarded.query;
+    // Ids are compared in lower case everywhere below (the read, the callbacks' campaign, the
+    // outcome filter's `campaign_id`), so an id sent in capitals means the same campaign.
+    const rawCampaign = campaignAsGiven?.toLowerCase();
     const typed = parseCallLogType(rawType, reply);
     if (!typed) return reply;
     // A filter asked for with nothing in it (`contact_id=`, `disposition_code=,`) is refused, never
@@ -358,7 +369,11 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
         limit: clampLimit((request.query as { limit?: unknown } | undefined)?.limit),
       }),
       wantsCallbacks
-        ? myCallbacksDue(deps, { tenantId, accountId, userId, now, ...(rawCampaign !== undefined ? { campaign: rawCampaign } : {}) })
+        ? myCallbacksDue(deps, {
+          tenantId, accountId, userId, now,
+          ...(rawCampaign !== undefined ? { campaign: rawCampaign } : {}),
+          ...(contact ? { contact: { id: contact.id, campaign_id: contact.campaign_id } } : {}),
+        })
         : Promise.resolve(null),
       // The Missed calls badge's own count of the caller's open rows.
       parsed.value.includeCounts
@@ -389,8 +404,7 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
       ]);
       return { allowRecording: settings !== undefined && (settings?.allow_recording ?? DEFAULT_ALLOW_RECORDING) === true, requested };
     };
-    const noPlay = candidates.softPhone.length === 0 && candidates.inbound.length === 0
-      && !page.rows.some((r) => r.source === 'dialler' && r.webrtc_call_id !== null && r.bridged_at !== null);
+    const noPlay = candidates.legs.length === 0;
     const [{ matchedCampaignIds, campaigns }, contacts, play] = await Promise.all([
       campaignLabels(),
       agencyCallListRepository.contactNames(tenantId, accountId, ids.contactIds),
@@ -400,8 +414,7 @@ export async function proxyAgencyCallListsRoutes(app: FastifyInstance, opts: Pro
       campaigns, contactNames: contactNameMap(contacts), contactPhoneDisplays: contactPhoneDisplayMap(contacts),
       matchedCampaignIds, viewerUserId: userId, ...(play ? { play } : {}),
     };
-    // A callback is booked on a contact: under the customer filter, that customer's alone.
-    const callbacksShown = callbacks && contact ? callbacks.rows.filter((c) => c.contact_id === contact.id) : callbacks?.rows;
+    const callbacksShown = callbacks?.rows;
     const body: AgencyMyCallsPage = {
       rows: page.rows.map((row) => toMyCallRow(row, labels)),
       next_cursor: page.next_cursor,

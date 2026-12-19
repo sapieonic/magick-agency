@@ -201,7 +201,9 @@ describe('My calls for agents: outcome filter, Play and a customer\'s calls (CL6
   const ALL: CallListCampaignLabel = { ...MASKED, agent_visibility: { recordings: 'all' }, record_calls: true };
   const OFF: CallListCampaignLabel = { ...MASKED, agent_visibility: {}, record_calls: true };
   const NOT_RECORDED: CallListCampaignLabel = { ...MASKED, agent_visibility: { recordings: 'own' }, record_calls: false };
-  const play = (requested: string[] = [], allowRecording = true) => ({ allowRecording, requested: new Set(requested) });
+  // Every seeded leg holds a recording it asked for, unless a test says otherwise (`legs`).
+  const play = (requested: string[] = [], allowRecording = true, legs = ['leg-1', 'leg-2', 'leg-3']) =>
+    ({ allowRecording, requested: new Set([...legs.map((l) => `leg:${l}`), ...requested]) });
   const mine = (campaign: CallListCampaignLabel, o: { play?: ReturnType<typeof play>; viewer?: string } = {}) => ({
     ...labels({ 'c-1': campaign }), viewerUserId: o.viewer ?? 'u-1', play: o.play ?? play(),
   });
@@ -214,6 +216,8 @@ describe('My calls for agents: outcome filter, Play and a customer\'s calls (CL6
     expect(toMyCallRow(DIALLER, mine(NOT_RECORDED)).can_play).toBe(false);
     // The account's switch off, a call never placed, a campaign not read, no viewer: no Play.
     expect(toMyCallRow(DIALLER, mine(OWN, { play: play([], false) })).can_play).toBe(false);
+    // The media leg holds no recording it asked for (not landed yet, or not asked): no Play, as the route refuses it.
+    expect(toMyCallRow(DIALLER, mine(OWN, { play: play([], true, []) })).can_play).toBe(false);
     expect(toMyCallRow({ ...DIALLER, webrtc_call_id: null } as CampaignCallLogRow, mine(OWN)).can_play).toBe(false);
     expect(toMyCallRow(DIALLER, { ...labels({}), viewerUserId: 'u-1', play: play() }).can_play).toBe(false);
     expect(toMyCallRow(DIALLER, { ...labels({ 'c-1': OWN }), play: play() }).can_play).toBe(false);
@@ -229,11 +233,11 @@ describe('My calls for agents: outcome filter, Play and a customer\'s calls (CL6
     expect(toMyCallRow(MISSED, mine(ALL, { play: play(['inbound:i-1']) })).can_play).toBe(false);
     const answered = { ...MISSED, agent_user_id: 'u-1', bridged_at: '2026-11-22T12:00:05.000Z' } as CampaignCallLogRow;
     expect(toMyCallRow(answered, mine(OWN, { play: play(['inbound:i-1']) })).can_play).toBe(true);
-    expect(playCandidates([DIALLER, SOFT, soft, MISSED, answered])).toEqual({ softPhone: ['m-1'], inbound: ['i-1'] });
+    expect(playCandidates([DIALLER, SOFT, soft, MISSED, answered])).toEqual({ softPhone: ['m-1'], inbound: ['i-1'], legs: ['leg-1', 'leg-2', 'leg-3'] });
     // A call never put through (rang out, busy, unanswered) recorded nothing, on any type.
     expect(toMyCallRow({ ...DIALLER, bridged_at: null } as CampaignCallLogRow, mine(OWN)).can_play).toBe(false);
     expect(toMyCallRow({ ...soft, bridged_at: null } as CampaignCallLogRow, mine(OWN, { play: play(['soft_phone:m-1']) })).can_play).toBe(false);
-    expect(playCandidates([{ ...soft, bridged_at: null } as CampaignCallLogRow, MISSED])).toEqual({ softPhone: [], inbound: [] });
+    expect(playCandidates([{ ...soft, bridged_at: null } as CampaignCallLogRow, MISSED])).toEqual({ softPhone: [], inbound: [], legs: [] });
   });
 
   it('keeps the agent\'s own outcome and notes; strips them from a row not theirs where its campaign hides past outcomes', () => {

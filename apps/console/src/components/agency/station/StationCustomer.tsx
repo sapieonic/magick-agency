@@ -551,18 +551,40 @@ export function LastCallsCard({ rows }: { rows: LastCallRow[] }) {
  * (the route judges again and logs the play), then an `<audio>` with its controls; the blob URL
  * is revoked when the row goes. Loading, and why it cannot play, are said in place.
  */
-export function PlayRecording({ callType, callId, testIdPrefix = 'last-call' }: {
+export function PlayRecording({ callType, callId, testIdPrefix = 'last-call', active = true, onPlaying, onStopped }: {
   callType: MyRecordingCallType;
   callId: string;
   /** The test ids' prefix (`<prefix>-play`, `-audio`, `-play-error`): Last calls' by default; My calls names its row. */
   testIdPrefix?: string;
+  /** False pauses it: a list that plays one recording at a time (My calls) pauses the others. */
+  active?: boolean;
+  /** It started playing (the list then pauses any other). */
+  onPlaying?: () => void;
+  /** It paused or ended. */
+  onStopped?: () => void;
 }) {
   const { tenantId, accountId } = useTenant();
   const { state, load } = useLazyBlobAudio(() =>
     tenantId ? fetchMyRecording(callType, callId, tenantId, accountId ?? undefined) : null,
   );
+  const audioRef = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    if (!active) audioRef.current?.pause();
+  }, [active]);
   if (state.status === 'ready') {
-    return <audio controls autoPlay src={state.url} data-testid={`${testIdPrefix}-audio`} aria-label={STATION_COPY.playRecording} />;
+    return (
+      <audio
+        ref={audioRef}
+        controls
+        autoPlay
+        src={state.url}
+        onPlay={onPlaying}
+        onPause={onStopped}
+        onEnded={onStopped}
+        data-testid={`${testIdPrefix}-audio`}
+        aria-label={STATION_COPY.playRecording}
+      />
+    );
   }
   return (
     <>

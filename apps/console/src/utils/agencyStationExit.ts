@@ -1,3 +1,4 @@
+import { MY_CALLS_CONTACT_PARAM, MY_CALLS_FROM_MY_CUSTOMERS, MY_CALLS_FROM_PARAM } from './agency/myCalls';
 /**
  * The ways out of the station that are not "Finish work for today": the agent's own numbers in a
  * new tab, and the landing screen that does not send the agent straight back in. Finish work
@@ -67,7 +68,9 @@ export const STATION_HISTORY_LINKS: readonly StationHistoryLink[] = [
  * (`from_list`), which is what its "Back to My customers" answers.
  */
 export function myCustomerCallsLink(contact: { id: string; campaign_id: string }): StationHistoryLink {
-  const query = new URLSearchParams({ contact_id: contact.id, campaign_id: contact.campaign_id, from_list: 'my_customers' });
+  const query = new URLSearchParams({
+    [MY_CALLS_CONTACT_PARAM]: contact.id, campaign_id: contact.campaign_id, [MY_CALLS_FROM_PARAM]: MY_CALLS_FROM_MY_CUSTOMERS,
+  });
   return {
     to: `/dialer/attempts?${query.toString()}`,
     label: 'See calls',

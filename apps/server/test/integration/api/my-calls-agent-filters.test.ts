@@ -26,7 +26,7 @@ vi.mock('../../../src/utils/recording-proxy.js', () => ({
 
 import { randomUUID } from 'node:crypto';
 import { getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
-import { call, seedFloor, startLoadApp, stopLoadApp, verifyTestToken, type Actor, type LoadApp, type TenantFloor } from '../load/load-harness.js';
+import { call, drainAudits, seedFloor, startLoadApp, stopLoadApp, verifyTestToken, type Actor, type LoadApp, type TenantFloor } from '../load/load-harness.js';
 import { insertInboundCall } from '../../helpers/call-log-seed.js';
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
@@ -117,14 +117,17 @@ beforeAll(async () => {
   const tries = new Map<string, number>();
   // A call with an outcome was put through (bridged, recorded); one without rang out: a leg was
   // placed, with no recording, unless `placed` is false (no leg at all).
-  const attempt = async (label: string, campaign: string, contactId: string, sessionId: string, at: Date, code: string | null, placed = true) => {
+  const attempt = async (
+    label: string, campaign: string, contactId: string, sessionId: string, at: Date, code: string | null, placed = true,
+    legOver: Record<string, unknown> = {},
+  ) => {
     tries.set(contactId, (tries.get(contactId) ?? 0) + 1);
     id.set(label, await insert('agency_call_attempts', {
       campaign_id: campaign, contact_id: contactId, tenant_id: floor.tenant, account_id: floor.account, attempt_number: tries.get(contactId),
       caller_id: '+919000000001', reserved_agent_id: sessionId, state: 'ended', outcome: code ? 'connected' : 'no_answer',
       disposition_code: code, notes: code ? `note ${label}` : null, dialed_at: at, ended_at: new Date(at.getTime() + 60_000),
       bridged_at: code ? new Date(at.getTime() + 5_000) : null, created_at: at,
-      webrtc_call_id: placed ? await leg(campaign, code ? {} : { recording_requested: false, recording_url: null }) : null,
+      webrtc_call_id: placed ? await leg(campaign, code ? legOver : { recording_requested: false, recording_url: null }) : null,
     }));
   };
   const manual = async (label: string, sessionId: string, campaign: string | null, contactId: string | null, at: Date, code: string | null, recorded: boolean) => {
@@ -145,12 +148,21 @@ beforeAll(async () => {
   await contact('neha', THREE(), '+919600000002', 'Neha Joshi', A());
   await contact('numbered', ONE(), '+919700009999', '+91 97000 09999', A());
   await contact('elsewhere', other.campaigns[0]!, '+919600000003', 'Other Tenant', other.agents[0]!, other);
+  // A's customer in a SECOND account of the same tenant, on a campaign A is staffed on there.
+  const account2 = await insert('accounts', { tenant_id: floor.tenant, name: 'Second account', slug: `second-${randomUUID().slice(0, 8)}`, settings: '{}', status: 'active' });
+  const campaign2 = await insert('agency_campaigns', {
+    tenant_id: floor.tenant, account_id: account2, name: 'Second account campaign', caller_ids: ['+919000000001'], status: 'running',
+  });
+  await q('INSERT INTO agency_campaign_agents (tenant_id, account_id, campaign_id, user_id) VALUES ($1, $2, $3, $4)', [floor.tenant, account2, campaign2, A().id]);
+  await contact('second-account', campaign2, '+919600000004', 'Second Account', A(), { ...floor, account: account2 });
 
   const [aOne, aTwo, bOne, aSoft] = [await session(A(), ONE()), await session(A(), TWO()), await session(B(), ONE()), await session(A(), null)];
   await attempt('d-asha-interested', ONE(), asha, aOne, t(10), 'interested');
   await attempt('d-asha-callback', ONE(), asha, aOne, t(9), 'callback');
   await attempt('d-asha-unplaced', ONE(), asha, aOne, t(8), null, false);
   await attempt('d-asha-rang-out', ONE(), asha, aOne, t(7.5), null);
+  // Put through, but its leg did not ask for a recording (a stale URL on the row): never played (RC1).
+  await attempt('d-asha-unrequested', ONE(), asha, aOne, t(7.2), 'not_interested', true, { recording_requested: false });
   await attempt('d-harpreet', TWO(), harpreet, aTwo, t(7), 'interested');
   await attempt('d-vikram-b', ONE(), vikram, bOne, t(6), 'interested');
   await manual('s-asha-recorded', aSoft, ONE(), asha, t(5), 'interested', true);
@@ -256,6 +268,8 @@ describe('Play on My calls (CL62)', () => {
     expect(h.get('d-asha-unplaced')).toBe(false);
     // A dial that rang out: a leg was placed but never put through, so nothing was recorded.
     expect(h.get('d-asha-rang-out')).toBe(false);
+    // Put through, but its leg never asked for a recording: no Play, as the route refuses it.
+    expect(h.get('d-asha-unrequested')).toBe(false);
     expect(h.get('s-asha-unrecorded')).toBe(false);
     expect(h.get('s-untagged')).toBe(false);
     expect(h.get('d-harpreet')).toBe(false);
@@ -275,7 +289,20 @@ describe('Play on My calls (CL62)', () => {
   it('a call never put through is refused as not recorded, in the route\'s own words', async () => {
     const res = await play('dialler', id.get('d-asha-rang-out')!);
     expect(res.statusCode, res.body).toBe(404);
-    expect(res.json()).toMatchObject({ code: 'no_recording', message: 'This call was not recorded.' });
+    expect(res.json()).toMatchObject({ code: 'no_recording', message: 'This recording is not ready, or the call was not recorded.' });
+  });
+
+  it('a leg that did not ask for a recording is refused as not recorded before anything is audited, whatever URL its row holds', async () => {
+    const res = await play('dialler', id.get('d-asha-unrequested')!);
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.json()).toMatchObject({ code: 'no_recording' });
+    // Not the mocked proxy's 200: the route refused it itself, and wrote no audit row for a play.
+    expect(res.body).not.toContain('RECORDING-BYTES');
+    await drainAudits();
+    const { rows } = await q(
+      `SELECT count(*)::int AS n FROM platform_audit_log WHERE tenant_id = $1 AND action = 'agency_call.recording_played_by_agent'
+          AND details ->> 'call_id' = $2`, [floor.tenant, id.get('d-asha-unrequested')]);
+    expect(rows[0].n).toBe(0);
   });
 
   it('follows the setting and the account: "No recordings" or recording off for the account, no Play and the route refuses', async () => {
@@ -300,8 +327,8 @@ describe('a customer\'s calls on My calls (CL64)', () => {
   it('lists only the calls tied to one of my customers, of every type, and says who they are, masked as their campaign says', async () => {
     const p = await page(`?contact_id=${id.get('asha')}&include_counts=1`);
     expect(labels(p)).toEqual([
-      'd-asha-callback', 'd-asha-interested', 'd-asha-rang-out', 'd-asha-unplaced', 'i-asha-answered', 'm-asha-missed', 'm-unfiled-asha',
-      's-asha-recorded', 's-asha-unrecorded', 's-two-asha',
+      'd-asha-callback', 'd-asha-interested', 'd-asha-rang-out', 'd-asha-unplaced', 'd-asha-unrequested', 'i-asha-answered', 'm-asha-missed',
+      'm-unfiled-asha', 's-asha-recorded', 's-asha-unrecorded', 's-two-asha',
     ].sort());
     expect(p.contact).toEqual({
       contact_id: id.get('asha'), campaign_id: ONE(), campaign_name: 'Diwali EMI Collections', name: 'Asha Rao', phone: '97••• ••821', phone_masked: true,
@@ -384,5 +411,40 @@ describe('the review\'s fixes (2026-12-19)', () => {
     // Shown again once the campaign shows other agents' outcomes.
     await setVisibility(ONE(), ONE_VISIBILITY);
     expect(await row()).toMatchObject({ notes: 'their note' });
+  });
+});
+
+describe('the final review\'s fixes (2026-12-19)', () => {
+  it('a customer of another account in the same tenant is not one of mine here: one 404', async () => {
+    expect(await refusal(`?contact_id=${id.get('second-account')}`, 404)).toMatchObject({ code: 'contact_not_found' });
+  });
+
+  it('a customer\'s due callback is found past the per-campaign cap of 20', async () => {
+    // 21 callbacks of others due before Asha's on the same campaign: hers is the 22nd soonest.
+    const { rows } = await q(
+      `INSERT INTO agency_contacts (campaign_id, tenant_id, account_id, phone_e164, context, state, attempt_count, last_outcome,
+              last_disposition, next_attempt_at, callback_booked_by_user_id, callback_booked_at, assigned_user_id, assigned_at)
+       SELECT $1, $2, $3, '+9196200' || lpad(g::text, 5, '0'), '{"name":"Earlier"}'::jsonb, 'pending', 1, 'connected', 'callback',
+              now() - interval '1 hour' - (g || ' minutes')::interval, $4, now() - interval '2 hours', $4, now()
+         FROM generate_series(1, 21) g RETURNING id`,
+      [ONE(), floor.tenant, floor.account, A().id]);
+    try {
+      const all = await page('?type=to_follow_up');
+      expect(all.callbacks_due?.map((c) => c.contact_id)).not.toContain(id.get('asha'));
+      const hers = await page(`?type=to_follow_up&contact_id=${id.get('asha')}&include_counts=1`);
+      expect(hers.callbacks_due?.map((c) => label(c.contact_id))).toEqual(['asha']);
+      // The counts stay whole.
+      expect(hers['counts']).toMatchObject({ callbacks_due: 24 });
+    } finally {
+      await q('DELETE FROM agency_contacts WHERE id = ANY($1::uuid[])', [rows.map((r) => r.id)]);
+    }
+  });
+
+  it('takes a campaign id in capitals as the same campaign: its callbacks and its outcome filter', async () => {
+    const upper = ONE().toUpperCase();
+    const p = await page(`?type=to_follow_up&campaign_id=${upper}`);
+    expect(p.callbacks_due?.map((c) => label(c.contact_id)).sort()).toEqual(['asha', 'numbered']);
+    expect((await page(`?campaign_id=${upper}`)).outcome_filter).toMatchObject({ campaign_id: ONE() });
+    expect(labels(await page(`?campaign_id=${upper}&disposition_code=callback`))).toEqual(['d-asha-callback']);
   });
 });

@@ -16,7 +16,9 @@
  *  6. The account allows recording (`allow_recording`; else 403 `capability_disabled`, as the
  *     supervisor's route answers).
  *  7. The media leg still exists (else 404 `call_purged` / `call_never_placed`), and holds a
- *     recording (else 404 `no_recording`: a call never put through has none).
+ *     recording it asked for (a `recording_url`, and the leg's own `recording_requested` not
+ *     false, as the proxy judges it, RC1; else 404 `no_recording`: a call never put through, or
+ *     whose recording has not landed yet, has none).
  *  8. Its carrier's recordings can be streamed: a call on a carrier whose recordings are public
  *     files that the supervisor's route REDIRECTS to (CR12, `recordingRedirectsToCarrier`) is
  *     refused 404 `recording_unavailable`, since that redirect would hand the agent a lasting
@@ -51,7 +53,7 @@ const log = createChildLogger({ component: 'proxy-agency-my-recordings' });
 export const MY_RECORDING_MESSAGES = {
   call_not_found: 'This call could not be found.',
   recording_not_allowed: 'Your supervisor has not allowed you to play this recording.',
-  no_recording: 'This call was not recorded.',
+  no_recording: 'This recording is not ready, or the call was not recorded.',
   capability_disabled: 'Recording is turned off for this account.',
   call_purged: 'This recording is no longer available.',
   call_never_placed: 'This call was not placed, so it has no recording.',
@@ -108,7 +110,9 @@ export async function registerMyRecordingRoute(app: FastifyInstance): Promise<vo
       if (!media) return refuse(reply, 404, call.webrtc_call_id ? 'call_purged' : 'call_never_placed');
       // 7b. The leg holds no recording (a dial that rang out, was busy, or was never put through):
       // said as `no_recording`, not the proxy's codeless 404 (review fix 2026-12-19).
-      if (!media.recording_url) return refuse(reply, 404, 'no_recording');
+      // The leg's own flag too, as the proxy judges it (RC1): a leg that did not ask for a
+      // recording has none, whatever its row holds. Refused here, before the audit row.
+      if (!media.recording_url || media.recording_requested === false) return refuse(reply, 404, 'no_recording');
       // 8. Streamed only: never a redirect to the carrier's public file (CR12).
       if (recordingRedirectsToCarrier(media.provider, media.telephony_credential_id)) {
         return refuse(reply, 404, 'recording_unavailable');

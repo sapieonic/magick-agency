@@ -590,8 +590,9 @@ export interface AgencyMyCallRow {
   /**
    * The agent may play this call's recording (CL62, AV6): its own campaign's "Playing recordings"
    * lets them (their own calls under "Their own calls" or "All calls with this customer"), the
-   * call asked for a recording, a call was placed and the account allows recording. A hint: the
-   * agent's recording route judges each play. Absent from an older server: no Play.
+   * call asked for a recording, it was put through to the customer (bridged), its media leg holds
+   * the recording, and the account allows recording. A hint: the agent's recording route judges
+   * each play. Absent from an older server: no Play.
    */
   can_play?: boolean;
 }

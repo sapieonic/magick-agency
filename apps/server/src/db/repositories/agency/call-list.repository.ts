@@ -74,14 +74,17 @@ export class AgencyCallListRepository {
    * Of the account's soft-phone calls and inbound calls among these ids, the ones that asked for
    * a recording (`recording_requested`), as `soft_phone:<id>` and `inbound:<id>`: My calls' play
    * hint (CL62) reads it, as the agent's recording route does (a dialler attempt keeps no flag of
-   * its own: its campaign's `record_calls` is the answer).
+   * its own: its campaign's `record_calls` is the answer). And, as `leg:<id>`, the media legs among
+   * `legs` that hold a recording they asked for (`recording_url`, `recording_requested`): the
+   * route's own gate (`no_recording`), so the hint agrees with it.
    */
   async recordingRequested(
     tenantId: string,
     accountId: string,
-    ids: { softPhone: readonly string[]; inbound: readonly string[] },
+    ids: { softPhone: readonly string[]; inbound: readonly string[]; legs?: readonly string[] },
   ): Promise<Set<string>> {
-    if (ids.softPhone.length === 0 && ids.inbound.length === 0) return new Set();
+    const legs = ids.legs ?? [];
+    if (ids.softPhone.length === 0 && ids.inbound.length === 0 && legs.length === 0) return new Set();
     const { rows } = await getPool().query<{ key: string }>(
       `SELECT 'soft_phone:' || m.id AS key
          FROM agency_manual_calls m
@@ -89,8 +92,13 @@ export class AgencyCallListRepository {
        UNION ALL
        SELECT 'inbound:' || i.id
          FROM agency_inbound_calls i
-        WHERE i.id = ANY($4::uuid[]) AND i.tenant_id = $1::uuid AND i.account_id = $2::uuid AND i.recording_requested`,
-      [tenantId, accountId, [...ids.softPhone], [...ids.inbound]],
+        WHERE i.id = ANY($4::uuid[]) AND i.tenant_id = $1::uuid AND i.account_id = $2::uuid AND i.recording_requested
+       UNION ALL
+       SELECT 'leg:' || c.id
+         FROM agency_calls c
+        WHERE c.id = ANY($5::uuid[]) AND c.tenant_id = $1::uuid AND c.account_id = $2::uuid
+          AND c.recording_requested AND c.recording_url IS NOT NULL`,
+      [tenantId, accountId, [...ids.softPhone], [...ids.inbound], [...legs]],
     );
     return new Set(rows.map((r) => r.key));
   }

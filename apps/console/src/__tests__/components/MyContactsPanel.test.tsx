@@ -558,6 +558,9 @@ describe('See calls (CL65)', () => {
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link.getAttribute('href')).not.toContain('9800000001');
+    // Said where a phone shows it: no tooltip, a line under the title.
+    expect(link.getAttribute('title')).toBeNull();
+    expect(screen.getByTestId('my-see-calls-note').textContent).toBe('See calls opens a customer’s calls in a new tab. Your station stays open here.');
     // Named by the customer's name among the row's facts, and by the number where there is none.
     expect(link.getAttribute('aria-label')).toBe('See calls with Ravi Kumar (opens in a new tab)');
     expect(screen.getByTestId('my-see-calls-c-missed').getAttribute('aria-label')).toBe('See calls with +91 98000 00002 (opens in a new tab)');

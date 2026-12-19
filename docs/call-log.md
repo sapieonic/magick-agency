@@ -1380,10 +1380,18 @@ Export with fields, on 2026-11-27 (§10): the call analysis, custom dimensions a
 call details added to the campaign call export by choice. No migration. Nothing changes for an
 account until a supervisor uses it: the plain Export CSV is the same file.
 
+Retrying a call's summary, on 2026-12-12 (§11). My calls for agents, on 2026-12-19 (§12): an
+outcome filter on one campaign, Play on the agent's own recorded calls, one customer's calls
+opened from My customers' "See calls". No migration.
+
 Not verified anywhere: nothing here has been used in a real browser or on a phone, and no real
 carrier call has gone through it. The tests are the evidence.
 
 ### Pending Manas
+
+**One open question (CL61).** My calls lists only the agent's own calls, so its outcome filter
+could tell nothing another agent wrote; it is gated by My customers' setting (AV8) anyway, for one
+consistent rule. He may prefer My calls' outcome filter always on (§12).
 
 **One open question (CL30).** The proposal says a dial stopped because the customer rang us
 "counts once, as Inbound". As built that is true of Connected, Reached a person, Talk time and
@@ -1846,7 +1854,7 @@ consistent rule (**pending Manas**: he may prefer My calls' filter always on).
 - **Refused 400, never ignored** (`details: [{ param: 'disposition_code', message }]`, words in
   `AGENCY_MY_CALLS_FILTER_MESSAGES`): without a campaign or under "No campaign" ("Choose one
   campaign first to filter your calls by outcome."), under To follow up ("To follow up is not
-  filtered by outcome."; its missed calls have none), on a campaign that does not offer it,
+  filtered by outcome. Choose another list to filter by outcome."; its missed calls have none), on a campaign that does not offer it,
   with a code it does not allow, and asked for with nothing in it (`disposition_code=`, `=,`:
   "Choose an outcome to filter by, or show every outcome."). The console clears an outcome the server refuses and says "Your
   supervisor has changed the outcome filter, so every outcome is shown."
@@ -1860,17 +1868,25 @@ its "Playing recordings" is "Their own calls" or "All calls with this customer" 
 the agent's own (they took it), the call asked for a recording (a dialler call: its campaign
 records, else the setting resolves to off; a soft-phone or inbound call: its own
 `recording_requested`), the call was put through to the customer (`bridged_at`, on every type: a
-dial that rang out, was busy or was never answered recorded nothing), and the account allows
-recording (a failed read of the setting offers no Play). A call with no campaign, or whose campaign was not
+dial that rang out, was busy or was never answered recorded nothing), its media leg holds a
+recording it asked for (a `recording_url`, and the leg's own `recording_requested`: the route's
+gate, read for the page's legs in one statement), and the account allows recording (a failed read
+of the setting offers no Play). A call with no campaign, or whose campaign was not
 read, offers none. Staffing is not looked up, so an open Missed call (nobody's call) offers none
 even under "All calls"; nothing there was recorded anyway.
 
 Play is the station's own player (`PlayRecording`, as Last calls and customer history use it)
 over the agent's recording route, `GET /proxy/agency/my-recordings/:callType/:callId`, which
 **judges every play again** (AV6's gates, the audit row, streaming only). One gate was added
-(review, 2026-12-19): a media leg that holds no recording is refused 404 `no_recording` ("This
-call was not recorded."), where the proxy answered a 404 with no code; the console also reads a
-codeless 404 as "not recorded". A call on
+(review, 2026-12-19): a media leg with no `recording_url`, or whose own `recording_requested` is
+false (the proxy's rule, RC1, now judged before the audit row is written), is refused 404
+`no_recording`, where the proxy answered a 404 with no code; the console also reads a codeless 404
+as that. The words are neutral, **"This recording is not ready, or the call was not recorded."**
+(the route's `MY_RECORDING_MESSAGES` and the console's `MY_RECORDING_COPY.notRecorded`, also
+used by Last calls and customer history): a call just put through can be listed before its
+recording lands. The hint reads the leg as the list is read, so such a call shows no Play until
+the list is read again; a list read just before the recording is dropped can still show Play, and
+the press then says those words. A call on
 a carrier whose recordings the route will not stream (AV19) still shows Play; the press says
 "This recording cannot be played here. Ask your supervisor." The integration test plays every
 row of the list and checks the route answers 200 exactly where the hint offers Play.
@@ -1888,8 +1904,9 @@ call never carries an outcome code: the table refuses one without a bridge. Its 
 (`outcome`: answered, missed, …) stays. Stripped on the server in `toMyCallRow`, not in the UI.
 
 AV3 on every new field: the customer chip's number is masked by the customer's campaign, and a
-name that looks like a number is masked on the chip, on every row and on To follow up's callbacks
-due (`agentCustomerName`, the card's rule for the name), where it was not before. A row's name and
+name that looks like a number is masked on the chip, on every row, on To follow up's callbacks
+due and on My day's call-laters (`agentCustomerName`, the card's rule for the name, applied in
+`myCallLater`, which both read), where it was not before. A row's name and
 number are masked where the call's campaign masks **or** where the campaign of the contact the
 name comes from masks (a soft-phone call filed under B to a contact of A), and a row naming a
 contact whose campaign was not read is masked (fail closed).
@@ -1912,8 +1929,9 @@ empty one (`contact_id=`) too ("Choose a customer from My customers."), never re
   roster contact, an inbound call matched to another campaign's contact) is not listed; customer
   history, by number, is where those are.
 - It goes with the other filters (AND): a campaign other than the customer's leaves nothing. To
-  follow up keeps their open Missed calls, and `callbacks_due` that customer's callback alone; the
-  counts stay whole.
+  follow up keeps their open Missed calls, and `callbacks_due` that customer's callback alone,
+  read with the contact in the statement so the per-campaign cap (20) cannot drop it; the counts
+  stay whole. A campaign id is lower-cased at the route: one sent in capitals is the same campaign.
 - **The page says who it is for:** `contact`: `{ contact_id, campaign_id, campaign_name, name,
   phone, phone_masked }`, masked by the customer's campaign (above), so the chip is labelled
   without another read.
@@ -1939,7 +1957,19 @@ Button-sized, and a full finger's height on a phone.
   "This customer is not in your list any more, so their calls cannot be shown here." with **Show
   all my calls**.
 - "See calls" is named for screen readers by the customer's name among the row's facts, else the
-  number as the row shows it ("See calls with Ravi Kumar (opens in a new tab)").
+  number as the row shows it ("See calls with Ravi Kumar (opens in a new tab)"), and what it does
+  is said under My customers' title, where a phone shows it: "See calls opens a customer’s calls
+  in a new tab. Your station stays open here."
+- **Opened from See calls**, the customer's own campaign is not counted as a filter the agent
+  chose: a customer with no calls reads "No calls with this customer yet".
+- **Focus:** removing the chip, or "Show all my calls", puts focus on the list's top (the chips),
+  never on the page's body. A refused customer shows one way out ("Show all my calls"), without the
+  chip or the way back, and the refusal goes the moment it is pressed.
+- **The way back** says where the station's tab is as it closes this one, so a tab the browser
+  keeps open (one the agent opened themselves) is never silent. (`noopener` leaves
+  `window.opener` null even for a tab See calls opened, so the two cannot be told apart.)
+- On a phone, "See calls", "Show all my calls", the chip, the way back, each row's Play and the
+  Outcome select are a full finger's height (44px).
 
 ### The routes
 
@@ -1983,5 +2013,13 @@ unfiled Missed row judged by its matched campaign, the 400 on an empty outcome f
   My calls and My customers (AV13). Its decoder ignores the new optional keys.
 - **The Missed list and the station** still carry numbers in full where §7 says so.
 - **The outcome filter has no counts** on My calls (My customers' has).
+- **No index on `agency_inbound_calls.matched_contact_id`** (performance, follow-up). The
+  customer filter's inbound branches read the agent's answered calls and open Missed rows by
+  their own indexes and filter by the matched contact; on an agent with a long inbound history
+  that is a walk of their range. An index on `(tenant_id, matched_contact_id, arrived_at DESC)`,
+  measured first and built `CONCURRENTLY` (db-hygiene.md), is the fix if it comes to matter. Not
+  added here: no migration in this change.
+- **One recording at a time** is My calls' own rule (starting Play pauses any other row's); a
+  refresh while one plays keeps the list on screen, so the player is not cut off.
 - Nothing here has been used in a real browser or on a phone; the tests are the evidence.
 

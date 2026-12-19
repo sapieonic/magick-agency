@@ -166,8 +166,9 @@ export interface MyCallLabels {
   viewerUserId?: string;
   /**
    * The play hint's inputs (CL62): whether the account allows recording (`allow_recording`, a
-   * failed read is false), and which soft-phone and inbound rows asked for a recording
-   * (`soft_phone:<id>`, `inbound:<id>`). Absent: no row can be played.
+   * failed read is false), which soft-phone and inbound rows asked for a recording
+   * (`soft_phone:<id>`, `inbound:<id>`) and which media legs hold a recording they asked for
+   * (`leg:<id>`). Absent: no row can be played.
    */
   play?: { allowRecording: boolean; requested: ReadonlySet<string> };
   /**
@@ -270,7 +271,9 @@ export function toMyCallRow(
  * play it (`mayPlayRecording`: their own call under "Their own calls" or "All calls with this
  * customer"; staffing is not looked up, so a row that is not theirs, an open Missed call, offers
  * none), the call asked for a recording (a dialler call's campaign records: `recordings` is off
- * where it does not; a soft-phone or inbound call's own `recording_requested`), the call was
+ * where it does not; a soft-phone or inbound call's own `recording_requested`), its media leg
+ * holds a recording it asked for (a `recording_url`, the leg's `recording_requested`: the route's
+ * own gate, so a recording not yet landed offers no Play until the list is read again), the call was
  * put through to the customer (`bridged_at`: the recording is of the bridged conversation, so a
  * dial that rang out, was busy or never answered has none, on every type) and the account
  * allows recording. A call with no campaign, or one whose campaign was not read, offers none. A
@@ -285,15 +288,22 @@ export function myCallCanPlay(
   if (!play?.allowRecording || row.campaign_id === null || policy === null || row.webrtc_call_id === null) return false;
   if (row.bridged_at === null) return false;
   if (!mayPlayRecording(policy, { byMe, staffed: false })) return false;
+  // The media leg holds a recording it asked for (`leg:<id>`), as the route judges it.
+  if (!play.requested.has(`leg:${row.webrtc_call_id}`)) return false;
   return row.source === 'dialler' || play.requested.has(`${row.source}:${row.id}`);
 }
 
-/** The soft-phone and inbound rows whose recording flag the play hint needs: placed, and filed under a campaign. */
-export function playCandidates(rows: readonly CampaignCallLogRow[]): { softPhone: string[]; inbound: string[] } {
+/**
+ * The rows the play hint must look further at: put through and filed under a campaign. Their
+ * media legs (each checked for a recording it asked for), and the soft-phone and inbound rows'
+ * own recording flags.
+ */
+export function playCandidates(rows: readonly CampaignCallLogRow[]): { softPhone: string[]; inbound: string[]; legs: string[] } {
   const placed = rows.filter((r) => r.campaign_id !== null && r.webrtc_call_id !== null && r.bridged_at !== null);
   return {
     softPhone: placed.filter((r) => r.source === 'soft_phone').map((r) => r.id),
     inbound: placed.filter((r) => r.source === 'inbound').map((r) => r.id),
+    legs: [...new Set(placed.map((r) => r.webrtc_call_id!))],
   };
 }
 

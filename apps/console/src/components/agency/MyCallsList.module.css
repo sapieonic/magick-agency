@@ -119,14 +119,31 @@
   color: var(--text-primary);
 }
 
+/* The list's top: where focus goes when the customer chip is removed. No ring of its own. */
+.bar:focus {
+  outline: none;
+}
+
 @media (max-width: 640px) {
   .contactChip,
   .contactRemove,
-  .contactBar :global(.btn-secondary) {
+  .contactBar :global(.btn-secondary),
+  .contactGone :global(.btn-secondary),
+  .playCell :global(.btn-secondary),
+  .touchTarget {
     min-height: 44px;
   }
 
   .contactRemove {
     min-width: 44px;
   }
+}
+
+/* The Recording cell and the Outcome select: classes the phone rule above sizes. */
+.playCell {
+  white-space: nowrap;
+}
+
+.touchTarget {
+  min-width: 0;
 }

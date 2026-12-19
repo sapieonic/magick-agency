@@ -117,6 +117,9 @@ export interface MyContactsPanelProps {
 export const NOTE_NEEDED_REASON =
   'It is outside calling hours for this work. You may still call this customer. Say why in a note.';
 
+/** Under the title: what each row's "See calls" opens (CL65). */
+export const SEE_CALLS_NOTE = 'See calls opens a customer’s calls in a new tab. Your station stays open here.';
+
 /** A disabled Call's reason while the note prompt is open for another contact. */
 export const NOTE_PROMPT_OPEN_REASON = 'Finish or cancel the note above first.';
 
@@ -436,6 +439,8 @@ export function MyContactsPanel({
             <p className={styles.subtitle}>
               {campaignName ? `The customers given to you on ${campaignName}.` : 'The customers given to you.'}
             </p>
+            {/* What "See calls" does, said where a phone shows it (a tooltip never shows on touch). */}
+            <p className={styles.subtitle} data-testid="my-see-calls-note">{SEE_CALLS_NOTE}</p>
             {/* A dedicated caller ID (DN1): every call to these contacts goes out
                 from it. Null is the campaign's shared rotation, which needs no line. */}
             {summary?.caller_id ? (
@@ -667,7 +672,6 @@ export function MyContactsPanel({
                         target="_blank"
                         rel="noopener noreferrer"
                         className={`btn-secondary ${styles.seeCalls}`}
-                        title={calls.hint}
                         aria-label={`See calls with ${who} (opens in a new tab)`}
                         data-testid={`my-see-calls-${contact.id}`}
                       >
@@ -697,7 +701,7 @@ export function MyContactsPanel({
  * The customer's name among the row's hero values, by the domain's guess over the column names
  * (the panel has no `context_display`), or null: what "See calls" names them by before the number.
  */
-export function myContactName(contact: Pick<AgencyMyContact, 'hero'>): string | null {
+function myContactName(contact: Pick<AgencyMyContact, 'hero'>): string | null {
   return customerNameFrom(Object.fromEntries(contact.hero.map((h) => [h.name, h.value])), null) ?? null;
 }
 
