@@ -62,6 +62,12 @@ Q6. Each section owns its own range of IDs so that work on several sections can 
 
 ## §1 Dialling compliance (SEC1–SEC19)
 
+### §1.1 Do-not-call (SEC1–SEC9)
+
+_To be written with the change._
+
+### §1.2 Calling hours, destinations and abandonment (SEC10–SEC19)
+
 _To be written with the change._
 
 ## §2 Sign-in, sessions and offboarding (SEC20–SEC39)
