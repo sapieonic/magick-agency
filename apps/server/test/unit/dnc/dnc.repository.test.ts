@@ -12,11 +12,12 @@ vi.mock('@magick-agency/db', () => ({
   }),
 }));
 
-import { DncRepository, dncScopeLabel } from '../../../src/dnc/dnc.repository.js';
+import { DncRepository, dncScopeLabel, removeEntrySql } from '../../../src/dnc/dnc.repository.js';
 
 const repo = new DncRepository();
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const ACCOUNT = '22222222-2222-4222-8222-222222222222';
+const USER_ID_FOR_REMOVAL = '99999999-9999-4999-8999-999999999999';
 const CAMPAIGN = '33333333-3333-4333-8333-333333333333';
 const SENTINEL = '00000000-0000-0000-0000-000000000000';
 
@@ -231,7 +232,10 @@ describe('deleteById — the removal side of the delta', () => {
       expect(sql).toContain('c.tenant_id = $2::uuid AND c.account_id = $3::uuid');
       // Never the tenant-wide row: its campaign is NULL, which `IN (…)` never matches.
       expect(sql).not.toContain('campaign_id IS NULL');
-      expect(paramsOf()).toEqual(['e1', TENANT, ACCOUNT]);
+      // SEC101: the removed row is kept in `dnc_entry_removals`, in the same statement.
+      expect(sql).toContain('INSERT INTO dnc_entry_removals');
+      expect(sql).toContain('now(), $4::uuid, $5::text');
+      expect(paramsOf()).toEqual(['e1', TENANT, ACCOUNT, null, 'dnc_page']);
     });
 
     it('returns null (not the row) when the entry belongs to a different account', async () => {
@@ -250,18 +254,26 @@ describe('deleteById — the removal side of the delta', () => {
       expect(allSql()).not.toContain('COMMIT');
     });
 
-    it('the UNSCOPED call keeps its exact original SQL and argument count', async () => {
-      // The pre-existing tenant-wide-caller path must be byte-identical to
-      // before this guard existed — a stray extra `undefined` argument or an
-      // always-present `AND account_id = $3` predicate would both be
-      // regressions this test would not otherwise catch.
+    it('the UNSCOPED call matches on id and tenant only, with no account predicate', async () => {
+      // The tenant-wide caller's path: no `account_id = $3` predicate, and no
+      // stray account argument. SEC101 replaced the bare DELETE with one
+      // statement that deletes the row and keeps it in `dnc_entry_removals`;
+      // the match itself is still exactly `id = $1 AND tenant_id = $2`.
       mockDelete({ id: 'e1', phone_e164: '+15551230001', account_id: null, campaign_id: null });
 
-      await repo.deleteById('e1', TENANT);
+      await repo.deleteById('e1', TENANT, undefined, { removedBy: USER_ID_FOR_REMOVAL });
 
-      // Since 0106 every read names the entry's columns (SEC5: `origin_campaign_id` stays off the wire).
-      expect(sqlOf()).toBe('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at');
-      expect(paramsOf()).toEqual(['e1', TENANT]);
+      expect(sqlOf()).toBe(removeEntrySql('id = $1 AND tenant_id = $2', '$3', '$4').replace(/\s+/g, ' ').trim());
+      expect(sqlOf()).not.toContain('account_id =');
+      expect(paramsOf()).toEqual(['e1', TENANT, USER_ID_FOR_REMOVAL, 'dnc_page']);
+    });
+
+    it('records who removed it and how: the erasure passes its own `via`', async () => {
+      mockDelete({ id: 'e1', phone_e164: '+15551230001', account_id: null, campaign_id: null });
+
+      await repo.deleteById('e1', TENANT, undefined, { via: 'erasure' });
+
+      expect(paramsOf()).toEqual(['e1', TENANT, null, 'erasure']);
     });
   });
 });
@@ -463,7 +475,10 @@ describe('deleteById / findById — tenant scoping', () => {
 
     const removed = await repo.deleteById('e1', TENANT);
 
-    expect(sqlOf()).toContain('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at');
+    // SEC101: the delete is a move into `dnc_entry_removals`; what it answers still names the
+    // entry's columns (SEC5: `origin_campaign_id` stays off the wire).
+    expect(sqlOf()).toContain('DELETE FROM dnc_entries WHERE id = $1 AND tenant_id = $2 RETURNING *');
+    expect(sqlOf()).toMatch(/SELECT id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at FROM gone$/);
     expect(sqlOf()).not.toContain('origin_campaign_id');
     expect(removed?.entry.phone_e164).toBe('+15551230001');
   });

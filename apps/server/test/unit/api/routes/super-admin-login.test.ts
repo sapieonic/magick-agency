@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('@magick-agency/db/repositories/super-admin.repository', () => ({ superAdminRepository: mocks.repo }));
-vi.mock('../../../../src/audit/super-admin-audit.js', () => ({ recordSuperAdminAudit: mocks.audit }));
+vi.mock('../../../../src/audit/super-admin-audit.js', () => ({ writeSuperAdminAudit: mocks.audit }));
 vi.mock('bcryptjs', async (importOriginal) => {
   const actual = (await importOriginal()) as { default: Record<string, unknown> };
   return { default: { ...actual.default, compare: mocks.compare } };

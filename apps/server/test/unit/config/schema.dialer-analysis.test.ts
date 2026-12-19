@@ -119,17 +119,24 @@ describe('agency retention windows are floored by RETENTION_MIN_DAYS', () => {
     expect(retentionSchema.safeParse({ minDays: 7, agencyRetentionDays: 10 }).success).toBe(true);
   });
 
-  // The ROW window stays unset (deleting call records is not a safe default); the
-  // transcript window defaults to 30 and is not floored (below).
-  it('leaves the row window unset by default, so nothing is floored into existence', () => {
+  // The ROW window defaults to 180 days (docs/security.md SEC100, superseding the earlier ruling
+  // that left it unset); the transcript window defaults to 30 and is not floored (below).
+  it('defaults the row window to 180 days, and refuses more than ten years', () => {
     // Narrowed locally: `retentionSchema` above is cast to a loose `ZodObject`, so
     // its parse result carries no property types.
     const parsed = retentionSchema.parse({}) as {
       agencyRetentionDays?: number;
       agencyTranscriptRetentionDays?: number;
     };
-    expect(parsed.agencyRetentionDays).toBeUndefined();
+    expect(parsed.agencyRetentionDays).toBe(180);
     expect(parsed.agencyTranscriptRetentionDays).toBe(30);
+    expect(retentionSchema.safeParse({ agencyRetentionDays: 3650 }).success).toBe(true);
+    expect(retentionSchema.safeParse({ agencyRetentionDays: 3651 }).success).toBe(false);
+  });
+
+  it('the default is floored too: a minimum raised above 180 needs an explicit window', () => {
+    expect(retentionSchema.safeParse({ minDays: 200 }).success).toBe(false);
+    expect(retentionSchema.safeParse({ minDays: 200, agencyRetentionDays: 200 }).success).toBe(true);
   });
 
   /**

@@ -3410,8 +3410,8 @@ calls; not yet run on a phone or a carrier). Remaining:
   compile, with an Apple account and an APNs key.
 - **P4**: VoiceLink inbound.
 - **Sign-offs**: listening to the seven standard recordings in a call, and their licence (CC BY-SA
-  4.0); the voicemail and spine retention for a UK pilot (`AGENCY_RETENTION_DAYS`, deletion on
-  request) ([`decisions.md`](decisions.md) §5).
+  4.0); the voicemail and spine retention for a UK pilot (`AGENCY_RETENTION_DAYS`, now 180 days by
+  default; deletion on request is built, docs/security.md SEC111; left: whether 180 days suits the UK) ([`decisions.md`](decisions.md) §5).
 - **Follow-ups not built**: bulk Mark handled; grouping repeat callers on the Missed list; CSV
   export and a per-route split of the inbound summary; service level (answered within 20 s); a
   same-day "Closed now" override and holidays a supervisor can edit; bulk number link in

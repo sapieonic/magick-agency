@@ -680,6 +680,42 @@ export interface TenantPhoneNumbersResponse {
   phone_numbers: TenantPhoneAssignment[];
 }
 
+// ─── Customer data retention (docs/security.md §6, SEC100, SEC111) ──────────
+
+/** The longest retention period a tenant may be given, in days (`ck_tenant_data_retention_days`). */
+export const DATA_RETENTION_MAX_DAYS = 3650;
+
+/**
+ * `GET /super-admin/tenants/:id/retention`, and the 200 of the PUT: how long the tenant's customer
+ * data (calls, roster rows, recordings, analyses, …) is kept before the daily purge deletes it.
+ */
+export interface SuperAdminTenantRetention {
+  tenant_id: string;
+  /** The tenant's own period, set by a super-admin; null when it follows the deployment's. */
+  retention_days: number | null;
+  /** The deployment's period (`AGENCY_RETENTION_DAYS`, default 180). */
+  deployment_days: number;
+  /** What the purge uses for this tenant: its own period, else the deployment's. */
+  effective_days: number;
+  /** The shortest period a super-admin may set (`RETENTION_MIN_DAYS`). */
+  min_days: number;
+  /** The longest ({@link DATA_RETENTION_MAX_DAYS}). */
+  max_days: number;
+  /** ISO: when the tenant's own period was last set; null with none. */
+  updated_at: string | null;
+  /** Who set it; null with none, or when that super-admin was deleted. */
+  updated_by: { id: string; email: string } | null;
+}
+
+/**
+ * `PUT /super-admin/tenants/:id/retention`: a period in whole days, `min_days`..`max_days`, or null
+ * to follow the deployment's again. A shorter period deletes more at the next daily run. A bad body
+ * is `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
+ */
+export interface SetTenantRetentionBody {
+  retention_days: number | null;
+}
+
 // ─── Per-account concurrency limits ─────────────────────────────────────────
 //
 // Agency is both system of record and enforcer of concurrency allocations, and

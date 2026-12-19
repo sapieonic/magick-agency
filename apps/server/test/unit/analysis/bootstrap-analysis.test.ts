@@ -4,8 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * `bootstrap/analysis.ts` wires the dialer analysis worker. Pins: nothing is wired unless dialer analysis is
  * enabled AND a transcriber AND the analysis service can be built; when wired the
  * worker is woken once, the seam hooks are registered, and stop() shuts the worker down
- * and puts the seam back to its no-op; the retention timer exists only with a window
- * (and the parsed default config has one: transcripts at 30 days).
+ * and puts the seam back to its no-op; the retention timer is always scheduled (the parsed
+ * default config has a 180-day retention period, docs/security.md SEC100, and transcripts at 30 days).
  */
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -152,36 +152,45 @@ describe('startAnalysis', () => {
     await stop();
   });
 
-  it('schedules no retention purge without a window, and runs it on the interval with one', async () => {
+  it('always schedules the retention purge (SEC100: there is always a period) and runs it on the interval', async () => {
     vi.useFakeTimers();
-    const none = await startAnalysis(ctx({ dialerAnalysis: undefined }));
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(mocks.runPurge).not.toHaveBeenCalled();
-    await none();
-
     const stop = await startAnalysis(ctx({ dialerAnalysis: undefined, retention: { agencyRetentionDays: 400, purgeIntervalMs: 1000 } }));
     await vi.advanceTimersByTimeAsync(2500);
     expect(mocks.runPurge).toHaveBeenCalledTimes(2);
-    expect(mocks.runPurge).toHaveBeenCalledWith({ requestedBy: 'scheduler' });
+    expect(mocks.runPurge).toHaveBeenCalledWith({ requestedBy: 'scheduler', dryRun: undefined });
     await stop();
     await vi.advanceTimersByTimeAsync(5000);
     expect(mocks.runPurge).toHaveBeenCalledTimes(2);
   });
 
-  // The transcript window defaults to 30 days, so a deploy that sets
-  // no retention env still runs the (transcript half of the) purge.
-  it('with the DEFAULT parsed config (no retention env) the purge is scheduled: transcripts 30 days, rows kept', async () => {
+  // The retention period defaults to 180 days (SEC100) and the transcript window to 30, so a
+  // deploy that sets no retention env runs the whole purge.
+  it('with the DEFAULT parsed config (no retention env) the purge is scheduled: transcripts 30 days, rows 180 days', async () => {
     vi.useFakeTimers();
     const parsed = parseConfig({ DATABASE_URL: 'postgresql://u:p@localhost:5436/x', REDIS_URL: 'redis://localhost:6383/0' });
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
     expect(parsed.config.retention.agencyTranscriptRetentionDays).toBe(30);
-    expect(parsed.config.retention.agencyRetentionDays).toBeUndefined();
+    expect(parsed.config.retention.agencyRetentionDays).toBe(180);
+    expect(parsed.config.retention.purgeDryRun).toBe(false);
     const stop = await startAnalysis(ctx({
       dialerAnalysis: undefined,
       retention: { ...parsed.config.retention, purgeIntervalMs: 1000 },
     }));
     await vi.advanceTimersByTimeAsync(1500);
-    expect(mocks.runPurge).toHaveBeenCalledWith({ requestedBy: 'scheduler' });
+    expect(mocks.runPurge).toHaveBeenCalledWith({ requestedBy: 'scheduler', dryRun: false });
+    await stop();
+  });
+
+  it('RETENTION_PURGE_DRY_RUN=true makes every scheduled run a dry run, for a first deploy (SEC103)', async () => {
+    vi.useFakeTimers();
+    const parsed = parseConfig({
+      DATABASE_URL: 'postgresql://u:p@localhost:5436/x', REDIS_URL: 'redis://localhost:6383/0', RETENTION_PURGE_DRY_RUN: 'true',
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    expect(parsed.config.retention.purgeDryRun).toBe(true);
+    const stop = await startAnalysis(ctx({ dialerAnalysis: undefined, retention: { ...parsed.config.retention, purgeIntervalMs: 1000 } }));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(mocks.runPurge).toHaveBeenCalledWith({ requestedBy: 'scheduler', dryRun: true });
     await stop();
   });
 

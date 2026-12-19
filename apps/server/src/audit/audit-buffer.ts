@@ -1,6 +1,7 @@
 import { auditRepository } from '@magick-agency/db/repositories/audit.repository';
 import type { AuditEvent } from './audit.types.js';
 import { createChildLogger } from '@magick-agency/observability';
+import { spillAuditEvents } from './audit-spill.js';
 
 const log = createChildLogger({ component: 'audit-buffer' });
 
@@ -74,7 +75,9 @@ export class AuditBuffer {
         // Put events back in buffer for retry
         this.buffer = [...eventsToFlush, ...this.buffer];
       } else {
-        log.error({ droppedCount: eventsToFlush.length }, 'Dropping audit events after max retries');
+        // Never dropped (SEC104): the batch is kept, whole, in an ERROR log line and counted, and
+        // the buffer moves on so one failing batch cannot hold the rest back for ever.
+        spillAuditEvents('audit_logs', eventsToFlush, err);
         this.retryCount = 0;
       }
     } finally {
@@ -92,7 +95,8 @@ export class AuditBuffer {
    * microtask-only loop that never yields to the event loop — the in-flight INSERT could
    * then never complete and shutdown would spin forever. Returns only once nothing is
    * buffered AND nothing is on the wire, so the pool can be closed right after it.
-   * Terminates: every flush either writes its batch or, after `MAX_RETRY_ATTEMPTS`, drops it.
+   * Terminates: every flush either writes its batch or, after `MAX_RETRY_ATTEMPTS`, spills it to
+   * the log (`spillAuditEvents`, SEC104).
    */
   async forceFlush(): Promise<void> {
     this.stop();

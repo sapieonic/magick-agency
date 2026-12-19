@@ -142,23 +142,21 @@ export async function startAnalysis(ctx: AppContext, opts: StartAnalysisOptions 
     });
   }
 
-  // Retention: the agency purge. Runs only when a window is configured — which, since the
-  // transcript window defaults to 30 days (Manas, 2026-10-09), is every parsed config.
-  const { agencyRetentionDays, agencyTranscriptRetentionDays, purgeIntervalMs } = config.retention;
-  if (agencyRetentionDays !== undefined || agencyTranscriptRetentionDays !== undefined) {
-    const tick = (): void => {
-      runRetentionPurge({ requestedBy: 'scheduler' }).catch((err) =>
-        logger.error({ err }, 'Scheduled retention purge failed'));
-    };
-    const timer = setInterval(tick, purgeIntervalMs);
-    timer.unref?.();
-    // Also once shortly after boot: with only the interval, a process restarted more
-    // often than the interval (a nightly redeploy) would never purge.
-    const bootTimer = setTimeout(tick, BOOT_PURGE_DELAY_MS);
-    bootTimer.unref?.();
-    stops.push(async () => { clearTimeout(bootTimer); clearInterval(timer); });
-    logger.info({ agencyRetentionDays, agencyTranscriptRetentionDays, purgeIntervalMs }, 'Retention purge scheduled');
-  }
+  // Retention: the agency purge. Always scheduled: the retention period defaults to 180 days
+  // (docs/security.md SEC100) and the transcript window to 30 (Manas, 2026-10-09).
+  const { agencyRetentionDays, agencyTranscriptRetentionDays, purgeIntervalMs, purgeDryRun } = config.retention;
+  const tick = (): void => {
+    runRetentionPurge({ requestedBy: 'scheduler', dryRun: purgeDryRun }).catch((err) =>
+      logger.error({ err }, 'Scheduled retention purge failed'));
+  };
+  const timer = setInterval(tick, purgeIntervalMs);
+  timer.unref?.();
+  // Also once shortly after boot: with only the interval, a process restarted more
+  // often than the interval (a nightly redeploy) would never purge.
+  const bootTimer = setTimeout(tick, BOOT_PURGE_DELAY_MS);
+  bootTimer.unref?.();
+  stops.push(async () => { clearTimeout(bootTimer); clearInterval(timer); });
+  logger.info({ agencyRetentionDays, agencyTranscriptRetentionDays, purgeIntervalMs, purgeDryRun }, 'Retention purge scheduled');
 
   return async () => {
     for (const stop of stops.reverse()) await stop();

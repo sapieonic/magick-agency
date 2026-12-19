@@ -163,6 +163,47 @@ export function serializeRequest(request: unknown): Record<string, unknown> {
 }
 
 /**
+ * Fields a database error carries that hold the VALUES of the failing row or statement (SEC110,
+ * F27). A pg `DatabaseError` puts the offending key and value in `detail` ("Key (tenant_id,
+ * phone_e164)=(…, +919876543210) already exists"), the statement's context in `where` and
+ * `internalQuery`, and some drivers and wrappers attach the bound `parameters`. None of them is
+ * needed to debug: the `code`, `constraint`, `table`, `column`, `schema` and `routine` name what
+ * failed without saying for which customer, so those are kept and these are dropped.
+ */
+export const ERROR_VALUE_KEYS: ReadonlySet<string> = new Set(['detail', 'where', 'internalQuery', 'parameters']);
+
+/** How deep {@link stripErrorValues} follows `cause` chains and aggregated errors. */
+const ERROR_STRIP_MAX_DEPTH = 6;
+
+/**
+ * A copy of a serialized error without {@link ERROR_VALUE_KEYS}, at every depth (a `cause`, an
+ * `AggregateError`'s `errors`, an error kept on a field of another). Plain data only: what pino's
+ * error serializer returned.
+ */
+export function stripErrorValues(value: unknown, depth = 0): unknown {
+  if (depth > ERROR_STRIP_MAX_DEPTH || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((v) => stripErrorValues(v, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if (ERROR_VALUE_KEYS.has(key)) continue;
+    out[key] = stripErrorValues(v, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * The error serializer of the app logger (SEC110): pino's own (`type`, `message`, `stack`, the
+ * error's enumerable fields, its `cause`), then {@link stripErrorValues}. Registered for `err`
+ * and `error`, so `log.error({ err })`, `log.error(err)` (pino files a bare error under `err`)
+ * and `log.warn({ error })` all go through it. A value that is not an error passes through the
+ * same strip: a pg error's fields copied onto a plain object are dropped too.
+ */
+export function serializeError(err: unknown): unknown {
+  const serialized = err instanceof Error ? pino.stdSerializers.err(err) : err;
+  return stripErrorValues(serialized);
+}
+
+/**
  * A child process of a multi-process server (docs/scaling.md §7) says which on every line:
  * `role` (`media`, `analysis`) and `slot`, from the environment the primary forked it
  * with. Absent on the process the operator started, so one-process lines are unchanged.
@@ -173,6 +214,17 @@ function processBase(env: NodeJS.ProcessEnv = process.env): Record<string, strin
   const slot = Number(env['MA_WORKER_SLOT']);
   return Number.isInteger(slot) ? { role, slot } : { role };
 }
+
+/**
+ * The app logger's serializers, exported so the tests run the real ones (SEC110): errors without
+ * their values, requests without their secrets.
+ */
+export const LOGGER_SERIALIZERS = {
+  err: serializeError,
+  error: serializeError,
+  req: serializeRequest,
+  res: pino.stdSerializers.res,
+};
 
 export const logger = pino({
   level: process.env['LOG_LEVEL'] || 'info',
@@ -198,11 +250,7 @@ export const logger = pino({
     paths: REDACT_PATHS,
     censor: logCensor,
   },
-  serializers: {
-    err: pino.stdSerializers.err,
-    req: serializeRequest,
-    res: pino.stdSerializers.res,
-  },
+  serializers: LOGGER_SERIALIZERS,
 });
 
 export function createChildLogger(bindings: Record<string, unknown>) {

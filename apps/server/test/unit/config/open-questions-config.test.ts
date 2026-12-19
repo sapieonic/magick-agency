@@ -145,10 +145,11 @@ describe('VOICELINK_RECORDING_HOSTS', () => {
 });
 
 describe('analysis retention defaults', () => {
-  it('transcripts default to 30 days; rows are kept (no default row window)', () => {
+  it('transcripts default to 30 days; rows to 180 days (SEC100), an explicit value winning', () => {
     const r = parse().retention;
     expect(r.agencyTranscriptRetentionDays).toBe(30);
-    expect(r.agencyRetentionDays).toBeUndefined();
+    expect(r.agencyRetentionDays).toBe(180);
+    expect(parse({ AGENCY_RETENTION_DAYS: '400' }).retention.agencyRetentionDays).toBe(400);
   });
 
   it('keeps the fallback order: AGENCY_TRANSCRIPT_RETENTION_DAYS, else DIALER_TRANSCRIPT_RETENTION_DAYS', () => {
