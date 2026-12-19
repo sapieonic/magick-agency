@@ -330,7 +330,7 @@
 
 .funnelFill {
   height: 100%;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .funnelRow[data-indent='true'] .funnelFill {
@@ -575,7 +575,7 @@
   background: var(--text-muted);
 }
 
-.stateDot[data-state='on_call'] { background: var(--ember); }
+.stateDot[data-state='on_call'] { background: var(--live); }
 .stateDot[data-state='wrapup'] { background: var(--info); }
 .stateDot[data-state='available'],
 .stateDot[data-state='reserved'] { background: var(--success); }
@@ -629,12 +629,12 @@
 }
 
 .bar { fill: var(--accent); opacity: 0.6; }
-.line { fill: none; stroke: var(--ember); stroke-width: 2; }
-.dot { fill: var(--ember); }
+.line { fill: none; stroke: var(--live); stroke-width: 2; }
+.dot { fill: var(--live); }
 .ceiling { stroke: var(--danger); stroke-width: 1.5; stroke-dasharray: 4 3; }
 
-.swatchBar { background: var(--accent); opacity: 0.6; }
-.swatchLine { background: var(--ember); }
+.swatchBar { background: var(--accent-fill); opacity: 0.6; }
+.swatchLine { background: var(--live); }
 .swatchCeiling { background: var(--danger); }
 
 .chartControls {
@@ -954,7 +954,7 @@
 
 .typeStackSegment[data-type='dialler'],
 .typeStackSwatch[data-type='dialler'] {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .typeStackSegment[data-type='soft_phone'],

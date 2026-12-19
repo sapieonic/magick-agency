@@ -587,7 +587,7 @@
   display: block;
   height: 100%;
   border-radius: 4px;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 /* ── Agents ──────────────────────────────────────────────────────────────── */
@@ -638,7 +638,7 @@
 .chip[data-state='help'] > i { background: var(--danger); }
 .chip[data-state='on_call'] > i { background: var(--info); }
 .chip[data-state='available'] > i { background: var(--success); }
-.chip[data-state='wrapup'] > i { background: var(--accent); }
+.chip[data-state='wrapup'] > i { background: var(--accent-fill); }
 .chip[data-state='break'] > i { background: var(--warning); }
 
 .floorLinks ul {

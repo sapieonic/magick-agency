@@ -8,7 +8,7 @@
   /* Both pseudo-elements paint `currentColor`, so the `color` prop is the whole
      colour mechanism: a caller that needs the dot to follow its own state colour
      passes `currentColor` and inherits, with no second code path here. */
-  color: var(--ember);
+  color: var(--live);
 }
 
 .liveDot::before {
@@ -77,8 +77,8 @@
  * `StateRail`, and here it is load-bearing for the palette rather than for one
  * cue.
  *
- * Ember and `--warning` sit 25deg apart, the narrowest pair we have, and the only
- * thing separating them at dot size is that EMBER MOVES. The global kill-switch
+ * In the classic palette `--live` and `--warning` sit 25deg apart, the narrowest pair, and the only
+ * thing separating them at dot size is that LIVE MOVES. The global kill-switch
  * in `global.css` stops every animation app-wide, so for a reader on reduced
  * motion that separator does not weaken — it disappears, and a live dot becomes
  * an orange warning dot.

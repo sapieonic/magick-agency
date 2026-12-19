@@ -23,7 +23,7 @@
   font-size: 16px;
   font-weight: 800;
   letter-spacing: -0.02em;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -140,8 +140,8 @@
   padding: 0 6px;
   margin-left: auto;
   border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 11px;
   font-weight: 700;
   line-height: 1;

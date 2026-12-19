@@ -36,7 +36,7 @@ export function initialTheme(): Theme {
 }
 
 /**
- * Puts `theme` on the document (`<html data-theme>`). web-ui's `:root` block is the dark theme, so
+ * Puts `theme` on the document (`<html data-theme>`). the palette's `:root` block is the dark theme, so
  * until this runs the page is dark: `main.tsx` calls it with {@link initialTheme} before the first
  * render (no dark flash on a light console), and the provider again before each paint.
  */

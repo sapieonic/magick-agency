@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PALETTE_IDS, isPaletteId } from '@magick-agency/web-ui/theme';
 import type { Brand, BrandColors, BrandStyle } from './types';
 
 /**
@@ -99,25 +100,37 @@ export function loadBrandConfig(brandsDir: string, brandName: string): Brand {
   if (typeof parsed.shortName !== 'string' || parsed.shortName.length === 0) {
     throw new Error(`Brand "${brandName}": "shortName" is required`);
   }
-  if (
-    !parsed.colors ||
-    typeof parsed.colors.accent !== 'string' ||
-    typeof parsed.colors.accentHover !== 'string'
-  ) {
+  // `palette` is optional (unset = the default palette), but a name no palette has fails the
+  // build: a typo must not ship a whitelabel on the wrong colours (B29).
+  if (parsed.palette !== undefined && !isPaletteId(parsed.palette)) {
     throw new Error(
-      `Brand "${brandName}": "colors.accent" and "colors.accentHover" are required`,
+      `Brand "${brandName}": "palette" must be one of ${PALETTE_IDS.join(', ')}`,
     );
   }
 
-  const colors: BrandColors = {
-    accent: parsed.colors.accent,
-    accentHover: parsed.colors.accentHover,
-  };
-  if (typeof parsed.colors.accentLight === 'string') {
-    colors.accentLight = parsed.colors.accentLight;
-  }
-  if (typeof parsed.colors.accentLightHover === 'string') {
-    colors.accentLightHover = parsed.colors.accentLightHover;
+  // `colors` is optional (unset = the palette's own accent); when present, the dark pair is
+  // required, as a half-stated accent would mix the brand's colour with the palette's.
+  let colors: BrandColors | undefined;
+  if (parsed.colors !== undefined) {
+    if (
+      !parsed.colors ||
+      typeof parsed.colors.accent !== 'string' ||
+      typeof parsed.colors.accentHover !== 'string'
+    ) {
+      throw new Error(
+        `Brand "${brandName}": "colors.accent" and "colors.accentHover" are required when "colors" is set`,
+      );
+    }
+    colors = {
+      accent: parsed.colors.accent,
+      accentHover: parsed.colors.accentHover,
+    };
+    if (typeof parsed.colors.accentLight === 'string') {
+      colors.accentLight = parsed.colors.accentLight;
+    }
+    if (typeof parsed.colors.accentLightHover === 'string') {
+      colors.accentLightHover = parsed.colors.accentLightHover;
+    }
   }
 
   return {
@@ -130,6 +143,7 @@ export function loadBrandConfig(brandsDir: string, brandName: string): Brand {
     tagline: typeof parsed.tagline === 'string' ? parsed.tagline : undefined,
     logo: assetPath(brandsDir, brandName, 'logo', parsed.logo),
     favicon: assetPath(brandsDir, brandName, 'favicon', parsed.favicon),
+    palette: parsed.palette,
     // optional non-color style levers; omitted entirely when nothing valid.
     style: sanitizeStyle(parsed.style),
     colors,

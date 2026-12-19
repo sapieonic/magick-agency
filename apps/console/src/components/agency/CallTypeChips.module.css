@@ -54,7 +54,7 @@
 }
 
 .typeSwatch[data-type='dialler'] {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .typeSwatch[data-type='soft_phone'] {

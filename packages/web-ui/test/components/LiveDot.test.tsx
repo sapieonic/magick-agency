@@ -39,9 +39,9 @@ describe('LiveDot', () => {
     expect(dot(container).style.height).toBe('6px');
   });
 
-  it('leaves the module ember default in force unless a colour is passed', () => {
-    // Not `color: 'var(--ember)'` — resolving the default here would be a second
-    // place the ember rule lives, and the two would drift.
+  it('leaves the module live default in force unless a colour is passed', () => {
+    // Not `color: 'var(--live)'` — resolving the default here would be a second
+    // place the live rule lives, and the two would drift.
     const { container } = render(<LiveDot live />);
     expect(dot(container).style.color).toBe('');
   });
@@ -57,9 +57,9 @@ describe('LiveDot', () => {
  *
  * `global.css` kills every animation under reduced motion, which is normally why
  * a per-file `prefers-reduced-motion` block is redundant — and that general
- * guidance is exactly what would get this block deleted. It must not be: ember
+ * guidance is exactly what would get this block deleted. It must not be: live
  * and `--warning` are 25deg apart and the palette's stated separator is that
- * ember MOVES, so with motion gone a live dot is an orange warning dot unless
+ * live MOVES (classic palette), so with motion gone a live dot is a warning dot unless
  * the halo is held as a static ring. happy-dom applies no stylesheet, so this is
  * a source-level check in the manner of `hiddenPanelCss.test.ts`.
  */

@@ -2,8 +2,8 @@ import { useCallback, useState } from 'react';
 
 /**
  * The super-admin console's theme (AS14): light unless the operator chose dark here. The tokens
- * are web-ui's (`global.css`): its root block is the dark theme and `[data-theme='light']` the
- * light one, so the theme is the `data-theme` attribute on `<html>`.
+ * are the palette's (B29, `@magick-agency/web-ui/theme`): its `:root` block is the dark theme and
+ * `[data-theme='light']` the light one, so the theme is the `data-theme` attribute on `<html>`.
  *
  * **Only a choice is stored**, under this app's own key (written by {@link useTheme}'s `toggle`,
  * never on load), so its absence means "never chose" and the default can change without

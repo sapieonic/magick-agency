@@ -157,7 +157,7 @@
   left: 0;
   right: 0;
   pointer-events: none;
-  background: var(--accent);
+  background: var(--accent-fill);
   /* Both from the table. A cue that changed its pulse count without changing what
      is on screen would be a lie the tests could not catch. */
   animation-duration: var(--cue-pulse-duration);
@@ -263,8 +263,8 @@
   padding: 0 var(--space-4, 16px);
   border: none;
   border-radius: var(--radius-md, 8px);
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: var(--text-sm, 14px);
   font-weight: 600;
   cursor: pointer;

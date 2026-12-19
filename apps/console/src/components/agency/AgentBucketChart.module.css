@@ -111,7 +111,7 @@
 }
 
 .swatchAttempts {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .swatchConnected {

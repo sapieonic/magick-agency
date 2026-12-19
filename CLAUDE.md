@@ -19,6 +19,7 @@ their docs or their paths.
 | `docs/decisions.md` | a comment cites an ID (B16, Q6, SP3, ...) |
 | `docs/seams.md` | you move a file, add config, a route plugin, a bootstrap or touch a seam |
 | `docs/softphone.md`, `docs/mobile.md` | you work on the soft phone or the agent app |
+| `docs/theming.md` | you change a colour, a token or the look of either web UI: palettes, the token contract (`packages/web-ui/src/theme/`), Newsprint and Classic, how a brand pack overrides a palette, adding a palette (B29) |
 | `docs/insights.md` | you work on the campaign Insights tab, its rollup or the pacing history |
 | `docs/compare-agents.md` | you work on the Compare agents tab of Reports (lenses, the metric catalog, the findings rules, its read) |
 | `docs/team-performance.md` | you work on the Team performance tab of Reports (the team's tiles, the per-day chart, the outcome bars, one row per agent; rulings TP1–TP21, its read and its measured cost) |

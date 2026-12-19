@@ -2269,12 +2269,16 @@ and, beside them, the vendors' own names that only super-admin's `operatorCarrie
 (`telephonyProviders.ts`), a bounded `allSettled`-style fan-out (`concurrency.ts`:
 `mapWithConcurrency`), the headers every API request carries (`clientHeaders.ts`: the originator and
 `X-Client: <originator>/<version>`, the server's log context), and the stylesheet both apps'
-`main.tsx` import (`global.css`: theme tokens, the agent station's state tokens (`--st-<state>`,
-`-ink`, `-soft`, `-deep` for start, ready, coming, oncall, happened, break, over, problem and quiet,
-plus `--st-go` and `--st-stop`; AS1, in both theme blocks, bands keeping their fills), base
-elements, `.toast-container`).
+`main.tsx` import (`global.css`: the non-colour tokens (fonts, layout sizes, the transition), the
+tricolour, base elements, `.toast-container`; no colour token since B29), and the palette system in
+`theme/` (B29, `docs/theming.md`): the token contract (`tokens.ts`: every colour token by purpose,
+grouped, the agent station's state tokens `--st-<state>`, `-ink`, `-soft`, `-deep` among them, AS1),
+one file per palette (`palettes/classic.ts`, `palettes/newsprint.ts`, plain data) and the registry
+(`palettes/index.ts`, `DEFAULT_PALETTE_ID`), the derived values (`derive.ts`: radius scale, accent
+glow) and the emitter (`css.ts`: `paletteCss`, `applyPalette`, which both apps' `main.tsx` call before
+the first render), exported as `@magick-agency/web-ui/theme`).
 
-Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `format.ts`, `global.css`, `telephonyProviders.ts`
+Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `format.ts`, `global.css`, `telephonyProviders.ts`, `theme/index.ts`, `theme/tokens.ts`, `theme/derive.ts`, `theme/css.ts`, `theme/palettes/index.ts`, `theme/palettes/classic.ts`, `theme/palettes/newsprint.ts`
 
 | Test file | Cases |
 |---|---|
@@ -2285,7 +2289,9 @@ Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `fo
 | `packages/web-ui/test/format.test.ts` | 50 |
 | `packages/web-ui/test/noParentBrand.test.ts` | 4 |
 | `packages/web-ui/test/telephonyProviders.test.ts` | 12 |
-| `packages/web-ui/test/themeTokenParity.test.ts` | 4 |
+| `packages/web-ui/test/theme/palettes.test.ts` | 30 |
+| `packages/web-ui/test/theme/css.test.ts` | 19 |
+| `packages/web-ui/test/theme/contrast.test.ts` | 3 |
 
 ### `packages/web-ui/src/components/`
 
@@ -2392,14 +2398,16 @@ Files: `abandonClips.ts` (the account's abandon clips, docs/predictive.md PR16: 
 
 ### `apps/console/src/brand/`
 
-Brand pack loading and types (decision B17).
+Brand pack loading and types (decision B17), and the brand's overrides of the palette (B29: the
+pack names its `palette`; optional `colors` and `style` are written into `<style id="brand-accent">`
+after the palette's, `brandCss`).
 
 Files: `index.ts`, `load-brand.ts`, `types.ts`
 
 | Test file | Cases |
 |---|---|
-| `apps/console/src/brand/index.test.ts` | 14 |
-| `apps/console/src/brand/load-brand.test.ts` | 37 |
+| `apps/console/src/brand/index.test.ts` | 19 |
+| `apps/console/src/brand/load-brand.test.ts` | 40 |
 
 ### `apps/console/src/components/`
 
@@ -2877,7 +2885,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AgentConsolePage.screens.test.tsx` (the redesign's screens the older files do not reach: Start of day's checks and 01b, Enter as the main action, My day from my-day and its fallback, the call-later list and Finish work's line, the tiles and follow-up, Save before a tile is picked, Save & take break, Which break?'s limits, read aloud and Speak a note, 04's card; 03 and 04 with typed facts, the call-later tag, the masked number and the script; 04 with AS19's chosen facts and "not given" in What to say; the supervisor's tile pictures drawn with the shared `TileIcon`) | 26 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.review.test.tsx` (the console station review's fixes: a refused break said on Which break? by its code, by Take break and by Save & take break, which then saves nothing; `E` `E` while a call rings and on a call; `A` and Need help on Start of day and 01b; the supervisor's hold after Save; 05d's red ring and banner; the call cut by the internet; 08's static spoken subtitle; `R`; the queued break's ✕ failing or finding the break started; Which break? closing for a call; Read aloud off a live call and stopped on a screen change; My calls masking from ⋮ More) | 24 |
 | `apps/console/src/__tests__/components/stationTimers.test.tsx` (02b's banner goes after 6 s on one timer and leaves none; the call-later list renders again only when a minute changes it) | 3 |
-| `apps/console/src/__tests__/components/stationContrast.test.ts` (05d's red ring on its white pill at 4.5:1 or more in both themes, from the tokens; the script's "not given" pill likewise, AS19 S10) | 2 |
+| `apps/console/src/__tests__/components/stationContrast.test.ts` (05d's red ring on its white pill at 4.5:1 or more in both themes of every palette, from the tokens; the script's "not given" pill likewise, AS19 S10) | 2 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.floorAssist.test.tsx` (floor assist on the station, LF24–LF26: Need help offered, raised, cancelled, every refusal, restored from `ready.help`, answered and cleared only for its own `raised_at`; supervisor messages as text, announced politely, never taking focus, one at a time under the band with the rest counted and after the call controls in the DOM; the polite region never clobbered, the same words said again, one region through a move to an inbound call; no "cancelled" for an answered request; the break against its limit, 07 and 08; LF39's events: `surface` and `on_call` by the screen (a campaign call ringing, bridged, owing its outcome; inbound offered and connected), messages once per id) | 43 |
 | `apps/console/src/__tests__/pages/SoftphonePage.floorAssist.test.tsx` (LF39 (a): Need help and supervisors' messages on `/dialer/phone`, behind the flag: raise, cancel, answered, expired, restored on reconnect, refusals; messages once per id with `on_call`) | 13 |
 | `apps/console/src/__tests__/pages/useStationHelp.telemetry.test.tsx` (LF39 (c), through the real reducer: each Need help event once per request across reconnects, slow replies, a cancel won or lost, a failed raise, an older request's expiry before a new raise's reply; nothing for `session_ended`; no names or ids; frames in one render, the 60 s window and the press under a real clock offset; only the request's own failure refused, a token failure `network`) | 54 |

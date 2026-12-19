@@ -280,13 +280,13 @@ a.liveOpen {
 .progressFill {
   height: 100%;
   border-radius: inherit;
-  background: var(--accent);
+  background: var(--accent-fill);
   transition: width 400ms ease;
 }
 
-/* Ember only while the campaign is dialing: the palette keeps it for things in motion. */
+/* `--live` only while the campaign is dialling: the palette keeps it for things in motion. */
 .progressFillLive {
-  background: var(--gradient-ember);
+  background: var(--live-gradient);
 }
 
 .progressCaption {
@@ -642,7 +642,7 @@ a.liveOpen {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 /* ── No campaigns yet ────────────────────────────────────────────────────── */

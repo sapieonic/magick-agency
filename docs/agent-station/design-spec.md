@@ -33,11 +33,11 @@ The mock-ups are static. Nothing is clickable.
 
 ### Theme
 
-- The station uses **our theme tokens** (`packages/web-ui/src/global.css`), not the mock-ups' palette. Purple stays the brand accent. Plus Jakarta Sans is the display font, Inter the body font.
+- The station uses **our theme tokens** (the palettes in `packages/web-ui/src/theme/`, B29; `packages/web-ui/src/global.css` when this was written), not the mock-ups' palette. Purple stays the brand accent (Newsprint, B29, has since made it a Klein blue; the state colours below are unchanged). Plus Jakarta Sans is the display font, Inter the body font.
 - **Light is the primary look for the station.** A call-centre floor is brightly lit and the bands need to be read from a distance. Today the console defaults to dark, so the station needs to set the light theme itself (**Changed**, client only).
 - **Dark should also be supported.** It costs little: `tokens.css` has a `.ma-dark` block that only swaps surfaces and text, the bands keep their fills. `preview.html` ends with one dark sample (04 On call). The mobile app already has both themes (`apps/mobile/lib/app/theme/tokens.dart`).
 - Two of our light semantic colours are too light to carry white text on a full-width band (success `#0f9b80` is about 3.4:1, info `#0b8fd4` about 3.6:1). The bands use the deeper values the mobile app already uses (`#077461`, `#BE3440`) or a deeper step of the same hue.
-- Our ember orange is kept for what it means in the theme: things in motion (the waiting pulse, the recording dot, countdowns in the built product). It is **not** used for buttons here, because an orange button next to an amber break band would be read as "break".
+- Our ember orange (`--live` since B29) is kept for what it means in the theme: things in motion (the waiting pulse, the recording dot, countdowns in the built product). It is **not** used for buttons here, because an orange button next to an amber break band would be read as "break".
 
 ### State colour tokens (new, in `tokens.css`)
 

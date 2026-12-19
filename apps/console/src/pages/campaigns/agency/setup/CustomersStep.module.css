@@ -152,12 +152,12 @@
 }
 
 .progress progress[value]::-webkit-progress-value {
-  background: var(--ember);
+  background: var(--live);
   border-radius: 999px;
 }
 
 .progress progress[value]::-moz-progress-bar {
-  background: var(--ember);
+  background: var(--live);
   border-radius: 999px;
 }
 

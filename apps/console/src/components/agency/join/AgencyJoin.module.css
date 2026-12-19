@@ -82,7 +82,7 @@
   font-family: var(--font-display);
   font-size: 24px;
   font-weight: 800;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -301,7 +301,7 @@
 }
 
 .strengthFill[data-score='2'] { background: var(--warning); }
-.strengthFill[data-score='3'] { background: var(--accent); }
+.strengthFill[data-score='3'] { background: var(--accent-fill); }
 .strengthFill[data-score='4'] { background: var(--success); }
 
 .strengthText {
@@ -530,7 +530,7 @@
 /*
   A panel rather than a gradient slab.
 
-  The login door's left panel runs `--gradient-purple` at full bleed with white
+  The login door's left panel runs `--accent-gradient` at full bleed with white
   text on it, which works there because it is chrome. Here it is content somebody
   reads carefully, once, and body copy at 12px on a saturated gradient is the
   hardest thing on either page to read — so this keeps the page's own surface and

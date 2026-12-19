@@ -37,8 +37,8 @@
   padding: 8px 14px;
   border: 1px solid transparent;
   border-radius: var(--radius);
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;

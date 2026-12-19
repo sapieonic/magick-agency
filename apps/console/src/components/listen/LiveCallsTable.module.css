@@ -1,5 +1,5 @@
 /* The live calls table: the spine list's table (`SpineListLayout.module.css`) plus its own
-   header, filters and row states. Tokens only; ember marks only what is live. */
+   header, filters and row states. Tokens only; `--live` marks only what is live. */
 
 .header {
   display: flex;
@@ -15,7 +15,7 @@
   gap: 7px;
   padding: 3px 10px;
   border-radius: 999px;
-  background: var(--ember-faint);
+  background: var(--live-faint);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
@@ -93,7 +93,7 @@
 }
 
 .row[data-mine='true'] td {
-  background: var(--ember-faint);
+  background: var(--live-faint);
 }
 
 .row[data-ended='true'] td {
@@ -262,7 +262,7 @@
   width: auto;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--ember-subtle);
+  background: var(--live-subtle);
   color: var(--text-primary);
 }
 

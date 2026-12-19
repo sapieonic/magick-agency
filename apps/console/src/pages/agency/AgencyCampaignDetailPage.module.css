@@ -247,7 +247,7 @@ a.actionButton {
   position: absolute;
   inset: 0 auto 0 0;
   width: 3px;
-  background: var(--accent);
+  background: var(--accent-fill);
   content: '';
 }
 

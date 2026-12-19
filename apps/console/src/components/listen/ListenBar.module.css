@@ -1,5 +1,5 @@
 /* The listening bar: docked at the foot of the shell's content area (`ConsoleLayout`). Tokens
-   only; ember is the live dot's alone (the platform DOING something), the rest stays neutral. */
+   only; `--live` is the live dot's alone (the platform DOING something), the rest stays neutral. */
 
 .bar {
   flex-shrink: 0;
@@ -13,7 +13,7 @@
 }
 
 .bar[data-phase='live'] {
-  border-top-color: var(--ember-glow);
+  border-top-color: var(--live-glow);
 }
 
 .row {
@@ -110,7 +110,7 @@
   inset: 0 auto 0 0;
   width: 0%;
   border-radius: inherit;
-  background: var(--ember);
+  background: var(--live);
   transition: width 90ms linear;
 }
 

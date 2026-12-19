@@ -223,7 +223,7 @@
 }
 
 .fillAccent {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .fillTeal {
@@ -315,7 +315,7 @@
 }
 
 .segTalk {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .segWrapup {

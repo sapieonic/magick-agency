@@ -1,134 +1,83 @@
-import type { Brand, BrandStyle, BrandElevation } from './types';
+import {
+  DEFAULT_PALETTE_ID,
+  BRAND_STYLE_ID,
+  DARK_SELECTOR,
+  LIGHT_SELECTOR,
+  getPalette,
+  glowShadows,
+  radiusScale,
+  withAlpha,
+  type Elevation,
+  type Palette,
+  type ThemeMode,
+} from '@magick-agency/web-ui/theme';
+import type { Brand, BrandStyle } from './types';
 
 /** The active whitelabel brand, injected at build time (see vite.config.ts). */
 export const brand: Brand = __BRAND__;
 
-const HEX = /^#([0-9a-fA-F]{6})$/;
-
-/** Convert #rrggbb + alpha (0..1) into an `rgba(...)` string; passthrough if not hex. */
-function withAlpha(hex: string, alpha: number): string {
-  const m = HEX.exec(hex);
-  if (!m || m[1] === undefined) return hex;
-  const int = parseInt(m[1], 16);
-  const r = (int >> 16) & 255;
-  const g = (int >> 8) & 255;
-  const b = int & 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+/** The id of the palette the active brand runs on (B29). */
+export function brandPaletteId(b: Brand = brand): string {
+  return b.palette ?? DEFAULT_PALETTE_ID;
 }
 
-/** One `box-shadow` layer: CSS offset/blur/spread plus the accent alpha to
- *  tint it with. Layers are composed in order into a single comma-separated
- *  `box-shadow` value. */
-interface GlowLayer {
-  geo: string;
-  alpha: number;
-}
-
-/** Per-theme derivation parameters for the accent family. The alpha values
- *  reproduce the original global.css accent variants exactly for the default
- *  brand; the glow geometry is the theme's, recolored from the accent. The
- *  `--gradient-purple` wordmark/panel gradient is rebuilt from the accent pair
- *  so the brand color flows through every accent surface.
- *
- *  The dark glow is *directional*, not a halo. `0 0 20px` rendered an
- *  omnidirectional neon ring around every primary button — the single loudest
- *  "dark mode circa 2020" tell in the UI. A downward-offset, negative-spread
- *  ambient reads as the button sitting on the page and lit from above, which is
- *  what expensive software looks like. Same accent, same token, quieter physics. */
-const DARK = {
-  subtle: 0.12,
-  glow: 0.25,
-  focus: 0.5,
-  glowLayers: [{ geo: '0 4px 14px -6px', alpha: 0.45 }],
-  glowStrongLayers: [{ geo: '0 8px 22px -6px', alpha: 0.55 }],
+/** Per-theme alphas for the accent tints derived from a brand accent. They reproduce the
+ *  classic palette's accent family exactly from its accent (`brand/index.test.ts` pins it). */
+const ALPHA: Record<ThemeMode, { subtle: number; glow: number; focus: number }> = {
+  dark: { subtle: 0.12, glow: 0.25, focus: 0.5 },
+  light: { subtle: 0.1, glow: 0.14, focus: 0.36 },
 };
-const LIGHT = {
-  subtle: 0.1,
-  glow: 0.14,
-  focus: 0.36,
-  glowLayers: [
-    { geo: '0 2px 6px -2px', alpha: 0.28 },
-    { geo: '0 12px 24px -14px', alpha: 0.34 },
-  ],
-  glowStrongLayers: [
-    { geo: '0 3px 8px -2px', alpha: 0.34 },
-    { geo: '0 16px 32px -14px', alpha: 0.42 },
-  ],
-};
-
-const STYLE_ID = 'brand-accent';
 
 /** Named corner-radius presets → base radius in px (lg/xl/2xl derive from it). */
 const RADIUS_PRESETS: Record<string, number> = { sharp: 2, default: 8, soft: 14 };
-const DEFAULT_RADIUS = 8;
 const DEFAULT_GRADIENT_ANGLE = 135;
 
-/** Resolved (defaulted) style — every field concrete, so the default brand
- *  reproduces the original design and partial configs are filled in. */
-interface ResolvedStyle {
-  radiusBase: number;
-  elevation: BrandElevation;
-  gradientAngle: number;
-  flatButtons: boolean;
-}
-
-function resolveRadiusBase(radius: BrandStyle['radius']): number {
+function resolveRadiusBase(radius: BrandStyle['radius']): number | undefined {
   if (typeof radius === 'number' && radius >= 0) return radius;
-  if (typeof radius === 'string') {
-    const preset = RADIUS_PRESETS[radius];
-    if (preset !== undefined) return preset;
-  }
-  return DEFAULT_RADIUS;
+  if (typeof radius === 'string') return RADIUS_PRESETS[radius];
+  return undefined;
 }
 
-function resolveStyle(b: Brand): ResolvedStyle {
+function decls(entries: Record<string, string>): string {
+  return Object.entries(entries).map(([name, value]) => `--${name}:${value};`).join('');
+}
+
+/** What the brand overrides in one theme: the accent family when it has colours, the glow when
+ *  it has colours or an elevation of its own. Empty when it overrides nothing. */
+function themeBlock(b: Brand, palette: Palette, mode: ThemeMode): string {
   const s = b.style ?? {};
-  return {
-    radiusBase: resolveRadiusBase(s.radius),
-    elevation: s.elevation ?? 'glow',
-    gradientAngle: typeof s.gradientAngle === 'number' ? s.gradientAngle : DEFAULT_GRADIENT_ANGLE,
-    flatButtons: s.flatButtons === true,
-  };
+  const elevation: Elevation = s.elevation ?? palette.shape.elevation;
+  let out = '';
+  let glowFrom: string | undefined;
+  if (b.colors) {
+    const accent = mode === 'dark' ? b.colors.accent : (b.colors.accentLight ?? b.colors.accent);
+    const hover = mode === 'dark' ? b.colors.accentHover : (b.colors.accentLightHover ?? b.colors.accentHover);
+    const a = ALPHA[mode];
+    const angle = typeof s.gradientAngle === 'number' ? s.gradientAngle : DEFAULT_GRADIENT_ANGLE;
+    out += decls({
+      'accent': accent,
+      'accent-hover': hover,
+      'accent-subtle': withAlpha(accent, a.subtle),
+      'accent-glow': withAlpha(accent, a.glow),
+      'border-focus': withAlpha(accent, a.focus),
+      'accent-fill': accent,
+      'accent-gradient': `linear-gradient(${angle}deg, ${accent}, ${hover})`,
+    });
+    glowFrom = accent;
+  } else if (s.elevation !== undefined) {
+    glowFrom = palette[mode]['accent-fill'];
+  }
+  if (glowFrom !== undefined) out += decls(glowShadows(elevation, glowFrom, mode));
+  return out;
 }
 
-/** Glow declarations per elevation: accent halo (`glow`, the default), a plain
- *  neutral shadow (`soft`), or none (`flat`). */
-function glowDecls(accent: string, a: typeof DARK, elevation: BrandElevation): string {
-  if (elevation === 'flat') return '--shadow-glow:none;--shadow-glow-strong:none;';
-  if (elevation === 'soft') return '--shadow-glow:var(--shadow-sm);--shadow-glow-strong:var(--shadow-md);';
+/** Theme-independent overrides: the radius scale and the flat-button fill, when the brand sets them. */
+function rootStyleBlock(b: Brand): string {
+  const s = b.style ?? {};
+  const base = resolveRadiusBase(s.radius);
   return (
-    `--shadow-glow:${composeGlow(accent, a.glowLayers)};` +
-    `--shadow-glow-strong:${composeGlow(accent, a.glowStrongLayers)};`
-  );
-}
-
-/** Compose accent-tinted `box-shadow` layers into one CSS value. */
-function composeGlow(accent: string, layers: readonly GlowLayer[]): string {
-  return layers.map((l) => `${l.geo} ${withAlpha(accent, l.alpha)}`).join(', ');
-}
-
-/** Build the accent-family declarations for one theme. */
-function accentBlock(accent: string, accentHover: string, a: typeof DARK, rs: ResolvedStyle): string {
-  return (
-    `--accent:${accent};` +
-    `--accent-hover:${accentHover};` +
-    `--accent-subtle:${withAlpha(accent, a.subtle)};` +
-    `--accent-glow:${withAlpha(accent, a.glow)};` +
-    `--border-focus:${withAlpha(accent, a.focus)};` +
-    `--gradient-purple:linear-gradient(${rs.gradientAngle}deg, ${accent}, ${accentHover});` +
-    glowDecls(accent, a, rs.elevation)
-  );
-}
-
-/** Theme-independent style declarations (radius scale + flat-button token). */
-function rootStyleBlock(rs: ResolvedStyle): string {
-  const b = rs.radiusBase;
-  return (
-    `--radius:${Math.round(b)}px;` +
-    `--radius-lg:${Math.round(b * 1.5)}px;` +
-    `--radius-xl:${Math.round(b * 2)}px;` +
-    `--radius-2xl:${Math.round(b * 2.5)}px;` +
-    (rs.flatButtons ? '--button-primary-bg:var(--accent);' : '')
+    (base !== undefined ? decls(radiusScale(base)) : '') +
+    (s.flatButtons === true ? '--button-primary-bg:var(--accent-fill);' : '')
   );
 }
 
@@ -153,33 +102,33 @@ export function applyBrandLayout(b: Brand = brand): void {
 }
 
 /**
- * Apply the active brand's accent family + style levers by injecting a `<style>`
- * element with both `:root` (dark) and `[data-theme='light']` rules. A `<style>`
- * is used rather than inline `documentElement` styles so the light-theme rule
- * still participates in the cascade — inline styles would override
- * `[data-theme='light']` and freeze light mode to the dark accent. The accent
- * family (including the `--gradient-purple` gradient and `--shadow-glow` tokens),
- * plus the brand's optional `style` levers (corner radius, elevation/glow,
- * gradient angle, flat buttons), are derived here; the neutral/background palette
- * is left to global.css, so the light/dark theme toggle keeps working. An absent
- * or partial `style` falls back to the default look. Idempotent — reuses the same
- * `<style>` element on repeat calls.
+ * The brand pack's overrides of the palette (B29), as CSS: only what the brand states. Its
+ * `colors` replace the palette's accent family (accent, hover, tints, focus, fill, gradient) and
+ * tint the glow; its `style` levers replace the palette's radius, elevation and primary-button
+ * fill. A brand that states none of these emits an empty string, and the palette stands as it is.
+ * `:root` is the dark theme, `[data-theme='light']` the light one (rules written only when non-empty).
+ */
+export function brandCss(b: Brand = brand): string {
+  const palette = getPalette(brandPaletteId(b));
+  const root = themeBlock(b, palette, 'dark') + rootStyleBlock(b);
+  const light = themeBlock(b, palette, 'light');
+  return (root ? `${DARK_SELECTOR}{${root}}` : '') + (light ? `${LIGHT_SELECTOR}{${light}}` : '');
+}
+
+/**
+ * Apply the active brand's overrides by writing {@link brandCss} into a `<style
+ * id="brand-accent">` at the end of `<head>`, after the palette's `<style id="palette">`, so the
+ * brand wins where it says something. A `<style>` rather than inline `documentElement` styles so
+ * the light-theme rule still takes part in the cascade (inline styles would beat
+ * `[data-theme='light']` and freeze light mode to the dark accent). Idempotent: reuses the same
+ * element on repeat calls. Call after `applyPalette`.
  */
 export function applyBrandColors(b: Brand = brand): void {
-  const { accent, accentHover, accentLight, accentLightHover } = b.colors;
-  const lightAccent = accentLight ?? accent;
-  const lightHover = accentLightHover ?? accentHover;
-
-  const rs = resolveStyle(b);
-  const css =
-    `:root{${accentBlock(accent, accentHover, DARK, rs)}${rootStyleBlock(rs)}}` +
-    `[data-theme='light']{${accentBlock(lightAccent, lightHover, LIGHT, rs)}}`;
-
-  let el = document.getElementById(STYLE_ID) as HTMLStyleElement | null;
+  let el = document.getElementById(BRAND_STYLE_ID) as HTMLStyleElement | null;
   if (!el) {
     el = document.createElement('style');
-    el.id = STYLE_ID;
+    el.id = BRAND_STYLE_ID;
     document.head.appendChild(el);
   }
-  el.textContent = css;
+  el.textContent = brandCss(b);
 }

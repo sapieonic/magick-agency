@@ -157,7 +157,7 @@
 }
 
 .meter[data-tone='target'] .fill {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 /* Over the target: amber, a warning that the brake is holding, not the pause limit's red. */

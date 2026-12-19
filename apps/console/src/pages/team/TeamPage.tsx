@@ -30,7 +30,7 @@ export { inviteNotKnownJoined, inviteSignInUrl, invitationIsResendable, isInvita
 /**
  * The Invite column's two values, styled the same way
  * `ROLE_COLOR_MAP` styles the Role column beside it — `--warning` for a state
- * that needs attention, `--success` for the settled one. Not `--ember`: ember
+ * that needs attention, `--success` for the settled one. Not `--live`: live
  * is reserved for what the platform is doing right now (a live call, a running
  * broadcast), and somebody who has not signed up for days is a static fact
  * about a row, not motion.

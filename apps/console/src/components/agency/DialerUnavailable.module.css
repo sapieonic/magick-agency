@@ -55,8 +55,8 @@
   margin-top: var(--space-1, 4px);
   padding: var(--space-2, 8px) var(--space-4, 16px);
   border-radius: var(--radius-md, 8px);
-  background: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-size: var(--text-sm, 14px);
   font-weight: 600;
   text-decoration: none;

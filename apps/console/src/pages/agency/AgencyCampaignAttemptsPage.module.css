@@ -180,7 +180,7 @@
 }
 
 .type[data-type='dialler']::before {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .type[data-type='soft_phone']::before {

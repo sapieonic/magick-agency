@@ -92,13 +92,13 @@
 }
 
 .confirmDefault {
-  background: var(--gradient-purple);
-  color: white;
-  box-shadow: var(--shadow-sm), 0 0 12px rgba(124, 92, 252, 0.2);
+  background: var(--accent-gradient);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-sm), var(--shadow-glow);
 }
 
 .confirmDefault:hover {
-  box-shadow: var(--shadow-md), 0 0 20px rgba(124, 92, 252, 0.3);
+  box-shadow: var(--shadow-md), var(--shadow-glow-strong);
   transform: translateY(-1px);
 }
 

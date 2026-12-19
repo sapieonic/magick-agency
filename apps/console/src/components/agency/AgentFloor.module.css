@@ -229,7 +229,7 @@
 */
 .stateBand[data-state='on_call'],
 .swatch[data-state='on_call'],
-.stateDot[data-state='on_call'] { background: var(--accent); }
+.stateDot[data-state='on_call'] { background: var(--accent-fill); }
 
 .stateBand[data-state='available'],
 .swatch[data-state='available'],
@@ -546,7 +546,7 @@
   display: block;
   height: 100%;
   border-radius: 999px;
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 
 .handledCount {

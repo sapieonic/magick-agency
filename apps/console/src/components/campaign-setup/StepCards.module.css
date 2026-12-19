@@ -75,9 +75,9 @@
 }
 
 .card[data-current='true'] .badge {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: #fff;
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
 }
 
 .card[data-complete='true'] .badge {

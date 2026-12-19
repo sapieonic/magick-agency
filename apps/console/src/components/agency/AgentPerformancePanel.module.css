@@ -265,7 +265,7 @@
 .barSegment[data-state='available'],
 .occupancyDot[data-state='available'] { background: var(--success); }
 .barSegment[data-state='on_call'],
-.occupancyDot[data-state='on_call'] { background: var(--accent); }
+.occupancyDot[data-state='on_call'] { background: var(--accent-fill); }
 .barSegment[data-state='reserved'],
 .occupancyDot[data-state='reserved'] { background: var(--info); }
 .barSegment[data-state='wrapup'],

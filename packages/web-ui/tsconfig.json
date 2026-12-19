@@ -7,7 +7,10 @@
     "jsx": "react-jsx",
     "useDefineForClassFields": true,
     "moduleDetection": "force",
-    "types": ["vite/client", "node"]
+    "types": ["vite/client", "node"],
+    // The palette files (`@magick-agency/web-ui/theme`) import with `.ts` extensions so Node can
+    // load them without a bundler (B29).
+    "allowImportingTsExtensions": true
   },
   "include": ["src", "test", "vite.config.ts"]
 }

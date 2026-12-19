@@ -23,7 +23,7 @@
   font-size: 18px;
   font-weight: 800;
   letter-spacing: -0.02em;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;

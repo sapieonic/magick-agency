@@ -1,14 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { PALETTES, type TokenName } from '@magick-agency/web-ui/theme';
 
 // Read as text: the test run does not load CSS (a `?raw` import of it is empty).
 const stationCss = readFileSync(resolve(__dirname, '../../components/agency/station/Station.module.css'), 'utf-8');
-const globalCss = readFileSync(resolve(__dirname, '../../../../../packages/web-ui/src/global.css'), 'utf-8');
 
 /**
  * Text the station draws on a fixed white must read in both themes (spec §6.7, AS14): 4.5:1 or
- * more, measured with the WCAG formula from the tokens' values in each theme block.
+ * more, measured with the WCAG formula from the tokens' values in each theme of every palette
+ * (B29, `@magick-agency/web-ui/theme`).
  */
 
 function luminance(hex: string): number {
@@ -24,15 +25,18 @@ function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-/** A token's value in the dark block (`:root`) and the light one (`[data-theme='light']`). */
-function tokenInBothThemes(name: string): { dark: string; light: string } {
-  const lightAt = globalCss.indexOf("[data-theme='light']");
-  const find = (from: number, to: number) => {
-    const m = new RegExp(`${name}:\\s*(#[0-9a-fA-F]{3,6})\\b`).exec(globalCss.slice(from, to));
-    if (!m) throw new Error(`${name} not found`);
-    return m[1]!;
-  };
-  return { dark: find(0, lightAt), light: find(lightAt, globalCss.length) };
+/** A token's hex value in each palette's dark and light theme, as `[palette id, dark, light]`. */
+function tokenInBothThemes(name: string): Array<[string, { dark: string; light: string }]> {
+  const token = name.replace(/^--/, '') as TokenName;
+  return Object.values(PALETTES).map((palette) => {
+    const hex = (value: string | undefined) => {
+      if (value === undefined || !/^#[0-9a-fA-F]{3,6}$/.test(value)) {
+        throw new Error(`${name} is not a hex colour in ${palette.id}`);
+      }
+      return value;
+    };
+    return [palette.id, { dark: hex(palette.dark[token]), light: hex(palette.light[token]) }];
+  });
 }
 
 /** The colour token a rule's `color` reads. */
@@ -49,9 +53,10 @@ function colourTokenOf(selector: string): string {
 describe('05d’s red ring on its white pill', () => {
   it('reads at 4.5:1 or more in the light theme and in the dark one', () => {
     const token = colourTokenOf(".ring[data-over='true']");
-    const { dark, light } = tokenInBothThemes(token);
-    expect(contrast(light, '#ffffff')).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(dark, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    for (const [id, { dark, light }] of tokenInBothThemes(token)) {
+      expect(contrast(light, '#ffffff'), id).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(dark, '#ffffff'), id).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });
 
@@ -69,9 +74,10 @@ function tokensOf(selector: string): { color: string; background: string } {
 describe('the script’s "not given" pill (AS19 S10)', () => {
   it('reads at 4.5:1 or more on its own background in the light theme and in the dark one', () => {
     const { color, background } = tokensOf('.scriptMissing');
-    const fg = tokenInBothThemes(color);
-    const bg = tokenInBothThemes(background);
-    expect(contrast(fg.light, bg.light)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(fg.dark, bg.dark)).toBeGreaterThanOrEqual(4.5);
+    const bg = new Map(tokenInBothThemes(background));
+    for (const [id, fg] of tokenInBothThemes(color)) {
+      expect(contrast(fg.light, bg.get(id)!.light), id).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(fg.dark, bg.get(id)!.dark), id).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

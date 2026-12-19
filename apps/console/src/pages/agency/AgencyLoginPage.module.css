@@ -49,7 +49,7 @@
 
 .leftPanel {
   flex: 1;
-  background: var(--gradient-purple);
+  background: var(--accent-gradient);
   padding: 48px 40px;
   display: flex;
   flex-direction: column;
@@ -162,7 +162,7 @@
   font-size: 24px;
   font-weight: 800;
   text-align: center;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;

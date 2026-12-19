@@ -131,8 +131,8 @@
 }
 
 .source[data-source='campaign'] {
-  background: var(--ember-subtle);
-  color: var(--ember);
+  background: var(--live-fill);
+  color: var(--on-live);
 }
 
 .actions {

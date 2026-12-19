@@ -77,8 +77,8 @@
   flex: none;
   display: grid;
   place-items: center;
-  background: var(--gradient-purple);
-  color: #fff;
+  background: var(--accent-gradient);
+  color: var(--on-accent);
   font-family: var(--font-display);
   font-weight: 800;
   font-size: 15px;
@@ -241,7 +241,7 @@
 .bannerText b { font-family: var(--font-display); font-weight: 800; }
 .bannerText small { display: block; font-size: 14px; font-weight: 600; color: var(--text-secondary); }
 .bannerMsg { background: var(--accent-subtle); border-bottom-color: var(--accent); }
-.bannerMsg .bannerIcon { background: var(--accent); color: #fff; }
+.bannerMsg .bannerIcon { background: var(--accent-fill); color: var(--on-accent); }
 .bannerText p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── Body, cards, footer ── */
@@ -332,7 +332,7 @@
 .btnStop { background: var(--st-stop); color: #fff; box-shadow: 0 4px 0 var(--st-stop-shadow); }
 .btnStopOutline { border-color: var(--st-stop); color: var(--st-problem-deep); }
 .btnBreak { background: var(--st-break); color: var(--st-break-ink); box-shadow: 0 4px 0 var(--st-break-shadow); }
-.btnBrand { background: var(--accent); color: #fff; box-shadow: 0 4px 0 var(--accent-hover); }
+.btnBrand { background: var(--accent-fill); color: var(--on-accent); box-shadow: 0 4px 0 var(--accent-hover); }
 .btnQuiet { border-color: transparent; background: transparent; color: var(--text-secondary); font-weight: 600; }
 .btnOn { background: var(--st-break-soft); border-color: var(--st-break); color: var(--st-break-deep); }
 .chipClose { display: inline-grid; place-items: center; width: 48px; height: 48px; margin: -6px -14px -6px 0; border: 0; border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }

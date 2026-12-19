@@ -96,7 +96,7 @@
 
 .leftPanel {
   flex: 1;
-  background: var(--gradient-purple);
+  background: var(--accent-gradient);
   padding: 48px 40px;
   display: flex;
   flex-direction: column;
@@ -200,7 +200,7 @@
   background:
     linear-gradient(180deg, rgba(255, 153, 51, 0.34), transparent 32%),
     linear-gradient(0deg, rgba(19, 136, 8, 0.3), transparent 30%),
-    var(--gradient-purple);
+    var(--accent-gradient);
 }
 
 /* Tricolor cap across the login card so the flag isn't only a 4px viewport hairline. */
@@ -232,7 +232,7 @@
   background:
     linear-gradient(180deg, rgba(255, 153, 51, 0.22), transparent 28%),
     linear-gradient(0deg, rgba(19, 136, 8, 0.2), transparent 26%),
-    var(--gradient-purple);
+    var(--accent-gradient);
 }
 
 .brandTagline {
@@ -317,7 +317,7 @@
   font-size: 24px;
   font-weight: 800;
   text-align: center;
-  background: var(--gradient-purple);
+  background: var(--wordmark-gradient);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
