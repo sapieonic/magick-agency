@@ -1,5 +1,5 @@
--- 0125_dnc_entry_removals.sql — a removed DNC entry is kept, not deleted (docs/security.md §6,
--- SEC101). 0124 and the numbers before it belong to other changes and are not edited.
+-- 0113_dnc_entry_removals.sql — a removed DNC entry is kept, not deleted (docs/security.md §6,
+-- SEC101).
 --
 -- ── dnc_entry_removals (new table) ────────────────────────────────────────────
 -- A DNC entry's removal moves its row here, in the transaction that takes it out of `dnc_entries`

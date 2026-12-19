@@ -62,7 +62,7 @@ Columns: `id`, `user_id`, `tenant_id`, `account_id`, `role`, `status`, `invited_
 
 Columns: `id`, `membership_id`, `tenant_id`, `email`, `role`, `token_hash`, `expires_at`, `claimed_at`, `claimed_by_user_id`, `revoked_at`, `invited_by`, `created_at`.
 
-**`super_admins`**. Super-admin accounts (own login, bcrypt hash). `is_system` admins cannot be removed. No seed row: create the first with `apps/server/scripts/create-super-admin.ts`. Two-step sign-in, the token version and the recovery codes: 0117.
+**`super_admins`**. Super-admin accounts (own login, bcrypt hash). `is_system` admins cannot be removed. No seed row: create the first with `apps/server/scripts/create-super-admin.ts`. Two-step sign-in, the token version and the recovery codes: 0110.
 
 Columns: `id`, `email`, `password_hash`, `name`, `status`, `created_at`, `updated_at`, `is_system`.
 
@@ -2463,7 +2463,7 @@ repository names its columns). Catalog-only, after `SET LOCAL lock_timeout = '10
 the column. **Tests**: `test/integration/db/dnc-entry-origin-campaign-migration.test.ts` and the
 down → up suite in `baseline-down-up.test.ts`.
 
-### 0109 — `migrations/0109_tenant_dialling_policy.sql`
+### 0107 — `migrations/0107_tenant_dialling_policy.sql`
 
 A tenant's dialling policy, set by a super admin (docs/security.md §1.2, SEC10–SEC19). **`tenant_dialling_policy`**,
 one optional row per tenant (`tenant_id` the key, `ON DELETE CASCADE`): `calling_ceiling_start` /
@@ -2478,7 +2478,7 @@ most 300: the non-home codes already called, so the first call to each is audite
 `lock_timeout` 10 s. **Down** drops the table. **Tests**:
 `test/integration/db/tenant-dialling-policy-migrations.test.ts` and the down → up suite.
 
-### 0110 — `migrations/0110_account_calling_window.sql`
+### 0108 — `migrations/0108_account_calling_window.sql`
 
 The account's own calling window, for a soft-phone call filed under no campaign (docs/security.md
 SEC13). Four columns on **`agency_call_settings`**: `calling_window_start` / `calling_window_end` (TIME
@@ -2486,9 +2486,9 @@ NOT NULL, default `00:00` / `24:00`: the whole day, so the tenant's ceiling alon
 that never set it), `calling_days` (SMALLINT[] NOT NULL, default every day, ISO 1–7 by
 `ck_agency_call_settings_calling_days`) and `default_timezone` (VARCHAR(64) NOT NULL, default
 `Asia/Kolkata`, non-blank by `ck_agency_call_settings_timezone`). Constant defaults, no rewrite;
-`lock_timeout` 10 s. **Down** drops the columns and CHECKs. **Tests**: as 0109's.
+`lock_timeout` 10 s. **Down** drops the columns and CHECKs. **Tests**: as 0107's.
 
-### 0113 — `migrations/0113_user_sessions_revoked_at.sql`
+### 0109 — `migrations/0109_user_sessions_revoked_at.sql`
 
 The server's per-person sign-out (docs/security.md SEC21). **`sessions_revoked_at`** `TIMESTAMPTZ`
 NULL on `users`: every sign-in whose `auth_time` is at or before it is refused 401
@@ -2499,7 +2499,7 @@ never revoked. A catalog-only add after `SET LOCAL lock_timeout = '10s'`. **Down
 column. **Tests**: `test/integration/db/user-sessions-revoked-at-migration.test.ts` and the down →
 up suite in `baseline-down-up.test.ts`.
 
-### 0117 — `migrations/0117_super_admin_mfa.sql`
+### 0110 — `migrations/0110_super_admin_mfa.sql`
 
 Super-admin two-step sign-in and revocable sessions (docs/security.md §3, SEC40–SEC48). On
 `super_admins`: **`token_version`** `INTEGER NOT NULL DEFAULT 1` (`chk_super_admins_token_version`,
@@ -2518,7 +2518,7 @@ at the next sign-in. Catalog-only adds on a small table after `SET LOCAL lock_ti
 `test/integration/db/super-admin-mfa-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
-### 0123 — `migrations/0123_inbound_caller_id_verification.sql`
+### 0111 — `migrations/0111_inbound_caller_id_verification.sql`
 
 Whether the carrier vouched for an inbound caller's number (docs/security.md SEC93, SEC94).
 **`caller_id_verification`** `VARCHAR(16) NOT NULL DEFAULT 'unknown'` on `agency_inbound_calls`,
@@ -2529,13 +2529,13 @@ A catalog-only add after `SET LOCAL lock_timeout = '10s'`. **Down** drops the co
 **Tests**: `test/integration/db/inbound-caller-id-verification-migration.test.ts` and the down → up
 suite in `baseline-down-up.test.ts`.
 
-### 0124 — `migrations/0124_inbound_caller_id_verification_validate.sql`
+### 0112 — `migrations/0112_inbound_caller_id_verification_validate.sql`
 
-Validates 0123's CHECK in its own transaction (0024 / 0025's split), under SHARE UPDATE EXCLUSIVE;
-every older row holds the default, so it cannot fail. **Down** is a no-op (0123's Down drops it).
-**Tests**: as 0123.
+Validates 0111's CHECK in its own transaction (0024 / 0025's split), under SHARE UPDATE EXCLUSIVE;
+every older row holds the default, so it cannot fail. **Down** is a no-op (0111's Down drops it).
+**Tests**: as 0111.
 
-### 0125 — `migrations/0125_dnc_entry_removals.sql`
+### 0113 — `migrations/0113_dnc_entry_removals.sql`
 
 A removed DNC entry is kept, not deleted (docs/security.md SEC101). **`dnc_entry_removals`**: the
 removed `dnc_entries` row copied whole under its own id (`id` PK, `tenant_id` → `tenants` CASCADE,
@@ -2551,7 +2551,7 @@ insert. A new empty table after `SET LOCAL lock_timeout = '10s'`. **Down** drops
 **Tests**: `test/integration/db/dnc-entry-removals-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
-### 0126 — `migrations/0126_data_retention.sql`
+### 0114 — `migrations/0114_data_retention.sql`
 
 Customer data is kept for a period, then purged (docs/security.md SEC100, SEC103, SEC107).
 **`tenant_data_retention`**: a super-admin's period for one tenant (`tenant_id` PK → `tenants`
@@ -2571,7 +2571,7 @@ puts 0012's function back and drops the table. **Tests**:
 `test/integration/db/data-retention-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
-### 0127 — `migrations/0127_dnc_source_erasure.sql`
+### 0115 — `migrations/0115_dnc_source_erasure.sql`
 
 A Do Not Call entry an erasure writes says so (docs/security.md SEC113). **`ck_dnc_entries_source`**
 is replaced: 0001's four values (`agent`, `import`, `api`, `regulator`) plus `erasure`, added NOT
@@ -2582,13 +2582,13 @@ back, NOT VALID, so a row an erasure wrote does not fail it. **Tests**:
 `test/integration/db/dnc-source-erasure-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
-### 0128 — `migrations/0128_dnc_source_erasure_validate.sql`
+### 0116 — `migrations/0116_dnc_source_erasure_validate.sql`
 
-Validates 0127's `ck_dnc_entries_source` in its own transaction (0041 / 0044's split):
+Validates 0115's `ck_dnc_entries_source` in its own transaction (0041 / 0044's split):
 `VALIDATE CONSTRAINT` scans `dnc_entries` under SHARE UPDATE EXCLUSIVE, which blocks no reads or
-writes. **Down** is a no-op (0127's Down replaces the CHECK). **Tests**: as 0127.
+writes. **Down** is a no-op (0115's Down replaces the CHECK). **Tests**: as 0115.
 
-### 0129 — `migrations/0129_calls_destination_index.sql`
+### 0117 — `migrations/0117_calls_destination_index.sql`
 
 An erasure finds every call record to the number (docs/security.md SEC112).
 **`idx_agency_calls_destination (tenant_id, destination_phone)`**: most of a number's call records
@@ -2602,14 +2602,14 @@ uses it, the invalid-index refusal, down → up) and the down → up suite in `b
 the erasure's own statement is EXPLAINed in
 `apps/server/test/integration/maintenance/customer-erasure.test.ts`.
 
-### 0138 — `migrations/0138_tenant_dialling_nanp_areas.sql`
+### 0118 — `migrations/0118_tenant_dialling_nanp_areas.sql`
 
 A tenant's allow-list may name a NANP area outside the US and Canada (docs/security.md SEC14a).
 The server reads `1` as the US and Canada only; a number in another NANP country or territory is
-its own destination, `1-` and its area code (`1-876`). 0109's **`ck_tenant_dialling_policy_codes`**
+its own destination, `1-` and its area code (`1-876`). 0107's **`ck_tenant_dialling_policy_codes`**
 and **`ck_tenant_dialling_policy_dialled`** are replaced: each element is one to three digits or
 `1-` and three digits; which area codes count is the server's rule. After `SET LOCAL
-lock_timeout = '10s'` (a table of one row per tenant at most). **Down** puts back 0109's CHECKs
+lock_timeout = '10s'` (a table of one row per tenant at most). **Down** puts back 0107's CHECKs
 NOT VALID, so a row that names an area keeps it (it only narrows under the older code) and later
 writes are checked as before. **Tests**: `test/integration/db/tenant-dialling-policy-migrations.test.ts`
 (both lists, the refusals, down with such a row, up) and the down → up suite in

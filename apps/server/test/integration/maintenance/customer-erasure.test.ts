@@ -18,7 +18,7 @@ import { insertRow, insertTenant } from '../../../../../packages/db/test/integra
  * tenant's are untouched; a live call refuses the whole erasure with nothing changed; the audit row
  * is in the same transaction (a failed audit write erases nothing) and holds a keyed hash, never the
  * number; a second erasure finds nothing; the Insights rollup keeps its counts; a file the bucket
- * refuses is counted, not hidden; the call records' statement reads the 0129 index.
+ * refuses is counted, not hidden; the call records' statement reads the 0117 index.
  */
 const bucket = vi.hoisted(() => ({ deleted: [] as string[], failOn: null as string | null }));
 vi.mock('../../../src/storage/s3.js', () => ({
@@ -374,7 +374,7 @@ describe('the stored files (SEC114)', () => {
   });
 });
 
-describe('the call records\' statement reads the destination index (0129)', () => {
+describe('the call records\' statement reads the destination index (0117)', () => {
   it('EXPLAIN on an analysed table with many records', async () => {
     const w = await world();
     await pool().query(

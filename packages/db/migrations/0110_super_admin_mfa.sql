@@ -1,4 +1,4 @@
--- 0117_super_admin_mfa.sql — super-admin two-step sign-in and session revocation
+-- 0110_super_admin_mfa.sql — super-admin two-step sign-in and session revocation
 -- (docs/security.md §3, SEC40–SEC59). 0104 is the last migration on main before it and is not edited.
 --
 -- ── super_admins (new columns) ────────────────────────────────────────────────

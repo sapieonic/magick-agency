@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0126_data_retention.sql (docs/security.md SEC100, SEC103, SEC107).
+// Real Postgres: migrations/0114_data_retention.sql (docs/security.md SEC100, SEC103, SEC107).
 // globalSetup has applied every migration. Pins the per-tenant period table (its CHECK and FKs),
 // that an attempt deleted under `magick.retention_purge = on` marks no Insights bucket while every
 // other delete still does, the outbox index, then down (the table and index gone, every delete
@@ -20,7 +20,7 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0126_data_retention.sql';
+const FILE = '0114_data_retention.sql';
 
 async function whileDown(body: () => Promise<void>): Promise<void> {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -64,7 +64,7 @@ async function insertSuperAdmin(): Promise<string> {
   return rows[0]!.id;
 }
 
-describe('0126 — data retention', () => {
+describe('0114 — data retention', () => {
   it('stores a tenant period, 1 to 3650 days, one row per tenant', async () => {
     const tenant = await insertTenant();
     await expect(insertRow('tenant_data_retention', { tenant_id: tenant.id, retention_days: 365 }))

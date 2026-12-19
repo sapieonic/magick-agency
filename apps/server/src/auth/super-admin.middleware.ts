@@ -19,7 +19,7 @@ declare module 'fastify' {
  * own audience, so an MFA challenge token is no session. On every request the admin's row is read
  * and the token refused unless the admin is active and the token's `ver` is the row's
  * `token_version` (docs/security.md SEC47): a password change, an MFA reset, a deactivation or a
- * sign-out ends every session at once. A token signed before 0117 carries no `ver` and is refused.
+ * sign-out ends every session at once. A token signed before 0110 carries no `ver` and is refused.
  */
 export async function superAdminMiddleware(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const secret = config.superAdmin?.jwtSecret;

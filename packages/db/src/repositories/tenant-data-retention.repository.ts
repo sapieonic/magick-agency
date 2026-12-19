@@ -4,7 +4,7 @@ import { getPool } from '../connection.js';
 /** Anything that can run a query: the pool, or a client inside a caller's transaction. */
 type Queryable = Pick<PoolClient, 'query'>;
 
-/** A tenant's own retention period (`tenant_data_retention`, 0126). */
+/** A tenant's own retention period (`tenant_data_retention`, 0114). */
 export interface TenantDataRetentionRow {
   tenant_id: string;
   retention_days: number;

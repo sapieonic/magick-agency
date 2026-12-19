@@ -14,7 +14,7 @@
  *  - the soft-phone calls dialled to the number or logged to one of those rows;
  *  - the inbound calls from the number;
  *  - every call record of those calls, and every call record to the number (`idx_agency_calls_destination`,
- *    0129: a record nothing names, left by a process that stopped between writing it and stamping
+ *    0117: a record nothing names, left by a process that stopped between writing it and stamping
  *    its attempt): first marked `analysis_status = 'deleted'`, which 0093's trigger answers by
  *    deleting the talking style reading (its "Not right?" answers cascade) and taking the call out
  *    of every coaching plan's evidence; then deleted (their analysis jobs cascade);

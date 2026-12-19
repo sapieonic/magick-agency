@@ -34,7 +34,7 @@ export interface AgencyCallSettingsRecord {
   account_id: string;
   require_campaign: boolean;
   require_campaign_since: Date | null;
-  /** SEC13 (0110): an untagged soft-phone call's window and its zone. `HH:MM:SS` as Postgres renders a TIME. */
+  /** SEC13 (0108): an untagged soft-phone call's window and its zone. `HH:MM:SS` as Postgres renders a TIME. */
   calling_window_start: string;
   calling_window_end: string;
   calling_days: number[];
@@ -46,7 +46,7 @@ export interface AgencyCallSettingsRecord {
 
 /**
  * An untagged call's window when the account never saved its call settings: the column defaults
- * of 0110 (the whole day, every day, the home zone): the tenant's calling ceiling alone holds it.
+ * of 0108 (the whole day, every day, the home zone): the tenant's calling ceiling alone holds it.
  */
 export const ACCOUNT_CALLING_WINDOW_DEFAULTS: Readonly<AccountCallingWindow> = Object.freeze({
   calling_window_start: '00:00:00',
@@ -91,7 +91,7 @@ export class AgencyCallSettingsRepository {
   }
 
   /**
-   * The account's own calling window (SEC13), read fresh for each untagged dial; the 0110 defaults
+   * The account's own calling window (SEC13), read fresh for each untagged dial; the 0108 defaults
    * when the account has no row. A read that fails throws: no dial on a window that could not be
    * read.
    */

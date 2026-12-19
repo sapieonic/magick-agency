@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0113_user_sessions_revoked_at.sql (docs/security.md SEC21).
+// Real Postgres: migrations/0109_user_sessions_revoked_at.sql (docs/security.md SEC21).
 // globalSetup has applied every migration. Pins the column (type, nullability, comment), the Up's
 // and Down's lock timeout, and down then up with rows in place: a revocation recorded before a down
 // is gone after it (the column goes), and the row itself is untouched.
@@ -19,7 +19,7 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0113_user_sessions_revoked_at.sql';
+const FILE = '0109_user_sessions_revoked_at.sql';
 
 function stepsDownTo(file: string): number {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -48,7 +48,7 @@ async function insertUser(): Promise<string> {
   return rows[0]!.id;
 }
 
-describe('0113 — a person\'s sign-out everywhere', () => {
+describe('0109 — a person\'s sign-out everywhere', () => {
   it('Up and Down each start with a lock timeout', () => {
     expect(section(FILE, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(section(FILE, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");

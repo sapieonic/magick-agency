@@ -1,10 +1,10 @@
--- 0138_tenant_dialling_nanp_areas.sql — a tenant's allow-list may name a NANP area outside the US
+-- 0118_tenant_dialling_nanp_areas.sql — a tenant's allow-list may name a NANP area outside the US
 -- and Canada (docs/security.md SEC14a).
 --
 -- `1` is the whole North American Numbering Plan. The server now reads `1` as the US and Canada
 -- only: a number in another NANP country or territory (Jamaica, the Bahamas, the Dominican
 -- Republic…) is its own destination, `1-` and its area code (`1-876`), which the allow-list must
--- name and which the first-call record (SEC16) holds. 0109's two CHECKs took only one to three
+-- name and which the first-call record (SEC16) holds. 0107's two CHECKs took only one to three
 -- digits per element; each now also takes `1-` and three digits. Which area codes count is the
 -- server's rule (the contract's `NANP_SEPARATE_AREA_CODES`), not the CHECK's.
 --
@@ -14,7 +14,7 @@
 -- first call to a new destination. `SET LOCAL lock_timeout = '10s'` first.
 --
 -- ── Down ──────────────────────────────────────────────────────────────────────
--- Puts back 0109's two CHECKs NOT VALID: a row that names an area keeps it (the code before this
+-- Puts back 0107's two CHECKs NOT VALID: a row that names an area keeps it (the code before this
 -- matches no number to `1-876`, so such an entry only narrows), and every later write is checked
 -- as before.
 --

@@ -1,6 +1,6 @@
--- 0123_inbound_caller_id_verification.sql — whether the carrier vouched for an inbound caller's
--- number (docs/security.md SEC93, SEC94). 0104 is the last migration of main before it; 0105–0120
--- and 0121–0122 belong to other security changes of the same audit, and none is edited.
+-- 0111_inbound_caller_id_verification.sql — whether the carrier vouched for an inbound caller's
+-- number (docs/security.md SEC93, SEC94). Earlier numbers belong to other changes and
+-- are not edited.
 --
 -- ── agency_inbound_calls (new column) ─────────────────────────────────────────
 -- caller_id_verification VARCHAR(16)  `verified`, `unverified` or `unknown` (the contract's
@@ -15,7 +15,7 @@
 -- ── Locking ───────────────────────────────────────────────────────────────────
 -- ADD COLUMN with a constant default is catalog-only on Postgres 11+, no rewrite. The CHECK is
 -- added NOT VALID, so the ACCESS EXCLUSIVE lock is not held over a scan of the existing rows;
--- 0124 validates it in its own transaction (0024 / 0025's split). The Up starts with a lock
+-- 0112 validates it in its own transaction (0024 / 0025's split). The Up starts with a lock
 -- timeout (db-hygiene.md): the answer webhook writes this table on every arriving call.
 --
 -- ── Down ──────────────────────────────────────────────────────────────────────

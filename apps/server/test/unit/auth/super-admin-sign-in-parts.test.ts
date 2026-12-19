@@ -130,7 +130,7 @@ describe('session and challenge tokens (SEC44, SEC47, SEC48)', () => {
     expect(verifyChallenge(session.token, SECRET)).toBeNull();
   });
 
-  it('refuses a token signed before 0117 (no ver), another secret, another algorithm, or alg none', () => {
+  it('refuses a token signed before 0110 (no ver), another secret, another algorithm, or alg none', () => {
     const legacy = jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, SECRET, { expiresIn: '4h' });
     expect(verifySession(legacy, SECRET)).toBeNull();
     const legacyWithAud = jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, SECRET, { audience: SESSION_AUD });

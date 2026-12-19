@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0117_super_admin_mfa.sql (docs/security.md §3, SEC40–SEC47).
+// Real Postgres: migrations/0110_super_admin_mfa.sql (docs/security.md §3, SEC40–SEC47).
 // globalSetup has applied every migration. Pins the new super_admins columns (types, defaults,
 // CHECKs), the recovery-code table (hash shape, one row per code, cascade with the admin), the
 // Up's and Down's lock timeout, and down then up with an admin in place: the admin keeps their
@@ -20,7 +20,7 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0117_super_admin_mfa.sql';
+const FILE = '0110_super_admin_mfa.sql';
 
 function stepsDownTo(file: string): number {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -50,7 +50,7 @@ async function insertAdmin(): Promise<string> {
   return id;
 }
 
-describe('0117 — super-admin two-step sign-in and token version', () => {
+describe('0110 — super-admin two-step sign-in and token version', () => {
   it('Up and Down each start with a lock timeout', () => {
     expect(section(FILE, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(section(FILE, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");

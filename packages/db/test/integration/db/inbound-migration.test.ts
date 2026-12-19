@@ -306,6 +306,8 @@ describe('0024 — agency_inbound_calls (the spine)', () => {
       'promise_date date', 'promise_amount numeric',
       // 0069: the campaign the call is filed under (call-log-inbound-migration.test.ts pins them).
       'campaign_id uuid', 'campaign_source character varying',
+      // 0111: whether the carrier vouched for the caller's number (inbound-caller-id-verification-migration.test.ts).
+      'caller_id_verification character varying not null',
     ]);
     expect(await call()).toMatchObject({ state: 'arrived', provider: 'plivo', caller_dnc: false, outcome: null, follow_up_status: null });
   });
@@ -610,7 +612,7 @@ describe('0024 — down', () => {
     } finally {
       await migrate('up');
     }
-    expect((await columns('agency_inbound_calls')).length).toBe(61); // 0024's 33, 0027's 15, 0028's 1, 0029's 1, 0030's 1, 0032's 1, 0036's 5, 0041's 2 and 0069's 2
+    expect((await columns('agency_inbound_calls')).length).toBe(62); // 0024's 33, 0027's 15, 0028's 1, 0029's 1, 0030's 1, 0032's 1, 0036's 5, 0041's 2, 0069's 2 and 0111's 1
     expect((await checkDef('ck_agency_calls_origin'))!.validated).toBe(true);
   });
 });

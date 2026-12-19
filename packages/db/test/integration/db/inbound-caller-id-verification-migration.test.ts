@@ -1,6 +1,6 @@
-// Real Postgres: migrations/0123_inbound_caller_id_verification.sql and its validation, 0124
+// Real Postgres: migrations/0111_inbound_caller_id_verification.sql and its validation, 0112
 // (docs/security.md SEC93). globalSetup has applied every migration. Pins the column (type,
-// nullability, default, comment), its CHECK (validated by 0124), the Up's and Down's lock timeout,
+// nullability, default, comment), its CHECK (validated by 0112), the Up's and Down's lock timeout,
 // and down then up with rows in place: a verified call reads `unknown` again after a down and up
 // (the answer goes with the column).
 import { readFileSync, readdirSync } from 'node:fs';
@@ -21,8 +21,8 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0123_inbound_caller_id_verification.sql';
-const VALIDATE = '0124_inbound_caller_id_verification_validate.sql';
+const FILE = '0111_inbound_caller_id_verification.sql';
+const VALIDATE = '0112_inbound_caller_id_verification_validate.sql';
 
 function stepsDownTo(file: string): number {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -56,7 +56,7 @@ async function insertInbound(verification?: string): Promise<string> {
   return rows[0]!.id;
 }
 
-describe('0123 / 0124 — whether the carrier vouched for an inbound caller', () => {
+describe('0111 / 0112 — whether the carrier vouched for an inbound caller', () => {
   it('Up and Down each start with a lock timeout', () => {
     expect(section(FILE, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(section(FILE, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");
@@ -81,7 +81,7 @@ describe('0123 / 0124 — whether the carrier vouched for an inbound caller', ()
     expect(c[0]!.c).toMatch(/SEC93/);
   });
 
-  it('0124 only validates; its Down changes nothing', () => {
+  it('0112 only validates; its Down changes nothing', () => {
     expect(section(VALIDATE, 'up')).toEqual([
       'ALTER TABLE agency_inbound_calls VALIDATE CONSTRAINT ck_agency_inbound_calls_caller_id_verification',
     ]);

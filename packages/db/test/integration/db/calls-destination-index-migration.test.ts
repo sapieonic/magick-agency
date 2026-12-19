@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0129_calls_destination_index.sql (docs/security.md SEC112): a tenant's
+// Real Postgres: migrations/0117_calls_destination_index.sql (docs/security.md SEC112): a tenant's
 // call records to one number, which an erasure deletes. globalSetup has applied every migration.
 // Pins the index by its definition, that a tenant's lookup of one number is planned on it, the
 // invalid-index refusal, and down then up. That the server's own statement is planned on it is
@@ -17,7 +17,7 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0129_calls_destination_index.sql';
+const FILE = '0117_calls_destination_index.sql';
 const NAME = 'idx_agency_calls_destination';
 const DEFINITION = 'CREATE INDEX idx_agency_calls_destination ON public.agency_calls USING btree (tenant_id, destination_phone)';
 
@@ -27,7 +27,7 @@ async function indexDef(): Promise<string | undefined> {
   return rows[0]?.indexdef;
 }
 
-describe('0129 — a tenant\'s call records to one number', () => {
+describe('0117 — a tenant\'s call records to one number', () => {
   it('defines the index exactly', async () => {
     expect(await indexDef()).toBe(DEFINITION);
   });

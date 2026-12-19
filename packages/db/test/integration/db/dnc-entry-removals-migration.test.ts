@@ -1,4 +1,4 @@
-// Real Postgres: migrations/0125_dnc_entry_removals.sql (docs/security.md SEC101). globalSetup has
+// Real Postgres: migrations/0113_dnc_entry_removals.sql (docs/security.md SEC101). globalSetup has
 // applied every migration. Pins the table (its CHECK, its FKs' delete rules, its indexes), that a
 // removed entry's number can be added back to `dnc_entries` while its removal is kept, then down
 // (the table gone) and up again.
@@ -19,9 +19,9 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const FILE = '0125_dnc_entry_removals.sql';
+const FILE = '0113_dnc_entry_removals.sql';
 
-/** Roll 0125 (and anything after it) back, run `body`, and always re-apply. */
+/** Roll 0113 (and anything after it) back, run `body`, and always re-apply. */
 async function whileDown(body: () => Promise<void>): Promise<void> {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
   await migrate('down', files.length - files.indexOf(FILE));
@@ -39,7 +39,7 @@ async function insertRemoval(tenantId: string, o: Record<string, unknown> = {}) 
   });
 }
 
-describe('0125 — dnc_entry_removals', () => {
+describe('0113 — dnc_entry_removals', () => {
   it('stores a removal with deleted_at defaulted to now', async () => {
     const tenant = await insertTenant();
     const row = await insertRemoval(tenant.id, { reason: 'asked', added_by: 'someone' });

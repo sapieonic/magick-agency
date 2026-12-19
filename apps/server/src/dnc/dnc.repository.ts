@@ -98,7 +98,7 @@ export interface DncInsertManyResult {
   results: DncInsertResult[];
 }
 
-/** How a DNC entry came to be removed (`dnc_entry_removals.deleted_via`, 0125). */
+/** How a DNC entry came to be removed (`dnc_entry_removals.deleted_via`, 0113). */
 export type DncRemovalVia = 'dnc_page' | 'erasure';
 
 /**
@@ -541,7 +541,7 @@ export class DncRepository {
    * Remove one entry: a soft delete (docs/security.md §6, SEC101).
    *
    * ONE statement that takes the row out of `dnc_entries` and keeps it, whole, in
-   * `dnc_entry_removals` with who removed it and when (0125). Still one statement (decision B8):
+   * `dnc_entry_removals` with who removed it and when (0113). Still one statement (decision B8):
    * the dial-time check reads `dnc_entries` itself, so the row's absence IS the number becoming
    * dialable again, atomically, and every other read of the block list (lists, exports, counts,
    * customer history) sees it gone without a change of its own. Adding the number back is an

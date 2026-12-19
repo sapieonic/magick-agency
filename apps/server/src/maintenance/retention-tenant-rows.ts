@@ -271,7 +271,7 @@ interface TenantTable {
 
 export const TENANT_TABLES: readonly TenantTable[] = [
   {
-    // idx_agency_dnc_outbox_settled (tenant_id, updated_at) WHERE status IN ('landed', 'abandoned'), 0126
+    // idx_agency_dnc_outbox_settled (tenant_id, updated_at) WHERE status IN ('landed', 'abandoned'), 0114
     table: 'agency_dnc_outbox',
     deleteSql: `WITH picked AS MATERIALIZED (
          SELECT id FROM agency_dnc_outbox
@@ -283,7 +283,7 @@ export const TENANT_TABLES: readonly TenantTable[] = [
                 WHERE tenant_id = $1::uuid AND status IN ('landed', 'abandoned') AND updated_at < $2::timestamptz`,
   },
   {
-    // idx_dnc_entry_removals_deleted (tenant_id, deleted_at), 0125: a removed entry kept for the period (SEC106)
+    // idx_dnc_entry_removals_deleted (tenant_id, deleted_at), 0113: a removed entry kept for the period (SEC106)
     table: 'dnc_entry_removals',
     deleteSql: `WITH picked AS MATERIALIZED (
          SELECT id FROM dnc_entry_removals

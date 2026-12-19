@@ -100,11 +100,11 @@ const EXPECTED_TABLES = [
   'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
   // tenant access: one row per tenant on hold (0101, docs/tenant-access.md)
   'tenant_access',
-  // super-admin recovery codes for two-step sign-in (0117, docs/security.md SEC43)
+  // super-admin recovery codes for two-step sign-in (0110, docs/security.md SEC43)
   'super_admin_recovery_codes',
-  // a tenant's dialling policy, set by a super admin (0109, docs/security.md §1.2)
+  // a tenant's dialling policy, set by a super admin (0107, docs/security.md §1.2)
   'tenant_dialling_policy',
-  // a removed DNC entry kept (0125) and a tenant's own retention period (0126), docs/security.md §6
+  // a removed DNC entry kept (0113) and a tenant's own retention period (0114), docs/security.md §6
   'dnc_entry_removals', 'tenant_data_retention',
 ].sort();
 

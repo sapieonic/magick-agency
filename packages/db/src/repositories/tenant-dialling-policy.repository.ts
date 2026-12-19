@@ -5,7 +5,7 @@ import { getPool } from '../connection.js';
 type Queryable = Pick<PoolClient, 'query'>;
 
 /**
- * One `tenant_dialling_policy` row (`0109_tenant_dialling_policy.sql`, docs/security.md §1.2).
+ * One `tenant_dialling_policy` row (`0107_tenant_dialling_policy.sql`, docs/security.md §1.2).
  * Every policy column is nullable: NULL is the platform's default, which the server resolves.
  */
 export interface TenantDiallingPolicyRow {

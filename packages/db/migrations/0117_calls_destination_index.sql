@@ -1,4 +1,4 @@
--- 0129_calls_destination_index.sql — an erasure finds every call record to the number it erases
+-- 0117_calls_destination_index.sql — an erasure finds every call record to the number it erases
 -- (docs/security.md §6, SEC112).
 --
 -- idx_agency_calls_destination on agency_calls (tenant_id, destination_phone)

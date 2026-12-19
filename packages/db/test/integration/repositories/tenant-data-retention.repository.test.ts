@@ -1,4 +1,4 @@
-// Real Postgres: `TenantDataRetentionRepository` over `tenant_data_retention` (0126, docs/security.md
+// Real Postgres: `TenantDataRetentionRepository` over `tenant_data_retention` (0114, docs/security.md
 // SEC100): set inserts then replaces and reports the period before, clear removes and reports it,
 // findByTenant joins the setter's email, listAll maps every tenant's own period.
 import { randomUUID } from 'node:crypto';

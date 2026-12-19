@@ -1,5 +1,5 @@
--- 0126_data_retention.sql — customer data is kept for a period, then purged (docs/security.md §6,
--- SEC100, SEC103, SEC107). 0124 and the numbers before it belong to other changes and are not edited.
+-- 0114_data_retention.sql — customer data is kept for a period, then purged (docs/security.md §6,
+-- SEC100, SEC103, SEC107).
 --
 -- ── tenant_data_retention (new table) ─────────────────────────────────────────
 -- A super admin's period for one tenant, overriding the deployment's (`AGENCY_RETENTION_DAYS`,
@@ -70,7 +70,7 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 
 COMMENT ON FUNCTION agency_insights_mark_attempt_buckets() IS
-  'Marks the insights rollup buckets an attempt statement touched (old and new dialed_at), one mark per distinct bucket. A DELETE in a transaction with magick.retention_purge = on (the retention purge, an erasure) marks nothing, so the rollup keeps the deleted attempts'' counts (0126, SEC107). Called only by the three trg_agency_attempts_insights_* statement triggers.';
+  'Marks the insights rollup buckets an attempt statement touched (old and new dialed_at), one mark per distinct bucket. A DELETE in a transaction with magick.retention_purge = on (the retention purge, an erasure) marks nothing, so the rollup keeps the deleted attempts'' counts (0114, SEC107). Called only by the three trg_agency_attempts_insights_* statement triggers.';
 
 CREATE INDEX IF NOT EXISTS idx_agency_dnc_outbox_settled
   ON agency_dnc_outbox (tenant_id, updated_at)

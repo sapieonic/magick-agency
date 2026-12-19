@@ -194,7 +194,7 @@ export function resolveCallingWindow(
   };
 }
 
-/** An account's own calling window (`agency_call_settings`, 0110, SEC13), for a call filed under no campaign. */
+/** An account's own calling window (`agency_call_settings`, 0108, SEC13), for a call filed under no campaign. */
 export interface AccountCallingWindow {
   calling_window_start: string;
   calling_window_end: string;

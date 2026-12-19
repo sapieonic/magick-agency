@@ -24,7 +24,7 @@ describe('SuperAdminRepository', () => {
   });
 
   describe('findByEmail', () => {
-    // Named columns, not `SELECT *` (0117): the hash and the token version for the sign-in, never
+    // Named columns, not `SELECT *` (0110): the hash and the token version for the sign-in, never
     // the sealed TOTP secret's columns (docs/security.md SEC42).
     it('should SELECT the safe columns plus password_hash and token_version by email', async () => {
       mocks.pool.query.mockResolvedValue({ rows: [fullRow] });

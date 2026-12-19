@@ -1,7 +1,7 @@
-// Real Postgres: migrations/0109_tenant_dialling_policy.sql and 0110_account_calling_window.sql
-// (docs/security.md §1.2, SEC10–SEC19), 0138_tenant_dialling_nanp_areas.sql (SEC14a: a NANP area
+// Real Postgres: migrations/0107_tenant_dialling_policy.sql and 0108_account_calling_window.sql
+// (docs/security.md §1.2, SEC10–SEC19), 0118_tenant_dialling_nanp_areas.sql (SEC14a: a NANP area
 // outside the US and Canada, `1-876`, in the allow-list and the dialled list) and the repository
-// over 0109. globalSetup has applied every
+// over 0107. globalSetup has applied every
 // migration. Pins the table and columns (types, defaults, CHECKs), the Up's and Down's lock
 // timeout, down then up with rows in place, and the repository's upsert and first-dial note.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -23,9 +23,9 @@ afterAll(closeTestPool);
 const migrate = (direction: 'up' | 'down', count = Infinity) =>
   runner({ databaseUrl: TEST_DB_URL, dir: MIGRATIONS_DIR, direction, migrationsTable: 'pgmigrations', count, log: () => {}, noLock: true });
 
-const POLICY = '0109_tenant_dialling_policy.sql';
-const WINDOW = '0110_account_calling_window.sql';
-const NANP_AREAS = '0138_tenant_dialling_nanp_areas.sql';
+const POLICY = '0107_tenant_dialling_policy.sql';
+const WINDOW = '0108_account_calling_window.sql';
+const NANP_AREAS = '0118_tenant_dialling_nanp_areas.sql';
 
 function stepsDownTo(file: string): number {
   const files = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
@@ -52,7 +52,7 @@ async function refused(sql: string, params: unknown[], constraint: string): Prom
   await expect(pool().query(sql, params)).rejects.toMatchObject({ code: '23514', constraint });
 }
 
-describe('0109 — the tenant\'s dialling policy', () => {
+describe('0107 — the tenant\'s dialling policy', () => {
   it('Up and Down each start with a lock timeout', () => {
     expect(section(POLICY, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(section(POLICY, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");
@@ -115,7 +115,7 @@ describe('0109 — the tenant\'s dialling policy', () => {
   });
 });
 
-describe('0110 — the account\'s own calling window', () => {
+describe('0108 — the account\'s own calling window', () => {
   it('Up and Down each start with a lock timeout', () => {
     expect(section(WINDOW, 'up')[0]).toBe("SET LOCAL lock_timeout = '10s'");
     expect(section(WINDOW, 'down')[0]).toBe("SET LOCAL lock_timeout = '10s'");
@@ -157,7 +157,7 @@ describe('0110 — the account\'s own calling window', () => {
   });
 });
 
-describe('0138 — a NANP area outside the US and Canada is its own entry (SEC14a)', () => {
+describe('0118 — a NANP area outside the US and Canada is its own entry (SEC14a)', () => {
   const allowSql = 'INSERT INTO tenant_dialling_policy (tenant_id, allowed_calling_codes) VALUES ($1, $2::text[])';
   const dialledSql = 'INSERT INTO tenant_dialling_policy (tenant_id, dialled_calling_codes) VALUES ($1, $2::text[])';
 

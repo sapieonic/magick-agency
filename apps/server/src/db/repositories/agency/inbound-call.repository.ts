@@ -139,7 +139,7 @@ export interface AgencyInboundCallRecord {
   campaign_source: AgencyInboundCampaignSource | null;
   caller_dnc: boolean;
   /**
-   * Whether the carrier vouched that the caller owns `from_e164` (docs/security.md SEC93, 0123):
+   * Whether the carrier vouched that the caller owns `from_e164` (docs/security.md SEC93, 0111):
    * `verified`, `unverified` or `unknown` (the default, and every call from before it).
    */
   caller_id_verification: AgencyCallerIdVerification;
@@ -249,7 +249,7 @@ export interface AgencyInboundArrivalInput {
    */
   wrapupSeconds?: number | null;
   /**
-   * SEC93: whether the carrier vouched for `fromE164` (`caller_id_verification`, 0123). Absent:
+   * SEC93: whether the carrier vouched for `fromE164` (`caller_id_verification`, 0111). Absent:
    * `unknown`. Optional only so the many test callers need not name it; the router always passes
    * the carrier's answer.
    */

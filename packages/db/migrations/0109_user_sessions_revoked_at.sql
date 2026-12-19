@@ -1,4 +1,4 @@
--- 0113_user_sessions_revoked_at.sql — the server's per-person sign-out (docs/security.md SEC21).
+-- 0109_user_sessions_revoked_at.sql — the server's per-person sign-out (docs/security.md SEC21).
 -- 0104 is the last migration on main before it and is not edited.
 --
 -- ── users (new column) ────────────────────────────────────────────────────────

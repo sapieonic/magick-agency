@@ -1,4 +1,4 @@
--- 0109_tenant_dialling_policy.sql — a tenant's dialling policy, set by a super admin
+-- 0107_tenant_dialling_policy.sql — a tenant's dialling policy, set by a super admin
 -- (docs/security.md §1.2, SEC10–SEC19; Manas's rulings SEC-B and SEC-D).
 --
 -- `tenant_dialling_policy`: one optional row per tenant. Every policy column is NULLABLE and NULL

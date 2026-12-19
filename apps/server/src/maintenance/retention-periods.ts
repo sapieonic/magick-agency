@@ -14,7 +14,7 @@ import { tenantDataRetentionRepository } from '@magick-agency/db/repositories/te
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Set in each purge or erasure transaction, so the attempts' Insights trigger keeps the rollup (0126, SEC107). */
+/** Set in each purge or erasure transaction, so the attempts' Insights trigger keeps the rollup (0114, SEC107). */
 export const RETENTION_PURGE_SETTING_SQL = `SET LOCAL magick.retention_purge = 'on'`;
 
 export interface RetentionPeriods {

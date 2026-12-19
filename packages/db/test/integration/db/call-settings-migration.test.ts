@@ -72,6 +72,11 @@ describe('0071 — the account\'s call settings and the route\'s campaign for un
       'updated_by uuid',
       'created_at timestamp with time zone not null default now()',
       'updated_at timestamp with time zone not null default now()',
+      // 0108: the account's own calling window (tenant-dialling-policy-migrations.test.ts pins them).
+      "calling_window_start time without time zone not null default '00:00:00'::time without time zone",
+      "calling_window_end time without time zone not null default '24:00:00'::time without time zone",
+      "calling_days ARRAY not null default '{1,2,3,4,5,6,7}'::smallint[]",
+      "default_timezone character varying not null default 'Asia/Kolkata'::character varying",
     ]);
     expect(await settings()).toMatchObject({ require_campaign: false, require_campaign_since: null, updated_by: null });
   });
@@ -139,7 +144,7 @@ describe('0071 — the account\'s call settings and the route\'s campaign for un
     } finally {
       await migrate('up');
     }
-    expect((await columns('agency_call_settings')).length).toBe(8);
+    expect((await columns('agency_call_settings')).length).toBe(12); // 0071's 8 and 0108's 4
     expect(await indexDef(INDEX)).toBeDefined();
     expect((await pool().query('SELECT default_campaign_id FROM agency_inbound_routes')).rows[0]!.default_campaign_id).toBeNull();
   });

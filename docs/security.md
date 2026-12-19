@@ -233,7 +233,7 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   call (pacing records `dialling_policy_unavailable`, the soft phone answers `dial_failed`).
 - **SEC13. Untagged calls and the override.** An untagged soft-phone call is judged by the
   account's own calling window (`agency_call_settings.calling_window_*`, `calling_days`,
-  `default_timezone`; `0110_account_calling_window.sql` defaults it to all day, every day, so the ceiling alone
+  `default_timezone`; `0108_account_calling_window.sql` defaults it to all day, every day, so the ceiling alone
   holds an account that never set one) under the ceiling. Supersedes `docs/softphone.md`'s
   "untagged calls have no window". Calling with `overrides.hours_note` while the window is closed
   needs a supervisor or above (`hours_override_not_allowed`, 403, for an agent) and works only
@@ -276,7 +276,7 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   pause limit. Each value is the platform's or the tenant's own (`null` puts it back). A change
   needs a reason and is audited (`update_dialling_policy`, the values before and after). The
   routes are not tenant-scoped requests, so the tenant-access request gate does not apply, as for
-  the Access tab. The policy is stored in `tenant_dialling_policy` (`0109_tenant_dialling_policy.sql`); the cache in
+  the Access tab. The policy is stored in `tenant_dialling_policy` (`0107_tenant_dialling_policy.sql`); the cache in
   the serving process is dropped at once, any other within 30 s.
 
 - **SEC19a. A tenant's ceiling may be wider than the platform's, up to an absolute bound.**
@@ -402,7 +402,7 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   - A super admin lists an area as `1-876` (a `+` is dropped). `1-212`, which `1` covers, and any
     other area are refused (400 at the `PUT`, and the form says why). The form's hint says `1` is
     the US and Canada only, and the summary shows `+1 (US and Canada)`. The database's CHECKs take
-    `1-` and three digits in both lists (`0138_tenant_dialling_nanp_areas.sql`).
+    `1-` and three digits in both lists (`0118_tenant_dialling_nanp_areas.sql`).
   - `*` (dev and tests) still reaches every area. The platform default
     (`DIALLING_DEFAULT_CALLING_CODES`) takes country codes only: an area is allowed per tenant.
   - _Known limits._ A tenant that had `1` and called the islands is refused there from this
@@ -414,11 +414,11 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
 
   _Where:_ `apps/server/src/dialling-policy/destinations.ts` (`destinationOf`,
   `isListableCallingCode`, `checkDestination`), `packages/contracts/src/api/platform/super-admin.ts`,
-  `agency/softphone/softphone-service.ts`, `packages/db/migrations/0138_tenant_dialling_nanp_areas.sql`,
+  `agency/softphone/softphone-service.ts`, `packages/db/migrations/0118_tenant_dialling_nanp_areas.sql`,
   the super-admin `tenant-dialling/diallingPolicyForm.ts` and `SATenantDiallingTab.tsx`. _Tests:_
   `test/unit/dialling-policy/destinations.test.ts`, `test/integration/api/super-admin-dialling-policy.test.ts`
   and `test/integration/agency/dialling-policy-paths.test.ts` (SEC14a's cases),
-  `packages/db/test/integration/db/tenant-dialling-policy-migrations.test.ts` (0138), super-admin
+  `packages/db/test/integration/db/tenant-dialling-policy-migrations.test.ts` (0118), super-admin
   `SATenantDiallingTab.test.tsx`.
 
 Open with Manas: whether a contact's outcome-granted hours override should also need a
@@ -439,7 +439,7 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `apps/server/src/auth/firebase.ts`.
 - **SEC21. A person's sign-ins can be ended on the server.** There is no Firebase service account
   to revoke a refresh token, so the server records the instant (`users.sessions_revoked_at`,
-  `0113_user_sessions_revoked_at.sql`) and refuses every sign-in that began at or before it. Set by Sign out of all
+  `0109_user_sessions_revoked_at.sql`) and refuses every sign-in that began at or before it. Set by Sign out of all
   devices (SEC22), by a removal that leaves the person no active seat in any organisation (in the
   removal's transaction, SEC25; a super-admin's removal and an access save too, SEC33) and by
   deactivating the user row (`userRepository.update`). The
@@ -664,7 +664,7 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   *Why:* a stolen or guessed password is the whole account today, and an optional second factor
   is the one the account that matters most never turns on. *Where:*
   `apps/server/src/api/routes/super-admin/login.ts`, `apps/super-admin/src/pages/auth/SuperAdminLoginPage.tsx`,
-  `components/auth/MfaQrCode.tsx`; `super_admins.mfa_enabled_at` (`0117_super_admin_mfa.sql`).
+  `components/auth/MfaQrCode.tsx`; `super_admins.mfa_enabled_at` (`0110_super_admin_mfa.sql`).
 - **SEC41. Codes are RFC 6238 TOTP and each works once.** SHA-1, 30-second steps, six digits, the
   step before and after accepted for clock drift, compared in constant time; built on
   `node:crypto` and tested against the RFC 6238 and RFC 4226 vectors. The step a code matched must
@@ -717,7 +717,7 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   current one (or whose admin is no longer active). It moves on a password change (by the admin,
   who stays signed in on a new token, or by another admin), a two-step reset, a deactivation, a
   confirmed set-up and sign-out (`POST /super-admin/logout`, which the console calls before
-  clearing its token). A token signed before 0117 has no `ver` and is refused. *Why:* a 4-hour
+  clearing its token). A token signed before 0110 has no `ver` and is refused. *Why:* a 4-hour
   bearer token that nothing could end outlived every response to a stolen laptop. *Where:*
   `apps/server/src/auth/super-admin.middleware.ts`, `api/routes/super-admin/account.ts`,
   `super_admins.token_version`.
@@ -773,7 +773,7 @@ session. An admin without two-step sign-in gets an `enrol` challenge instead:
   guards `test/integration/api/super-admin.routes.test.ts`,
   `apps/super-admin/src/__tests__/components/SuperAdminLayout.changePassword.test.tsx`.
 
-**Rollout.** `0117_super_admin_mfa.sql` adds the columns and the recovery-code table; every admin starts
+**Rollout.** `0110_super_admin_mfa.sql` adds the columns and the recovery-code table; every admin starts
 without two-step sign-in and every session signed before it ends. Set `TELEPHONY_CREDENTIAL_KEYS`
 (or `TELEPHONY_CREDENTIAL_KMS_KEY_ID`, SEC53) before deploying (SEC52). Each admin sets up two-step sign-in at their next sign-in.
 
@@ -949,8 +949,7 @@ F31's nginx part (the web image's base).
 
 ## §5 Calls, recordings, uploads and analysis (SEC80–SEC99)
 
-Answers F8, F10, F19, F23 and F24. SEC85, SEC86, SEC97–SEC99 are unused; of the migration numbers reserved for
-this section, `0121` and `0122` were not needed.
+Answers F8, F10, F19, F23 and F24. SEC85, SEC86, SEC97–SEC99 are unused.
 
 ### §5.1 Recordings (F8: SEC80–SEC84)
 
@@ -1013,7 +1012,7 @@ spoofed: an agent could be told "your customer" is calling when it is someone el
 
 | ID | Rule | Why | Where |
 |---|---|---|---|
-| SEC93 | **Each inbound call records whether the carrier vouched for the number**: `agency_inbound_calls.caller_id_verification` (`verified`, `unverified`, `unknown`; `0123_inbound_caller_id_verification.sql`, `0124_inbound_caller_id_verification_validate.sql`) and the wire's `caller_id_verification` (absent from an older server, read as `unknown`). Routing is unchanged | The agent can only be cautious if they know | `packages/db/migrations/0123_*`, `0124_*`; `apps/server/src/agency/inbound/inbound-call-router.ts`, `inbound-call-wire.ts`, `seams/inbound-call-router.ts`; `packages/contracts/src/agency/inbound.ts`; the Dart mirror in `apps/mobile/packages/agency_wire` |
+| SEC93 | **Each inbound call records whether the carrier vouched for the number**: `agency_inbound_calls.caller_id_verification` (`verified`, `unverified`, `unknown`; `0111_inbound_caller_id_verification.sql`, `0112_inbound_caller_id_verification_validate.sql`) and the wire's `caller_id_verification` (absent from an older server, read as `unknown`). Routing is unchanged | The agent can only be cautious if they know | `packages/db/migrations/0111_*`, `0112_*`; `apps/server/src/agency/inbound/inbound-call-router.ts`, `inbound-call-wire.ts`, `seams/inbound-call-router.ts`; `packages/contracts/src/agency/inbound.ts`; the Dart mirror in `apps/mobile/packages/agency_wire` |
 | SEC94 | **`verified` only on Twilio's full STIR/SHAKEN attestation** (`StirVerstat` `TN-Validation-Passed-A`); a failed check or partial or gateway attestation is `unverified`; nothing sent is `unknown`. Plivo's answer callback, as this repo reads it, carries no attestation, so a Plivo call is `unknown` | Only the carrier can vouch for a number | `apps/server/src/telephony/twilio/twilio-inbound.webhook.ts`, `api/routes/webhooks/plivo-inbound.ts` |
 | SEC95 | **Unless `verified`, the agent's panel says "Number not verified"** with "The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details." Most Indian calls carry no attestation, so the badge is a caution, not an alarm | Account details are shared only once the agent has checked who is calling | `apps/console/src/components/agency/inbound/InboundCallView.tsx`, `utils/agency/sideViewCopy.ts`; the agent app's station, offered and on the call: `apps/mobile/lib/features/station/parts/inbound_views.dart` (`StationView.inbound.numberNotVerified`, mapped in `station_view_mapper.dart`) |
 
@@ -1038,12 +1037,12 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 
 | ID | Ruling |
 |---|---|
-| SEC100 | **Customer data is kept for 180 days by default.** `AGENCY_RETENTION_DAYS` now defaults to 180 (was unset, which kept call data for ever: this supersedes the 2026-10-09 ruling "row deletion stays unset by default", docs/decisions.md §4). A super-admin may give one tenant its own period (`tenant_data_retention`, `0126_data_retention.sql`; `GET`/`PUT /super-admin/tenants/:id/retention`, the tenant page's **Data** tab), from `RETENTION_MIN_DAYS` (30) to 3,650 days, or clear it to follow the deployment. The tenant's period wins for that tenant only. The change and its `super_admin_audit_log` row (`tenant_retention_set` / `tenant_retention_cleared`, the previous and new periods) are one transaction. The purge is always scheduled (60 s after boot, then daily). |
-| SEC101 | **A Do Not Call entry is never hard-deleted.** `DELETE /dnc/:id` moves the row whole into `dnc_entry_removals` (0125) with who removed it and when, in one statement. Every read of the block list still reads `dnc_entries` only, so nothing else changed. |
+| SEC100 | **Customer data is kept for 180 days by default.** `AGENCY_RETENTION_DAYS` now defaults to 180 (was unset, which kept call data for ever: this supersedes the 2026-10-09 ruling "row deletion stays unset by default", docs/decisions.md §4). A super-admin may give one tenant its own period (`tenant_data_retention`, `0114_data_retention.sql`; `GET`/`PUT /super-admin/tenants/:id/retention`, the tenant page's **Data** tab), from `RETENTION_MIN_DAYS` (30) to 3,650 days, or clear it to follow the deployment. The tenant's period wins for that tenant only. The change and its `super_admin_audit_log` row (`tenant_retention_set` / `tenant_retention_cleared`, the previous and new periods) are one transaction. The purge is always scheduled (60 s after boot, then daily). |
+| SEC101 | **A Do Not Call entry is never hard-deleted.** `DELETE /dnc/:id` moves the row whole into `dnc_entry_removals` (0113) with who removed it and when, in one statement. Every read of the block list still reads `dnc_entries` only, so nothing else changed. |
 | SEC102 | **The audit trail never holds a customer's number; it holds a keyed hash.** `auditNumberHash` is HMAC-SHA256 under `AUDIT_NUMBER_HASH_SECRET` (`hmac-sha256:v1:<hex>`). Keyed, because every Indian mobile number can be hashed in an afternoon. A complaint is matched by hashing the complainant's number the same way. The secret is required in production (at least 32 characters; the server refuses to start without it) and must never be rotated, or old rows stop matching. Outside production a public development key is used. |
 | SEC103 | **What "past the period" means.** Per tenant, in batches (5,000 rows; 1,000 contacts), each its own short transaction, rows picked `FOR UPDATE SKIP LOCKED` on indexes led by the tenant. Calls, attempts and soft-phone calls go by `created_at`, once ended (a job still transcribing, an attempt not ended or a soft-phone call not settled is kept). Inbound calls go by `arrived_at`, once ended and settled, after their voicemail. Contacts go by their last change, only when nothing waits on them: completed, exhausted or suppressed, or their campaign completed or stopped and untouched for the period, and never with a live attempt. A running campaign keeps every contact it may still dial. Roster uploads go with their import (files first). Promises to pay live on attempts and contacts and go with them. The DNC list itself is never purged. One tenant's failure is logged and counted, and the other tenants still run. `RETENTION_PURGE_DRY_RUN=true` counts what would go and deletes nothing. |
 | SEC106 | **Removed DNC entries are purged too**, on the tenant's period from `deleted_at`. The removal record is evidence for a dispute, not a list to keep for ever. |
-| SEC107 | **The Insights rollup survives the purge.** A purge or erasure transaction sets `magick.retention_purge` (`SET LOCAL`); 0126's trigger then does not mark the deleted attempts' buckets for a rebuild, so a campaign's counts (no customer data) stay. A later migration that marks every bucket dirty (as 0074 did) must leave out buckets older than the longest period, or it rebuilds them empty. |
+| SEC107 | **The Insights rollup survives the purge.** A purge or erasure transaction sets `magick.retention_purge` (`SET LOCAL`); 0114's trigger then does not mark the deleted attempts' buckets for a rebuild, so a campaign's counts (no customer data) stay. A later migration that marks every bucket dirty (as 0074 did) must leave out buckets older than the longest period, or it rebuilds them empty. |
 | SEC109 | **The purge is watched.** `retention_rows_deleted_total{table, source}` (`source` is `purge` or `erasure`) and `retention_step_failures_total{step}`; alert `agy-retention-step-failed` (25 h window, so one missed daily run is caught). The run's Slack summary and logs never name a number, contact or file. |
 
 ### Erasure ("Erase this number")
@@ -1051,9 +1050,9 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 | ID | Ruling |
 |---|---|
 | SEC111 | **Who may erase, and where.** In the console, customer history offers **Erase this number** under the search result, behind a confirm, to holders of `agency.dnc.manage` (account admin and above; never an operator, viewer or agent). `POST /proxy/agency/customers/erase` takes the caller's own search id (`search_id`), never the number, so the number never travels again and the search's tenant and user binding is the check (`404 search_expired` otherwise). An account admin erases in the accounts where they hold the permission; an organisation admin or owner erases across the whole organisation, rows with no account included. A super-admin erases across a tenant with `POST /super-admin/tenants/:id/erasures` (`phone_e164`, E.164 only) from the tenant page's **Data** tab. Not gated by the dialer flag or the search cap: it is a legal obligation. |
-| SEC112 | **What an erasure deletes**, in one transaction with its audit row: the roster rows with the number (their attempts, outcomes, notes, promises and assignment history), the soft-phone calls dialled to it or logged to those rows, the inbound calls from it, every call record of those calls and every call record to the number (`idx_agency_calls_destination`, 0129, for a record nothing names), their analysis jobs, talking style readings and coaching-plan evidence (0093's trigger), the automation runs of those attempts and the WhatsApp runs addressed to the number, the settled DNC messages to MagickVoice, the removed DNC entries (SEC108) and the rows holding the number in a roster import's review sample. A live call (a roster row in flight or connected, an attempt not ended or in wrap-up, a soft-phone call not settled, an inbound call not ended, a run being sent) refuses the whole erasure with `409 call_in_progress`, nothing changed. A second erasure finds nothing and answers zeros. The answer is counts only. |
+| SEC112 | **What an erasure deletes**, in one transaction with its audit row: the roster rows with the number (their attempts, outcomes, notes, promises and assignment history), the soft-phone calls dialled to it or logged to those rows, the inbound calls from it, every call record of those calls and every call record to the number (`idx_agency_calls_destination`, 0117, for a record nothing names), their analysis jobs, talking style readings and coaching-plan evidence (0093's trigger), the automation runs of those attempts and the WhatsApp runs addressed to the number, the settled DNC messages to MagickVoice, the removed DNC entries (SEC108) and the rows holding the number in a roster import's review sample. A live call (a roster row in flight or connected, an attempt not ended or in wrap-up, a soft-phone call not settled, an inbound call not ended, a run being sent) refuses the whole erasure with `409 call_in_progress`, nothing changed. A second erasure finds nothing and answers zeros. The answer is counts only. |
 | SEC108 | **An erasure deletes the number's removed DNC entries** (`dnc_entry_removals`) in its reach: they hold the number in clear. |
-| SEC113 | **The number stays blocked.** After deleting, the erasure puts the number on the Do Not Call list with `source: 'erasure'` (0127, validated by 0128; shown as "Data erased on request"): once, for every campaign, for an organisation-wide erasure; else on each account erased in, unless a wider entry already blocks it there. An entry already there is kept as it is (`dnc: 'already_listed'`). A pending DNC message to MagickVoice is kept so the block lands there. `POST /dnc` cannot write this source (`DNC_WRITABLE_SOURCES`), and `DELETE /dnc/:id` cannot remove it (SEC9a). |
+| SEC113 | **The number stays blocked.** After deleting, the erasure puts the number on the Do Not Call list with `source: 'erasure'` (0115, validated by 0116; shown as "Data erased on request"): once, for every campaign, for an organisation-wide erasure; else on each account erased in, unless a wider entry already blocks it there. An entry already there is kept as it is (`dnc: 'already_listed'`). A pending DNC message to MagickVoice is kept so the block lands there. `POST /dnc` cannot write this source (`DNC_WRITABLE_SOURCES`), and `DELETE /dnc/:id` cannot remove it (SEC9a). |
 | SEC114 | **Stored files go after the commit.** An erased inbound call's voicemail is deleted from the bucket once the rows are gone. A file the bucket refuses is counted in `files_not_deleted`, logged with its key (an id, never the number) and counted in `retention_step_failures_total{step="erasure_files"}`, which alerts; an operator deletes it by hand (docs/operations.md "Retention purge"). |
 | SEC115 | **An erasure is allowed while an account is on hold.** `POST /proxy/agency/customers/erase` is on the tenant-access write allow-list (`write-allow-list.ts`) as a legal obligation; the super-admin route is not tenant-scoped. |
 | SEC116 | **What an erasure does not reach**, and why: audit rows (they hold hashes, ids and counts; a customer-history search row records the search, with the number, until its audit partition is dropped); a roster import's uploaded files (not rewritten; they go with their import at the retention period); recordings held at the carrier (no delete API is wired; they age out at the carrier); report artefacts already rendered (the bucket's lifecycle rule); listen sessions (no number); the search store's Redis entry (its TTL); and data MagickVoice holds (an erasure there is requested in MagickVoice). |
