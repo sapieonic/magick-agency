@@ -544,7 +544,7 @@ F31's nginx part (the web image's base).
   The super-admin has no PostHog. The mobile app sends named events and errors only (no
   autocapture, no replay), so it has nothing to mask.
 
-### Access log and the web image (F9, F31)
+### nginx logs and the web image (F9, F31)
 
 - **SEC70. nginx's only access log has no query strings and no token path segments.** Both
   server blocks log with the JSON format `magick_edge`: time, client and forwarded addresses,
@@ -564,13 +564,29 @@ F31's nginx part (the web image's base).
 - **SEC72. nginx's error log is unchanged.** It is not formatted, and an upstream failure line
   names the request line, query string included (for example while the server restarts). It is
   kept at `error` because those lines are how an outage is diagnosed; the access log's 502 with
-  its masked path says which request failed. Open item: ship the web container's stderr only to
-  storage cleared on the same terms as the server's logs.
+  its masked path says which request failed. Superseded by SEC74: the level is now `crit`.
 - **SEC73. The web image runs nginx's stable branch, pinned by digest.** `nginx:1.30-alpine`
   (1.30.9 when pinned, the stable branch since 1.28 was superseded) by its multi-arch index
   digest; the tag and digest are bumped together. 1.27.3 or later is needed for `server …
   resolve`; the config was checked with `nginx -t` on the pinned image. Where:
   `docker/web.Dockerfile`; guard `web-edge.test.ts` (stable branch, digest present).
+- **SEC74. nginx's error log is at `crit`; the access log says which upstream failed.** nginx
+  cannot format its error log, and every line written while a request is handled ends with its
+  request line, query string included (`request: "GET /proxy/agency/station/s-1?token=…"`). The
+  commonest such lines (a refused or timed-out upstream, no live upstream, a missing static file)
+  are at `error`, so the http context of `docker/nginx.conf` sets `error_log … crit` once for both
+  blocks (no block or location sets its own). The trade-off: those `error` lines are gone, and an
+  outage is read from the access log instead, which now also carries `upstream_status` and
+  `upstream_addr` beside the status, `upstream_time` and the masked path (a 502 with
+  `upstream_status` 502 and the server's address is "the server refused or dropped the
+  connection"; a 504 is a timeout); the server's own logs say why it was down. Kept: nginx's
+  start-up and worker lines (the image's main-context `error_log`, `notice`, no request), and
+  the rare `crit` and above (a file the worker cannot open for a reason other than not found or no
+  permission, running out of memory), which can still carry a request line; at that level they
+  are worth the residue. Checked on nginx 1.24 with the block's upstream pointed at a closed port:
+  at `error` the line holds `?token=`, at `crit` the error log stays empty and the access log has
+  the 502 with `upstream_status` and `upstream_addr`. Supersedes SEC72's level and its open item.
+  Where: `docker/nginx.conf`; guard `web-edge.test.ts`.
 
 ### Open items
 
@@ -582,7 +598,9 @@ F31's nginx part (the web image's base).
   sign-in work in §2, which owns that file.
 - Insights, actions or dashboards in PostHog that matched autocapture by element text or
   selector (SEC69) need rebuilding on named events.
-- SEC72's error-log residue.
+- SEC74's residue: an nginx line at `crit` or above written while a request is handled still
+  names its request line. Ship the web container's stderr only to storage cleared on the same
+  terms as the server's logs.
 
 ## §5 Calls, recordings, uploads and analysis (SEC80–SEC99)
 

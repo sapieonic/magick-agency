@@ -94,8 +94,10 @@ X-Content-Type-Options, Referrer-Policy, Permissions-Policy and, over https, HST
 
 nginx's access log (the web container's stdout) is one JSON line per request with the path only:
 no query string, no Referer, and each token segment (invites, join pages, media streams) written
-as `:token` (SEC70–SEC72). Its error log (stderr) is nginx's own and can name a request line with
-its query string when the server is unreachable.
+as `:token` (SEC70–SEC72), with `upstream_status` and `upstream_addr`. Its error log (stderr) is
+at `crit` (SEC74), so a server that is down or restarting writes nothing there: read the access
+log's 502 and 504 lines (`upstream_status`, `upstream_addr`, `upstream_time`) and the server's own
+logs instead.
 
 ### Mobile app links
 
@@ -169,7 +171,8 @@ strangers out of the bucket. The per-address lockout (SEC45) does not depend on 
 
 `apps/server/test/unit/deploy/web-edge.test.ts` checks the web edge: every location of both blocks
 includes its UI's header snippet, `docker/web-headers.mjs` writes the policy from the built pages
-and refuses bad hosts, the access log's format and its masks, and the pinned nginx image.
+and refuses bad hosts, the access log's format and its masks, the error log's `crit` level, and the
+pinned nginx image.
 
 nginx re-resolves `server` through Docker's DNS while it runs (`resolver 127.0.0.11`,
 `server … resolve`, nginx 1.27.3 or later), so a recreated server container is followed without
