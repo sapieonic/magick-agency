@@ -121,6 +121,9 @@ test('a shared root file, or a full run, runs everything', () => {
     assert.deepEqual(s.integration, { db: true, server: true });
     assert.equal(s.mobile, false, `${f}: Flutter builds from none of them`);
   }
+  // A dependency patch (SEC120) changes what every install lays out.
+  assert.equal(scope('patches/zod@3.25.76.patch').full, true);
+  assert.equal(scope('patchesque.md').full, false);
   const s = computeScope({ files: ['docs/status.md'], full: true, workspace });
   assert.equal(s.full, true);
   assert.equal(s.mobile, true);
@@ -302,4 +305,41 @@ test('every file outside a package that the package reads is tied to it by the s
     }
   }
   assert.deepEqual(problems, [], `reads the CI scope does not know about (add a READ_BY rule or a server repository guard):\n  ${problems.join('\n  ')}`);
+});
+
+/** Every workflow file, as text (no YAML parser: this suite has no dependencies). */
+const workflows = () => readdirSync(join(root, '.github/workflows'))
+  .filter((f) => /\.ya?ml$/.test(f))
+  .map((f) => ({ f, text: readFileSync(join(root, '.github/workflows', f), 'utf8') }));
+
+test('every action is pinned to a full commit SHA, with its version beside it (SEC122)', () => {
+  // A tag can be moved to other code by whoever controls the action's repository; a commit
+  // cannot. The comment is what Dependabot (.github/dependabot.yml) and a reader go by.
+  const problems = [];
+  for (const { f, text } of workflows()) {
+    for (const [line, ref] of text.matchAll(/^\s*-?\s*uses:\s*(\S+).*$/gm)) {
+      if (ref.startsWith('./')) continue; // a workflow of this repository
+      if (!/^[\w.-]+\/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/.test(line.trim().replace(/^-\s*/, '').replace(/^uses:\s*/, ''))) {
+        problems.push(`${f}: ${line.trim()}`);
+      }
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('every workflow sets its token permissions; only named jobs may write (SEC122)', () => {
+  for (const { f, text } of workflows()) {
+    assert.match(text, /^permissions:/m, `${f} has no top-level permissions block`);
+  }
+  // The workflows that run on pull requests and pushes read only.
+  for (const f of ['ci.yml', 'mobile.yml', 'e2e.yml']) {
+    const text = readFileSync(join(root, '.github/workflows', f), 'utf8');
+    assert.match(text, /^permissions:\n {2}contents: read\n(?! )/m, `${f} is not read-only`);
+    assert.doesNotMatch(text, /: write$/m, `${f} asks for a write permission`);
+  }
+  // The release APK's build (third-party code beside the signing key) cannot write.
+  const release = readFileSync(join(root, '.github/workflows/mobile-release.yml'), 'utf8');
+  const apk = release.slice(release.indexOf('\n  apk:\n'), release.indexOf('\n  publish:\n'));
+  assert.match(apk, /^ {4}permissions:\n {6}contents: read$/m);
+  assert.match(apk, /--obfuscate --split-debug-info=build\/symbols/, 'the release build is obfuscated (SEC124)');
 });
