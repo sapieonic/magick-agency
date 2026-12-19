@@ -1972,7 +1972,10 @@ refusing every row the hint hides, the customer filter's scope and its one 404, 
 chip), `test/unit/agency/call-lists.test.ts`; console `__tests__/pages/AgentAttemptsPage.test.tsx`,
 `__tests__/components/MyContactsPanel.test.tsx`, `__tests__/utils/myCalls.test.ts`.
 Mutation-checked: the 400 on an outcome not allowed, the play hint's campaign judgement, the
-customer filter's owner predicate, the masking of the chip's number.
+customer filter's owner predicate and staffing check, the masking of the chip's number; and the
+review's fixes (2026-12-19): the callbacks' name mask, Play only on a call put through, the
+route's `no_recording` for a leg with no recording, the contact's campaign in a row's mask, an
+unfiled Missed row judged by its matched campaign, the 400 on an empty outcome filter.
 
 ### What §12 left as it was
 
