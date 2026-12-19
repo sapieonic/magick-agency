@@ -26,6 +26,22 @@ void main() {
     expect(refusalCopy(body('dnc_override_limit_reached')), contains('Ask your supervisor to place this call'));
   });
 
+  test('SEC3: the override cap names its own numbers when they read, as the console does', () {
+    final limit = ErrorBody.fromJson({
+      'error': 'Too Many Requests',
+      'code': 'dnc_override_limit_reached',
+      'message': 'The server’s words',
+      'limit': 5,
+      'window_hours': 24,
+    });
+    expect(
+      refusalCopy(limit),
+      'You have called 5 numbers on the Do Not Call list in the last 24 hours, the most allowed. '
+      'Ask your supervisor to place this call.',
+    );
+    expect(refusalCopy(ErrorBody.fromJson({...limit.raw, 'limit': 1})), startsWith('You have called 1 number on'));
+  });
+
   test('SEC7: a number another call is on says so and when to try again', () {
     expect(refusalCopy(body('customer_being_called')), 'This customer is being called right now. Try again when that call ends.');
   });

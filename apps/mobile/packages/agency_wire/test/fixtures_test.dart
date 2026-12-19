@@ -151,6 +151,10 @@ final Map<String, Map<String, Decoder>> decoders = {
     'refusal_outside_hours': (j) => ErrorBody.fromJson(j).outsideHours ?? (throw StateError('not outside hours')),
     'refusal_outside_hours_ceiling': (j) =>
         ErrorBody.fromJson(j).outsideHours ?? (throw StateError('not outside hours')),
+    'refusal_dnc_override_not_allowed': (j) =>
+        ErrorBody.fromJson(j).dncOverrideNotAllowed ?? (throw StateError('not dnc_override_not_allowed')),
+    'refusal_dnc_override_limit_reached': (j) =>
+        ErrorBody.fromJson(j).dncOverrideLimit ?? (throw StateError('not dnc_override_limit_reached')),
     'refusal_destination_not_allowed': (j) =>
         ErrorBody.fromJson(j).destinationNotAllowed ?? (throw StateError('not destination_not_allowed')),
     'refusal_contact_in_flight': (j) =>

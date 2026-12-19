@@ -715,7 +715,6 @@ SoftphoneView callView(
     warnRingingHangUp: warnRingingHangUp ?? phase == SoftphonePhase.ringing,
     hangingUp: hangingUp,
     dncEnabled: dncEnabled,
-    dncScopeLabel: 'for Q4 Renewals',
     dncOutcome: dncOutcome,
     canClose: false,
     closeBlockedReason: 'Finish this call and save its outcome first — leaving now would cut the customer off.',

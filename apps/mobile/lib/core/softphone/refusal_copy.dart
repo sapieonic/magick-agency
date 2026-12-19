@@ -108,6 +108,11 @@ String destinationRefusalLine(SoftphoneDestinationRefusal refusal) {
   return 'Your organisation can’t call numbers in this country${code != null ? ' (+$code)' : ''}.';
 }
 
+/// The line for a `dnc_override_limit_reached` refusal whose counts read (SEC3).
+String dncOverrideLimitLine(SoftphoneDncOverrideLimitRefusal refusal) =>
+    'You have called ${refusal.limit} ${refusal.limit == 1 ? 'number' : 'numbers'} on the Do Not Call list '
+    'in the last ${refusal.windowHours} hours, the most allowed. Ask your supervisor to place this call.';
+
 /// What the refused request was doing, where one code means different things.
 ///
 /// [call] (the default): placing or finishing a call, which the table above is
@@ -128,6 +133,9 @@ const _fallback = 'That didn’t work. Try again.';
 String refusalCopy(ErrorBody refusal, {SoftphoneRefusalContext context = SoftphoneRefusalContext.call}) {
   final code = refusal.softphoneCode;
   if (code == SoftphoneErrorCode.unknown) return refusal.message.isNotEmpty ? refusal.message : _fallback;
+  // SEC3: the cap's own numbers, as the console says them, when they read.
+  final limit = refusal.dncOverrideLimit;
+  if (limit != null) return dncOverrideLimitLine(limit);
   // A promise to pay the server refused (PT8, PT13): its reason, in the pad's own words.
   if (code == SoftphoneErrorCode.dispositionInvalid) {
     final reason = refusal.raw['reason'];

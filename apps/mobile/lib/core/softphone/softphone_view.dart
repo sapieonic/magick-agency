@@ -761,7 +761,6 @@ class SoftphoneView {
     this.hangingUp = false,
     this.hangupFailure,
     this.dncEnabled = false,
-    this.dncScopeLabel,
     this.dncInFlight = false,
     this.dncOutcome,
     this.dncFailure,
@@ -959,8 +958,6 @@ class SoftphoneView {
 
   final bool dncEnabled;
 
-  /// "for Q4 Renewals" / "for this account": where the mark reaches.
-  final String? dncScopeLabel;
   final bool dncInFlight;
 
   /// What the server confirmed it recorded, after a mark.
@@ -1118,7 +1115,6 @@ class SoftphoneView {
       other.hangingUp == hangingUp &&
       other.hangupFailure == hangupFailure &&
       other.dncEnabled == dncEnabled &&
-      other.dncScopeLabel == dncScopeLabel &&
       other.dncInFlight == dncInFlight &&
       other.dncOutcome == dncOutcome &&
       other.dncFailure == dncFailure &&
@@ -1342,7 +1338,7 @@ abstract interface class SoftphoneActions {
 
   Future<void> setRoute(AudioRouteOption route);
 
-  /// Marks the dialled number Do Not Call ([SoftphoneView.dncScopeLabel]).
+  /// Marks the dialled number Do Not Call for the whole account (SEC5).
   /// [callId] is the call the agent confirmed for: when the call on screen is
   /// another one by then, nothing is marked.
   Future<void> markDnc({String? reason, required String callId});

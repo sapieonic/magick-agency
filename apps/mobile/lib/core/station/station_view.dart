@@ -776,6 +776,7 @@ class InboundCallView {
     required this.recording,
     required this.waitedSeconds,
     required this.catalogKind,
+    this.numberNotVerified = false,
     this.fromE164,
     this.routeName,
     this.displayName,
@@ -817,6 +818,11 @@ class InboundCallView {
 
   /// The number is on a Do Not Call list: their own call is an enquiry, taken all the same.
   final bool callerDnc;
+
+  /// SEC95: the phone network did not vouch that the caller owns [fromE164] (anything but the
+  /// wire's `verified`, an older server's call included). False for a withheld number, which
+  /// has nothing to vouch for and already says "Number withheld".
+  final bool numberNotVerified;
   final bool recording;
   final int waitedSeconds;
 
@@ -875,6 +881,7 @@ class InboundCallView {
       other.sticky == sticky &&
       other.stickyIsYou == stickyIsYou &&
       other.callerDnc == callerDnc &&
+      other.numberNotVerified == numberNotVerified &&
       other.recording == recording &&
       other.waitedSeconds == waitedSeconds &&
       other.campaignName == campaignName &&

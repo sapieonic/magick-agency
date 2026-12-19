@@ -215,5 +215,13 @@ void main() {
       expect(SessionRefusalCode.fromWire(e.codeRaw), SessionRefusalCode.noMembership);
       expect(e.code, AgencyErrorCode.unknown);
     });
+
+    test('a 401 the session rules sent names why (SEC21–SEC24); any other reads unknown', () {
+      final revoked = ErrorBody.fromJson({'error': 'Unauthorized', 'code': 'session_revoked', 'message': 'x'});
+      expect(SessionEndedCode.fromWire(revoked.codeRaw), SessionEndedCode.sessionRevoked);
+      expect(SessionEndedCode.fromWire('session_too_old'), SessionEndedCode.sessionTooOld);
+      expect(SessionEndedCode.fromWire(null), SessionEndedCode.unknown);
+      expect(SessionEndedCode.fromWire('token_expired'), SessionEndedCode.unknown);
+    });
   });
 }

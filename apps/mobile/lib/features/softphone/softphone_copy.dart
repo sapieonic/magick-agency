@@ -91,8 +91,8 @@ abstract final class SoftphoneCopy {
 
   // ── Mark DNC ──
   static const dncTitle = 'Add this number to Do Not Call?';
-  static String dncMessage(String number, String? scope) =>
-      '$number won’t be called again ${scope ?? 'from this account'}. Do this when the customer asks not to be called.';
+  /// SEC5: an agent's mark covers the whole account, in the console's words (`stopBodyAll`).
+  static const dncMessage = 'We will not call this number again for any work in this account. You cannot change this later.';
   static const dncConfirm = 'Add to Do Not Call';
 
   // ── Override prompt ──

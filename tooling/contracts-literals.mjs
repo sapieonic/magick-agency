@@ -319,6 +319,11 @@ const VOCABULARIES = {
     'api/platform/auth.ts#SESSION_REFUSAL_CODES',
     () => constList('api/platform/auth.ts', 'SESSION_REFUSAL_CODES'),
   ],
+  // A 401's `code` when the server's session rules ended the sign-in (docs/security.md SEC21–SEC24).
+  session_ended_codes: [
+    'api/platform/auth.ts#SESSION_ENDED_CODES',
+    () => constList('api/platform/auth.ts', 'SESSION_ENDED_CODES'),
+  ],
   user_statuses: ['api/platform/auth.ts#User.status', () => fieldUnion('api/platform/auth.ts', 'User', 'status')],
   tenant_statuses: ['api/platform/auth.ts#Tenant.status', () => fieldUnion('api/platform/auth.ts', 'Tenant', 'status')],
   membership_statuses: [
