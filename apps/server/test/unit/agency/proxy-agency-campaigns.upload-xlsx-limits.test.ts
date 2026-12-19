@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   convert: vi.fn(),
   uploadFile: vi.fn(),
   uploadStream: vi.fn(),
+  deleteFile: vi.fn(),
   fileSizeLimit: 4_096,
 }));
 
@@ -42,6 +43,7 @@ vi.mock('../../../src/storage/s3.js', () => ({
   getFile: vi.fn(),
   uploadFile: mocks.uploadFile,
   uploadStream: mocks.uploadStream,
+  deleteFile: mocks.deleteFile,
   isS3NotFound: () => false,
 }));
 vi.mock('../../../src/agency/agency-ingest-job.repository.js', () => ({
@@ -161,7 +163,8 @@ describe('the per-user cap on Excel conversions', () => {
     expect(res.statusCode, res.body).toBe(429);
     expect(res.json()).toMatchObject({ code: 'upload_rate_limited' });
     expect(mocks.convert).toHaveBeenCalledTimes(10);
-    expect(mocks.uploadFile).not.toHaveBeenCalled();
+    // Never stored as a CSV either (SEC87: a CSV streams through `uploadStream`).
+    expect(mocks.uploadStream).toHaveBeenCalledTimes(10);
   });
 
   it('a workbook refused busy costs the user nothing', async () => {
@@ -191,6 +194,8 @@ describe('a file over the size limit', () => {
       code: 'file_too_large',
       message: 'This file is too large. A file can be up to 512 MB.',
     });
+    // SEC87: the CSV streams, so the upload may have begun; it never completes as an object.
+    expect(mocks.uploadStream.mock.settledResults.every((r) => r.type === 'rejected')).toBe(true);
     expect(mocks.uploadFile).not.toHaveBeenCalled();
   });
 

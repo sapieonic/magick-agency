@@ -630,18 +630,15 @@ function RecordingSection({
   const [error, setError] = useState<string | null>(null);
 
   const hasRecording = Boolean(call.recording_url);
-  /**
-   * An absolute `recording_url` means the API handed us a public provider file
-   * (VoiceLink/Elision) rather than one of its own proxy paths, because its
-   * egress is firewalled off from that host — so the browser plays it as-is and
-   * no fetch of ours is involved. A relative value is a proxy path and goes
-   * through the injected fetcher, which supplies auth headers. The API decides
-   * which we get (`resolveClientRecordingUrl`); this side only has to notice.
+  /*
+   * Every recording is fetched through our own authenticated route by the injected fetcher,
+   * whatever `recording_url` holds: the API never hands out a carrier's URL (docs/security.md
+   * SEC80), and an absolute one, from an older server, is not played or followed either. It
+   * used to be played as-is (a VoiceLink file on the service's account), a lasting public link.
    */
-  const isDirectUrl = /^https?:\/\//i.test(call.recording_url ?? '');
 
   const load = useCallback(async () => {
-    if (!tenantId || !accountId || !hasRecording || isDirectUrl) return;
+    if (!tenantId || !accountId || !hasRecording) return;
     setLoading(true);
     setError(null);
     try {
@@ -653,14 +650,14 @@ function RecordingSection({
     } finally {
       setLoading(false);
     }
-  }, [tenantId, accountId, hasRecording, isDirectUrl, fetchRecording]);
+  }, [tenantId, accountId, hasRecording, fetchRecording]);
 
   useEffect(() => {
-    if (hasRecording && !isDirectUrl) load();
-  }, [load, hasRecording, isDirectUrl]);
+    if (hasRecording) load();
+  }, [load, hasRecording]);
 
   const blobUrl = outcome?.status === 'ready' ? outcome.url : null;
-  const playUrl = isDirectUrl ? call.recording_url : blobUrl;
+  const playUrl = blobUrl;
 
   useEffect(() => {
     return () => {
@@ -734,10 +731,9 @@ function RecordingSection({
             )}`}
             // Browsers ignore `download` on a cross-origin href and navigate
             // instead, which would tear the SPA down to show the audio file. A
-            // blob URL is same-origin and downloads in place, keeping its name; the
-            // carrier's own URL a fetcher may hand back (CR12) is not, so it opens
-            // in a new tab as a direct URL does.
-            {...(isDirectUrl || !playUrl.startsWith('blob:') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+            // blob URL is same-origin and downloads in place, keeping its name; any
+            // other URL a fetcher hands back opens in a new tab.
+            {...(!playUrl.startsWith('blob:') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
             className={styles.downloadBtn}
           >
             <Download size={13} />
@@ -745,17 +741,7 @@ function RecordingSection({
           </a>
         ),
       )}
-      {/*
-        * The direct case is checked FIRST, before `loading`/`error`. This section
-        * is not remounted when the route's `:id` changes — same element type, so
-        * React keeps its state — which means a spinner or a "failed to load" from
-        * the previously-viewed call can still be sitting in state. Those belong to
-        * a fetch that has nothing to do with a URL the browser can just play, and
-        * gating on them would hide a working recording behind a stale failure.
-        */}
-      {isDirectUrl && playUrl ? (
-        <AudioWaveform src={playUrl} seekTo={seekTo} />
-      ) : loading ? (
+      {loading ? (
         <div style={{ padding: '16px 0' }}>
           <LoadingSpinner size="sm" />
         </div>

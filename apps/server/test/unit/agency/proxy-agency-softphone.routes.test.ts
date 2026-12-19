@@ -492,31 +492,70 @@ describe('the recording route', () => {
   });
 });
 
-describe('the recording route — a recording the internal handler points at (docs/carriers.md CR12)', () => {
+/*
+ * docs/security.md SEC81 (supersedes CR12, whose cases stood here): the internal handler streams
+ * every recording. A pointer to the carrier's URL (a 3xx, or `{ redirect_url }` as JSON) that
+ * came back anyway is refused 502, never passed on, and writes no audit row.
+ */
+describe('the recording route — a pointer to the carrier is refused (SEC81)', () => {
   const CARRIER_URL = 'https://recordings.voicelink.test/a/b.mp3';
 
-  it('forwards the 302 with its Location and no-store, never dressed as audio', async () => {
+  it('a 302 is refused 502: no Location, no URL, no row', async () => {
     const app = await appAs('account_admin');
     mocks.callCore.mockResolvedValue(plain(Buffer.alloc(0), 302, { location: CARRIER_URL, 'cache-control': 'no-store' }));
     const res = await app.inject({ method: 'GET', url: `${P}/softphone/calls/${CALL}/recording` });
-    expect(res.statusCode).toBe(302);
-    expect(res.headers['location']).toBe(CARRIER_URL);
-    expect(res.headers['cache-control']).toBe('no-store');
-      expect(res.headers['vary']).toBe('Accept');
-    expect(res.headers['content-type']).toBeUndefined();
+    expect(res.statusCode).toBe(502);
+    expect(res.headers['location']).toBeUndefined();
+    expect(res.body).not.toContain('voicelink.test');
+    expect(mocks.auditLog).not.toHaveBeenCalled();
   });
 
-  it('sends the viewer’s Accept (and Range) on, and forwards { redirect_url } as JSON, no-store', async () => {
+  it('a JSON { redirect_url } is refused 502, the URL never forwarded', async () => {
     const app = await appAs('account_admin');
     mocks.callCore.mockResolvedValue(plain(Buffer.from(JSON.stringify({ redirect_url: CARRIER_URL })), 200,
       { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }));
     const accept = 'application/json, audio/*;q=0.9, */*;q=0.1';
     const res = await app.inject({ method: 'GET', url: `${P}/softphone/calls/${CALL}/recording`, headers: { accept, range: 'bytes=0-' } });
     expect(lastCore()).toMatchObject({ rawResponse: true, headers: { accept, range: 'bytes=0-' } });
+    expect(res.statusCode).toBe(502);
+    expect(res.body).not.toContain('voicelink.test');
+    expect(mocks.auditLog).not.toHaveBeenCalled();
+  });
+});
+
+/** docs/security.md SEC83: a supervisor hearing a soft phone call's recording is audited. */
+describe('the recording route — the recording-played audit row (SEC83)', () => {
+  it('bytes served: one row, the supervisor and the manual call, no PII', async () => {
+    const app = await appAs('account_admin');
+    mocks.callCore.mockResolvedValue(plain(Buffer.from('ID3audio'), 200, { 'content-type': 'audio/mpeg', 'content-length': '8' }));
+    const res = await app.inject({ method: 'GET', url: `${P}/softphone/calls/${CALL}/recording` });
     expect(res.statusCode).toBe(200);
-    expect(res.headers['cache-control']).toBe('no-store');
-      expect(res.headers['vary']).toBe('Accept');
-    expect(res.json()).toEqual({ redirect_url: CARRIER_URL });
+    expect(mocks.auditLog.mock.calls.map((c) => c[0])).toEqual([{
+      tenant_id: TENANT, account_id: ACCOUNT, actor_type: 'human', user_id: SUPERVISOR,
+      action: 'agency_call.recording_played',
+      resource_type: 'agency_manual_call', resource_id: CALL,
+      details: { call_type: 'soft_phone', partial: false },
+    }]);
+  });
+
+  it('a range answered 206 is a row too, marked partial', async () => {
+    const app = await appAs('account_admin');
+    mocks.callCore.mockResolvedValue(plain(Buffer.from('ID3audio'), 206, {
+      'content-type': 'audio/mpeg', 'content-length': '8', 'content-range': 'bytes 0-7/100',
+    }));
+    await app.inject({ method: 'GET', url: `${P}/softphone/calls/${CALL}/recording`, headers: { range: 'bytes=0-7' } });
+    expect(mocks.auditLog).toHaveBeenCalledTimes(1);
+    expect(mocks.auditLog.mock.calls[0]![0]).toMatchObject({ details: { call_type: 'soft_phone', partial: true } });
+  });
+
+  it('a refusal (the internal handler’s 404, or no allow_recording) writes no row', async () => {
+    const app = await appAs('account_admin');
+    mocks.callCore.mockResolvedValue(plain(Buffer.from(JSON.stringify({ error: 'Not Found', code: 'call_purged', message: 'm' })), 404,
+      { 'content-type': 'application/json' }));
+    await app.inject({ method: 'GET', url: `${P}/softphone/calls/${CALL}/recording` });
+    mocks.accountSettings.mockResolvedValue({ allow_recording: false, analyze_calls: true });
+    await app.inject({ method: 'GET', url: `${P}/softphone/calls/${CALL}/recording` });
+    expect(mocks.auditLog).not.toHaveBeenCalled();
   });
 });
 

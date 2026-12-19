@@ -65,7 +65,7 @@ const CALL = {
   initiated_by: 's-1',
   metadata: null,
   recording_requested: true,
-  recording_url: 'https://carrier.example/rec.mp3',
+  recording_url: '/proxy/agency/campaigns/c-1/attempts/at-1/recording',
   recording_duration_seconds: 245,
   answered_at: '2026-11-24T06:12:00.000Z',
   ended_at: '2026-11-24T06:16:05.000Z',
@@ -91,7 +91,8 @@ function Page({ style, moment = null }: { style: AgencyCallStyle | null | undefi
     analysisMessages: {},
     retryLabel: 'Try again',
     recordingEnabled: true,
-    fetchRecording: vi.fn().mockResolvedValue(null),
+    // The player plays what the fetcher returns; a carrier URL is never played as-is (SEC80).
+    fetchRecording: vi.fn().mockResolvedValue({ status: 'ready', url: 'blob:rec', mimeType: 'audio/mpeg' }),
     onRetryAnalysis: undefined,
     onReload: vi.fn(),
     talkingStyle,

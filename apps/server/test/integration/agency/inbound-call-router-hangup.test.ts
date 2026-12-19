@@ -91,7 +91,7 @@ function harness() {
 }
 
 const arrival = (tenantId: string, credentialId: string, toE164: string, carrierCallId = `CA-${randomUUID()}`): InboundCallArrival => ({
-  credentialId, tenantId, provider: 'plivo', credentialStatus: 'active', carrierCallId, fromE164: '+447700900123', toE164,
+  credentialId, tenantId, provider: 'plivo', credentialStatus: 'active', callerIdVerification: 'unknown', carrierCallId, fromE164: '+447700900123', toE164,
 });
 
 const hangupOf = (tenantId: string, credentialId: string, carrierCallId: string): InboundCallHangup => ({

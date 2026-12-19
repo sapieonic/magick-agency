@@ -89,6 +89,7 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'inbound_disposition_rules': InboundDispositionRule.values,
   // Mode B: ringing an away agent's phone (`agency/inbound.ts`, `agency/push-devices.ts`).
   'inbound_offer_channels': InboundOfferChannel.values,
+  'caller_id_verifications': CallerIdVerification.values,
   'inbound_ring_results': InboundRingResult.values,
   'inbound_ring_decline_reasons': InboundRingDeclineReason.values,
   'push_platforms': PushPlatform.values,

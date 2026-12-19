@@ -52,6 +52,8 @@ const ACCOUNT = 'account-1';
 
 const mocks = vi.hoisted(() => ({
   proxyToCore: vi.fn(),
+  /** The platform audit logger: a recording served writes a row (docs/security.md SEC83). */
+  auditLog: vi.fn(),
   /** What the plugin-level hooks did, in order, on the last request. */
   hooksRan: [] as string[],
   /**
@@ -72,6 +74,7 @@ const mocks = vi.hoisted(() => ({
   >(),
 }));
 
+vi.mock('../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLogger: { log: mocks.auditLog } }));
 vi.mock('../../../src/api/core-dispatch.js', async (importOriginal) =>
   (await import('../../helpers/core-dispatch-double.js')).coreDispatchDouble(await importOriginal(), mocks.proxyToCore));
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
@@ -533,37 +536,38 @@ describe('forwarding to the internal handler', () => {
    * only read `res.json()` would have passed against the Buffer.
    */
   /**
-   * A call on a tenant's own account on a carrier whose recordings are public (docs/carriers.md
-   * CR12): the internal proxy answers with the carrier URL, a 302, or `200 { redirect_url }` for
-   * a viewer that asked for JSON. Passed on as such, never dressed as audio (an empty file with
-   * an hour's cache), and the viewer's Accept reaches the internal handler.
+   * docs/security.md SEC81 (supersedes CR12, whose cases stood here): the internal proxy streams
+   * every recording. It once answered a call on a tenant's own VoiceLink account with the
+   * carrier's URL, a 302 or `200 { redirect_url }`, which this route passed on. Should such a
+   * pointer come back now, it is refused 502: no Location, no URL, no audit row.
    */
-  describe('a recording the internal handler points at rather than serves (CR12)', () => {
+  describe('a recording the internal handler points at rather than serves is refused (SEC81)', () => {
     const CARRIER_URL = 'https://recordings.voicelink.test/a/b.mp3';
     const INBOUND_RECORDING = `${PREFIX}/campaigns/${CAMPAIGN}/call-log/inbound/99999999-9999-4999-8999-999999999999/recording`;
 
     it.each([
-      ['the attempt’s recording', RECORDING],
-      ['an inbound call’s recording', INBOUND_RECORDING],
-    ])('%s: forwards the 302 with its Location, no-store, and no audio headers', async (_l, url) => {
+      ['the attempt’s recording, a 302', RECORDING, 302],
+      ['an inbound call’s recording, a 302', INBOUND_RECORDING, 302],
+      ['the attempt’s recording, a 307', RECORDING, 307],
+    ])('%s: 502, no Location, never the carrier’s URL', async (_l, url, status) => {
       mocks.proxyToCore.mockResolvedValue({
-        status: 302, body: Buffer.alloc(0),
+        status, body: Buffer.alloc(0),
         headers: new Headers({ location: CARRIER_URL, 'cache-control': 'no-store' }),
       });
       const app = await buildApp();
       const res = await app.inject({ method: 'GET', url });
-      expect(res.statusCode).toBe(302);
-      expect(res.headers['location']).toBe(CARRIER_URL);
+      expect(res.statusCode).toBe(502);
+      expect(res.headers['location']).toBeUndefined();
       expect(res.headers['cache-control']).toBe('no-store');
-      expect(res.headers['vary']).toBe('Accept');
-      expect(res.headers['content-type']).toBeUndefined();
+      expect(res.body).not.toContain('voicelink.test');
+      expect(mocks.auditLog).not.toHaveBeenCalled();
       await app.close();
     });
 
     it.each([
       ['the attempt’s recording', RECORDING],
       ['an inbound call’s recording', INBOUND_RECORDING],
-    ])('%s: sends the viewer’s Accept on, and forwards { redirect_url } as JSON, no-store', async (_l, url) => {
+    ])('%s: a JSON success ({ redirect_url }) is refused 502, the URL never forwarded', async (_l, url) => {
       mocks.proxyToCore.mockResolvedValue({
         status: 200, body: Buffer.from(JSON.stringify({ redirect_url: CARRIER_URL })),
         headers: new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }),
@@ -571,21 +575,65 @@ describe('forwarding to the internal handler', () => {
       const app = await buildApp();
       const accept = 'application/json, audio/*;q=0.9, */*;q=0.1';
       const res = await app.inject({ method: 'GET', url, headers: { accept } });
-      expect(mocks.proxyToCore).toHaveBeenCalledWith(expect.objectContaining({ rawResponse: true, headers: { accept } }));
-      expect(res.statusCode).toBe(200);
+      expect(res.statusCode).toBe(502);
       expect(res.headers['content-type']).toContain('application/json');
-      expect(res.headers['cache-control']).toBe('no-store');
-      expect(res.headers['vary']).toBe('Accept');
-      expect(res.json()).toEqual({ redirect_url: CARRIER_URL });
+      expect(res.body).not.toContain('voicelink.test');
+      expect(res.json()).not.toHaveProperty('redirect_url');
+      expect(mocks.auditLog).not.toHaveBeenCalled();
+      await app.close();
+    });
+  });
+
+  /**
+   * docs/security.md SEC83: a supervisor or admin hearing (or saving) a recording writes one
+   * platform audit row per request for the bytes. Ids only; a refusal writes nothing.
+   */
+  describe('the recording-played audit row (SEC83)', () => {
+    const INBOUND_ID = '99999999-9999-4999-8999-999999999999';
+    const INBOUND_RECORDING = `${PREFIX}/campaigns/${CAMPAIGN}/call-log/inbound/${INBOUND_ID}/recording`;
+    const audio = (status = 200) => ({
+      status, body: Buffer.from('ID3-bytes'),
+      headers: new Headers({ 'content-type': 'audio/mpeg', 'content-length': '9' }),
+    });
+
+    it('the attempt’s recording: one row, the supervisor, the attempt and its campaign, no PII', async () => {
+      mocks.proxyToCore.mockResolvedValue(audio());
+      const app = await buildApp();
+      const res = await app.inject({ method: 'GET', url: RECORDING });
+      expect(res.statusCode).toBe(200);
+      expect(mocks.auditLog).toHaveBeenCalledTimes(1);
+      expect(mocks.auditLog.mock.calls[0]![0]).toEqual({
+        tenant_id: TENANT, account_id: ACCOUNT, actor_type: 'human', user_id: SUPERVISOR,
+        action: 'agency_call.recording_played',
+        resource_type: 'agency_attempt', resource_id: ATTEMPT, campaign_id: CAMPAIGN,
+        details: { call_type: 'dialler', partial: false },
+      });
       await app.close();
     });
 
-    it('a redirect with no Location is an upstream error, not an empty recording', async () => {
-      mocks.proxyToCore.mockResolvedValue({ status: 302, body: Buffer.alloc(0), headers: new Headers() });
+    it('an inbound call’s recording: one row, the inbound call and its campaign', async () => {
+      mocks.proxyToCore.mockResolvedValue(audio());
       const app = await buildApp();
-      const res = await app.inject({ method: 'GET', url: RECORDING });
-      expect(res.statusCode).toBe(502);
-      expect(res.headers['content-type']).toContain('application/json');
+      const res = await app.inject({ method: 'GET', url: INBOUND_RECORDING });
+      expect(res.statusCode).toBe(200);
+      expect(mocks.auditLog).toHaveBeenCalledTimes(1);
+      expect(mocks.auditLog.mock.calls[0]![0]).toMatchObject({
+        action: 'agency_call.recording_played', user_id: SUPERVISOR,
+        resource_type: 'agency_inbound_call', resource_id: INBOUND_ID, campaign_id: CAMPAIGN,
+        details: { call_type: 'inbound', partial: false },
+      });
+      await app.close();
+    });
+
+    it.each([404, 403, 502])('a %s from the internal handler writes no row', async (status) => {
+      mocks.proxyToCore.mockResolvedValue({
+        status, body: Buffer.from(JSON.stringify({ error: 'x', code: 'no_recording', message: 'm' })),
+        headers: new Headers({ 'content-type': 'application/json' }),
+      });
+      const app = await buildApp();
+      await app.inject({ method: 'GET', url: RECORDING });
+      await app.inject({ method: 'GET', url: INBOUND_RECORDING });
+      expect(mocks.auditLog).not.toHaveBeenCalled();
       await app.close();
     });
   });

@@ -254,6 +254,12 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // campaign's recordings setting and whether the agent took the call. One row per play (each
   // request for the bytes, a seek's range request included). Ids only, never a number or audio.
   'agency_call.recording_played_by_agent',
+  // docs/security.md SEC83: a supervisor or admin heard (or saved) a call's recording through an
+  // authenticated recording route: the attempt's, the inbound call's or the soft-phone call's
+  // (`helpers/recording-played-audit.ts`). Filed under that spine row (`agency_attempt`,
+  // `agency_inbound_call`, `agency_manual_call`) with its campaign when it has one; `details` the
+  // call type and whether the request was a range. One row per request for the bytes. Ids only.
+  'agency_call.recording_played',
   // A coaching plan created, reviewed (kept going, or its focus changed), completed or cancelled
   // (TS28), filed under the plan (`agency_coaching_plans.id`); `details` the campaign, the agent's
   // user id, the focus facets, the review date, the decision. Never the note. None of these carries

@@ -23,6 +23,9 @@ export const SIDE_COPY = {
   dncBadge: 'Asked not to be called',
   dncEnquiry: 'This customer asked us not to call. They called us, so help them now. Do not call them back unless they ask.',
   otherAgentsCustomer: 'Usually talks to another agent, who is busy',
+  // SEC93: the phone network did not vouch that the caller owns the number they call from.
+  numberNotVerified: 'Number not verified',
+  numberNotVerifiedCheck: 'The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details.',
 
   // What happened? on a side view
   save: 'Save',

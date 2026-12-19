@@ -1,7 +1,7 @@
 /**
  * The bridge's purpose-bound per-call credentials (the carrier's media-socket and
- * webhook tokens) in Redis, and the process-local memory of tokens whose SET
- * failed. Split out of `webrtc-bridge-manager.ts`, which keeps `verifyWsToken` as a
+ * webhook tokens) in Redis, and the process-local memory of every token this process
+ * minted (SEC96). Split out of `webrtc-bridge-manager.ts`, which keeps `verifyWsToken` as a
  * delegate (the webhook route and the PSTN leg call it there); its log lines keep
  * the manager's component name. No metrics are imported here (see the note in
  * `hangupProviderLeg`).
@@ -18,18 +18,20 @@ const WS_TOKEN_MIN_TTL_SECONDS = 120;
 /** The per-call credentials the bridge mints: the carrier's media socket and its webhooks. */
 export type WsTokenPurpose = 'provider' | 'webhook';
 /**
- * Hard ceiling on the unstored-token memory (`unstoredWsTokens`). Expired entries
- * are pruned first; past this the oldest go, because a sustained Redis outage can
- * add entries faster than their windows close (each webhook entry outlives its call
- * by the post-end grace). The oldest are the windows nearest to ending.
+ * Hard ceiling on the minted-token memory (`mintedWsTokens`, SEC96). Expired entries
+ * are pruned first; past this the oldest go. A process holds one entry per live call
+ * and purpose, plus each ended call's webhook entry for the post-end grace, so the
+ * ceiling sits well above what one process dials in that window (an entry is a
+ * 32-byte digest and its key, a few MB at the cap). An evicted entry only matters
+ * while Redis cannot answer: then its call's posts are refused. The oldest are the
+ * windows nearest to ending.
  */
-export const UNSTORED_WS_TOKEN_CAP = 10_000;
+export const MINTED_WS_TOKEN_CAP = 50_000;
 /**
- * How often an insert may sweep the unstored-token memory for expired entries. Gated on
- * time, not size: the memory fills during a Redis outage, which is exactly when a scan on
- * every insert would sit on the dial path.
+ * How often an insert may sweep the minted-token memory for expired entries. Gated on
+ * time, not size: a scan on every insert would sit on the dial path.
  */
-export const UNSTORED_WS_TOKEN_SWEEP_MS = 10_000;
+export const MINTED_WS_TOKEN_SWEEP_MS = 10_000;
 /**
  * How long a call's signed-callback nonces are remembered after its last callback
  * ({@link BridgeWsTokens.claimCallbackNonce}): past the longest a callback can still pass the
@@ -52,21 +54,43 @@ export const CALLBACK_NONCE_TTL_SECONDS = WEBHOOK_TOKEN_POST_END_GRACE_SECONDS +
  *
  * DEPLOYMENT INVARIANT (Q6): Redis must keep these keys for their TTL — persistence on
  * (AOF/RDB) and an eviction policy that cannot drop them (`noeviction`, or a `volatile-*`
- * policy only if nothing else with a TTL competes for memory). A key lost early is now a
- * REFUSAL: an evicted provider/webhook token cuts a live call's carrier leg and status
- * events, and a Redis restarted without persistence refuses every in-flight call's posts.
+ * policy only if nothing else with a TTL competes for memory). A key lost early is a
+ * REFUSAL while Redis answers: an evicted provider/webhook token cuts a live call's carrier
+ * leg and status events, and a Redis restarted without persistence refuses every in-flight
+ * call's posts. (While Redis is DOWN, the minting process answers from its memory, SEC96.)
  */
+
+/** One minted token as the process remembers it: its digest, never the token itself. */
+interface MintedWsToken {
+  digest: Buffer;
+  /** Epoch ms; mirrors the Redis key's TTL (re-armed to the post-end grace for a webhook token). */
+  expiresAt: number;
+  /**
+   * Whether Redis took the SET. While Redis answers it is the authority for a stored token
+   * (cleared at teardown by whichever process tears down, expired by its TTL), so the memory
+   * then speaks only for a token Redis never held.
+   */
+  stored: boolean;
+}
+
+function tokenDigest(token: string): Buffer {
+  return crypto.createHash('sha256').update(token, 'utf8').digest();
+}
 
 export class BridgeWsTokens {
   /**
-   * Q6 (Manas, 2026-10-09): tokens this process MINTED but could not store (Redis errored
-   * on the SET), keyed `${purpose}:${callId}` → expiry (epoch ms). `verifyWsToken` refuses a
-   * missing key only when it knows the key should exist; for these it cannot, so it
-   * accepts (never hard-fail a live call over an outage). Process-local, which is
-   * enough: one replica and a bridged call does not survive a restart.
+   * SEC96 (amends Q6): every token this process MINTED, keyed `${purpose}:${callId}`, as a
+   * SHA-256 digest with the expiry its Redis key has. Q6 used to remember only the tokens
+   * whose Redis SET failed, and accepted those, and every token while Redis was absent or
+   * erroring, without comparing anything: the call id was the only guard. Now a token is
+   * accepted only when it matches what was minted, compared in constant time: against Redis
+   * while it answers, against this memory when Redis is absent or erroring or never took
+   * the SET. Process-local is enough: a carrier's media socket and
+   * webhooks are routed back to the process that minted them (`w=<slot>`, docs/scaling.md
+   * §5.3), and a bridged call does not survive a restart.
    */
-  private readonly unstoredWsTokens = new Map<string, number>();
-  private lastUnstoredSweepAt = 0;
+  private readonly mintedWsTokens = new Map<string, MintedWsToken>();
+  private lastMintedSweepAt = 0;
 
   constructor(
     private readonly redis: Redis | null,
@@ -87,55 +111,60 @@ export class BridgeWsTokens {
     ttlSeconds: number,
     purpose: WsTokenPurpose,
   ): Promise<void> {
-    if (!this.redis) return;
     const ttl = Math.max(WS_TOKEN_MIN_TTL_SECONDS, ttlSeconds);
+    // SEC96: remembered here first, whatever Redis does next, so a live call is never
+    // hard-failed by an outage and is never let through on its id alone either.
+    const entry = this.rememberMinted(callId, purpose, tokenDigest(token), ttl * 1000, false);
+    if (!this.redis) return;
     try {
       // TTL spans the whole call (cleared on end) so the token never expires
-      // mid-call — keeping verifyWsToken a real comparison rather than the
-      // degraded accept-on-missing-key fallback while the call is live.
+      // mid-call.
       await this.redis.set(this.wsTokenKey(callId, purpose), token, 'EX', ttl);
+      entry.stored = true;
     } catch (err) {
-      log.warn({ err, callId, purpose }, 'Failed to store WebRTC WS token');
-      // Q6: remember that this key will be missing for a reason that is not forgery, so the
-      // live call keeps working (`verifyWsToken`). Held as long as the key would have lived
-      // plus the post-end webhook grace.
-      this.noteUnstoredWsToken(callId, purpose, (ttl + WEBHOOK_TOKEN_POST_END_GRACE_SECONDS) * 1000);
+      log.warn({ err, callId, purpose }, 'Failed to store WebRTC WS token — verifying it from this process\'s memory');
     }
   }
 
-  private unstoredWsTokenKey(callId: string, purpose: WsTokenPurpose): string {
+  private mintedKey(callId: string, purpose: WsTokenPurpose): string {
     return `${purpose}:${callId}`;
   }
 
-  private noteUnstoredWsToken(callId: string, purpose: WsTokenPurpose, forMs: number): void {
+  private rememberMinted(callId: string, purpose: WsTokenPurpose, digest: Buffer, forMs: number, stored: boolean): MintedWsToken {
     const now = Date.now();
-    // Bounded: prune expired entries, at most once per sweep interval (a sustained Redis
-    // outage adds two entries per call, each dropped once its window passes).
-    if (now - this.lastUnstoredSweepAt >= UNSTORED_WS_TOKEN_SWEEP_MS) {
-      this.lastUnstoredSweepAt = now;
-      for (const [key, expiresAt] of this.unstoredWsTokens) if (expiresAt <= now) this.unstoredWsTokens.delete(key);
+    // Bounded: prune expired entries, at most once per sweep interval.
+    if (now - this.lastMintedSweepAt >= MINTED_WS_TOKEN_SWEEP_MS) {
+      this.lastMintedSweepAt = now;
+      for (const [key, entry] of this.mintedWsTokens) if (entry.expiresAt <= now) this.mintedWsTokens.delete(key);
     }
-    const key = this.unstoredWsTokenKey(callId, purpose);
-    // Re-noting a key moves it to the newest end (Map order is insertion order).
-    this.unstoredWsTokens.delete(key);
+    const key = this.mintedKey(callId, purpose);
+    // Re-remembering a key moves it to the newest end (Map order is insertion order).
+    this.mintedWsTokens.delete(key);
     // ...and capped even when nothing has expired: one insert evicts at most the oldest.
-    if (this.unstoredWsTokens.size >= UNSTORED_WS_TOKEN_CAP) {
-      const oldest = this.unstoredWsTokens.keys().next();
-      if (!oldest.done) this.unstoredWsTokens.delete(oldest.value);
-      log.warn({ cap: UNSTORED_WS_TOKEN_CAP }, 'Unstored WebRTC token memory full — forgetting the oldest');
+    if (this.mintedWsTokens.size >= MINTED_WS_TOKEN_CAP) {
+      const oldest = this.mintedWsTokens.keys().next();
+      if (!oldest.done) this.mintedWsTokens.delete(oldest.value);
+      log.warn({ cap: MINTED_WS_TOKEN_CAP }, 'Minted WebRTC token memory full — forgetting the oldest');
     }
-    this.unstoredWsTokens.set(key, now + forMs);
+    const entry: MintedWsToken = { digest, expiresAt: now + forMs, stored };
+    this.mintedWsTokens.set(key, entry);
+    return entry;
   }
 
-  private wasUnstored(callId: string, purpose: WsTokenPurpose): boolean {
-    const key = this.unstoredWsTokenKey(callId, purpose);
-    const expiresAt = this.unstoredWsTokens.get(key);
-    if (expiresAt === undefined) return false;
-    if (expiresAt <= Date.now()) {
-      this.unstoredWsTokens.delete(key);
-      return false;
+  /** The live remembered token for this call and purpose, if any. */
+  private mintedEntry(callId: string, purpose: WsTokenPurpose): MintedWsToken | undefined {
+    const key = this.mintedKey(callId, purpose);
+    const entry = this.mintedWsTokens.get(key);
+    if (entry && entry.expiresAt <= Date.now()) {
+      this.mintedWsTokens.delete(key);
+      return undefined;
     }
-    return true;
+    return entry;
+  }
+
+  /** Both sides are 32-byte digests, so the comparison is constant-time whatever was presented. */
+  private static sameToken(presented: string, digest: Buffer): boolean {
+    return crypto.timingSafeEqual(tokenDigest(presented), digest);
   }
 
   async verifyWsToken(
@@ -143,25 +172,31 @@ export class BridgeWsTokens {
     token: string | undefined,
     purpose: WsTokenPurpose,
   ): Promise<boolean> {
-    // Q6 (Manas, 2026-10-09) — the middle option. A present-but-wrong token is refused, and
-    // so is a missing key while Redis ANSWERS, because every token this bridge verifies is
-    // minted and stored before the leg it guards can exist:
-    //  - `provider` / `webhook`: stored in `placeOutboundLeg` (step 5) BEFORE the dial
-    //    (step 6) that hands them to VoiceLink, for the whole call (maxDuration + 60s), and
-    //    the webhook token is kept WEBHOOK_TOKEN_POST_END_GRACE_SECONDS past the end
-    //    (`clearWsToken`) for the carrier's late terminal posts.
-    // A key can still be missing legitimately when its SET failed (Redis errored at dial
-    // time and recovered since): that is remembered in `unstoredWsTokens` and still
-    // accepted. Redis absent or erroring here still accepts — never hard-fail a live call
-    // on an outage; the unguessable callId is then the guard.
-    if (!this.redis) return true; // degraded — unguessable callId is the guard
+    // SEC96 (amends Q6, Manas 2026-10-09). A token is accepted only when it matches one that
+    // was minted for this call and purpose and is still live; nothing is accepted on the call
+    // id alone, whatever state Redis is in:
+    //  - `provider` / `webhook` are minted in `placeOutboundLeg` (step 5) BEFORE the dial
+    //    (step 6) that hands them to the carrier, held for the whole call (maxDuration +
+    //    60s), and the webhook token is kept WEBHOOK_TOKEN_POST_END_GRACE_SECONDS past the
+    //    end (`clearWsToken`) for the carrier's late terminal posts.
+    //  - While Redis answers it decides: a present key is compared; a missing key is refused,
+    //    unless this process minted the token and Redis never took its SET (down at mint,
+    //    back since), when the minted digest is compared instead.
+    //  - Redis absent or erroring: the minted digest is compared. This process holds every
+    //    token it minted, and the carrier's media and webhooks come back to the minting
+    //    process (docs/scaling.md §5.3), so a live call is not hard-failed by an outage; a
+    //    token minted elsewhere (a late post on the primary's session-less bridge) is refused.
+    if (!token) return false;
+    const minted = this.mintedEntry(callId, purpose);
+    const fromMemory = (): boolean => minted !== undefined && BridgeWsTokens.sameToken(token, minted.digest);
+    if (!this.redis) {
+      if (!minted) log.warn({ callId, purpose }, 'WebRTC WS token not minted here and no Redis — rejecting');
+      return fromMemory();
+    }
     try {
       const stored = await this.redis.get(this.wsTokenKey(callId, purpose));
       if (stored === null) {
-        if (this.wasUnstored(callId, purpose)) {
-          log.warn({ callId, purpose }, 'WebRTC WS token was never stored (Redis failed at mint) — allowing (degraded)');
-          return true;
-        }
+        if (minted && !minted.stored) return fromMemory();
         // Never minted, cleared at teardown, or past its post-end grace: there is no
         // credential this caller can match, so nothing is accepted on the call id alone.
         // Logged: a burst of these for LIVE calls means the keys vanished (eviction, a flushed
@@ -169,13 +204,13 @@ export class BridgeWsTokens {
         log.warn({ callId, purpose }, 'WebRTC WS token missing while Redis answered — rejecting');
         return false;
       }
-      if (!token) return false;
-      const a = Buffer.from(token);
-      const b = Buffer.from(stored);
-      return a.length === b.length && crypto.timingSafeEqual(a, b);
+      if (BridgeWsTokens.sameToken(token, tokenDigest(stored))) return true;
+      // A re-mint whose SET failed leaves the older token in Redis; the newer one is ours.
+      return minted !== undefined && !minted.stored && fromMemory();
     } catch (err) {
-      log.warn({ err, callId, purpose }, 'WebRTC WS token verify failed — allowing (degraded)');
-      return true;
+      const ok = fromMemory();
+      if (!ok) log.warn({ err, callId, purpose }, 'WebRTC WS token verify failed (Redis) and no matching minted token here — rejecting');
+      return ok;
     }
   }
 
@@ -258,13 +293,14 @@ export class BridgeWsTokens {
   }
 
   async clearWsToken(callId: string): Promise<void> {
-    // Q6: the media legs' tokens die with the call; the WEBHOOK token (and a remembered
-    // unstored one) outlives it by the grace window, because the carrier's terminal report
-    // and recording URL arrive after teardown and a missing key is refused.
-    this.unstoredWsTokens.delete(this.unstoredWsTokenKey(callId, 'provider'));
-    if (this.unstoredWsTokens.has(this.unstoredWsTokenKey(callId, 'webhook'))) {
-      // Re-noted, so the re-armed window moves to the newest end of the eviction order.
-      this.noteUnstoredWsToken(callId, 'webhook', WEBHOOK_TOKEN_POST_END_GRACE_SECONDS * 1000);
+    // Q6: the media legs' tokens die with the call; the WEBHOOK token outlives it by the
+    // grace window, because the carrier's terminal report and recording URL arrive after
+    // teardown and a missing key is refused. The minted-token memory (SEC96) follows Redis.
+    this.mintedWsTokens.delete(this.mintedKey(callId, 'provider'));
+    const webhook = this.mintedWsTokens.get(this.mintedKey(callId, 'webhook'));
+    if (webhook) {
+      // Re-remembered, so the re-armed window moves to the newest end of the eviction order.
+      this.rememberMinted(callId, 'webhook', webhook.digest, WEBHOOK_TOKEN_POST_END_GRACE_SECONDS * 1000, webhook.stored);
     }
     if (!this.redis) return;
     try {

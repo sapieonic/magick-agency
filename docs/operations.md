@@ -492,7 +492,11 @@ One process saturates at 200 calls, and at 500 it cannot bridge more than about 
 - Size the RAM for the primary's heap (the entrypoint's 4 GB), plus
   `MEDIA_WORKERS × MEDIA_WORKER_HEAP_MB`, plus the analysis children, plus the Excel upload's
   conversion child while one runs (one at a time: a 1 GiB heap, plus the workbook, up to 512 MiB;
-  IM8, `apps/server/src/agency/agency-xlsx-runner.ts`), plus Redis, nginx and the OS.
+  IM8, `apps/server/src/agency/agency-xlsx-runner.ts`), plus Redis, nginx and the OS. A CSV upload
+  is streamed to S3 and holds about 16 MiB whatever its size; at most six customer-file uploads
+  run at once on the server and two per organisation, the rest refused 503 `server_busy` or 429
+  `uploads_busy` with `Retry-After: 30` (docs/security.md SEC87, SEC88,
+  `apps/server/src/agency/agency-upload-gate.ts`).
 
 **Postgres connections.** Every process opens its own pool, so the host can open the sum:
 
@@ -1535,7 +1539,10 @@ The console says "We could not reach the service that stores this recording. The
 fine — try again in a few minutes." for every answer of the recording route but a 403 (recording
 not enabled for the account) or a 404 (not recorded, purged, or the credential cannot serve it).
 Every recording reaches the console through our proxy, VoiceLink's included (the public call
-detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier.
+detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier. A
+call on a tenant's own VoiceLink login is fetched by our egress too since docs/security.md SEC81
+(it used to be redirected to the viewer's browser, CR12), so `network` to VoiceLink's host now
+stops its playback as well as its analysis.
 The server's answers that land there (RC3):
 
 | Status | `reason` in the log and in `recording_fetch_failures_total{surface="playback"}` | What it means |

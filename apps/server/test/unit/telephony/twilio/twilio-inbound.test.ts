@@ -21,7 +21,7 @@ import {
 } from '../../../../src/telephony/twilio/twilio-inbound.wire.js';
 import { TwilioInboundApi, twilioInboundStatusFailure } from '../../../../src/telephony/twilio/twilio-inbound.api.js';
 import {
-  readTwilioInboundArrival, readTwilioInboundHangup, twilioInboundHangupEvent,
+  readTwilioInboundArrival, readTwilioInboundHangup, twilioCallerIdVerification, twilioInboundHangupEvent,
   TWILIO_INBOUND_FALLBACK_TWIML, TWILIO_INBOUND_SPOKEN_TWIML,
 } from '../../../../src/telephony/twilio/twilio-inbound.webhook.js';
 import { inboundSignedUrl, splitInboundToken, type InboundUrls } from '../../../../src/telephony/inbound/inbound-urls.js';
@@ -285,7 +285,11 @@ describe('Twilio inbound callbacks', () => {
   it('reads an arriving call', () => {
     expect(readTwilioInboundArrival(ARRIVAL)).toEqual({
       ok: true,
-      arrival: { callSid: CALL, accountSid: ACCOUNT, fromE164: '+919812345678', toE164: '+14155550101', callStatus: 'ringing' },
+      arrival: {
+        callSid: CALL, accountSid: ACCOUNT, fromE164: '+919812345678', toE164: '+14155550101', callStatus: 'ringing',
+        // No StirVerstat on the call (an Indian caller, say): nothing to go on.
+        callerIdVerification: 'unknown',
+      },
     });
     // No Direction is read as arriving (the App's VoiceUrl is only ever an arrival's).
     const { Direction: _d, ...noDirection } = ARRIVAL;
@@ -317,6 +321,34 @@ describe('Twilio inbound callbacks', () => {
       const read = readTwilioInboundArrival({ ...ARRIVAL, From });
       expect(read.ok && read.arrival.fromE164, From).toBe(From);
     }
+  });
+
+  it('reads StirVerstat: only full attestation is verified, a failure or partial one unverified, nothing unknown (SEC94)', () => {
+    const cases: Array<[string | undefined, string]> = [
+      ['TN-Validation-Passed-A', 'verified'],
+      ['tn-validation-passed-a', 'verified'],
+      [' TN-Validation-Passed-A ', 'verified'],
+      ['TN-Validation-Passed-B', 'unverified'],
+      ['TN-Validation-Passed-C', 'unverified'],
+      ['TN-Validation-Failed-A', 'unverified'],
+      ['TN-Validation-Failed-B', 'unverified'],
+      ['TN-Validation-Failed-C', 'unverified'],
+      ['TN-Validation-Failed', 'unverified'],
+      ['No-TN-Validation', 'unknown'],
+      ['TN-Validation-Passed-A-and-then-some', 'unknown'],
+      ['Passed', 'unknown'],
+      ['', 'unknown'],
+      [undefined, 'unknown'],
+    ];
+    for (const [StirVerstat, want] of cases) {
+      const params = StirVerstat === undefined ? ARRIVAL : { ...ARRIVAL, StirVerstat };
+      const read = readTwilioInboundArrival(params);
+      expect(read.ok && read.arrival.callerIdVerification, String(StirVerstat)).toBe(want);
+    }
+    // A withheld caller has no number to vouch for, whatever Twilio says.
+    const withheld = readTwilioInboundArrival({ ...ARRIVAL, From: 'anonymous', StirVerstat: 'TN-Validation-Passed-A' });
+    expect(withheld.ok && withheld.arrival.callerIdVerification).toBe('unknown');
+    expect(twilioCallerIdVerification('TN-Validation-Passed-A', null)).toBe('unknown');
   });
 
   it('reads a status: terminal or not, its duration in whole seconds only', () => {

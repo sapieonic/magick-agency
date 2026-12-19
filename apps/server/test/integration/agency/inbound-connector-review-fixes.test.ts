@@ -585,7 +585,7 @@ describe('PM-M6 / SWE-N4: nobody could take the caller — decided at the answer
   }
 
   const arrive = (toE164: string) => ({
-    credentialId, tenantId: T, provider: 'plivo', credentialStatus: 'active' as const,
+    credentialId, tenantId: T, provider: 'plivo', credentialStatus: 'active' as const, callerIdVerification: 'unknown' as const,
     carrierCallId: `CA-${randomUUID()}`, fromE164: '+447700900777', toE164,
   });
   const byCarrierId = async (id: string) => (await pool().query<CallRecord>('SELECT * FROM agency_inbound_calls WHERE provider_call_id = $1', [id])).rows[0]!;

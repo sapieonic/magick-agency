@@ -217,12 +217,12 @@ const RECORDING_ACCESS: ReadonlyMap<string, CarrierRecordingAccess> = new Map<st
     // The service's own account: public carrier-hosted MP3s, nothing attached, the
     // configured allow-list (exact-or-subdomain, as before).
     service: async (_call, deps) => ({ allowedHosts: deps.voicelinkHosts, headers: {}, exactHosts: false }),
-    // A tenant's own account (CR12): the same configured hosts and nothing attached, since
+    // A tenant's own account: the same configured hosts and nothing attached, since
     // VoiceLink serves recordings unauthenticated. The wrapper has already opened the pinned
     // credential for `recording`, so revoking it ends access here as on every carrier (B21);
-    // the credential itself is never sent. Playback does not fetch with this: the proxy checks
-    // the URL against these hosts and redirects the viewer (`recordingRedirectsToCarrier`); the
-    // analysis worker does fetch, as for the service's account.
+    // the credential itself is never sent. Playback and the analysis worker both fetch with
+    // this, as for the service's account (docs/security.md SEC81; the proxy used to redirect
+    // the viewer to the URL instead, CR12).
     tenant: async (_call, _credential, deps) => ({ allowedHosts: deps.voicelinkHosts, headers: {}, exactHosts: false }),
   }],
   ['plivo', {

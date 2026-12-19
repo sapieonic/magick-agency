@@ -240,6 +240,7 @@ export const CAMPAIGN_ACTIVITY_ACTIONS = [
   { value: 'agency_call.analysis_retried', label: 'Call summary retried', group: 'Calls' },
   { value: 'agency_call.analysis_retried_bulk', label: 'Failed call summaries retried', group: 'Calls' },
   { value: 'agency_call.recording_played_by_agent', label: 'Agent played a call recording', group: 'Calls' },
+  { value: 'agency_call.recording_played', label: 'Call recording played or saved', group: 'Calls' },
   { value: 'agency_contacts.callback_fallback', label: 'Overdue callbacks returned to the pool', group: 'Staffing' },
   { value: 'agency_campaign_agent.assigned', label: 'Agent assigned', group: 'Staffing' },
   { value: 'agency_campaign_agent.unassigned', label: 'Agent unassigned', group: 'Staffing' },

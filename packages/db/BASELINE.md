@@ -2458,6 +2458,23 @@ at the next sign-in. Catalog-only adds on a small table after `SET LOCAL lock_ti
 `test/integration/db/super-admin-mfa-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0123 — `migrations/0123_inbound_caller_id_verification.sql`
+
+Whether the carrier vouched for an inbound caller's number (docs/security.md SEC93, SEC94).
+**`caller_id_verification`** `VARCHAR(16) NOT NULL DEFAULT 'unknown'` on `agency_inbound_calls`,
+with `ck_agency_inbound_calls_caller_id_verification` (`verified`, `unverified`, `unknown`) added
+NOT VALID: written once by the answer webhook's `insertArrival` (Twilio's `StirVerstat`; `unknown`
+for Plivo, which sends nothing this repo reads), shown on the agent's panel, never used for routing.
+A catalog-only add after `SET LOCAL lock_timeout = '10s'`. **Down** drops the column.
+**Tests**: `test/integration/db/inbound-caller-id-verification-migration.test.ts` and the down → up
+suite in `baseline-down-up.test.ts`.
+
+### 0124 — `migrations/0124_inbound_caller_id_verification_validate.sql`
+
+Validates 0123's CHECK in its own transaction (0024 / 0025's split), under SHARE UPDATE EXCLUSIVE;
+every older row holds the default, so it cannot fail. **Down** is a no-op (0123's Down drops it).
+**Tests**: as 0123.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

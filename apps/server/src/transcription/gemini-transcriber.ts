@@ -1,5 +1,6 @@
 import { createChildLogger } from '@magick-agency/observability';
 import type { DialerSpeakerRole, DialerTranscriptEntry } from '@magick-agency/db/models/agency-call.model';
+import { neutraliseUntrustedText, UNTRUSTED_AUDIO_LINE, UNTRUSTED_BLOCKS, UNTRUSTED_TURNS_LINE, wrapUntrusted } from '../analysis/untrusted-content.js';
 import { AiError, usageLogFields, type AiClient, type AiFile, type AiJsonResponse, type AiJsonSchema, type AiUsageLogFields } from '../ai/index.js';
 import {
   TranscriptionError,
@@ -402,10 +403,15 @@ function diarizationPrompt(win: Window, contextTurns: DialerTranscriptEntry[], l
   } else {
     lines.push('Report start_seconds/end_seconds as seconds from the beginning of the audio.');
   }
+  lines.push(UNTRUSTED_TURNS_LINE);
   if (contextTurns.length > 0) {
     lines.push('');
     lines.push('For speaker-label continuity, the immediately preceding turns were:');
-    for (const t of contextTurns) lines.push(`- ${t.role}: ${t.content}`);
+    // SEC90, SEC91: what was said, between delimiters it cannot close, one line per turn.
+    lines.push(wrapUntrusted(
+      UNTRUSTED_BLOCKS.previousTurns,
+      contextTurns.map((t) => `- ${t.role}: ${neutraliseUntrustedText(t.content)}`).join('\n'),
+    ));
   }
   lines.push('');
   lines.push('detected_language: the dominant natural language of the conversation (e.g. "English", "Hindi").');
@@ -429,6 +435,8 @@ function channelPrompt(channelRoles: Record<number, DialerSpeakerRole>, win: Win
   );
   lines.push('Transcribe the spoken turns faithfully. Do NOT summarize, translate, or add commentary.');
   lines.push(NOT_SPEECH_LINE);
+  // SEC92: the audio is data, as in the diarization prompt.
+  lines.push(UNTRUSTED_AUDIO_LINE);
   if (languageHint) lines.push(`The primary language is likely "${languageHint}", but transcribe what is actually spoken.`);
   if (win.end !== undefined) {
     lines.push(

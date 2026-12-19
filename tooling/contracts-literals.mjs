@@ -420,6 +420,11 @@ const VOCABULARIES = {
     'agency/inbound.ts#AGENCY_INBOUND_OFFER_CHANNELS',
     () => constList('agency/inbound.ts', 'AGENCY_INBOUND_OFFER_CHANNELS'),
   ],
+  // Whether the carrier vouched for an inbound caller's number (docs/security.md SEC93).
+  caller_id_verifications: [
+    'agency/inbound.ts#AGENCY_CALLER_ID_VERIFICATIONS',
+    () => constList('agency/inbound.ts', 'AGENCY_CALLER_ID_VERIFICATIONS'),
+  ],
   inbound_ring_results: [
     'agency/inbound.ts#AGENCY_INBOUND_RING_RESULTS',
     () => constList('agency/inbound.ts', 'AGENCY_INBOUND_RING_RESULTS'),

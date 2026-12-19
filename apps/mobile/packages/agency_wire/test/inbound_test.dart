@@ -154,6 +154,36 @@ void main() {
     });
   });
 
+  group('InboundCall: whether the carrier vouched for the caller (SEC93)', () {
+    test('verified and unverified decode, and only verified counts as verified', () {
+      final offered = (frameOf('inbound_call_offered') as InboundCallFrame).inboundCall!;
+      expect(offered.callerIdVerification, CallerIdVerification.verified);
+      expect(offered.isCallerIdVerified, isTrue);
+      final other = InboundCall.fromJson(callWith('inbound_call_offered', {'caller_id_verification': 'unverified'}));
+      expect(other.callerIdVerification, CallerIdVerification.unverified);
+      expect(other.isCallerIdVerified, isFalse);
+    });
+
+    test('absent (an older server) and an unknown value read as unknown, never verified', () {
+      final json = Map<String, Object?>.of(st('inbound_call_offered')['call']! as Map<String, Object?>)
+        ..remove('caller_id_verification');
+      final absent = InboundCall.fromJson(json);
+      expect(absent.callerIdVerification, CallerIdVerification.unknown);
+      expect(absent.callerIdVerificationRaw, 'unknown');
+      expect(absent.isCallerIdVerified, isFalse);
+      final odd = InboundCall.fromJson(callWith('inbound_call_offered', {'caller_id_verification': 'vouched'}));
+      expect(odd.callerIdVerification, CallerIdVerification.unknown);
+      expect(odd.callerIdVerificationRaw, 'vouched');
+      expect(odd.isCallerIdVerified, isFalse);
+    });
+
+    test('the field takes part in equality', () {
+      final a = InboundCall.fromJson(callWith('inbound_call_offered', {}));
+      expect(InboundCall.fromJson(callWith('inbound_call_offered', {'caller_id_verification': 'unverified'})), isNot(a));
+      expect(InboundCall.fromJson(callWith('inbound_call_offered', {})), a);
+    });
+  });
+
   group('InboundCall through its states', () {
     InboundCall call(String sample) => (frameOf(sample) as InboundCallFrame).inboundCall!;
 

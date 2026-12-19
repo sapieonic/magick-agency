@@ -71,7 +71,7 @@ function harness(enabled = true) {
 }
 
 const arrival = (toE164: string, o: Partial<InboundCallArrival> = {}): InboundCallArrival => ({
-  credentialId: cred, tenantId: X, provider: 'plivo', credentialStatus: 'active',
+  credentialId: cred, tenantId: X, provider: 'plivo', credentialStatus: 'active', callerIdVerification: 'unknown',
   carrierCallId: `CA-${randomUUID()}`, fromE164: CALLER, toE164, ...o,
 });
 

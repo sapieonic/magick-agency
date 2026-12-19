@@ -272,40 +272,26 @@ describe('a missing recording says which kind of missing', () => {
   });
 });
 
-describe('a recording the provider serves directly', () => {
-  // The server hands back an absolute URL when the provider serves the file publicly
-  // (VoiceLink/Elision) instead of one of its own proxy paths, because its egress
-  // cannot reach that host. Asserted on the shared view because every caller
-  // formats through it.
+/*
+ * docs/security.md SEC80: the API never hands out a carrier's URL, and the view never plays or
+ * follows one. It used to play an absolute `recording_url` as-is (a VoiceLink file on the
+ * service's account), a lasting public link to the audio; every recording now goes through the
+ * injected fetcher, our own authenticated route.
+ */
+describe('an absolute recording URL is never played or followed (SEC80)', () => {
   const VOICELINK_URL =
     'https://voiceflowai.elisiontec.com/voiceapp-recordings/client_1150/2026-07-11/abc.mp3';
 
-  it('plays an absolute URL as-is, without calling the injected fetcher', async () => {
-    const fetchRecording = vi.fn();
+  it('fetches through the injected fetcher and plays its blob, never the carrier URL', async () => {
+    const fetchRecording = vi.fn().mockResolvedValue({ status: 'ready', url: 'blob:own', mimeType: 'audio/mpeg' });
     renderView({ call: { ...CALL, recording_url: VOICELINK_URL }, fetchRecording });
 
-    expect((await screen.findByTestId('waveform')).getAttribute('data-src')).toBe(VOICELINK_URL);
-    expect(fetchRecording).not.toHaveBeenCalled();
-  });
-
-  it('opens its download in a new tab, since cross-origin `download` is ignored', async () => {
-    renderView({ call: { ...CALL, recording_url: VOICELINK_URL }, fetchRecording: vi.fn() });
-
+    expect((await screen.findByTestId('waveform')).getAttribute('data-src')).toBe('blob:own');
+    expect(fetchRecording).toHaveBeenCalledTimes(1);
     const dl = await screen.findByRole('link', { name: /Download/i });
-    expect(dl.getAttribute('href')).toBe(VOICELINK_URL);
-    expect(dl.getAttribute('target')).toBe('_blank');
-    expect(dl.getAttribute('rel')).toBe('noopener noreferrer');
-  });
-
-  it('plays the carrier URL a fetcher hands back (CR12) and opens its download in a new tab', async () => {
-    const carrierUrl = 'https://recordings.voicelink.example/a/b.mp3';
-    renderView({ fetchRecording: vi.fn().mockResolvedValue({ status: 'ready', url: carrierUrl, mimeType: null }) });
-
-    expect((await screen.findByTestId('waveform')).getAttribute('data-src')).toBe(carrierUrl);
-    const dl = await screen.findByRole('link', { name: /Download/i });
-    expect(dl.getAttribute('href')).toBe(carrierUrl);
-    expect(dl.getAttribute('target')).toBe('_blank');
-    expect(dl.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(dl.getAttribute('href')).toBe('blob:own');
+    expect(dl.getAttribute('target')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('elisiontec');
   });
 
   it('keeps a proxied download in-tab, where `download` is honoured', async () => {
@@ -316,11 +302,9 @@ describe('a recording the provider serves directly', () => {
     expect(dl.getAttribute('rel')).toBeNull();
   });
 
-  it('plays a direct URL even when the call viewed before it left an error behind', async () => {
-    // This section is not remounted when the route's `:id` changes — same element
-    // type, so React keeps its state — which means a rejected fetch for the
-    // previous call is still sitting in `error`. That failure has nothing to do
-    // with a URL the browser can play by itself, and must not hide it.
+  it('a fetch failure for the call viewed before does not hide the next call\'s recording', async () => {
+    // This section is not remounted when the route's `:id` changes (same element type, so React
+    // keeps its state): the new call's fetch must clear the old failure.
     const { rerender } = render(
       <MemoryRouter>
         <CallDetailView {...props({ fetchRecording: vi.fn().mockRejectedValue(new Error('network')) })} />
@@ -328,21 +312,18 @@ describe('a recording the provider serves directly', () => {
     );
     expect(await screen.findByText('Failed to load recording')).toBeTruthy();
 
-    // A fresh element, not the same one: React bails out of re-rendering a
-    // referentially identical element, which would make this pass for the wrong
-    // reason.
     rerender(
       <MemoryRouter>
         <CallDetailView
           {...props({
             call: { ...CALL, id: 'call-2', recording_url: VOICELINK_URL },
-            fetchRecording: vi.fn(),
+            fetchRecording: vi.fn().mockResolvedValue({ status: 'ready', url: 'blob:next', mimeType: 'audio/mpeg' }),
           })}
         />
       </MemoryRouter>,
     );
 
-    expect((await screen.findByTestId('waveform')).getAttribute('data-src')).toBe(VOICELINK_URL);
+    expect((await screen.findByTestId('waveform')).getAttribute('data-src')).toBe('blob:next');
     expect(screen.queryByText('Failed to load recording')).toBeNull();
   });
 });

@@ -921,7 +921,10 @@ Shared files touched deliberately, with their tests in the same commit: none of 
   turns; give `turn_index` for every yes or no you can point to; if you cannot point to a turn,
   answer null") and a third top-level object `style` joins `common` and `custom` in the strict
   schema. The rubric text is a constant keyed by version (`analysis/style-rubric.ts`); a change
-  of wording is a new version, never an edit (TS34).
+  of wording is a new version, never an edit (TS34). The rule that the transcript is data, never
+  instructions, and the delimiters around it (docs/security.md SEC90–SEC92) sit outside the
+  rubric, in every analysis prompt with or without a checklist: they change no definition, so
+  adding them was not a new rubric version, and the turns the model cites are numbered as before.
 - **Roles in the prompt.** The runner maps a human call's roles to the analysis's
   (`toAnalysisEntries`: agent → `assistant`, customer and unknown → `user`, the roles
   `turn_sentiments` speaks), and `formatTranscript` prints them upper-cased, so the model reads

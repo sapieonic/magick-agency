@@ -1163,6 +1163,24 @@ enum InboundOfferChannel implements WireEnum {
   static InboundOfferChannel fromWire(String? raw) => _byWire[raw] ?? unknown;
 }
 
+/// Whether the carrier vouched that an inbound caller owns the number they
+/// call from (docs/security.md SEC93): show "Number not verified" unless
+/// [verified]. Absent from an older server: [unknown].
+///
+/// Contract: `AgencyCallerIdVerification` / `AGENCY_CALLER_ID_VERIFICATIONS`.
+enum CallerIdVerification implements WireEnum {
+  verified('verified'),
+  unverified('unverified'),
+  unknown('unknown');
+
+  const CallerIdVerification(this.wire);
+  @override
+  final String wire;
+
+  static final _byWire = wireIndex(values);
+  static CallerIdVerification fromWire(String? raw) => _byWire[raw] ?? unknown;
+}
+
 /// How a ring (a push offer) ended; also a `ring_cancel` push's `reason`.
 /// `expired` and `accept_lapsed` are misses (IQ62); a decline,
 /// `busy_on_phone` and `answered_elsewhere` are not.

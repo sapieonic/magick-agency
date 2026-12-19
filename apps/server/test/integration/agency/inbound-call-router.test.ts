@@ -107,7 +107,7 @@ function harness() {
 }
 
 const arrival = (tenantId: string, credentialId: string, toE164: string, o: Partial<InboundCallArrival> = {}): InboundCallArrival => ({
-  credentialId, tenantId, provider: 'plivo', credentialStatus: 'active',
+  credentialId, tenantId, provider: 'plivo', credentialStatus: 'active', callerIdVerification: 'unknown',
   carrierCallId: `CA-${randomUUID()}`, fromE164: '+447700900123', toE164, ...o,
 });
 
@@ -316,6 +316,30 @@ describe('the campaign an arriving call is filed under (docs/call-log.md §5, CL
     const a = arrival(X, credX, n.e164, { fromE164: from });
     await router.answer(a);
     expect((await spine(a.carrierCallId))[0]).toMatchObject({ campaign_id: theirs, campaign_source: 'contact', matched_campaign_id: theirs });
+  });
+});
+
+describe('whether the carrier vouched for the caller (docs/security.md SEC93)', () => {
+  it('is kept on the call as the carrier said, refused or answered alike, and does not change who the call is for', async () => {
+    const theirs = (await insertAgencyCampaign({ tenant_id: X, account_id: XA, status: 'running' })).id as string;
+    const from = '+447700900556';
+    await insertAgencyContact(theirs, { tenant_id: X, account_id: XA, phone_e164: from });
+    const n = await number(X, credX);
+    await route(X, XA, n.id);
+    const { router } = harness();
+    const verified = arrival(X, credX, n.e164, { fromE164: from, callerIdVerification: 'verified' });
+    const unverified = arrival(X, credX, n.e164, { fromE164: from, callerIdVerification: 'unverified' });
+    await router.answer(verified);
+    await router.answer(unverified);
+    const [v] = await spine(verified.carrierCallId);
+    const [u] = await spine(unverified.carrierCallId);
+    expect(v).toMatchObject({ caller_id_verification: 'verified', matched_campaign_id: theirs });
+    // The same caller is matched the same way: the answer is shown, never used to route.
+    expect(u).toMatchObject({ caller_id_verification: 'unverified', matched_campaign_id: theirs, matched_contact_id: v!.matched_contact_id });
+    // A call to a number this credential does not answer is written `rejected`, with the carrier's answer too.
+    const stray = arrival(X, credX, '+14155550999', { callerIdVerification: 'unverified' });
+    expect(await router.answer(stray)).toEqual({ kind: 'hangup' });
+    expect((await spine(stray.carrierCallId))[0]).toMatchObject({ outcome: 'rejected', caller_id_verification: 'unverified' });
   });
 });
 

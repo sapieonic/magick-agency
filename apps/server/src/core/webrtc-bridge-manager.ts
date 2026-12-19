@@ -152,7 +152,7 @@ export {
   type WebRtcOutboundParams,
   type WebRtcRejectReason,
 } from './bridge/bridge-types.js';
-export { UNSTORED_WS_TOKEN_CAP } from './bridge/ws-tokens.js';
+export { MINTED_WS_TOKEN_CAP } from './bridge/ws-tokens.js';
 
 const log = createChildLogger({ component: 'webrtc-bridge-manager' });
 
@@ -2303,7 +2303,7 @@ export class WebRtcBridgeManager {
    * Verify the provider-WSS token then attach the PSTN leg.
    *
    * Q6 (Manas, 2026-10-09): the check runs for every live session on a carrier,
-   * and a missing provider key is refused unless its SET failed (`verifyWsToken`).
+   * and a token is accepted only when it matches one minted for the call (SEC96, `verifyWsToken`).
    * An unknown call id skips the check and is refused by `attachPstnLeg` itself.
    */
   async attachPstnLegVerified(callId: string, ws: WebSocket, token: string | undefined): Promise<boolean> {

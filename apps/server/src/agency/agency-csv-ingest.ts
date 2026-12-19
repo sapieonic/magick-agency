@@ -113,6 +113,33 @@ export const AGENCY_MAX_CELL_BYTES = 8 * 1024;
 /** Per-row ceiling across all retained columns, for the same reason. */
 export const AGENCY_MAX_ROW_BYTES = 64 * 1024;
 
+/**
+ * The most one record may hold while it is parsed, every column counted, ignored ones too
+ * (docs/security.md SEC89): csv-parse's `max_record_size`. Without it a quote that is never
+ * closed made the rest of the file one field, held in memory to the end of a 512 MiB upload.
+ * Twice the widest row the limits above can describe (every column at its cell cap), so every
+ * row a real file holds is still read and gets its own verdict (`value_too_large`,
+ * `row_too_large`, `ragged_row`); only a record past this fails the whole file.
+ */
+export const AGENCY_MAX_RECORD_BYTES = 2 * AGENCY_MAX_COLUMNS * AGENCY_MAX_CELL_BYTES;
+
+/**
+ * The words for a record past {@link AGENCY_MAX_RECORD_BYTES} (SEC89), or null for any other
+ * parse error. The row is the one a spreadsheet shows it on, as the ingest counts rows: one per
+ * record before it (the header included) and one per blank line (`previousRow`). csv-parse's
+ * own `lines` is where the reading had got to, past every line the open quote swallowed.
+ */
+export function recordTooLargeMessage(err: unknown): string | null {
+  if (!err || typeof err !== 'object' || (err as { code?: unknown }).code !== 'CSV_MAX_RECORD_SIZE') return null;
+  const { records, empty_lines: emptyLines } = err as { records?: unknown; empty_lines?: unknown };
+  const row = typeof records === 'number'
+    ? `Row ${(records + 1 + (typeof emptyLines === 'number' ? emptyLines : 0)).toLocaleString('en-IN')} of the file`
+    : 'A row of the file';
+  const kb = Math.round(AGENCY_MAX_RECORD_BYTES / 1024).toLocaleString('en-IN');
+  return `${row} is larger than ${kb} KB. This is usually a quote mark (") that is never closed. `
+    + 'Fix that row and upload the file again.';
+}
+
 /** How many rejections are retained inline for the summary response. */
 const MAX_ERRORS = 100;
 
@@ -708,6 +735,8 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
     // Byte offsets for the progress bar, and `empty_lines`, which the row
     // numbers below need (see `previousRow`).
     info: true,
+    // SEC89: an unclosed quote fails the file at this size instead of holding the rest of it.
+    max_record_size: AGENCY_MAX_RECORD_BYTES,
   });
 
   let headers: string[] = [];
@@ -1117,7 +1146,7 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
     if (isCallerError(err)) throw err;
     throw new AgencyIngestError(
       'malformed_csv',
-      `Could not read the file: ${err instanceof Error ? err.message : 'unknown error'}`,
+      recordTooLargeMessage(err) ?? `Could not read the file: ${err instanceof Error ? err.message : 'unknown error'}`,
     );
   }
 

@@ -3,11 +3,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 
 /**
- * RecordingSection — provider-aware playback wiring.
+ * RecordingSection — playback wiring.
  *
- * Absolute `recording_url` (e.g. VoiceLink/Elision `https://…mp3`) plays
- * directly (no proxy fetch, no URL.revokeObjectURL on unmount). Relative
- * paths blob-fetch through `fetchRecordingBlobUrl` and revoke on unmount.
+ * Every recording blob-fetches through `fetchRecordingBlobUrl` (our own authenticated route) and
+ * revokes on unmount, whatever `recording_url` holds (docs/security.md SEC80). An absolute
+ * carrier URL (e.g. VoiceLink `https://…mp3`) used to be played directly; it never is now.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -68,39 +68,20 @@ afterEach(() => {
 });
 
 describe('RecordingSection', () => {
-  it('plays an absolute https URL directly without calling the proxy fetch', async () => {
-    const url =
-      'https://voiceflowai.elisiontec.com/voiceapp-recordings/client_1150/2026-07-11/abc.mp3';
+  it.each([
+    ['https', 'https://voiceflowai.elisiontec.com/voiceapp-recordings/client_1150/2026-07-11/abc.mp3'],
+    ['http', 'http://legacy.example.com/recording.mp3'],
+  ])('an absolute %s URL is not played: the recording is fetched through the API (SEC80)', async (_l, url) => {
+    mocks.fetchRecordingBlobUrl.mockResolvedValue('blob:own');
 
     render(<RecordingSection callId="call-1" recordingUrl={url} />);
 
     const waveform = await screen.findByTestId('waveform');
-    expect(waveform.getAttribute('data-src')).toBe(url);
-    expect(mocks.fetchRecordingBlobUrl).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('spinner')).toBeNull();
-  });
-
-  it('plays an absolute http URL directly (regex matches http too)', async () => {
-    const url = 'http://legacy.example.com/recording.mp3';
-
-    render(<RecordingSection callId="call-2" recordingUrl={url} />);
-
-    const waveform = await screen.findByTestId('waveform');
-    expect(waveform.getAttribute('data-src')).toBe(url);
-    expect(mocks.fetchRecordingBlobUrl).not.toHaveBeenCalled();
-  });
-
-  it('opens a direct provider link in a new tab (cross-origin `download` is ignored)', async () => {
-    const url = 'https://voiceflowai.elisiontec.com/rec.mp3';
-
-    render(<RecordingSection callId="call-3" recordingUrl={url} />);
-
+    expect(waveform.getAttribute('data-src')).toBe('blob:own');
+    expect(mocks.fetchRecordingBlobUrl).toHaveBeenCalledWith('tenant-1', 'call-1', 'account-1');
     const dl = await screen.findByRole('link', { name: /Download/i });
-    expect(dl.getAttribute('href')).toBe(url);
-    // Without this the browser ignores `download` on a cross-origin href and
-    // navigates, unmounting the SPA to render the audio file.
-    expect(dl.getAttribute('target')).toBe('_blank');
-    expect(dl.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(dl.getAttribute('href')).toBe('blob:own');
+    expect(dl.getAttribute('target')).toBeNull();
   });
 
   it('keeps a proxied blob download in-tab (same-origin `download` is honoured)', async () => {
@@ -113,13 +94,6 @@ describe('RecordingSection', () => {
     expect(dl.getAttribute('download')).toBe('recording_call-4.wav');
     expect(dl.getAttribute('target')).toBeNull();
     expect(dl.getAttribute('rel')).toBeNull();
-  });
-
-  it('does NOT revoke the URL on unmount when playing an absolute URL', () => {
-    const url = 'https://voiceflowai.elisiontec.com/rec.mp3';
-    const { unmount } = render(<RecordingSection callId="c" recordingUrl={url} />);
-    unmount();
-    expect(mocks.revokeObjectURL).not.toHaveBeenCalled();
   });
 
   it('blob-fetches through the API for a relative proxy path', async () => {

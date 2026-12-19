@@ -145,6 +145,8 @@ const ALL_MIGRATIONS = [
   '0103_campaign_call_tones',
   '0104_campaign_agent_visibility',
   '0117_super_admin_mfa',
+  '0123_inbound_caller_id_verification',
+  '0124_inbound_caller_id_verification_validate',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

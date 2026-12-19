@@ -18,7 +18,12 @@ const mocks = vi.hoisted(() => ({
   proxyToCore: vi.fn(),
   getFileStream: vi.fn(),
   getFileBuffer: vi.fn(),
-  uploadFile: vi.fn().mockResolvedValue(undefined),
+  // The CSV streams to S3 (docs/security.md SEC87): drained as `uploadStream` would, its bytes the answer.
+  uploadStream: vi.fn(async (_key: string, body: AsyncIterable<Buffer>) => {
+    let n = 0;
+    for await (const chunk of body) n += chunk.length;
+    return n;
+  }),
   repo: {
     create: vi.fn(),
     findById: vi.fn(),
@@ -43,7 +48,7 @@ vi.mock('../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLog
 vi.mock('../../../src/storage/s3.js', () => ({
   getFileStream: mocks.getFileStream,
   getFile: mocks.getFileBuffer,
-  uploadFile: mocks.uploadFile,
+  uploadStream: mocks.uploadStream,
   isS3NotFound: (err: { name?: string }) => err?.name === 'NoSuchKey' || err?.name === 'NotFound',
 }));
 vi.mock('../../../src/agency/agency-ingest-job.repository.js', () => ({
@@ -1625,7 +1630,7 @@ describe('agency ingest routes', () => {
       expect(up.statusCode).toBe(201);
       const key = up.json().s3_key as string;
       expect(key).toMatch(new RegExp(`^agency-ingest/${TENANT}/[0-9a-f-]{36}/upload-rejected-rows\\.csv$`));
-      expect(mocks.uploadFile).toHaveBeenCalledWith(key, expect.anything(), 'text/csv');
+      expect(mocks.uploadStream).toHaveBeenCalledWith(key, expect.anything(), 'text/csv', expect.anything());
 
       const analyzed = await app.inject({
         method: 'POST',

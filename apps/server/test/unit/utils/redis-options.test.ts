@@ -132,17 +132,21 @@ describe('redisClientOptions', () => {
     expect((await within(1_000, defaults.get('k'))).settled).toBe('pending');
   });
 
-  it('Q6: a call token whose check TIMES OUT is accepted (Redis erroring), never refused', async () => {
+  // SEC96 (amends Q6): a token not minted here used to be ACCEPTED when its check timed out.
+  it('SEC96: a call token whose check TIMES OUT answers, not hangs: refused unless this process minted it', async () => {
     const fake = await fakeRedis('stall');
     cleanups.push(fake.close);
     const tokens = new BridgeWsTokens(await connect(fake.url, clientOptions()), '');
 
     const t0 = Date.now();
-    await expect(tokens.verifyWsToken('call-1', 'whatever', 'provider')).resolves.toBe(true);
-    await expect(tokens.verifyWsToken('call-1', undefined, 'webhook')).resolves.toBe(true);
-    // Two command timeouts, not a hang: bounded loosely (a loaded run can be slow; a client
+    await expect(tokens.verifyWsToken('call-1', 'whatever', 'provider')).resolves.toBe(false);
+    // Minted while Redis stalls (the SET times out too): the right token passes, a wrong one does not.
+    await tokens.storeWsToken('call-2', 'minted-here', 600, 'webhook');
+    await expect(tokens.verifyWsToken('call-2', 'minted-here', 'webhook')).resolves.toBe(true);
+    await expect(tokens.verifyWsToken('call-2', 'minted-herf', 'webhook')).resolves.toBe(false);
+    // Command timeouts, not a hang: bounded loosely (a loaded run can be slow; a client
     // without the timeout never answers at all).
-    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(Date.now() - t0).toBeLessThan(8_000);
     expect(fake.commands).toContain('get');
   });
 

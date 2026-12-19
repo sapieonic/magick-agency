@@ -522,14 +522,13 @@ describe('agency call read — signed recording URL', () => {
     await app.close();
   });
 
-  // A VoiceLink leg's recording is a public file on a host our egress cannot
-  // reach, so a signed URL — which resolves back through our proxy — would 502 on
-  // a file the browser can fetch itself. This asserts the agency minter takes the
-  // direct-provider branch too.
+  // docs/security.md SEC80 (supersedes the direct-provider branch): a VoiceLink call on the
+  // service's account used to get the carrier's stored URL raw, `expires_at: null`, a lasting
+  // public link to the audio. Every call now gets a signed link to our own route.
   const VOICELINK_URL =
     'https://voiceflowai.elisiontec.com/voiceapp-recordings/client_1150/2026-07-11/abc.mp3';
 
-  it('returns a direct provider URL raw, without minting a token', async () => {
+  it('mints a token for a VoiceLink call on the service account: never the raw URL (SEC80)', async () => {
     webrtc.findByIdScoped.mockResolvedValue({
       ...CALL, provider: 'voicelink', recording_url: VOICELINK_URL,
     });
@@ -537,12 +536,14 @@ describe('agency call read — signed recording URL', () => {
     const res = await app.inject({ method: 'GET', url: `${BASE}/recording-url`, headers: HEADERS });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ url: VOICELINK_URL, expires_at: null });
-    expect(signSpy).not.toHaveBeenCalled();
+    expect(signSpy).toHaveBeenCalled();
+    expect(res.json().url).toContain('/api/v1/webrtc-recordings/');
+    expect(res.json().url).not.toContain('elisiontec');
+    expect(res.json().expires_at).not.toBeNull();
     await app.close();
   });
 
-  it('mints a token for a VoiceLink call pinned to a credential: never the raw URL (CR12)', async () => {
+  it('mints a token for a VoiceLink call pinned to a credential: never the raw URL (SEC80)', async () => {
     webrtc.findByIdScoped.mockResolvedValue({
       ...CALL, provider: 'voicelink', telephony_credential_id: 'cred-1', recording_url: VOICELINK_URL,
     });
@@ -556,7 +557,7 @@ describe('agency call read — signed recording URL', () => {
     await app.close();
   });
 
-  it('still 404s for a direct provider with no recording (the raw branch is not a bypass)', async () => {
+  it('still 404s for a VoiceLink call with no recording', async () => {
     webrtc.findByIdScoped.mockResolvedValue({ ...CALL, provider: 'voicelink', recording_url: null });
     const app = await makeApp();
     const res = await app.inject({ method: 'GET', url: `${BASE}/recording-url`, headers: HEADERS });

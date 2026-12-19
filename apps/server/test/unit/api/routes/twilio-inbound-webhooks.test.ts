@@ -137,11 +137,18 @@ describe('Twilio inbound webhooks', () => {
       expect(res.body).not.toContain('<Recording');
       expect(router.answer).toHaveBeenCalledWith({
         credentialId: CRED, tenantId: TENANT, provider: 'twilio', credentialStatus: 'active',
-        carrierCallId: CALL, fromE164: '+919812345678', toE164: '+14155550101',
+        carrierCallId: CALL, fromE164: '+919812345678', toE164: '+14155550101', callerIdVerification: 'unknown',
       }, { signal: expect.any(AbortSignal) });
       expect(bridge.inboundCallbackAdapter).toHaveBeenCalledWith(CRED, TENANT, 'twilio');
       // The answer is not replay-keyed (TW9): a repeat is answered again.
       expect(bridge.claimInboundCallbackNonce).not.toHaveBeenCalled();
+    });
+
+    it('hands the router Twilio\'s word on the caller\'s number (StirVerstat, SEC94)', async () => {
+      await post(app, 'answer', { ...ARRIVAL, StirVerstat: 'TN-Validation-Passed-A' });
+      await post(app, 'answer', { ...ARRIVAL, StirVerstat: 'TN-Validation-Failed-B' });
+      expect(router.answer.mock.calls.map((c) => (c[0] as { callerIdVerification: string }).callerIdVerification))
+        .toEqual(['verified', 'unverified']);
     });
 
     it('a repeated answer callback (same signature) is answered again: refusing it would hang up a live caller', async () => {
