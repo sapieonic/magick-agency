@@ -349,6 +349,62 @@ expects):
 printf "DB_SSL_CA='%s'\n" "$(awk 'NF {printf "%s\\n", $0}' ~/supabase-ca.pem)" >> docker/.env
 ```
 
+**A database role for the server (recommended; SEC129, [`docs/security.md`](docs/security.md) §7).**
+With `DATABASE_URL` as the project's `postgres` user, the running server can alter or drop any
+table, so a flaw in it reaches the schema. Give it a role that reads and writes rows only, and let
+the migrations alone run as `postgres`. Both settings are optional: with only `DATABASE_URL` set,
+everything runs as that role, as before.
+
+1. Apply this release's migrations first (start the stack once, or step 12's deploy), so the
+   tables exist. Then, in the SQL editor (it runs as `postgres`), once, with a password of your own:
+
+   ```sql
+   -- Rows only, on every table and sequence there is now ...
+   create role magick_app login password '<a long random password>';
+   grant connect on database postgres to magick_app;
+   grant usage on schema public to magick_app;
+   grant select, insert, update, delete on all tables in schema public to magick_app;
+   grant usage, select, update on all sequences in schema public to magick_app;
+   -- ... and on what later migrations create (they run as postgres).
+   alter default privileges in schema public grant select, insert, update, delete on tables to magick_app;
+   alter default privileges in schema public grant usage, select, update on sequences to magick_app;
+   -- The audit log's monthly partitions: the server creates the coming months' and drops aged ones,
+   -- which needs it to own the two audit tables. postgres stays a member, so migrations can still
+   -- alter them.
+   grant create on schema public to magick_app;
+   grant magick_app to postgres;
+   do $$
+   declare t regclass;
+   begin
+     for t in
+       select c.oid::regclass from pg_class c
+       where c.relnamespace = 'public'::regnamespace
+         and (c.relname in ('audit_logs', 'platform_audit_log')
+              or c.oid in (select inhrelid from pg_inherits
+                           where inhparent in ('public.audit_logs'::regclass, 'public.platform_audit_log'::regclass)))
+     loop
+       execute format('alter table %s owner to magick_app', t);
+     end loop;
+   end $$;
+   ```
+
+2. In `docker/.env`, move the `postgres` URL to `DATABASE_MIGRATION_URL` and point `DATABASE_URL`
+   at the new role (on the session pooler its user is `magick_app.<project ref>`):
+
+   ```ini
+   DATABASE_MIGRATION_URL='postgresql://postgres.<project ref>:<password>@<pooler host>:5432/postgres'
+   DATABASE_URL='postgresql://magick_app.<project ref>:<its password>@<pooler host>:5432/postgres'
+   ```
+
+3. Recreate the server. The entrypoint runs the migrations as `DATABASE_MIGRATION_URL`, then starts
+   the server without it in its environment. Check `/readyz`, place a test call, and look for
+   `permission denied` in the log; a table a migration created *before* step 1's `alter default
+   privileges` needs the `grant ... on all tables` line run again.
+
+What it leaves: the role can still create new tables in `public` (the audit partitions need it)
+and can delete the audit rows it owns. It cannot alter, drop or truncate any other table. To go
+back, set `DATABASE_URL` to the `postgres` URL again and remove `DATABASE_MIGRATION_URL`.
+
 ### 6.2 Domain-dependent values
 
 These must all name the same public origin (with the API on its own host, step 7.3 says which
@@ -1268,6 +1324,8 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 - Database password: reset it in Supabase (*Database settings → Reset database password*), update
   `DATABASE_URL`, recreate the server. The old password stops working at once, so do both
   together, outside calling hours.
+  With the server's own role (6.1), reset its password with `alter role magick_app password '…'`
+  and update `DATABASE_URL`; the `postgres` password goes in `DATABASE_MIGRATION_URL`.
 - `PUSH_FCM_SERVICE_ACCOUNT_JSON_B64`: generate a new key for the service account, replace the
   value, recreate the server, then delete the old key in the Firebase console (8.7). Nothing an agent
   holds changes: their phones' tokens are the app's, not the key's.

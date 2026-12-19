@@ -223,9 +223,48 @@ describe('docker/Dockerfile and docker/entrypoint.sh', () => {
     const entrypoint = read('entrypoint.sh');
     expect(entrypoint).toMatch(/^set -e$/m);
     const migrate = entrypoint.indexOf('node dist/migrate.js migrations');
-    const start = entrypoint.indexOf('exec node');
+    const start = entrypoint.indexOf('exec env -u DATABASE_MIGRATION_URL node ');
     expect(migrate).toBeGreaterThan(-1);
     expect(start).toBeGreaterThan(migrate);
+  });
+
+  /** Runs the entrypoint with `node` replaced by a stub that records its args and the migration URL it saw. */
+  function runEntrypoint(env: Record<string, string>, failMigrate = false): { status: number | null; calls: string[] } {
+    const dir = mkdtempSync(join(tmpdir(), 'entrypoint-'));
+    try {
+      const log = join(dir, 'calls.log');
+      writeFileSync(join(dir, 'node'), [
+        '#!/bin/sh',
+        'echo "$* DATABASE_MIGRATION_URL=${DATABASE_MIGRATION_URL-<unset>}" >> "$NODE_LOG"',
+        'case "$*" in *migrate.js*) [ "$NODE_FAIL" = 1 ] && exit 1 ;; esac',
+        'exit 0',
+        '',
+      ].join('\n'));
+      chmodSync(join(dir, 'node'), 0o755);
+      const res = spawnSync('sh', [DOCKER + 'entrypoint.sh'], {
+        env: { PATH: `${dir}:${process.env['PATH'] ?? ''}`, NODE_LOG: log, NODE_FAIL: failMigrate ? '1' : '0', ...env },
+      });
+      const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
+      return { status: res.status, calls };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // SEC129: the schema owner's URL reaches the migration step and never the running server.
+  it('hands DATABASE_MIGRATION_URL to the migration step only, not to the server', () => {
+    const owner = 'postgresql://owner:p@db:5432/magick_agency';
+    const { status, calls } = runEntrypoint({ DATABASE_MIGRATION_URL: owner });
+    expect(status).toBe(0);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toBe(`dist/migrate.js migrations DATABASE_MIGRATION_URL=${owner}`);
+    expect(calls[1]).toMatch(/ dist\/index\.js DATABASE_MIGRATION_URL=<unset>$/);
+  });
+
+  it('does not start the server when the migration step fails', () => {
+    const { status, calls } = runEntrypoint({}, true);
+    expect(status).not.toBe(0);
+    expect(calls).toEqual(['dist/migrate.js migrations DATABASE_MIGRATION_URL=<unset>']);
   });
 });
 

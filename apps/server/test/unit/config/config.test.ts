@@ -16,6 +16,20 @@ describe('parseConfig', () => {
     expect(result.config.db.url).toBe(valid.DATABASE_URL);
   });
 
+  // SEC129: the migration step's own role; unset means DATABASE_URL, as before.
+  it('db.migrationUrl: optional, blank is unset, and refuses TLS parameters like DATABASE_URL', () => {
+    const migrationUrl = (env: Record<string, string>) => {
+      const result = parseConfig({ ...valid, ...env });
+      return result.ok ? result.config.db.migrationUrl : null;
+    };
+    expect(migrationUrl({})).toBeUndefined();
+    expect(migrationUrl({ DATABASE_MIGRATION_URL: '  ' })).toBeUndefined();
+    expect(migrationUrl({ DATABASE_MIGRATION_URL: 'postgresql://owner:p@localhost:5436/magick_agency' }))
+      .toBe('postgresql://owner:p@localhost:5436/magick_agency');
+    expect(migrationUrl({ DATABASE_MIGRATION_URL: 'postgresql://owner:p@localhost:5436/magick_agency?sslmode=disable' })).toBeNull();
+    expect(migrationUrl({ DATABASE_MIGRATION_URL: 'not a url' })).toBeNull();
+  });
+
   it('brand.accent: the mails\' one default (Newsprint\'s Klein blue) unless PLATFORM_BRAND_ACCENT is set', () => {
     const accent = (env: Record<string, string>) => {
       const result = parseConfig({ ...valid, ...env });
