@@ -37,7 +37,18 @@ interface Allowed {
   reason: string;
 }
 
-const ALLOWED: readonly Allowed[] = [];
+const ALLOWED: readonly Allowed[] = [
+  {
+    file: 'components/auth/MfaQrCode.tsx',
+    literal: '#000000',
+    reason: 'a QR code is read by a phone camera: dark modules on a light ground in every palette and theme (SEC40)',
+  },
+  {
+    file: 'components/auth/MfaQrCode.tsx',
+    literal: '#ffffff',
+    reason: 'a QR code is read by a phone camera: dark modules on a light ground in every palette and theme (SEC40)',
+  },
+];
 
 function walk(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {

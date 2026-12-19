@@ -31,10 +31,20 @@ function templateToRegex(path: string): RegExp {
 
 // ── 1. functions ↔ SA_ROUTES ──────────────────────────────────────────────────
 
-const NOT_ENDPOINTS = new Set(['setToken', 'clearToken', 'hasToken', 'saFetch', 'SuperAdminApiError']);
+// `readSessionTimes` reads the stored token; `maybeRefreshSession` decides whether to call
+// `refreshSession` (which is listed below).
+const NOT_ENDPOINTS = new Set([
+  'setToken', 'clearToken', 'hasToken', 'saFetch', 'SuperAdminApiError', 'readSessionTimes', 'maybeRefreshSession',
+]);
 
 const CALLS: Record<string, () => Promise<unknown>> = {
   superAdminLogin: () => api.superAdminLogin('a@b.c', 'pw'),
+  startMfaEnrolment: () => api.startMfaEnrolment('ch'),
+  confirmMfaEnrolment: () => api.confirmMfaEnrolment('ch', '123456'),
+  verifyMfa: () => api.verifyMfa('ch', { code: '123456' }),
+  // Both need a session to send: with none they make no request.
+  superAdminLogout: () => { api.setToken('tok'); return api.superAdminLogout().finally(() => api.clearToken()); },
+  refreshSession: () => { api.setToken('tok'); return api.refreshSession().finally(() => api.clearToken()); },
   getSuperAdminMe: () => api.getSuperAdminMe(),
   listTenants: () => api.listTenants(),
   getTenantDetail: () => api.getTenantDetail('t1'),
@@ -64,12 +74,13 @@ const CALLS: Record<string, () => Promise<unknown>> = {
   putFeatureFlagOverride: () => api.putFeatureFlagOverride('k', { scope_type: 'global', value: true }),
   deleteFeatureFlagOverride: () => api.deleteFeatureFlagOverride('k', { scope_type: 'global' }),
   bulkFeatureFlagOverride: () => api.bulkFeatureFlagOverride('k', { tenant_ids: ['t1'], value: true }),
-  changePassword: () => api.changePassword('old', 'newpassword'),
+  changePassword: () => api.changePassword('old', 'newpassword12'),
   listAdmins: () => api.listAdmins(),
-  createAdmin: () => api.createAdmin({ email: 'a@b.c', password: 'password1', name: 'N' }),
+  createAdmin: () => api.createAdmin({ email: 'a@b.c', password: 'password1234', name: 'N' }),
   removeAdmin: () => api.removeAdmin('ad1'),
   reactivateAdmin: () => api.reactivateAdmin('ad1'),
-  resetAdminPassword: () => api.resetAdminPassword('ad1', { admin_password: 'x', new_password: 'password2' }),
+  resetAdminPassword: () => api.resetAdminPassword('ad1', { admin_password: 'x', new_password: 'password2345' }),
+  resetAdminMfa: () => api.resetAdminMfa('ad1', { admin_password: 'x' }),
   listAuditLog: () => api.listAuditLog(),
   listTelephonyProviders: () => api.listTelephonyProviders(),
   listPhoneNumbers: () => api.listPhoneNumbers({ status: 'active' }),

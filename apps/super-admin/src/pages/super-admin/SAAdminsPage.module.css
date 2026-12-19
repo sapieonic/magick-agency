@@ -128,3 +128,11 @@
 .pwToggle:hover {
   color: var(--accent);
 }
+
+/* A note under a form's fields: what happens next (two-step sign-in, SEC40, SEC46). */
+.hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
