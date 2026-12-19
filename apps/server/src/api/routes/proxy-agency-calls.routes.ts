@@ -17,6 +17,7 @@ import {
 } from '../../agency/campaign-call-log.js';
 import { callListenSessions } from './helpers/listen.js';
 import { noStore } from './helpers/no-store.js';
+import { auditRecordingPlayed } from './helpers/recording-played-audit.js';
 
 const log = createChildLogger({ component: 'proxy-agency-calls-routes' });
 
@@ -270,11 +271,19 @@ export function decodeRawErrorBody(body: unknown): unknown {
  * A refusal is decoded, not forwarded as bytes (see {@link decodeRawErrorBody}): the attempt's
  * `call_purged` is load-bearing for the console, and a refusal typed `application/octet-stream`
  * is one no console can parse.
+ *
+ * `served` runs only when bytes go out (the audit row, docs/security.md SEC83): never for a
+ * refusal or a refused pointer.
  */
-function sendRecording(reply: FastifyReply, result: { status: number; headers: Headers; body: unknown }): FastifyReply {
+function sendRecording(
+  reply: FastifyReply,
+  result: { status: number; headers: Headers; body: unknown },
+  served: () => void,
+): FastifyReply {
   if (result.status >= 400) return reply.code(result.status).send(decodeRawErrorBody(result.body));
   const pointer = sendRecordingPointer(reply, result);
   if (pointer) return pointer;
+  served();
   reply.header('Content-Type', result.headers.get('content-type') || 'audio/mpeg');
   const contentLength = result.headers.get('content-length');
   if (contentLength) reply.header('Content-Length', contentLength);
@@ -283,9 +292,9 @@ function sendRecording(reply: FastifyReply, result: { status: number; headers: H
 }
 
 /**
- * The viewer's `Accept`, for a recording read's `callCore` headers: the internal proxy answers a
- * script that names `application/json` with the carrier URL as JSON rather than a redirect
- * (`acceptsJsonRedirect`, docs/carriers.md CR12). Empty when the viewer sent none.
+ * The viewer's `Accept`, passed to a recording read's `callCore`. Empty when the viewer sent none.
+ * (It once chose between a redirect to the carrier's URL and that URL as JSON, CR12; the
+ * recording is now always streamed, docs/security.md SEC81.)
  */
 export function recordingAcceptHeader(request: FastifyRequest): Record<string, string> {
   const accept = request.headers['accept'];
@@ -293,28 +302,22 @@ export function recordingAcceptHeader(request: FastifyRequest): Record<string, s
 }
 
 /**
- * Pass on a recording the internal handler answered with a POINTER rather than bytes: a call on
- * a tenant's own account on a carrier whose recordings are public (CR12) is a 3xx to the
- * carrier's URL, or `200 { redirect_url }` when the viewer asked for JSON. Forwarded as such,
- * `Cache-Control: no-store` (never the audio's hour: the answer must not outlive a revoked
- * credential) and `Vary: Accept`; never dressed as audio, which would play an empty file. Null
- * for any other answer (bytes). A redirect with no `Location` is an upstream error, not audio.
+ * Refuse a recording the internal handler answered with a POINTER rather than bytes: a 3xx, or a
+ * JSON body on a success. The internal proxy streams every recording (docs/security.md SEC81) and
+ * no longer answers either; it used to send a call on a tenant's own VoiceLink account to the
+ * carrier's URL (CR12, superseded). Should one come back, it is never passed on: a 502, logged,
+ * so no viewer is handed a carrier's link. Null for any other answer (bytes).
  */
 export function sendRecordingPointer(
   reply: FastifyReply,
   result: { status: number; headers: Headers; body: unknown },
 ): FastifyReply | null {
-  if (result.status >= 300 && result.status < 400) {
-    const location = result.headers.get('location');
-    if (!location) return reply.code(502).send({ error: 'Upstream Error', message: 'The recording could not be returned.' });
-    return reply.code(result.status).header('Location', location).header('Cache-Control', 'no-store')
-      .header('Vary', 'Accept').send();
-  }
-  if (result.headers.get('content-type')?.includes('application/json')) {
-    return reply.code(result.status).header('Cache-Control', 'no-store').header('Vary', 'Accept')
-      .send(decodeRawErrorBody(result.body));
-  }
-  return null;
+  const pointer = (result.status >= 300 && result.status < 400)
+    || result.headers.get('content-type')?.includes('application/json') === true;
+  if (!pointer) return null;
+  log.error({ status: result.status }, 'A recording read answered with a pointer, not bytes; refused (SEC81)');
+  return reply.code(502).header('Cache-Control', 'no-store')
+    .send({ error: 'Upstream Error', message: 'The recording could not be returned.' });
 }
 
 /** The envelope the internal handler's attempt read answers with. */
@@ -649,7 +652,9 @@ export async function proxyAgencyCallsRoutes(app: FastifyInstance): Promise<void
         headers: recordingAcceptHeader(request),
       });
 
-      return sendRecording(reply, result);
+      return sendRecording(reply, result, () => auditRecordingPlayed(request, result.status, {
+        callType: 'dialler', attemptId: request.params.attemptId, campaignId: request.params.id,
+      }));
     },
   );
 
@@ -740,7 +745,9 @@ export async function proxyAgencyCallsRoutes(app: FastifyInstance): Promise<void
         rawResponse: true,
         headers: recordingAcceptHeader(request),
       });
-      return sendRecording(reply, result);
+      return sendRecording(reply, result, () => auditRecordingPlayed(request, result.status, {
+        callType: 'inbound', inboundCallId: request.params.callId, campaignId: request.params.id,
+      }));
     },
   );
 }

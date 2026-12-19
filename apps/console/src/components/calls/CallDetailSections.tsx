@@ -548,24 +548,20 @@ export function RecordingSection({
 }: {
   callId: string;
   /**
-   * The `recording_url` from the call record. When it's an absolute URL
-   * (`https://…`) the provider serves a public, directly-playable recording
-   * (e.g. VoiceLink/Elision) — the browser plays it as-is, bypassing the
-   * server-side proxy (which our cloud egress may be firewalled from reaching).
-   * Otherwise it's the relative proxy path and we blob-fetch through the API
-   * with auth headers (a carrier whose recordings need our credentials).
+   * The `recording_url` from the call record. Not played or followed: the recording is always
+   * blob-fetched through our own authenticated route (docs/security.md SEC80; an absolute
+   * carrier URL used to be played as-is, a lasting public link to the audio). Kept for callers.
    */
   recordingUrl: string;
   onTimeUpdate?: (currentTime: number) => void;
 }) {
   const { tenantId, accountId } = useTenant();
-  const isDirectUrl = /^https?:\/\//i.test(recordingUrl);
-  const [blobUrl, setBlobUrl] = useState<string | null>(isDirectUrl ? recordingUrl : null);
-  const [loading, setLoading] = useState(!isDirectUrl);
+  void recordingUrl;
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    if (isDirectUrl) return; // Direct URL is played as-is; no proxy fetch needed.
     if (!tenantId || !accountId) return;
     setLoading(true);
     setError(null);
@@ -577,25 +573,15 @@ export function RecordingSection({
     } finally {
       setLoading(false);
     }
-  }, [tenantId, accountId, callId, isDirectUrl]);
+  }, [tenantId, accountId, callId]);
 
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    // Only object URLs created via createObjectURL need revoking; a direct
-    // provider URL is a plain string and must not be revoked.
     return () => {
-      if (blobUrl && !isDirectUrl) URL.revokeObjectURL(blobUrl);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
     };
-  }, [blobUrl, isDirectUrl]);
-
-  // A cross-origin href makes browsers ignore `download` and navigate instead,
-  // which would tear the SPA down to show the audio file. Open a direct provider
-  // link in a new tab; a blob URL is same-origin and downloads in place, so it
-  // keeps the plain in-tab behaviour (and its `download` filename).
-  const downloadTargetProps = isDirectUrl
-    ? ({ target: '_blank', rel: 'noopener noreferrer' } as const)
-    : {};
+  }, [blobUrl]);
 
   return (
     <div className={styles.card}>
@@ -606,7 +592,6 @@ export function RecordingSection({
           <a
             href={blobUrl}
             download={`recording_${callId}.wav`}
-            {...downloadTargetProps}
             className={styles.downloadBtn}
           >
             <Download size={13} />

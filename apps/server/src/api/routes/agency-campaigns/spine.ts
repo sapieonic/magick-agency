@@ -28,7 +28,6 @@ import type { AgencyAttemptRow } from '@magick-agency/contracts/agency';
 import { webrtcCallRepository } from '@magick-agency/db/repositories/agency-call.repository';
 import { formatWebRtcCallResponse } from '../../responses/webrtc-call.response.js';
 import { analysisDelayForRecord } from '../helpers/analysis-delay.js';
-import { isDirectRecordingProvider } from '../../../utils/recording-url-resolver.js';
 import type { WebRtcCallRecord } from '@magick-agency/db/models/agency-call.model';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 // `?cursor=`, shared with the per-agent attempt record (`agency-agents.routes.ts`).
@@ -574,16 +573,9 @@ export async function registerCampaignSpineRoutes(app: FastifyInstance): Promise
           error: 'Not Found', code: 'no_recording', message: 'No recording available for this call',
         });
       }
-      // A direct recording (VoiceLink on the service's own account): signing points
-      // playback at the shared proxy, whose egress is firewalled off from the provider's
-      // recording host — a 502 where the browser could fetch the file itself. Hand back
-      // the raw URL, no expiry (the provider link is the durable resource). The rule
-      // lives in one place, `isDirectRecordingProvider`; a call pinned to a credential is
-      // never direct (CR12): it is signed, and the proxy checks the credential before it
-      // redirects the viewer to the file (`recordingRedirectsToCarrier`).
-      if (isDirectRecordingProvider(found.call.provider, found.call.telephony_credential_id)) {
-        return reply.send({ url: found.call.recording_url, expires_at: null });
-      }
+      // docs/security.md SEC80: always a signed link to our own playback route, never the
+      // carrier's URL (a VoiceLink recording on the service's account used to be handed back
+      // raw, with no expiry: a permanent public link to the audio).
       // Dynamic import keeps the config-loading recording-url module out of this
       // route module's import graph.
       const { signRecordingUrl } = await import('../../../utils/recording-url.js');

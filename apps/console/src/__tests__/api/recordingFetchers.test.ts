@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 /**
- * The three recording fetchers of calls that can be on a tenant's own carrier account (the
- * attempt's, an inbound call's, a soft-phone call's) against the server's two answers
- * (docs/carriers.md CR12): bytes, made into a blob URL as before, or, for a call on a carrier
- * whose recordings are public, `200 { redirect_url }`, which they ask for by naming JSON in
- * `Accept` and hand back as the URL to play, with no blob. The outcome tracking is unchanged.
+ * The three recording fetchers (the attempt's, an inbound call's, a soft-phone call's) against
+ * the server's answer: bytes, made into a blob URL. The server streams every recording and never
+ * answers with a carrier's URL (docs/security.md SEC81); it once sent `200 { redirect_url }` for a
+ * call on a tenant's own VoiceLink account (CR12), which these followed. A JSON 2xx is now never
+ * followed, whatever it names: `unreachable`, no blob. The outcome tracking is unchanged.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -57,20 +57,21 @@ afterEach(() => {
 });
 
 describe.each(FETCHERS)('%s', (_label, run, path) => {
-  it('asks for JSON first in Accept, beside the auth headers', async () => {
+  it('asks for the audio in Accept, beside the auth headers, never JSON', async () => {
     mocks.fetch.mockResolvedValue(response(200, 'audio/mpeg', null));
     await run();
     const [url, init] = mocks.fetch.mock.calls[0]! as [string, RequestInit];
     expect(url).toMatch(path);
     expect((init.headers as Record<string, string>)['Accept']).toBe(RECORDING_FETCH_ACCEPT);
-    expect(RECORDING_FETCH_ACCEPT.startsWith('application/json')).toBe(true);
+    expect(RECORDING_FETCH_ACCEPT.startsWith('audio/')).toBe(true);
+    expect(RECORDING_FETCH_ACCEPT).not.toContain('json');
   });
 
-  it('plays the carrier’s own URL from { redirect_url }, making no blob, and tracks it as ok', async () => {
+  it('never plays a carrier’s URL from { redirect_url } (SEC81): unreachable, no blob', async () => {
     mocks.fetch.mockResolvedValue(response(200, 'application/json; charset=utf-8', { redirect_url: CARRIER_URL }));
-    expect(await run()).toEqual({ status: 'ready', url: CARRIER_URL, mimeType: null });
+    expect(await run()).toEqual({ status: 'unreachable' });
     expect(mocks.createObjectURL).not.toHaveBeenCalled();
-    expect(mocks.track).toHaveBeenCalledWith({ status: 'ok' });
+    expect(mocks.track).toHaveBeenCalledWith({ status: 'unreachable' });
   });
 
   it('still makes a blob of the bytes, with their type', async () => {

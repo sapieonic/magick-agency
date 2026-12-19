@@ -7,9 +7,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
  * sends a first request applies it before anything is sent:
  *
  *  - `fetchWithAllowedRedirects` (hop 0), which both fetches below go through;
- *  - the playback proxy's fetch (`proxyCallRecording`) and its redirect of the viewer to the
- *    carrier (CR12), which sends no request of ours but must not point anywhere the fetch would
- *    not go;
+ *  - the playback proxy's fetch (`proxyCallRecording`), for every carrier: a VoiceLink call
+ *    pinned to a tenant's credential is fetched too, no longer redirected to the carrier (CR12,
+ *    superseded by docs/security.md SEC81);
  *  - the analysis fetch (`fetchRecordingBytes`; the runner hands it the access's check,
  *    `dialer-analysis-runner.test.ts`).
  *
@@ -126,10 +126,9 @@ describe('proxyCallRecording with urlAllowed', () => {
     expect(fetchMock).toHaveBeenCalledWith(GOOD, expect.objectContaining({ headers: { Authorization: 'Basic secret' } }));
   });
 
-  it('the redirect to the carrier (CR12): a URL the check refuses is a 502, not a redirect', async () => {
+  it('a VoiceLink call pinned to a tenant credential (once redirected, CR12) is held to the same check (SEC81)', async () => {
     const fetchMock = vi.fn(async () => ok());
     vi.stubGlobal('fetch', fetchMock);
-    // A VoiceLink call pinned to a tenant credential is redirected, not fetched.
     const r = reply();
     await proxyCallRecording(call(FORGED, 'cred-1', 'voicelink'), { headers: {} } as any, r, resolver(urlAllowed));
     expect(r.sent.code).toBe(502);
@@ -138,8 +137,10 @@ describe('proxyCallRecording with urlAllowed', () => {
 
     const allowed = reply();
     await proxyCallRecording(call(GOOD, 'cred-1', 'voicelink'), { headers: {} } as any, allowed, resolver(urlAllowed));
-    expect(allowed.sent.code).toBe(302);
-    expect(allowed.sent.headers['Location']).toBe(GOOD);
+    expect(allowed.sent.code).toBe(200);
+    expect(allowed.sent.headers['Location']).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((fetchMock.mock.calls[0] as unknown[])[0]).toBe(GOOD);
   });
 });
 

@@ -24,6 +24,7 @@ import {
 } from '../proxy-agency-calls.routes.js';
 import { callListenSessions } from '../helpers/listen.js';
 import { noStore } from '../helpers/no-store.js';
+import { auditRecordingPlayed } from '../helpers/recording-played-audit.js';
 import { createChildLogger } from '@magick-agency/observability';
 import {
   accountMediaGrants,
@@ -220,9 +221,10 @@ export async function registerSoftphoneReadRoutes(app: FastifyInstance): Promise
       headers: { ...recordingAcceptHeader(request), ...(typeof range === 'string' && range.length > 0 ? { range } : {}) },
     });
     if (result.status >= 400) return reply.code(result.status).send(decodeRawErrorBody(result.body));
-    // CR12: the carrier URL itself (a redirect, or JSON when asked), never dressed as audio.
+    // SEC81: bytes only; a pointer to the carrier's URL is never passed on.
     const pointer = sendRecordingPointer(reply, result);
     if (pointer) return pointer;
+    auditRecordingPlayed(request, result.status, { callType: 'soft_phone', manualCallId: request.params.id });
     reply.code(result.status);
     reply.header('Content-Type', result.headers.get('content-type') || 'audio/mpeg');
     const contentLength = result.headers.get('content-length');

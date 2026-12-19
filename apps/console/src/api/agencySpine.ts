@@ -6,7 +6,7 @@ import { buildAuthHeaders } from './authHeaders';
 import { captureApiError } from './error-analytics';
 import { fetchCsvExport, type CsvExport } from './csvExport';
 import { trackAgencyRecordingOutcome } from '../analytics/events';
-import type { RecordingOutcome, RecordingRedirectBody, WebRtcCallRecord } from '../types/webrtc-call';
+import type { RecordingOutcome, WebRtcCallRecord } from '../types/webrtc-call';
 import type {
   AgencyAttempt,
   AgencyAttemptFilters,
@@ -293,32 +293,19 @@ export async function recordingRefusal(res: Response): Promise<RecordingOutcome>
 }
 
 /**
- * The `Accept` every recording fetch sends. Naming JSON first asks the server, for a call on a
- * tenant's own account on a carrier whose recordings are public (docs/carriers.md CR12), for the
- * carrier's URL as `{ redirect_url }` rather than a redirect this `fetch` could not follow (the
- * carrier sends no CORS headers). Any other recording answers with its audio, as before.
+ * The `Accept` every recording fetch sends: the audio. The server streams every recording
+ * through our own routes and never answers with a carrier's URL (docs/security.md SEC81; it once
+ * sent `{ redirect_url }` to a fetch that named JSON first, CR12).
  */
-export const RECORDING_FETCH_ACCEPT = 'application/json, audio/*;q=0.9, */*;q=0.1';
+export const RECORDING_FETCH_ACCEPT = 'audio/*, */*;q=0.1';
 
 /**
- * A recording route's 2xx, as something to play: the carrier's own URL when the server pointed
- * at it (`RecordingRedirectBody`; played by the `<audio>` directly, no blob made, so revoking it
- * as an object URL does nothing), else a blob URL of the bytes. Tracks the outcome as the
- * fetchers always have. A JSON answer with no https `redirect_url` is one we cannot play:
- * `unreachable`, never a blob of the JSON.
+ * A recording route's 2xx, as something to play: a blob URL of the bytes. Tracks the outcome as
+ * the fetchers always have. A JSON answer is never audio and never a URL to follow (SEC81): it is
+ * `unreachable`, never a blob of the JSON, whatever it names.
  */
 export async function readyRecording(res: Response): Promise<RecordingOutcome> {
   if (res.headers.get('content-type')?.includes('application/json')) {
-    let redirectUrl: unknown;
-    try {
-      redirectUrl = ((await res.json()) as Partial<RecordingRedirectBody> | null)?.redirect_url;
-    } catch {
-      // Not the body we know: nothing to play.
-    }
-    if (typeof redirectUrl === 'string' && /^https:\/\//i.test(redirectUrl)) {
-      trackAgencyRecordingOutcome({ status: 'ok' });
-      return { status: 'ready', url: redirectUrl, mimeType: null };
-    }
     trackAgencyRecordingOutcome({ status: 'unreachable' });
     return { status: 'unreachable' };
   }
@@ -334,9 +321,7 @@ export async function readyRecording(res: Response): Promise<RecordingOutcome> {
  * Keyed on the attempt, not the call: the recording is served by the attempt's own
  * route.
  *
- * NOTE: the CALLER owns the object URL on a `ready` outcome and must revoke it. A call on a
- * tenant's own account on a carrier whose recordings are public comes back as the carrier's URL
- * instead ({@link readyRecording}); revoking that is harmless.
+ * NOTE: the CALLER owns the object URL on a `ready` outcome and must revoke it.
  */
 export async function fetchAgencyAttemptRecordingBlobUrl(
   campaignId: string,

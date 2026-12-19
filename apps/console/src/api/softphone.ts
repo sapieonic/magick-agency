@@ -383,8 +383,7 @@ export async function fetchManualCallRecordingBlobUrl(
     if (outcome.status !== 'ready') trackAgencyRecordingOutcome({ status: outcome.status });
     return outcome;
   }
-  // The bytes as a blob URL, or the carrier's own URL for a pinned call on a carrier whose
-  // recordings are public (docs/carriers.md CR12).
+  // The bytes as a blob URL; never a carrier's URL (docs/security.md SEC81).
   return readyRecording(res);
 }
 
