@@ -97,7 +97,6 @@ describe('the analysis prompt (SEC90, SEC92)', () => {
   });
 
   it('leaves the output schema as it was', () => {
-    const schema = buildJsonSchema(cfg) as { schema: { required: string[] } };
-    expect(schema.schema.required).toEqual(['common', 'custom']);
+    expect(buildJsonSchema(cfg).schema['required']).toEqual(['common', 'custom']);
   });
 });
