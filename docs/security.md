@@ -347,6 +347,14 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   describe), `test/unit/agency/campaign-templates-server.test.ts`, console
   `utils/campaignTemplateForm.test.ts`.
 
+- **SEC19e. A dialling policy change and its audit row are one transaction.** The `PUT` reads the
+  values before, upserts and writes `update_dialling_policy` with `writeSuperAdminAudit(…, { client })`
+  in one transaction; this process's cached policy is dropped only after the commit. A row that
+  cannot be written answers 500 and leaves the policy, its cache and the trail as they were. Before
+  this the change committed first and its row was written after, so a failed row left a change no
+  trail recorded (SEC105). _Where:_ `api/routes/super-admin/dialling-policy.ts`. _Tests:_
+  `test/integration/api/super-admin-dialling-policy.test.ts` ("a failed audit write leaves no change").
+
 Open with Manas: whether a contact's outcome-granted hours override should also need a
 supervisor (SEC13 keeps it, inside the ceiling).
 

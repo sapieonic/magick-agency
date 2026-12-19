@@ -26,6 +26,8 @@ import {
   type TenantDiallingPolicyRow,
 } from '@magick-agency/db/repositories/tenant-dialling-policy.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
+import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { createChildLogger } from '@magick-agency/observability';
 import { AGENCY_ABSOLUTE_CALLING_BOUND } from '@magick-agency/contracts/agency';
 import { canonicalUuidOrNull } from '../../../utils/uuid.js';
@@ -110,8 +112,8 @@ export async function registerSuperAdminDiallingPolicyRoutes(authApp: FastifyIns
   /**
    * PUT /super-admin/tenants/:id/dialling-policy — `UpdateTenantDiallingPolicyBody`; 200 with the
    * policy as stored. Audited (`update_dialling_policy`) with the values before and after and the
-   * reason; this process's cached policy for the tenant is dropped at once, any other process's
-   * within its 30 s cache.
+   * reason, in the change's transaction (SEC19e); this process's cached policy for the tenant is
+   * dropped once it commits, any other process's within its 30 s cache.
    */
   authApp.put('/tenants/:id/dialling-policy', async (request: IdRequest, reply: FastifyReply) => {
     const id = await liveTenantIdOr404(request, reply);
@@ -136,19 +138,25 @@ export async function registerSuperAdminDiallingPolicyRoutes(authApp: FastifyIns
         ? { max_abandonment_ceiling_pct: change.max_abandonment_ceiling_pct }
         : {}),
     };
-    const before = bodyOf(id, await tenantDiallingPolicyRepository.findByTenant(id));
-    const row = await tenantDiallingPolicyRepository.upsert(id, patch, request.superAdmin!.id);
+    // The change and its audit row in one transaction (SEC19e): a row that cannot be written
+    // leaves the policy as it was. The cache is dropped only after the commit, so no read in
+    // between can cache a change that is then rolled back.
+    const after = await withTransaction(async (client) => {
+      const before = bodyOf(id, await tenantDiallingPolicyRepository.findByTenant(id, client));
+      const row = await tenantDiallingPolicyRepository.upsert(id, patch, request.superAdmin!.id, client);
+      const stored = bodyOf(id, row);
+      await writeSuperAdminAudit({
+        admin_id: request.superAdmin!.id,
+        admin_email: request.superAdmin!.email,
+        action: 'update_dialling_policy',
+        resource_type: 'tenant',
+        resource_id: id,
+        details: { tenant_id: id, reason, before: before.overrides, after: stored.overrides },
+      }, { client });
+      return stored;
+    }, { pool: getPool() });
     getDiallingPolicyService().invalidate(id);
-    const after = bodyOf(id, row);
     log.info({ tenantId: id, adminId: request.superAdmin!.id, changed: Object.keys(patch) }, 'Tenant dialling policy changed');
-    await writeSuperAdminAudit({
-      admin_id: request.superAdmin!.id,
-      admin_email: request.superAdmin!.email,
-      action: 'update_dialling_policy',
-      resource_type: 'tenant',
-      resource_id: id,
-      details: { tenant_id: id, reason, before: before.overrides, after: after.overrides },
-    });
     return reply.send(after);
   });
 }
