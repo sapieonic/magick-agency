@@ -24,6 +24,7 @@ import type { AgencyCallSettingsResponse, AgencyCallSettingsRouteRef } from '../
 import { AGENCY_CALL_SETTINGS_UNFILED_DAYS } from '../../types/call-settings';
 import { unfiledCallsPath } from '../../utils/agency/callLog';
 import { useSettingsNav } from './useSettingsNav';
+import { CallingWindowSection } from './CallingWindowSection';
 import styles from './CallsSettingsPage.module.css';
 
 /**
@@ -34,6 +35,9 @@ import styles from './CallsSettingsPage.module.css';
  *
  * `agency.calls.manage` (account admin). The setting is enforced by the server on every dial and
  * every inbound outcome; this page only turns it on and off.
+ *
+ * Below it, the account's calling hours for calls with no campaign (`CallingWindowSection`,
+ * docs/security.md SEC13, SEC19c), held inside the organisation's calling ceiling.
  */
 export default function CallsSettingsPage() {
   const { tenantId, accountId } = useTenant();
@@ -257,6 +261,8 @@ export default function CallsSettingsPage() {
           </>
         ) : null}
       </p>
+
+      <CallingWindowSection data={data} tenantId={tenantId!} accountId={accountId!} onSaved={setData} />
     </div>
   );
 }

@@ -75,6 +75,7 @@ type CampaignScopedAuditAction = Exclude<
   | 'agency_softphone_settings.updated'
   // The account's call settings are account-wide too (docs/call-log.md §5).
   | 'agency_call_settings.updated'
+  | 'agency_call_settings.calling_window_updated'
   // The account's MagickVoice link is account-wide too (docs/integrations.md §2).
   | 'agency_integration.connected'
   | 'agency_integration.checked'

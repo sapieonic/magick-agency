@@ -86,6 +86,7 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   ['DELETE /proxy/agency/integrations/magickvoice/signing-secret', 'clear the events signing secret'],
   // ── Settings ──
   ['PUT /proxy/agency/call-settings', 'change the account\'s call settings'],
+  ['PUT /proxy/agency/call-settings/calling-window', 'change the account\'s calling hours for calls with no campaign (SEC19c)'],
   ['PUT /proxy/agency/softphone/settings', 'change the soft phone\'s settings'],
   // ── DNC page (the DNC of a call in progress is allowed through its wrap-up route) ──
   ['POST /dnc', 'add numbers to the DNC list from the DNC page'],

@@ -280,9 +280,36 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   `editableScaleMaxPct`), `utils/campaignSetup/hoursPresets.ts` (`ceilingNote`). Closes the open
   item that the console offered at most 10% where a super admin raised the maximum.
 
+- **SEC19c. An account admin sets the account's calling window, held inside the ceiling.**
+  `PUT /proxy/agency/call-settings/calling-window` (`agency.calls.manage`, the permission of the
+  rest of Settings › Calls) writes SEC13's window for calls filed under no campaign: start and end
+  (`HH:MM`, `24:00` for midnight, start ≠ end, overnight allowed), the days (ISO 1–7, at least one,
+  each once) and the time zone used when the customer's is not known (a full IANA name). Judged
+  against the organisation's ceiling, read through the reader (fails closed): hours **wholly
+  outside** it are refused 400 on `end`, naming the ceiling ("These hours are all outside your
+  organisation's calling hours, 9:00 AM to 9:00 PM …"), because no untagged call could ever be
+  placed; hours **partly outside** it are saved as typed and clipped at dial time, as a campaign's
+  are (SEC11), and the screen says those hours are not used. Refusing the partial case would
+  make every account's window break the day a super admin narrows the ceiling; accepting the
+  wholly-outside one would save a window that silently never opens. The write takes the account's
+  call-settings lock and writes `agency_call_settings.calling_window_updated` (before, after and
+  the ceiling judged against) in the same transaction (SEC104; it joins
+  `CRITICAL_PLATFORM_AUDIT_ACTIONS`), and only when the window changed. Not on the tenant-access
+  write allow-list: a settings change waits while the tenant is on hold. `GET` and `PUT
+  /call-settings` now answer the window (`settings.calling_window`, the default 00:00–24:00 every
+  day, Asia/Kolkata, when the account has no row) and the organisation's ceiling
+  (`calling_ceiling`). The console's Settings › Calls has the section "Calling hours for calls with
+  no campaign": "Any time within your organisation's calling hours" (00:00–24:00) or "Only between
+  these hours" (starting from the ceiling), the day pills and the time zone, with the ceiling named
+  above, the clipped note, and the wholly-outside finding before anything is sent. _Where:_
+  `proxy-agency-call-settings.routes.ts` (`windowMeetsCeiling`),
+  `AgencyCallSettingsRepository.setCallingWindowAudited`, console
+  `pages/settings/CallingWindowSection.tsx`, `utils/callSettings/accountCallingWindow.ts`.
+  _Tests:_ `test/integration/api/call-settings.test.ts` (SEC19c's describe), console
+  `pages/CallsSettingsPage.test.tsx`. Closes the open item that the window had no settings screen.
+
 Open with Manas: whether a contact's outcome-granted hours override should also need a
-supervisor (SEC13 keeps it, inside the ceiling); and an account's own calling window is
-stored and enforced (SEC13) but has no settings screen yet, so it is all day until one is built.
+supervisor (SEC13 keeps it, inside the ceiling).
 
 ## §2 Sign-in, sessions and offboarding (SEC20–SEC39)
 
@@ -791,7 +818,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 
 | ID | Ruling |
 |---|---|
-| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden` and `customer_data.erased` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes and the erasure do this; a critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
+| SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased` and (SEC19c) `agency_call_settings.calling_window_updated` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes and the erasure do this; a critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
 | SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs

@@ -71,6 +71,7 @@ describe('audit buffers spill instead of dropping (SEC104)', () => {
 
   it('names the security-critical actions', () => {
     expect([...CRITICAL_PLATFORM_AUDIT_ACTIONS].sort()).toEqual([
+      'agency_call_settings.calling_window_updated',
       'agency_manual_call.dnc_overridden', 'agency_manual_call.hours_overridden',
       'customer_data.erased', 'dnc_entry.created', 'dnc_entry.deleted',
     ]);
