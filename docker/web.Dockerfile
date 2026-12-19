@@ -7,7 +7,8 @@
 # console when CONSOLE_API_BASE_URL is set (below), and both own the root path, so each gets its
 # own nginx server block (docker/nginx.conf): the console on :8080, the
 # super-admin on :8081. nginx 1.27.3+ is required for `server ... resolve` in
-# the upstream (re-resolving the server container's address at run time).
+# the upstream (re-resolving the server container's address at run time); the
+# image is the stable branch, pinned by digest (docs/security.md SEC73).
 #
 # VITE_* values are inlined into the bundles at BUILD time, so they are build
 # args, not runtime environment. None of them is a secret (Firebase web config
@@ -62,8 +63,22 @@ RUN case "$CONSOLE_API_BASE_URL" in \
  && { (VITE_API_BASE_URL="$CONSOLE_API_BASE_URL" pnpm --filter @magick-agency/console build) & c=$!; \
       pnpm --filter @magick-agency/super-admin build && wait $c; }
 
-FROM nginx:1.27-alpine
+# Each UI's security headers, from what was just built (docs/security.md SEC60–SEC65): the CSP
+# carries the hashes of the inline scripts in each built index.html and the hosts above (Firebase's
+# auth domain, PostHog's host when a key is set, the console's API origin), plus the hosts a
+# carrier recording plays from in the browser. VOICELINK_RECORDING_HOSTS is the server's own
+# setting (docker/.env), which the compose file passes here; unset = VoiceLink's own host. A value
+# that is not a bare hostname fails the build.
+ARG VOICELINK_RECORDING_HOSTS=recording.app.voicelink.co.in
+COPY docker/web-headers.mjs docker/
+RUN node docker/web-headers.mjs --console apps/console/dist --super-admin apps/super-admin/dist --out /repo/web-headers
+
+# nginx's stable branch, pinned by the multi-arch index digest of 1.30-alpine (looked up
+# 2026-12-19: nginx 1.30.9). Bump the tag and the digest together.
+FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
+COPY docker/nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY --from=web-builder /repo/web-headers/console-headers.conf /repo/web-headers/super-admin-headers.conf /etc/nginx/snippets/
 # The image's entrypoint runs /docker-entrypoint.d/*.sh before nginx starts: this one writes
 # the Universal Links / App Links files from MOBILE_* env (see the script's header).
 COPY docker/mobile-app-links.sh /docker-entrypoint.d/40-mobile-app-links.sh

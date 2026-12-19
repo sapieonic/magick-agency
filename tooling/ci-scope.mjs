@@ -83,6 +83,8 @@ export const SERVER_REPO_GUARDS = [
   'test/unit/api/agency-route-table.test.ts',
   'test/unit/deploy/production-packaging.test.ts',
   'test/unit/deploy/mobile-app-links.test.ts',
+  // The web edge: nginx's headers and log, the header generator, the console's avatar hosts.
+  'test/unit/deploy/web-edge.test.ts',
   'test/unit/audio/decoder-toolchain-packaging.test.ts',
 ];
 
