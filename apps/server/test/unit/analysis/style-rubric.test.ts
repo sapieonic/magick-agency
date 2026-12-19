@@ -6,6 +6,7 @@ import { buildAnalysisPrompt, buildJsonSchema, transcriptWindowStart } from '../
 import { readCallStyle } from '../../../src/analysis/style-reading.js';
 import { STYLE_V1_CITED_ITEMS, styleRubric } from '../../../src/analysis/style-rubric.js';
 import { toAnalysisEntries } from '../../../src/core/dialer-analysis-runner.js';
+import { closeTag, openTag, UNTRUSTED_BLOCKS, UNTRUSTED_TRANSCRIPT_RULE } from '../../../src/analysis/untrusted-content.js';
 
 /*
  * The talking style checklist on the analysis request (docs/talking-style.md §10.3, TS22, TS34).
@@ -24,6 +25,23 @@ const log: ConversationEntry[] = [
 const cfg = { custom_dimensions: [{ key: 'paid', type: 'boolean' as const, description: 'Customer says they paid' }] };
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
+/*
+ * The prompt injection hardening (docs/security.md SEC90–SEC92) changed every analysis request on
+ * purpose: the rule that the transcript is data heads the system prompt, and the transcript sits
+ * between its delimiters. Taking exactly those two away gives the request as it was, so the hashes
+ * keep guarding what they guarded: without a checklist, nothing else differs. (This sample's turns
+ * hold no line break and no delimiter, so neutralising them changes nothing.)
+ */
+function withoutSecHardening(prompt: { systemPrompt: string; userPrompt: string }): { system: string; user: string } {
+  const rule = `${UNTRUSTED_TRANSCRIPT_RULE}\n\n`;
+  expect(prompt.systemPrompt.startsWith(rule)).toBe(true);
+  const open = `${openTag(UNTRUSTED_BLOCKS.transcript)}\n`;
+  const close = `\n${closeTag(UNTRUSTED_BLOCKS.transcript)}`;
+  expect(prompt.userPrompt).toContain(open);
+  expect(prompt.userPrompt).toContain(close);
+  return { system: prompt.systemPrompt.slice(rule.length), user: prompt.userPrompt.replace(open, '').replace(close, '') };
+}
+
 const BEFORE = {
   system: '364a2fdf4f277141a6a0ac1c92ce19541876d80d68b6c6b4be1708f4b377b91f',
   user: 'f25765edaa8d5abd542bbae287e210b3cdbe4b52af0699ee416953d59d0d089a',
@@ -39,14 +57,14 @@ describe('without a checklist the request is what it was before talking style (t
       ? buildAnalysisPrompt(log, cfg, 200, 'Collections call')
       : buildAnalysisPrompt(log, cfg, 200, 'Collections call', { styleRubricVersion: version });
     const schema = version === undefined ? buildJsonSchema(cfg) : buildJsonSchema(cfg, { styleRubricVersion: version });
-    expect(sha(prompt.systemPrompt)).toBe(BEFORE.system);
-    expect(sha(prompt.userPrompt)).toBe(BEFORE.user);
+    expect(sha(withoutSecHardening(prompt).system)).toBe(BEFORE.system);
+    expect(sha(withoutSecHardening(prompt).user)).toBe(BEFORE.user);
     expect(sha(JSON.stringify(schema))).toBe(BEFORE.schema);
   });
 
   it('a version this build has no checklist for asks for none', () => {
     expect(styleRubric(999)).toBeNull();
-    expect(sha(buildAnalysisPrompt(log, cfg, 200, 'Collections call', { styleRubricVersion: 999 }).systemPrompt)).toBe(BEFORE.system);
+    expect(sha(withoutSecHardening(buildAnalysisPrompt(log, cfg, 200, 'Collections call', { styleRubricVersion: 999 })).system)).toBe(BEFORE.system);
     expect(sha(JSON.stringify(buildJsonSchema(cfg, { styleRubricVersion: 999 })))).toBe(BEFORE.schema);
   });
 });
