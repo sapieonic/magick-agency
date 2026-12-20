@@ -5,6 +5,8 @@ import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
 import { hasPermission } from '@magick-agency/contracts/rbac';
 import { removeUserMembership, signOutMemberEverywhere } from '../../api/users';
+import { SIGN_OUT_SEATS_OUTSIDE_REACH } from '@magick-agency/contracts/api/platform/auth';
+import { errorCode } from '../../utils/agencyErrors';
 import { formatRelativeTime } from '@magick-agency/web-ui/format';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
@@ -128,6 +130,15 @@ export function removalConsequence(orgWide: boolean): string {
     : 'They will lose access to this account. Their access to other accounts does not change.';
 }
 
+/**
+ * Why an admin cannot sign this member out (SEC22a): they also work in an organisation or account
+ * the admin does not manage, and a sign-out reaches every organisation.
+ */
+export function signOutOutsideReach(who: string): string {
+  return `You cannot sign ${who} out of all devices: they also work in an organisation or account that you do not manage. `
+    + 'They can sign themselves out of all devices from their profile menu.';
+}
+
 export default function TeamPage() {
   const { tenantId, accountId, role, organisationRole, accounts } = useTenant();
   /* The seat Remove and Sign out are judged on (SEC26): the organisation-wide one when it may
@@ -191,7 +202,9 @@ export default function TeamPage() {
       setActionError(null);
       setNotice(`${who} has been signed out on every device. They can sign in again.`);
     } catch (err) {
-      setActionError(`Could not sign ${who} out: ${errorMessage(err, 'the request failed')}`);
+      setActionError(errorCode(err) === SIGN_OUT_SEATS_OUTSIDE_REACH
+        ? signOutOutsideReach(who)
+        : `Could not sign ${who} out: ${errorMessage(err, 'the request failed')}`);
     } finally {
       setConfirmSignOut(null);
       setSigningOut(false);
@@ -420,7 +433,7 @@ export default function TeamPage() {
       <ConfirmDialog
         open={!!confirmSignOut}
         title="Sign out of all devices"
-        message={`Sign ${confirmSignOut ? memberName(confirmSignOut) : ''} out on every device, in every organisation? Their access does not change: they can sign in again straight away.`}
+        message={`Sign ${confirmSignOut ? memberName(confirmSignOut) : ''} out on every device? Their access does not change: they can sign in again straight away.`}
         confirmLabel={signingOut ? 'Signing out...' : 'Sign out'}
         onConfirm={handleSignOut}
         onCancel={() => setConfirmSignOut(null)}

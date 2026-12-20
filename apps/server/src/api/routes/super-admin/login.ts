@@ -11,9 +11,16 @@
  * admin, a wrong password, a wrong or replayed code, a spent recovery code) answers the one 401
  * {@link SIGN_IN_FAILED}, and an unknown email still runs a bcrypt compare (SEC44). Each counts
  * toward the per-address lockout (SEC45); a store outage answers 503, never an unguarded sign-in.
+ *
+ * The second step's write (the enrolment, a spent recovery code, the TOTP step recorded as used)
+ * and its audit row are one transaction (SEC105): a row that cannot be written answers 500 and
+ * spends nothing, so the admin tries the same step again.
  */
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import type { PoolClient } from 'pg';
 import bcrypt from 'bcryptjs';
+import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { config } from '../../../config/index.js';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
 import type { SuperAdminRecord } from '@magick-agency/db/models/super-admin.model';
@@ -109,10 +116,34 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
     return reply.code(401).send(SIGN_IN_FAILED);
   };
 
-  /** Both steps passed: clear the count, audit, sign the session. */
+  /**
+   * The second step's write and its audit row in one transaction (SEC105): `write` runs on the
+   * transaction's client and answers null when it found nothing to change (a replay, a moved
+   * enrolment), which rolls back and writes no row. A row that cannot be written throws (500) and
+   * rolls the write back with it: no enrolment whose recovery codes nobody was shown, no recovery
+   * code or TOTP step spent on a sign-in that did not complete.
+   */
+  const writeAudited = async <T>(
+    admin: Admin,
+    write: (client: PoolClient) => Promise<T | null>,
+    audit: (value: T) => { action: string; details: Record<string, unknown> },
+  ): Promise<T | null> => withTransaction(async (client, tx) => {
+    const value = await write(client);
+    if (value === null) {
+      await tx.rollback();
+      return null;
+    }
+    const { action, details } = audit(value);
+    await writeSuperAdminAudit({
+      admin_id: admin.id, admin_email: admin.email,
+      action, resource_type: 'super_admin', resource_id: admin.id, details,
+    }, { client });
+    return value;
+  }, { pool: getPool() });
+
+  /** Both steps passed and the sign-in is written and audited: clear the count, sign the session. */
   const signedIn = async (
-    secret: string, admin: Admin, tokenVersion: number, reply: FastifyReply,
-    audit: { action: string; details: Record<string, unknown> }, extra: Record<string, unknown> = {},
+    secret: string, admin: Admin, tokenVersion: number, reply: FastifyReply, extra: Record<string, unknown> = {},
   ): Promise<FastifyReply> => {
     try {
       await guard.succeed(admin.email);
@@ -120,12 +151,6 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
       // The sign-in is complete; a count left behind lapses with its window.
       log.warn({ err, adminId: admin.id }, 'Super-admin sign-in: could not clear the failure count');
     }
-    // Awaited (SEC105): a sign-in that cannot be audited is not completed (the writer answers 500
-    // and keeps the entry in its ERROR log line).
-    await writeSuperAdminAudit({
-      admin_id: admin.id, admin_email: admin.email,
-      action: audit.action, resource_type: 'super_admin', resource_id: admin.id, details: audit.details,
-    });
     const at = Math.floor(now() / 1000);
     const session = signSession(secret, { id: admin.id, email: admin.email, token_version: tokenVersion }, at, at);
     return reply.header('cache-control', 'no-store').send({
@@ -284,12 +309,12 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
     if (step === null) return failed(admin.email, reply, 'wrong_enrol_code', admin.id);
 
     const recovery = generateRecoveryCodes();
-    const version = await superAdminRepository.confirmMfa(admin.id, state.secret_version, step, recovery.hashes);
+    const version = await writeAudited(admin,
+      (client) => superAdminRepository.confirmMfa(admin.id, state.secret_version, step, recovery.hashes, client),
+      () => ({ action: 'mfa_enrol', details: { method: 'totp' } }));
     if (version === null) return failed(admin.email, reply, 'enrol_moved_or_replayed', admin.id);
 
-    return signedIn(secret, admin, version, reply,
-      { action: 'mfa_enrol', details: { method: 'totp' } },
-      { recovery_codes: recovery.codes });
+    return signedIn(secret, admin, version, reply, { recovery_codes: recovery.codes });
   });
 
   /**
@@ -312,12 +337,14 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
 
     if (parsed.data.recovery_code !== undefined) {
       const normalised = normaliseRecoveryCode(parsed.data.recovery_code);
-      const remaining = normalised ? await superAdminRepository.useRecoveryCode(admin.id, hashRecoveryCode(normalised)) : null;
+      const remaining = normalised
+        ? await writeAudited(admin,
+          (client) => superAdminRepository.useRecoveryCode(admin.id, hashRecoveryCode(normalised), client),
+          (left) => ({ action: 'sign_in', details: { method: 'recovery_code', recovery_codes_left: left } }))
+        : null;
       if (remaining === null) return failed(admin.email, reply, 'wrong_recovery_code', admin.id);
       log.warn({ adminId: admin.id, remaining }, 'Super-admin signed in with a recovery code');
-      return signedIn(secret, admin, admin.token_version, reply,
-        { action: 'sign_in', details: { method: 'recovery_code', recovery_codes_left: remaining } },
-        { recovery_codes_left: remaining });
+      return signedIn(secret, admin, admin.token_version, reply, { recovery_codes_left: remaining });
     }
 
     const key = await openSecret(admin, state, reply);
@@ -326,10 +353,11 @@ export async function registerSuperAdminLoginRoute(app: FastifyInstance, deps: S
     key.fill(0);
     if (step === null) return failed(admin.email, reply, 'wrong_code', admin.id);
     // The replay guard (SEC41): the step must be later than the last one used, set atomically.
-    if (!(await superAdminRepository.acceptTotpStep(admin.id, step))) {
-      return failed(admin.email, reply, 'replayed_code', admin.id);
-    }
-    return signedIn(secret, admin, admin.token_version, reply, { action: 'sign_in', details: { method: 'totp' } });
+    const accepted = await writeAudited(admin,
+      async (client) => ((await superAdminRepository.acceptTotpStep(admin.id, step, client)) ? true : null),
+      () => ({ action: 'sign_in', details: { method: 'totp' } }));
+    if (accepted === null) return failed(admin.email, reply, 'replayed_code', admin.id);
+    return signedIn(secret, admin, admin.token_version, reply);
   });
 }
 

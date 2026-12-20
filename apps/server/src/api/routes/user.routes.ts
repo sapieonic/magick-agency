@@ -33,7 +33,7 @@ import { auditRepository } from '@magick-agency/db/repositories/platform/audit.r
 import type { PlatformCreateAuditLogInput } from '../../audit/platform/audit-logger.js';
 import { invalidateUserCacheForRevocation } from '../../auth/session.middleware.js';
 import { isUuid } from '../../utils/uuid.js';
-import type { SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
+import { SIGN_OUT_SEATS_OUTSIDE_REACH, type SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
 
 const log = createChildLogger({ component: 'user-routes' });
 
@@ -756,8 +756,12 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
    * POST /users/:id/sign-out-everywhere — an admin signs a person they manage out of every device
    * (SEC22): every sign-in that began until now is refused (`session_revoked`), in every organisation
    * (a sign-in is the person's, not the organisation's). The person keeps their seats and signs in
-   * again. The same reach as Remove: the caller holds `user.remove`, sees at least one active seat of
-   * the person (account-scoped callers: in their own account) and outranks every one of them.
+   * again. Remove's permission and reach: the caller holds `user.remove`, sees at least one active
+   * seat of the person (account-scoped callers: in their own account) and outranks every one of
+   * them. And, because the sign-out reaches every organisation, the person holds no seat the caller
+   * does not manage (SEC22a): none in another organisation, none (account-scoped callers) in another
+   * account of this one. Otherwise 403 `seats_outside_reach`: an admin of one organisation cannot
+   * keep the owner of another signed out of it. The person can sign themselves out.
    *
    * Allowed on an organisation on hold (`write-allow-list.ts`): it takes access away and writes no
    * organisation data, as a departing employee's sign-in must be endable whatever the account's
@@ -786,10 +790,13 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     if (request.user?.id === targetUserId || seats.some((m) => !canManageExistingRole(caller.role, m.role))) {
       return reply.code(403).send({ error: 'Forbidden', message: 'Cannot manage a user with a role equal to or above your own' });
     }
-    // The revocation and its audit row in one transaction (SEC34, SEC104): both or neither. Filed
-    // in the caller's organisation, which the row names again with the caller's account, since the
-    // sign-out reaches the person's other organisations too.
+    // The reach check (SEC22a), the revocation and its audit row in one transaction (SEC34, SEC104):
+    // both or neither. Filed in the caller's organisation, which the row names again with the
+    // caller's account.
     const revoked = await withTransaction(async (client) => {
+      if (await membershipRepository.hasActiveSeatOutside(targetUserId, request.tenantId!, callerAccountId, client)) {
+        return 'outside_reach' as const;
+      }
       const row = await userRepository.revokeSessions(targetUserId, client);
       if (!row) return null;
       await platformAuditLogger.logInTransaction(client, {
@@ -808,6 +815,13 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       });
       return row;
     }, { pool: getPool() });
+    if (revoked === 'outside_reach') {
+      return reply.code(403).send({
+        error: 'Forbidden',
+        code: SIGN_OUT_SEATS_OUTSIDE_REACH,
+        message: 'This person also works in an organisation or account that you do not manage, so you cannot sign them out of all devices. They can sign themselves out of all devices from their profile menu.',
+      });
+    }
     if (!revoked) {
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }

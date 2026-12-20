@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import { withTransaction } from '../utils/transaction.js';
 import type {
@@ -174,9 +175,13 @@ export class SuperAdminRepository {
    * Confirms the pending secret sealed under `secretVersion` with a code of time step `step`, in one
    * transaction: enabled, the step recorded as used, the token version bumped, and the recovery
    * codes replaced by `recoveryCodeHashes`. Returns the new token version, or null when the
-   * enrolment moved (already confirmed, re-sealed, or the step was already used).
+   * enrolment moved (already confirmed, re-sealed, or the step was already used): nothing is
+   * written then. `client` joins the caller's transaction, so the sign-in's audit row commits with
+   * the enrolment (SEC105).
    */
-  async confirmMfa(id: string, secretVersion: number, step: number, recoveryCodeHashes: readonly string[]): Promise<number | null> {
+  async confirmMfa(
+    id: string, secretVersion: number, step: number, recoveryCodeHashes: readonly string[], client?: PoolClient,
+  ): Promise<number | null> {
     return withTransaction(async (client, tx) => {
       const updated = await client.query<{ token_version: number }>(
         `UPDATE super_admins
@@ -199,16 +204,16 @@ export class SuperAdminRepository {
         [id, recoveryCodeHashes],
       );
       return updated.rows[0]!.token_version;
-    }, { pool: getPool() });
+    }, { pool: getPool(), client });
   }
 
   /**
    * Records `step` as the last TOTP step used, only when it is later than the one recorded and the
-   * admin is enrolled: an atomic replay guard (SEC41). False = a replay, or not enrolled.
+   * admin is enrolled: an atomic replay guard (SEC41). False = a replay, or not enrolled. `client`
+   * joins the caller's transaction (the sign-in's audit row, SEC105).
    */
-  async acceptTotpStep(id: string, step: number): Promise<boolean> {
-    const pool = getPool();
-    const result = await pool.query(
+  async acceptTotpStep(id: string, step: number, client?: Pick<PoolClient, 'query'>): Promise<boolean> {
+    const result = await (client ?? getPool()).query(
       `UPDATE super_admins SET mfa_last_used_step = $2
         WHERE id = $1 AND mfa_enabled_at IS NOT NULL
           AND (mfa_last_used_step IS NULL OR mfa_last_used_step < $2)`,
@@ -219,11 +224,11 @@ export class SuperAdminRepository {
 
   /**
    * Spends one recovery code (SEC43): marks the unused row with this hash used. Returns how many
-   * unused codes remain, or null when no unused code matched.
+   * unused codes remain, or null when no unused code matched. `client` joins the caller's
+   * transaction (the sign-in's audit row, SEC105).
    */
-  async useRecoveryCode(id: string, codeHash: string): Promise<number | null> {
-    const pool = getPool();
-    const result = await pool.query<{ remaining: number }>(
+  async useRecoveryCode(id: string, codeHash: string, client?: Pick<PoolClient, 'query'>): Promise<number | null> {
+    const result = await (client ?? getPool()).query<{ remaining: number }>(
       `WITH spent AS (
          UPDATE super_admin_recovery_codes SET used_at = NOW()
           WHERE admin_id = $1 AND code_hash = $2 AND used_at IS NULL

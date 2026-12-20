@@ -491,7 +491,7 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
 - **SEC22. Sign out of all devices.** `POST /auth/sign-out-everywhere`: anyone signed in, for
   themselves (not tenant-scoped). `POST /users/:id/sign-out-everywhere`: an admin, for a person
   they manage, with Remove's permission (`user.remove`) and reach (a seat of theirs in the caller's
-  reach, every one of them below the caller; not oneself). Both answer `{ signed_out_at }`, or 503
+  reach, every one of them below the caller; not oneself), and no seat outside it (SEC22a). Both answer `{ signed_out_at }`, or 503
   `cache_invalidation_failed` when the cached user row could not be dropped (re-sending records a
   later instant). The admin's is audited (`user.signed_out_everywhere`) and is on the tenant-access
   write allow-list: it takes access away and writes no organisation data, and a departing
@@ -500,6 +500,27 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   seats and signs in again. Where: `auth.routes.ts`, `user.routes.ts`,
   `tenant-access/write-allow-list.ts`, `apps/console/src/components/layout/ProfileMenu.tsx`,
   `apps/console/src/pages/team/TeamPage.tsx`.
+- **SEC22a. An admin signs out only a person whose every seat they manage.** A sign-out sets the
+  person's `users.sessions_revoked_at`, which ends their sign-ins in every organisation, so Remove's
+  reach was not enough: an admin who outranked a person's seat in one organisation could keep that
+  person signed out of another where they are the owner, again and again. `POST
+  /users/:id/sign-out-everywhere` now also refuses, 403 `seats_outside_reach`
+  (`SIGN_OUT_SEATS_OUTSIDE_REACH`), when the person holds an active seat in another organisation
+  or, for an account-scoped caller, in this organisation outside the caller's account (an
+  organisation-wide seat included): "This person also works in an organisation or account that
+  you do not manage, so you cannot sign them out of all devices. They can sign themselves out of
+  all devices from their profile menu." The check runs in the revocation's transaction
+  (`membershipRepository.hasActiveSeatOutside`); a removed seat does not count. The Team page says
+  the same with the member's name, and its confirmation no longer says "in every organisation".
+  Unchanged: the self-service route, and Remove, a super-admin's removal and an access save, which
+  already end sign-ins only when the person is left with no active seat anywhere
+  (`revokeSignInsIfSeatless`, SEC21, SEC33); deactivating the user row (`userRepository.update`) is
+  called by no route with a status. The agent app does not offer signing another person out. There
+  is no super-admin route to sign a person out of all devices. Where: `user.routes.ts`,
+  `packages/db/src/repositories/membership.repository.ts`,
+  `packages/contracts/src/api/platform/auth.ts`, `apps/console/src/pages/team/TeamPage.tsx`. Tests:
+  `test/unit/api/routes/user.routes.test.ts`, `test/integration/api/user.routes.test.ts`,
+  `apps/console/src/__tests__/pages/TeamPage.removeAndSignOut.test.tsx`.
 - **SEC23. The revocation rule.** A sign-in is refused when its token's `auth_time` (whole seconds,
   unmoved by token refreshes) is at or before `sessions_revoked_at` floored to the second, or when
   the token has no `auth_time` and a revocation is recorded. Refused 401
@@ -667,13 +688,9 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
     `platformAuditLogger.logInTransaction` in the revocation's own transaction (a critical action,
     SEC104): a row that cannot be written answers 500 and nothing is revoked or ended. It is filed
     in the caller's organisation and names it again in `details` with the caller's account
-    (`actor_tenant_id`, `actor_account_id`, null for an organisation-wide seat), since the sign-out
-    reaches the person's other organisations too.
-  - _Known limits._ Who may sign whom out is unchanged (SEC22): an admin of one organisation signs
-    a person out of every organisation they work in, stations and listens included, and the other
-    organisations' admins see no row of their own (the person sees the sign-in page). A nuisance,
-    not a breach: the person signs in again and keeps every seat. Whether that reach should be
-    narrowed is for Manas. A failed notification is caught by the presence renewal (about every
+    (`actor_tenant_id`, `actor_account_id`, null for an organisation-wide seat).
+  - _Known limits._ An admin may sign out only a person whose every seat they manage (SEC22a), so
+    the sign-out no longer reaches another organisation. A failed notification is caught by the presence renewal (about every
     10 s) and the listens' periodic re-check.
 
   Where: `apps/server/src/rbac/membership-changed.ts` (`signInsRevoked`),
@@ -1108,7 +1125,7 @@ values in logs). Product ruling SEC-C. The code: `apps/server/src/maintenance/` 
 | ID | Ruling |
 |---|---|
 | SEC104 | **Security-critical audit rows are written with the change they record.** `dnc_entry.created`, `dnc_entry.deleted`, `agency_manual_call.dnc_overridden`, `agency_manual_call.hours_overridden`, `customer_data.erased`, (SEC19c) `agency_call_settings.calling_window_updated` and (SEC34) `user.signed_out_everywhere` (`CRITICAL_PLATFORM_AUDIT_ACTIONS`) go through `platformAuditLogger.logInTransaction` in the change's own transaction: both commit or neither does. The `/dnc` routes, the erasure and the account's calling-window route (SEC19c) do this, and so does every agent surface: a soft-phone call's DNC and hours overrides in `placeCall`'s step-3 transaction, with the call's row (`auditManualCallOverrides`, `agency/softphone/softphone-audit.ts`), and each agent `dnc_entry.created` (the station's Mark DNC and suppress outcome, the soft phone's, inbound's) in the mark's transaction, through `markDnc`'s `auditCreated` (`agency/dnc-mark.ts`) or, for the station's Mark DNC, beside it (`api/routes/agency/attempts.ts`); the agent surfaces' public routes write none of these rows. A call or an entry whose row cannot be written is not placed or listed (500). The station's Mark DNC row now names its entry (`resource_id`), which the public route could not; it is still written on every mark, an entry already listed included. A critical action that still reaches the buffer is logged at WARN. **The buffered writers never drop a batch any more**: after their retries, the batch is written whole to one ERROR log line (`audit_events`) and counted in `audit_events_spilled_total{table, critical}`, alert `agy-audit-events-spilled`; docs/operations.md "Audit events kept in the log" replays them. |
-| SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
+| SEC105 | **Super-admin audit rows are awaited.** Every super-admin route writes its row with `writeSuperAdminAudit` (in the route's transaction where it has one) and answers 500 if it cannot be written. The sign-in's second step writes its row in the transaction of what it spends (`login.ts`, `writeAudited`): the confirmed set-up (enabled, the step used, the token version, the recovery codes), the recovery code spent or the TOTP step recorded (SEC41, SEC43). A row that cannot be written answers 500 and rolls that back, so no admin is left enrolled with recovery codes nobody was shown, and no code is spent on a sign-in that did not complete: the admin sends the same step again. This supersedes the 2026-10-09 ruling that they stay fire-and-forget. One exception: the carrier credential service's inbound changes (`telephony_credential.inbound_*`, `phone_number.inbound_linked`) are made at the carrier before their row is written and cannot be undone by a 500, so their row is still written after, and a failure logs the whole row at ERROR (`recordSuperAdminAudit`). |
 
 ### Logs
 

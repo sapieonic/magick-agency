@@ -213,6 +213,81 @@ describe('super-admin two-step sign-in (integration)', () => {
     ]);
   });
 
+  /** Makes every super-admin audit insert fail until the returned function is called. */
+  async function refuseAuditRows(): Promise<() => Promise<void>> {
+    await pool().query(`
+      CREATE OR REPLACE FUNCTION test_refuse_super_admin_audit() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'audit refused by the test'; END $$ LANGUAGE plpgsql`);
+    await pool().query(`
+      CREATE TRIGGER test_refuse_super_admin_audit BEFORE INSERT ON super_admin_audit_log
+        FOR EACH ROW EXECUTE FUNCTION test_refuse_super_admin_audit()`);
+    return async () => {
+      await pool().query('DROP TRIGGER IF EXISTS test_refuse_super_admin_audit ON super_admin_audit_log');
+      await pool().query('DROP FUNCTION IF EXISTS test_refuse_super_admin_audit()');
+    };
+  }
+
+  it('an enrolment whose audit row cannot be written is not made: 500, nothing stored, the same code then works (SEC105)', async () => {
+    const { challenge_token } = await challenge();
+    const start = await post('/login/mfa/enrol', { challenge_token });
+    const secret = base32Decode(start.json().secret);
+    const { code } = await nextCode(secret, -1);
+
+    const allowAudit = await refuseAuditRows();
+    try {
+      const refused = await post('/login/mfa/enrol/confirm', { challenge_token, code });
+      expect(refused.statusCode).toBe(500);
+      expect(refused.body).not.toContain('recovery_codes');
+    } finally {
+      await allowAudit();
+    }
+    // Not enrolled, no recovery codes nobody was shown, no session ended, the step not spent.
+    const row = (await pool().query(
+      'SELECT mfa_enabled_at, mfa_last_used_step, token_version FROM super_admins WHERE id = $1', [adminId])).rows[0];
+    expect(row).toEqual({ mfa_enabled_at: null, mfa_last_used_step: null, token_version: 1 });
+    expect((await pool().query('SELECT count(*)::int AS n FROM super_admin_recovery_codes WHERE admin_id = $1', [adminId])).rows[0].n).toBe(0);
+
+    // The admin tries again with the same challenge and code, and is enrolled.
+    const again = await post('/login/mfa/enrol/confirm', { challenge_token, code });
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json().recovery_codes).toHaveLength(10);
+    const audit = (await pool().query(`SELECT action FROM super_admin_audit_log WHERE admin_id = $1`, [adminId])).rows;
+    expect(audit).toEqual([{ action: 'mfa_enrol' }]);
+  });
+
+  it('a sign-in whose audit row cannot be written spends neither the recovery code nor the code (SEC105)', async () => {
+    const { secret, step, recovery } = await enrol();
+    const { code, step: next } = await nextCode(secret, step);
+
+    const allowAudit = await refuseAuditRows();
+    try {
+      const c1 = await challenge();
+      expect((await post('/login/mfa/verify', { challenge_token: c1.challenge_token, recovery_code: recovery[0] })).statusCode).toBe(500);
+      expect((await post('/login/mfa/verify', { challenge_token: c1.challenge_token, code })).statusCode).toBe(500);
+    } finally {
+      await allowAudit();
+    }
+    const unused = (await pool().query(
+      'SELECT count(*)::int AS n FROM super_admin_recovery_codes WHERE admin_id = $1 AND used_at IS NULL', [adminId])).rows[0].n;
+    expect(unused).toBe(10);
+    const row = (await pool().query('SELECT mfa_last_used_step FROM super_admins WHERE id = $1', [adminId])).rows[0];
+    expect(Number(row.mfa_last_used_step)).toBe(step);
+
+    // Both still work once the row can be written.
+    const c2 = await challenge();
+    const byRecovery = await post('/login/mfa/verify', { challenge_token: c2.challenge_token, recovery_code: recovery[0] });
+    expect(byRecovery.statusCode, byRecovery.body).toBe(200);
+    expect(byRecovery.json().recovery_codes_left).toBe(9);
+    const byCode = await post('/login/mfa/verify', { challenge_token: c2.challenge_token, code });
+    expect(byCode.statusCode, byCode.body).toBe(200);
+    expect(Number((await pool().query('SELECT mfa_last_used_step FROM super_admins WHERE id = $1', [adminId])).rows[0].mfa_last_used_step)).toBe(next);
+    const audit = (await pool().query(
+      `SELECT details FROM super_admin_audit_log WHERE action = 'sign_in' ORDER BY created_at`)).rows;
+    expect(audit.map((r) => r.details)).toEqual([
+      { method: 'recovery_code', recovery_codes_left: 9 }, { method: 'totp' },
+    ]);
+  });
+
   it('lockout in Redis: ten failures across both steps lock the address for 15 minutes; the right answer is then 429', async () => {
     const { secret, step } = await enrol();
     for (let i = 0; i < 5; i++) expect((await post('/login', { email: EMAIL, password: 'wrong-password-1' })).statusCode).toBe(401);

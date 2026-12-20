@@ -275,6 +275,15 @@ export interface SignOutEverywhereResponse {
   signed_out_at: string;
 }
 
+/**
+ * The 403 `code` of `POST /users/:id/sign-out-everywhere` when the person also holds a seat the
+ * caller does not manage: in another organisation, or (an account-scoped caller) in another
+ * account of this one (docs/security.md SEC22a). A sign-out reaches every organisation, so an
+ * admin may end only the sign-ins of someone whose every seat they manage. The person can still
+ * sign themselves out of all devices (`POST /auth/sign-out-everywhere`).
+ */
+export const SIGN_OUT_SEATS_OUTSIDE_REACH = 'seats_outside_reach' as const;
+
 export interface TenantMember {
   membership: Membership;
   user: User;

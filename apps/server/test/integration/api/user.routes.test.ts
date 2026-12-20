@@ -33,6 +33,8 @@ vi.mock('../../../src/api/middleware/tenant-context.middleware.js', () => ({
     request.tenantId = request.headers['x-tenant-id'];
     request.accountId = request.headers['x-account-id'];
     request.membership = { role: request.headers['x-user-role'] || 'tenant_owner' };
+    // An account-scoped caller's seat (SEC22a): its account, when the case sends one.
+    if (request.headers['x-membership-account-id']) request.membership.account_id = request.headers['x-membership-account-id'];
   },
 }));
 
@@ -605,6 +607,62 @@ describe('user routes — Remove and Sign out of all devices (integration, SEC21
     expect(res.json()).toEqual({ signed_out_at: at!.toISOString() });
     // Their access is unchanged.
     expect((await seats(person.id)).map((s) => s.status)).toEqual(['active']);
+  });
+
+  async function signOutRows(userId: string): Promise<number> {
+    const { rows } = await getTestPool().query(
+      `SELECT count(*)::int AS n FROM platform_audit_log WHERE action = 'user.signed_out_everywhere' AND resource_id = $1`, [userId],
+    );
+    return rows[0].n;
+  }
+
+  it('refuses to sign out a person who also holds a seat in another organisation, even one below the caller here (SEC22a)', async () => {
+    const other = await insertTenant();
+    const person = await insertUser();
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: null, role: 'agent' });
+    await insertMembership({ user_id: person.id, tenant_id: other.id, account_id: null, role: 'tenant_owner' });
+
+    const res = await app.inject({ method: 'POST', url: `/users/${person.id}/sign-out-everywhere`, headers: asOwner() });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('seats_outside_reach');
+    expect(await revokedAt(person.id)).toBeNull();
+    expect(await signOutRows(person.id)).toBe(0);
+  });
+
+  it('a seat elsewhere that was removed does not count: the sign-out goes ahead (SEC22a)', async () => {
+    const other = await insertTenant();
+    const person = await insertUser();
+    await insertMembership({ user_id: person.id, tenant_id: tenant.id, account_id: null, role: 'agent' });
+    await insertMembership({ user_id: person.id, tenant_id: other.id, account_id: null, role: 'agent', status: 'revoked' });
+
+    const res = await app.inject({ method: 'POST', url: `/users/${person.id}/sign-out-everywhere`, headers: asOwner() });
+
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await revokedAt(person.id)).toBeInstanceOf(Date);
+    expect(await signOutRows(person.id)).toBe(1);
+  });
+
+  it('an account-scoped admin signs out a person only when every seat of theirs is in the admin\u2019s account (SEC22a)', async () => {
+    const asNorthAdmin = { ...asOwner(), 'x-user-role': 'tenant_admin', 'x-membership-account-id': north.id };
+    const both = await insertUser();
+    await insertMembership({ user_id: both.id, tenant_id: tenant.id, account_id: north.id, role: 'agent' });
+    await insertMembership({ user_id: both.id, tenant_id: tenant.id, account_id: south.id, role: 'agent' });
+    const orgWide = await insertUser();
+    await insertMembership({ user_id: orgWide.id, tenant_id: tenant.id, account_id: north.id, role: 'agent' });
+    await insertMembership({ user_id: orgWide.id, tenant_id: tenant.id, account_id: null, role: 'viewer' });
+    const northOnly = await insertUser();
+    await insertMembership({ user_id: northOnly.id, tenant_id: tenant.id, account_id: north.id, role: 'agent' });
+
+    for (const person of [both, orgWide]) {
+      const res = await app.inject({ method: 'POST', url: `/users/${person.id}/sign-out-everywhere`, headers: asNorthAdmin });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('seats_outside_reach');
+      expect(await revokedAt(person.id)).toBeNull();
+    }
+    const ok = await app.inject({ method: 'POST', url: `/users/${northOnly.id}/sign-out-everywhere`, headers: asNorthAdmin });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(await revokedAt(northOnly.id)).toBeInstanceOf(Date);
   });
 });
 
