@@ -106,6 +106,8 @@ const EXPECTED_TABLES = [
   'tenant_dialling_policy',
   // a removed DNC entry kept (0113) and a tenant's own retention period (0114), docs/security.md §6
   'dnc_entry_removals', 'tenant_data_retention',
+  // the Insights counts the purge and erasures carry out of the attempts they delete (0120, SEC107)
+  'agency_insights_carried_agents', 'agency_insights_carried_codes', 'agency_insights_carried_facets',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
