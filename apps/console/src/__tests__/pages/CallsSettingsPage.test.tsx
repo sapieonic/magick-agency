@@ -301,6 +301,52 @@ describe('Settings → Calls: calling hours for calls with no campaign (SEC19c)'
     expect(screen.getByTestId('calls-window-end').getAttribute('aria-describedby')).toBeTruthy();
   });
 
+  /** A response as the page gets it off the wire: every object fresh, the same values. */
+  const fromWire = (value: AgencyCallSettingsResponse): AgencyCallSettingsResponse => JSON.parse(JSON.stringify(value));
+
+  it('hours typed and not yet saved are kept when the switch above is saved, with the same window', async () => {
+    mocks.putCallSettings.mockResolvedValue({ ok: true, value: fromWire(OFF) });
+    mocks.putCallingWindow.mockResolvedValue({ ok: true, value: OFF });
+    await renderPage(fromWire(ON));
+    fireEvent.click(screen.getByTestId('calls-window-own'));
+    fireEvent.change(screen.getByTestId('calls-window-start'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByTestId('calls-window-end'), { target: { value: '17:00' } });
+    fireEvent.click(within(screen.getByTestId('calls-window-days')).getByRole('button', { name: 'Sunday' }));
+    fireEvent.change(screen.getByTestId('calls-window-timezone'), { target: { value: 'Asia/Dubai' } });
+
+    // Switching off does not ask; its answer carries the same saved window, freshly read.
+    await act(async () => {
+      fireEvent.click(theSwitch());
+    });
+    expect(mocks.putCallSettings).toHaveBeenCalledWith(false, 't-1', 'a-1');
+    expect(screen.getByTestId('calls-require-state').getAttribute('data-on')).toBe('false');
+
+    expect((screen.getByTestId('calls-window-own') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('calls-window-start') as HTMLInputElement).value).toBe('10:00');
+    expect((screen.getByTestId('calls-window-end') as HTMLInputElement).value).toBe('17:00');
+    expect((screen.getByTestId('calls-window-timezone') as HTMLInputElement).value).toBe('Asia/Dubai');
+    expect(save().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(save());
+    });
+    expect(mocks.putCallingWindow).toHaveBeenCalledWith(
+      { start: '10:00', end: '17:00', days: [1, 2, 3, 4, 5, 6], timezone: 'Asia/Dubai' }, 't-1', 'a-1');
+  });
+
+  it('a saved window that did change (saved from elsewhere) replaces what is shown', async () => {
+    const elsewhere = { start: '09:00', end: '18:00', days: [1, 2, 3, 4, 5], timezone: 'Asia/Kolkata' };
+    mocks.putCallSettings.mockResolvedValue({ ok: true, value: fromWire({ ...OFF, settings: { ...OFF.settings, calling_window: elsewhere } }) });
+    await renderPage(fromWire(ON));
+    fireEvent.change(screen.getByTestId('calls-window-timezone'), { target: { value: 'Asia/Dubai' } });
+    await act(async () => {
+      fireEvent.click(theSwitch());
+    });
+    expect((screen.getByTestId('calls-window-own') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('calls-window-start') as HTMLInputElement).value).toBe('09:00');
+    expect((screen.getByTestId('calls-window-timezone') as HTMLInputElement).value).toBe('Asia/Kolkata');
+    expect(save().disabled).toBe(true);
+  });
+
   it('a refusal from the server is shown on its field', async () => {
     mocks.putCallingWindow.mockResolvedValue({ ok: false, fieldErrors: { timezone: 'Use a full time zone name, like Asia/Kolkata.' }, message: 'Validation Error' });
     await renderPage();

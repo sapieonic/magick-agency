@@ -50,11 +50,19 @@ export function CallingWindowSection({ data, tenantId, accountId, onSaved }: Cal
   const [saveError, setSaveError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
 
-  // A new read (or a save elsewhere on the page) replaces what is shown.
+  // What is saved, by value, for this account. Every read and every save on the page (the switch
+  // above included) hands down a fresh object, often with the same hours: keyed on the object, the
+  // switch's save threw away hours typed here and not yet saved (SEC19c). Only a different saved
+  // window, or another account, replaces what is shown.
+  const savedKey = [tenantId, accountId, saved.start, saved.end, saved.timezone, saved.days.join(',')].join('\t');
   useEffect(() => {
     setWindow(saved);
     setAnyTime(isAnyTime(saved));
-  }, [saved]);
+    setServerErrors({});
+    setSaveError(null);
+    setTried(false);
+    // `saved` is read when its value changes, which `savedKey` says; its identity says nothing.
+  }, [savedKey]);
 
   const sent: AgencyAccountCallingWindow = anyTime ? { ...window, ...ANY_TIME } : window;
   const findings = windowFindings(sent, ceiling);

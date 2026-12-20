@@ -17,7 +17,8 @@
  *     templated from it) and none keeps `instance`;
  *  5. the pending-period arithmetic of zero-threshold rate()/increase() rules,
  *     and the new-series guard beside every firing increase() (a series' first sample
- *     is invisible to increase(), header of alert-rules.tf);
+ *     is invisible to increase(), header of alert-rules.tf), and no second read of a
+ *     guarded series over the same window without it;
  *  6. every rule selects agency's deployments and nothing else;
  *  7. the routing labels are present and spelled as the notification policy
  *     (routing.tf) expects, and the routing itself: one policy, grouped by
@@ -490,6 +491,33 @@ describe('agency alert rules', () => {
       }
     }
     assert.deepEqual(problems, [], `increase() rules blind to a series' first sample:\n  ${problems.join('\n  ')}`);
+  });
+
+  // Once a rule counts a series' first sample (the guard's arm), every other read of that series
+  // over that window must count it too. agy-tenant-*-unusual once fired on the guarded total but
+  // compared a bare increase() in an `and` filter: a new tenant's first sample, 301 emails, read 301
+  // on the left and 0 on the right, and never fired. A bare increase() of a guarded series and
+  // window is only allowed as the `or` arm beside its own guard.
+  test('a series read with the new-series guard is never read again over the same window without it', () => {
+    const problems = [];
+    for (const r of load().rules.filter((x) => x.ast)) {
+      const nodes = allNodes(r.ast);
+      const paired = new Set(nodes
+        .filter((n) => n.type === 'binary' && n.op === 'or')
+        .map((n) => ({ n, inc: unparen(n.right) }))
+        .filter(({ n, inc }) => inc?.type === 'call' && inc.fn === 'increase' && inc.args[0]?.type === 'range'
+          && hasNewSeriesGuard(n.left, selectorKey(inc.args[0].expr), durationSeconds(inc.args[0].range)))
+        .map(({ inc }) => inc));
+      for (const n of nodes) {
+        if (n.type !== 'call' || n.fn !== 'increase' || n.args[0]?.type !== 'range') continue;
+        const key = selectorKey(n.args[0].expr);
+        const w = durationSeconds(n.args[0].range);
+        if (key && hasNewSeriesGuard(r.ast, key, w) && !paired.has(n)) {
+          problems.push(`${r.uid}: increase(${key}[${n.args[0].range}]) is read without its guard; compare the guarded total itself`);
+        }
+      }
+    }
+    assert.deepEqual(problems, [], `rules that count a first sample on one side and drop it on the other:\n  ${problems.join('\n  ')}`);
   });
 
   test('every expression has balanced delimiters', () => {

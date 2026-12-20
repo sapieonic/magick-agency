@@ -48,6 +48,27 @@
   text-decoration-color: currentColor;
 }
 
+/* SEC4a: the count of the rows past three, a button that opens them all in the banner. */
+.more {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--danger-border);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.more:hover {
+  text-decoration-color: currentColor;
+}
+
 .sound {
   flex: none;
   display: inline-flex;

@@ -108,6 +108,13 @@ minutes), on every supervisor screen that shows floor alerts, with one chime. _W
 must be seen while it can still be acted on. _Where:_ `recentDncOverrides` and `buildFloorAlerts`
 (floor alerts), `floorAlerts.ts` and `SupervisorAlerts` in the console.
 
+**SEC4a. Every override in the banner can be opened (review, 2026-12-20).** The banner lists three
+rows; the rest are counted on a button, "Show 2 more", that opens them all in the banner, on every
+page ("Show fewer" closes them; they close by themselves once three or fewer are open). It used to
+be a link, "and 2 more on Live floor", which on Live floor led to the same page, where an override
+has no card: past the third, an override (the newest, as the server lists oldest first) could not
+be reached. _Where:_ `AlertRows` in `SupervisorAlerts.tsx`.
+
 **SEC5. An agent's Do Not Call mark is the account's.** Every agent surface writes the call's
 account (`account_id` set, `campaign_id` NULL): the station's Mark DNC (a request with no `scope`
 means `account`) and its outcomes that suppress, the soft phone's mark and outcomes, and inbound's.
@@ -374,7 +381,10 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`calling_ceiling`). The console's Settings › Calls has the section "Calling hours for calls with
   no campaign": "Any time within your organisation's calling hours" (00:00–24:00) or "Only between
   these hours" (starting from the ceiling), the day pills and the time zone, with the ceiling named
-  above, the clipped note, and the wholly-outside finding before anything is sent. _Where:_
+  above, the clipped note, and the wholly-outside finding before anything is sent. Hours typed
+  and not yet saved are kept when the switch above is saved (review, 2026-12-20): the section
+  starts again from the saved window only when the saved window's values or the account change,
+  not whenever the page hands it a fresh copy of the same window. _Where:_
   `proxy-agency-call-settings.routes.ts` (`windowMeetsCeiling`),
   `AgencyCallSettingsRepository.setCallingWindowAudited`, console
   `pages/settings/CallingWindowSection.tsx`, `utils/callSettings/accountCallingWindow.ts`.
@@ -1159,7 +1169,7 @@ order given. Where each switch is turned on: `aws/README.md` "Server credentials
 
 | ID | Ruling |
 |---|---|
-| SEC130 | **Each tenant's usage is counted and an unusual day alerts.** `tenant_usage_dials_total` (a leg the carrier accepted), `tenant_usage_talk_seconds_total` (talk time of ended calls), `tenant_usage_ai_tokens_total` (`kind` prompt or completion; Gemini's thinking added to completion, as billed), `tenant_usage_transcription_seconds_total` and `tenant_usage_emails_total` (recipients Mailjet accepted), each by `tenant_id` only. Counted where it happens: the bridge, the analysis runner when the transcript and the analysis are stored (a failed request is not counted), the Mailjet client for the tenant the sender names. The `tenant-usage` alert group (`agy-tenant-*-unusual`) warns when a tenant's last 24 hours exceed three times its daily mean over the seven days before, with a floor per rule so a new or quiet tenant needs three times the floor. Runbook: `docs/operations.md` "Unusual tenant usage". Not done: no metric counts dials by destination, so international or premium destinations have no alert yet; a destination counter (for example `agency_international_dial_total`, with F4's work in §1) would be its source |
+| SEC130 | **Each tenant's usage is counted and an unusual day alerts.** `tenant_usage_dials_total` (a leg the carrier accepted), `tenant_usage_talk_seconds_total` (talk time of ended calls), `tenant_usage_ai_tokens_total` (`kind` prompt or completion; Gemini's thinking added to completion, as billed), `tenant_usage_transcription_seconds_total` and `tenant_usage_emails_total` (recipients Mailjet accepted), each by `tenant_id` only. Counted where it happens: the bridge, the analysis runner when the transcript and the analysis are stored (a failed request is not counted), the Mailjet client for the tenant the sender names. The `tenant-usage` alert group (`agy-tenant-*-unusual`) warns when a tenant's last 24 hours exceed three times its daily mean over the seven days before, with a floor per rule so a new or quiet tenant needs three times the floor. The last 24 hours are read once, counting a new tenant's first sample (the new-series guard), and that same total is compared and stands in for a missing week (review, 2026-12-20: the comparison read a bare `increase()`, so a new tenant whose first sample was already over the floor never fired). Runbook: `docs/operations.md` "Unusual tenant usage". Not done: no metric counts dials by destination, so international or premium destinations have no alert yet; a destination counter (for example `agency_international_dial_total`, with F4's work in §1) would be its source |
 
 ## §8 The agent app (SEC140–SEC159)
 
