@@ -30,7 +30,7 @@
 #      Docker's default grace is 10s.
 
 # ── Stage 1: Build backend ───────────────────────────────────────────
-FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS api-builder
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS api-builder
 WORKDIR /repo
 RUN corepack enable
 # Manifests first, so the dependency layer is cached until a lockfile or
@@ -62,7 +62,7 @@ RUN pnpm --filter @magick-agency/server build
 RUN pnpm --filter @magick-agency/server deploy --prod --legacy /out
 
 # ── Stage 2: Production runtime ──────────────────────────────────────
-FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370
 WORKDIR /app
 # mpg123 + sndfile-programs are the CLI packages, and that is load-bearing: the
 # library-only packages (libmpg123-0 / libsndfile1) ship no binaries and are

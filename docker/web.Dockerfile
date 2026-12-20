@@ -15,7 +15,7 @@
 # and a PostHog project key are public by design). The MOBILE_* app-link values are
 # the opposite: RUNTIME environment, read at every container start.
 
-FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS web-builder
+FROM node:25-slim@sha256:81db02c4b671288a03915da9534dbd54f96d0e7c24d80ccc54f5b36b2e684370 AS web-builder
 WORKDIR /repo
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
@@ -77,7 +77,7 @@ RUN node docker/web-headers.mjs --console apps/console/dist --super-admin apps/s
 
 # nginx's stable branch, pinned by the multi-arch index digest of 1.30-alpine (looked up
 # 2026-12-19: nginx 1.30.9). Bump the tag and the digest together.
-FROM nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+FROM nginx:1.31-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY docker/nginx-security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=web-builder /repo/web-headers/console-headers.conf /repo/web-headers/super-admin-headers.conf /etc/nginx/snippets/
