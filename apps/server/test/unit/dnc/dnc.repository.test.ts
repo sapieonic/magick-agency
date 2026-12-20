@@ -230,7 +230,7 @@ describe('deleteById — the removal side of the delta', () => {
       const sql = sqlOf().replace(/\s+/g, ' ');
       expect(sql).toContain('DELETE FROM dnc_entries WHERE (id = $1 AND tenant_id = $2::uuid AND (account_id = $3::uuid OR (account_id IS NULL AND campaign_id IN (');
       // SEC9a: never an erasure's entry.
-      expect(sql).toContain(") AND source NOT IN ('erasure') RETURNING *");
+      expect(sql).toContain(") AND NOT (source IN ('erasure') OR erasure_held_at IS NOT NULL) RETURNING *");
       expect(sql).toContain('c.tenant_id = $2::uuid AND c.account_id = $3::uuid');
       // Never the tenant-wide row: its campaign is NULL, which `IN (…)` never matches.
       expect(sql).not.toContain('campaign_id IS NULL');
@@ -476,17 +476,17 @@ describe('deleteById — an erasure\'s entry is never removed (SEC9a)', () => {
   function mockLocked(lockedThere: boolean): void {
     mocks.query.mockImplementation((sql: string) => {
       if (sql.includes('DELETE FROM dnc_entries')) return Promise.resolve({ rows: [], rowCount: 0 });
-      if (sql.includes("source IN ('erasure')")) {
+      if (sql.includes("AND (source IN ('erasure') OR erasure_held_at IS NOT NULL)")) {
         return Promise.resolve({ rows: lockedThere ? [{ '?column?': 1 }] : [], rowCount: lockedThere ? 1 : 0 });
       }
       return Promise.resolve({ rows: [], rowCount: 0 });
     });
   }
 
-  it('every removal statement leaves out the locked sources, whatever it is asked to match', () => {
+  it('every removal statement leaves out the locked sources and the entries an erasure held, whatever it is asked to match', () => {
     const sql = removeEntrySql('id = $1 OR TRUE', '$2', '$3').replace(/\s+/g, ' ');
     // Parenthesised, so a caller's OR cannot reach past the lock.
-    expect(sql).toContain("DELETE FROM dnc_entries WHERE (id = $1 OR TRUE) AND source NOT IN ('erasure') RETURNING *");
+    expect(sql).toContain("DELETE FROM dnc_entries WHERE (id = $1 OR TRUE) AND NOT (source IN ('erasure') OR erasure_held_at IS NOT NULL) RETURNING *");
   });
 
   it('throws DncEntryLockedError when the entry is an erasure\'s, read within the same reach', async () => {
@@ -496,7 +496,7 @@ describe('deleteById — an erasure\'s entry is never removed (SEC9a)', () => {
 
     const read = dataCalls()[1]!;
     expect(read.sql).toContain('SELECT 1 FROM dnc_entries WHERE id = $1 AND tenant_id = $2::uuid AND (account_id = $3::uuid');
-    expect(read.sql).toContain("AND source IN ('erasure')");
+    expect(read.sql).toContain("AND (source IN ('erasure') OR erasure_held_at IS NOT NULL)");
     expect(read.params).toEqual(['e1', TENANT, ACCOUNT]);
   });
 
@@ -505,7 +505,7 @@ describe('deleteById — an erasure\'s entry is never removed (SEC9a)', () => {
 
     await expect(repo.deleteById('e1', TENANT)).rejects.toBeInstanceOf(DncEntryLockedError);
 
-    expect(dataCalls()[1]!.sql).toBe("SELECT 1 FROM dnc_entries WHERE id = $1 AND tenant_id = $2 AND source IN ('erasure')");
+    expect(dataCalls()[1]!.sql).toBe("SELECT 1 FROM dnc_entries WHERE id = $1 AND tenant_id = $2 AND (source IN ('erasure') OR erasure_held_at IS NOT NULL)");
     expect(dataCalls()[1]!.params).toEqual(['e1', TENANT]);
   });
 
@@ -529,8 +529,9 @@ describe('deleteById / findById — tenant scoping', () => {
 
     // SEC101: the delete is a move into `dnc_entry_removals`; what it answers still names the
     // entry's columns (SEC5: `origin_campaign_id` stays off the wire).
-    expect(sqlOf()).toContain("DELETE FROM dnc_entries WHERE (id = $1 AND tenant_id = $2) AND source NOT IN ('erasure') RETURNING *");
-    expect(sqlOf()).toMatch(/SELECT id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at FROM gone$/);
+    expect(sqlOf()).toContain("DELETE FROM dnc_entries WHERE (id = $1 AND tenant_id = $2) AND NOT (source IN ('erasure') OR erasure_held_at IS NOT NULL) RETURNING *");
+    expect(sqlOf()).toContain(
+      "SELECT id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at, (source IN ('erasure') OR erasure_held_at IS NOT NULL) AS erasure_locked FROM gone");
     expect(sqlOf()).not.toContain('origin_campaign_id');
     expect(removed?.entry.phone_e164).toBe('+15551230001');
   });

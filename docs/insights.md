@@ -102,9 +102,12 @@ covering index on `(campaign_id, state)` and the assignment index from 0010, in 
 section so every `reconciliation` block is computed at one instant.
 
 **Range numbers** (calls, outcomes, agents, trends, caller IDs, recording) read a rollup, never the
-attempt table. The rollup is a pure function of `agency_call_attempts`: a statement trigger marks
+attempt table. The rollup is a function of `agency_call_attempts`: a statement trigger marks
 the 15-minute buckets an attempt write touches as dirty, and a background job (agency bootstrap,
-main process only, so once per deployment) recomputes each dirty bucket from the attempts in it. Recompute, never increment:
+main process only, so once per deployment) recomputes each dirty bucket from the attempts in it,
+plus what the retention purge and erasures carried out before deleting attempts
+(`agency_insights_carried_*`, 0120, docs/security.md SEC107: counts only, so a campaign's history
+survives the deletion of its customers' rows). Recompute, never increment:
 dispositions arrive after the call ends, the reaper rewrites outcomes, and an incremental counter
 drifts the first time one path forgets it. Backfill is marking every bucket dirty. Freshness is
 the `as_of` field on each range read.

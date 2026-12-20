@@ -66,6 +66,7 @@ function entry(over: Partial<DncEntry> = {}): DncEntry {
     reason: null,
     added_by: 'user-1',
     created_at: '2026-08-01T10:00:00Z',
+    erasure_locked: false,
     scope: 'tenant',
     scope_account_id: null,
     account_name: null,
@@ -681,7 +682,7 @@ describe('DNC — removal is permission-gated and consequence-aware', () => {
 });
 
 describe('DNC — an erasure\'s entry cannot be removed (SEC9a)', () => {
-  const erased = () => entry({ id: 'dnc-e', phone_e164: '+919820041999', source: 'erasure', reason: 'The customer asked for their data to be erased' });
+  const erased = () => entry({ id: 'dnc-e', phone_e164: '+919820041999', source: 'erasure', reason: 'The customer asked for their data to be erased', erasure_locked: true });
 
   it('offers no Remove on it, and says why where Remove would be', async () => {
     mocks.listDncEntries.mockResolvedValue(page([erased(), entry()]));
@@ -697,6 +698,19 @@ describe('DNC — an erasure\'s entry cannot be removed (SEC9a)', () => {
     expect(screen.getByText('Data erased on request').getAttribute('title'))
       .toBe("This number was erased at the customer's request and stays blocked.");
     // Every other entry keeps its Remove.
+    expect(screen.getByRole('button', { name: /remove \+919820041772/i })).toBeTruthy();
+  });
+
+  it('an agent\'s mark an erasure held keeps its source and has no Remove either (SEC113)', async () => {
+    const held = entry({ id: 'dnc-h', phone_e164: '+919820041888', source: 'agent', erasure_locked: true });
+    mocks.listDncEntries.mockResolvedValue(page([held, entry()]));
+
+    render(<DncPage />);
+
+    await screen.findByText('+919820041888');
+    expect(screen.queryByRole('button', { name: /remove \+919820041888/i })).toBeNull();
+    expect(screen.getByTestId('dnc-entry-locked').getAttribute('aria-label')).toMatch(/\+919820041888 cannot be removed/);
+    expect(screen.getAllByText('Marked by an agent').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /remove \+919820041772/i })).toBeTruthy();
   });
 

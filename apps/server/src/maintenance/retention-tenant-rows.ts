@@ -1,6 +1,7 @@
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { retentionRowsDeletedTotal, type RetentionTable } from '@magick-agency/observability/metrics/analysis';
+import { insightsCarryCtes } from '../db/repositories/agency/insights-rollup-sql.js';
 import { RETENTION_PURGE_SETTING_SQL } from './retention-periods.js';
 
 /*
@@ -24,7 +25,8 @@ import { RETENTION_PURGE_SETTING_SQL } from './retention-periods.js';
  * The DNC list itself (`dnc_entries`) is never purged: it is what keeps a number from being called.
  *
  * Every walk is on an index led by the tenant (and the account, or the campaign), in batches of a
- * bounded size, each its own transaction with `magick.retention_purge` on (SEC107), the rows
+ * bounded size, each its own transaction with `magick.retention_purge` on (SEC107: the deletes mark
+ * no Insights bucket, and an attempt's counts are carried into `agency_insights_carried_*`, 0120), the rows
  * picked `MATERIALIZED … FOR UPDATE SKIP LOCKED` (packages/db/CLAUDE.md). A batch that picks fewer
  * rows than its size ends the walk, so a large first backlog is many short transactions, never one
  * long one. Counts per table go to `counted`; nothing here logs a number or a name.
@@ -55,6 +57,16 @@ interface AccountTable {
 
 export const ACCOUNT_TABLES: readonly AccountTable[] = [
   {
+    // idx_agency_attempts_account_created (tenant_id, account_id, created_at DESC, id DESC).
+    // Before the calls: an attempt's Insights counts are carried as it goes (SEC107), and its
+    // `recorded` and `carrier_error` are read from its call row (no FK between them).
+    table: 'agency_call_attempts',
+    time: 'created_at',
+    settled: `x.state = 'ended'`,
+    indexPredicate: 'true',
+    nullableAccount: false,
+  },
+  {
     // idx_agency_calls_tenant (tenant_id, account_id, created_at DESC)
     table: 'agency_calls',
     time: 'created_at',
@@ -62,14 +74,6 @@ export const ACCOUNT_TABLES: readonly AccountTable[] = [
     // than a day (its carrier never called back) is not live, and goes with the rest.
     settled: `(x.status NOT IN ${LIVE_CALL_STATUSES} OR x.created_at < now() - interval '1 day')
       AND NOT EXISTS (SELECT 1 FROM dialer_analysis_jobs j WHERE j.call_id = x.id AND j.status IN ${RUNNING_JOB_STATUSES})`,
-    indexPredicate: 'true',
-    nullableAccount: false,
-  },
-  {
-    // idx_agency_attempts_account_created (tenant_id, account_id, created_at DESC, id DESC)
-    table: 'agency_call_attempts',
-    time: 'created_at',
-    settled: `x.state = 'ended'`,
     indexPredicate: 'true',
     nullableAccount: false,
   },
@@ -147,7 +151,9 @@ export function accountBatchSql(spec: AccountTable, account: string | null): str
        SELECT (SELECT count(*) FROM picked)::int AS picked, (SELECT count(*) FROM gone)::int AS deleted,
               (SELECT count(*) FROM jobs)::int AS jobs, (SELECT count(*) FROM styles)::int AS styles`;
   }
-  return `${picked}, gone AS (
+  // An attempt's Insights counts are carried before it goes (SEC107, 0120), in the same statement.
+  const carry = spec.table === 'agency_call_attempts' ? `, ${insightsCarryCtes('picked')}` : '';
+  return `${picked}${carry}, gone AS (
          DELETE FROM ${spec.table} d USING picked WHERE d.id = picked.id RETURNING 1
        )
        SELECT (SELECT count(*) FROM picked)::int AS picked, (SELECT count(*) FROM gone)::int AS deleted`;
@@ -238,7 +244,10 @@ export const DELETE_CONTACTS_BATCH_SQL = `WITH picked AS MATERIALIZED (
           ORDER BY k.created_at DESC, k.id DESC
           LIMIT $6
           FOR UPDATE OF k SKIP LOCKED
-       ), gone AS (
+       ), doomed AS (
+         -- The attempts the delete cascades to: their Insights counts are carried first (SEC107).
+         SELECT a.id FROM agency_call_attempts a WHERE a.contact_id IN (SELECT id FROM picked)
+       ), ${insightsCarryCtes('doomed')}, gone AS (
          DELETE FROM agency_contacts d USING picked WHERE d.id = picked.id RETURNING 1
        )
        SELECT (SELECT count(*) FROM picked)::int AS picked, (SELECT count(*) FROM gone)::int AS deleted,
@@ -320,9 +329,10 @@ async function purgeTenantTable(spec: TenantTable, tenantId: string, cutoff: Dat
 }
 
 /**
- * Every customer row of one tenant past `cutoff`, in FK-safe order: calls (with their jobs and
- * readings), attempts, soft-phone calls, inbound calls, then contacts (any attempts left go with
- * them), then the outbox rows and the removed DNC entries. A throw stops this tenant's walk; the
+ * Every customer row of one tenant past `cutoff`, in FK-safe order: attempts (their Insights counts
+ * carried first, SEC107), calls (with their jobs and readings), soft-phone calls, inbound calls,
+ * then contacts (any attempts left go with them, carried the same way), then the outbox rows and
+ * the removed DNC entries. A throw stops this tenant's walk; the
  * caller records it and goes on to the next tenant (the batches committed stay committed).
  */
 export async function purgeTenantRows(tenantId: string, cutoff: Date, dryRun: boolean, counted: Counted): Promise<void> {

@@ -395,8 +395,9 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
    * theirs, which is exactly the compliance-dangerous direction this route's
    * `account_admin` floor exists to gate.
    *
-   * 409 `dnc_erasure_locked` for an entry an erasure wrote (`source: 'erasure'`, SEC9a): it keeps
-   * an erased customer blocked, and nothing on this page takes it away. Only within the caller's
+   * 409 `dnc_erasure_locked` for an entry an erasure keeps (SEC9a): one it wrote (`source:
+   * 'erasure'`) or one it found already there and held (`erasure_held_at`, 0119). It keeps an erased
+   * customer blocked, and nothing on this page takes it away. Only within the caller's
    * reach: a locked entry they could not remove anyway is the same 404 as any other.
    */
   app.delete<{ Params: { id: string } }>('/:id', {
@@ -439,7 +440,7 @@ export async function dncRoutes(app: FastifyInstance): Promise<void> {
         return entry;
       }, { pool: getPool() });
     } catch (err) {
-      // An erasure's entry keeps the erased customer blocked (SEC9a): never removed here.
+      // An entry an erasure keeps holds the erased customer blocked (SEC9a): never removed here.
       if (err instanceof DncEntryLockedError) {
         return reply.code(409).send({ error: 'Conflict', code: DNC_ERASURE_LOCKED_CODE, message: DNC_ERASURE_LOCKED_MESSAGE });
       }

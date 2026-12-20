@@ -625,7 +625,7 @@ export function DncPage() {
                   <td className={styles.reason}>{entry.reason || '—'}</td>
                   {canManage && (
                     <td>
-                      {dncSourceRemovable(entry.source) ? (
+                      {dncSourceRemovable(entry.source) && !entry.erasure_locked ? (
                         <button
                           type="button"
                           className={styles.removeBtn}
@@ -635,7 +635,7 @@ export function DncPage() {
                           <Trash2 size={15} />
                         </button>
                       ) : (
-                        // An erasure's entry keeps the erased customer blocked: no Remove (SEC9a).
+                        // An entry an erasure keeps (it wrote it, or held one already there): no Remove (SEC9a).
                         <span
                           className={styles.locked}
                           title={DNC_ERASURE_LOCKED_MESSAGE}

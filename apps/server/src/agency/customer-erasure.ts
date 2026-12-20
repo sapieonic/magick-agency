@@ -7,8 +7,9 @@
  * ── One transaction ────────────────────────────────────────────────────────────
  * Every row goes in one transaction, with its audit row (the caller's `audit`, SEC104) and the Do
  * Not Call entry that keeps the number from being called again: an erasure is whole or not at all.
- * The transaction sets `magick.retention_purge` (SEC107), so the Insights rollup keeps the counts
- * of the attempts it deletes. What it deletes:
+ * The Insights rollup keeps the counts of the attempts it deletes (SEC107): they are carried into
+ * `agency_insights_carried_*` first (0120), which every rebuild of their buckets adds, and the
+ * transaction sets `magick.retention_purge`, so the deletes mark no bucket (0114). What it deletes:
  *  - the roster rows with the number (their attempts, outcomes, notes and promises, and their
  *    assignment history, go with them);
  *  - the soft-phone calls dialled to the number or logged to one of those rows;
@@ -22,11 +23,15 @@
  *  - the settled DNC messages to MagickVoice that carried the number; a pending one stays, to land
  *    the block there;
  *  - the removed DNC entries (`dnc_entry_removals`) with the number (SEC108);
- *  - the rows holding the number in a roster import's review sample (`rejected_sample`). The
- *    uploaded files are not rewritten: they go with their import at the retention period (SEC116).
+ *  - the rows holding the number in a roster import's review sample (`rejected_sample`): those
+ *    whose phone cell the import read as the number (`eraseFromReviewSamples`). The uploaded files
+ *    are not rewritten: they go with their import at the retention period (SEC116).
  * Then the number is put on the Do Not Call list, `source: 'erasure'` (SEC113): once, every
- * campaign, for an erasure across the organisation; else on each account erased in that nothing
- * already blocks it in. An entry already there is kept as it is.
+ * campaign, for an erasure across the organisation; else on each account erased in, unless an
+ * entry an erasure keeps already blocks it there. An ordinary entry already there at that scope is
+ * kept as it is (its source, reason and author) and held (`erasure_held_at`, 0119); a wider
+ * ordinary one gets the erasure's own entry beside it. Either way nothing left blocking the number
+ * can be removed (SEC9a).
  *
  * ── Live calls block it ────────────────────────────────────────────────────────
  * The rows are read `FOR UPDATE` first. A roster row in flight or connected, an attempt not ended or
@@ -54,7 +59,9 @@ import {
 } from '@magick-agency/observability/metrics/analysis';
 import type { CustomerErasureCounts, CustomerErasureResponse } from '@magick-agency/contracts/api/agency/customer-erasure';
 import { dncRepository } from '../dnc/dnc.repository.js';
+import { INSIGHTS_CARRY_SQL } from '../db/repositories/agency/insights-rollup-sql.js';
 import { RETENTION_PURGE_SETTING_SQL } from '../maintenance/retention-periods.js';
+import { normalizePhoneToE164 } from '../utils/phone-normalizer.js';
 import { deleteAllVersions, isStorageConfigured } from '../storage/s3.js';
 
 const log = createChildLogger({ component: 'customer-erasure' });
@@ -202,6 +209,9 @@ export async function eraseCustomerRows(
     const callIds = calls.map((c) => c.id);
 
     const counts = EMPTY_COUNTS();
+    // The Insights rollup keeps the attempts' counts (SEC107): carried before anything they are
+    // read through (their call rows, their contacts' zones) goes, and kept through every rebuild.
+    if (attemptIds.length) await client.query(INSIGHTS_CARRY_SQL, [attemptIds]);
     if (callIds.length) {
       counts.call_readings = (await client.query<{ n: number }>(
         'SELECT count(*)::int AS n FROM agency_call_style WHERE call_id = ANY($1::uuid[])', [callIds])).rows[0]?.n ?? 0;
@@ -243,17 +253,7 @@ export async function eraseCustomerRows(
           AND (x.account_id = ANY($2::uuid[]) OR ${reach})`,
       base);
 
-    // A roster import's review sample (its first rejected rows, as uploaded): the rows that hold
-    // the number, matched by its last ten digits however it was typed, are taken out.
-    counts.import_samples = await deleted(client,
-      `UPDATE agency_ingest_jobs x
-          SET rejected_sample = COALESCE((
-                SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements(x.rejected_sample) WITH ORDINALITY AS r(e, n)
-                 WHERE regexp_replace(e::text, '[^0-9]', '', 'g') NOT LIKE '%' || $5 || '%'), '[]'::jsonb)
-        WHERE x.tenant_id = $1::uuid AND ${reach}
-          AND regexp_replace(x.rejected_sample::text, '[^0-9]', '', 'g') LIKE '%' || $5 || '%'
-          AND $4::text IS NOT NULL`,
-      [...base, phone.replace(/[^0-9]/g, '').slice(-10)]);
+    counts.import_samples = await eraseFromReviewSamples(client, base, phone);
 
     const dnc = await blockNumber(client, scope, phone, actor);
     const outcome: ErasureOutcome = { counts, dnc };
@@ -262,19 +262,54 @@ export async function eraseCustomerRows(
   }, { pool: getPool() });
 }
 
-/** Keep the number off every campaign erased in (SEC113): written once tenant-wide, else per account. */
-async function blockNumber(client: PoolClient, scope: ErasureScope, phone: string, actor: ErasureActor): Promise<CustomerErasureResponse['dnc']> {
-  const entry = { tenant_id: scope.tenantId, source: 'erasure' as const, reason: ERASURE_DNC_REASON, added_by: actor.userId, phones: [phone] };
-  if (scope.tenantWide) {
-    const { results } = await dncRepository.insertMany({ ...entry, account_id: null, campaign_id: null }, { client });
-    return results.some((r) => r.created) ? 'added' : 'already_listed';
+/**
+ * A roster import's or check's review sample (its first rejected rows, as uploaded,
+ * `IngestRowSample`): the rows whose phone cell IS the number are taken out, read as the import
+ * read it, through `normalizePhoneToE164` with the job's own country code. Never a row whose cell
+ * only shares digits with it: another country's number with the same national digits, or digits
+ * from other fields, stays. A job is the account's it was run in: a check run before its campaign
+ * existed names no campaign, only the account (`ingest.ts`), so the account is read first and the
+ * campaign's is the fallback.
+ *
+ * The jobs are found in SQL by a superset: a cell the normaliser reads as the number holds its
+ * last ten digits (all of them, if fewer) in a row once everything but digits is taken out. They
+ * are locked, then filtered here. Returns how many jobs changed.
+ */
+async function eraseFromReviewSamples(client: PoolClient, base: unknown[], phone: string): Promise<number> {
+  const [tenantId, accountIds, tenantWide] = base;
+  const { rows } = await client.query<{ id: string; default_country_code: string | null; rejected_sample: unknown }>(
+    `SELECT x.id, x.default_country_code, x.rejected_sample FROM agency_ingest_jobs x
+      WHERE x.tenant_id = $1::uuid
+        AND ($3::boolean OR x.account_id = ANY($2::uuid[]) OR x.campaign_id IN (${SCOPE_CAMPAIGNS}))
+        AND EXISTS (SELECT 1 FROM jsonb_array_elements(x.rejected_sample) e
+                     WHERE regexp_replace(e->>'raw_value', '[^0-9]', '', 'g') LIKE '%' || $4 || '%')
+      ORDER BY x.id FOR UPDATE`,
+    [tenantId, accountIds, tenantWide, phone.replace(/[^0-9]/g, '').slice(-10)]);
+  let changed = 0;
+  for (const job of rows) {
+    const sample = Array.isArray(job.rejected_sample) ? job.rejected_sample as Array<Record<string, unknown>> : [];
+    const options = job.default_country_code ? { defaultCountryCode: job.default_country_code } : {};
+    const kept = sample.filter((row) => !(typeof row['raw_value'] === 'string'
+      && normalizePhoneToE164(row['raw_value'], options) === phone));
+    if (kept.length === sample.length) continue;
+    await client.query('UPDATE agency_ingest_jobs SET rejected_sample = $2::jsonb WHERE id = $1::uuid', [job.id, JSON.stringify(kept)]);
+    changed += 1;
   }
+  return changed;
+}
+
+/**
+ * Keep the number off every campaign erased in (SEC113): written once tenant-wide, else per account.
+ * Where an entry is already there, it is kept as it is and held so it cannot be removed (SEC9a,
+ * `dncRepository.blockForErasure`).
+ */
+async function blockNumber(client: PoolClient, scope: ErasureScope, phone: string, actor: ErasureActor): Promise<CustomerErasureResponse['dnc']> {
+  const block = (accountId: string | null) => dncRepository.blockForErasure(
+    { tenantId: scope.tenantId, accountId, phone, reason: ERASURE_DNC_REASON, addedBy: actor.userId }, client);
+  if (scope.tenantWide) return block(null);
   let added = false;
   for (const accountId of scope.accountIds) {
-    // `coverage`: a tenant-wide entry already blocks it here; nothing narrower is written beside it.
-    const { results } = await dncRepository.insertMany(
-      { ...entry, account_id: accountId, campaign_id: null, coverage: { accountId } }, { client });
-    added ||= results.some((r) => r.created);
+    added = (await block(accountId)) === 'added' || added;
   }
   return added ? 'added' : 'already_listed';
 }

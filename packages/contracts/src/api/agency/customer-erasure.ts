@@ -21,9 +21,10 @@
  *   carried the number to MagickVoice, removed DNC entries, and the rows holding it in a roster
  *   import's review sample. The uploaded roster files themselves are not rewritten: they are
  *   deleted with their import at the retention period.
- * - **What stays.** The number is put on (or kept on) the Do Not Call list, `source: 'erasure'`, so
- *   it is never called again; the audit trail keeps its rows, and the erasure's own row carries a
- *   keyed hash of the number, never the number.
+ * - **What stays.** The number is put on the Do Not Call list, `source: 'erasure'`, so it is never
+ *   called again; an entry already there at that scope is kept as it is and held, so it cannot be
+ *   removed either (docs/security.md SEC9a, SEC113). The audit trail keeps its rows, and the
+ *   erasure's own row carries a keyed hash of the number, never the number.
  * - **A call in progress blocks it.** `409 call_in_progress` while a call with the number is ringing,
  *   connected or in wrap-up; nothing is erased. Try again once it has ended.
  * - **Idempotent.** A second erasure of the same number erases nothing more and answers zeros.
@@ -69,7 +70,7 @@ export interface CustomerErasureCounts {
 /** The 200 of either route. */
 export interface CustomerErasureResponse {
   erased: CustomerErasureCounts;
-  /** `added`: a Do Not Call entry was written; `already_listed`: the number was already blocked everywhere erased. */
+  /** `added`: a Do Not Call entry was written; `already_listed`: an entry was already there everywhere erased, and is now held. */
   dnc: 'added' | 'already_listed';
   /**
    * Stored files that could not be deleted (a voicemail): the rows are gone, and the service's

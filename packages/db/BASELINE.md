@@ -2563,8 +2563,9 @@ database cannot see. **`agency_insights_mark_attempt_buckets()`** is replaced: i
 longer marks buckets dirty in a transaction that has set `magick.retention_purge` to `on`
 (`SET LOCAL`, the purge and an erasure), so a campaign's Insights history (counts, no customer
 data) survives the purge of its attempts; every other delete, insert and update marks as 0012's
-did. A later migration that marks every bucket dirty (as 0074 did) would rebuild purged buckets
-as empty: it must leave out buckets older than the longest retention period.
+did. A later migration that marks every bucket dirty (as 0074 did) would rebuild buckets purged
+before 0120 as empty: it must leave out buckets older than the longest retention period. From 0120
+the deleted attempts' counts are carried (`agency_insights_carried_*`) and survive a rebuild.
 **`idx_agency_dnc_outbox_settled (tenant_id, updated_at) WHERE status IN ('landed','abandoned')`**:
 the purge's walk of a tenant's settled outbox rows. A new table, a function replaced (no table
 lock) and a small table's index, after `SET LOCAL lock_timeout = '10s'`. **Down** drops the index,
@@ -2615,6 +2616,35 @@ NOT VALID, so a row that names an area keeps it (it only narrows under the older
 writes are checked as before. **Tests**: `test/integration/db/tenant-dialling-policy-migrations.test.ts`
 (both lists, the refusals, down with such a row, up) and the down → up suite in
 `baseline-down-up.test.ts`.
+
+### 0119 — `migrations/0119_dnc_erasure_hold.sql`
+
+An erasure keeps the number blocked where it was already listed (docs/security.md SEC9a, SEC113).
+**`dnc_entries.erasure_held_at`** (TIMESTAMPTZ, NULL): set when "Erase this number" finds an
+ordinary entry already at exactly the scope it would write (`uq_dnc_scope` allows no second row),
+so the entry keeps its `source`, `reason` and `added_by` and still cannot be removed:
+`removeEntrySql` deletes no row with it set, as it deletes no `source = 'erasure'` row. Never
+cleared. Not part of `uq_dnc_scope`. Catalog-only ADD COLUMN after `SET LOCAL lock_timeout =
+'10s'`. **Down** drops the column (a held entry becomes removable again). **Tests**:
+`test/integration/db/dnc-erasure-hold-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`; the hold itself in
+`apps/server/test/integration/maintenance/customer-erasure.test.ts`.
+
+### 0120 — `migrations/0120_insights_rollup_carried.sql`
+
+The Insights rollup keeps the counts of attempts the retention purge or an erasure deleted, through
+every later rebuild of their buckets (docs/security.md SEC107). **`agency_insights_carried_agents`**,
+**`agency_insights_carried_codes`**, **`agency_insights_carried_facets`**: each the key and measure
+columns of its `agency_insights_rollup_*` table (same unique key, NULLS NOT DISTINCT; the 15-minute
+bucket CHECK; `campaign_id` → `agency_campaigns` CASCADE; no header table, since a bucket's totals
+are the sum of its agent rows). The purge and an erasure insert into them, adding on conflict, in
+the transaction that deletes the attempts (`insightsCarryCtes`); the recompute adds a bucket's
+carried rows to what it counts from the attempts left (`INSIGHTS_RECOMPUTE_SQL`). Counts only, no
+customer data. Three new empty tables after `SET LOCAL lock_timeout = '10s'`. **Down** drops them.
+**Tests**: `test/integration/db/insights-rollup-carried-migration.test.ts` (columns equal to the
+rollup's, the key adds, the CHECK, the cascade, down → up), the down → up suite in
+`baseline-down-up.test.ts`, and end to end
+`apps/server/test/integration/agency/insights-rollup-carried.test.ts`.
 
 ## Tests
 

@@ -29,7 +29,8 @@ export const DNC_WRITABLE_SOURCES = ['agent', 'import', 'api', 'regulator'] as c
  * The sources whose entries cannot be removed (docs/security.md SEC9a). An `erasure` entry is what
  * keeps an erased customer's number blocked; removing it would make them callable again and copy
  * the number into the removals table the erasure emptied. `DELETE /dnc/:id` refuses it
- * `409 dnc_erasure_locked`, and the Do Not Call page offers no Remove on it.
+ * `409 dnc_erasure_locked`, and the Do Not Call page offers no Remove on it. An entry of another
+ * source that an erasure found already there is held the same way: {@link DncEntry.erasure_locked}.
  */
 export const DNC_LOCKED_SOURCES = ['erasure'] as const satisfies readonly DncSource[];
 
@@ -38,7 +39,7 @@ export function dncSourceRemovable(source: DncSource): boolean {
   return !(DNC_LOCKED_SOURCES as readonly DncSource[]).includes(source);
 }
 
-/** `DELETE /dnc/:id`'s refusal of an entry {@link DNC_LOCKED_SOURCES} names: 409. */
+/** `DELETE /dnc/:id`'s refusal of an entry an erasure keeps ({@link DncEntry.erasure_locked}): 409. */
 export const DNC_ERASURE_LOCKED_CODE = 'dnc_erasure_locked';
 
 /** The sentence that refusal carries, and the page shows beside such an entry. */
@@ -74,6 +75,12 @@ export interface DncEntry {
   reason: string | null;
   added_by: string | null;
   created_at: string;
+  /**
+   * An erasure keeps it, so it cannot be removed (SEC9a): an erasure wrote it (`source:
+   * 'erasure'`), or found it already blocking the number where it erased and held it, keeping its
+   * own source, reason and author (SEC113).
+   */
+  erasure_locked: boolean;
   /** How far it reaches, read from the row. */
   scope: DncEntryScope;
   /** The account it belongs to: its own, or its campaign's. NULL for a tenant-wide entry, or a campaign that no longer exists. */
