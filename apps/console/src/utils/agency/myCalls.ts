@@ -4,7 +4,9 @@ import {
   AGENCY_MY_CALLS_NOTHING_TO_FOLLOW_UP,
   AGENCY_MY_CALLS_TYPE_FILTERS,
   AGENCY_SYSTEM_OUTCOME_LABELS,
+  AGENCY_CALLS_NO_CAMPAIGN,
   agencyCallbackDueLabel,
+  type AgencyMyCallsContact,
   type AgencyCallLogTypeFilter,
   type AgencyMyCallbackDue,
   type AgencyMyCallRow,
@@ -24,6 +26,7 @@ import {
   pairedTime,
 } from './callLog';
 import { clockTime } from './stationFormat';
+import { errorCode } from '../agencyErrors';
 
 /**
  * The agent's own My calls (`docs/call-log.md` §7, CL9): one list of their calls of every type,
@@ -55,34 +58,102 @@ export function myCallsParamsForType(params: URLSearchParams, type: AgencyCallLo
   return next;
 }
 
-/** What My calls is narrowed by, beside the chip: a campaign (an id, or `none`) and the dates. All in the URL. */
+/**
+ * What My calls is narrowed by, beside the chip: a campaign (an id, or `none`), the dates, an
+ * outcome on the chosen campaign (CL61) and one customer (CL64). All in the URL, so a refresh
+ * keeps them: `campaign_id`, `from`, `to`, `outcome`, `contact_id`.
+ */
 export interface MyCallsFilters {
   campaign: string | null;
   from: string | null;
   to: string | null;
+  /** An outcome code; meaningful only with one campaign chosen (the server refuses it otherwise). */
+  outcome?: string | null;
+  /** A customer of My customers, by id (never a number, AV14). */
+  contact?: string | null;
 }
+
+/** `?outcome=` and `?contact_id=`: the outcome and customer filters' keys in the URL. */
+export const MY_CALLS_OUTCOME_PARAM = 'outcome';
+export const MY_CALLS_CONTACT_PARAM = 'contact_id';
+/** `?from_list=my_customers`: the list was opened from My customers' "See calls" (its back path). Not `from`: that is the dates'. */
+export const MY_CALLS_FROM_PARAM = 'from_list';
+export const MY_CALLS_FROM_MY_CUSTOMERS = 'my_customers';
 
 export function myCallsFiltersFromParams(params: URLSearchParams): MyCallsFilters {
   const instant = (key: string) => {
     const raw = params.get(key);
     return raw && Number.isFinite(Date.parse(raw)) ? raw : null;
   };
-  return { campaign: params.get('campaign_id') || null, from: instant('from'), to: instant('to') };
+  const campaign = params.get('campaign_id') || null;
+  return {
+    campaign,
+    from: instant('from'),
+    to: instant('to'),
+    // An outcome belongs to one campaign: without one (or under "No campaign") it is not read.
+    outcome: campaign && campaign !== AGENCY_CALLS_NO_CAMPAIGN ? params.get(MY_CALLS_OUTCOME_PARAM) || null : null,
+    contact: params.get(MY_CALLS_CONTACT_PARAM) || null,
+  };
 }
 
-/** The URL with these filters, the chip kept. */
+/**
+ * The URL with these filters, the chip kept. An outcome is kept only with the campaign it was
+ * chosen on; a filter left out of `filters` (`outcome`, `contact`) is left as the URL has it.
+ */
 export function myCallsParamsForFilters(params: URLSearchParams, filters: MyCallsFilters): URLSearchParams {
   const next = new URLSearchParams(params);
-  const put = (key: string, value: string | null) => (value ? next.set(key, value) : next.delete(key));
+  const put = (key: string, value: string | null | undefined) => (value ? next.set(key, value) : next.delete(key));
+  const campaignChanged = (params.get('campaign_id') || null) !== filters.campaign;
   put('campaign_id', filters.campaign);
   put('from', filters.from);
   put('to', filters.to);
+  if (filters.outcome !== undefined) put(MY_CALLS_OUTCOME_PARAM, filters.outcome);
+  if (campaignChanged && !filters.outcome) next.delete(MY_CALLS_OUTCOME_PARAM);
+  if (filters.contact !== undefined) put(MY_CALLS_CONTACT_PARAM, filters.contact);
   return next;
 }
 
-export function myCallsFiltered(filters: MyCallsFilters): boolean {
-  return filters.campaign !== null || filters.from !== null || filters.to !== null;
+/** The URL with the customer filter removed (the chip's ✕): their calls are no longer the only ones, and the back path goes with it. */
+export function myCallsParamsWithoutContact(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  next.delete(MY_CALLS_CONTACT_PARAM);
+  next.delete(MY_CALLS_FROM_PARAM);
+  return next;
 }
+
+/** The filters the card holds (the customer is its own chip): a campaign, the dates, an outcome. */
+export function myCallsFiltered(filters: MyCallsFilters): boolean {
+  return filters.campaign !== null || filters.from !== null || filters.to !== null || Boolean(filters.outcome);
+}
+
+/** The customer chip's words (CL64): "Calls with Asha Rao", or with the number as the server sent it (masked where hidden). */
+export function myCallsContactChip(contact: Pick<AgencyMyCallsContact, 'name' | 'phone' | 'phone_masked'> | null | undefined): string {
+  if (!contact) return 'Calls with this customer';
+  return `Calls with ${contact.name ?? (contact.phone_masked ? contact.phone : formatDialNumber(contact.phone))}`;
+}
+
+/** The words around the outcome filter (CL61). */
+export const MY_CALLS_OUTCOME_COPY = {
+  label: 'Outcome',
+  every: 'Every outcome',
+  /** With no campaign chosen: where the filter comes from. */
+  chooseCampaign: 'Choose one campaign to filter by its outcomes, where your supervisor allows it.',
+  /** Under To follow up: it is not narrowed by outcome. */
+  notOnFollowUp: 'To follow up shows everyone you still owe a call, whatever the outcome.',
+  /** The campaign chosen in the form is not the one applied yet. */
+  applyFirst: 'Press Apply to see this campaign’s outcomes.',
+  /** The outcome is no longer offered (the supervisor changed the filter). */
+  changed: 'Your supervisor has changed the outcome filter, so every outcome is shown.',
+} as const;
+
+/** The words around the customer chip (CL64, CL65). */
+export const MY_CALLS_CONTACT_COPY = {
+  remove: (chip: string) => `Remove “${chip}” and show all your calls`,
+  back: 'Back to My customers',
+  backHint: 'My customers is open in your station’s tab. Switch to that tab to go back.',
+  notFound: 'This customer is not in your list any more, so their calls cannot be shown here.',
+  showAll: 'Show all my calls',
+} as const;
 
 /** Said under the date fields while To follow up is on: it is not narrowed by them (CL14). */
 export const MY_CALLS_DATES_OFF_HINT = 'To follow up shows everyone you still owe a call, whatever the dates.';
@@ -202,8 +273,13 @@ export function callbackDueCopy(callback: AgencyMyCallbackDue, now: Date = new D
   };
 }
 
-/** The empty list's words for a chip; with a filter on, that nothing matches it. */
-export function myCallsEmpty(type: AgencyCallLogTypeFilter, filtered = false): { title: string; description: string } {
+/** The empty list's words for a chip; with a filter on, that nothing matches it; with a customer chosen, that none of their calls do. */
+export function myCallsEmpty(type: AgencyCallLogTypeFilter, filtered = false, withContact = false): { title: string; description: string } {
+  if (withContact) {
+    return filtered || type !== 'all'
+      ? { title: 'No calls with this customer match', description: 'Clear the filters or choose All to see every call with them.' }
+      : { title: 'No calls with this customer yet', description: 'Calls you make to them or take from them show here.' };
+  }
   // To follow up takes the Campaign filter alone (CL14: whatever the dates), on its missed calls and its callbacks both.
   if (filtered && type === 'to_follow_up') {
     return { title: 'Nobody matches that campaign', description: 'Clear the campaign filter to see everyone you still owe a call.' };
@@ -226,4 +302,24 @@ export function myCallsEmpty(type: AgencyCallLogTypeFilter, filtered = false): {
     default:
       return { title: 'No calls yet', description: 'Every call you make or take shows here, newest first.' };
   }
+}
+
+/**
+ * Which of My calls' own filters the server refused (CL61, CL64), or null: `outcome` (a 400 naming
+ * `disposition_code`: the campaign no longer offers that outcome) or `contact` (404
+ * `contact_not_found`: not one of the agent's customers any more; or a 400 naming `contact_id`: a
+ * malformed id from a link cut short).
+ */
+export function myCallsRefusedFilter(err: unknown): 'outcome' | 'contact' | null {
+  if (!err || typeof err !== 'object') return null;
+  const status = (err as { statusCode?: unknown }).statusCode;
+  if (status === 404 && errorCode(err) === 'contact_not_found') return 'contact';
+  if (status !== 400) return null;
+  const body = (err as { details?: unknown }).details;
+  const issues = body && typeof body === 'object' ? (body as { details?: unknown }).details : null;
+  const names = (param: string) => Array.isArray(issues)
+    && issues.some((i) => i && typeof i === 'object' && (i as { param?: unknown }).param === param);
+  if (names('disposition_code')) return 'outcome';
+  // A malformed or empty customer id (a link cut short): the same way out as one not theirs.
+  return names('contact_id') ? 'contact' : null;
 }

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { PhoneOutgoing, RotateCcw, Search, X } from 'lucide-react';
+import { History, PhoneOutgoing, RotateCcw, Search, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { myCustomerCallsLink } from '../../utils/agencyStationExit';
+import { customerNameFrom } from '@magick-agency/domain/customer-name';
 import { useTenant } from '../../contexts/TenantContext';
 import { useDialogFocus } from '@magick-agency/web-ui/hooks/useDialogFocus';
 import { getMyContactsSummary, listMyContacts } from '../../api/agencyAssignment';
@@ -61,6 +64,12 @@ import styles from './MyContactsPanel.module.css';
  *
  * Every refusal is an `AgencyAgentRetryErrorCode`, worded by
  * `agentRetryRefusal`.
+ *
+ * ── "See calls" (CL65) ──────────────────────────────────────────────────────
+ * Each row offers the customer's calls: My calls filtered to them (`contact_id`) and their
+ * campaign, with their recordings where the campaign lets the agent play them. In a NEW tab, as
+ * the station's own My calls link is (`myCustomerCallsLink`, `utils/agencyStationExit.ts`), so
+ * the station keeps its socket and its place in the queue.
  */
 
 const PAGE_SIZE = 25;
@@ -107,6 +116,9 @@ export interface MyContactsPanelProps {
 /** Why the note prompt opened: the window is closed and this contact may be called outside it. */
 export const NOTE_NEEDED_REASON =
   'It is outside calling hours for this work. You may still call this customer. Say why in a note.';
+
+/** Under the title: what each row's "See calls" opens (CL65). */
+export const SEE_CALLS_NOTE = 'See calls opens a customer’s calls in a new tab. Your station stays open here.';
 
 /** A disabled Call's reason while the note prompt is open for another contact. */
 export const NOTE_PROMPT_OPEN_REASON = 'Finish or cancel the note above first.';
@@ -427,6 +439,8 @@ export function MyContactsPanel({
             <p className={styles.subtitle}>
               {campaignName ? `The customers given to you on ${campaignName}.` : 'The customers given to you.'}
             </p>
+            {/* What "See calls" does, said where a phone shows it (a tooltip never shows on touch). */}
+            <p className={styles.subtitle} data-testid="my-see-calls-note">{SEE_CALLS_NOTE}</p>
             {/* A dedicated caller ID (DN1): every call to these contacts goes out
                 from it. Null is the campaign's shared rotation, which needs no line. */}
             {summary?.caller_id ? (
@@ -600,6 +614,8 @@ export function MyContactsPanel({
                   : contactCallGate(contact, station, nowMs);
                 const badge = overrideBadge(contact.override);
                 const reasonId = `my-call-reason-${contact.id}`;
+                const calls = myCustomerCallsLink(contact);
+                const who = myContactName(contact) ?? phoneForDisplay(contact.phone_e164, contact.phone_display ?? 'full');
                 return (
                   <li key={contact.id} className={styles.row} data-testid={`my-row-${contact.id}`}>
                     {retryOffered ? (
@@ -651,6 +667,17 @@ export function MyContactsPanel({
                       {!gate.ok ? (
                         <span id={reasonId} className={styles.callReason}>{gate.reason}</span>
                       ) : null}
+                      <Link
+                        to={calls.to}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`btn-secondary ${styles.seeCalls}`}
+                        aria-label={`See calls with ${who} (opens in a new tab)`}
+                        data-testid={`my-see-calls-${contact.id}`}
+                      >
+                        <History size={14} aria-hidden="true" />
+                        {calls.label}
+                      </Link>
                     </div>
                   </li>
                 );
@@ -668,6 +695,14 @@ export function MyContactsPanel({
       </div>
     </div>
   );
+}
+
+/**
+ * The customer's name among the row's hero values, by the domain's guess over the column names
+ * (the panel has no `context_display`), or null: what "See calls" names them by before the number.
+ */
+function myContactName(contact: Pick<AgencyMyContact, 'hero'>): string | null {
+  return customerNameFrom(Object.fromEntries(contact.hero.map((h) => [h.name, h.value])), null) ?? null;
 }
 
 /** The header button's lock reason, or null when My contacts may open. */

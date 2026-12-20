@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { AlertCircle, Calendar, PhoneOutgoing, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Calendar, PhoneOutgoing, RefreshCw, X } from 'lucide-react';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
@@ -25,11 +25,20 @@ import {
   type AgencyCallLogTypeFilter,
   type AgencyMyCallbackDue,
   type AgencyMyCallRow,
+  type AgencyMyCallsContact,
   type AgencyMyCallsCounts,
+  type AgencyMyCallsOutcomeFilter,
 } from '../../types/agency-call-log';
 import {
+  MY_CALLS_CONTACT_COPY,
   MY_CALLS_DATES_OFF_HINT,
+  MY_CALLS_FROM_MY_CUSTOMERS,
+  MY_CALLS_FROM_PARAM,
+  MY_CALLS_OUTCOME_COPY,
   callbackDueCopy,
+  myCallsContactChip,
+  myCallsParamsWithoutContact,
+  myCallsRefusedFilter,
   myCallBackOf,
   myCallCustomer,
   myCallFollowUp,
@@ -47,6 +56,7 @@ import {
   type MyCallsFilters,
 } from '../../utils/agency/myCalls';
 import { isNotDialled } from '../../utils/agency/callLog';
+import { PlayRecording } from './station/StationCustomer';
 import spine from './SpineListLayout.module.css';
 import styles from '../../pages/agency/AgencyCampaignAttemptsPage.module.css';
 import own from './MyCallsList.module.css';
@@ -61,13 +71,17 @@ const MY_CALLS_FOLLOW_UP_TEST_IDS = { cell: 'my-call-follow-up', callBack: 'my-c
  * theirs to ring back, newest first, with chips over it. **To follow up** is first: their open
  * missed calls, then the callbacks they booked that are due today or late.
  *
- * No recording, no summary and no link to a call's page: an agent does not hear recordings,
- * their own included. A number its campaign hides from agents arrives masked from the server
- * (`phone_masked`) and is shown as it arrived.
+ * No summary and no link to a call's page. A row whose own campaign lets the agent play its
+ * recording (`can_play`, CL62) has **Play**, the station's own player over the agent's recording
+ * route, which judges every play again. A number its campaign hides from agents arrives masked
+ * from the server (`phone_masked`) and is shown as it arrived.
  *
  * The chip is in the URL (`?type=`); `?view=softphone`, the old Soft-phone calls tab, opens the
- * Soft phone chip. So are the two filters, the campaign and the dates. There is no search by
- * number: on a campaign that hides numbers it would let the hidden digits be guessed (CL36).
+ * Soft phone chip. So are the filters: the campaign, the dates, an **outcome** on one chosen
+ * campaign that offers it (`?outcome=`, CL61) and **one customer** (`?contact_id=`, CL64), shown
+ * as a removable "Calls with …" chip; opened from My customers (`?from_list=my_customers`, CL65)
+ * it offers the way back. There is no search by number: on a campaign that hides numbers it
+ * would let the hidden digits be guessed (CL36).
  */
 export function MyCallsList({ softphone, inbound, missedOpen = null }: {
   /** The reader may dial from the soft phone (the flag and `agency.softphone.dial`). */
@@ -92,11 +106,14 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
   const [draftCampaign, setDraftCampaign] = useState(() => filters.campaign ?? '');
   const [draftFrom, setDraftFrom] = useState(() => dayOfInstant(filters.from));
   const [draftTo, setDraftTo] = useState(() => dayOfInstant(filters.to));
+  const [draftOutcome, setDraftOutcome] = useState(() => filters.outcome ?? '');
   useEffect(() => {
     setDraftCampaign(filters.campaign ?? '');
     setDraftFrom(dayOfInstant(filters.from));
     setDraftTo(dayOfInstant(filters.to));
+    setDraftOutcome(filters.outcome ?? '');
   }, [filters]);
+  const fromMyCustomers = params.get(MY_CALLS_FROM_PARAM) === MY_CALLS_FROM_MY_CUSTOMERS;
 
   const [rows, setRows] = useState<AgencyMyCallRow[]>([]);
   const [callbacks, setCallbacks] = useState<AgencyMyCallbackDue[]>([]);
@@ -107,6 +124,26 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
   const [error, setError] = useState<string | null>(null);
   const [moreError, setMoreError] = useState<string | null>(null);
   const [calling, setCalling] = useState<string | null>(null);
+  /** CL61: the outcomes the applied campaign may be filtered by (null: none; undefined: no campaign, or not read yet). */
+  const [outcomeFilter, setOutcomeFilter] = useState<AgencyMyCallsOutcomeFilter | null | undefined>(undefined);
+  /** CL64: who the customer chip is for, as the server named them. */
+  const [contact, setContact] = useState<AgencyMyCallsContact | null>(null);
+  /** CL64: the customer is not one of the agent's any more (404). */
+  const [contactGone, setContactGone] = useState(false);
+  /** A filter the server refused since the page was opened, said in plain words. */
+  const [notice, setNotice] = useState<string | null>(null);
+  const [backHint, setBackHint] = useState(false);
+  /** The URL the outcome notice was said for: any later filter or chip change clears it (C5). */
+  const noticeParams = useRef<string | null>(null);
+  /** The row whose recording plays: starting one pauses any other (one at a time). */
+  const [playing, setPlaying] = useState<string | null>(null);
+  // A row that leaves the list unmounts its player without a `pause` reaching React, so the mark
+  // would stick and keep the last table on screen through every later load: let it go with its row.
+  useEffect(() => {
+    if (playing !== null && !rows.some((row) => `${row.type}:${row.id}` === playing)) setPlaying(null);
+  }, [rows, playing]);
+  /** Where focus goes when the chip or "Show all my calls" takes away what had it. */
+  const topRef = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
   /**
    * Whose counts are on screen (tenant and account). The chip and the filters are not in it:
@@ -144,11 +181,14 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
     setMoreError(null);
     try {
       const page = await getMyCalls(
-        { type: chip, ...sent(active), limit: PAGE_SIZE, ...(includeCounts ? { includeCounts: true } : {}) }, tenantId, accountId,
+        { type: chip, ...sent(active, chip), limit: PAGE_SIZE, ...(includeCounts ? { includeCounts: true } : {}) }, tenantId, accountId,
       );
       if (mine !== seq.current) return;
       setRows(page.rows);
       setCallbacks(page.callbacks_due ?? []);
+      setOutcomeFilter(page.outcome_filter);
+      setContact(page.contact ?? null);
+      setContactGone(false);
       if (includeCounts) {
         setCounts(page.counts ?? null);
         countedFor.current = page.counts ? countKey : null;
@@ -160,15 +200,39 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
       setRows([]);
       setCallbacks([]);
       setNextCursor(null);
+      const refused = myCallsRefusedFilter(err);
+      if (refused === 'outcome') {
+        // CL61: the outcome is no longer offered (the supervisor changed the filter): every
+        // outcome is shown, and the page says why. Clearing the URL reads the list again.
+        setNotice(MY_CALLS_OUTCOME_COPY.changed);
+        setParams((current) => {
+          const next = myCallsParamsForFilters(current, { ...myCallsFiltersFromParams(current), outcome: null });
+          noticeParams.current = next.toString();
+          return next;
+        }, { replace: true });
+        return;
+      }
+      if (refused === 'contact') {
+        setContact(null);
+        setContactGone(true);
+        return;
+      }
       setError(getErrorMessage(err, 'Could not load your calls.'));
     } finally {
       if (mine === seq.current) setLoading(false);
     }
-  }, [tenantId, accountId]);
+  }, [tenantId, accountId, setParams]);
 
   useEffect(() => {
     void load(type, filters);
   }, [load, type, filters]);
+
+  // The outcome notice is about the search it was said for: a filter or chip change clears it.
+  useEffect(() => {
+    if (noticeParams.current !== null && noticeParams.current === params.toString()) return;
+    noticeParams.current = null;
+    setNotice(null);
+  }, [params]);
 
   /**
    * The Missed calls badge moved (a call was just missed, or one was handled on the Missed
@@ -191,7 +255,7 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
       return;
     }
     const mine = seq.current;
-    getMyCalls({ type, ...sent(filters), limit: 1, includeCounts: true }, tenantId, accountId)
+    getMyCalls({ type, ...sent(filters, type), limit: 1, includeCounts: true }, tenantId, accountId)
       .then((page) => {
         if (mine === seq.current && page.counts) setCounts(page.counts);
       })
@@ -205,7 +269,7 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
     setLoadingMore(true);
     setMoreError(null);
     try {
-      const page = await getMyCalls({ type, ...sent(filters), limit: PAGE_SIZE, cursor: nextCursor }, tenantId ?? undefined, accountId ?? undefined);
+      const page = await getMyCalls({ type, ...sent(filters, type), limit: PAGE_SIZE, cursor: nextCursor }, tenantId ?? undefined, accountId ?? undefined);
       if (mine !== seq.current) return;
       setRows((current) => [...current, ...page.rows]);
       setNextCursor(page.next_cursor);
@@ -261,21 +325,67 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
   /** To follow up is everyone still owed a call, whatever the dates (CL14): the date fields say so. */
   const datesOff = type === 'to_follow_up';
   const filtered = myCallsFiltered(filters);
-  const empty = myCallsEmpty(type, datesOff ? filters.campaign !== null : filtered);
+  // Ids compared ignoring case: the URL may carry an id typed or pasted in capitals, the server answers in lower case.
+  const sameId = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+  // Opened from "See calls" the list carries the customer's own campaign: that alone is not a
+  // filter the agent chose, so a customer with no calls reads "yet", not "match" (C1).
+  const onlyTheirCampaign = Boolean(filters.contact) && (filters.campaign === null || sameId(filters.campaign, contact?.campaign_id))
+    && !filters.from && !filters.to && !filters.outcome;
+  const empty = myCallsEmpty(type, onlyTheirCampaign ? false : datesOff ? filters.campaign !== null : filtered, Boolean(filters.contact));
   const invertedRange = !datesOff && Boolean(draftFrom && draftTo && draftFrom > draftTo);
+  /**
+   * CL61: the outcome filter is offered for the campaign applied, while the form still names it
+   * (another campaign's outcomes are read once it is applied), never under To follow up.
+   */
+  const outcomeChoices = outcomeFilter && outcomeFilter.outcomes.length > 0 && sameId(outcomeFilter.campaign_id, filters.campaign)
+    ? outcomeFilter.outcomes
+    : null;
+  const outcomeOffered = outcomeChoices !== null && draftCampaign === filters.campaign;
+  // Said only where it can help: never under To follow up, which no outcome narrows.
+  const outcomeHint = datesOff ? null : !draftCampaign || draftCampaign === AGENCY_CALLS_NO_CAMPAIGN
+    ? MY_CALLS_OUTCOME_COPY.chooseCampaign
+    : draftCampaign !== filters.campaign ? MY_CALLS_OUTCOME_COPY.applyFirst : null;
   const apply = () => {
+    setNotice(null);
     setParams(myCallsParamsForFilters(params, {
       campaign: draftCampaign || null,
       ...{ from: null, to: null, ...attemptDateRange(draftFrom, draftTo) },
+      outcome: outcomeOffered && draftOutcome ? draftOutcome : null,
     }), { replace: true });
   };
-  const clear = () => setParams(myCallsParamsForFilters(params, { campaign: null, from: null, to: null }), { replace: true });
+  const clear = () => {
+    setNotice(null);
+    setParams(myCallsParamsForFilters(params, { campaign: null, from: null, to: null, outcome: null }), { replace: true });
+  };
+  /**
+   * The customer chip's ✕ and "Show all my calls": every call again, no way back to a list it no
+   * longer came from, the refusal gone at once, and focus on the list's top rather than <body>.
+   */
+  const removeContact = () => {
+    setBackHint(false);
+    setContactGone(false);
+    setParams(myCallsParamsWithoutContact(params), { replace: true });
+    topRef.current?.focus();
+  };
+  /**
+   * "Back to My customers" (CL65): My customers is the panel over the station, in the tab this
+   * one was opened from, so going back is closing this tab. Where it is shown is said first, so a
+   * browser that keeps the tab open (one the agent opened themselves) never leaves the press
+   * silent; no timer is left behind. (`noopener` means `window.opener` is null even for a tab
+   * "See calls" opened, so it cannot tell the two apart.)
+   */
+  const backToMyCustomers = () => {
+    setBackHint(true);
+    window.close();
+  };
+  const chipText = myCallsContactChip(contact);
   const nothing = rows.length === 0 && callbacks.length === 0;
   const now = new Date();
+  const playable = rows.some((row) => row.can_play === true);
 
   return (
     <div>
-      <div className={own.bar}>
+      <div className={own.bar} ref={topRef} tabIndex={-1} data-testid="my-calls-top">
         <CallTypeChips chips={chips} selected={type} onChoose={choose} label="Which calls" testIdPrefix="my-calls" badgesOnly />
         <button type="button" className={`${spine.actionButton} btn-secondary`} onClick={reload} disabled={loading} aria-label="Refresh my calls">
           <RefreshCw size={16} />
@@ -283,7 +393,33 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
         </button>
       </div>
 
-      <FiltersCard activeCount={(filters.campaign ? 1 : 0) + ((filters.from || filters.to) && !datesOff ? 1 : 0)}>
+      {filters.contact && !contactGone && (
+        <div className={own.contactBar} data-testid="my-calls-contact-bar">
+          <span className={own.contactChip} data-testid="my-calls-contact-chip">
+            <span>{chipText}</span>
+            <button
+              type="button"
+              className={own.contactRemove}
+              onClick={removeContact}
+              aria-label={MY_CALLS_CONTACT_COPY.remove(chipText)}
+              data-testid="my-calls-contact-remove"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </span>
+          {fromMyCustomers && (
+            <button type="button" className="btn-secondary" onClick={backToMyCustomers} data-testid="my-calls-back">
+              <ArrowLeft size={16} aria-hidden="true" />
+              {MY_CALLS_CONTACT_COPY.back}
+            </button>
+          )}
+          {backHint && <p className={own.contactHint} role="status" data-testid="my-calls-back-hint">{MY_CALLS_CONTACT_COPY.backHint}</p>}
+        </div>
+      )}
+
+      {notice && <p className={spine.filterError} role="status" data-testid="my-calls-notice">{notice}</p>}
+
+      <FiltersCard activeCount={(filters.campaign ? 1 : 0) + ((filters.from || filters.to) && !datesOff ? 1 : 0) + (filters.outcome && !datesOff ? 1 : 0)}>
         <div className={spine.fieldRow}>
           <label className={spine.field}>
             <span className={spine.fieldLabel}>Campaign</span>
@@ -325,6 +461,29 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
             </span>
             {datesOff && <span className={styles.fieldHint} id="my-calls-dates-off" data-testid="my-calls-dates-off">{MY_CALLS_DATES_OFF_HINT}</span>}
           </label>
+          {outcomeOffered ? (
+            <label className={spine.field}>
+              <span className={spine.fieldLabel}>{MY_CALLS_OUTCOME_COPY.label}</span>
+              <span className={spine.inputWrap}>
+                <select
+                  className={`${spine.fieldInput} ${own.touchTarget}`}
+                  value={draftOutcome}
+                  onChange={(e) => setDraftOutcome(e.target.value)}
+                  disabled={datesOff}
+                  aria-describedby={datesOff ? 'my-calls-outcome-off' : undefined}
+                  data-testid="my-calls-outcome-filter"
+                >
+                  <option value="">{MY_CALLS_OUTCOME_COPY.every}</option>
+                  {outcomeChoices!.map((o) => <option key={o.code} value={o.code}>{o.label}</option>)}
+                </select>
+              </span>
+              {datesOff && (
+                <span className={styles.fieldHint} id="my-calls-outcome-off" data-testid="my-calls-outcome-off">{MY_CALLS_OUTCOME_COPY.notOnFollowUp}</span>
+              )}
+            </label>
+          ) : outcomeHint ? (
+            <p className={styles.fieldHint} data-testid="my-calls-outcome-hint">{outcomeHint}</p>
+          ) : null}
         </div>
         <div className={spine.filterFooter}>
           {invertedRange && (
@@ -341,13 +500,20 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
       </FiltersCard>
 
       {error && <ErrorAlert message={error} onRetry={() => void load(type, filters)} />}
+      {contactGone && (
+        <div className={own.contactGone} role="alert" data-testid="my-calls-contact-gone">
+          <p>{MY_CALLS_CONTACT_COPY.notFound}</p>
+          <button type="button" className="btn-secondary" onClick={removeContact}>{MY_CALLS_CONTACT_COPY.showAll}</button>
+        </div>
+      )}
       {loading && <LoadingSpinner />}
 
-      {!loading && !error && nothing && (
+      {!loading && !error && !contactGone && nothing && (
         <EmptyState icon={<PhoneOutgoing size={32} />} title={empty.title} description={empty.description} />
       )}
 
-      {!loading && rows.length > 0 && (
+      {/* A refresh while a recording plays keeps the table, so the player is not cut off. */}
+      {(!loading || playing !== null) && rows.length > 0 && (
         <div className={spine.tableWrap}>
           <table className={spine.table}>
             <caption className={styles.srOnly}>
@@ -362,6 +528,7 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
                 <th scope="col">What happened</th>
                 <th scope="col">Outcome</th>
                 <th scope="col">Talk time</th>
+                {playable && <th scope="col">Recording</th>}
               </tr>
             </thead>
             <tbody>
@@ -421,6 +588,20 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
                       )}
                     </td>
                     <td className={styles.numeric}>{formatTalkTime(row.talk_seconds)}</td>
+                    {playable && (
+                      <td className={own.playCell} data-testid={`my-call-recording-${row.id}`}>
+                        {row.can_play ? (
+                          <PlayRecording
+                            callType={row.type}
+                            callId={row.id}
+                            testIdPrefix={`my-call-${row.id}`}
+                            active={playing === null || playing === `${row.type}:${row.id}`}
+                            onPlaying={() => setPlaying(`${row.type}:${row.id}`)}
+                            onStopped={() => setPlaying((current) => (current === `${row.type}:${row.id}` ? null : current))}
+                          />
+                        ) : null}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -463,11 +644,16 @@ export function MyCallsList({ softphone, inbound, missedOpen = null }: {
 
 export default MyCallsList;
 
-/** The filters as the read takes them. */
-function sent(filters: MyCallsFilters): { campaign?: string; from?: string; to?: string } {
+/**
+ * The filters as the read takes them. The outcome is not sent under To follow up (CL61: the
+ * server refuses it there; its select says why), as the dates are kept off it by the server.
+ */
+function sent(filters: MyCallsFilters, chip?: AgencyCallLogTypeFilter): { campaign?: string; from?: string; to?: string; outcome?: string; contact?: string } {
   return {
     ...(filters.campaign ? { campaign: filters.campaign } : {}),
     ...(filters.from ? { from: filters.from } : {}),
     ...(filters.to ? { to: filters.to } : {}),
+    ...(filters.outcome && chip !== 'to_follow_up' ? { outcome: filters.outcome } : {}),
+    ...(filters.contact ? { contact: filters.contact } : {}),
   };
 }

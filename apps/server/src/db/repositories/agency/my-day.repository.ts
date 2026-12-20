@@ -122,6 +122,11 @@ export interface MyCallLatersInput {
   dueBefore: Date;
   now: Date;
   limit: number;
+  /**
+   * One contact's call-later alone (My calls' customer filter, CL64), narrowed before the limit so
+   * a due callback past the first `limit` is not missed. The counts are then that contact's too.
+   */
+  contactId?: string;
 }
 
 /**
@@ -148,9 +153,11 @@ export function myCallLaterStatement(input: MyCallLatersInput): { text: string; 
            AND next_attempt_at < $3::timestamptz
            AND suppressed_reason IS DISTINCT FROM 'dnc'
            AND ${isCallbackSql('agency_contacts', '$4')}`;
+  const one = input.contactId ? `
+           AND id = $7::uuid` : '';
   return {
     text: `
-      WITH mine AS (${mine}
+      WITH mine AS (${mine}${one}
       ), page AS (
         SELECT m.id, m.next_attempt_at,
                COUNT(*) FILTER (WHERE m.next_attempt_at < $5::timestamptz) OVER () AS overdue,
@@ -164,7 +171,10 @@ export function myCallLaterStatement(input: MyCallLatersInput): { text: string; 
         FROM page p
         JOIN agency_contacts k ON k.id = p.id
        ORDER BY p.next_attempt_at, p.id`,
-    values: [input.campaignId, input.agentUserId, input.dueBefore, [...input.callbackCodes], input.now, input.limit],
+    values: [
+      input.campaignId, input.agentUserId, input.dueBefore, [...input.callbackCodes], input.now, input.limit,
+      ...(input.contactId ? [input.contactId] : []),
+    ],
   };
 }
 

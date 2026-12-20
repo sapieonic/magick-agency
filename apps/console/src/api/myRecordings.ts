@@ -9,7 +9,7 @@ export const MY_RECORDING_COPY = {
   notAllowed: 'Your supervisor has not allowed you to play this recording.',
   recordingOff: 'Recording is turned off for this account.',
   gone: 'This recording is no longer available.',
-  notRecorded: 'This call was not recorded.',
+  notRecorded: 'This recording is not ready, or the call was not recorded.',
   neverPlaced: 'This call was not placed, so it has no recording.',
   cannotPlayHere: 'This recording cannot be played here. Ask your supervisor.',
   failed: 'The recording could not be loaded. Try again.',
@@ -18,6 +18,8 @@ export const MY_RECORDING_COPY = {
 /** The route's refusal codes, each in its own words. */
 const MY_RECORDING_REFUSAL_COPY: Readonly<Record<string, string>> = {
   recording_not_allowed: MY_RECORDING_COPY.notAllowed,
+  call_purged: MY_RECORDING_COPY.gone,
+  call_not_found: MY_RECORDING_COPY.gone,
   capability_disabled: MY_RECORDING_COPY.recordingOff,
   no_recording: MY_RECORDING_COPY.notRecorded,
   call_never_placed: MY_RECORDING_COPY.neverPlaced,
@@ -46,7 +48,9 @@ export function fetchMyRecording(
   accountId: string | undefined,
 ): Promise<BlobAudio> {
   return fetchAudioBlobUrl(myRecordingPath(callType, callId), tenantId, accountId, {
-    gone: MY_RECORDING_COPY.gone,
+    // A 404 with no code of ours is the recording proxy's "no recording for this call" (an older
+    // server, before the route said `no_recording` itself): "not recorded". A purged one says so by its code.
+    gone: MY_RECORDING_COPY.notRecorded,
     failed: MY_RECORDING_COPY.failed,
     byCode: MY_RECORDING_REFUSAL_COPY,
   });

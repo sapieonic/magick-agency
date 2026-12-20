@@ -59,7 +59,7 @@ describe('AgencyCallListRepository.staffedCampaigns', () => {
     const newer = await campaign({ name: 'Newer staffing' });
     const older = await campaign({
       name: 'Older staffing', default_timezone: 'Asia/Kolkata', assignment_mode: 'strict', callback_fallback: 'wait',
-      context_display: JSON.stringify(DISPLAY), disposition_catalog: JSON.stringify(CATALOG),
+      context_display: JSON.stringify(DISPLAY), disposition_catalog: JSON.stringify(CATALOG), phone_display: 'masked',
     });
     await staff(newer, me, 5);
     await staff(older, me, 50);
@@ -68,7 +68,7 @@ describe('AgencyCallListRepository.staffedCampaigns', () => {
     expect(rows.map((r) => r.id)).toEqual([older.id, newer.id]);
     expect(rows[0]).toEqual({
       id: older.id, name: 'Older staffing', default_timezone: 'Asia/Kolkata', assignment_mode: 'strict',
-      callback_fallback: 'wait', context_display: DISPLAY, disposition_catalog: CATALOG,
+      callback_fallback: 'wait', context_display: DISPLAY, disposition_catalog: CATALOG, phone_display: 'masked',
     });
   });
 

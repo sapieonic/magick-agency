@@ -79,6 +79,14 @@ function maskedText(text: string | undefined): string | undefined {
 }
 
 /**
+ * A customer's name on a list row (My calls, its customer chip): where the row's campaign masks
+ * numbers (`masked`), a name that looks like a number is masked as the card's name is (AV3).
+ */
+export function agentCustomerName(name: string, masked: boolean): string {
+  return masked ? maskedText(name)! : name;
+}
+
+/**
  * The columns `customer_details` keeps, or `null` for all of them: `card_facts` the name, the line
  * under it and the card's tiles (as `facts` names them); `name_only` the name.
  */

@@ -12,14 +12,24 @@
  */
 import type { CustomerNameDisplay } from '@magick-agency/domain/customer-name';
 import type { AgencyDisposition } from '@magick-agency/contracts/agency';
-import { masksNumbersFor } from './visibility/policy.js';
-import { maskedPhone } from './visibility/strip.js';
+import {
+  allowedOutcomeCodes,
+  masksNumbersFor,
+  mayPlayRecording,
+  maySeeOutcomeOf,
+  resolveAgentVisibility,
+  type AgentVisibilityPolicy,
+} from './visibility/policy.js';
+import { agentCustomerName, agentPhone, maskedPhone } from './visibility/strip.js';
 import {
   AGENCY_CALL_LOG_STATUSES,
+  AGENCY_MY_CALLS_FILTER_MESSAGES,
   type AgencyCallLogInboundOutcomeFilter,
   type AgencyCallLogStatus,
   type AgencyMyCallbackDue,
   type AgencyMyCallRow,
+  type AgencyMyCallsContact,
+  type AgencyMyCallsOutcomeFilter,
 } from '@magick-agency/contracts/api/agency/call-log';
 import type { AgencyAttemptFilters } from './spine-filters.js';
 import { parseAttemptFilters, parseFlagParam, type FilterIssue } from './spine-filters.js';
@@ -94,6 +104,9 @@ export interface CallListCampaignLabel {
   name: string;
   phone_display: string | null;
   disposition_catalog: AgencyDisposition[] | null;
+  /** What agents can see (AV): My calls' outcome strip and play hint. Absent reads as the defaults. */
+  agent_visibility?: unknown;
+  record_calls?: boolean | null;
 }
 
 /** The ids a page of rows needs labels for. */
@@ -103,6 +116,11 @@ export function callListLabelIds(rows: readonly CampaignCallLogRow[]): { campaig
 }
 
 /** Each contact's display name by the station card's rule (`matchName`, AS19 S1); a contact with none is absent. */
+/** Each contact's own campaign's stored `phone_display` ({@link MyCallLabels.contactPhoneDisplays}). */
+export function contactPhoneDisplayMap(contacts: ReadonlyArray<{ id: string; phone_display?: string | null }>): Map<string, string | null> {
+  return new Map(contacts.map((c) => [c.id, c.phone_display ?? null]));
+}
+
 export function contactNameMap(
   contacts: ReadonlyArray<{ id: string; context: Record<string, unknown> | null; display: CustomerNameDisplay | null }>,
 ): Map<string, string> {
@@ -128,7 +146,7 @@ export function contactNameMap(
  */
 export function myCallPhone(
   phone: string | null,
-  campaigns: ReadonlyArray<CallListCampaignLabel | undefined>,
+  campaigns: ReadonlyArray<Pick<CallListCampaignLabel, 'phone_display'> | undefined>,
 ): { phone: string | null; phone_masked: boolean } {
   if (phone === null) return { phone: null, phone_masked: false };
   // The policy's one question (`masksNumbersFor`, an unknown value masking); a campaign the read
@@ -142,11 +160,31 @@ export interface MyCallLabels {
   campaigns: ReadonlyMap<string, CallListCampaignLabel>;
   contactNames: ReadonlyMap<string, string>;
   /**
+   * The agent the list is for (the session's user): whose calls are "theirs" (AV5, AV6). Absent:
+   * no row is theirs, so nothing is played and the open Missed rows' outcomes follow the setting.
+   */
+  viewerUserId?: string;
+  /**
+   * The play hint's inputs (CL62): whether the account allows recording (`allow_recording`, a
+   * failed read is false), which soft-phone and inbound rows asked for a recording
+   * (`soft_phone:<id>`, `inbound:<id>`) and which media legs hold a recording they asked for
+   * (`leg:<id>`). Absent: no row can be played.
+   */
+  play?: { allowRecording: boolean; requested: ReadonlySet<string> };
+  /**
    * Inbound call id → the campaign of the contact it matched, for the inbound rows filed under
-   * no campaign (`AgencyCallListRepository.inboundMatchedCampaigns`). Read for the mask alone:
-   * the row still says it has no campaign.
+   * no campaign (`AgencyCallListRepository.inboundMatchedCampaigns`). Read for the mask and for
+   * the outcome strip (CL63): the row still says it has no campaign.
    */
   matchedCampaignIds?: ReadonlyMap<string, string>;
+  /**
+   * Contact id → its OWN campaign's stored `phone_display` (`AgencyCallListRepository.contactNames`).
+   * The name a row shows is read from the contact, whose campaign may not be the one the call is
+   * filed under (a soft-phone call filed under B to a contact of A): the row masks where either
+   * does (AV3, review fix 2026-12-19). When given, a row naming a contact absent from it masks
+   * (fail closed); the route always gives it.
+   */
+  contactPhoneDisplays?: ReadonlyMap<string, string | null>;
 }
 
 /** The inbound rows of a page that are filed under no campaign: the ones whose matched campaign the mask needs. */
@@ -169,8 +207,23 @@ export function toMyCallRow(
     ...(row.campaign_id ? [campaign] : []),
     ...(matchedId ? [labels.campaigns.get(matchedId)] : []),
   ];
+  // AV3: the row masks where any campaign it names hides numbers (or was not read), and where the
+  // campaign of the contact its name comes from does: the number, and a name that looks like one.
+  const contactCampaign = row.contact_id && labels.contactPhoneDisplays
+    ? (labels.contactPhoneDisplays.has(row.contact_id) ? [{ phone_display: labels.contactPhoneDisplays.get(row.contact_id) ?? null }] : [undefined])
+    : [];
+  const shownBy = [...named, ...contactCampaign];
+  const masks = shownBy.some((c) => c === undefined || masksNumbersFor(c));
   const inbound = row.source === 'inbound' ? row.inbound : null;
   const followUp = inbound?.follow_up ?? null;
+  const byMe = labels.viewerUserId !== undefined && row.agent_user_id === labels.viewerUserId;
+  // AV5 (CL63): the row's own campaign decides; an inbound row filed under none is judged by the
+  // campaign it matched, as its mask is; one named but not read hides (fail closed); a call that
+  // names no campaign at all is the defaults.
+  const judgedBy = row.campaign_id !== null ? campaign : matchedId ? labels.campaigns.get(matchedId) : null;
+  const policy = judgedBy === null ? resolveAgentVisibility(null) : judgedBy ? resolveAgentVisibility(judgedBy) : null;
+  const outcomes = policy !== null && maySeeOutcomeOf(policy, byMe);
+  const name = row.contact_id ? labels.contactNames.get(row.contact_id) ?? null : null;
   return {
     type: row.source,
     id: row.id,
@@ -178,20 +231,20 @@ export function toMyCallRow(
     campaign_id: row.campaign_id,
     campaign_name: campaign?.name ?? null,
     contact_id: row.contact_id,
-    customer_name: row.contact_id ? labels.contactNames.get(row.contact_id) ?? null : null,
-    ...myCallPhone(row.phone_e164, named),
+    customer_name: name === null ? null : agentCustomerName(name, masks),
+    ...myCallPhone(row.phone_e164, shownBy),
     state: row.state,
     outcome: row.outcome,
-    disposition_code: row.disposition_code,
-    disposition_label: row.disposition_code
+    disposition_code: outcomes ? row.disposition_code : null,
+    disposition_label: outcomes && row.disposition_code
       ? campaign?.disposition_catalog?.find((d) => d.code === row.disposition_code)?.label ?? null
       : null,
-    auto_disposition_code: row.auto_disposition_code ?? null,
-    callback_at: row.callback_at,
-    promise_date: row.promise_date ?? null,
-    promise_amount: row.promise_amount ?? null,
+    auto_disposition_code: outcomes ? row.auto_disposition_code ?? null : null,
+    callback_at: outcomes ? row.callback_at : null,
+    promise_date: outcomes ? row.promise_date ?? null : null,
+    promise_amount: outcomes ? row.promise_amount ?? null : null,
     talk_seconds: row.talk_seconds,
-    notes: row.notes,
+    notes: outcomes ? row.notes : null,
     attempt_number: row.attempt_number,
     redial: row.source === 'dialler' && (row.redial_number ?? 0) > 0,
     dialed_at: row.dialed_at,
@@ -209,6 +262,108 @@ export function toMyCallRow(
       }
       : null,
     called_back: inbound?.called_back ?? null,
+    can_play: myCallCanPlay(row, row.campaign_id === null ? null : policy, byMe, labels.play),
+  };
+}
+
+/**
+ * CL62: whether My calls offers Play on a row. The row's OWN campaign's policy lets this agent
+ * play it (`mayPlayRecording`: their own call under "Their own calls" or "All calls with this
+ * customer"; staffing is not looked up, so a row that is not theirs, an open Missed call, offers
+ * none), the call asked for a recording (a dialler call's campaign records: `recordings` is off
+ * where it does not; a soft-phone or inbound call's own `recording_requested`), its media leg
+ * holds a recording it asked for (a `recording_url`, the leg's `recording_requested`: the route's
+ * own gate, so a recording not yet landed offers no Play until the list is read again), the call was
+ * put through to the customer (`bridged_at`: the recording is of the bridged conversation, so a
+ * dial that rang out, was busy or never answered has none, on every type) and the account
+ * allows recording. A call with no campaign, or one whose campaign was not read, offers none. A
+ * hint: the route judges every play.
+ */
+export function myCallCanPlay(
+  row: Pick<CampaignCallLogRow, 'source' | 'id' | 'campaign_id' | 'webrtc_call_id' | 'bridged_at'>,
+  policy: Pick<AgentVisibilityPolicy, 'recordings'> | null,
+  byMe: boolean,
+  play: MyCallLabels['play'],
+): boolean {
+  if (!play?.allowRecording || row.campaign_id === null || policy === null || row.webrtc_call_id === null) return false;
+  if (row.bridged_at === null) return false;
+  if (!mayPlayRecording(policy, { byMe, staffed: false })) return false;
+  // The media leg holds a recording it asked for (`leg:<id>`), as the route judges it.
+  if (!play.requested.has(`leg:${row.webrtc_call_id}`)) return false;
+  return row.source === 'dialler' || play.requested.has(`${row.source}:${row.id}`);
+}
+
+/**
+ * The rows the play hint must look further at: put through and filed under a campaign. Their
+ * media legs (each checked for a recording it asked for), and the soft-phone and inbound rows'
+ * own recording flags.
+ */
+export function playCandidates(rows: readonly CampaignCallLogRow[]): { softPhone: string[]; inbound: string[]; legs: string[] } {
+  const placed = rows.filter((r) => r.campaign_id !== null && r.webrtc_call_id !== null && r.bridged_at !== null);
+  return {
+    softPhone: placed.filter((r) => r.source === 'soft_phone').map((r) => r.id),
+    inbound: placed.filter((r) => r.source === 'inbound').map((r) => r.id),
+    legs: [...new Set(placed.map((r) => r.webrtc_call_id!))],
+  };
+}
+
+/**
+ * CL61: the outcome filter My calls offers on one campaign, by My customers' rule (AV8:
+ * `allowedOutcomeCodes`, none while "Past outcomes and notes" is off), in the campaign's order
+ * and words; null where it offers none.
+ */
+export function myCallsOutcomeFilter(
+  campaign: { id: string; disposition_catalog: AgencyDisposition[] | null; agent_visibility?: unknown; phone_display?: unknown; record_calls?: boolean | null },
+): AgencyMyCallsOutcomeFilter | null {
+  const codes = allowedOutcomeCodes(resolveAgentVisibility(campaign), campaign.disposition_catalog);
+  if (codes.length === 0) return null;
+  return {
+    campaign_id: campaign.id,
+    outcomes: codes.map((code) => ({ code, label: campaign.disposition_catalog?.find((d) => d.code === code)?.label ?? code })),
+  };
+}
+
+/**
+ * CL61: `disposition_code` on My calls, judged. Refused, never ignored (a list that looks
+ * filtered and is not would mislead): without one campaign named, under To follow up, on a
+ * campaign that does not offer the filter, and with a code it does not allow. The message is the
+ * one the console shows.
+ */
+export function myCallsOutcomeIssue(
+  codes: readonly string[],
+  q: { campaign: 'none' | AgencyMyCallsOutcomeFilter | null | undefined; toFollowUp: boolean; asked?: boolean },
+): string | null {
+  // Asked for (`disposition_code` present) with no code in it (`=`, `=,`, `= ,`): refused, not
+  // read as "every outcome".
+  if (codes.length === 0) return q.asked ? AGENCY_MY_CALLS_FILTER_MESSAGES.outcomeEmpty : null;
+  if (q.campaign === undefined || q.campaign === 'none') return AGENCY_MY_CALLS_FILTER_MESSAGES.outcomeNeedsCampaign;
+  if (q.toFollowUp) return AGENCY_MY_CALLS_FILTER_MESSAGES.outcomeNotOnFollowUp;
+  if (q.campaign === null) return AGENCY_MY_CALLS_FILTER_MESSAGES.outcomeFilterOff;
+  const allowed = new Set(q.campaign.outcomes.map((o) => o.code));
+  return codes.every((code) => allowed.has(code)) ? null : AGENCY_MY_CALLS_FILTER_MESSAGES.outcomeNotAllowed;
+}
+
+/**
+ * CL64: the customer My calls is narrowed to, as the agent may see them: the name by the station
+ * card's rule (`matchName`) and the number, each masked where the customer's campaign hides
+ * numbers (AV3: a name that looks like a number too). "Name only" (AV2) keeps the name.
+ */
+export function myCallsContact(
+  contact: {
+    id: string; campaign_id: string; campaign_name: string | null; phone_e164: string;
+    context: Record<string, unknown> | null; display: CustomerNameDisplay | null; phone_display: unknown;
+  },
+): AgencyMyCallsContact {
+  const policy = resolveAgentVisibility({ phone_display: contact.phone_display });
+  const masked = policy.phone === 'masked';
+  const name = matchName(contact.context, contact.display);
+  return {
+    contact_id: contact.id,
+    campaign_id: contact.campaign_id,
+    campaign_name: contact.campaign_name,
+    name: name ? agentCustomerName(name, masked) : null,
+    phone: agentPhone(contact.phone_e164, policy),
+    phone_masked: masked,
   };
 }
 

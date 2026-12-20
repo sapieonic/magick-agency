@@ -7,9 +7,14 @@ import {
   mergeCallbacksDue,
   parseCallLogQuery,
   toMyCallRow,
+  myCallsContact,
+  myCallsOutcomeFilter,
+  myCallsOutcomeIssue,
+  playCandidates,
   MY_CALLBACKS_DUE_MAX,
   type CallListCampaignLabel,
 } from '../../../src/agency/call-lists.js';
+import { AGENCY_MY_CALLS_FILTER_MESSAGES } from '@magick-agency/contracts/api/agency/call-log';
 import type { CampaignCallLogRow, CampaignInboundLogRow, CampaignSoftphoneLogRow } from '../../../src/agency/campaign-call-log.js';
 
 /**
@@ -188,5 +193,126 @@ describe('the Call log\'s query, parsed once for every scope', () => {
     for (const query of [{ source: 'nope' }, { status: 'nope' }, { agent_user_id: 'not-an-id' }, { include_counts: 'maybe' }, { outcome: 'nope' }]) {
       expect(parseCallLogQuery(query).ok, JSON.stringify(query)).toBe(false);
     }
+  });
+});
+
+describe('My calls for agents: outcome filter, Play and a customer\'s calls (CL61–CL64)', () => {
+  const OWN: CallListCampaignLabel = { ...MASKED, agent_visibility: { recordings: 'own' }, record_calls: true };
+  const ALL: CallListCampaignLabel = { ...MASKED, agent_visibility: { recordings: 'all' }, record_calls: true };
+  const OFF: CallListCampaignLabel = { ...MASKED, agent_visibility: {}, record_calls: true };
+  const NOT_RECORDED: CallListCampaignLabel = { ...MASKED, agent_visibility: { recordings: 'own' }, record_calls: false };
+  // Every seeded leg holds a recording it asked for, unless a test says otherwise (`legs`).
+  const play = (requested: string[] = [], allowRecording = true, legs = ['leg-1', 'leg-2', 'leg-3']) =>
+    ({ allowRecording, requested: new Set([...legs.map((l) => `leg:${l}`), ...requested]) });
+  const mine = (campaign: CallListCampaignLabel, o: { play?: ReturnType<typeof play>; viewer?: string } = {}) => ({
+    ...labels({ 'c-1': campaign }), viewerUserId: o.viewer ?? 'u-1', play: o.play ?? play(),
+  });
+
+  it('Play on a row by ITS campaign\'s setting: their own call under "Their own calls" or "All calls", never under "No recordings"', () => {
+    expect(toMyCallRow(DIALLER, mine(OWN)).can_play).toBe(true);
+    expect(toMyCallRow(DIALLER, mine(ALL)).can_play).toBe(true);
+    expect(toMyCallRow(DIALLER, mine(OFF)).can_play).toBe(false);
+    // A campaign that does not record offers nothing to play, whatever it says.
+    expect(toMyCallRow(DIALLER, mine(NOT_RECORDED)).can_play).toBe(false);
+    // The account's switch off, a call never placed, a campaign not read, no viewer: no Play.
+    expect(toMyCallRow(DIALLER, mine(OWN, { play: play([], false) })).can_play).toBe(false);
+    // The media leg holds no recording it asked for (not landed yet, or not asked): no Play, as the route refuses it.
+    expect(toMyCallRow(DIALLER, mine(OWN, { play: play([], true, []) })).can_play).toBe(false);
+    expect(toMyCallRow({ ...DIALLER, webrtc_call_id: null } as CampaignCallLogRow, mine(OWN)).can_play).toBe(false);
+    expect(toMyCallRow(DIALLER, { ...labels({}), viewerUserId: 'u-1', play: play() }).can_play).toBe(false);
+    expect(toMyCallRow(DIALLER, { ...labels({ 'c-1': OWN }), play: play() }).can_play).toBe(false);
+    expect(toMyCallRow(DIALLER, labels({ 'c-1': OWN })).can_play).toBe(false);
+  });
+
+  it('Play on a soft-phone or inbound row only where the call asked for a recording, and never on a call with no campaign', () => {
+    const soft = { ...SOFT, campaign_id: 'c-1', bridged_at: '2026-11-22T11:00:05.000Z' } as CampaignCallLogRow;
+    expect(toMyCallRow(soft, mine(OWN)).can_play).toBe(false);
+    expect(toMyCallRow(soft, mine(OWN, { play: play(['soft_phone:m-1']) })).can_play).toBe(true);
+    expect(toMyCallRow(SOFT, mine(OWN, { play: play(['soft_phone:m-1']) })).can_play).toBe(false);
+    // An open Missed call nobody answered is not the agent's: not even "All calls" offers it here.
+    expect(toMyCallRow(MISSED, mine(ALL, { play: play(['inbound:i-1']) })).can_play).toBe(false);
+    const answered = { ...MISSED, agent_user_id: 'u-1', bridged_at: '2026-11-22T12:00:05.000Z' } as CampaignCallLogRow;
+    expect(toMyCallRow(answered, mine(OWN, { play: play(['inbound:i-1']) })).can_play).toBe(true);
+    expect(playCandidates([DIALLER, SOFT, soft, MISSED, answered])).toEqual({ softPhone: ['m-1'], inbound: ['i-1'], legs: ['leg-1', 'leg-2', 'leg-3'] });
+    // A call never put through (rang out, busy, unanswered) recorded nothing, on any type.
+    expect(toMyCallRow({ ...DIALLER, bridged_at: null } as CampaignCallLogRow, mine(OWN)).can_play).toBe(false);
+    expect(toMyCallRow({ ...soft, bridged_at: null } as CampaignCallLogRow, mine(OWN, { play: play(['soft_phone:m-1']) })).can_play).toBe(false);
+    expect(playCandidates([{ ...soft, bridged_at: null } as CampaignCallLogRow, MISSED])).toEqual({ softPhone: [], inbound: [], legs: [] });
+  });
+
+  it('keeps the agent\'s own outcome and notes; strips them from a row not theirs where its campaign hides past outcomes', () => {
+    const hidden: CallListCampaignLabel = { ...MASKED, agent_visibility: { past_outcomes: false } };
+    expect(toMyCallRow(DIALLER, mine(hidden))).toMatchObject({ disposition_code: 'will_pay', notes: 'will pay on Friday', promise_date: '2026-11-25' });
+    const missedWithOutcome = { ...MISSED, disposition_code: 'will_pay', notes: 'theirs', callback_at: '2026-11-23T10:00:00.000Z' } as CampaignCallLogRow;
+    expect(toMyCallRow(missedWithOutcome, mine(hidden))).toMatchObject({
+      outcome: 'overflow', disposition_code: null, disposition_label: null, notes: null, callback_at: null, promise_date: null, promise_amount: null,
+    });
+    expect(toMyCallRow(missedWithOutcome, mine(MASKED))).toMatchObject({ disposition_code: 'will_pay', notes: 'theirs' });
+    // A row naming a campaign the read did not return hides them (fail closed), even the agent's own.
+    expect(toMyCallRow(DIALLER, { ...labels({}), viewerUserId: 'u-1' })).toMatchObject({ disposition_code: null, notes: null });
+  });
+
+  it('masks a customer name that looks like a number where the row\'s campaign hides numbers', () => {
+    expect(toMyCallRow(DIALLER, labels({ 'c-1': MASKED }, { 'k-1': '+91 98765 43210' })).customer_name).toBe('98••• ••210');
+    expect(toMyCallRow(DIALLER, labels({ 'c-1': FULL }, { 'k-1': '+91 98765 43210' })).customer_name).toBe('+91 98765 43210');
+  });
+
+  it('the outcome filter: My customers\' rule on the chosen campaign, refused (never ignored) wherever it is not offered', () => {
+    const catalog = [{ code: 'will_pay', label: 'Will pay' }, { code: 'refused', label: 'Refused to pay' }, { code: 'gone', label: 'Gone' }];
+    const on = { id: 'c-1', disposition_catalog: catalog, agent_visibility: { outcome_filter: true, outcome_filter_codes: ['refused', 'will_pay', 'dropped'] } };
+    const filter = myCallsOutcomeFilter(on);
+    expect(filter).toEqual({ campaign_id: 'c-1', outcomes: [{ code: 'will_pay', label: 'Will pay' }, { code: 'refused', label: 'Refused to pay' }] });
+    expect(myCallsOutcomeFilter({ ...on, agent_visibility: { outcome_filter: true, outcome_filter_codes: ['will_pay'], past_outcomes: false } })).toBeNull();
+    expect(myCallsOutcomeFilter({ ...on, agent_visibility: {} })).toBeNull();
+    const M = AGENCY_MY_CALLS_FILTER_MESSAGES;
+    expect(myCallsOutcomeIssue([], { campaign: undefined, toFollowUp: false })).toBeNull();
+    // Asked for with nothing in it: refused, not read as every outcome.
+    expect(myCallsOutcomeIssue([], { campaign: filter, toFollowUp: false, asked: true })).toBe(M.outcomeEmpty);
+    expect(myCallsOutcomeIssue(['will_pay'], { campaign: filter, toFollowUp: false })).toBeNull();
+    expect(myCallsOutcomeIssue(['will_pay'], { campaign: undefined, toFollowUp: false })).toBe(M.outcomeNeedsCampaign);
+    expect(myCallsOutcomeIssue(['will_pay'], { campaign: 'none', toFollowUp: false })).toBe(M.outcomeNeedsCampaign);
+    expect(myCallsOutcomeIssue(['will_pay'], { campaign: filter, toFollowUp: true })).toBe(M.outcomeNotOnFollowUp);
+    expect(myCallsOutcomeIssue(['will_pay'], { campaign: null, toFollowUp: false })).toBe(M.outcomeFilterOff);
+    expect(myCallsOutcomeIssue(['will_pay', 'gone'], { campaign: filter, toFollowUp: false })).toBe(M.outcomeNotAllowed);
+  });
+
+  it('names the customer as the agent may see them: masked number, and a name that looks like a number masked', () => {
+    const base = {
+      id: 'k-1', campaign_id: 'c-1', campaign_name: 'Diwali EMI Collections', phone_e164: '+919876543210',
+      context: { name: 'Asha Rao' }, display: null,
+    };
+    expect(myCallsContact({ ...base, phone_display: 'masked' })).toEqual({
+      contact_id: 'k-1', campaign_id: 'c-1', campaign_name: 'Diwali EMI Collections', name: 'Asha Rao', phone: '98••• ••210', phone_masked: true,
+    });
+    expect(myCallsContact({ ...base, phone_display: 'full' })).toMatchObject({ phone: '+919876543210', phone_masked: false });
+    expect(myCallsContact({ ...base, context: { name: '+91 98765 43210' }, phone_display: 'masked' })).toMatchObject({ name: '98••• ••210' });
+    // A value the code does not know masks (AV16).
+    expect(myCallsContact({ ...base, context: {}, phone_display: 'weird' })).toMatchObject({ name: null, phone: '98••• ••210', phone_masked: true });
+  });
+});
+
+describe('the review\'s fixes (2026-12-19)', () => {
+  it('masks a row by the campaign of the contact its name comes from, as well as the campaign it is filed under', () => {
+    const soft = { ...SOFT, campaign_id: 'c-1', contact_id: 'k-1' } as CampaignCallLogRow;
+    const filedFull = (displays: Record<string, string | null>) => ({
+      ...labels({ 'c-1': FULL }, { 'k-1': '+91 98765 43210' }), contactPhoneDisplays: new Map(Object.entries(displays)),
+    });
+    expect(toMyCallRow(soft, filedFull({ 'k-1': 'masked' }))).toMatchObject({ phone: '98••• ••040', phone_masked: true, customer_name: '98••• ••210' });
+    expect(toMyCallRow(soft, filedFull({ 'k-1': 'full' }))).toMatchObject({ phone: '+919811000040', phone_masked: false, customer_name: '+91 98765 43210' });
+    // The contact's campaign not read: masked (fail closed).
+    expect(toMyCallRow(soft, filedFull({}))).toMatchObject({ phone_masked: true, customer_name: '98••• ••210' });
+  });
+
+  it('judges an open Missed row filed under no campaign by the campaign it matched; unread hides', () => {
+    const unfiled = { ...MISSED, campaign_id: null, notes: 'their note', callback_at: '2026-11-23T10:00:00.000Z' } as CampaignCallLogRow;
+    const hidden: CallListCampaignLabel = { ...FULL, agent_visibility: { past_outcomes: false } };
+    const withMatch = (campaigns: Record<string, CallListCampaignLabel>) => ({
+      ...labels(campaigns), viewerUserId: 'u-1', matchedCampaignIds: new Map([['i-1', 'c-9']]),
+    });
+    expect(toMyCallRow(unfiled, withMatch({ 'c-9': hidden }))).toMatchObject({ notes: null, callback_at: null });
+    expect(toMyCallRow(unfiled, withMatch({ 'c-9': FULL }))).toMatchObject({ notes: 'their note' });
+    expect(toMyCallRow(unfiled, withMatch({}))).toMatchObject({ notes: null });
+    // Matched to nothing: no campaign's setting, the defaults.
+    expect(toMyCallRow(unfiled, { ...labels({}), viewerUserId: 'u-1' })).toMatchObject({ notes: 'their note' });
   });
 });

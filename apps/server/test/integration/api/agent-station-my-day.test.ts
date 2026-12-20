@@ -371,6 +371,25 @@ describe('GET /proxy/agency/my-day — the agent\'s call-laters', () => {
     expect(day.call_later).toMatchObject({ today: 1, overdue: 0, comes_to_me: false, left_today_goes_to: 'pool' });
   });
 
+  it('a customer named by a number is masked where the campaign hides numbers (AV3, review fix 2026-12-19)', async () => {
+    const numbered = await callLater('numbered', c['P']!, 50, {
+      ...booked(w.me), context: JSON.stringify({ customer_name: '+91 98111 22233' }),
+    });
+    try {
+      const shown = await ok(c['P']!);
+      expect(shown.call_later.rows.find((r) => r.contact_id === numbered.id)?.customer_name).toBe('+91 98111 22233');
+      await getTestPool().query(`UPDATE agency_campaigns SET phone_display = 'masked' WHERE id = $1`, [c['P']]);
+      const masked = await ok(c['P']!);
+      expect(masked.call_later.rows.find((r) => r.contact_id === numbered.id)?.customer_name).toBe('98••• ••233');
+      expect(JSON.stringify(masked)).not.toContain('98111 22233');
+      // A name that is a name is left as it is.
+      expect(masked.call_later.rows.find((r) => names[r.contact_id] === 'poolBooked')?.customer_name).toBe('Customer poolBooked');
+    } finally {
+      await getTestPool().query(`UPDATE agency_campaigns SET phone_display = 'full' WHERE id = $1`, [c['P']]);
+      await getTestPool().query('DELETE FROM agency_contacts WHERE id = $1', [numbered.id]);
+    }
+  });
+
   it('at most 20 rows; the counts are not capped', async () => {
     const day = await ok(c['R']!);
     expect(day.call_later.rows).toHaveLength(20);

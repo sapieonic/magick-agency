@@ -56,3 +56,94 @@
 .callback > :last-child {
   grid-column: 1 / -1;
 }
+
+/* The customer chip (CL64): "Calls with Asha Rao ✕", and the way back to My customers (CL65). */
+.contactBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.contactChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-2xl);
+  background: var(--accent-subtle);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.contactRemove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-2xl);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.contactRemove:hover,
+.contactRemove:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
+.contactHint {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+
+.contactGone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.contactGone p {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+/* The list's top: where focus goes when the customer chip is removed. No ring of its own. */
+.bar:focus {
+  outline: none;
+}
+
+@media (max-width: 640px) {
+  .contactChip,
+  .contactRemove,
+  .contactBar :global(.btn-secondary),
+  .contactGone :global(.btn-secondary),
+  .playCell :global(.btn-secondary),
+  .touchTarget {
+    min-height: 44px;
+  }
+
+  .contactRemove {
+    min-width: 44px;
+  }
+}
+
+/* The Recording cell and the Outcome select: classes the phone rule above sizes. */
+.playCell {
+  white-space: nowrap;
+}
+
+.touchTarget {
+  min-width: 0;
+}

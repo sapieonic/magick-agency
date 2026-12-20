@@ -48,8 +48,8 @@ export const AGENT_SCOPE_MESSAGES = {
   not_staffed: MY_CONTACT_CALL_MESSAGES.not_staffed,
 } as const;
 
-/** The flag for a tenant and, when known, an account (account overrides are read only with one). */
-async function assignmentEnabledFor(tenantId: string, accountId: string | null | undefined): Promise<boolean> {
+/** The flag for a tenant and, when known, an account (account overrides are read only with one). My calls' customer filter reads it too (CL64). */
+export async function assignmentEnabledFor(tenantId: string, accountId: string | null | undefined): Promise<boolean> {
   return getFeatureFlagService().isEnabled(FLAGS.agency_contact_assignment_enabled, {
     tenantId,
     ...(accountId ? { accountId } : {}),
