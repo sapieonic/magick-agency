@@ -17,7 +17,8 @@ import { RETENTION_PURGE_SETTING_SQL } from './retention-periods.js';
  *  - a contact: its last change (`updated_at`, which every dial, outcome and edit moves on), and
  *    only when nothing waits on it: it is completed, exhausted or suppressed, or its campaign has
  *    been completed or stopped and untouched for the period; never while it has a live attempt or
- *    an unsettled soft-phone call. So a running campaign keeps every contact it may still dial;
+ *    an unsettled soft-phone call, nor while an inbound call matched to it is live or owes its
+ *    outcome (SEC103b). So a running campaign keeps every contact it may still dial;
  *  - a settled DNC outbox row: when it settled (`updated_at`); a removed DNC entry: when it was
  *    removed (`deleted_at`).
  * The DNC list itself (`dnc_entries`) is never purged: it is what keeps a number from being called.
@@ -207,12 +208,22 @@ async function purgeAccountTable(spec: AccountTable, tenantId: string, cutoff: D
 /**
  * The contacts of one campaign that may go (see the module note): `$1` campaign, `$2` cutoff, `$3`
  * whether the campaign is finished (completed or stopped, untouched for the period).
+ *
+ * An inbound call that matched a contact (`matched_contact_id`) holds it while the call is live or
+ * its outcome is still owed (bridged, not settled), SEC103b: matching moves neither the contact's
+ * state nor its `updated_at`, and the outcome (`settleFromInbound`, a callback booked, the lapse)
+ * needs the contact to land on. The inbound arm reads the live calls (`idx_agency_inbound_calls_open`,
+ * `state <> 'ended'`) and the owed ones (`idx_agency_inbound_calls_unsettled_lapse`): both partial,
+ * the size of the floor.
  */
 const CONTACT_PURGEABLE = `k.campaign_id = $1::uuid AND k.created_at < $2::timestamptz AND k.updated_at < $2::timestamptz
             AND k.state NOT IN ('in_flight', 'connected')
             AND ($3::boolean OR k.state IN ${TERMINAL_CONTACT_STATES})
             AND NOT EXISTS (SELECT 1 FROM agency_call_attempts a WHERE a.contact_id = k.id AND a.state <> 'ended')
-            AND NOT EXISTS (SELECT 1 FROM agency_manual_calls m WHERE m.contact_id = k.id AND m.settled_at IS NULL)`;
+            AND NOT EXISTS (SELECT 1 FROM agency_manual_calls m WHERE m.contact_id = k.id AND m.settled_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM agency_inbound_calls i
+                             WHERE i.matched_campaign_id = $1::uuid AND i.matched_contact_id = k.id
+                               AND (i.state <> 'ended' OR (i.bridged_at IS NOT NULL AND i.settled_at IS NULL)))`;
 
 /**
  * One batch of a campaign's contacts, newest-created first on `idx_agency_contacts_reporting`

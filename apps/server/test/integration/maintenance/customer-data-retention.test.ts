@@ -32,6 +32,7 @@ vi.mock('../../../src/storage/s3.js', () => ({
 }));
 const { runRetentionPurge } = await import('../../../src/maintenance/retention-purge.js');
 const { CONTACT_BATCH_SIZE } = await import('../../../src/maintenance/retention-tenant-rows.js');
+const { agencyContactRepository } = await import('../../../src/db/repositories/agency.repository.js');
 
 const pool = () => getTestPool();
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
@@ -201,6 +202,43 @@ describe('customer data past the retention period (SEC103)', () => {
 
     await runRetentionPurge();
     expect(await count('SELECT count(*)::int AS n FROM agency_inbound_calls')).toBe(0);
+  });
+
+  it('keeps a contact an inbound call matched while the call is live or owes its outcome, so a callback lands on it (SEC103b)', async () => {
+    const w = await world();
+    // Exhausted and untouched for 200 days: matching a caller to it changes neither.
+    const talking = await contact(w, w.running, 'exhausted', 200, '+919800000011');
+    const wrapUp = await contact(w, w.running, 'exhausted', 200, '+919800000012');
+    const settled = await contact(w, w.running, 'exhausted', 200, '+919800000013');
+    const agent = randomUUID();
+    const match = (contactId: string) => ({ matched_contact_id: contactId, matched_campaign_id: w.running });
+    // The agent is talking to the caller.
+    await inboundCall(w, 0, {
+      ...match(talking), state: 'connected', outcome: null, ended_at: null, session_id: await session(w),
+      offered_at: ago(0), offer_count: 1, answered_at: ago(0), bridged_at: ago(0), answered_by_user_id: agent,
+    });
+    // The call ended; the agent is in wrap-up, the outcome still owed.
+    const owed = await inboundCall(w, 0, {
+      ...match(wrapUp), outcome: 'answered', answered_at: ago(0), bridged_at: ago(0), answered_by_user_id: agent, settled_at: null,
+    });
+    // Settled long ago: it holds nothing.
+    await inboundCall(w, 0, {
+      ...match(settled), outcome: 'answered', answered_at: ago(0), bridged_at: ago(0), answered_by_user_id: agent, settled_at: ago(0),
+    });
+
+    const report = await runRetentionPurge();
+
+    expect(report.tenants_failed).toBe(0);
+    const left = (await pool().query<{ id: string }>('SELECT id FROM agency_contacts')).rows.map((r) => r.id).sort();
+    expect(left).toEqual([talking, wrapUp].sort());
+
+    // The agent files "call back tomorrow": the contact it matched is still there to reopen.
+    const at = new Date(Date.now() + 86_400_000);
+    const landed = await agencyContactRepository.settleFromInbound({
+      inboundCallId: owed, settlement: { kind: 'callback', at }, lastDisposition: 'callback',
+    });
+    expect(landed).toMatchObject({ contactId: wrapUp, state: 'pending', applied: 'settled' });
+    expect(landed!.nextAttemptAt!.getTime()).toBe(at.getTime());
   });
 
   it('a tenant\'s own period wins for it, and only it (SEC100)', async () => {
