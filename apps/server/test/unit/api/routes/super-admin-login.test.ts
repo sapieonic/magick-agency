@@ -22,10 +22,22 @@ const mocks = vi.hoisted(() => {
     },
     compare: vi.fn(),
     audit: vi.fn(async () => undefined),
+    /** The second step's transaction (SEC105): its client and whether it rolled back. */
+    tx: { client: { query: vi.fn() }, rolledBack: false },
   };
 });
 
 vi.mock('@magick-agency/db/repositories/super-admin.repository', () => ({ superAdminRepository: mocks.repo }));
+vi.mock('@magick-agency/db', async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  getPool: () => ({}),
+}));
+vi.mock('@magick-agency/db/utils/transaction', () => ({
+  withTransaction: async (fn: (client: unknown, tx: unknown) => Promise<unknown>) => {
+    mocks.tx.rolledBack = false;
+    return fn(mocks.tx.client, { own: true, rollback: async () => { mocks.tx.rolledBack = true; } });
+  },
+}));
 vi.mock('../../../../src/audit/super-admin-audit.js', () => ({ writeSuperAdminAudit: mocks.audit }));
 vi.mock('bcryptjs', async (importOriginal) => {
   const actual = (await importOriginal()) as { default: Record<string, unknown> };
@@ -186,6 +198,46 @@ describe('per-address lockout (SEC45)', () => {
       expect(res.json()).toEqual(SIGN_IN_FAILED);
     }
     expect((await login(ADMIN.email, 'right-password')).statusCode).toBe(429);
+  });
+});
+
+describe('the second step\'s write and its audit row (SEC105)', () => {
+  beforeEach(() => {
+    mocks.repo.findByIdWithHash.mockResolvedValue(ADMIN);
+    mocks.repo.getMfaState.mockResolvedValue({
+      sealed: { kek_id: 'env:satest', wrapped_dek: Buffer.alloc(60), ciphertext: Buffer.alloc(60) }, secret_version: 1, enabled_at: new Date(), last_used_step: null,
+    });
+  });
+
+  it('a recovery code is spent on the transaction\'s client, and the row is written on that same client', async () => {
+    mocks.repo.useRecoveryCode.mockResolvedValue(9);
+    const challenge_token = signChallenge(SECRET, ADMIN, 'verify').token;
+    const res = await app.inject({ method: 'POST', url: '/super-admin/login/mfa/verify', payload: { challenge_token, recovery_code: 'AAAA-BBBB-CCCC-DDDD' } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().recovery_codes_left).toBe(9);
+    expect(mocks.repo.useRecoveryCode).toHaveBeenCalledWith(ADMIN.id, expect.any(String), mocks.tx.client);
+    expect(mocks.audit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'sign_in', details: { method: 'recovery_code', recovery_codes_left: 9 } }),
+      { client: mocks.tx.client },
+    );
+  });
+
+  it('a row that cannot be written fails the sign-in (500): no session is signed', async () => {
+    mocks.repo.useRecoveryCode.mockResolvedValue(9);
+    mocks.audit.mockRejectedValueOnce(new Error('audit insert failed'));
+    const challenge_token = signChallenge(SECRET, ADMIN, 'verify').token;
+    const res = await app.inject({ method: 'POST', url: '/super-admin/login/mfa/verify', payload: { challenge_token, recovery_code: 'AAAA-BBBB-CCCC-DDDD' } });
+    expect(res.statusCode).toBe(500);
+    expect(res.body).not.toContain('token');
+  });
+
+  it('a code that spends nothing (no match) rolls back and writes no row', async () => {
+    mocks.repo.useRecoveryCode.mockResolvedValue(null);
+    const challenge_token = signChallenge(SECRET, ADMIN, 'verify').token;
+    const res = await app.inject({ method: 'POST', url: '/super-admin/login/mfa/verify', payload: { challenge_token, recovery_code: 'AAAA-BBBB-CCCC-DDDD' } });
+    expect(res.statusCode).toBe(401);
+    expect(mocks.tx.rolledBack).toBe(true);
+    expect(mocks.audit).not.toHaveBeenCalled();
   });
 });
 
