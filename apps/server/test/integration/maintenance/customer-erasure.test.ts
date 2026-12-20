@@ -35,6 +35,9 @@ const {
 const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
 const { SYSTEM_AUDIT_ACTOR } = await import('../../../src/audit/platform/audit-actor.js');
 const { auditNumberHash } = await import('../../../src/audit/number-hash.js');
+const { auditManualCallOverrides } = await import('../../../src/agency/softphone/softphone-audit.js');
+const { agencyManualCallRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { withTransaction } = await import('@magick-agency/db/utils/transaction');
 type ErasureScope = import('../../../src/agency/customer-erasure.js').ErasureScope;
 type ErasureOutcome = import('../../../src/agency/customer-erasure.js').ErasureOutcome;
 
@@ -357,6 +360,41 @@ describe('what stops an erasure', () => {
     expect(await present(s)).toEqual(ALL_THERE);
     expect(await count('SELECT count(*)::int AS n FROM dnc_entries')).toBe(0);
     expect(bucket.deleted).toEqual([]);
+  });
+});
+
+describe('what an erasure leaves (SEC3)', () => {
+  it('a person\'s DNC overrides still count toward their cap after the customers they called are erased', async () => {
+    const w = await world();
+    const agent = randomUUID();
+    const sess = await session(w.a);
+    const entry = (await insertRow('dnc_entries', {
+      tenant_id: w.a.tenant, account_id: w.a.account, phone_e164: NUMBER, source: 'agent',
+    })).id as string;
+    // Two overrides an hour ago, placed as `placeCall` places one: the call row and its
+    // `dnc_overridden` audit row in one transaction.
+    for (let i = 0; i < 2; i++) {
+      await withTransaction(async (client) => {
+        const { rows: [call] } = await client.query<{ id: string }>(
+          `INSERT INTO agency_manual_calls (tenant_id, account_id, session_id, agent_user_id, destination_e164, caller_id,
+             state, ended_at, settled_at, dnc_override_entry_id, dnc_override_note, created_at)
+           VALUES ($1, $2, $3, $4, $5, '+14155550100', 'ended', $6, $6, $7, 'The customer asked us to call.', $6) RETURNING id`,
+          [w.a.tenant, w.a.account, sess, agent, NUMBER, ago(1 / 24), entry]);
+        await auditManualCallOverrides(client, {
+          tenantId: w.a.tenant, accountId: w.a.account, userId: agent, callId: call!.id, campaignId: null,
+          dncOverride: { note: 'The customer asked us to call.', entryId: entry, by: 'supervisor' }, hoursOverrideNote: null,
+        });
+      }, { pool: pool() });
+    }
+    const used = () => withTransaction((client) => agencyManualCallRepository.lockAndCountDncOverrides(
+      { tenantId: w.a.tenant, accountId: w.a.account, agentUserId: agent, since: ago(1) }, { client }), { pool: pool() });
+    expect(await used()).toBe(2);
+
+    const answer = await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+    expect(answer.erased.softphone_calls).toBe(2);
+    expect(await count('SELECT count(*)::int AS n FROM agency_manual_calls WHERE agent_user_id = $1', [agent])).toBe(0);
+    // The calls are gone; the overrides they spent are not given back.
+    expect(await used()).toBe(2);
   });
 });
 

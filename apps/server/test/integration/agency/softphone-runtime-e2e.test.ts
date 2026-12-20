@@ -621,13 +621,20 @@ describe('soft phone runtime end to end — real app, real bridge, fake carrier 
        VALUES ($1, NULL, NULL, '+919811100013', 'import', 'asked') RETURNING id`, [TENANT]);
     const session = await softphoneSession(boss);
     await openStation(session.id);
+    // Earlier overrides as `placeCall` leaves them: the call row and its `dnc_overridden` audit row,
+    // which is what the cap counts (SEC3).
     const seed = async (count: number, createdAt: Date) => {
       for (let i = 0; i < count; i++) {
-        await getTestPool().query(
+        const { rows: [call] } = await getTestPool().query<{ id: string }>(
           `INSERT INTO agency_manual_calls (tenant_id, account_id, session_id, agent_user_id, destination_e164, caller_id,
              state, ended_at, settled_at, dnc_override_entry_id, dnc_override_note, created_at)
-           VALUES ($1, $2, $3, $4, '+919811100013', '+919000000001', 'ended', now(), now(), $5, 'An earlier override.', $6)`,
+           VALUES ($1, $2, $3, $4, '+919811100013', '+919000000001', 'ended', now(), now(), $5, 'An earlier override.', $6)
+           RETURNING id`,
           [TENANT, ACCOUNT, session.id, boss, entry.id, createdAt]);
+        await getTestPool().query(
+          `INSERT INTO platform_audit_log (tenant_id, account_id, user_id, actor_type, action, resource_type, resource_id, details, created_at)
+           VALUES ($1, $2, $3, 'human', 'agency_manual_call.dnc_overridden', 'agency_manual_call', $4, '{}', $5)`,
+          [TENANT, ACCOUNT, boss, call!.id, createdAt]);
       }
     };
     await seed(SOFTPHONE_DNC_OVERRIDE_DAILY_MAX, new Date(Date.now() - (SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS * 3_600_000 + 60_000)));

@@ -654,8 +654,15 @@ export class AgencyManualCallRepository {
    * entry in this account since `since`, counted INSIDE the caller's transaction after a
    * transaction-scoped advisory lock on (tenant, account, person). Two dials by one person (two
    * sessions, two devices) that both override therefore count one after the other: the second
-   * waits for the first's COMMIT or ROLLBACK and sees its row, so the cap holds under concurrency.
-   * `idx_agency_manual_calls_dnc_override` (0105) serves the count. Throws on any fault: the caller
+   * waits for the first's COMMIT or ROLLBACK and sees its audit row, so the cap holds under
+   * concurrency.
+   *
+   * What is counted is each override's `agency_manual_call.dnc_overridden` audit row, which
+   * `placeCall` writes in this same transaction (`auditManualCallOverrides`, SEC104), not the call
+   * rows: a customer's erasure deletes their soft-phone calls however recent
+   * (`customer-erasure.ts`), and an override must not come back with the customer's data. Nothing
+   * deletes an audit row before its partition ages out (`AUDIT_RETENTION_DAYS`, 30 days at the
+   * least). `idx_audit_log_tenant_account` serves the count. Throws on any fault: the caller
    * refuses the dial (fail closed).
    */
   async lockAndCountDncOverrides(
@@ -667,9 +674,9 @@ export class AgencyManualCallRepository {
       [input.tenantId, input.accountId, input.agentUserId],
     );
     const { rows } = await deps.client.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM agency_manual_calls
-        WHERE tenant_id = $1 AND account_id = $2 AND dnc_override_entry_id IS NOT NULL
-          AND agent_user_id = $3 AND created_at >= $4`,
+      `SELECT count(*)::int AS n FROM platform_audit_log
+        WHERE tenant_id = $1 AND account_id = $2 AND created_at >= $4
+          AND action = 'agency_manual_call.dnc_overridden' AND user_id = $3`,
       [input.tenantId, input.accountId, input.agentUserId, input.since],
     );
     return rows[0]?.n ?? 0;

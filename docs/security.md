@@ -89,9 +89,17 @@ per person per account in the last `SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS` (24), s
 The count runs inside the dial's transaction under a transaction advisory lock on (tenant, account,
 user), so two dials at once cannot both take the last one. Past the cap the dial is refused
 `dnc_override_limit_reached` (429). A count that fails refuses the dial (`dial_failed`): the cap
-fails closed. _Why:_ an override is an exception; a cap bounds the harm of a compromised or careless
-account. _Where:_ `lockAndCountDncOverrides` in `manual-call.repository.ts`, `dncOverrideCap` in
-`softphone-service.ts`, the index `idx_agency_manual_calls_dnc_override` (0105).
+fails closed. What is counted is each override's `agency_manual_call.dnc_overridden` audit row,
+which the dial writes in the same transaction (SEC104), not the call rows: a customer's erasure
+(SEC111–SEC116) deletes their soft-phone calls however recent, and erasing a customer an agent
+overrode for must not give that override back before the 24 hours are up. Nothing deletes an audit
+row before its month's partition ages out (`AUDIT_RETENTION_DAYS`, 30 days at the least). _Why:_ an
+override is an exception; a cap bounds the harm of a compromised or careless account. _Where:_
+`lockAndCountDncOverrides` in `manual-call.repository.ts` (on `idx_audit_log_tenant_account`),
+`dncOverrideCap` in `softphone-service.ts`, `auditManualCallOverrides` in `softphone-audit.ts`;
+tests `test/integration/agency/softphone-manual-call-repository.test.ts` (SEC3) and
+`test/integration/maintenance/customer-erasure.test.ts` ("what an erasure leaves"). The index
+`idx_agency_manual_calls_dnc_override` (0105) still serves the floor alerts (SEC4).
 
 **SEC4. Every override is audited and alerted.** The manual call's audit row carries the overridden
 entry, the note and `allowed_by` (`supervisor` or `agent`, which rule let it through). Supervisors
