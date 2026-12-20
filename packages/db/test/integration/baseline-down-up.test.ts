@@ -158,6 +158,7 @@ const ALL_MIGRATIONS = [
   '0116_dnc_source_erasure_validate',
   '0117_calls_destination_index',
   '0118_tenant_dialling_nanp_areas',
+  '0120_dnc_erasure_hold',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

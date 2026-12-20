@@ -35,6 +35,7 @@ const {
 const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
 const { SYSTEM_AUDIT_ACTOR } = await import('../../../src/audit/platform/audit-actor.js');
 const { auditNumberHash } = await import('../../../src/audit/number-hash.js');
+const { dncRepository, DncEntryLockedError } = await import('../../../src/dnc/dnc.repository.js');
 type ErasureScope = import('../../../src/agency/customer-erasure.js').ErasureScope;
 type ErasureOutcome = import('../../../src/agency/customer-erasure.js').ErasureOutcome;
 
@@ -310,15 +311,76 @@ describe('erasing a number in the caller\'s accounts (SEC111)', () => {
     expect(bucket.deleted).toEqual([inA.voicemail]);
   });
 
-  it('an entry across the organisation already blocks it: nothing narrower is written beside it', async () => {
+  it('beside an ordinary entry across the organisation, writes its own: removing that entry leaves the number blocked (SEC113)', async () => {
     const w = await world();
     await seed(w.a, NUMBER);
-    const listed = (await insertRow('dnc_entries', { tenant_id: w.a.tenant, phone_e164: NUMBER, source: 'agent' })).id;
+    const listed = (await insertRow('dnc_entries', { tenant_id: w.a.tenant, phone_e164: NUMBER, source: 'agent' })).id as string;
+
+    const answer = await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+
+    expect(answer.dnc).toBe('added');
+    expect((await pool().query('SELECT account_id, source, erasure_held_at FROM dnc_entries ORDER BY account_id NULLS FIRST')).rows).toEqual([
+      { account_id: null, source: 'agent', erasure_held_at: null },
+      { account_id: w.a.account, source: 'erasure', erasure_held_at: null },
+    ]);
+
+    // The organisation's entry is an ordinary one: it can go. The account's erasure entry stays.
+    expect(await dncRepository.deleteById(listed, w.a.tenant)).not.toBeNull();
+    expect(await dncRepository.findSuppressed({ tenantId: w.a.tenant, accountId: w.a.account, campaignId: w.a.campaign }, [NUMBER]))
+      .toEqual(new Set([NUMBER]));
+  });
+
+  it('an ordinary entry already on the account is kept as it was and held: it cannot be removed (SEC9a, SEC113)', async () => {
+    const w = await world();
+    await seed(w.a, NUMBER);
+    const listed = (await insertRow('dnc_entries', {
+      tenant_id: w.a.tenant, account_id: w.a.account, phone_e164: NUMBER, source: 'agent', reason: 'Asked not to be called', added_by: 'agent-1',
+    })).id as string;
 
     const answer = await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
 
     expect(answer.dnc).toBe('already_listed');
-    expect((await pool().query('SELECT id, source FROM dnc_entries')).rows).toEqual([{ id: listed, source: 'agent' }]);
+    const rows = (await pool().query('SELECT id, source, reason, added_by, erasure_held_at FROM dnc_entries')).rows;
+    expect(rows).toEqual([{ id: listed, source: 'agent', reason: 'Asked not to be called', added_by: 'agent-1', erasure_held_at: expect.any(Date) }]);
+    expect((await dncRepository.findById(listed, w.a.tenant))!.erasure_locked).toBe(true);
+
+    // Neither the account's nor the organisation's remove takes it away, nor copies the number out.
+    await expect(dncRepository.deleteById(listed, w.a.tenant, w.a.account)).rejects.toBeInstanceOf(DncEntryLockedError);
+    await expect(dncRepository.deleteById(listed, w.a.tenant)).rejects.toBeInstanceOf(DncEntryLockedError);
+    expect(await count('SELECT count(*)::int AS n FROM dnc_entries WHERE id = $1', [listed])).toBe(1);
+    expect(await count('SELECT count(*)::int AS n FROM dnc_entry_removals WHERE phone_e164 = $1', [NUMBER])).toBe(0);
+    expect(await dncRepository.findSuppressed({ tenantId: w.a.tenant, accountId: w.a.account, campaignId: w.a.campaign }, [NUMBER]))
+      .toEqual(new Set([NUMBER]));
+
+    // A second erasure finds it kept and changes nothing.
+    const again = await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+    expect(again.dnc).toBe('already_listed');
+    expect((await pool().query('SELECT id, source, reason, added_by, erasure_held_at FROM dnc_entries')).rows).toEqual(rows);
+  });
+
+  it('across the organisation, an ordinary organisation entry is held the same way; another account\'s entry is left removable', async () => {
+    const w = await world();
+    await seed(w.a, NUMBER);
+    const listed = (await insertRow('dnc_entries', { tenant_id: w.a.tenant, phone_e164: NUMBER, source: 'import' })).id as string;
+    const otherNumber = (await insertRow('dnc_entries', { tenant_id: w.a.tenant, phone_e164: OTHER, source: 'import' })).id as string;
+
+    const answer = await eraseCustomerNumber(await tenantErasureScope(w.a.tenant), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+
+    expect(answer.dnc).toBe('already_listed');
+    await expect(dncRepository.deleteById(listed, w.a.tenant)).rejects.toBeInstanceOf(DncEntryLockedError);
+    expect((await pool().query('SELECT source FROM dnc_entries WHERE id = $1', [listed])).rows).toEqual([{ source: 'import' }]);
+    // Only the erased number's entry is held.
+    expect(await dncRepository.deleteById(otherNumber, w.a.tenant)).not.toBeNull();
+  });
+
+  it('an erasure in one account holds nothing of a sibling account\'s', async () => {
+    const w = await world();
+    await seed(w.a, NUMBER);
+    const theirs = (await insertRow('dnc_entries', { tenant_id: w.a.tenant, account_id: w.b.account, phone_e164: NUMBER, source: 'agent' })).id as string;
+
+    expect((await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER))).dnc).toBe('added');
+
+    expect(await dncRepository.deleteById(theirs, w.a.tenant, w.b.account)).not.toBeNull();
   });
 });
 

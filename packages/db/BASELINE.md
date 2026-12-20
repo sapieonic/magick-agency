@@ -2615,6 +2615,19 @@ writes are checked as before. **Tests**: `test/integration/db/tenant-dialling-po
 (both lists, the refusals, down with such a row, up) and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0120 — `migrations/0120_dnc_erasure_hold.sql`
+
+An erasure keeps the number blocked where it was already listed (docs/security.md SEC9a, SEC113).
+**`dnc_entries.erasure_held_at`** (TIMESTAMPTZ, NULL): set when "Erase this number" finds an
+ordinary entry already at exactly the scope it would write (`uq_dnc_scope` allows no second row),
+so the entry keeps its `source`, `reason` and `added_by` and still cannot be removed:
+`removeEntrySql` deletes no row with it set, as it deletes no `source = 'erasure'` row. Never
+cleared. Not part of `uq_dnc_scope`. Catalog-only ADD COLUMN after `SET LOCAL lock_timeout =
+'10s'`. **Down** drops the column (a held entry becomes removable again). **Tests**:
+`test/integration/db/dnc-erasure-hold-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`; the hold itself in
+`apps/server/test/integration/maintenance/customer-erasure.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

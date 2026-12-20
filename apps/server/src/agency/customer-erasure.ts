@@ -25,8 +25,11 @@
  *  - the rows holding the number in a roster import's review sample (`rejected_sample`). The
  *    uploaded files are not rewritten: they go with their import at the retention period (SEC116).
  * Then the number is put on the Do Not Call list, `source: 'erasure'` (SEC113): once, every
- * campaign, for an erasure across the organisation; else on each account erased in that nothing
- * already blocks it in. An entry already there is kept as it is.
+ * campaign, for an erasure across the organisation; else on each account erased in, unless an
+ * entry an erasure keeps already blocks it there. An ordinary entry already there at that scope is
+ * kept as it is (its source, reason and author) and held (`erasure_held_at`, 0120); a wider
+ * ordinary one gets the erasure's own entry beside it. Either way nothing left blocking the number
+ * can be removed (SEC9a).
  *
  * ── Live calls block it ────────────────────────────────────────────────────────
  * The rows are read `FOR UPDATE` first. A roster row in flight or connected, an attempt not ended or
@@ -262,19 +265,18 @@ export async function eraseCustomerRows(
   }, { pool: getPool() });
 }
 
-/** Keep the number off every campaign erased in (SEC113): written once tenant-wide, else per account. */
+/**
+ * Keep the number off every campaign erased in (SEC113): written once tenant-wide, else per account.
+ * Where an entry is already there, it is kept as it is and held so it cannot be removed (SEC9a,
+ * `dncRepository.blockForErasure`).
+ */
 async function blockNumber(client: PoolClient, scope: ErasureScope, phone: string, actor: ErasureActor): Promise<CustomerErasureResponse['dnc']> {
-  const entry = { tenant_id: scope.tenantId, source: 'erasure' as const, reason: ERASURE_DNC_REASON, added_by: actor.userId, phones: [phone] };
-  if (scope.tenantWide) {
-    const { results } = await dncRepository.insertMany({ ...entry, account_id: null, campaign_id: null }, { client });
-    return results.some((r) => r.created) ? 'added' : 'already_listed';
-  }
+  const block = (accountId: string | null) => dncRepository.blockForErasure(
+    { tenantId: scope.tenantId, accountId, phone, reason: ERASURE_DNC_REASON, addedBy: actor.userId }, client);
+  if (scope.tenantWide) return block(null);
   let added = false;
   for (const accountId of scope.accountIds) {
-    // `coverage`: a tenant-wide entry already blocks it here; nothing narrower is written beside it.
-    const { results } = await dncRepository.insertMany(
-      { ...entry, account_id: accountId, campaign_id: null, coverage: { accountId } }, { client });
-    added ||= results.some((r) => r.created);
+    added = (await block(accountId)) === 'added' || added;
   }
   return added ? 'added' : 'already_listed';
 }

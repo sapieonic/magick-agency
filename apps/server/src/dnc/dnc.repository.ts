@@ -41,6 +41,11 @@ export interface DncEntryRecord {
   reason: string | null;
   added_by: string | null;
   created_at: Date;
+  /**
+   * An erasure keeps it (SEC9a): an erasure wrote it (`source: 'erasure'`), or found it already
+   * blocking the number where it erased and held it (`erasure_held_at`, 0120). It cannot be removed.
+   */
+  erasure_locked: boolean;
 }
 
 export interface DncEntryInput {
@@ -72,8 +77,11 @@ export interface DncEntryInput {
  */
 function entryColumns(alias?: string): string {
   const p = alias ? `${alias}.` : '';
-  return ['id', 'tenant_id', 'account_id', 'campaign_id', 'phone_e164', 'source', 'reason', 'added_by', 'created_at']
-    .map((c) => `${p}${c}`).join(', ');
+  return [
+    ...['id', 'tenant_id', 'account_id', 'campaign_id', 'phone_e164', 'source', 'reason', 'added_by', 'created_at']
+      .map((c) => `${p}${c}`),
+    `${lockedSql(p)} AS erasure_locked`,
+  ].join(', ');
 }
 
 /**
@@ -102,20 +110,25 @@ export interface DncInsertManyResult {
 export type DncRemovalVia = 'dnc_page' | 'erasure';
 
 /**
- * `source` is not one that cannot be removed (SEC9a, `DNC_LOCKED_SOURCES`: an erasure's entry).
- * Literals, not a parameter: the list is the contract's constant, never input.
+ * An entry an erasure keeps, which cannot be removed (SEC9a): one an erasure wrote (a source of
+ * `DNC_LOCKED_SOURCES`), or one an erasure found already blocking the number where it erased and
+ * held (`erasure_held_at`, 0120). `p` is the table qualifier with its dot, or ''. Literals, not a
+ * parameter: the list is the contract's constant, never input.
  */
-const LOCKED_SOURCE_LIST = DNC_LOCKED_SOURCES.map((x) => `'${x}'`).join(', ');
-export const REMOVABLE_SOURCE_SQL = `source NOT IN (${LOCKED_SOURCE_LIST})`;
-const LOCKED_SOURCE_SQL = `source IN (${LOCKED_SOURCE_LIST})`;
+function lockedSql(p: string): string {
+  const list = DNC_LOCKED_SOURCES.map((x) => `'${x}'`).join(', ');
+  return `(${p}source IN (${list}) OR ${p}erasure_held_at IS NOT NULL)`;
+}
+export const REMOVABLE_ENTRY_SQL = `NOT ${lockedSql('')}`;
+const LOCKED_ENTRY_SQL = lockedSql('');
 
 /**
- * An entry an erasure wrote, asked to be removed (SEC9a). The route answers it
- * `409 dnc_erasure_locked`; nothing was changed.
+ * An entry an erasure keeps (it wrote it, or held it: 0120), asked to be removed (SEC9a). The
+ * route answers it `409 dnc_erasure_locked`; nothing was changed.
  */
 export class DncEntryLockedError extends Error {
   constructor(readonly entryId: string) {
-    super('This Do Not Call entry was written by an erasure and cannot be removed');
+    super('This Do Not Call entry is kept by an erasure and cannot be removed');
     this.name = 'DncEntryLockedError';
   }
 }
@@ -123,13 +136,13 @@ export class DncEntryLockedError extends Error {
 /**
  * The soft delete of the entries `where` matches (SEC101): one statement that deletes them from
  * `dnc_entries`, keeps each in `dnc_entry_removals` with `removedBy` (a uuid placeholder) and `via`,
- * and returns the deleted rows. Never an entry of a locked source (SEC9a), whatever `where` says:
+ * and returns the deleted rows. Never an entry an erasure keeps (SEC9a), whatever `where` says:
  * removing an erasure's entry would make the customer callable again and copy their number into
  * `dnc_entry_removals`, which the erasure emptied (SEC108).
  */
 export function removeEntrySql(where: string, removedBy: string, via: string): string {
   return `WITH gone AS (
-         DELETE FROM dnc_entries WHERE (${where}) AND ${REMOVABLE_SOURCE_SQL} RETURNING *
+         DELETE FROM dnc_entries WHERE (${where}) AND ${REMOVABLE_ENTRY_SQL} RETURNING *
        ), kept AS (
          INSERT INTO dnc_entry_removals
            (id, tenant_id, account_id, campaign_id, phone_e164, source, reason, added_by, created_at,
@@ -404,6 +417,45 @@ export class DncRepository {
   }
 
   /**
+   * Keep `phone` blocked where an erasure erased it (SEC113): every campaign of `accountId`, or of
+   * the whole organisation with `accountId` NULL. On the erasure's transaction (`client`).
+   *
+   *  - An entry an erasure already keeps there, at that scope or wider (a tenant-wide one for an
+   *    account): nothing to do, `already_listed`.
+   *  - Else the erasure's own entry at that scope (`source: 'erasure'`, which cannot be removed):
+   *    `added`. Written even beside a WIDER ordinary entry, which someone may remove later.
+   *  - Else an ordinary entry is already there at exactly that scope (`uq_dnc_scope` allows no
+   *    second row): it is held (`erasure_held_at`, 0120), its source, reason and author kept, so it
+   *    cannot be removed either: `already_listed`.
+   */
+  async blockForErasure(
+    input: { tenantId: string; accountId: string | null; phone: string; reason: string; addedBy: string | null },
+    client: PoolClient,
+  ): Promise<'added' | 'already_listed'> {
+    const kept = await client.query(
+      `SELECT 1 FROM dnc_entries
+        WHERE tenant_id = $1::uuid AND phone_e164 = $2 AND campaign_id IS NULL
+          AND (account_id IS NULL OR account_id = $3::uuid) AND ${LOCKED_ENTRY_SQL}
+        LIMIT 1`,
+      [input.tenantId, input.phone, input.accountId],
+    );
+    if (kept.rows.length > 0) return 'already_listed';
+    const { results } = await this.insertMany({
+      tenant_id: input.tenantId, account_id: input.accountId, campaign_id: null, source: 'erasure',
+      reason: input.reason, added_by: input.addedBy, phones: [input.phone],
+    }, { client });
+    if (results.some((r) => r.created)) return 'added';
+    await client.query(
+      `UPDATE dnc_entries SET erasure_held_at = now()
+        WHERE tenant_id = $1::uuid AND phone_e164 = $2 AND campaign_id IS NULL
+          AND COALESCE(account_id, '${SCOPE_SENTINEL}'::uuid) = COALESCE($3::uuid, '${SCOPE_SENTINEL}'::uuid)
+          AND erasure_held_at IS NULL`,
+      [input.tenantId, input.phone, input.accountId],
+    );
+    return 'already_listed';
+  }
+
+  /**
    * Which of `phones` are suppressed for this scope.
    *
    * **One query per batch, served by `idx_dnc_entries_tenant_phone`.** The
@@ -552,7 +604,7 @@ export class DncRepository {
    * the removal and its row commit together. `opts.removedBy` is the remover's user id;
    * `opts.via` how (`dnc_page`, the default, or `erasure`).
    *
-   * An entry an erasure wrote is never removed (SEC9a): {@link DncEntryLockedError}, nothing
+   * An entry an erasure keeps (wrote or held) is never removed (SEC9a): {@link DncEntryLockedError}, nothing
    * changed. The happy path stays one statement; the lock is read only when nothing was removed.
    *
    * `accountScope`, when passed, additionally requires the row to BELONG to that
@@ -589,7 +641,7 @@ export class DncRepository {
     // told apart, and only within the same reach, so a locked entry the caller cannot remove
     // anyway (another account's, the organisation's) still reads as missing.
     const locked = await db.query(
-      `SELECT 1 FROM dnc_entries WHERE ${where} AND ${LOCKED_SOURCE_SQL}`,
+      `SELECT 1 FROM dnc_entries WHERE ${where} AND ${LOCKED_ENTRY_SQL}`,
       scoped ? [id, tenantId, accountScope] : [id, tenantId],
     );
     if (locked.rows.length > 0) throw new DncEntryLockedError(id);
