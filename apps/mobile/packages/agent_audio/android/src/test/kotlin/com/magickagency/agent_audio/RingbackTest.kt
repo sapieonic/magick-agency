@@ -247,4 +247,216 @@ class RingbackTest {
         slot.start(retried, loopback = null)
         assertTrue(retried.ringback, "the request survives a failed start")
     }
+
+    // ── AS25: the ringback with no call engine (the agent's own power dial ringing hidden) ──
+
+    /** Every start and stop, of tones and engines, in order. */
+    private val events = mutableListOf<String>()
+
+    private inner class FakeTone(private val failStart: Boolean = false) : TonePlayer {
+        var playing = false
+
+        /** Set by a test: the output failed on its own (the player's thread left). */
+        var died = false
+        override val alive: Boolean get() = playing && !died
+
+        override fun start() {
+            if (failStart) throw EngineException("device_busy", "Playback could not start")
+            playing = true
+            events += "tone.start"
+        }
+
+        override fun stop() {
+            if (!playing) return
+            playing = false
+            events += "tone.stop"
+        }
+    }
+
+    private inner class LoggedEngine(private val failStart: Boolean = false) : CallEngine {
+        override var ringback = false
+
+        override fun playChime() {}
+
+        override fun start(loopback: Loopback?) {
+            if (failStart) throw EngineException("device_busy", "The microphone is in use by another app")
+            events += if (loopback == null) "engine.start" else "loopback.start"
+        }
+
+        override fun stop() {
+            events += "engine.stop"
+            ringback = false
+        }
+    }
+
+    private fun waitingSlot(vararg tones: FakeTone): Pair<EngineSlot<LoggedEngine>, MutableList<FakeTone>> {
+        val made = mutableListOf<FakeTone>()
+        val queue = ArrayDeque(tones.toList())
+        val slot = EngineSlot<LoggedEngine> { (queue.removeFirstOrNull() ?: FakeTone()).also { made += it } }
+        return slot to made
+    }
+
+    @Test
+    fun preparedWithNoCallTheRingbackPlaysAloneOnceUntilTurnedOff() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        slot.setRingback(true, idle = true)
+        assertEquals(1, made.size, "asked for again while it plays: the same player")
+        assertTrue(made.single().playing)
+        assertSame(made.single(), slot.tone)
+        slot.setRingback(false, idle = true)
+        assertFalse(made.single().playing)
+        assertNull(slot.tone)
+        assertEquals(listOf("tone.start", "tone.stop"), events)
+    }
+
+    @Test
+    fun notPreparedNothingPlaysAlone() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = false)
+        assertTrue(made.isEmpty())
+        assertNull(slot.tone)
+        assertTrue(slot.ringbackWanted, "kept for the next engine, as before")
+    }
+
+    @Test
+    fun armStopsTheToneBeforeTheCallEngineStarts() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        slot.start(LoggedEngine(), loopback = null)
+        assertFalse(made.single().playing)
+        assertNull(slot.tone)
+        assertEquals(listOf("tone.start", "tone.stop", "engine.start"), events, "stopped before the call's devices open")
+    }
+
+    @Test
+    fun aLoopbackTestStopsTheToneBeforeItStarts() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        slot.start(LoggedEngine(), Loopback(WireFormat.ALAW8, durationMs = 400, playBack = true))
+        assertFalse(made.single().playing)
+        assertEquals(listOf("tone.start", "tone.stop", "loopback.start"), events)
+    }
+
+    @Test
+    fun stopStopsTheToneAndClearsTheRequest() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        assertNull(slot.stop(keepRingback = false), "no engine was running")
+        assertFalse(made.single().playing)
+        assertNull(slot.tone)
+        assertFalse(slot.ringbackWanted)
+        // A restart-style stop stops it too: it never outlives a stop of any kind.
+        slot.setRingback(true, idle = true)
+        slot.stop(keepRingback = true)
+        assertFalse(made.last().playing)
+    }
+
+    @Test
+    fun withACallEngineRunningTheRequestGoesToTheEngineNeverToAPlayer() {
+        val (slot, made) = waitingSlot()
+        val armed = LoggedEngine()
+        slot.start(armed, loopback = null)
+        slot.setRingback(true, idle = true)
+        assertTrue(armed.ringback)
+        assertTrue(made.isEmpty())
+    }
+
+    @Test
+    fun aPlayerThatFailsToStartLeavesNothingPlayingAndTheNextAskTriesAgain() {
+        val (slot, made) = waitingSlot(FakeTone(failStart = true))
+        assertFailsWith<EngineException> { slot.setRingback(true, idle = true) }
+        assertNull(slot.tone)
+        slot.setRingback(true, idle = true)
+        assertEquals(2, made.size)
+        assertTrue(made.last().playing)
+    }
+
+    @Test
+    fun noPlayerAvailableNothingPlays() {
+        val slot = EngineSlot<LoggedEngine>()
+        slot.setRingback(true, idle = true)
+        assertNull(slot.tone)
+    }
+
+    @Test
+    fun afterAFailedArmNothingPlaysAloneUntilTheCallIsStopped() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        // armMicrophone: the waiting ring stops before the call's own checks.
+        slot.armRequested()
+        assertFalse(made.single().playing)
+        // The arm failed (the microphone busy with a cellular call): the plugin is still prepared,
+        // but a ring asked for now is the call's (a soft-phone ring), never one to play alone.
+        assertFailsWith<EngineException> {
+            slot.start(LoggedEngine(failStart = true), loopback = null)
+        }
+        slot.setRingback(true, idle = true)
+        assertEquals(1, made.size, "nothing plays alone over a call being set up")
+        assertNull(slot.tone)
+        // The call's stop: the next wait may ring again.
+        slot.stop(keepRingback = false)
+        slot.setRingback(true, idle = true)
+        assertTrue(made.last().playing)
+        assertEquals(2, made.size)
+    }
+
+    @Test
+    fun aPlayerWhoseOutputDiedIsReplacedOnTheNextAsk() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        made.single().died = true
+        slot.setRingback(true, idle = true)
+        assertEquals(2, made.size, "a fresh player")
+        assertFalse(made.first().playing, "the dead one released")
+        assertTrue(made.last().playing)
+        assertSame(made.last(), slot.tone)
+    }
+
+    @Test
+    fun aPlayerThatDiesMidRingIsRestartedOncePerRing() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        // Its output dies mid-ring: the plugin reports it, and one fresh player takes over.
+        made.single().died = true
+        slot.toneDied(made.single())
+        assertEquals(2, made.size)
+        assertFalse(made[0].playing, "the dead one released")
+        assertTrue(made[1].playing)
+        assertSame(made[1], slot.tone)
+        // It dies again in the same ring: bounded, nothing more starts, nothing spins.
+        made[1].died = true
+        slot.toneDied(made[1])
+        assertEquals(2, made.size)
+        assertNull(slot.tone)
+        // The dial closes and the next one rings: a player again, and one restart again.
+        slot.setRingback(false, idle = true)
+        slot.setRingback(true, idle = true)
+        assertEquals(3, made.size)
+        slot.toneDied(made[2])
+        assertEquals(4, made.size)
+        assertTrue(made[3].playing)
+    }
+
+    @Test
+    fun aStaleOrUnwantedDeathRestartsNothing() {
+        val (slot, made) = waitingSlot()
+        slot.setRingback(true, idle = true)
+        val first = made.single()
+        // Turned off, then a late report of the old player: nothing starts.
+        slot.setRingback(false, idle = true)
+        slot.toneDied(first)
+        assertEquals(1, made.size)
+        assertNull(slot.tone)
+        // A report about a player already replaced: the one playing stays.
+        slot.setRingback(true, idle = true)
+        val second = made.last()
+        slot.toneDied(first)
+        assertSame(second, slot.tone)
+        assertEquals(2, made.size)
+        // A call being set up: a death restarts nothing alone.
+        slot.armRequested()
+        slot.toneDied(second)
+        assertEquals(2, made.size)
+    }
 }

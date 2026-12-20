@@ -155,7 +155,8 @@ void main() {
         expect(r.engine.lifecycle, ['fgs.start', 'prepare', 'startCall', 'arm', 'ringback.on']);
         expect(r.engine.ringback, isTrue);
         r.sync(bridged);
-        expect(r.engine.lifecycle.skip(5), ['uplink', 'connected', 'ringback.off']);
+        expect(r.engine.lifecycle.skip(5), ['ringback.off', 'uplink', 'connected'],
+            reason: 'off ahead of the uplink, so it is never left on under the call (AS25)');
         expect(r.engine.ringback, isFalse);
       });
     });
@@ -181,6 +182,72 @@ void main() {
         expect(r.engine.calls, isNot(contains('ringback.off')), reason: 'nothing to turn off: stop already did');
         r.sync(const AudioTarget(attemptId: 'mc-2', ringback: true));
         expect(r.engine.calls.last, 'ringback.on');
+      });
+    });
+  });
+
+  group('the ringback with no call (AS25: the agent\'s own power dial ringing hidden)', () {
+    const waiting = AudioTarget(waitingRingback: true);
+
+    test('on with no call started (no CallKit, no microphone, no uplink), off once, never repeated', () {
+      fakeAsync((async) {
+        final r = _Rig(async);
+        r.orchestrator.open(_note);
+        r.sync(waiting);
+        r.sync(waiting);
+        expect(r.engine.lifecycle, ['fgs.start', 'prepare', 'ringback.on']);
+        expect(r.engine.ringback, isTrue);
+        r.sync(AudioTarget.idle);
+        r.sync(AudioTarget.idle);
+        expect(r.engine.lifecycle.skip(2), ['ringback.on', 'ringback.off']);
+        expect(r.engine.ringback, isFalse);
+      });
+    });
+
+    test('a call starting: the ring goes first, before CallKit and the arm (playout starts at arm)', () {
+      fakeAsync((async) {
+        final r = _Rig(async);
+        r.orchestrator.open(_note);
+        r.sync(waiting);
+        r.sync(_reserved);
+        expect(r.engine.lifecycle.skip(2), ['ringback.on', 'ringback.off', 'startCall', 'arm']);
+        expect(r.engine.ringback, isFalse);
+      });
+    });
+
+    test('ignored while a call is on the audio', () {
+      fakeAsync((async) {
+        final r = _Rig(async);
+        r.orchestrator.open(_note);
+        r.sync(const AudioTarget(attemptId: 'att-1', waitingRingback: true));
+        expect(r.engine.calls, isNot(contains('ringback.on')));
+      });
+    });
+
+    test('an interruption that never ends (a music app took focus for good) does not silence it', () {
+      fakeAsync((async) {
+        final r = _Rig(async);
+        r.orchestrator.open(_note);
+        // Native reports a permanent focus loss while idle as began, with no ended to follow.
+        r.event(const audio.AudioInterruptionBegan(reason: audio.InterruptionReason.focusLoss));
+        r.sync(waiting);
+        expect(r.engine.ringback, isTrue, reason: 'the next hidden dial still rings');
+        r.sync(AudioTarget.idle);
+        r.sync(waiting);
+        expect(r.engine.lifecycle.skip(2), ['ringback.on', 'ringback.off', 'ringback.on']);
+      });
+    });
+
+    test('off duty while it rings: release clears it, nothing more is asked', () {
+      fakeAsync((async) {
+        final r = _Rig(async);
+        r.orchestrator.open(_note);
+        r.sync(waiting);
+        r.async.flushMicrotasks();
+        unawaited(r.orchestrator.close());
+        r.async.flushMicrotasks();
+        expect(r.engine.lifecycle.skip(2), ['ringback.on', 'release', 'fgs.stop']);
+        expect(r.engine.ringback, isFalse);
       });
     });
   });

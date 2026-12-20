@@ -1044,6 +1044,12 @@ agent's Missed calls (above).
   campaign whose supervisor turned call tones off (`call_tones: false` on the join, AS24) plays no
   get-ready tone whatever Sounds says, and ⋮ More › Sound says so; the inbound chime and the
   vibration stay, and a change reaches the agent on their next join.
+- **A ringing tone while the agent's own power dial rings** (AS25, `docs/agent-station.md`): while a
+  hidden dial rings for them (late binding's `dial_activity`) the engine's ringback plays with no
+  call (on Android a playout-only `AudioTrack`, no microphone; not yet on iPhone); on early binding
+  it follows the get-ready chime until `bridged` or `released`. It is turned off ahead of a call's
+  start, arm and uplink, never plays on a resync or a predictive campaign, and Me → Sounds off (at
+  once) or call tones off silences it.
 - **The screens** (`lib/features/station/parts/inbound_views.dart`, reading only
   `StationView.inbound`): the offer (the caller's name, else number, else "Number withheld"; "Your
   customer" and why, or whose customer they usually are; Recording; the DNC badge and why they are
@@ -1816,6 +1822,10 @@ packages/
   - The inbound chime is made the same way (`AgentAudio.playChime`, the console's `inbound_ring`
     cue), once per offer ("Inbound calls" above; `packages/agent_audio/README.md`, "Inbound
     chime"), and once per campaign attempt on `reserved` as its get-ready tone (AS23).
+  - The same ringback plays while the agent's own power dial rings with no call yet (AS25,
+    docs/agent-station.md): on Android a playout-only `AudioTrack` (`RingbackPlayer.kt`, no
+    microphone, no uplink), stopped before a call's microphone is armed; on iPhone the request is
+    kept until a call's engine starts, so nothing rings while waiting (not built).
 - **Pre-flight**:
   - Checks the microphone permission, a loopback sound check ("Say hello"), the audio route, the network (round trip and measured upload), the battery and Android battery optimisation.
   - Only the microphone and the network block "Go on duty"; the rest is advice.
@@ -1976,6 +1986,10 @@ from the browser or file manager it was opened from.
 - **The get-ready tone (2026-12-17, AS23) has run only against the fakes.** `flutter test` drives the
   controller and a fake engine; the tone has not been heard on a phone, and it inherits the
   chime's own caveats (the Swift copy never compiled, `ChimeTest.kt` not run in CI).
+- **The dial ringback (2026-12-19, AS25) has run only against the fakes.** `flutter test` drives
+  the controller and orchestrator with a fake engine, and `RingbackTest.kt` the `EngineSlot` with a
+  fake player (on a JVM, as the Mobile workflow runs it); the playout-only `AudioTrack`
+  has not been heard on a phone, and the iPhone has no waiting ring.
 - **Inbound calls (2026-11-10) have run only against the fixtures.** The app's flow is tested
   with the contract's sample frames and answers, played in the server's own frame order, not
   against a running server offering a real call to a station that declares `caps=inbound` (the

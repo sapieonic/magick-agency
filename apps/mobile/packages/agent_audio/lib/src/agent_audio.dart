@@ -127,7 +127,10 @@ class AgentAudio {
   /// `lib/src/tone/ringback.dart` for the exact tone.
   ///
   /// The native side keeps the request: asked for before [armMicrophone], it starts with the
-  /// engine; it survives an engine restart; [stop] clears it. It does not change the phase,
+  /// engine; it survives an engine restart; [stop] clears it. While [AgentAudioPhase.prepared]
+  /// (no call), Android plays it at once on its own, output only: no microphone, no uplink
+  /// (the agent's own power dial ringing hidden, AS25); it stops before [armMicrophone] starts
+  /// the call's audio. iOS does not yet play it before [armMicrophone]. It does not change the phase,
   /// but it is queued behind pending lifecycle calls, so a [stop] still in flight cannot
   /// clear a request made after it. Turning it on again starts a fresh ring.
   Future<void> setRingback(bool on) => _queued(() => _invoke<void>('setRingback', {'on': on}));

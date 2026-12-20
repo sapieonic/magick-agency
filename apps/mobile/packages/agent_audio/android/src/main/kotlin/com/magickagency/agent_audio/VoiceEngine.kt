@@ -318,35 +318,7 @@ internal class VoiceEngine(private val format: WireFormat, private val listener:
         return rec
     }
 
-    private fun createTrack(): AudioTrack {
-        val rate = format.sampleRate
-        val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        if (min <= 0) throw EngineException("unsupported", "$rate Hz playback is not supported ($min)")
-        return try {
-            AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(rate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build(),
-                )
-                // Two frames at least, so a late wake-up of the playback thread does not glitch.
-                .setBufferSizeInBytes(maxOf(min, format.frameSamples * 2 * 2))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-        } catch (e: UnsupportedOperationException) {
-            throw EngineException("device_busy", "Playback could not be opened: ${e.message}")
-        } catch (e: IllegalArgumentException) {
-            throw EngineException("unsupported", "Playback format rejected: ${e.message}")
-        }
-    }
+    private fun createTrack(): AudioTrack = createVoiceTrack(format)
 
     private fun attachEffects(sessionId: Int) {
         // VOICE_COMMUNICATION usually enables these already; asking explicitly covers devices
@@ -379,5 +351,39 @@ internal class VoiceEngine(private val format: WireFormat, private val listener:
         private const val STATS_EVERY_FRAMES = 50
         private const val LOOPBACK_TAIL_FRAMES = 5
         private const val MAX_EMPTY_READS = 50
+    }
+}
+
+/**
+ * The playout track for [format]: the wire rate, mono, `USAGE_VOICE_COMMUNICATION` (so it follows
+ * the call's route and volume). The call engine's, and the waiting ringback's ([RingbackPlayer]).
+ */
+internal fun createVoiceTrack(format: WireFormat): AudioTrack {
+    val rate = format.sampleRate
+    val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    if (min <= 0) throw EngineException("unsupported", "$rate Hz playback is not supported ($min)")
+    return try {
+        AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(rate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build(),
+            )
+            // Two frames at least, so a late wake-up of the playback thread does not glitch.
+            .setBufferSizeInBytes(maxOf(min, format.frameSamples * 2 * 2))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+    } catch (e: UnsupportedOperationException) {
+        throw EngineException("device_busy", "Playback could not be opened: ${e.message}")
+    } catch (e: IllegalArgumentException) {
+        throw EngineException("unsupported", "Playback format rejected: ${e.message}")
     }
 }

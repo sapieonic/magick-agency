@@ -20,6 +20,7 @@ import {
   unlockAudioContext,
 } from '../utils/agencyWebAudioCueSink';
 import type { DiagnosticsSink } from '../utils/agencyDiagnostics';
+import { StationRingback, WebAudioRingbackSink } from '../utils/agencyRingback';
 import { useLatestRef } from './useLatestRef';
 
 /**
@@ -102,6 +103,11 @@ export interface AgencyCuesState {
    * one that lights the whole console.
    */
   connectFlashAttemptId: string | null;
+  /**
+   * The station's ringback (AS25): hand this to `useAgencyStation` beside the dispatcher. Stable
+   * for the life of the hook, for the same reason (rule 1). Plays into the same context.
+   */
+  ringback: StationRingback;
   /** The agent's own settings. Read by the dispatcher through a ref, not state. */
   prefs: CuePrefs;
   /** Persist and apply. Takes effect on the next cue, with no re-subscribe. */
@@ -153,6 +159,8 @@ export function useAgencyCues(
     // obeys the new setting. A `bridged` frame in that window is not hypothetical:
     // an agent turns the flash on *because* they are missing connects.
     prefsRef.current = normalized;
+    // A ring the new setting no longer allows (volume 0) stops now, not at its next cycle (AS25).
+    ringbackRef.current?.recheck();
     setPrefsState(normalized);
     writeCuePrefs(typeof window === 'undefined' ? undefined : window.localStorage, normalized);
   }, []);
@@ -173,6 +181,32 @@ export function useAgencyCues(
     },
     audible: () => ctxRef.current?.state === 'running',
   }).current;
+
+  /**
+   * The ringback (AS25), built once like the dispatcher and reading the same refs: the agent's
+   * volume and the campaign's tones at start and at every cycle. Into `ctxRef`, the cue context
+   * "Go available" unlocks, and its `destination` only: never the playback context, never the
+   * customer. Before the unlock it is not `running`, so nothing rings.
+   */
+  const ringbackRef = useRef<StationRingback | null>(null);
+  if (ringbackRef.current === null) {
+    ringbackRef.current = new StationRingback({
+      sink: new WebAudioRingbackSink(() => ctxRef.current),
+      volume: () => prefsRef.current.volume,
+      campaignTones: () => campaignTonesRef.current,
+      log: (event, detail) => {
+        diagnostics.push({ at: Date.now(), attemptId: null, event, detail });
+      },
+    });
+  }
+
+  /**
+   * The campaign's tones are read from the session bootstrap, which no station frame moves: a
+   * change reaches a ring already sounding here (AS24), the one place it can.
+   */
+  useEffect(() => {
+    ringbackRef.current?.recheck();
+  }, [campaignTones]);
 
   const dispatcherRef = useRef<CueDispatcher | null>(null);
   if (dispatcherRef.current === null) {
@@ -260,6 +294,7 @@ export function useAgencyCues(
       // A get-ready still held must not sound after the agent has left the page. Belt and
       // braces: the context goes below, so the sink would play nothing anyway.
       dispatcherRef.current?.dispose();
+      ringbackRef.current?.dispose();
       const ctx = ctxRef.current;
       ctxRef.current = null;
       void ctx?.close().catch(() => {
@@ -271,6 +306,7 @@ export function useAgencyCues(
 
   return {
     dispatcher: dispatcherRef.current,
+    ringback: ringbackRef.current,
     unlock,
     cueFlash,
     // Derived, not a second state cell: two cells for one event drift, and the

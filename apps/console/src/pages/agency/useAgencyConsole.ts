@@ -216,6 +216,7 @@ export function useAgencyConsole(
     accountId,
     audio: audio.sink,
     cues: cues.dispatcher,
+    ringback: cues.ringback,
     diagnostics,
     mediaFormat: useStationMediaFormat(),
   });
