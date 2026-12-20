@@ -186,6 +186,37 @@ export const AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT = 3;
 export const AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT = 10;
 
 /**
+ * The lowest pause limit the campaign controls offer, as a percentage: below it one abandoned call
+ * in 200 answered pauses a campaign. Also the lowest a tenant's maximum may be (SEC19), and what a
+ * runtime that cannot read the tenant's maximum holds its campaigns to (SEC18).
+ */
+export const AGENCY_ABANDONMENT_CEILING_MIN_PCT = 0.5;
+
+/** The highest any pause limit may be: the `abandonment_ceiling_pct` column's own bound. */
+export const AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT = 100;
+
+/**
+ * What a tenant's highest pause limit (`max_abandonment_ceiling_pct`, SEC19) may be set to: the
+ * range and precision the campaign controls can honour, so every tenant can save a campaign. The
+ * super-admin form and the policy `PUT` both judge by {@link isSupportedAbandonmentMaximumPct} and
+ * say {@link AGENCY_ABANDONMENT_MAXIMUM_RULE}.
+ */
+export const AGENCY_ABANDONMENT_MAXIMUM_RULE =
+  'The highest pause limit must be between 0.5% and 100%, with at most one decimal place, like 7.5.';
+
+/**
+ * True when `value` is a highest pause limit the campaign controls can honour: from
+ * {@link AGENCY_ABANDONMENT_CEILING_MIN_PCT} to {@link AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT},
+ * on the controls' 0.1 grid (a maximum of 7.25 could not be reached by a slider in tenths).
+ */
+export function isSupportedAbandonmentMaximumPct(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  if (value < AGENCY_ABANDONMENT_CEILING_MIN_PCT || value > AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT) return false;
+  // Compared on the 0.1 grid with a tolerance: 2.3 is not exactly representable.
+  return Math.abs(Math.round(value * 10) / 10 - value) < 1e-9;
+}
+
+/**
  * The platform's calling ceiling (docs/security.md SEC10, ruling SEC-B): no call before 8 AM or
  * from 7 PM in the customer's local time, whatever a campaign's or an account's window says. A
  * super admin may set another per tenant, narrower or wider, inside

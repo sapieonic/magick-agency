@@ -277,7 +277,17 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   needs a reason and is audited (`update_dialling_policy`, the values before and after). The
   routes are not tenant-scoped requests, so the tenant-access request gate does not apply, as for
   the Access tab. The policy is stored in `tenant_dialling_policy` (`0107_tenant_dialling_policy.sql`); the cache in
-  the serving process is dropped at once, any other within 30 s.
+  the serving process is dropped at once, any other within 30 s. A maximum pause limit is held to
+  what the campaign controls can honour: 0.5% to 100%, at most one decimal place
+  (`isSupportedAbandonmentMaximumPct` and its sentence `AGENCY_ABANDONMENT_MAXIMUM_RULE` in the
+  contract; the console's floor is the same `AGENCY_ABANDONMENT_CEILING_MIN_PCT`). The `PUT` refuses
+  anything else 400 on `max_abandonment_ceiling_pct` with that sentence, and the Dialling tab's form
+  says the same before sending. Before this the `PUT` took any value above 0: a tenant given 0.4%
+  had no value New campaign could save (its controls start at 0.5%), and one given 7.25% could not
+  be reached in tenths. _Tests:_ `test/integration/api/super-admin-dialling-policy.test.ts` ("holds
+  the highest pause limit …"), contracts `test/abandonment-maximum.test.ts`, super-admin
+  `SATenantDiallingTab.test.tsx`, console `abandonmentCeiling.test.ts` and
+  `CampaignBuilderPage.config.test.tsx` (an organisation held to 0.5% saves a campaign).
 
 - **SEC19a. A tenant's ceiling may be wider than the platform's, up to an absolute bound.**
   Ruling SEC-B as Manas gave it: 8 AM–7 PM is the default; a super admin may set a different

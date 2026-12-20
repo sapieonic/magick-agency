@@ -172,9 +172,17 @@ describe('bodyFromForm', () => {
     expect(bodyFromForm({ ...form, codes: '9100', reason: 'r' }, OWN)).toEqual({
       problem: 'A country code is one to three digits, like 91 or 44, or 1- and an area code, like 1-876.',
     });
-    expect(bodyFromForm({ ...form, maxPct: '0', reason: 'r' }, OWN)).toEqual({
-      problem: 'The highest pause limit must be a number above 0 and at most 100.',
-    });
+    // The server's rule (SEC19): what the campaign controls can honour, 0.5% to 100% in tenths.
+    for (const maxPct of ['0', '0.4', '7.25', '100.5', '', 'ten']) {
+      expect(bodyFromForm({ ...form, maxPct, reason: 'r' }, OWN), maxPct).toEqual({
+        problem: 'The highest pause limit must be between 0.5% and 100%, with at most one decimal place, like 7.5.',
+      });
+    }
+    for (const maxPct of ['0.5', '7.5', '100']) {
+      expect(bodyFromForm({ ...form, maxPct, reason: 'r' }, OWN), maxPct).toEqual({
+        body: { max_abandonment_ceiling_pct: Number(maxPct), reason: 'r' },
+      });
+    }
     expect(bodyFromForm({ ...form, codes: '+91, 44, 1', reason: 'r' }, OWN)).toEqual({
       body: { allowed_calling_codes: ['91', '44', '1'], reason: 'r' },
     });
