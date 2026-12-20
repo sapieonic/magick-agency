@@ -230,7 +230,13 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   refuses a leg outside the ceiling (`outside_calling_ceiling`, 409) or to a refused destination
   (`destination_not_allowed`, 403) whatever path reached it. The tenant's policy is read through
   the seam, cached 30 s (`DiallingPolicyService`); a read that fails with nothing cached places no
-  call (pacing records `dialling_policy_unavailable`, the soft phone answers `dial_failed`).
+  call (pacing records `dialling_policy_unavailable`, the soft phone answers `dial_failed`). A
+  super admin's save drops the cached entry, and nothing in flight puts the replaced policy back:
+  a read that started before the drop answers its caller but is not cached, and a first-country
+  write (SEC16) that returns after it adds its code to the entry cached then, never restoring the
+  one it read before (a per-tenant generation the drop bumps). Before this a late write could
+  reinstate the old policy for up to 30 s, refusing a country just allowed. _Tests:_
+  `test/unit/dialling-policy/dialling-policy-service.test.ts`.
 - **SEC13. Untagged calls and the override.** An untagged soft-phone call is judged by the
   account's own calling window (`agency_call_settings.calling_window_*`, `calling_days`,
   `default_timezone`; `0108_account_calling_window.sql` defaults it to all day, every day, so the ceiling alone
