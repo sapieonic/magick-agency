@@ -114,10 +114,18 @@ export function SupervisorAlerts() {
   );
 }
 
-/** The rows, each a link to Live floor; past {@link FLOOR_ALERTS_SHOWN_MAX}, the rest counted. */
+/**
+ * The rows, each a link: to the call for a DNC override (SEC4), to Live floor for the rest. Past
+ * {@link FLOOR_ALERTS_SHOWN_MAX} the rest are counted on a button that opens them all here, on
+ * whatever page the banner is (SEC4a): a link to Live floor would lead nowhere new for the kinds Live
+ * floor has no row of its own for, and on Live floor it is the page already shown.
+ */
 const AlertRows = memo(function AlertRows({ items }: { items: readonly FloorAlertItem[] }) {
-  const shown = items.slice(0, FLOOR_ALERTS_SHOWN_MAX);
-  const more = items.length - shown.length;
+  const [open, setOpen] = useState(false);
+  const hidden = Math.max(0, items.length - FLOOR_ALERTS_SHOWN_MAX);
+  // Closed again once nothing is hidden, so the next time the rows overflow they start counted.
+  if (open && hidden === 0) setOpen(false);
+  const shown = open ? items : items.slice(0, FLOOR_ALERTS_SHOWN_MAX);
   return (
     <ul className={styles.rows}>
       {shown.map((item) => {
@@ -131,11 +139,17 @@ const AlertRows = memo(function AlertRows({ items }: { items: readonly FloorAler
           </li>
         );
       })}
-      {more > 0 ? (
+      {hidden > 0 ? (
         <li className={styles.row}>
-          <Link to={HOME_PATH} className={styles.link} data-testid="supervisor-alerts-more">
-            {`and ${formatCount(more)} more on Live floor`}
-          </Link>
+          <button
+            type="button"
+            className={styles.more}
+            onClick={() => setOpen((was) => !was)}
+            aria-expanded={open}
+            data-testid="supervisor-alerts-more"
+          >
+            {open ? 'Show fewer' : `Show ${formatCount(hidden)} more`}
+          </button>
         </li>
       ) : null}
     </ul>

@@ -100,6 +100,13 @@ minutes), on every supervisor screen that shows floor alerts, with one chime. _W
 must be seen while it can still be acted on. _Where:_ `recentDncOverrides` and `buildFloorAlerts`
 (floor alerts), `floorAlerts.ts` and `SupervisorAlerts` in the console.
 
+**SEC4a. Every override in the banner can be opened (review, 2026-12-20).** The banner lists three
+rows; the rest are counted on a button, "Show 2 more", that opens them all in the banner, on every
+page ("Show fewer" closes them; they close by themselves once three or fewer are open). It used to
+be a link, "and 2 more on Live floor", which on Live floor led to the same page, where an override
+has no card: past the third, an override (the newest, as the server lists oldest first) could not
+be reached. _Where:_ `AlertRows` in `SupervisorAlerts.tsx`.
+
 **SEC5. An agent's Do Not Call mark is the account's.** Every agent surface writes the call's
 account (`account_id` set, `campaign_id` NULL): the station's Mark DNC (a request with no `scope`
 means `account`) and its outcomes that suppress, the soft phone's mark and outcomes, and inbound's.

@@ -9,7 +9,8 @@ import { ApiError } from '../../api/client';
  * `SupervisorAlerts` reads them: only for a reader Live floor is for, every 5 s while the tab is
  * visible and one read at a time, quiet on a 403; a banner of plain words, each a link to Live
  * floor; the chime once per new alert (not for what was open at the first read), muted from the
- * banner for this browser; on Live floor no banner, and one chime for the page with Live floor's own.
+ * banner for this browser; past three, a button that opens the rest in the banner (SEC4a); on Live
+ * floor only the rows it has no card for, and one chime for the page with Live floor's own.
  */
 
 const mocks = vi.hoisted(() => ({
@@ -175,12 +176,57 @@ describe('the banner', () => {
     for (const a of links) expect(a.getAttribute('href')).toBe('/agency/home');
   });
 
-  it('lists three and counts the rest', async () => {
+  it('lists three and counts the rest on a button that opens them all in the banner', async () => {
     mocks.getAgencyFloorAlerts.mockResolvedValue(answer(help('A'), help('B'), help('C'), help('D'), help('E')));
     renderShell();
     await flush();
-    expect(screen.getByTestId('supervisor-alerts-more').textContent).toBe('and 2 more on Live floor');
+    const more = screen.getByTestId('supervisor-alerts-more');
+    expect(more.textContent).toBe('Show 2 more');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getAllByTestId('supervisor-alert-help')).toHaveLength(3);
+    fireEvent.click(more);
+    expect(screen.getAllByTestId('supervisor-alert-help')).toHaveLength(5);
+    expect(more.textContent).toBe('Show fewer');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    // A poll that says the same keeps them open.
+    await flush(FLOOR_ALERTS_POLL_MS);
+    expect(screen.getAllByTestId('supervisor-alert-help')).toHaveLength(5);
+    fireEvent.click(more);
+    expect(screen.getAllByTestId('supervisor-alert-help')).toHaveLength(3);
+  });
+
+  it('SEC4a: on Live floor, a fourth DNC override (the newest, last in the server’s order) is reachable from the banner', async () => {
+    mocks.getAgencyFloorAlerts.mockResolvedValue(answer(
+      help('Ravi'), overrode('A'), overrode('B'), overrode('C'), overrode('D'),
+    ));
+    renderShell('/agency/home');
+    await flush();
+    expect(screen.getAllByTestId('supervisor-alert-dnc_override')).toHaveLength(3);
+    const more = screen.getByTestId('supervisor-alerts-more');
+    // Not a link back to the page already shown.
+    expect(more.tagName).toBe('BUTTON');
+    expect(more.textContent).toBe('Show 1 more');
+    fireEvent.click(more);
+    const rows = screen.getAllByTestId('supervisor-alert-dnc_override');
+    expect(rows.map((a) => a.getAttribute('href'))).toEqual([
+      '/agency/softphone/calls/call-A', '/agency/softphone/calls/call-B',
+      '/agency/softphone/calls/call-C', '/agency/softphone/calls/call-D',
+    ]);
+  });
+
+  it('closes again once nothing is hidden, so the next overflow starts counted', async () => {
+    mocks.getAgencyFloorAlerts.mockResolvedValue(answer(help('A'), help('B'), help('C'), help('D')));
+    renderShell();
+    await flush();
+    fireEvent.click(screen.getByTestId('supervisor-alerts-more'));
+    expect(screen.getAllByTestId('supervisor-alert-help')).toHaveLength(4);
+    mocks.getAgencyFloorAlerts.mockResolvedValue(answer(help('A'), help('B')));
+    await flush(FLOOR_ALERTS_POLL_MS);
+    expect(screen.queryByTestId('supervisor-alerts-more')).toBeNull();
+    mocks.getAgencyFloorAlerts.mockResolvedValue(answer(help('A'), help('B'), help('C'), help('D'), help('E')));
+    await flush(FLOOR_ALERTS_POLL_MS);
+    expect(screen.getAllByTestId('supervisor-alert-help')).toHaveLength(3);
+    expect(screen.getByTestId('supervisor-alerts-more').textContent).toBe('Show 2 more');
   });
 
   it('goes when the alerts clear, and after reads have failed for two periods', async () => {
