@@ -1662,6 +1662,9 @@ The daily purge deletes customer data past each tenant's period (docs/security.m
 SEC103): 180 days by default (`AGENCY_RETENTION_DAYS`), or a tenant's own, set by a super-admin on
 the tenant page's **Data** tab. It runs 60 s after boot, then daily, in short batches; a running
 campaign keeps every contact it may still dial, and the Insights counts stay (SEC107).
+Raising `RETENTION_MIN_DAYS` raises every tenant period saved under it, from the next run
+(SEC100a): the run's warning and Slack summary count those tenants; a super-admin re-saves or
+clears each.
 
 **The first run on a deployment that kept everything** deletes the whole backlog older than the
 period. Before that release:
@@ -1672,6 +1675,10 @@ period. Before that release:
    any tenant that must keep longer its own period first.
 3. Set `RETENTION_PURGE_DRY_RUN=false` and restart. The next run deletes, many short transactions;
    `retention_rows_deleted_total{source="purge"}` shows the progress.
+
+Roster files no import names (a wizard closed after the upload) go a week after they were
+uploaded, or after the tenant's period when shorter (SEC103a); the run lists `agency-ingest/` for
+them, with `s3:ListBucket`.
 
 The bucket needs `s3:DeleteObject` for the roster uploads and voicemails, and an erasure's
 voicemails also `s3:DeleteObjectVersion` and `s3:ListBucketVersions`: the erasure deletes every
