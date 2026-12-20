@@ -29,7 +29,7 @@ abstract final class StationCopy {
   static const sound = 'Sound';
   static const soundTitle = 'Sound and screen';
   static const soundCalls = 'Sounds';
-  static const soundCallsDetail = 'A tone when a call is coming to you.';
+  static const soundCallsDetail = 'A tone when a call is coming to you, and ringing while your customer\'s phone rings.';
   static const soundCallsOffBySupervisor = 'Your supervisor has turned call tones off for these calls.';
   /// The Sounds subtitle when the campaign's tones are off (AS24): the switch still rings inbound calls.
   static const soundCallsOffDetail = '$soundCallsOffBySupervisor Inbound calls still ring.';

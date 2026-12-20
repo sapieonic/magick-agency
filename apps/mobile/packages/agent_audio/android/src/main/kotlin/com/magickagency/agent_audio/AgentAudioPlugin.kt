@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -95,8 +96,9 @@ class AgentAudioPlugin :
     private var phoneCalls: PhoneCallMonitor? = null
     private var activity: Activity? = null
 
-    /** The running engine and the ringback request; engines start and stop only through it. */
-    private val engines = EngineSlot<VoiceEngine>()
+    /** The running engine and the ringback request; engines start and stop only through it.
+     * With no engine, a ringback asked for while prepared plays on a [RingbackPlayer] (AS25). */
+    private val engines = EngineSlot<VoiceEngine> { format?.let { RingbackPlayer(it, ::onRingbackDied) } }
     private val engine: VoiceEngine? get() = engines.engine
 
     @Volatile private var uplink: UplinkSender? = null
@@ -242,6 +244,8 @@ class AgentAudioPlugin :
             }
             "armMicrophone" -> {
                 if (pendingLoopback != null) throw EngineException("invalid_state", "A loopback test is running")
+                // A call is being set up from here until stop, armed or not (AS25).
+                if (phase != Phase.IDLE) engines.armRequested()
                 when (phase) {
                     Phase.IDLE -> throw EngineException("not_prepared", "Cannot arm while idle")
                     Phase.PREPARED -> {
@@ -297,9 +301,10 @@ class AgentAudioPlugin :
                 if (!s.setRoute(id)) throw EngineException("unsupported", "Route $id is not available")
                 result.success(null)
             }
-            // Kept until stop, so it also applies to an engine started (or restarted) later.
+            // Kept until stop, so it also applies to an engine started (or restarted) later. While
+            // prepared with no call engine it plays alone, output only (AS25).
             "setRingback" -> {
-                engines.setRingback(call.argument<Boolean>("on") ?: false)
+                engines.setRingback(call.argument<Boolean>("on") ?: false, idle = phase == Phase.PREPARED)
                 result.success(null)
             }
             // One-shot; kept for a call engine not yet running, until stop.
@@ -351,6 +356,17 @@ class AgentAudioPlugin :
             "isIgnoringBatteryOptimizations" -> result.success(BatteryExemption.isExempt(context))
             "requestIgnoreBatteryOptimizations" -> result.success(BatteryExemption.request(context, activity))
             else -> result.notImplemented()
+        }
+    }
+
+    /** A ringback playing alone lost its output (its thread): restarted on the main thread, bounded. */
+    private fun onRingbackDied(player: RingbackPlayer) {
+        main.post {
+            try {
+                engines.toneDied(player)
+            } catch (e: EngineException) {
+                Log.w(TAG, "Ringback could not restart: ${e.message}")
+            }
         }
     }
 
@@ -567,5 +583,6 @@ class AgentAudioPlugin :
         const val SERVICE_START_TIMEOUT_MS = 5000L
         const val RESTART_WINDOW_MS = 60_000L
         const val MAX_RESTARTS = 3
+        const val TAG = "AgentAudio"
     }
 }

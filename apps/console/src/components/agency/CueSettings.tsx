@@ -73,6 +73,13 @@ const FLASH_OPTIONS: ReadonlyArray<{
   },
 ];
 
+/**
+ * What the cue volume sets, said under it: the three cues, and the station's ringing tone while a
+ * customer's phone rings for the agent (AS25).
+ */
+export const CUE_VOLUME_HINT =
+  'Ring, connect and hang-up cues, and a ringing tone while a customer’s phone rings for you.';
+
 /** The Sound dialog's line when the campaign's call tones are off (AS24). */
 export const CAMPAIGN_TONES_OFF_LINE = 'Your supervisor has turned call tones off for these calls.';
 
@@ -279,7 +286,7 @@ export function CueSettingsFields({
         */}
         <p id="agency-cue-volume-hint" className={styles.volumeHint}>
           {prefs.volume > 0
-            ? 'Ring, connect and hang-up cues.'
+            ? CUE_VOLUME_HINT
             : prefs.connectFlash === 'never'
               ? // Silence plus Never is zero channels, and the agent is allowed
                 // to choose it — but not by accident, and not without being told

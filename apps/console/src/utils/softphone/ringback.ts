@@ -157,18 +157,34 @@ export class RingbackTone {
     const ctx = this.ctx;
     const gain = this.envelope?.gain;
     if (!ctx || !gain) return;
-    const peak = RINGBACK_PEAK * this.volume;
-    let t = ctx.currentTime + 0.02;
-    const [on1, off1, on2] = RINGBACK_CADENCE_S;
-    for (const [on, off] of [
-      [on1, off1],
-      [on2, 0],
-    ] as const) {
-      gain.setValueAtTime(0, t);
-      gain.linearRampToValueAtTime(peak, t + EDGE_S);
-      gain.setValueAtTime(peak, t + on - EDGE_S);
-      gain.linearRampToValueAtTime(0, t + on);
-      t += on + off;
-    }
+    scheduleRingbackCycle(gain, ctx.currentTime + RINGBACK_LEAD_S, RINGBACK_PEAK * this.volume);
+  }
+}
+
+/** How far ahead of `currentTime` a cycle is scheduled, so it starts on a boundary, not mid-buffer. */
+export const RINGBACK_LEAD_S = 0.02;
+
+/**
+ * One ring-ring of {@link RINGBACK_CADENCE_S} on `gain` (the envelope over the
+ * {@link RINGBACK_FREQUENCIES_HZ} pair), from `startAt` on the audio clock, at `peak`. The one
+ * tone shape: the soft phone's ringback and the station's (`utils/agencyRingback.ts`, AS25) both
+ * schedule through it.
+ */
+export function scheduleRingbackCycle(
+  gain: Pick<AudioParam, 'setValueAtTime' | 'linearRampToValueAtTime'>,
+  startAt: number,
+  peak: number,
+): void {
+  let t = startAt;
+  const [on1, off1, on2] = RINGBACK_CADENCE_S;
+  for (const [on, off] of [
+    [on1, off1],
+    [on2, 0],
+  ] as const) {
+    gain.setValueAtTime(0, t);
+    gain.linearRampToValueAtTime(peak, t + EDGE_S);
+    gain.setValueAtTime(peak, t + on - EDGE_S);
+    gain.linearRampToValueAtTime(0, t + on);
+    t += on + off;
   }
 }

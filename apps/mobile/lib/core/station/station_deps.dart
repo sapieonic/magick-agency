@@ -85,6 +85,10 @@ final stationTenantAccessSinkProvider = Provider<void Function(TenantAccessView?
 /// tests need no stored preferences.
 final stationSoundsProvider = Provider<bool Function()>((ref) => () => ref.read(localPreferencesProvider).sounds);
 
+/// Me → Sounds as it changes, for the station to stop (or restart) a ringback at once when the
+/// agent turns sounds off (AS25). [stationSoundsProvider] stays the value read when a tone is due.
+final stationSoundsOnProvider = Provider<bool>((ref) => ref.watch(localPreferencesProvider.select((p) => p.sounds)));
+
 /// Whether the agent wants the phone to vibrate (Me → Vibration, also ⋮ More → Sound), read when a
 /// supervisor's message arrives (LF39). Injectable so tests need no stored preferences.
 final stationHapticsProvider = Provider<bool Function()>((ref) => () => ref.read(localPreferencesProvider).haptics);

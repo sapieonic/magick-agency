@@ -25,8 +25,16 @@ abstract interface class AudioEngine {
   Future<void> setMuted(bool muted);
   Future<void> setRoute(AudioRoute route);
 
-  /// The ringback tone while a soft-phone call rings (generated on the device,
-  /// mixed into playout). [stop] clears it.
+  /// The ringback tone (generated on the device, mixed into playout): while a
+  /// soft-phone call rings, and (AS25) while the agent's own power dial rings
+  /// hidden or an early-bound campaign call rings after its get-ready chime.
+  /// [stop] clears it.
+  ///
+  /// Asked for with no call armed (the hidden dial, the engine only
+  /// [prepare]d), Android plays it alone, output only (no microphone); iOS
+  /// does not yet: it keeps the request and plays nothing until
+  /// [armMicrophone]. The station turns it off before it starts any call, so
+  /// it never sounds over one.
   Future<void> setRingback(bool on);
 
   /// The inbound chime, once (an inbound caller was offered), mixed into playout. [stop]

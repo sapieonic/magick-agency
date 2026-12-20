@@ -221,8 +221,12 @@ The same file holds the account's All calls (`AgencyAccountCallsPage`: the Call 
 account's `rule`) and the agent's own My calls (`AgencyMyCallRow`, `AgencyMyCallsPage`,
 `AgencyMyCallbackDue`, `AgencyMyCallsCounts`; docs/call-log.md §7). `AgencyMyCallRow` is one
 shape for the three types, with the number as the agent may see it (`phone`, `phone_masked`) and
-no media; it has no dialer-contract twin. The mobile app decodes it (`agency_wire`'s
-`my_calls.dart`, fixtures `reads.json` `my_calls*`).
+no media, only the optional play hint `can_play` (CL62); it has no dialer-contract twin. The page
+may carry `outcome_filter` (`AgencyMyCallsOutcomeFilter`, CL61) and `contact`
+(`AgencyMyCallsContact`, CL64), both optional and console-side for now; the query keys are
+`AGENCY_MY_CALLS_QUERY_PARAMS` and the two filters' refusal words `AGENCY_MY_CALLS_FILTER_MESSAGES`.
+The mobile app decodes the page (`agency_wire`'s `my_calls.dart`, fixtures `reads.json`
+`my_calls*`) and ignores the new optional keys.
 
 The account's call settings (`call-settings.ts`, docs/call-log.md §5) are console-side only:
 `AgencyCallSettings` (`require_campaign`, the setting "Every call must belong to a campaign"),

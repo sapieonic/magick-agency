@@ -14,6 +14,7 @@ import {
 } from '../analytics/events';
 import { ClockOffsetEstimator, elapsedSince } from '../utils/agencyClock';
 import type { CueDispatcher } from '../utils/agencyCues';
+import type { StationRingback } from '../utils/agencyRingback';
 import {
   encodeAgencyMediaFrame,
   isPlayableAlawMessage,
@@ -44,11 +45,21 @@ import type {
   StationSocketBootstrap,
   UseAgencyStationResult,
 } from './agencyStation/types';
-import { isCallLive } from '../utils/softphone/callState';
+import { isCallLive, newerCall } from '../utils/softphone/callState';
+import { isInboundCallLive, newerInboundCall } from '../utils/inbound/inboundCall';
 import type { AgencyInboundCall } from '../types/inbound';
+import type { AgencyManualCall } from '../types/softphone';
 import { useLatestRef } from './useLatestRef';
 import { useTenantAccess } from '../contexts/TenantAccessContext';
 import { isTenantAccessFrameView } from '../utils/tenantAccessFrame';
+
+/**
+ * The agent states a ring may sound in with no attempt on screen (AS25): waiting for a call
+ * (`available`, which is also what a hidden dial's agent is told). `reserved` and `on_call` are
+ * here for a server that states them; the dial path does not, and while an attempt is live the
+ * attempt decides, as it does for the station's screen (`utils/agency/stationView.ts`).
+ */
+const RINGBACK_STATES: ReadonlySet<AgencyAgentState> = new Set<AgencyAgentState>(['available', 'reserved', 'on_call']);
 
 /**
  * The agent's station socket: one long-lived connection per shift.
@@ -154,6 +165,13 @@ export function useAgencyStation(
      */
     cues?: CueDispatcher;
     /**
+     * The station's ringback (AS25): a soft ring while a customer's phone rings for this agent on
+     * a power campaign. Optional like `cues`; absent, nothing rings. Told from the frame handlers
+     * in the same task, as the cues are, and stopped there and on the socket's close; the one
+     * effect below is a backstop for a state change no frame drives.
+     */
+    ringback?: StationRingback;
+    /**
      * Where inbound `media` frames go. Absent ⇒ they are dropped on the floor,
      * which keeps every existing caller and test unaffected — and, critically,
      * still keeps them out of the diagnostic sink.
@@ -187,6 +205,8 @@ export function useAgencyStation(
   const socketFormatRef = useRef<AgencyStationMediaFormat>(preferredFormatRef.current);
   const [socketFormat, setSocketFormat] = useState<AgencyStationMediaFormat>(preferredFormatRef.current);
   const cues = options.cues;
+  // Read through a ref so neither the frame handler nor `connect` changes identity for it.
+  const ringbackRef = useLatestRef(options.ringback);
   /*
     The account hold's frame (docs/tenant-access.md TA14) goes straight to `TenantAccessContext`,
     read at frame time through a ref so the frame handler keeps one identity for the shift.
@@ -353,6 +373,19 @@ export function useAgencyStation(
    * `agentStateRef` alone would wave the close through).
    */
   const manualLiveRef = useRef(false);
+  /**
+   * The ringback's own copies of the inbound and soft-phone calls (AS25): kept by the reducer's
+   * newer-wins rules (`newerInboundCall`, `newerCall`), so a late restated `offered` cannot outlive
+   * the `ended` already held, and forgotten on `ready`, after which the server re-sends a call that
+   * still holds the station. Not `manualLiveRef`, which the unload guard reads and `ready` keeps.
+   */
+  const ringInboundRef = useRef<AgencyInboundCall | null>(null);
+  const ringManualRef = useRef<AgencyManualCall | null>(null);
+  /** Whether either holds a live call: while one does, the station does not ring. */
+  const ringOtherCallLive = useCallback(
+    () => isCallLive(ringManualRef.current) || isInboundCallLive(ringInboundRef.current),
+    [],
+  );
   /**
    * The estimator and its current offset live in refs, not in the frame handler's
    * dependency list.
@@ -560,6 +593,25 @@ export function useAgencyStation(
           // of this case (`stationReducer`'s `ready`); what sits here is the
           // reasoning for each field, beside the side effects that share the frame.
           agentStateRef.current = frame.state;
+          /**
+           * The ringback (AS25), told before anything else on the frame. A rehydrate onto an
+           * attempt never rings (a reconnect is not a dial, and a bridged attempt must not ring);
+           * with none, a hidden dial the server says rings now may. `team_dial_activity` present
+           * is a predictive campaign (AS21), which never rings. Read as the reducer reads them.
+           */
+          // An inbound or soft-phone call is restated right after `ready` while it still holds the
+          // station; one that ended while the socket was away is not, so both are forgotten here
+          // (AS25), or one settled unseen would keep the station silent for the rest of the shift.
+          ringInboundRef.current = null;
+          ringManualRef.current = null;
+          ringbackRef.current?.setOtherCall(ringOtherCallLive());
+          ringbackRef.current?.onReady({
+            activeAttempt: Boolean(frame.active_attempt),
+            dialActivity: parseDialActivity(frame.dial_activity) !== null,
+            dialRinging: !frame.active_attempt && parseDialActivity(frame.dial_activity)?.ringing === true,
+            predictive: parseTeamDialActivity(frame.team_dial_activity) !== null,
+            available: frame.state === 'available',
+          });
           // A socket that reconnected onto a still-live attempt rehydrates it,
           // rather than leaving the agent staring at an empty panel while a
           // customer is on the line.
@@ -770,6 +822,10 @@ export function useAgencyStation(
           // Authoritative. Any optimistic render is reconciled here and never
           // left standing.
           agentStateRef.current = frame.state;
+          // Out of the pool (a break, offline, wrap-up): a hidden dial's ring stops (AS25). Not an
+          // attempt's: the dial path sends no `agent_state` for `reserved` or `on_call`, so a wrap-up
+          // redial rings under a stated `wrapup`; its own `bridged` or `released` ends it.
+          if (!RINGBACK_STATES.has(frame.state)) ringbackRef.current?.onLeftPool();
           dispatch({ type: 'agent_state', frame });
           /**
            * **The queue, read off every transition — including the ones that say it
@@ -826,6 +882,9 @@ export function useAgencyStation(
           // Three even pips, held GET_READY_HOLD_MS so a `bridged` right behind can cancel
           // them (AS23); told in-task. The agent has ~4s to read the panel.
           cues?.onReserved(frame.attempt.attempt_id);
+          // The ringback (AS25): after a hidden dial this is its answer, so it stops; an early-bound
+          // dial is placed now, so it rings once the knocks are over (a `bridged` first cancels it).
+          ringbackRef.current?.onReserved(frame.attempt.attempt_id);
           // The context push. Panel renders fully populated, in a connecting
           // state, with zero HTTP — there is no request that could lose the
           // race against the carrier answering.
@@ -888,6 +947,8 @@ export function useAgencyStation(
            * regression to the effect shape shows up as data rather than as an
            * argument.
            */
+          // The ring stops FIRST, so it can never sound under the connect cue (AS25).
+          ringbackRef.current?.onBridged();
           cues?.onBridged(frame.attempt_id, receivedAt);
           dispatch({ type: 'bridged', attemptId: frame.attempt_id, bridgedAt: frame.bridged_at });
           /**
@@ -914,6 +975,8 @@ export function useAgencyStation(
           // Falling pair, and only if this attempt actually bridged — a cue for the
           // end of a call that never connected is a report of something that did not
           // happen.
+          // Only the ring for this attempt: a stale `released` for another stops nothing (AS25).
+          ringbackRef.current?.onReleased(frame.attempt_id);
           cues?.onReleased(frame.attempt_id);
           /**
            * Analytics, read off `liveRef` before the `released` dispatch below clears `live` —
@@ -961,6 +1024,9 @@ export function useAgencyStation(
           // starts them. Anything else (an older server) leaves what `ready` said.
           const diallingMode = frame.dialling_mode === 'power' || frame.dialling_mode === 'predictive'
             ? frame.dialling_mode : undefined;
+          // The ringback (AS25): predictive never rings, and a campaign that stops dialling rings no more.
+          if (diallingMode) ringbackRef.current?.setPredictive(diallingMode === 'predictive');
+          if (!frame.dialing) ringbackRef.current?.stop();
           dispatch({ type: 'campaign_state', dialing: frame.dialing, reason: frame.reason, ...(diallingMode ? { diallingMode } : {}) });
           logDiagnostic('campaign_state', `${frame.status} (${frame.reason})`);
           return;
@@ -1028,6 +1094,10 @@ export function useAgencyStation(
           }
           const typed = frame.call;
           manualLiveRef.current = isCallLive(typed);
+          // A soft-phone call rings with the soft phone's own ringback, never the station's, and
+          // while one is live nothing else rings either (AS25).
+          ringManualRef.current = newerCall(typed, ringManualRef.current);
+          ringbackRef.current?.setOtherCall(ringOtherCallLive());
           dispatch({ type: 'manual_call', call: typed });
           logDiagnostic('manual_call', `${typed.id} ${typed.state}`);
           return;
@@ -1076,6 +1146,9 @@ export function useAgencyStation(
             logDiagnostic('dial_activity_other_campaign', frame.campaign_id);
             return;
           }
+          // The ringback (AS25): rings while the hidden dial does, for an agent waiting for a call.
+          // Told here, in the frame's task; the controller refuses a predictive campaign.
+          ringbackRef.current?.onDialActivity(activity.ringing, agentStateRef.current === 'available');
           // Not logged, as `queue` is not: two per dial would push everything else out of the
           // diagnostic ring within a shift. Only the dropped frames above are logged.
           dispatch({ type: 'dial_activity', activity });
@@ -1100,6 +1173,8 @@ export function useAgencyStation(
             logDiagnostic('team_dial_activity_other_campaign', frame.campaign_id);
             return;
           }
+          // Only a predictive campaign's dialer sends it (AS21): such a campaign never rings (AS25).
+          ringbackRef.current?.setPredictive(true);
           dispatch({ type: 'team_dial_activity', activity });
           return;
         }
@@ -1123,6 +1198,10 @@ export function useAgencyStation(
             return;
           }
           const typed = frame.call;
+          // An inbound call is not a dial of theirs: any ring stops before its chime, and none
+          // starts while it is on the line (AS25).
+          ringInboundRef.current = newerInboundCall(typed, ringInboundRef.current);
+          ringbackRef.current?.setOtherCall(ringOtherCallLive());
           cues?.onInboundCall(typed, receivedAt);
           dispatch({ type: 'inbound_call', call: typed });
           logDiagnostic('inbound_call', `${typed.id} ${typed.state}${typed.settled_at ? ' settled' : ''}`);
@@ -1229,7 +1308,7 @@ export function useAgencyStation(
         }
       }
     },
-    [logDiagnostic, cues, audioRef, bootstrapRef, liveRef, tenantAccessRef],
+    [logDiagnostic, cues, audioRef, bootstrapRef, liveRef, tenantAccessRef, ringOtherCallLive],
   );
 
   const connect = useCallback(async () => {
@@ -1517,6 +1596,8 @@ export function useAgencyStation(
       if (gen !== generationRef.current) return;
       clearTimers();
       socketRef.current = null;
+      // No frame will say the ring ended while the socket is gone; the next `ready` restates it (AS25).
+      ringbackRef.current?.stop();
 
       // The distinction the agent can act on: re-mint and retry, versus
       // re-bootstrap, versus stop. Retrying a dead session forever is
@@ -1578,6 +1659,7 @@ export function useAgencyStation(
       // station the agent cannot actually use. Closing makes the API's refusal
       // honest.
       abandon(dying, cause);
+      ringbackRef.current?.stop();
       connectStampsRef.current = [];
       logDiagnostic('disconnected', `${cause}: ${detail}`);
       dispatch({ type: 'connection', connection: 'disconnected' });
@@ -1649,8 +1731,21 @@ export function useAgencyStation(
       // 1000 so the server can tell a deliberate leave from a dropped
       // connection — they mean different things for the agent's session.
       abandon(socket, 'leaving');
+      ringbackRef.current?.stop();
     };
-  }, [bootstrap, enabled, connect, clearTimers]);
+  }, [bootstrap, enabled, connect, clearTimers, ringbackRef]);
+
+  /**
+   * The ringback's backstop (AS25). Every way a ring ends is a frame or the socket's close, each
+   * stopping it in its own task above; this catches a change of either that no frame drove (and
+   * any added later). Never starts one.
+   */
+  const attemptLive = live !== null;
+  useEffect(() => {
+    // A live attempt decides the phase, as on screen: the server sends no `agent_state` for
+    // `reserved` or `on_call` on the dial path, so a wrap-up redial rings under a stated `wrapup`.
+    if (connection !== 'open' || (!attemptLive && !RINGBACK_STATES.has(agentState))) ringbackRef.current?.stop();
+  }, [connection, agentState, attemptLive, ringbackRef]);
 
   // ── `hangup` REMOVED ──────────────────────────────────────────
   //

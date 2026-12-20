@@ -15,7 +15,10 @@
  *     dialler call's campaign records, checked in 4) (else 404 `no_recording`).
  *  6. The account allows recording (`allow_recording`; else 403 `capability_disabled`, as the
  *     supervisor's route answers).
- *  7. The media leg still exists (else 404 `call_purged` / `call_never_placed`).
+ *  7. The media leg still exists (else 404 `call_purged` / `call_never_placed`), and holds a
+ *     recording it asked for (a `recording_url`, and the leg's own `recording_requested` not
+ *     false, as the proxy judges it, RC1; else 404 `no_recording`: a call never put through, or
+ *     whose recording has not landed yet, has none).
  *
  * (A step 8 refused a call on a tenant's own VoiceLink account, whose recordings the
  * supervisor's route used to redirect to (CR12). Every recording is now streamed by the proxy,
@@ -49,7 +52,7 @@ const log = createChildLogger({ component: 'proxy-agency-my-recordings' });
 export const MY_RECORDING_MESSAGES = {
   call_not_found: 'This call could not be found.',
   recording_not_allowed: 'Your supervisor has not allowed you to play this recording.',
-  no_recording: 'This call was not recorded.',
+  no_recording: 'This recording is not ready, or the call was not recorded.',
   capability_disabled: 'Recording is turned off for this account.',
   call_purged: 'This recording is no longer available.',
   call_never_placed: 'This call was not placed, so it has no recording.',
@@ -104,6 +107,12 @@ export async function registerMyRecordingRoute(app: FastifyInstance): Promise<vo
         ? await webrtcCallRepository.findByIdScoped(call.webrtc_call_id, tenantId, accountId, 'agency')
         : null;
       if (!media) return refuse(reply, 404, call.webrtc_call_id ? 'call_purged' : 'call_never_placed');
+      // 7b. The leg holds no recording (a dial that rang out, was busy, or was never put through):
+      // said as `no_recording`, not the proxy's codeless 404 (review fix 2026-12-19).
+      // The leg's own flag too, as the proxy judges it (RC1): a leg that did not ask for a
+      // recording has none, whatever its row holds. Refused here, before the audit row.
+      if (!media.recording_url || media.recording_requested === false) return refuse(reply, 404, 'no_recording');
+
       platformAuditLogger.log({
         tenant_id: tenantId,
         account_id: accountId,

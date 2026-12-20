@@ -89,7 +89,7 @@ const attempt = (campaignId: string, contactId: string, sessionId: string, o: Re
 
 const mediaLeg = (campaignId: string | null, o: Record<string, unknown> = {}) => insert('agency_calls', {
   tenant_id: floor.tenant, account_id: floor.account, caller_id: '+919000000001', destination_phone: NUMBER,
-  campaign_id: campaignId, recording_url: 'https://recordings.example.com/r.mp3', ...o,
+  campaign_id: campaignId, recording_requested: true, recording_url: 'https://recordings.example.com/r.mp3', ...o,
 });
 
 async function allowRecording(on: boolean): Promise<void> {

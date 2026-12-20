@@ -39,6 +39,8 @@ describe('fetchMyRecording', () => {
     [404, { code: 'call_never_placed' }, MY_RECORDING_COPY.neverPlaced],
     [404, { code: 'recording_unavailable' }, MY_RECORDING_COPY.cannotPlayHere],
     [404, { code: 'call_not_found' }, MY_RECORDING_COPY.gone],
+    // The recording proxy's own "no recording for this call" carries no code: not recorded.
+    [404, { error: 'Not Found', message: 'No recording available for this call' }, MY_RECORDING_COPY.notRecorded],
     [500, null, MY_RECORDING_COPY.failed],
   ])('a %s answer says why in words', async (status, body, message) => {
     mocks.fetch.mockResolvedValue(response(status, body));
