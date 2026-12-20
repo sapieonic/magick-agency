@@ -223,7 +223,13 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`calling-hours.ts`, `CallingWindow.ceiling`). A wider stored window is simply clipped; no
   migration changes one. `nextWindowOpen` finds the next opening of both. The soft phone's
   `outside_calling_hours` refusal now carries `ceiling`, `limit` (`window` or `ceiling`) and
-  `overridable`. Supersedes SP2's "the campaign's window" for every caller.
+  `overridable`. Supersedes SP2's "the campaign's window" for every caller. Insights' paused
+  headline counts "callbacks due before closing" up to the earlier of the window's end and the
+  ceiling's (`computeSummary` passes the tenant's ceiling to `windowEndToday`, read with
+  `callingCeilingForDisplay`, 8 AM–7 PM when it cannot be read); before this it passed the window
+  alone and counted a 7:30 PM callback as due before an 8 PM window closed under a 7 PM ceiling.
+  _Tests:_ `test/integration/api/agency-insights.test.ts` ("paused: callbacks due before closing
+  stop at the tenant's calling ceiling …").
 - **SEC12. Where it is enforced.** At each dial path's pre-dial gate (`pre-dial-gates.ts`, the
   soft phone's `manual-predial.ts`), and again at the one chokepoint every outbound leg passes,
   `placeOutboundLeg` in the bridge (`admitOutboundLeg`, seam `seams/dialling-policy.ts`), which
