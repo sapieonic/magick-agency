@@ -153,8 +153,8 @@ async function seed(p: Place, phone: string): Promise<Seeded> {
     s3_key: `uploads/${randomUUID()}.csv`, status: 'completed',
     // As uploaded: spaced, with its 0, beside a row with another number.
     rejected_sample: JSON.stringify([
-      { row: 4, reason: 'duplicate', values: { phone: `0${phone.slice(3, 8)} ${phone.slice(8)}`, name: 'Asha' } },
-      { row: 9, reason: 'invalid', values: { phone: '98111 22233', name: 'Ravi' } },
+      sample(4, `0${phone.slice(3, 8)} ${phone.slice(8)}`, 'duplicate_phone'),
+      sample(9, '98111 22233', 'dnc_suppressed'),
     ]),
   })).id as string;
   return { contact, attempt, attemptCall, manual, manualCall, inbound, inboundCall, orphanCall, plan, keptCall, voicemail, attemptRun, whatsappRun, landed, pending, removal, ingest };
@@ -183,10 +183,6 @@ const ALL_THERE = {
   orphanCall: true, attemptRun: true, whatsappRun: true, landed: true, removal: true,
 };
 const ALL_GONE = Object.fromEntries(Object.keys(ALL_THERE).map((k) => [k, false]));
-
-const sampleNames = async (ingest: string) => (await pool().query<{ names: string[] }>(
-  `SELECT COALESCE(array_agg(e->'values'->>'name' ORDER BY n), '{}') AS names
-     FROM agency_ingest_jobs j, jsonb_array_elements(j.rejected_sample) WITH ORDINALITY AS r(e, n) WHERE j.id = $1`, [ingest])).rows[0]!.names;
 
 /** One row of a review sample, in the shape `sampleOf` stores (`IngestRowSample`). */
 const sample = (row: number, raw: string, code: string) => ({ row_number: row, column: 'phone', raw_value: raw, reason_code: code, reason: 'As uploaded' });
@@ -259,9 +255,9 @@ describe('erasing a number across the organisation (SEC112)', () => {
     // A pending DNC message stays, to land the block at MagickVoice.
     expect(await count('SELECT count(*)::int AS n FROM agency_dnc_outbox WHERE id = ANY($1::uuid[])', [[inA.pending, inB.pending]])).toBe(2);
     // The sample keeps the other number's row.
-    expect(await sampleNames(inA.ingest)).toEqual(['Ravi']);
-    expect(await sampleNames(other.ingest)).toEqual(['Asha', 'Ravi']);
-    expect(await sampleNames(foreign.ingest)).toEqual(['Asha', 'Ravi']);
+    expect(await sampleRows(inA.ingest)).toEqual([9]);
+    expect(await sampleRows(other.ingest)).toEqual([4, 9]);
+    expect(await sampleRows(foreign.ingest)).toEqual([4, 9]);
 
     // Once, for every campaign of the organisation.
     expect((await pool().query('SELECT tenant_id, account_id, campaign_id, source, phone_e164 FROM dnc_entries')).rows).toEqual([
@@ -312,7 +308,7 @@ describe('erasing a number in the caller\'s accounts (SEC111)', () => {
     expect(answer.erased).toMatchObject({ contacts: 1, attempts: 1, softphone_calls: 1, inbound_calls: 1, call_records: 4, dnc_messages: 1, dnc_removals: 1, import_samples: 1 });
     expect(await present(inA)).toEqual(ALL_GONE);
     expect(await present(inB)).toEqual(ALL_THERE);
-    expect(await sampleNames(inB.ingest)).toEqual(['Asha', 'Ravi']);
+    expect(await sampleRows(inB.ingest)).toEqual([4, 9]);
     expect((await pool().query('SELECT account_id, campaign_id, source FROM dnc_entries')).rows).toEqual([
       { account_id: w.a.account, campaign_id: null, source: 'erasure' },
     ]);
@@ -344,6 +340,35 @@ describe('erasing a number in the caller\'s accounts (SEC111)', () => {
     await eraseCustomerNumber(await tenantErasureScope(w.a.tenant), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
     expect(await sampleRows(inB)).toEqual([5]);
     expect(await sampleRows(noAccount)).toEqual([5]);
+  });
+
+  it('takes out the rows whose phone cell is the number as the import read it, never one that only shares its digits (SEC112)', async () => {
+    const w = await world();
+    const job = async (country: string | null, rows: Array<ReturnType<typeof sample>>) => (await insertRow('agency_ingest_jobs', {
+      tenant_id: w.a.tenant, account_id: w.a.account, campaign_id: w.a.campaign, file_name: 'roster.csv', phone_column: 'phone',
+      s3_key: `uploads/${randomUUID()}.csv`, status: 'completed', default_country_code: country, rejected_sample: JSON.stringify(rows),
+    })).id as string;
+    // NUMBER is +91 98765 00001.
+    const indian = await job('91', [
+      sample(1, '+91 98765 00001', 'dnc_suppressed'),
+      sample(2, '+44 98765 00001', 'destination_not_allowed'), // another country, the same national digits
+      sample(3, '(98765) 00001', 'duplicate_phone'), // national, read with the job's 91
+      sample(9, '876500001', 'invalid_phone'), // its digits follow the row number's: no match
+      sample(12, '+919876500001 ext 2', 'invalid_phone'), // the import never read it as a number
+    ]);
+    // The same national digits typed in a job whose country is 44: the import read them as a UK number.
+    const british = await job('44', [sample(1, '98765 00001', 'dnc_suppressed')]);
+
+    const answer = await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+
+    expect(answer.erased.import_samples).toBe(1);
+    expect(await sampleRows(indian)).toEqual([2, 9, 12]);
+    expect(await sampleRows(british)).toEqual([1]);
+
+    // Erasing the UK number takes out its rows in both jobs.
+    await eraseCustomerNumber(accountScope(w.a), '+449876500001', { userId: null }, audit(w.a.tenant, '+449876500001'));
+    expect(await sampleRows(indian)).toEqual([9, 12]);
+    expect(await sampleRows(british)).toEqual([]);
   });
 
   it('beside an ordinary entry across the organisation, writes its own: removing that entry leaves the number blocked (SEC113)', async () => {
