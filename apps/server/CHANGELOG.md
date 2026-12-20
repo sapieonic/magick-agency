@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.48.0](https://github.com/sapieonic/magick-agency/compare/server-v0.47.0...server-v0.48.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** a deployment that never set AGENCY_RETENTION_DAYS now deletes customer data older than 180 days on its first purge.
+
+### Features
+
+* **server,console,contracts:** My calls for agents: outcome filter, Play and a customer's calls (CL61–CL65) ([#184](https://github.com/sapieonic/magick-agency/issues/184)) ([bfbe604](https://github.com/sapieonic/magick-agency/commit/bfbe60402befee3ea7e257465fcd2f3088741952))
+* **web-ui,console,super-admin,mobile,server:** Newsprint palettes, generated app colours and Call coming on Live floor (B29, LF42) ([#181](https://github.com/sapieonic/magick-agency/issues/181)) ([b921c15](https://github.com/sapieonic/magick-agency/commit/b921c159c8001c3bc85c8f91fbcbc2eb8acf49f0))
+
+
+### Bug Fixes
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** close the 35 findings of the 2026-12-19 security audit ([#185](https://github.com/sapieonic/magick-agency/issues/185)) ([56bc8c3](https://github.com/sapieonic/magick-agency/commit/56bc8c3f3725701822932ff0bbdd92b4ab41171b))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.43.0
+    * @magick-agency/db bumped to 0.39.0
+    * @magick-agency/domain bumped to 0.25.0
+    * @magick-agency/observability bumped to 0.27.0
+  * devDependencies
+    * @magick-agency/report-renderer bumped to 0.9.0
+
 ## [0.47.0](https://github.com/sapieonic/magick-agency/compare/server-v0.46.0...server-v0.47.0) (2026-12-18)
 
 

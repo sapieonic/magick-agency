@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.27.0](https://github.com/sapieonic/magick-agency/compare/observability-v0.26.0...observability-v0.27.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** a deployment that never set AGENCY_RETENTION_DAYS now deletes customer data older than 180 days on its first purge.
+
+### Bug Fixes
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** close the 35 findings of the 2026-12-19 security audit ([#185](https://github.com/sapieonic/magick-agency/issues/185)) ([56bc8c3](https://github.com/sapieonic/magick-agency/commit/56bc8c3f3725701822932ff0bbdd92b4ab41171b))
+
 ## [0.26.0](https://github.com/sapieonic/magick-agency/compare/observability-v0.25.0...observability-v0.26.0) (2026-12-13)
 
 
