@@ -142,6 +142,17 @@ describe('super-admin customer data (integration)', () => {
       expect(await saAudits('tenant_retention_set')).toEqual([]);
     });
 
+    it('a period saved under a floor raised since reads as the floor, as the purge applies it (SEC100a)', async () => {
+      const { config } = await import('../../../src/config/index.js');
+      expect((await put(tenantId, { retention_days: 30 })).statusCode).toBe(200);
+      config.retention.minDays = 90;
+      try {
+        expect((await get(tenantId)).json()).toMatchObject({ retention_days: 30, effective_days: 90, min_days: 90 });
+      } finally {
+        config.retention.minDays = 30;
+      }
+    });
+
     it('an unknown, deleted or malformed tenant: 404', async () => {
       const deleted = (await insertTenant({ status: 'deleted' })).id;
       for (const id of [randomUUID(), deleted, 'not-a-uuid']) {

@@ -31,6 +31,7 @@ import {
   type TenantDataRetentionRow,
 } from '@magick-agency/db/repositories/tenant-data-retention.repository';
 import { config } from '../../../config/index.js';
+import { flooredDays } from '../../../maintenance/retention-periods.js';
 import { canonicalUuidOrNull } from '../../../utils/uuid.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { setTenantRetentionSchema, superAdminErasureSchema } from '../../validators/super-admin.validator.js';
@@ -63,7 +64,8 @@ export function retentionOf(tenantId: string, row: TenantDataRetentionRow | null
     tenant_id: tenantId,
     retention_days: row?.retention_days ?? null,
     deployment_days: deploymentDays,
-    effective_days: row?.retention_days ?? deploymentDays,
+    // The floor holds for a period saved before it was raised, as the purge applies it (SEC100a).
+    effective_days: flooredDays(row?.retention_days ?? deploymentDays, config.retention.minDays),
     min_days: config.retention.minDays,
     max_days: DATA_RETENTION_MAX_DAYS,
     updated_at: row ? row.updated_at.toISOString() : null,

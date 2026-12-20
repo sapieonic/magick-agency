@@ -717,7 +717,7 @@ export interface SuperAdminTenantRetention {
   retention_days: number | null;
   /** The deployment's period (`AGENCY_RETENTION_DAYS`, default 180). */
   deployment_days: number;
-  /** What the purge uses for this tenant: its own period, else the deployment's. */
+  /** What the purge uses for this tenant: its own period, else the deployment's, never under `min_days` (SEC100a). */
   effective_days: number;
   /** The shortest period a super-admin may set (`RETENTION_MIN_DAYS`). */
   min_days: number;

@@ -137,8 +137,13 @@ export interface RetentionPurgeReport {
   retention_days: number;
   /** The deployment's row cutoff, ISO. */
   cutoff: string;
-  /** Tenants with their own retention period this run: tenant id → days (SEC100). */
+  /** Tenants with their own retention period this run: tenant id → days as applied, never under the floor (SEC100, SEC100a). */
   tenant_periods: Record<string, number>;
+  /**
+   * Tenants whose saved period is under `RETENTION_MIN_DAYS` (saved before the floor was raised):
+   * this run used the floor for them (SEC100a). A super-admin re-saves or clears each.
+   */
+  tenant_periods_raised: string[];
   /** Tenants whose row walk failed this run (the others still ran; the next run carries on). */
   tenants_failed: number;
   /** The first such failure's message, when there was one. */
@@ -247,6 +252,7 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
     retention_days: defaultDays,
     cutoff: new Date(startedAt.getTime() - defaultDays * 24 * 60 * 60 * 1000).toISOString(),
     tenant_periods: {},
+    tenant_periods_raised: [],
     tenants_failed: 0,
     started_at: startedAt.toISOString(),
     finished_at: '',
@@ -272,9 +278,14 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
   );
 
   try {
-    const periods = await loadRetentionPeriods(defaultDays);
+    const periods = await loadRetentionPeriods(defaultDays, config.retention.minDays);
     report.cutoff = periods.defaultCutoff.toISOString();
     report.tenant_periods = Object.fromEntries(periods.overrides);
+    report.tenant_periods_raised = [...periods.raisedToFloor];
+    if (periods.raisedToFloor.length > 0) {
+      log.warn({ tenantIds: periods.raisedToFloor, minDays: config.retention.minDays },
+        'Tenants whose own retention period is under RETENTION_MIN_DAYS are kept for the floor instead — re-save or clear their period');
+    }
 
     // Talking style readings first, so none outlives its call (TS26). Their own step: a failure
     // is logged and reported, the call rows still go, and the next run takes what is left.
@@ -830,6 +841,9 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     `Environment: \`${config.server.env}\` · Retention: ${report.retention_days} days · Cutoff: ${report.cutoff}`,
     Object.keys(report.tenant_periods).length > 0
       ? `Tenants with their own period: ${Object.keys(report.tenant_periods).length.toLocaleString()}`
+      : null,
+    report.tenant_periods_raised.length > 0
+      ? `Tenants whose own period is under RETENTION_MIN_DAYS, kept for the floor instead: ${report.tenant_periods_raised.length.toLocaleString()}`
       : null,
     report.tenants_failed > 0
       ? `tenants whose rows FAILED (the others ran; the next run carries on): ${report.tenants_failed.toLocaleString()} — ${report.tenant_error ?? ''}`

@@ -1662,6 +1662,9 @@ The daily purge deletes customer data past each tenant's period (docs/security.m
 SEC103): 180 days by default (`AGENCY_RETENTION_DAYS`), or a tenant's own, set by a super-admin on
 the tenant page's **Data** tab. It runs 60 s after boot, then daily, in short batches; a running
 campaign keeps every contact it may still dial, and the Insights counts stay (SEC107).
+Raising `RETENTION_MIN_DAYS` raises every tenant period saved under it, from the next run
+(SEC100a): the run's warning and Slack summary count those tenants; a super-admin re-saves or
+clears each.
 
 **The first run on a deployment that kept everything** deletes the whole backlog older than the
 period. Before that release:

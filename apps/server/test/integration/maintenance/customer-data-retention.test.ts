@@ -94,6 +94,7 @@ beforeAll(() => { initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 }); });
 beforeEach(async () => {
   await truncateAll();
   cfg.config.retention.agencyRetentionDays = 180;
+  cfg.config.retention.minDays = 30;
   bucket.deleted = [];
   bucket.failOn = null;
 });
@@ -220,6 +221,29 @@ describe('customer data past the retention period (SEC103)', () => {
     expect(left).toEqual([keptLong, keptDefault].sort());
     expect(left).not.toContain(goneShort);
     expect(left).not.toContain(goneDefault);
+  });
+
+  it('a period saved before the floor was raised is held to the floor, on every cutoff (SEC100a)', async () => {
+    const w = await world();
+    // Saved at 30 days while the floor was 30; the operator then raised RETENTION_MIN_DAYS to 90.
+    await insertRow('tenant_data_retention', { tenant_id: w.tenant, retention_days: 30 });
+    cfg.config.retention.minDays = 90;
+    const keptCall = await call(w, 60);
+    const goneCall = await call(w, 100);
+    const keptContact = await contact(w, w.running, 'completed', 60);
+    await insertRow('agency_ingest_jobs', { tenant_id: w.tenant, account_id: w.account, campaign_id: w.running, file_name: 'kept.csv', phone_column: 'phone',
+      s3_key: 'uploads/kept.csv', status: 'completed', created_at: ago(61), finished_at: ago(60) });
+
+    const report = await runRetentionPurge();
+
+    expect(report.error).toBeUndefined();
+    expect(report.tenant_periods).toEqual({ [w.tenant]: 90 });
+    expect(report.tenant_periods_raised).toEqual([w.tenant]);
+    expect((await pool().query('SELECT id FROM agency_calls')).rows).toEqual([{ id: keptCall }]);
+    expect(goneCall).not.toBe(keptCall);
+    expect((await pool().query('SELECT id FROM agency_contacts')).rows).toEqual([{ id: keptContact }]);
+    expect(await count('SELECT count(*)::int AS n FROM agency_ingest_jobs')).toBe(1);
+    expect(bucket.deleted).toEqual([]);
   });
 
   it('keeps the Insights rollup: deleting attempts marks no bucket for a rebuild (SEC107)', async () => {
