@@ -272,10 +272,13 @@ describe('runRetentionPurge (agency slice)', () => {
     mockQueries();
     await runRetentionPurge();
 
-    const targets = executedSql().flatMap((s) => [...s.matchAll(/(?<!FOR )(?:DELETE FROM|UPDATE) (\w+)/g)].map((m) => m[1]!));
+    // Writes of every kind; an upsert's `DO UPDATE` is its INSERT's. The Insights counts of the
+    // attempts deleted are carried, never a customer's row (SEC107, 0121).
+    const targets = executedSql().flatMap((s) => [...s.matchAll(/(?<!FOR |DO )(?:DELETE FROM|UPDATE|INSERT INTO) (\w+)/g)].map((m) => m[1]!));
     const allowed = ['dialer_analysis_jobs', 'agency_calls', 'agency_call_style', 'agency_call_attempts', 'agency_manual_calls',
       'agency_inbound_calls', 'agency_contacts', 'agency_dnc_outbox', 'dnc_entry_removals', 'agency_coaching_plans',
-      'agency_action_runs', 'agency_supervisor_messages', 'agency_integration_events', 'agency_ingest_jobs'];
+      'agency_action_runs', 'agency_supervisor_messages', 'agency_integration_events', 'agency_ingest_jobs',
+      'agency_insights_carried_agents', 'agency_insights_carried_codes', 'agency_insights_carried_facets'];
     expect(targets.length).toBeGreaterThan(0);
     for (const t of targets) expect(allowed).toContain(t);
     for (const never of ['dnc_entries', 'agency_campaigns', 'tenants', 'accounts']) expect(targets).not.toContain(never);

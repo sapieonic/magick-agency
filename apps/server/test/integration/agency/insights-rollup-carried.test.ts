@@ -1,5 +1,5 @@
 // Real Postgres: the Insights rollup keeps the counts of attempts the retention purge or an erasure
-// deleted, through every later rebuild of their buckets (docs/security.md SEC107, migration 0121).
+// deleted, through every later rebuild of their buckets (docs/security.md SEC107, 0121).
 // End to end through the real services and the real rebuild: build the rollup, erase (or purge),
 // mark every bucket dirty as any later write would, rebuild, and the rollup's four tables hold what
 // they held before. Pinned besides: the reviewer's mixed bucket (one customer erased, then the
