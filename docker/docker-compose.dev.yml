@@ -12,7 +12,7 @@ name: magick-agency
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     container_name: magick-agency-postgres
     # Integration files run four at a time, each with its own pools and some with servers of
     # their own: they peaked at 96 of the default 100 connections.
