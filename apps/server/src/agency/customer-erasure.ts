@@ -247,13 +247,15 @@ export async function eraseCustomerRows(
       base);
 
     // A roster import's review sample (its first rejected rows, as uploaded): the rows that hold
-    // the number, matched by its last ten digits however it was typed, are taken out.
+    // the number, matched by its last ten digits however it was typed, are taken out. A job is the
+    // account's it was run in: a check run before its campaign existed names no campaign, only the
+    // account (`ingest.ts`), so the account is read first and the campaign's is the fallback.
     counts.import_samples = await deleted(client,
       `UPDATE agency_ingest_jobs x
           SET rejected_sample = COALESCE((
                 SELECT jsonb_agg(e ORDER BY n) FROM jsonb_array_elements(x.rejected_sample) WITH ORDINALITY AS r(e, n)
                  WHERE regexp_replace(e::text, '[^0-9]', '', 'g') NOT LIKE '%' || $5 || '%'), '[]'::jsonb)
-        WHERE x.tenant_id = $1::uuid AND ${reach}
+        WHERE x.tenant_id = $1::uuid AND (x.account_id = ANY($2::uuid[]) OR ${reach})
           AND regexp_replace(x.rejected_sample::text, '[^0-9]', '', 'g') LIKE '%' || $5 || '%'
           AND $4::text IS NOT NULL`,
       [...base, phone.replace(/[^0-9]/g, '').slice(-10)]);

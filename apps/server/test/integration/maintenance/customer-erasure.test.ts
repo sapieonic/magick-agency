@@ -188,6 +188,14 @@ const sampleNames = async (ingest: string) => (await pool().query<{ names: strin
   `SELECT COALESCE(array_agg(e->'values'->>'name' ORDER BY n), '{}') AS names
      FROM agency_ingest_jobs j, jsonb_array_elements(j.rejected_sample) WITH ORDINALITY AS r(e, n) WHERE j.id = $1`, [ingest])).rows[0]!.names;
 
+/** One row of a review sample, in the shape `sampleOf` stores (`IngestRowSample`). */
+const sample = (row: number, raw: string, code: string) => ({ row_number: row, column: 'phone', raw_value: raw, reason_code: code, reason: 'As uploaded' });
+
+/** The row numbers left in a job's review sample. */
+const sampleRows = async (ingest: string) => (await pool().query<{ rows: number[] }>(
+  `SELECT COALESCE(array_agg((e->>'row_number')::int ORDER BY n), '{}') AS rows
+     FROM agency_ingest_jobs j, jsonb_array_elements(j.rejected_sample) WITH ORDINALITY AS r(e, n) WHERE j.id = $1`, [ingest])).rows[0]!.rows;
+
 /** The routes' audit, as `platform_audit_log` gets it: in the erasure's transaction. */
 const audit = (tenant: string, phone: string) => async (client: PoolClient, outcome: ErasureOutcome) => {
   await platformAuditLogger.logInTransaction(client, {
@@ -309,6 +317,33 @@ describe('erasing a number in the caller\'s accounts (SEC111)', () => {
       { account_id: w.a.account, campaign_id: null, source: 'erasure' },
     ]);
     expect(bucket.deleted).toEqual([inA.voicemail]);
+  });
+
+  it('reaches a check run before its campaign existed by its account, and only the erased account\'s (SEC112)', async () => {
+    const w = await world();
+    // New campaign's check: a dry run with the account and no campaign (proxy-agency-campaigns/ingest.ts).
+    const check = async (account: string | null) => (await insertRow('agency_ingest_jobs', {
+      tenant_id: w.a.tenant, account_id: account, campaign_id: null, dry_run: true, file_name: 'roster.csv', phone_column: 'phone',
+      s3_key: `uploads/${randomUUID()}.csv`, status: 'completed',
+      rejected_sample: JSON.stringify([
+        sample(2, `0${NUMBER.slice(3, 8)} ${NUMBER.slice(8)}`, 'dnc_suppressed'),
+        sample(5, '98111 22233', 'duplicate_phone'),
+      ]),
+    })).id as string;
+    const inA = await check(w.a.account);
+    const inB = await check(w.b.account);
+    const noAccount = await check(null);
+
+    const answer = await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+
+    expect(answer.erased.import_samples).toBe(1);
+    expect(await sampleRows(inA)).toEqual([5]);
+    expect(await sampleRows(inB)).toEqual([2, 5]);
+    // A check with neither belongs to the whole organisation: only its erasure reaches it.
+    expect(await sampleRows(noAccount)).toEqual([2, 5]);
+    await eraseCustomerNumber(await tenantErasureScope(w.a.tenant), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER));
+    expect(await sampleRows(inB)).toEqual([5]);
+    expect(await sampleRows(noAccount)).toEqual([5]);
   });
 
   it('beside an ordinary entry across the organisation, writes its own: removing that entry leaves the number blocked (SEC113)', async () => {
