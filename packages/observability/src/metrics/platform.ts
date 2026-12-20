@@ -126,6 +126,17 @@ export const diallingCeilingRefusalsTotal = counter<'path'>(meter, 'dialling_cei
   description: 'Calls refused at the bridge for being outside the calling ceiling, by dial path',
 });
 
+/**
+ * A tenant's highest pause limit could not be read and nothing was cached (docs/security.md SEC18),
+ * so the reader held the tenant's campaigns to the lowest supported limit, 0.5%, rather than a
+ * maximum higher than the one a super admin may have given. `site`: `guardrail` (the auto-pause),
+ * `pacing_brake` (the predictive brake's target), `template_fill_in` (New campaign's fill-in).
+ * One per read, so it counts how long and how widely the reads fail; no tenant label.
+ */
+export const diallingAbandonmentMaxUnreadTotal = counter<'site'>(meter, 'dialling_abandonment_max_unread_total', {
+  description: 'Reads of a tenant\'s highest pause limit that failed with nothing cached and fell to the lowest limit, by site',
+});
+
 // ─── Audit trail durability (docs/security.md §6, SEC104) ───────────────────────────────────
 
 /** The audit tables a buffered write goes to. */

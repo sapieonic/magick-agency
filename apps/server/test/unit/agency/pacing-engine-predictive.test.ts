@@ -78,6 +78,7 @@ import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialab
 import { BRAKE_ADJUST_MS, BRAKE_CHECK_MS, SURPLUS_CANCEL_HOLD_MS } from '../../../src/agency/pacing/predictive-pacing-state.js';
 import type { PooledCandidates, PooledCandidateSource, PooledDialer } from '../../../src/agency/predictive/pooled-dialing.js';
 import type { BrakeCounts } from '../../../src/db/repositories/agency.repository.js';
+import { resetDiallingPolicyReader, setDiallingPolicyReader } from '../../../src/seams/dialling-policy.js';
 import { agencyPredictiveSurplusDialsTotal, agencyTickIdleTotal } from '@magick-agency/observability/metrics/agency';
 
 const ROTATION = ['+14155550100', '+14155550101'];
@@ -197,6 +198,7 @@ const ratioOf = (r: Rig, id: string) => r.e.predictive!.samples().find((s) => s.
 const engines: PacingEngine[] = [];
 afterEach(async () => {
   for (const e of engines.splice(0)) await e.stop();
+  resetDiallingPolicyReader();
 });
 
 beforeEach(() => {
@@ -402,6 +404,22 @@ describe('the brake, live', () => {
     expect(r.e.predictive!.brakeOf('camp-p')).toMatchObject({ heldAtOne: false, reason: 'day_rate_recovered' });
     await climb(r, 'camp-p', 1);
     expect(ratioOf(r, 'camp-p')!.ratio).toBe(1.1);
+  });
+
+  it('a tenant maximum that cannot be read, with none cached, holds the brake under the lowest limit, never the platform\'s 10% (SEC18)', async () => {
+    // A tenant a super admin held to 1%, its policy unread: the campaign's own 2% target under its
+    // 3% limit would be above it. Failing closed, the brake aims under 0.5% (two thirds of it).
+    setDiallingPolicyReader({
+      forTenant: () => Promise.reject(new Error('connection reset')),
+      noteDialledCode: () => Promise.resolve(false),
+    });
+    const r = rig([{ row: PREDICTIVE, agents: 4 }]);
+    await r.e.tickOnce('camp-p');
+    expect(ratioOf(r, 'camp-p')!.targetAbandonedPct).toBeCloseTo(1 / 3, 10);
+    // Read again: the campaign's own target.
+    resetDiallingPolicyReader();
+    await r.e.tickOnce('camp-p');
+    expect(ratioOf(r, 'camp-p')!.targetAbandonedPct).toBe(2);
   });
 
   it('halves the ratio on a burst (more than half the last minute\'s answers abandoned, at least 20)', async () => {

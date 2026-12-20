@@ -11,7 +11,7 @@ import {
 import type { AgencyCampaignRecord, AgencyContactRecord } from '../db/models/agency.model.js';
 import type { AgencyOwnerClaimMode } from '../db/repositories/agency.repository.js';
 import type { AgencyQueueState, AgencyStationCapability, AgencyStationQueueFrame, AgencyStationServerFrame } from '@magick-agency/contracts/agency';
-import { AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT, AGENCY_STATION_QUEUE_POOL_CAPABILITY } from '@magick-agency/contracts/agency';
+import { AGENCY_STATION_QUEUE_POOL_CAPABILITY } from '@magick-agency/contracts/agency';
 
 /**
  * What pacing needs from wherever the agents' station sockets are held: whether a
@@ -70,7 +70,7 @@ import { campaignChangeReasonFor } from './outcome-classifier.js';
 import type { AgencyCampaignChangeReason, AgencyCampaignStatus } from '@magick-agency/contracts/agency';
 import type { DncRegistry } from './dnc-registry.js';
 import { evaluatePreDialGates, type PreDialDecision } from './pre-dial-gates.js';
-import { getDiallingPolicyReader } from '../seams/dialling-policy.js';
+import { getDiallingPolicyReader, maxAbandonmentPctFailClosed } from '../seams/dialling-policy.js';
 import type { TenantDiallingPolicy } from '../dialling-policy/policy.js';
 import { callingWindowState } from './calling-hours.js';
 import { PacingHistoryAccumulator } from './pacing/pacing-history.js';
@@ -3275,14 +3275,13 @@ export class PacingEngine {
    * `dialling_policy_unavailable`, and the warning is logged at most once a minute while it lasts.
    */
   /**
-   * SEC18: the tenant's maximum pause limit, for the brake's target. A read that fails is the
-   * platform's maximum: a stored raise is then not honoured for a while, the safe direction.
+   * SEC18: the tenant's maximum pause limit, for the brake's target. Fails closed
+   * (`maxAbandonmentPctFailClosed`): the last one read for the tenant, else the lowest limit,
+   * 0.5%, never the platform's 10%. A tick whose policy read fails with nothing cached dials
+   * nothing anyway (`readDiallingPolicyForTick`); the brake is simply never told a wider target.
    */
   private tenantMaxAbandonmentPct(campaign: AgencyCampaignRecord): Promise<number> {
-    return getDiallingPolicyReader().forTenant(campaign.tenant_id).then(
-      (policy) => policy.maxAbandonmentCeilingPct,
-      () => AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT,
-    );
+    return maxAbandonmentPctFailClosed(campaign.tenant_id, 'pacing_brake');
   }
 
   private async readDiallingPolicyForTick(campaign: AgencyCampaignRecord): Promise<TenantDiallingPolicy | null> {

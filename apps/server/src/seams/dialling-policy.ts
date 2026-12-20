@@ -12,8 +12,12 @@
  * unwired process is held to the platform's ceiling and countries, not to nothing. It never
  * reads the database, so a unit test of a dial path sees the defaults without a pool.
  */
-import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
+import { AGENCY_ABANDONMENT_CEILING_MIN_PCT, AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
+import { createChildLogger } from '@magick-agency/observability';
+import { diallingAbandonmentMaxUnreadTotal } from '@magick-agency/observability/metrics/platform';
 import { platformDiallingPolicy, type TenantDiallingPolicy } from '../dialling-policy/policy.js';
+
+const log = createChildLogger({ component: 'dialling-policy' });
 
 export interface DiallingPolicyReader {
   /**
@@ -60,9 +64,45 @@ export async function callingCeilingForDisplay(tenantId: string): Promise<Tenant
   }
 }
 
+/** Who asks {@link maxAbandonmentPctFailClosed}: the metric's `site` label. */
+export type AbandonmentMaximumSite = 'guardrail' | 'pacing_brake' | 'template_fill_in';
+
+/** How often the warning is logged per tenant and site while the read keeps failing. */
+const UNREAD_MAX_LOG_MS = 60_000;
+const unreadMaxLogged = new Map<string, number>();
+
+/**
+ * SEC18: the tenant's highest pause limit for a reading that must not fail (the guardrail, the
+ * predictive brake, New campaign's fill-in). Fails closed: the reader already answers the last
+ * policy read for the tenant when a read fails (however old); only when nothing was ever cached
+ * does this answer the lowest supported limit, {@link AGENCY_ABANDONMENT_CEILING_MIN_PCT} (0.5%),
+ * never the platform's 10%, which is higher than a maximum a super admin may have set. Counted on
+ * `dialling_abandonment_max_unread_total{site}` every time, logged once a minute per tenant and
+ * site. Never throws.
+ */
+export async function maxAbandonmentPctFailClosed(tenantId: string, site: AbandonmentMaximumSite): Promise<number> {
+  try {
+    return (await reader.forTenant(tenantId)).maxAbandonmentCeilingPct;
+  } catch (err) {
+    diallingAbandonmentMaxUnreadTotal.inc({ site });
+    const key = `${tenantId}:${site}`;
+    const now = Date.now();
+    const last = unreadMaxLogged.get(key);
+    if (last === undefined || now - last >= UNREAD_MAX_LOG_MS) {
+      unreadMaxLogged.set(key, now);
+      log.warn(
+        { err, tenantId, site, heldToPct: AGENCY_ABANDONMENT_CEILING_MIN_PCT },
+        'Could not read the tenant\'s highest pause limit and none is cached — holding its campaigns to the lowest limit',
+      );
+    }
+    return AGENCY_ABANDONMENT_CEILING_MIN_PCT;
+  }
+}
+
 /** Tests only: restore the platform-defaults reader. */
 export function resetDiallingPolicyReader(): void {
   reader = PLATFORM_DEFAULTS;
+  unreadMaxLogged.clear();
 }
 
 /**

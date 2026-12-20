@@ -268,9 +268,20 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   database CHECK is added, so existing rows are untouched.
 - **SEC18. The pause limit a campaign runs at.** At run time a campaign's pause limit is the lower
   of its own and its tenant's maximum: the abandonment guardrail pauses at it (logged once per
-  campaign when it clips; a maximum that cannot be read is the platform's), and the predictive
-  brake keeps its target under it (a target no longer below the clipped limit runs at two thirds
-  of it). Campaign screens still show the stored value.
+  campaign when it clips), and the predictive brake keeps its target under it (a target no longer
+  below the clipped limit runs at two thirds of it). Campaign screens still show the stored value.
+  A maximum that cannot be read fails closed, one rule for the guardrail, the brake and New
+  campaign's fill-in (SEC19d) (`maxAbandonmentPctFailClosed`, `seams/dialling-policy.ts`): the last
+  one read for the tenant (the reader keeps it however old), else the lowest limit, 0.5%
+  (`AGENCY_ABANDONMENT_CEILING_MIN_PCT`), counted on
+  `dialling_abandonment_max_unread_total{site}` (`guardrail`, `pacing_brake`, `template_fill_in`)
+  and logged once a minute per tenant and site. Never the platform's 10%: a super admin may have
+  held the tenant lower, and a database blip would have let its campaigns abandon up to twice what
+  it was allowed. While nothing is cached the guardrail may pause a campaign over 0.5% (its audit
+  row names `ceiling_pct: 0.5`), and pacing dials nothing anyway (SEC12); a supervisor resumes it
+  once the read recovers. _Tests:_ `test/unit/agency/abandonment-tenant-maximum.test.ts`,
+  `test/unit/agency/pacing-engine-predictive.test.ts` ("a tenant maximum that cannot be read …"),
+  `test/integration/api/campaign-templates-routes.test.ts` ("a fill-in whose policy read fails …").
 - **SEC19. The super admin's controls.** `GET` and `PUT /super-admin/tenants/:id/dialling-policy`
   and the tenant page's Dialling tab read and change a tenant's ceiling, countries and maximum
   pause limit. Each value is the platform's or the tenant's own (`null` puts it back). A change
@@ -374,7 +385,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   it after the template was saved) to that highest and notes `pause_limit_lowered` ("The
   template's pause limit is higher than your organisation now allows, so this campaign starts at
   your organisation's highest."), so the campaign it fills in saves. A fill-in whose policy read
-  fails uses the platform's highest, the narrower side. _Where:_
+  fails is held as the runtime is (SEC18): the last maximum read, else 0.5%, never the platform's
+  10%. _Where:_
   `proxy-agency-campaign-templates/validate.ts` (`sectionConfigIssues`' `limits`), `write.ts`,
   `agency/campaign-templates/resolve-effective.ts` (`withServerNotes`), the note code in
   `packages/contracts/src/agency/campaign-template-sections.ts`, console `templateCopy.ts`
