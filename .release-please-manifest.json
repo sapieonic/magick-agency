@@ -1,13 +1,13 @@
 {
-  "apps/server": "0.48.0",
-  "apps/console": "0.47.0",
+  "apps/server": "0.48.1",
+  "apps/console": "0.47.1",
   "apps/super-admin": "0.13.0",
-  "apps/report-renderer": "0.9.0",
-  "apps/e2e": "0.6.0",
+  "apps/report-renderer": "0.9.1",
+  "apps/e2e": "0.6.1",
   "packages/contracts": "0.43.0",
-  "packages/db": "0.39.0",
-  "packages/domain": "0.25.0",
-  "packages/observability": "0.27.0",
+  "packages/db": "0.39.1",
+  "packages/domain": "0.25.1",
+  "packages/observability": "0.27.1",
   "packages/web-ui": "0.8.0",
-  "apps/mobile": "0.27.0"
+  "apps/mobile": "0.27.1"
 }
