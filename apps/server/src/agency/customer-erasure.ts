@@ -7,8 +7,9 @@
  * ── One transaction ────────────────────────────────────────────────────────────
  * Every row goes in one transaction, with its audit row (the caller's `audit`, SEC104) and the Do
  * Not Call entry that keeps the number from being called again: an erasure is whole or not at all.
- * The transaction sets `magick.retention_purge` (SEC107), so the Insights rollup keeps the counts
- * of the attempts it deletes. What it deletes:
+ * The Insights rollup keeps the counts of the attempts it deletes (SEC107): they are carried into
+ * `agency_insights_carried_*` first (0121), which every rebuild of their buckets adds, and the
+ * transaction sets `magick.retention_purge`, so the deletes mark no bucket (0114). What it deletes:
  *  - the roster rows with the number (their attempts, outcomes, notes and promises, and their
  *    assignment history, go with them);
  *  - the soft-phone calls dialled to the number or logged to one of those rows;
@@ -58,6 +59,7 @@ import {
 } from '@magick-agency/observability/metrics/analysis';
 import type { CustomerErasureCounts, CustomerErasureResponse } from '@magick-agency/contracts/api/agency/customer-erasure';
 import { dncRepository } from '../dnc/dnc.repository.js';
+import { INSIGHTS_CARRY_SQL } from '../db/repositories/agency/insights-rollup-sql.js';
 import { RETENTION_PURGE_SETTING_SQL } from '../maintenance/retention-periods.js';
 import { normalizePhoneToE164 } from '../utils/phone-normalizer.js';
 import { deleteAllVersions, isStorageConfigured } from '../storage/s3.js';
@@ -207,6 +209,9 @@ export async function eraseCustomerRows(
     const callIds = calls.map((c) => c.id);
 
     const counts = EMPTY_COUNTS();
+    // The Insights rollup keeps the attempts' counts (SEC107): carried before anything they are
+    // read through (their call rows, their contacts' zones) goes, and kept through every rebuild.
+    if (attemptIds.length) await client.query(INSIGHTS_CARRY_SQL, [attemptIds]);
     if (callIds.length) {
       counts.call_readings = (await client.query<{ n: number }>(
         'SELECT count(*)::int AS n FROM agency_call_style WHERE call_id = ANY($1::uuid[])', [callIds])).rows[0]?.n ?? 0;
