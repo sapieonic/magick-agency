@@ -13,7 +13,7 @@ Everything is in `docker/`, built from the repo root:
 
 | File | What it is |
 |---|---|
-| `docker/Dockerfile` | The server image: Node 22 (`node:22-slim`, pinned by digest: "Pinned images"), the esbuild bundle plus the server's production `node_modules` (`pnpm deploy --prod`), `mpg123` and `sndfile-programs` for clip decoding, the migrations in `/app/migrations`. Runs as `node`, `NODE_ENV=production`, port 3021 |
+| `docker/Dockerfile` | The server image: Node 24 (`node:24-slim`, pinned by digest: "Pinned images"), the esbuild bundle plus the server's production `node_modules` (`pnpm deploy --prod`), `mpg123` and `sndfile-programs` for clip decoding, the migrations in `/app/migrations`. Runs as `node`, `NODE_ENV=production`, port 3021 |
 | `docker/entrypoint.sh` | Runs the migrations (`node dist/migrate.js migrations`, as `DATABASE_MIGRATION_URL` when set: "Migrations"), then `exec node … dist/index.js` without `DATABASE_MIGRATION_URL` in its environment. A failed migration stops the container |
 | `docker/web.Dockerfile`, `docker/nginx.conf` | nginx with both UIs: the console on :8080 and the super-admin on :8081. It is also the server's reverse proxy. The build copies the two apps and the source packages they import (`packages/contracts`, `packages/web-ui`) |
 | `docker/docker-compose.prod.yml` | `server`, `web` and `redis`, as compose project `magick-agency-prod`. No Postgres (see "Postgres TLS") |
@@ -48,16 +48,24 @@ production Redis (`docker/docker-compose.prod.yml`) are pinned by digest (`image
 a rebuild or a new host gets exactly what was tested, not whatever the tag points at that day.
 Dependabot (`.github/dependabot.yml`, `docker` and `docker-compose` under `docker/`) opens a
 `deps:` pull request when a tag's digest moves, weekly; CI builds and tests it like any change.
+Two tag moves are left to a person, and Dependabot is told to ignore them. A Node major
+(`node:24-slim`) moves only to an even, LTS release, with `.nvmrc`, `engines` in `package.json`
+and every workflow's `node-version` in the same pull request, so CI tests the Node the image runs.
+nginx stays on the stable branch (SEC73, an even minor); its next minor is the mainline branch.
+A Redis major (`redis:8-alpine`) also moves CI's and `e2e.yml`'s Redis service and the dev
+compose, and is one-way for the production volume: Redis reads an older major's AOF and RDB, not
+a newer one's, so going back means emptying `redisdata` (it holds leases and call tokens, not
+business data: do it between calls).
 To move a pin by hand, read the tag's current digest and replace it:
 
 ```bash
-docker buildx imagetools inspect node:22-slim | head -3      # Digest: sha256:…
+docker buildx imagetools inspect node:24-slim | head -3      # Digest: sha256:…
 ```
 
 Keep the tag beside the digest: it is what Dependabot and a reader go by. `production-packaging.test.ts`
 fails on a `FROM` or the Redis image without a digest. The dev stack (`docker-compose.dev.yml`) is
 not pinned, but publishes Postgres and Redis on `127.0.0.1` only: reach them from another machine
-through an SSH tunnel, not by opening the ports. `web.Dockerfile`'s bases are not pinned yet.
+through an SSH tunnel, not by opening the ports. `web.Dockerfile`'s bases (Node and nginx) are pinned the same way.
 
 ### What nginx serves
 

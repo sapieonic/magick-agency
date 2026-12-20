@@ -116,7 +116,7 @@ tooling/             test-env resolver, release-please guard, contract-literal e
 
 ## Commands
 
-pnpm 10 workspace, Node 22 (`.nvmrc`). Full first-run setup is in `README.md`.
+pnpm 10 workspace, Node 24 (`.nvmrc`). Full first-run setup is in `README.md`.
 
 ```bash
 pnpm install

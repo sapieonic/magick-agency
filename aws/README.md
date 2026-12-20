@@ -313,7 +313,7 @@ The identity applying also needs to create SQS queues, Lambda functions, layer v
 (`lambda:PublishLayerVersion`, which reads the zip from the bucket as the caller, so
 `s3:GetObject` on `lambda-artifacts/*` too), aliases, event source mappings, CloudWatch log
 groups, IAM roles (with `iam:PassRole` on the renderer's role) and SSM parameters (put, get,
-delete, describe and tag), and to put objects in the bucket. The machine applying needs Node 22
+delete, describe and tag), and to put objects in the bucket. The machine applying needs Node 24
 and pnpm 10 (the plan builds the zip) and direct HTTPS to GitHub (it fetches the layer zip once,
 then reuses its checked copy under `aws/terraform/.artifacts/`, gitignored; behind a proxy, put
 the zip there by hand and its hash is checked the same way). Reading the secret back needs the

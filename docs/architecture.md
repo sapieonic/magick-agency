@@ -12,7 +12,7 @@ Comments in the code cite decisions by ID ("decision B8") and mark Manas's rulin
 
 ## Monorepo layout
 
-pnpm 10 workspace, Node 22 (`package.json`, `.nvmrc`). Workspace packages are consumed as
+pnpm 10 workspace, Node 24 (`package.json`, `.nvmrc`). Workspace packages are consumed as
 TypeScript source (B2); `tsc --noEmit` covers `src` and tests in each package (B1).
 
 | Package | Responsibility |
@@ -1449,7 +1449,7 @@ a pull request labelled `full-ci` it picks everything. Job 1 installs `mpg123` a
 `test` and `build` filtered to the packages in scope; `pnpm test:grafana` and `pnpm test:release`
 when their inputs change; and the server's repository guards on their own when the server's
 suite is not in scope. The integration job runs as three parallel jobs, each against its own
-Postgres 16 and Redis 7 service containers mapped to 5436 and 6383: `packages/db`, the server
+Postgres 16 and Redis 8 service containers mapped to 5436 and 6383: `packages/db`, the server
 suite, and the server's wall-clock lane (the files that wait on real timers, listed in
 `apps/server/vitest.config.integration.ts` and selected by `INTEGRATION_LANE`); a lane whose
 package is not in scope skips its steps.

@@ -165,7 +165,7 @@ The primary never parses a frame, never sees the station token, and does no work
 
 Both live in one module, `src/cluster/socket-pause.ts`. Both are feature-detected, checked
 once at boot on a real loopback socket (`probeSocketReadStop`), and pinned against the
-running Node by `test/unit/cluster/socket-pause.test.ts`. Known good on Node 22 (`.nvmrc`). A
+running Node by `test/unit/cluster/socket-pause.test.ts`. Known good on Node 22 and 24 (`.nvmrc`). A
 Node upgrade that changes either one fails that test. In production, if the boot probe fails,
 the primary logs a warning and runs as one process: it forks no media workers and serves every
 socket itself. Per-socket fallback is not attempted, because a primary with workers holds no

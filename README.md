@@ -30,7 +30,7 @@ explains the settings and invariants behind it.
 
 ### 1. Prerequisites
 
-- **Node 22 or newer** (`.nvmrc` pins 22). `.npmrc` sets `engine-strict`, so an older Node fails at install.
+- **Node 24 or newer** (`.nvmrc` pins 24). `.npmrc` sets `engine-strict`, so an older Node fails at install.
 - **pnpm 10.30** (`corepack enable` picks it up from `packageManager`).
 - **Docker**, for Postgres and Redis.
 - `mpg123` and `sndfile-programs` (`brew install mpg123 libsndfile` on macOS): the server decodes uploaded recordings with them. The audio decode unit test and the golden e2e suite (`pnpm e2e` refuses to start without them) need them.

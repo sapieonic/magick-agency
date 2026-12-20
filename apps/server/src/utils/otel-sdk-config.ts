@@ -196,7 +196,7 @@ export const RUNTIME_METRIC_ALLOW_LIST = [
 /**
  * Heap used, as ONE series. Registered by us rather than allow-listed from
  * runtime-node, because runtime-node only offers `v8js.memory.heap.used` PER
- * HEAP SPACE (11 spaces on Node 22 → 11 series), and a view cannot sum it back:
+ * HEAP SPACE (13 spaces on Node 24 → 13 series), and a view cannot sum it back:
  * dropping the `v8js.heap.space.name` attribute on an async instrument keeps the
  * LAST observation (`AsyncMetricStorage.record` does a map `set`), which would
  * silently export one space's size labelled as the total. Named after

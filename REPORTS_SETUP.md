@@ -101,7 +101,7 @@ Before you start:
 - **The Terraform state for this environment** is the `aws/terraform` workspace that created the
   bucket, read from the state bucket by `terraform init` on whichever machine you apply from.
   You need that environment's tfvars there too (it is gitignored).
-- **Tools:** the AWS CLI, Terraform 1.10+, Node 22 and pnpm 10 (the plan builds the Lambda zip), and
+- **Tools:** the AWS CLI, Terraform 1.10+, Node 24 and pnpm 10 (the plan builds the Lambda zip; the Lambda itself runs Node.js 22), and
   HTTPS to GitHub (the plan downloads the Chromium layer zip once and checks its SHA-256). The AWS
   identity must be able to create, besides the bucket's resources, SQS queues, Lambda functions
   and layers, aliases, event source mappings, CloudWatch log groups, IAM roles and SSM parameters.

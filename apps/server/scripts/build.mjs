@@ -34,7 +34,7 @@ const result = await build({
   outdir: 'dist',
   bundle: true,
   platform: 'node',
-  target: 'node22',
+  target: 'node24',
   format: 'cjs',
   sourcemap: true,
   metafile: true,

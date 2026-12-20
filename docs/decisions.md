@@ -21,7 +21,7 @@ concern); **decided — keep** (Manas ruled the current behaviour stays); **deci
 | S5 | Super-admins create tenants and add users, with their own login and their own console |
 | S6 | No credits, billing or credit enforcement in v1. Metering is an open item |
 | S7 | AI calling is out of scope |
-| S8 | Stack: Node 22, Fastify, TypeScript, raw `pg`, node-pg-migrate, Vitest; Vite + React UIs; pnpm workspaces |
+| S8 | Stack: Node 24 (amended 2026-12-20: was Node 22, moved to the next LTS before 22's end of life), Fastify, TypeScript, raw `pg`, node-pg-migrate, Vitest; Vite + React UIs; pnpm workspaces |
 
 ## 2. Launch decisions
 

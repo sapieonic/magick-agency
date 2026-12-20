@@ -32,6 +32,16 @@ updates:
     groups:
       docker-images:
         patterns: ["*"]
+    # Digest moves within a tag come through; these tag moves are made by hand instead
+    # (docs/operations.md "Pinned images"). A Node major moves with .nvmrc, `engines` and CI's
+    # node-version in the same pull request, and only to an even (LTS) release. nginx stays on the
+    # stable branch (SEC73: even minors); a minor bump is the mainline branch, or a stable move
+    # made by hand.
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      - dependency-name: nginx
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
     commit-message:
       prefix: deps
     open-pull-requests-limit: 5

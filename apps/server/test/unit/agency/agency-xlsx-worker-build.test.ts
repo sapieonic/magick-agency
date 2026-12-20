@@ -9,7 +9,7 @@ import { handWorkbook } from '../../helpers/xlsx-fixtures.js';
  * The Excel upload's child process in the production build (IM8). The image runs the
  * esbuild bundle (`scripts/build.mjs`), where the runner is inside `dist/index.js` and must
  * fork `dist/xlsx-worker.js` beside it, with no tsx. This suite bundles the runner and the
- * child entry with the build's own settings (CJS, node22, third-party imports external) into
+ * child entry with the build's own settings (CJS, node24, third-party imports external) into
  * a directory under node_modules (so `saxes` resolves as it does from `dist/`), loads the
  * BUNDLED runner and converts a workbook with it.
  */
@@ -28,7 +28,7 @@ const bundle = (entryPoints: Record<string, string>, outdir: string) => build({
     outdir,
     bundle: true,
     platform: 'node',
-    target: 'node22',
+    target: 'node24',
     format: 'cjs',
     logLevel: 'silent',
     plugins: [{
