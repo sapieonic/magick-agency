@@ -29,6 +29,10 @@
  *     re-checked on the locked row.
  *  7. The attempt (`agent_manual`, `override_applied`, `override_note`), then the dispatch.
  *
+ * A dispatch the number's lock refused (another dial holds the customer, SEC9b) places nothing:
+ * the dialer ends the attempt and frees the agent, the claim is given back with its spends and the
+ * pre-carrier delay, and the agent is answered `contact_in_flight`.
+ *
  * Every failure after step 5 undoes what was written, as the tick's release paths do: the agent
  * back to the pool (or their queued break), the contact back to the state and due time the claim
  * found with what it spent given back (`releaseAgentDialClaim`; for an attempt insert a unique
@@ -63,7 +67,7 @@ import {
 } from '../db/models/agency.model.js';
 import type { AgentStateMachine } from './agent-state-machine.js';
 import type { AgencyDialer } from './agency-dialer.js';
-import type { DialDispatcher } from './dial-dispatcher.js';
+import { CustomerBeingCalledError, type DialDispatcher } from './dial-dispatcher.js';
 import type { DncRegistry } from './dnc-registry.js';
 import { evaluatePreDialGates } from './pre-dial-gates.js';
 import { ceilingState, resolveCallingWindow } from './calling-hours.js';
@@ -275,8 +279,8 @@ export async function startMyContactCall(
     await returnAgent();
     return explainLostClaim(campaign, input, settings, spendCallingHours);
   }
-  const giveBack = async (): Promise<void> => {
-    await agencyAgentRetryRepository.releaseAgentDialClaim(contactId, claim!).catch((err) =>
+  const giveBack = async (notBefore?: Date): Promise<void> => {
+    await agencyAgentRetryRepository.releaseAgentDialClaim(contactId, claim!, notBefore ? { notBefore } : {}).catch((err) =>
       log.error({ err, contactId }, 'Could not give back an agent dial claim — the stranded-contact sweep requeues it'));
   };
 
@@ -333,6 +337,16 @@ export async function startMyContactCall(
       agentDial: true,
     });
   } catch (err) {
+    if (err instanceof CustomerBeingCalledError) {
+      // Another dial holds the number (SEC9b): an untagged soft-phone call, or one of another
+      // campaign, that the claim's busy probe cannot see. Nothing was placed; the dialer ended
+      // the attempt and freed the agent, and left the contact to us. What the claim spent (a
+      // calling-hours override, a retry-delay override, a round) goes back with the contact, not
+      // due before the pre-carrier delay, and the agent is told the customer is on a call.
+      log.info({ attemptId: attempt.id, sessionId, contactId }, 'Agent dial not placed: the customer is on another call');
+      await giveBack(err.notBefore);
+      return refuse(409, 'contact_in_flight');
+    }
     // As the tick's dispatch failure: the attempt ends `failed`, then the agent and the
     // contact go back. A dial the dialer itself abandoned has already settled both, and the
     // guarded give-back then finds nothing to undo.

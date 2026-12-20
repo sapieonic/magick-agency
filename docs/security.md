@@ -179,8 +179,8 @@ it again once the other call has likely ended; the reserved agent is freed. _Whe
 `AGENCY_SOFTPHONE_ERROR_CODES` (`packages/contracts/src/errors.ts`), `softphone/types.ts`,
 `softphone-answer.ts`, `abandonBeforeDial(…, 'return_delayed')` in `agency-dialer.ts`; console
 `utils/softphone/refusalCopy.ts`, app `core/softphone/refusal_copy.dart`.
-_Known limit:_ an agent's own station dial or wrap-up redial that meets a held number is let go
-the same way, and the agent is not told why; the number is back on their list after the delay.
+_Known limit:_ a wrap-up redial that meets a held number is let go the same way, and the agent is
+not told why. An agent's own dial from My contacts is SEC9b's.
 
 **SEC9a. An erasure's Do Not Call entry cannot be removed.** The entry an erasure writes
 (`source: 'erasure'`, SEC113) is what keeps an erased customer from being called again. `DELETE
@@ -205,6 +205,25 @@ _Where:_ `DNC_LOCKED_SOURCES`, `dncSourceRemovable`, `DNC_ERASURE_LOCKED_CODE` a
 `test/integration/api/dnc-soft-delete.test.ts`, `test/unit/dnc/dnc.repository.test.ts`,
 `test/unit/dnc/dnc.routes.test.ts`, console `pages/DncPage.test.tsx` (SEC9a's describes). The agent
 app has no Do Not Call page, so it never meets the refusal.
+
+**SEC9b. An agent's own dial that meets a held number spends nothing and says so.** A dial from My
+contacts (`startMyContactCall`) claims its contact and spends, in that one statement, what lets it
+dial: a calling-hours override, a retry-delay override, a retry round. The claim's busy probe (MC4)
+cannot see an untagged soft-phone call, so such a dial can reach the lock and be refused there.
+It used to be let go as a paced dial is (SEC9): the contact unclaimed with the grants spent, and
+the agent answered as if the call had gone out, so a one-use override was lost on a call that
+never rang. Now the dialer ends the attempt (`orphaned`) and frees the agent as before, but leaves
+the contact `in_flight` and throws `CustomerBeingCalledError`; `startMyContactCall` gives the claim
+back with everything it spent (`releaseAgentDialClaim`), not due before the same 60 s pre-carrier
+delay (the later of that and its prior due time), and answers `409 contact_in_flight`, "This
+customer is already on a call." Once the other call ends the agent can place the promised call on
+the same grants. A contact that is due again only after the delay can, in that minute, be dialled
+only on a retry round if one is open: the agent sees that in the list as for any retry. _Why:_ a
+review of SEC7 found the lost grant. _Where:_ `agency-dialer.ts` (`executeDial`, fate
+`left_to_caller`), `dial-dispatcher.ts` (`CustomerBeingCalledError`), `my-contact-call.ts`,
+`agent-retry.repository.ts` (`releaseAgentDialClaim`'s `notBefore`); tests
+`test/integration/agency/my-contact-call-e2e.test.ts` (4) and
+`test/unit/agency/agency-dialer.test.ts` ("SEC9b").
 
 **Open (not built).** India's national Do Not Disturb registry (TRAI's NCPR) is not checked: the
 list covers only the numbers this service was told about. Scrubbing against the registry needs a

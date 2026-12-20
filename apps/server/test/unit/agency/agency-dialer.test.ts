@@ -69,7 +69,7 @@ import { AgentStateMachine } from '../../../src/agency/agent-state-machine.js';
 import { StationRegistry } from '../../../src/agency/station-registry.js';
 import { WrapupManager } from '../../../src/agency/wrapup-manager.js';
 import { BreakRegistry } from '@magick-agency/domain/break-manager';
-import type { DialCommand } from '../../../src/agency/dial-dispatcher.js';
+import { CustomerBeingCalledError, type DialCommand } from '../../../src/agency/dial-dispatcher.js';
 
 /**
  * Wrap-up double. `enter` returning FALSE is the `wrapup_seconds = 0` answer —
@@ -1478,6 +1478,29 @@ describe('one number, one dial at a time (SEC7)', () => {
     expect(repos.attempt.setState.mock.calls.some((c: any) => c[1] === 'dialing')).toBe(false);
     const notBefore = repos.contact.unclaim.mock.calls[0]![1] as Date;
     expect(notBefore.getTime() - before).toBeGreaterThanOrEqual(55_000);
+    expect(dialer.activeAttemptIds()).toEqual([]);
+  });
+
+  it('SEC9b: an agent\'s own dial whose number is held throws, leaving its claim to the caller', async () => {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = fakeBridge();
+    const locks = new DialLocks(null, '');
+    const agents = reservedAgents();
+    const dialer = new AgencyDialer(
+      bridge as any, stations, agents, fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    await attachStation(stations, 's1', fakeWs());
+    expect((await locks.acquire({ tenantId: 't1', accountId: 'a1', phone: '+919876543210' }, 'manual:s9')).ok).toBe(true);
+
+    const before = Date.now();
+    const thrown = await dialer.executeDial({ ...makeCmd('s1'), agentDial: true }).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(CustomerBeingCalledError);
+    expect((thrown as CustomerBeingCalledError).notBefore.getTime() - before).toBeGreaterThanOrEqual(55_000);
+    expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+    expect(repos.attempt.setState).toHaveBeenCalledWith('att-1', 'ended', expect.objectContaining({ outcome: 'orphaned' }));
+    // The contact is the caller's to give back with what its claim spent: not unclaimed here.
+    expect(repos.contact.unclaim).not.toHaveBeenCalled();
     expect(dialer.activeAttemptIds()).toEqual([]);
   });
 

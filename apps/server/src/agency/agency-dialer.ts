@@ -15,7 +15,7 @@ import {
 import type { StationRegistry } from './station-registry.js';
 import { AgentStateMachine, AGENT_LEASE_MS, type AgentSetResult, type PooledReservationResult } from './agent-state-machine.js';
 import { withTimeoutOr } from '../utils/with-timeout.js';
-import type { DialCommand, DialOptions } from './dial-dispatcher.js';
+import { CustomerBeingCalledError, type DialCommand, type DialOptions } from './dial-dispatcher.js';
 // The pure row → wire projection, imported from its leaf rather than the barrel: the
 // dialer's unit tests replace the barrel wholesale, and the panel's shape is not a mock's to make.
 import { resolveAgentVisibility } from './visibility/policy.js';
@@ -181,9 +181,14 @@ export const PRE_CARRIER_FAILURE_REDIAL_DELAY_MS = 60_000;
  *    (`reservation_expired`), refused admission or a calls-per-second slot, or refused for
  *    the campaign's carrier account, which pauses the campaign.
  *  - `return_delayed`: back uncharged after {@link PRE_CARRIER_FAILURE_REDIAL_DELAY_MS}: a
- *    dial that failed in the bridge before the carrier was asked (`failed`).
+ *    dial that failed in the bridge before the carrier was asked (`failed`), or one whose
+ *    number another dial holds (SEC9).
+ *  - `left_to_caller`: left `in_flight`, untouched: an agent's own dial (My contacts) whose
+ *    number another dial holds. Its caller gives the claim back with what it spent (SEC9b);
+ *    if it cannot, the stranded-contact sweep requeues it.
  */
-type AbandonedContactFate = 'hold_unknown' | 'suppress_invalid' | 'suppress_destination' | 'return_now' | 'return_delayed';
+type AbandonedContactFate =
+  'hold_unknown' | 'suppress_invalid' | 'suppress_destination' | 'return_now' | 'return_delayed' | 'left_to_caller';
 
 /**
  * How long a `released` the agent never saw is kept for them to collect on
@@ -594,7 +599,17 @@ export class AgencyDialer implements PooledDialer {
     // has been shown or stamped yet, so the agent is told nothing and goes back to the pool, and
     // the contact goes back uncharged after PRE_CARRIER_FAILURE_REDIAL_DELAY_MS, not at once: the
     // other call will rarely be over by the next tick.
+    //
+    // An agent's own dial of one of their contacts (My contacts, SEC9b) is let go the same way,
+    // but its contact is left `in_flight` for the caller and this throws: that claim may have
+    // spent a one-use grant (a calling-hours override, a retry-delay override, a retry round)
+    // that only the caller knows how to give back, and the agent asked for this call and must be
+    // told it was not placed. `startMyContactCall` gives the claim back with the same delay.
     if (!await this.takeDialLock(cmd)) {
+      if (cmd.agentDial && !cmd.redial) {
+        await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'left_to_caller');
+        throw new CustomerBeingCalledError(new Date(Date.now() + PRE_CARRIER_FAILURE_REDIAL_DELAY_MS));
+      }
       await this.abandonBeforeDial(cmd, 'reservation_expired', panelDelivered, 'return_delayed');
       return;
     }
@@ -1347,6 +1362,8 @@ export class AgencyDialer implements PooledDialer {
       // one statement, so a contact whose dials keep ending this way is retired at the
       // our-fault bound rather than redialled every 15 minutes for ever.
       await holdOutcomeUnknownContact(cmd, outcome);
+    } else if (fate === 'left_to_caller') {
+      // The caller gives the claim back (SEC9b): only it holds what the claim spent.
     } else {
       // Called off before the dial (the agent's socket or lease went, pacing stopped): the
       // condition was the agent's or ours and has cleared, so `now()`. A dial the bridge
