@@ -80,6 +80,17 @@ export type DialLockResult =
   /** Another dial holds the number: do not place this one. */
   | { ok: false; heldBy: string | null };
 
+/**
+ * A Redis error as a log line may carry it: its kind and message only. ioredis puts the failed
+ * command on its errors (`command: { name, args }`), and every command here has the key, which
+ * ends in the customer's number, among its args; the logger's serializer would write them out.
+ */
+function lockErrorForLog(err: unknown): { type: string; message: string } {
+  return err instanceof Error
+    ? { type: err.name, message: err.message }
+    : { type: typeof err, message: String(err) };
+}
+
 /** Delete the key only while it still holds this token (a lapsed lock may be someone else's now). */
 const RELEASE_LUA = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end`;
 /** Extend the key only while it still holds this token. */
@@ -117,13 +128,13 @@ export class DialLocks {
     if (dialLockDigits(scope.phone) === '') return { ok: true, handle: NO_OP_HANDLE };
     const key = this.key(scope);
     const token = `${holder}:${crypto.randomUUID()}`;
-    if (!this.redis) return this.acquireLocal(key, token);
+    if (!this.redis) return this.acquireLocal(key, token, logFieldsOf(scope, holder));
     let set: string | null;
     try {
       set = await this.redis.set(key, token, 'PX', this.timing.ttlMs, 'NX');
     } catch (err) {
       log.warn(
-        { err, tenantId: scope.tenantId, accountId: scope.accountId, holder },
+        { err: lockErrorForLog(err), ...logFieldsOf(scope, holder) },
         'Dial lock could not be taken (Redis error) — dialling without it (SEC8)',
       );
       return { ok: true, handle: NO_OP_HANDLE };
@@ -132,29 +143,32 @@ export class DialLocks {
       const heldBy = await this.redis.get(key).catch(() => null);
       return { ok: false, heldBy: holderOf(heldBy) };
     }
-    return { ok: true, handle: this.renewing(key, token) };
+    return { ok: true, handle: this.renewing(key, token, logFieldsOf(scope, holder)) };
   }
 
-  private acquireLocal(key: string, token: string): DialLockResult {
+  private acquireLocal(key: string, token: string, who: LockLogFields): DialLockResult {
     const now = Date.now();
     const held = this.local.get(key);
     if (held && held.expiresAt > now) return { ok: false, heldBy: holderOf(held.token) };
     this.local.set(key, { token, expiresAt: now + this.timing.ttlMs });
-    return { ok: true, handle: this.renewing(key, token) };
+    return { ok: true, handle: this.renewing(key, token, who) };
   }
 
-  /** The handle of a lock just taken: renews it until released or {@link DIAL_LOCK_MAX_HOLD_MS}. */
-  private renewing(key: string, token: string): DialLockHandle {
+  /**
+   * The handle of a lock just taken: renews it until released or {@link DIAL_LOCK_MAX_HOLD_MS}.
+   * `who` names the lock in its log lines; the key never does (it ends in the customer's number).
+   */
+  private renewing(key: string, token: string, who: LockLogFields): DialLockHandle {
     const startedAt = Date.now();
     let released = false;
     const stop = () => clearInterval(timer);
     const timer = setInterval(() => {
       if (Date.now() - startedAt >= this.timing.maxHoldMs) {
-        log.warn({ key }, 'Dial lock held past its longest hold — no longer renewed; it lapses');
+        log.warn(who, 'Dial lock held past its longest hold — no longer renewed; it lapses');
         stop();
         return;
       }
-      void this.renew(key, token).then((kept) => {
+      void this.renew(key, token, who).then((kept) => {
         if (!kept) stop();
       });
     }, this.timing.renewMs);
@@ -165,13 +179,13 @@ export class DialLocks {
         if (released) return;
         released = true;
         stop();
-        await this.releaseKey(key, token);
+        await this.releaseKey(key, token, who);
       },
     };
   }
 
   /** False once the lock is gone or someone else's: stop renewing. A Redis error keeps trying. */
-  private async renew(key: string, token: string): Promise<boolean> {
+  private async renew(key: string, token: string, who: LockLogFields): Promise<boolean> {
     if (!this.redis) {
       const held = this.local.get(key);
       if (!held || held.token !== token) return false;
@@ -181,12 +195,12 @@ export class DialLocks {
     try {
       return Number(await this.redis.eval(RENEW_LUA, 1, key, token, String(this.timing.ttlMs))) === 1;
     } catch (err) {
-      log.warn({ err, key }, 'Dial lock renewal failed — retrying at the next interval');
+      log.warn({ err: lockErrorForLog(err), ...who }, 'Dial lock renewal failed — retrying at the next interval');
       return true;
     }
   }
 
-  private async releaseKey(key: string, token: string): Promise<void> {
+  private async releaseKey(key: string, token: string, who: LockLogFields): Promise<void> {
     if (!this.redis) {
       if (this.local.get(key)?.token === token) this.local.delete(key);
       return;
@@ -195,9 +209,20 @@ export class DialLocks {
       await this.redis.eval(RELEASE_LUA, 1, key, token);
     } catch (err) {
       // The lock lapses by its TTL: the number is free again within DIAL_LOCK_TTL_MS.
-      log.warn({ err, key }, 'Dial lock not released (Redis error) — it lapses with its TTL');
+      log.warn({ err: lockErrorForLog(err), ...who }, 'Dial lock not released (Redis error) — it lapses with its TTL');
     }
   }
+}
+
+/**
+ * What a lock's log lines say about it: the account and the holder (`attempt:<id>`,
+ * `manual:<session>`), which find the call. Never the key or the number: the key ends in the
+ * customer's digits, and the logger masks contact fields by name, not a key that holds one.
+ */
+interface LockLogFields { tenantId: string; accountId: string; holder: DialLockHolder }
+
+function logFieldsOf(scope: DialLockScope, holder: DialLockHolder): LockLogFields {
+  return { tenantId: scope.tenantId, accountId: scope.accountId, holder };
 }
 
 /** `attempt:<id>` or `manual:<id>` from a stored token (`<holder>:<uuid>`), for a log line. */

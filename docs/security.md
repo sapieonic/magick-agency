@@ -163,7 +163,12 @@ customer, while refusing every dial whenever Redis stumbles stops the whole floo
 already needs Redis for the agent's lease and the soft phone's session claim, which fail closed,
 so a real outage stops dials there, and the busy probes still stand behind a lock that errored.
 Compare the Do Not Call check, which fails closed: calling someone who asked not to be called is a
-breach, ringing someone twice is not. _Where:_ `DialLocks.acquire`.
+breach, ringing someone twice is not. The lock's warnings (a SET, a renewal or a release that
+errored, a hold past four hours) name the account and the holder (`attempt:<id>`,
+`manual:<session>`), never the key, which ends in the customer's digits, and an error goes out as
+its kind and message only (ioredis puts the failed command, key included, on its errors). _Where:_
+`DialLocks.acquire`, `logFieldsOf` and `lockErrorForLog` in `dial-lock.ts`; guard
+`test/unit/agency/dial-lock-log.test.ts`.
 
 **SEC9. What a held number does to each path.** The soft phone refuses `customer_being_called`
 (409, no override): "This customer is being called right now. Try again when that call ends." No
