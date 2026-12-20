@@ -1,6 +1,7 @@
 import { config } from '../config/index.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { isAbortFromTimeout } from '../utils/abort-error.js';
+import { trackTenantEmailsSent } from '@magick-agency/observability/metrics/platform';
 
 const log = createChildLogger({ component: 'mailjet-client' });
 
@@ -36,6 +37,8 @@ export interface SendEmailParams {
   subject: string;
   textBody: string;
   htmlBody: string;
+  /** The tenant the mail is sent for: its recipients count toward its usage (SEC130). */
+  tenantId?: string;
 }
 
 /**
@@ -147,6 +150,7 @@ export async function sendEmailWithOutcome(params: SendEmailParams): Promise<Sen
     ).filter((uuid): uuid is string => typeof uuid === 'string') ?? [];
 
     log.info({ recipientCount: params.to.length, subject: params.subject, messageUuids }, 'Email sent via Mailjet');
+    if (params.tenantId) trackTenantEmailsSent(params.tenantId, params.to.length);
     return { result: 'sent', messageUuids };
   } catch (err) {
     // Includes the abort from {@link MAILJET_TIMEOUT_MS}. Logged with the bound so

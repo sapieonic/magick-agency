@@ -38,7 +38,9 @@ import {
   type AgencyPoolQueueProbe,
 } from '../../db/repositories/agency.repository.js';
 import { callbackCodes } from '../../db/repositories/agency/assignment-sql.js';
-import { callingWindowState, resolveCallingWindow } from '../calling-hours.js';
+import { callingWindowState, resolveCallingWindow, type CallingCeiling } from '../calling-hours.js';
+import { callingCeilingForDisplay as ceilingForQueue } from '../../seams/dialling-policy.js';
+import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
 
 /** The campaign's owner-pairing mode, or null for `pool` (and for a row from before 0009). */
 export function ownerModeOf(campaign: Pick<AgencyCampaignRecord, 'assignment_mode'>): AgencyOwnerClaimMode | null {
@@ -46,12 +48,16 @@ export function ownerModeOf(campaign: Pick<AgencyCampaignRecord, 'assignment_mod
   return mode === 'strict' || mode === 'preferred' ? mode : null;
 }
 
-/** The campaign's calling window, in its default timezone, is not open at `now` (closed or unresolvable). */
+/**
+ * The campaign's calling window, inside the tenant's calling ceiling (SEC11), in its default
+ * timezone, is not open at `now` (closed or unresolvable).
+ */
 export function campaignWindowClosed(
   campaign: Pick<AgencyCampaignRecord, 'calling_window_start' | 'calling_window_end' | 'calling_days' | 'default_timezone'>,
   now: Date,
+  ceiling: CallingCeiling | null,
 ): boolean {
-  return callingWindowState(resolveCallingWindow(campaign, { timezone: null }), now) !== 'open';
+  return callingWindowState(resolveCallingWindow(campaign, { timezone: null }, ceiling), now) !== 'open';
 }
 
 /** One agent's reading: the state, and what pacing needs to decide whether to reserve them. */
@@ -101,6 +107,8 @@ export function poolModeQueueState(
   campaign: Pick<AgencyCampaignRecord, 'calling_window_start' | 'calling_window_end' | 'calling_days' | 'default_timezone'>,
   nextOpenAt: Date | null,
   now: Date,
+  /** The tenant's calling ceiling (SEC11, SEC19a); absent: SEC-B's 8 AM–7 PM, never no ceiling. */
+  ceiling: CallingCeiling = AGENCY_PLATFORM_CALLING_CEILING,
 ): AgencyQueueState {
   return queueStateFrom(
     { ownDue: false, ownNextAt: null, ownHasNonCallback: null },
@@ -109,7 +117,7 @@ export function poolModeQueueState(
       nextAt: nextOpenAt,
       hasNonCallback: nextOpenAt !== null ? true : null,
     },
-    campaignWindowClosed(campaign, now),
+    campaignWindowClosed(campaign, now, ceiling),
   );
 }
 
@@ -121,8 +129,11 @@ export function poolModeQueueState(
  * call-later booked for later) or `waiting_for_retry`, with the earliest open contact's time.
  */
 export async function readPoolQueueState(campaign: AgencyCampaignRecord, now: Date): Promise<AgencyQueueState> {
-  const pool = await agencyContactRepository.probeCampaignQueue(campaign.id, callbackCodes(campaign.disposition_catalog));
-  return queueStateFrom({ ownDue: false, ownNextAt: null, ownHasNonCallback: null }, pool, campaignWindowClosed(campaign, now));
+  const [pool, ceiling] = await Promise.all([
+    agencyContactRepository.probeCampaignQueue(campaign.id, callbackCodes(campaign.disposition_catalog)),
+    ceilingForQueue(campaign.tenant_id),
+  ]);
+  return queueStateFrom({ ownDue: false, ownNextAt: null, ownHasNonCallback: null }, pool, campaignWindowClosed(campaign, now, ceiling));
 }
 
 /** Two states are the same frame (the engine sends a `queue` frame only on a change). */
@@ -145,11 +156,14 @@ export async function readAgentQueues(
   now: Date,
   poolDueCap = agentUserIds.length,
 ): Promise<{ agents: Map<string, AgentQueueReading>; poolDue: number }> {
-  const probe = await agencyContactRepository.probeAgentQueues(campaign.id, agentUserIds, {
-    callbackCodes: callbackCodes(campaign.disposition_catalog),
-    ...(mode === 'preferred' ? { pool: { dueCap: Math.max(1, poolDueCap) } } : {}),
-  });
-  const closed = campaignWindowClosed(campaign, now);
+  const [probe, ceiling] = await Promise.all([
+    agencyContactRepository.probeAgentQueues(campaign.id, agentUserIds, {
+      callbackCodes: callbackCodes(campaign.disposition_catalog),
+      ...(mode === 'preferred' ? { pool: { dueCap: Math.max(1, poolDueCap) } } : {}),
+    }),
+    ceilingForQueue(campaign.tenant_id),
+  ]);
+  const closed = campaignWindowClosed(campaign, now, ceiling);
   const rows = new Map(probe.agents.map((row) => [row.agentUserId, row]));
   const agents = new Map<string, AgentQueueReading>();
   let poolLeft = probe.pool?.dueCount ?? 0;

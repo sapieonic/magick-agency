@@ -12,6 +12,7 @@
         "name": "Pune customer line"
       },
       "caller_dnc": false,
+      "caller_id_verification": "verified",
       "sticky": {
         "reason": "owner",
         "is_you": true
@@ -134,6 +135,7 @@
         "name": "Pune customer line"
       },
       "caller_dnc": false,
+      "caller_id_verification": "verified",
       "sticky": {
         "reason": "owner",
         "is_you": true
@@ -251,6 +253,7 @@
         "name": "Pune customer line"
       },
       "caller_dnc": false,
+      "caller_id_verification": "verified",
       "sticky": {
         "reason": "owner",
         "is_you": true

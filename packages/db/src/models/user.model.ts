@@ -17,6 +17,13 @@ export interface UserRecord {
    * through `userRepository.findByProvenEmail`, never by filtering afterwards.
    */
   email_unverified: boolean;
+  /**
+   * Sign-ins that began at or before this instant are refused (docs/security.md SEC21, migration
+   * 0109). Set by Sign out everywhere, by removal from the person's last seat and by deactivation.
+   * A cached copy comes back through JSON as a string. Optional on the type because rows built by
+   * hand (tests, older cached copies) may not carry it; absent and null both mean never revoked.
+   */
+  sessions_revoked_at?: Date | string | null;
   created_at: Date;
   updated_at: Date;
 }

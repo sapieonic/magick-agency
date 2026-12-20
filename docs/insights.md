@@ -102,9 +102,12 @@ covering index on `(campaign_id, state)` and the assignment index from 0010, in 
 section so every `reconciliation` block is computed at one instant.
 
 **Range numbers** (calls, outcomes, agents, trends, caller IDs, recording) read a rollup, never the
-attempt table. The rollup is a pure function of `agency_call_attempts`: a statement trigger marks
+attempt table. The rollup is a function of `agency_call_attempts`: a statement trigger marks
 the 15-minute buckets an attempt write touches as dirty, and a background job (agency bootstrap,
-main process only, so once per deployment) recomputes each dirty bucket from the attempts in it. Recompute, never increment:
+main process only, so once per deployment) recomputes each dirty bucket from the attempts in it,
+plus what the retention purge and erasures carried out before deleting attempts
+(`agency_insights_carried_*`, 0120, docs/security.md SEC107: counts only, so a campaign's history
+survives the deletion of its customers' rows). Recompute, never increment:
 dispositions arrive after the call ends, the reaper rewrites outcomes, and an incremental counter
 drifts the first time one path forgets it. Backfill is marking every bucket dirty. Freshness is
 the `as_of` field on each range read.
@@ -386,7 +389,7 @@ or four times its compute time.
 | `callbacks.open_due_today`, `open_overdue` | as of now: the allocation's totals, through the cache under the allocation's own key (the polled allocation and this read share one computation) |
 | `activity.agents[].calls_taken`, and their `dials` and `human_connects` less those calls | `insightsCallsTaken` (IN15), in the rollup read's snapshot over the buckets it holds, on a campaign that can hold pooled dials |
 | `activity.agents` state seconds, `never_joined` | `agentStateSeconds` (the occupancy intervals); never joined = staffed with neither state time nor a dial in range |
-| `dnc_marked` | agent DNC entries scoped to the campaign, created in range (`idx_dnc_entries_tenant_created`): Mark DNC presses on the station, the soft phone's and inbound's marks, and (since DS8) every station outcome that suppresses, which writes the same entry; an agent's tenant-wide escalation names no campaign and is not counted |
+| `dnc_marked` | agent DNC entries from the campaign, created in range (`idx_dnc_entries_tenant_created`): scoped to it, or the account's marks whose `origin_campaign_id` is it (SEC5, 0106: an agent's mark is the account's since then); Mark DNC presses on the station, the soft phone's and inbound's marks (a soft-phone or inbound call whose number is on the campaign's list), and (since DS8) every station outcome that suppresses, which writes the same entry; an agent's tenant-wide escalation names no campaign and is not counted, nor is an account mark of a number the account already held (no row is written) |
 | `trends.buckets`, `best_hours` | the rollup's `trends` read; `agents_online_peak` from `agentsOnlinePeak`, joined on the bucket label |
 | `health.abandonment.rolling_24h` | the guardrail's window for this campaign (`abandonmentWindowStatement`: ended, answered in the last 24 h; read as a day of the campaign's dials) |
 | `health.abandonment.auto_pauses` | the guardrail's `agency_campaign.auto_paused` audit rows in range (at most 200): reason `abandonment_ceiling`, or none (its oldest rows); the carrier-account pause's rows (`carrier_auth`, `carrier_account_unavailable`, `carrier_refusing_calls`) share the event and are left out, as are the account hold's (`account_on_hold`, `tenant-access.md` TA7) |

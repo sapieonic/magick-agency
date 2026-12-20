@@ -191,7 +191,7 @@ export function agencyCrossBlockIssues(config: {
       code: z.ZodIssueCode.custom,
       path: ['agency', 'reports', 'renderer'],
       message: 'AGENCY_REPORTS_RENDERER=sqs needs the S3 bucket the renderer reads and writes: set S3_AUDIO_BUCKET '
-        + '(with AWS_REGION, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY)',
+        + '(with AWS_REGION, and AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY unless the instance role grants it)',
     });
   }
   return issues;

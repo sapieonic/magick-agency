@@ -162,7 +162,7 @@ describe('drill-down links', () => {
     expect(rosterBucketLink('c1', 'waiting_due_now')).toBe('/agency/campaigns/c1/contacts?state=pending&waiting=due_now');
     expect(rosterBucketLink('c1', 'in_wrapup')).toBe('/agency/campaigns/c1/contacts?state=connected');
     expect(rosterBucketLink('c1', 'suppressed_other')).toBe(
-      '/agency/campaigns/c1/contacts?state=suppressed&suppressed_reason=max_attempts&suppressed_reason=manual&suppressed_reason=none',
+      '/agency/campaigns/c1/contacts?state=suppressed&suppressed_reason=max_attempts&suppressed_reason=manual&suppressed_reason=destination_not_allowed&suppressed_reason=none',
     );
     expect(rosterBucketLink('c1', 'never_attempted')).toBe('/agency/campaigns/c1/contacts?attempted=0');
   });
@@ -181,6 +181,16 @@ describe('CSV (RFC 4180)', () => {
 
   it('leaves a null, an absent or a non-finite value empty, never 0', () => {
     expect(toCsv(['a', 'b', 'c', 'd'], [[null, undefined, Number.NaN, true]])).toBe('a,b,c,d\r\n,,,true\r\n');
+  });
+
+  it('guards a text cell that a spreadsheet would run as a formula (SEC66), and never a number', () => {
+    // An agent's name comes from their own sign-in profile, so it can be anything.
+    expect(toCsv(['Agent', 'Dials'], [['=HYPERLINK("https://x.example","Priya")', 3], ['+91 98765 43210', -2], ['@SUM(A1)', 0], [' -cmd', 1]])).toBe(
+      'Agent,Dials\r\n"\'=HYPERLINK(""https://x.example"",""Priya"")",3\r\n\'+91 98765 43210,-2\r\n\'@SUM(A1),0\r\n\' -cmd,1\r\n',
+    );
+    expect(toCsv(['Reason'], [['\tcmd'], ['\rcmd'], ['Priya - team lead']])).toBe('Reason\r\n\'\tcmd\r\n"\'\rcmd"\r\nPriya - team lead\r\n');
+    const csv = csvFromColumns([{ header: 'Uploaded by', value: (r: { by: string }) => r.by }], [{ by: '-2+3' }]);
+    expect(csv).toBe("Uploaded by\r\n'-2+3\r\n");
   });
 
   it('builds from column definitions', () => {

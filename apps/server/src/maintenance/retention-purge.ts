@@ -4,16 +4,42 @@ import { config } from '../config/index.js';
 import { withRetry } from '../utils/retry.js';
 import { deleteFile, isStorageConfigured } from '../storage/s3.js';
 import { AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS } from '@magick-agency/contracts/agency';
+import {
+  retentionRowsDeletedTotal,
+  retentionStepFailuresTotal,
+  type RetentionStep,
+  type RetentionTable,
+} from '@magick-agency/observability/metrics/analysis';
+import {
+  listTenantIds,
+  loadRetentionPeriods,
+  perTenantCutoffParams,
+  perTenantCutoffSql,
+  type RetentionPeriods,
+} from './retention-periods.js';
+import { purgeTenantRows } from './retention-tenant-rows.js';
+import { ABANDONED_UPLOAD_GRACE_DAYS, purgeAbandonedRosterUploads } from './retention-abandoned-uploads.js';
 
 /*
  * Retention purge for call data:
- *  - the rows purged are `dialer_analysis_jobs` and `agency_calls`, on the
- *    `AGENCY_RETENTION_DAYS` window; when it is unset the row purge does NOT run
- *    (the default, pending Manas);
- *  - on the same window, inbound voicemails (docs/inbound.md §7): the call's recording, kept in
+ *  - customer data past each tenant's retention period (docs/security.md §6, SEC100, SEC103):
+ *    the period is the tenant's own (`tenant_data_retention`, set by a super admin), else
+ *    `AGENCY_RETENTION_DAYS` (default 180 days; this supersedes the 2026-10-09 ruling that an
+ *    unset window kept call records for ever). Per tenant, `retention-tenant-rows.ts` deletes the
+ *    ended calls (their analysis jobs and readings with them), attempts, soft-phone and inbound
+ *    calls, the contacts nothing waits on (a running campaign keeps every contact it may still
+ *    dial), the settled DNC outbox rows and the removed DNC entries, in bounded batches; the
+ *    Insights rollup is kept (SEC107). A tenant's failure is its own: logged, counted, and the
+ *    other tenants still run;
+ *  - on the same periods, inbound voicemails (docs/inbound.md §7): the call's recording, kept in
  *    the app's bucket (a carrier-recorded call keeps its recording at the carrier, which the
  *    `agency_calls` row points at), is deleted and the spine row forgets it
- *    (`voicemail_key`, `voicemail_seconds`); the inbound spine row itself is kept;
+ *    (`voicemail_key`, `voicemail_seconds`); the spine row goes on the next run;
+ *  - on the same periods, roster uploads: an import finished before the cutoff has its files
+ *    (the upload, its rejected and skipped rows) deleted from the bucket, then its row (which
+ *    holds a sample of rejected rows); and a roster file no import names (a wizard closed after
+ *    the upload, an export a job never named) once it is older than a week, or the tenant's period
+ *    when shorter (`retention-abandoned-uploads.ts`, SEC103a);
  *  - audit partitions are NOT purged here: `audit/audit-partition-maintenance.ts`
  *    owns creating and dropping them, so two jobs never drop the same partitions;
  *  - the transcript step nulls `conversation_log` AND `transcript_meta` (the
@@ -32,14 +58,14 @@ import { AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS } from '@magick-agency/contrac
  *    own step's, as the recording step's;
  *  - the automation run log (MV39): on every run, `agency_action_runs` rows that finished (sent,
  *    delivered, read, failed, skipped, cancelled) more than {@link actionRunRetentionDays} ago are
- *    deleted, in batches: `AGENCY_ACTION_RUN_RETENTION_DAYS` (default 90), or the call-data window
- *    `AGENCY_RETENTION_DAYS` when that is set and shorter, since a run's payload carries the
- *    customer's number and roster fields and must not outlive the call it was about. A run still
+ *    deleted, in batches: `AGENCY_ACTION_RUN_RETENTION_DAYS` (default 90), or the tenant's retention
+ *    period when that is shorter, since a run's payload carries the customer's number and roster
+ *    fields and must not outlive the call it was about. A run still
  *    pending or sending is never touched. Its failure is its own step's, as the messages step's;
  *  - the webhook receiver's de-dup rows (MV114): on every run, `agency_integration_events` rows
  *    received more than {@link INTEGRATION_EVENT_RETENTION_DAYS} (30) days ago are deleted, in
  *    batches; a fixed window far beyond MagickVoice's redelivery. Its failure is its own step's;
- *  - talking style (docs/talking-style.md §10.8, TS26, D14), on the `AGENCY_RETENTION_DAYS` window
+ *  - talking style (docs/talking-style.md §10.8, TS26, D14), on each tenant's retention period
  *    and never gated by the flag (TS27): a call's `agency_call_style` row (its "Not right?" answers
  *    cascade) is deleted with its call, by the same cutoff on the same instant (`call_started_at` is
  *    the call's `created_at`), and before the call rows, so no reading outlives its call; and a
@@ -47,7 +73,9 @@ import { AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS } from '@magick-agency/contrac
  *    closed. Each is its own step (logged and reported, the other steps still run), and a reading a
  *    failed step left is picked up by the next run whether its call is still there or not;
  *  - it is invoked by a timer in `bootstrap/analysis.ts`.
- * Deletes are batched, in FK-safe order, and the run posts a Slack summary.
+ * Deletes are batched, in FK-safe order; each table's rows go to `retention_rows_deleted_total`
+ * and each failed step to `retention_step_failures_total`; the run posts a Slack summary. No log
+ * line or report names a number, a contact or a file.
  */
 
 const log = createChildLogger({ component: 'retention-purge' });
@@ -57,72 +85,93 @@ const BATCH_SIZE = 5000;
 
 interface PurgeTarget {
   table: string;
-  /** $1 = cutoff. Returns the number of rows that would be deleted. */
+  /** Its base parameters ($1…$n). Returns the number of rows that would be deleted. */
   countSql: string;
-  /** $1 = cutoff, $2 = batch size. Deletes one batch. */
+  /** The same base parameters, then the batch size ($n+1). Deletes one batch. */
   deleteSql: string;
 }
 
-/**
- * Deletion order matters for FK integrity: dialer_analysis_jobs before
- * agency_calls (jobs.call_id FK-references agency_calls ON DELETE CASCADE, so the
- * cascade would also cover it; the explicit delete keeps the FK-safe order, and
- * lets the report say how many jobs went).
- *
- * A job is part of its call's record, so it ages out on the same (agency) window:
- * keyed on the JOB's own created_at.
- */
-export const PURGE_TARGETS: PurgeTarget[] = [
-  {
-    table: 'dialer_analysis_jobs',
-    countSql: `SELECT count(*)::int AS n FROM dialer_analysis_jobs j
-      WHERE j.created_at < $1`,
-    deleteSql: `DELETE FROM dialer_analysis_jobs WHERE id IN (
-      SELECT j.id FROM dialer_analysis_jobs j
-      WHERE j.created_at < $1
-      LIMIT $2)`,
-  },
-  {
-    table: 'agency_calls',
-    countSql: `SELECT count(*)::int AS n FROM agency_calls
-      WHERE created_at < $1`,
-    deleteSql: `DELETE FROM agency_calls WHERE id IN (
-      SELECT id FROM agency_calls
-      WHERE created_at < $1
-      LIMIT $2)`,
-  },
-];
+/** `RetentionPeriods`' per-row cutoff over `alias.column`: `$2` tenants, `$3` their cutoffs, `$4` the deployment's. */
+const tenantCutoff = (alias: string, column: string) => perTenantCutoffSql(alias, column, '$2', '$3', '$4');
 
 /**
- * Delete `target`'s rows older than `cutoff` in batches of {@link BATCH_SIZE} until a batch comes
- * back short, telling `counted` each batch's rows as it commits; in dry-run mode, count them once.
+ * The base parameters of a target walked across tenants with each row held to its own tenant's
+ * cutoff: `$1` the latest cutoff of any tenant (the walk's bound on its time index), then
+ * {@link perTenantCutoffParams}. `cap` shortens every period to at most it (days).
  */
-async function purgeTarget(target: PurgeTarget, cutoff: Date, dryRun: boolean, counted: (rows: number) => void): Promise<void> {
+function acrossTenants(periods: RetentionPeriods, cap?: number): unknown[] {
+  const [ids, cutoffs, fallback] = perTenantCutoffParams(periods, cap);
+  const latest = cutoffs.reduce((a, b) => (b > a ? b : a), fallback);
+  return [latest, ids, cutoffs, fallback];
+}
+
+/**
+ * Delete `target`'s rows in batches of {@link BATCH_SIZE} until a batch comes back short, telling
+ * `counted` each batch's rows as it commits; in dry-run mode, count them once.
+ */
+async function purgeTarget(target: PurgeTarget, base: unknown[], dryRun: boolean, counted: (rows: number) => void): Promise<void> {
   const pool = getPool();
   if (dryRun) {
-    const result = await pool.query<{ n: number }>(target.countSql, [cutoff]);
+    const result = await pool.query<{ n: number }>(target.countSql, base);
     counted(result.rows[0]?.n ?? 0);
     return;
   }
   let deleted: number;
   do {
-    const result = await pool.query(target.deleteSql, [cutoff, BATCH_SIZE]);
+    const result = await pool.query(target.deleteSql, [...base, BATCH_SIZE]);
     deleted = result.rowCount ?? 0;
     counted(deleted);
   } while (deleted === BATCH_SIZE);
 }
 
+/** Count a step's rows on the metric (never in a dry run). */
+function deletedMetric(table: RetentionTable, dryRun: boolean): (rows: number) => void {
+  return (rows) => { if (!dryRun && rows > 0) retentionRowsDeletedTotal.inc({ table, source: 'purge' }, rows); };
+}
+
+/** A failed step: counted on the metric. */
+function stepFailed(step: RetentionStep): void {
+  retentionStepFailuresTotal.inc({ step });
+}
+
 export interface RetentionPurgeReport {
   dry_run: boolean;
-  /** `AGENCY_RETENTION_DAYS`, or null when unset (no row purge ran). */
-  retention_days: number | null;
-  /** Row cutoff ISO, or null when `retention_days` is null. */
-  cutoff: string | null;
+  /** The deployment's retention period: `AGENCY_RETENTION_DAYS`, default 180 (SEC100). */
+  retention_days: number;
+  /** The deployment's row cutoff, ISO. */
+  cutoff: string;
+  /** Tenants with their own retention period this run: tenant id → days as applied, never under the floor (SEC100, SEC100a). */
+  tenant_periods: Record<string, number>;
+  /**
+   * Tenants whose saved period is under `RETENTION_MIN_DAYS` (saved before the floor was raised):
+   * this run used the floor for them (SEC100a). A super-admin re-saves or clears each.
+   */
+  tenant_periods_raised: string[];
+  /** Tenants whose row walk failed this run (the others still ran; the next run carries on). */
+  tenants_failed: number;
+  /** The first such failure's message, when there was one. */
+  tenant_error?: string;
   started_at: string;
   finished_at: string;
   duration_ms: number;
-  /** Rows deleted per table (rows that would be deleted, in dry-run mode). */
+  /**
+   * Rows deleted per table (rows that would be deleted, in dry-run mode): the per-tenant walk's
+   * (`retention-tenant-rows.ts`) and the roster uploads' (`agency_ingest_jobs`).
+   */
   tables: Record<string, number>;
+  /** Roster upload files deleted from the bucket (that would be, in dry-run mode). */
+  roster_files_deleted: number;
+  /** Roster upload files that could not be deleted this run: their import rows stay for the next. */
+  roster_files_failed: number;
+  /**
+   * Roster files no import names, past their grace (SEC103a: an upload whose wizard was closed
+   * before an import was started, an export a job never named), deleted (that would be, in dry-run mode).
+   */
+  abandoned_uploads_deleted: number;
+  /** Such files the bucket refused this run: the next run retries them. */
+  abandoned_uploads_failed: number;
+  /** Why the abandoned-uploads step failed this run (the listing, the database), when it did. */
+  abandoned_uploads_error?: string;
   /**
    * Agency transcripts nulled by the transcript-window step: `conversation_log` and
    * `transcript_meta` cleared on agency_calls older than
@@ -141,8 +190,8 @@ export interface RetentionPurgeReport {
    */
   unrequested_recordings_error?: string;
   /**
-   * Inbound voicemails past the row cutoff: their objects deleted from the bucket and their
-   * calls' `voicemail_key` cleared (that would be, in dry-run mode). 0 with the window unset.
+   * Inbound voicemails past their tenant's cutoff: their objects deleted from the bucket and their
+   * calls' `voicemail_key` cleared (that would be, in dry-run mode).
    */
   inbound_voicemails_deleted: number;
   /** Inbound voicemails whose object could not be deleted this run: their rows keep the key for the next. */
@@ -159,7 +208,7 @@ export interface RetentionPurgeReport {
    * (that would be, in dry-run mode). On a failed step, the batches committed before it.
    */
   action_runs_deleted: number;
-  /** The run log's window this run used: {@link actionRunRetentionDays}. */
+  /** The run log's own window this run used: {@link actionRunRetentionDays} (a tenant's shorter period wins for it). */
   action_run_retention_days: number;
   /** Why the run-log step failed this run, when it did; the other steps still ran. */
   action_runs_error?: string;
@@ -167,11 +216,11 @@ export interface RetentionPurgeReport {
   integration_events_deleted: number;
   /** Why that step failed this run, when it did; the other steps still ran. */
   integration_events_error?: string;
-  /** Talking style readings deleted with their calls (TS26): on the row window; 0 with it unset. */
+  /** Talking style readings past their tenant's period (TS26); readings deleted with their calls are in `tables`. */
   call_styles_deleted: number;
   /** Why the readings step failed this run, when it did; the other steps still ran. */
   call_styles_error?: string;
-  /** Coaching plans past the row window after they closed, or after their review date (D14); 0 with it unset. */
+  /** Coaching plans past their tenant's period after they closed, or after their review date (D14). */
   coaching_plans_deleted: number;
   /** Why the plans step failed this run, when it did; the other steps still ran. */
   coaching_plans_error?: string;
@@ -191,9 +240,9 @@ export function isPurgeRunning(): boolean {
 }
 
 /**
- * Deletes agency call rows and their analysis jobs older than
- * `AGENCY_RETENTION_DAYS` and nulls agency transcripts older than
- * `AGENCY_TRANSCRIPT_RETENTION_DAYS`. Config tables are never touched.
+ * Deletes customer data past each tenant's retention period (SEC100, SEC103) and runs the
+ * fixed-window steps (recording links, supervisor messages, the run log, the receiver's events,
+ * transcripts). Config tables and the DNC list are never touched.
  *
  * Runs batched deletes to avoid long locks. Posts a summary to the Slack
  * webhook (RETENTION_SLACK_WEBHOOK_URL) when configured. Never throws except when a
@@ -207,20 +256,24 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
   purgeRunning = true;
 
   const dryRun = opts.dryRun ?? false;
-  const agencyRetentionDays = config.retention.agencyRetentionDays;
-  const cutoff = agencyRetentionDays === undefined
-    ? null
-    : new Date(Date.now() - agencyRetentionDays * 24 * 60 * 60 * 1000);
   const startedAt = new Date();
+  const defaultDays = config.retention.agencyRetentionDays;
 
   const report: RetentionPurgeReport = {
     dry_run: dryRun,
-    retention_days: agencyRetentionDays ?? null,
-    cutoff: cutoff?.toISOString() ?? null,
+    retention_days: defaultDays,
+    cutoff: new Date(startedAt.getTime() - defaultDays * 24 * 60 * 60 * 1000).toISOString(),
+    tenant_periods: {},
+    tenant_periods_raised: [],
+    tenants_failed: 0,
     started_at: startedAt.toISOString(),
     finished_at: '',
     duration_ms: 0,
     tables: {},
+    roster_files_deleted: 0,
+    roster_files_failed: 0,
+    abandoned_uploads_deleted: 0,
+    abandoned_uploads_failed: 0,
     agency_transcripts_nulled: 0,
     unrequested_recordings_cleared: 0,
     inbound_voicemails_deleted: 0,
@@ -239,35 +292,57 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
   );
 
   try {
-    if (cutoff) {
-      // Talking style readings first, so none outlives its call (TS26). Their own step: a failure
-      // is logged and reported, the call rows still go, and the next run takes what is left.
-      try {
-        await purgeTarget(CALL_STYLE_TARGET, cutoff, dryRun, (rows) => { report.call_styles_deleted += rows; });
-      } catch (err: any) {
-        report.call_styles_error = err?.message ?? String(err);
-        log.error({ err, deleted: report.call_styles_deleted },
-          'Deleting talking style readings past the row window failed — the other retention steps still run; the next run carries on');
-      }
-      for (const target of PURGE_TARGETS) {
-        const reportKey = target.table;
-        let total = 0;
-        await purgeTarget(target, cutoff, dryRun, (rows) => { total += rows; });
-        report.tables[reportKey] = total;
-        if (!dryRun) log.info({ table: target.table, reportKey, deleted: total }, 'Table purged');
-      }
+    const periods = await loadRetentionPeriods(defaultDays, config.retention.minDays);
+    report.cutoff = periods.defaultCutoff.toISOString();
+    report.tenant_periods = Object.fromEntries(periods.overrides);
+    report.tenant_periods_raised = [...periods.raisedToFloor];
+    if (periods.raisedToFloor.length > 0) {
+      log.warn({ tenantIds: periods.raisedToFloor, minDays: config.retention.minDays },
+        'Tenants whose own retention period is under RETENTION_MIN_DAYS are kept for the floor instead — re-save or clear their period');
     }
 
-    // Coaching plans (D14): the row window after they closed, or after the review date when never
-    // closed. Their own step, as the readings'.
-    if (cutoff) {
+    // Talking style readings first, so none outlives its call (TS26). Their own step: a failure
+    // is logged and reported, the call rows still go, and the next run takes what is left.
+    try {
+      await purgeTarget(CALL_STYLE_TARGET, acrossTenants(periods), dryRun, (rows) => {
+        report.call_styles_deleted += rows;
+        deletedMetric('agency_call_style', dryRun)(rows);
+      });
+    } catch (err: any) {
+      report.call_styles_error = err?.message ?? String(err);
+      stepFailed('call_styles');
+      log.error({ err, deleted: report.call_styles_deleted },
+        'Deleting talking style readings past the retention period failed — the other retention steps still run; the next run carries on');
+    }
+
+    // Each tenant's customer rows on its own period (SEC103). A tenant's failure is its own.
+    for (const tenantId of await listTenantIds()) {
       try {
-        await purgeTarget(COACHING_PLANS_TARGET, cutoff, dryRun, (rows) => { report.coaching_plans_deleted += rows; });
+        await purgeTenantRows(tenantId, periods.cutoffFor(tenantId), dryRun, (table, rows) => {
+          report.tables[table] = (report.tables[table] ?? 0) + rows;
+        });
       } catch (err: any) {
-        report.coaching_plans_error = err?.message ?? String(err);
-        log.error({ err, deleted: report.coaching_plans_deleted },
-          'Deleting coaching plans past the row window failed — the other retention steps still run; the next run carries on');
+        report.tenants_failed += 1;
+        report.tenant_error ??= err?.message ?? String(err);
+        stepFailed('tenant');
+        log.error({ err, tenantId },
+          'Deleting a tenant\'s customer data past its retention period failed — the other tenants still run; the next run carries on');
       }
+    }
+    if (!dryRun) log.info({ tables: report.tables, tenantsFailed: report.tenants_failed }, 'Customer data past the retention period deleted');
+
+    // Coaching plans (D14): the period after they closed, or after the review date when never
+    // closed. Their own step, as the readings'.
+    try {
+      await purgeTarget(COACHING_PLANS_TARGET, acrossTenants(periods), dryRun, (rows) => {
+        report.coaching_plans_deleted += rows;
+        deletedMetric('agency_coaching_plans', dryRun)(rows);
+      });
+    } catch (err: any) {
+      report.coaching_plans_error = err?.message ?? String(err);
+      stepFailed('coaching_plans');
+      log.error({ err, deleted: report.coaching_plans_deleted },
+        'Deleting coaching plans past the retention period failed — the other retention steps still run; the next run carries on');
     }
 
     // Recordings a call did not ask for (RC5): every run, any age, before the windows below. Its
@@ -277,6 +352,7 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
       await purgeUnrequestedRecordings(dryRun, report);
     } catch (err: any) {
       report.unrequested_recordings_error = err?.message ?? String(err);
+      stepFailed('unrequested_recordings');
       log.error({ err, recordingsCleared: report.unrequested_recordings_cleared },
         'Clearing recording links on calls that did not ask for one failed — the other retention steps still run; the next run carries on');
     }
@@ -287,46 +363,77 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
       await purgeSupervisorMessages(dryRun, report);
     } catch (err: any) {
       report.supervisor_messages_error = err?.message ?? String(err);
+      stepFailed('supervisor_messages');
       log.error({ err, messagesDeleted: report.supervisor_messages_deleted },
         'Deleting supervisor messages past their 90 days failed — the other retention steps still run; the next run carries on');
     }
 
-    // The automation run log (MV39): every run, whatever the windows; its failure is its own.
+    // The automation run log (MV39): every run; its own window or the tenant's period, whichever
+    // is shorter. Its failure is its own.
     try {
-      await purgeActionRuns(dryRun, report);
+      await purgeActionRuns(dryRun, report, periods);
     } catch (err: any) {
       report.action_runs_error = err?.message ?? String(err);
+      stepFailed('action_runs');
       log.error({ err, runsDeleted: report.action_runs_deleted },
         'Deleting finished automation runs past their retention failed — the other retention steps still run; the next run carries on');
     }
 
     // The webhook receiver's de-dup rows (MV114): every run, a fixed window; its failure is its own.
     try {
-      await purgeTarget(INTEGRATION_EVENTS_TARGET, new Date(Date.now() - INTEGRATION_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000), dryRun,
+      await purgeTarget(INTEGRATION_EVENTS_TARGET, [new Date(Date.now() - INTEGRATION_EVENT_RETENTION_DAYS * 24 * 60 * 60 * 1000)], dryRun,
         (rows) => { report.integration_events_deleted += rows; });
     } catch (err: any) {
       report.integration_events_error = err?.message ?? String(err);
+      stepFailed('integration_events');
       log.error({ err, eventsDeleted: report.integration_events_deleted },
         'Deleting MagickVoice event rows past their 30 days failed — the other retention steps still run; the next run carries on');
     }
 
     // Transcript window: null conversation_log + transcript_meta on agency_calls
     // older than the (shorter) transcript-retention window, leaving call_analysis +
-    // the row intact until the row cutoff above handles agency_calls.
+    // the row intact until the tenant's period handles agency_calls.
     const transcriptDays = config.retention.agencyTranscriptRetentionDays;
     if (transcriptDays !== undefined) {
       report.agency_transcripts_nulled = await purgeAgencyTranscripts(dryRun, transcriptDays);
     }
 
-    // Last: the one step that depends on the bucket, so an object store that is down (or not
+    // Last: the steps that depend on the bucket, so an object store that is down (or not
     // configured) never holds back the database steps above.
-    if (cutoff) {
-      const voicemails = await purgeInboundVoicemails(dryRun, cutoff);
-      report.inbound_voicemails_deleted = voicemails.deleted;
-      report.inbound_voicemails_failed = voicemails.failed;
+    const voicemails = await purgeInboundVoicemails(dryRun, periods);
+    report.inbound_voicemails_deleted = voicemails.deleted;
+    report.inbound_voicemails_failed = voicemails.failed;
+    if (voicemails.failed > 0) stepFailed('voicemails');
+
+    try {
+      await purgeRosterFiles(dryRun, periods, report);
+    } catch (err: any) {
+      stepFailed('roster_files');
+      log.error({ err, filesDeleted: report.roster_files_deleted },
+        'Deleting roster uploads past the retention period failed — the next run carries on');
+    }
+    if (report.roster_files_failed > 0) stepFailed('roster_files');
+
+    // After the imports' own files: roster files no import names, past their grace (SEC103a).
+    // Its failure is its own, counted on the roster files' step.
+    if (!dryRun && !isStorageConfigured()) {
+      log.warn('No bucket is configured — roster files no import names are left for a run that can delete them');
+    } else {
+      try {
+        const swept = await purgeAbandonedRosterUploads(periods, dryRun);
+        report.abandoned_uploads_deleted = swept.deleted;
+        report.abandoned_uploads_failed = swept.failed;
+        if (swept.failed > 0) stepFailed('roster_files');
+      } catch (err: any) {
+        report.abandoned_uploads_error = err?.message ?? String(err);
+        stepFailed('roster_files');
+        log.error({ err },
+          'Deleting roster files no import names failed — the other retention steps still ran; the next run carries on');
+      }
     }
   } catch (err: any) {
     report.error = err?.message ?? String(err);
+    stepFailed('run');
     log.error({ err, report }, 'Retention purge failed');
   } finally {
     purgeRunning = false;
@@ -471,7 +578,7 @@ export const DELETE_OLD_SUPERVISOR_MESSAGES_SQL = `WITH old_messages AS MATERIAL
        )
        DELETE FROM agency_supervisor_messages m USING old_messages WHERE m.id = old_messages.id`;
 
-/** The messages step's target: its own table and cutoff, outside {@link PURGE_TARGETS}' window. */
+/** The messages step's target: its own table and fixed 90-day cutoff, outside the retention periods. */
 const SUPERVISOR_MESSAGES_TARGET: PurgeTarget = {
   table: 'agency_supervisor_messages',
   countSql: 'SELECT count(*)::int AS n FROM agency_supervisor_messages WHERE sent_at < $1',
@@ -486,7 +593,7 @@ const SUPERVISOR_MESSAGES_TARGET: PurgeTarget = {
  */
 async function purgeSupervisorMessages(dryRun: boolean, report: RetentionPurgeReport): Promise<void> {
   const cutoff = new Date(Date.now() - AGENCY_SUPERVISOR_MESSAGE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
-  await purgeTarget(SUPERVISOR_MESSAGES_TARGET, cutoff, dryRun, (rows) => { report.supervisor_messages_deleted += rows; });
+  await purgeTarget(SUPERVISOR_MESSAGES_TARGET, [cutoff], dryRun, (rows) => { report.supervisor_messages_deleted += rows; });
   if (dryRun) return;
   if (report.supervisor_messages_deleted > 0) {
     log.info({ messagesDeleted: report.supervisor_messages_deleted }, 'Supervisor messages past their 90 days deleted');
@@ -494,23 +601,25 @@ async function purgeSupervisorMessages(dryRun: boolean, report: RetentionPurgeRe
 }
 
 /**
- * One batch of the talking style readings step (TS26): $1 = the row cutoff, $2 = batch size. A
- * reading goes with its call: `call_started_at` is the call's `created_at`, so the same cutoff on the
- * same instant takes both. Picked `MATERIALIZED … FOR UPDATE SKIP LOCKED` as the messages step's, on
- * `idx_agency_call_style_started` (`call_started_at`, 0090): each batch reads only the rows past the
- * window, never the whole table (it grows by every tenant's daily cap, and a row lives as long as its
- * call). The integration suite holds the plan.
+ * One batch of the talking style readings step (TS26): {@link acrossTenants}' parameters, then `$5`
+ * the batch size. A reading goes with its call: `call_started_at` is the call's `created_at`, so the
+ * same tenant cutoff on the same instant takes both (and the per-tenant walk deletes a call's reading
+ * in the statement that deletes the call). Picked `MATERIALIZED … FOR UPDATE SKIP LOCKED` as the
+ * messages step's, on `idx_agency_call_style_started` (`call_started_at`, 0090), bounded by `$1`, the
+ * latest cutoff of any tenant: each batch reads only the rows past a period, never the whole table.
+ * The integration suite holds the plan.
  */
 export const DELETE_OLD_CALL_STYLES_SQL = `WITH old_styles AS MATERIALIZED (
-         SELECT call_id FROM agency_call_style
-          WHERE call_started_at < $1
-          LIMIT $2
+         SELECT call_id FROM agency_call_style x
+          WHERE x.call_started_at < $1 AND ${tenantCutoff('x', 'call_started_at')}
+          LIMIT $5
           FOR UPDATE SKIP LOCKED
        )
        DELETE FROM agency_call_style s USING old_styles WHERE s.call_id = old_styles.call_id`;
 
 /** The dry run's count of the readings step, on the same index. */
-export const CALL_STYLE_COUNT_SQL = 'SELECT count(*)::int AS n FROM agency_call_style WHERE call_started_at < $1';
+export const CALL_STYLE_COUNT_SQL = `SELECT count(*)::int AS n FROM agency_call_style x
+  WHERE x.call_started_at < $1 AND ${tenantCutoff('x', 'call_started_at')}`;
 
 const CALL_STYLE_TARGET: PurgeTarget = {
   table: 'agency_call_style',
@@ -518,24 +627,31 @@ const CALL_STYLE_TARGET: PurgeTarget = {
   deleteSql: DELETE_OLD_CALL_STYLES_SQL,
 };
 
-/**
- * A coaching plan past its retention (D14, TS28): closed before the cutoff, or never closed and its
- * review date (a local date) before the cutoff's UTC date.
- */
-const PLAN_EXPIRED_SQL = `(closed_at < $1 OR (closed_at IS NULL AND review_on < ($1::timestamptz AT TIME ZONE 'UTC')::date))`;
+/** The tenant's cutoff for a plan row `x` ({@link acrossTenants}' `$2`…`$4`). */
+const PLAN_CUTOFF = `COALESCE(
+           (SELECT o.cutoff FROM unnest($2::uuid[], $3::timestamptz[]) AS o(tenant_id, cutoff) WHERE o.tenant_id = x.tenant_id),
+           $4::timestamptz)`;
 
-/** One batch of the plans step: $1 = the row cutoff, $2 = batch size. A small table: a few plans per agent. */
+/**
+ * A coaching plan past its retention (D14, TS28): closed before its tenant's cutoff, or never
+ * closed and its review date (a local date) before that cutoff's UTC date. `$1` is unused by the
+ * predicate but kept so every across-tenants target takes the same parameters.
+ */
+const PLAN_EXPIRED_SQL = `($1::timestamptz IS NOT NULL AND (x.closed_at < ${PLAN_CUTOFF}
+          OR (x.closed_at IS NULL AND x.review_on < (${PLAN_CUTOFF} AT TIME ZONE 'UTC')::date)))`;
+
+/** One batch of the plans step: {@link acrossTenants}' parameters, `$5` batch size. A small table: a few plans per agent. */
 export const DELETE_OLD_COACHING_PLANS_SQL = `WITH old_plans AS MATERIALIZED (
-         SELECT id FROM agency_coaching_plans
+         SELECT id FROM agency_coaching_plans x
           WHERE ${PLAN_EXPIRED_SQL}
-          LIMIT $2
+          LIMIT $5
           FOR UPDATE SKIP LOCKED
        )
        DELETE FROM agency_coaching_plans p USING old_plans WHERE p.id = old_plans.id`;
 
 const COACHING_PLANS_TARGET: PurgeTarget = {
   table: 'agency_coaching_plans',
-  countSql: `SELECT count(*)::int AS n FROM agency_coaching_plans WHERE ${PLAN_EXPIRED_SQL}`,
+  countSql: `SELECT count(*)::int AS n FROM agency_coaching_plans x WHERE ${PLAN_EXPIRED_SQL}`,
   deleteSql: DELETE_OLD_COACHING_PLANS_SQL,
 };
 
@@ -543,44 +659,48 @@ const COACHING_PLANS_TARGET: PurgeTarget = {
 const FINISHED_RUN_STATUSES_SQL = `('sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled')`;
 
 /**
- * One batch of the run-log step (MV39): $1 = cutoff, $2 = batch size. Finished runs by when they
- * finished, on `idx_agency_action_runs_finished` (0080), picked `MATERIALIZED … FOR UPDATE SKIP
+ * One batch of the run-log step (MV39): {@link acrossTenants}' parameters (each period capped at the
+ * run log's own window), `$5` batch size. Finished runs by when they finished, on
+ * `idx_agency_action_runs_finished` (0080), bounded by `$1`, picked `MATERIALIZED … FOR UPDATE SKIP
  * LOCKED` as the messages step's.
  */
 export const DELETE_OLD_ACTION_RUNS_SQL = `WITH old_runs AS MATERIALIZED (
-         SELECT id FROM agency_action_runs
-          WHERE status IN ${FINISHED_RUN_STATUSES_SQL} AND finished_at < $1
-          ORDER BY finished_at
-          LIMIT $2
+         SELECT id FROM agency_action_runs x
+          WHERE x.status IN ${FINISHED_RUN_STATUSES_SQL} AND x.finished_at < $1
+            AND ${tenantCutoff('x', 'finished_at')}
+          ORDER BY x.finished_at
+          LIMIT $5
           FOR UPDATE SKIP LOCKED
        )
        DELETE FROM agency_action_runs r USING old_runs WHERE r.id = old_runs.id`;
 
 const ACTION_RUNS_TARGET: PurgeTarget = {
   table: 'agency_action_runs',
-  countSql: `SELECT count(*)::int AS n FROM agency_action_runs WHERE status IN ${FINISHED_RUN_STATUSES_SQL} AND finished_at < $1`,
+  countSql: `SELECT count(*)::int AS n FROM agency_action_runs x
+    WHERE x.status IN ${FINISHED_RUN_STATUSES_SQL} AND x.finished_at < $1 AND ${tenantCutoff('x', 'finished_at')}`,
   deleteSql: DELETE_OLD_ACTION_RUNS_SQL,
 };
 
 /**
- * How many days a finished automation run is kept (MV39): the run log's own window
- * (`AGENCY_ACTION_RUN_RETENTION_DAYS`, default 90) or the call-data window
+ * How many days a finished automation run is kept at most (MV39): the run log's own window
+ * (`AGENCY_ACTION_RUN_RETENTION_DAYS`, default 90) or the deployment's retention period
  * (`AGENCY_RETENTION_DAYS`), whichever is smaller. A run's payload is the message as sent: the
- * customer's number and roster fields, which are call data and go when the call goes. With the
- * call-data window unset (calls are kept), the run log's own window alone.
+ * customer's number and roster fields, which are call data and go when the call goes. A tenant
+ * whose own period is shorter has its runs go at that period (`purgeActionRuns`).
  */
-export function actionRunRetentionDays(retention: { agencyActionRunRetentionDays: number; agencyRetentionDays?: number }): number {
-  const own = retention.agencyActionRunRetentionDays;
-  return retention.agencyRetentionDays === undefined ? own : Math.min(own, retention.agencyRetentionDays);
+export function actionRunRetentionDays(retention: { agencyActionRunRetentionDays: number; agencyRetentionDays: number }): number {
+  return Math.min(retention.agencyActionRunRetentionDays, retention.agencyRetentionDays);
 }
 
-/** The run-log step (MV39): finished runs past {@link actionRunRetentionDays} deleted, in batches. */
-async function purgeActionRuns(dryRun: boolean, report: RetentionPurgeReport): Promise<void> {
-  const days = report.action_run_retention_days;
-  const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-  await purgeTarget(ACTION_RUNS_TARGET, cutoff, dryRun, (rows) => { report.action_runs_deleted += rows; });
+/** The run-log step (MV39): finished runs past their window (the run log's, or the tenant's shorter period) deleted, in batches. */
+async function purgeActionRuns(dryRun: boolean, report: RetentionPurgeReport, periods: RetentionPeriods): Promise<void> {
+  const days = config.retention.agencyActionRunRetentionDays;
+  await purgeTarget(ACTION_RUNS_TARGET, acrossTenants(periods, days), dryRun, (rows) => {
+    report.action_runs_deleted += rows;
+    deletedMetric('agency_action_runs', dryRun)(rows);
+  });
   if (!dryRun && report.action_runs_deleted > 0) {
-    log.info({ runsDeleted: report.action_runs_deleted, days }, 'Finished automation runs past their retention deleted');
+    log.info({ runsDeleted: report.action_runs_deleted, days: report.action_run_retention_days }, 'Finished automation runs past their retention deleted');
   }
 }
 
@@ -608,21 +728,22 @@ const INTEGRATION_EVENTS_TARGET: PurgeTarget = {
 const VOICEMAIL_BATCH_SIZE = 200;
 
 /**
- * Inbound voicemails on the call-data window (docs/inbound.md §7): for every call that arrived
- * before `cutoff` and still names a voicemail, the object is deleted from the bucket, THEN the
+ * Inbound voicemails on each tenant's retention period (docs/inbound.md §7, SEC103): for every call
+ * that arrived before its tenant's cutoff and still names a voicemail, the object is deleted from the bucket, THEN the
  * row forgets it (only while it still names that key), so an object is never orphaned by a
  * cleared row. A delete that fails leaves its row naming the object for the next run and is
  * counted in `failed`; the rest go on (a keyset walk, so a failing row is not read again in this
  * run). With no bucket configured nothing can be deleted: the step is skipped with a warning and
  * the rows keep their keys. In dry-run mode it counts.
  */
-async function purgeInboundVoicemails(dryRun: boolean, cutoff: Date): Promise<{ deleted: number; failed: number }> {
+async function purgeInboundVoicemails(dryRun: boolean, periods: RetentionPeriods): Promise<{ deleted: number; failed: number }> {
   const pool = getPool();
+  const [bound, ids, cutoffs, fallback] = acrossTenants(periods);
   if (dryRun) {
     const result = await pool.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM agency_inbound_calls
-        WHERE voicemail_key IS NOT NULL AND arrived_at < $1`,
-      [cutoff],
+      `SELECT count(*)::int AS n FROM agency_inbound_calls x
+        WHERE x.voicemail_key IS NOT NULL AND x.arrived_at < $1 AND ${tenantCutoff('x', 'arrived_at')}`,
+      [bound, ids, cutoffs, fallback],
     );
     return { deleted: result.rows[0]?.n ?? 0, failed: 0 };
   }
@@ -635,12 +756,12 @@ async function purgeInboundVoicemails(dryRun: boolean, cutoff: Date): Promise<{ 
   let after = null as { arrivedAt: Date; id: string } | null;
   for (;;) {
     const { rows }: { rows: Array<{ id: string; voicemail_key: string; arrived_at: Date }> } = await pool.query(
-      `SELECT id, voicemail_key, arrived_at FROM agency_inbound_calls
-        WHERE voicemail_key IS NOT NULL AND arrived_at < $1
-          AND ($3::timestamptz IS NULL OR (arrived_at, id) > ($3::timestamptz, $4::uuid))
-        ORDER BY arrived_at, id
-        LIMIT $2`,
-      [cutoff, VOICEMAIL_BATCH_SIZE, after?.arrivedAt ?? null, after?.id ?? null],
+      `SELECT x.id, x.voicemail_key, x.arrived_at FROM agency_inbound_calls x
+        WHERE x.voicemail_key IS NOT NULL AND x.arrived_at < $1 AND ${tenantCutoff('x', 'arrived_at')}
+          AND ($6::timestamptz IS NULL OR (x.arrived_at, x.id) > ($6::timestamptz, $7::uuid))
+        ORDER BY x.arrived_at, x.id
+        LIMIT $5`,
+      [bound, ids, cutoffs, fallback, VOICEMAIL_BATCH_SIZE, after?.arrivedAt ?? null, after?.id ?? null],
     );
     for (const row of rows) {
       try {
@@ -651,6 +772,7 @@ async function purgeInboundVoicemails(dryRun: boolean, cutoff: Date): Promise<{ 
           [row.id, row.voicemail_key],
         );
         deleted += cleared.rowCount ?? 0;
+        if ((cleared.rowCount ?? 0) > 0) retentionRowsDeletedTotal.inc({ table: 'inbound_voicemails', source: 'purge' });
       } catch (err) {
         failed++;
         log.warn({ err, inboundCallId: row.id }, 'Could not delete an inbound voicemail — the next run retries it');
@@ -662,6 +784,68 @@ async function purgeInboundVoicemails(dryRun: boolean, cutoff: Date): Promise<{ 
   }
   if (deleted > 0 || failed > 0) log.info({ voicemailsDeleted: deleted, voicemailsFailed: failed }, 'Inbound voicemails deleted (retention window)');
   return { deleted, failed };
+}
+
+/** Roster imports whose files are deleted per batch: each is up to three object deletes. */
+const ROSTER_BATCH_SIZE = 100;
+
+/**
+ * Roster uploads on each tenant's retention period (SEC103): an import that finished (completed,
+ * failed or cancelled) before its tenant's cutoff has its files deleted from the bucket (the
+ * upload, the rejected rows, the skipped rows), THEN its row (which holds a sample of the rejected
+ * rows) is deleted. A file that cannot be deleted keeps its row for the next run and is counted in
+ * `roster_files_failed`. With no bucket configured the step is skipped with a warning. Walks
+ * `idx_agency_ingest_jobs_tenant` (tenant_id, created_at DESC) per tenant. In dry-run mode it counts.
+ */
+async function purgeRosterFiles(dryRun: boolean, periods: RetentionPeriods, report: RetentionPurgeReport): Promise<void> {
+  const pool = getPool();
+  const finishedBefore = `tenant_id = $1::uuid AND status IN ('completed', 'failed', 'cancelled')
+          AND created_at < $2::timestamptz AND COALESCE(finished_at, updated_at) < $2::timestamptz`;
+  if (!dryRun && !isStorageConfigured()) {
+    log.warn('No bucket is configured — roster uploads past the retention period are left for a run that can delete them');
+    return;
+  }
+  for (const tenantId of await listTenantIds()) {
+    const cutoff = periods.cutoffFor(tenantId);
+    if (dryRun) {
+      const { rows: [c] } = await pool.query<{ n: number; files: number }>(
+        `SELECT count(*)::int AS n,
+                (count(*) + count(rejected_s3_key) + count(skipped_s3_key))::int AS files
+           FROM agency_ingest_jobs WHERE ${finishedBefore}`, [tenantId, cutoff]);
+      if (c && c.n > 0) report.tables['agency_ingest_jobs'] = (report.tables['agency_ingest_jobs'] ?? 0) + c.n;
+      report.roster_files_deleted += c?.files ?? 0;
+      continue;
+    }
+    let after = null as { createdAt: string; id: string } | null;
+    for (;;) {
+      // `created_at` as text: a JS Date drops the microseconds and the keyset would skip rows.
+      const { rows }: { rows: Array<{ id: string; created_at: string; s3_key: string; rejected_s3_key: string | null; skipped_s3_key: string | null }> } =
+        await pool.query(
+          `SELECT id, created_at::text AS created_at, s3_key, rejected_s3_key, skipped_s3_key FROM agency_ingest_jobs
+            WHERE ${finishedBefore}
+              AND ($3::timestamptz IS NULL OR (created_at, id) < ($3::timestamptz, $4::uuid))
+            ORDER BY created_at DESC, id DESC
+            LIMIT $5`,
+          [tenantId, cutoff, after?.createdAt ?? null, after?.id ?? null, ROSTER_BATCH_SIZE],
+        );
+      for (const job of rows) {
+        const keys = [job.s3_key, job.rejected_s3_key, job.skipped_s3_key].filter((k): k is string => !!k);
+        try {
+          for (const key of keys) await deleteFile(key);
+          report.roster_files_deleted += keys.length;
+          retentionRowsDeletedTotal.inc({ table: 'agency_ingest_jobs', source: 'purge' });
+          const gone = await pool.query('DELETE FROM agency_ingest_jobs WHERE id = $1::uuid', [job.id]);
+          if ((gone.rowCount ?? 0) > 0) report.tables['agency_ingest_jobs'] = (report.tables['agency_ingest_jobs'] ?? 0) + 1;
+        } catch (err) {
+          report.roster_files_failed += 1;
+          log.warn({ err, tenantId, ingestJobId: job.id }, 'Could not delete a roster upload past the retention period — the next run retries it');
+        }
+      }
+      const last = rows.at(-1);
+      if (!last || rows.length < ROSTER_BATCH_SIZE) break;
+      after = { createdAt: last.created_at, id: last.id };
+    }
+  }
 }
 
 /** Posts the run summary to the configured Slack incoming webhook. Best-effort. */
@@ -677,6 +861,9 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
   const title = report.error
     ? ':rotating_light: Retention purge FAILED'
     : report.unrequested_recordings_error || report.supervisor_messages_error || report.action_runs_error || report.integration_events_error
+      || report.call_styles_error || report.coaching_plans_error || report.tenants_failed > 0
+      || report.inbound_voicemails_failed > 0 || report.roster_files_failed > 0
+      || report.abandoned_uploads_failed > 0 || report.abandoned_uploads_error
       ? ':warning: Retention purge complete, one step failed'
       : report.dry_run
         ? ':mag: Retention purge — dry run'
@@ -684,7 +871,16 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
 
   const text = [
     `*${title}*`,
-    `Environment: \`${config.server.env}\` · Retention: ${report.retention_days ?? 'unset'} days · Cutoff: ${report.cutoff ?? 'n/a'}`,
+    `Environment: \`${config.server.env}\` · Retention: ${report.retention_days} days · Cutoff: ${report.cutoff}`,
+    Object.keys(report.tenant_periods).length > 0
+      ? `Tenants with their own period: ${Object.keys(report.tenant_periods).length.toLocaleString()}`
+      : null,
+    report.tenant_periods_raised.length > 0
+      ? `Tenants whose own period is under RETENTION_MIN_DAYS, kept for the floor instead: ${report.tenant_periods_raised.length.toLocaleString()}`
+      : null,
+    report.tenants_failed > 0
+      ? `tenants whose rows FAILED (the others ran; the next run carries on): ${report.tenants_failed.toLocaleString()} — ${report.tenant_error ?? ''}`
+      : null,
     requestedBy ? `Triggered by: ${requestedBy}` : null,
     report.error ? `Error: ${report.error}` : null,
     `Rows ${report.dry_run ? 'matched' : 'deleted'} (${totalRows.toLocaleString()} total):`,
@@ -709,6 +905,17 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     `inbound voicemails ${report.dry_run ? 'matched' : 'deleted'}: ${report.inbound_voicemails_deleted.toLocaleString()}`,
     report.inbound_voicemails_failed > 0
       ? `inbound voicemails not deleted (retried next run): ${report.inbound_voicemails_failed.toLocaleString()}`
+      : null,
+    `roster upload files ${report.dry_run ? 'matched' : 'deleted'}: ${report.roster_files_deleted.toLocaleString()}`,
+    report.roster_files_failed > 0
+      ? `roster uploads not deleted (retried next run): ${report.roster_files_failed.toLocaleString()}`
+      : null,
+    `roster files no import names, past ${ABANDONED_UPLOAD_GRACE_DAYS} days, ${report.dry_run ? 'matched' : 'deleted'}: ${report.abandoned_uploads_deleted.toLocaleString()}`,
+    report.abandoned_uploads_failed > 0
+      ? `roster files no import names not deleted (retried next run): ${report.abandoned_uploads_failed.toLocaleString()}`
+      : null,
+    report.abandoned_uploads_error
+      ? `roster files no import names step FAILED (the other steps ran; the next run carries on): ${report.abandoned_uploads_error}`
       : null,
     `talking style readings ${report.dry_run ? 'matched' : 'deleted'}: ${report.call_styles_deleted.toLocaleString()}`,
     report.call_styles_error

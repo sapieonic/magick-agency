@@ -15,7 +15,7 @@
  * running campaigns. The hook is registered by the agency area (`setTenantHoldHook`); this module
  * imports nothing from it.
  */
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import type { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
@@ -26,7 +26,7 @@ import type { TenantAccessLevel } from '@magick-agency/contracts/api/platform/te
 import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
 import { canonicalUuidOrNull } from '../utils/uuid.js';
 import type { PlatformCreateAuditLogInput } from '../audit/platform/audit-logger.js';
-import { recordSuperAdminAudit } from '../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../audit/super-admin-audit.js';
 import {
   TenantNotFoundError,
   stateFromRow,
@@ -224,7 +224,8 @@ export class TenantAccessService {
 
   /**
    * Put the account on hold, or change the hold's text (TA11). Throws `TenantNotFoundError` for
-   * an unknown or deleted tenant. Order pinned: transaction, super-admin audit, apply, hold hook.
+   * an unknown or deleted tenant. Order pinned: transaction (with both audit rows: the platform
+   * row and, SEC105, the super-admin row), apply, hold hook.
    */
   async set(input: SetTenantAccessInput, actor: TenantAccessActor): Promise<SetTenantAccessResult> {
     const tenantId = canonicalTenantId(input.tenantId);
@@ -243,13 +244,12 @@ export class TenantAccessService {
       const after = stateFromRow(row);
       const prev = before ? stateFromRow(before) : null;
       await auditRepository.insertBatch([platformAuditRow(tenantId, prev, after)], client);
+      await recordAccessAudit(client, 'tenant_access_set', tenantId, actor, {
+        before: prev ? auditSnapshot(prev) : null,
+        after: auditSnapshot(after),
+      });
       return { previous: prev, state: after };
     }, { pool: this.deps.pool });
-
-    recordAccessAudit('tenant_access_set', tenantId, actor, {
-      before: previous ? auditSnapshot(previous) : null,
-      after: auditSnapshot(state),
-    });
 
     this.apply(tenantId, state);
 
@@ -276,38 +276,41 @@ export class TenantAccessService {
       await lockLiveTenant(client, tenantId);
       const row = await this.deps.repo.delete(client, tenantId);
       const prev = row ? stateFromRow(row) : null;
-      if (prev) await auditRepository.insertBatch([platformAuditRow(tenantId, prev, null)], client);
+      // An active tenant: nothing was restored, so no row of either kind says it was.
+      if (prev) {
+        await auditRepository.insertBatch([platformAuditRow(tenantId, prev, null)], client);
+        await recordAccessAudit(client, 'tenant_access_restored', tenantId, actor, {
+          before: auditSnapshot(prev),
+          internal_note: internalNote,
+        });
+      }
       return prev;
     }, { pool: this.deps.pool });
-
-    // An active tenant: nothing was restored, so no `tenant_access_restored` row says it was.
-    if (previous !== null) {
-      recordAccessAudit('tenant_access_restored', tenantId, actor, {
-        before: auditSnapshot(previous),
-        internal_note: internalNote,
-      });
-    }
 
     this.apply(tenantId, null);
     return { previous };
   }
 }
 
-/** The super-admin audit row of a hold change (fire-and-forget): `details` between the tenant id and who, from where. */
-function recordAccessAudit(
+/**
+ * The super-admin audit row of a hold change, in the change's own transaction (SEC105): the hold
+ * and its row commit together or not at all. `details` between the tenant id and who, from where.
+ */
+async function recordAccessAudit(
+  client: Pick<PoolClient, 'query'>,
   action: 'tenant_access_set' | 'tenant_access_restored',
   tenantId: string,
   actor: TenantAccessActor,
   details: Record<string, unknown>,
-): void {
-  void recordSuperAdminAudit({
+): Promise<void> {
+  await writeSuperAdminAudit({
     admin_id: actor.superAdminId,
     admin_email: actor.email,
     action,
     resource_type: 'tenant',
     resource_id: tenantId,
     details: { tenant_id: tenantId, ...details, ip: actor.ip, user_agent: actor.userAgent },
-  });
+  }, { client });
 }
 
 /** Lock the tenant row against a concurrent delete; throws `TenantNotFoundError` when it is gone or deleted. */

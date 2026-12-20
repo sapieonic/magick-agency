@@ -86,7 +86,7 @@ Three interfaces carry PD2, PD3 and the two modes. Names are proposals.
 | Dialling mode | Power or Predictive (PD1) | Power |
 | Most calls per free agent | The ceiling the brake never goes above | 2.0 (1.0–3.0) |
 | Target abandoned rate | What the brake aims for; kept below the pause limit so the brake acts first | 2% |
-| Pause limit (exists) | `abandonment_ceiling_pct`, the 24-hour guardrail | 3% |
+| Pause limit (exists) | `abandonment_ceiling_pct`, the 24-hour guardrail; at most the tenant's maximum, 10% unless a super admin raised it, and run at no more than it, the target kept under it (`docs/security.md` SEC17, SEC18) | 3% |
 | Fewest agents | Below this, dial 1:1 (PD9) | 10 |
 | When no agent is free | The no-agent action (PD2) and its clip | Static audio, required |
 | Answering-machine check | PD6, where the carrier declares it | Off |

@@ -11,6 +11,7 @@ import type {
   CustomerTimelinePage,
   CustomerTimelineRequest,
 } from '@magick-agency/contracts/api/agency/customer-history';
+import type { CustomerErasureRequest, CustomerErasureResponse } from '@magick-agency/contracts/api/agency/customer-erasure';
 
 /**
  * Customer history (`docs/customer-history.md`): search one phone number and read
@@ -42,6 +43,24 @@ export async function searchCustomers(
   return apiFetch<CustomerSearchResponse>(
     `${AGENCY_BASE}/customers/search`,
     { method: 'POST', body: JSON.stringify(request), ...(signal ? { signal } : {}) },
+    tenantId,
+    accountId,
+  );
+}
+
+/**
+ * "Erase this number" (docs/security.md SEC111): the search's number erased in the accounts where
+ * the caller manages the Do Not Call list, and put on it. A call in progress is a `409
+ * call_in_progress` (`ApiError`). Named by the search id, never the number (CH6).
+ */
+export async function eraseCustomerNumber(
+  request: CustomerErasureRequest,
+  tenantId?: string,
+  accountId?: string,
+): Promise<CustomerErasureResponse> {
+  return apiFetch<CustomerErasureResponse>(
+    `${AGENCY_BASE}/customers/erase`,
+    { method: 'POST', body: JSON.stringify(request) },
     tenantId,
     accountId,
   );

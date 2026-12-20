@@ -21,6 +21,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../../helpers/super-admin-token.js';
 
 const mocks = vi.hoisted(() => ({
   findGlobal: vi.fn(),
@@ -67,7 +68,7 @@ vi.mock('../../../../src/audit/audit-logger.js', () => ({
 }));
 
 vi.mock('@magick-agency/db/repositories/super-admin.repository', () => ({
-  superAdminRepository: { findById: mocks.superAdminFindById },
+  superAdminRepository: { findById: mocks.superAdminFindById, findSessionById: async (id: string) => { const a = await mocks.superAdminFindById(id); return a ? { token_version: 1, ...a } : null; } },
 }));
 vi.mock('@magick-agency/db/repositories/tenant.repository', () => ({
   tenantRepository: { findById: mocks.tenantFindById },
@@ -104,7 +105,7 @@ async function buildApp(): Promise<FastifyInstance> {
   return app;
 }
 
-const validToken = () => jwt.sign({ sub: SA_ID, email: 'admin@test.com', type: 'super_admin' }, JWT_SECRET, { expiresIn: '1h' });
+const validToken = () => signTestSuperAdminToken({ sub: SA_ID, email: 'admin@test.com' }, JWT_SECRET);
 
 function req(
   app: FastifyInstance,

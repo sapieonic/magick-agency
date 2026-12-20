@@ -62,13 +62,14 @@ vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
 }));
 
 import { AgencyDialer } from '../../../src/agency/agency-dialer.js';
+import { DialLocks } from '../../../src/agency/dial-lock.js';
 import { WebRtcCallError } from '../../../src/core/webrtc-bridge-manager.js';
 import { CarrierRequestTimeoutError } from '../../../src/telephony/carrier-errors.js';
 import { AgentStateMachine } from '../../../src/agency/agent-state-machine.js';
 import { StationRegistry } from '../../../src/agency/station-registry.js';
 import { WrapupManager } from '../../../src/agency/wrapup-manager.js';
 import { BreakRegistry } from '@magick-agency/domain/break-manager';
-import type { DialCommand } from '../../../src/agency/dial-dispatcher.js';
+import { CustomerBeingCalledError, type DialCommand } from '../../../src/agency/dial-dispatcher.js';
 
 /**
  * Wrap-up double. `enter` returning FALSE is the `wrapup_seconds = 0` answer —
@@ -1450,5 +1451,178 @@ describe('AgencyDialer — wrap-up redial', () => {
       if (queued) expect(wrapup.setRedialRemaining, 'outcome unknown keeps the offer withdrawn').not.toHaveBeenCalled();
       else expect(wrapup.setRedialRemaining).toHaveBeenCalledWith('s1', 'att-1', 1);
     }
+  });
+});
+
+describe('one number, one dial at a time (SEC7)', () => {
+  it('a reserved dial whose number another call holds is not placed: no panel, no carrier, the contact back after a minute', async () => {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = fakeBridge();
+    const locks = new DialLocks(null, '');
+    const dialer = new AgencyDialer(
+      bridge as any, stations, reservedAgents(), fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    const ws = fakeWs();
+    await attachStation(stations, 's1', ws);
+    // A soft-phone call to the same customer, the number written another way.
+    const other = await locks.acquire({ tenantId: 't1', accountId: 'a1', phone: '+91 98765 43210' }, 'manual:s9');
+    expect(other.ok).toBe(true);
+
+    const before = Date.now();
+    await dialer.executeDial(makeCmd('s1'));
+
+    expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+    expect(ws.sent.map((f) => f.event)).not.toContain('reserved');
+    expect(repos.attempt.setState).toHaveBeenCalledWith('att-1', 'ended', expect.objectContaining({ outcome: 'orphaned' }));
+    expect(repos.attempt.setState.mock.calls.some((c: any) => c[1] === 'dialing')).toBe(false);
+    const notBefore = repos.contact.unclaim.mock.calls[0]![1] as Date;
+    expect(notBefore.getTime() - before).toBeGreaterThanOrEqual(55_000);
+    expect(dialer.activeAttemptIds()).toEqual([]);
+  });
+
+  it('SEC9b: an agent\'s own dial whose number is held throws, leaving its claim to the caller', async () => {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = fakeBridge();
+    const locks = new DialLocks(null, '');
+    const agents = reservedAgents();
+    const dialer = new AgencyDialer(
+      bridge as any, stations, agents, fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    await attachStation(stations, 's1', fakeWs());
+    expect((await locks.acquire({ tenantId: 't1', accountId: 'a1', phone: '+919876543210' }, 'manual:s9')).ok).toBe(true);
+
+    const before = Date.now();
+    const thrown = await dialer.executeDial({ ...makeCmd('s1'), agentDial: true }).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(CustomerBeingCalledError);
+    expect((thrown as CustomerBeingCalledError).notBefore.getTime() - before).toBeGreaterThanOrEqual(55_000);
+    expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+    expect(repos.attempt.setState).toHaveBeenCalledWith('att-1', 'ended', expect.objectContaining({ outcome: 'orphaned' }));
+    // The contact is the caller's to give back with what its claim spent: not unclaimed here.
+    expect(repos.contact.unclaim).not.toHaveBeenCalled();
+    expect(dialer.activeAttemptIds()).toEqual([]);
+  });
+
+  it('a placed dial holds its number until the call ends, then lets it go', async () => {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = fakeBridge();
+    const locks = new DialLocks(null, '');
+    const dialer = new AgencyDialer(
+      bridge as any, stations, reservedAgents(), fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    await attachStation(stations, 's1', fakeWs());
+    const scope = { tenantId: 't1', accountId: 'a1', phone: '+919876543210' };
+
+    await dialer.executeDial(makeCmd('s1'));
+    expect(bridge.createBridgedCall).toHaveBeenCalledTimes(1);
+    expect(await locks.acquire(scope, 'manual:s9')).toEqual({ ok: false, heldBy: 'attempt:att-1' });
+
+    bridge.emit({ callId: 'call-1', correlationId: 'att-1', phase: 'ended', status: 'no_answer', outcome: 'no_answer', answered: false });
+    await vi.waitFor(async () => expect((await locks.acquire(scope, 'manual:s9')).ok).toBe(true));
+  });
+});
+
+/**
+ * SEC7a: a dial that throws between taking the number and registering the attempt lets the number
+ * go. Nothing after that throw can find the attempt (`forgetAttempt` reads `liveByAttempt`), so a
+ * lock left behind was renewed for up to four hours and every dial to the customer in the account
+ * was refused `customer_being_called`.
+ */
+describe('a dial that throws before it is tracked lets the number go (SEC7a)', () => {
+  const scope = { tenantId: 't1', accountId: 'a1', phone: '+919876543210' };
+
+  async function setup(agents: AgentStateMachine = reservedAgents()) {
+    const stations = new StationRegistry(null, '', 'r1');
+    const bridge = { ...fakeBridge(), createUnboundBridgedCall: vi.fn(async () => ({ id: 'call-1' }) as any) };
+    const locks = new DialLocks(null, '');
+    const dialer = new AgencyDialer(
+      bridge as any, stations, agents, fakeWrapup() as any, fakeBreaks() as any, undefined, locks,
+    );
+    dialer.start();
+    await attachStation(stations, 's1', fakeWs());
+    return { dialer, bridge, locks };
+  }
+
+  const renewers = (dialer: AgencyDialer) => (dialer as unknown as { leaseRenewers: Map<string, unknown> }).leaseRenewers.size;
+
+  function pooledCmd() {
+    const { sessionId: _s, ownerReplica: _o, ...rest } = makeCmd('s1');
+    return { ...rest, pooled: true as const, clearance: { contactId: 'contact-1', checkedAt: new Date() } as never };
+  }
+
+  it('the lease CAS rejecting (a Redis error): the dial throws, the number is free', async () => {
+    const agents = new AgentStateMachine(null, '');
+    vi.spyOn(agents, 'transition').mockRejectedValue(new Error('redis down'));
+    const { dialer, bridge, locks } = await setup(agents);
+
+    await expect(dialer.executeDial(makeCmd('s1'))).rejects.toThrow('redis down');
+
+    expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+    expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+  });
+
+  it('the `dialing` write rejecting: the dial throws, the number is free and the lease renewer stopped', async () => {
+    repos.attempt.setState.mockImplementation(async (_id: string, state: string) => {
+      if (state === 'dialing') throw new Error('pg down');
+      return null;
+    });
+    try {
+      const { dialer, bridge, locks } = await setup();
+
+      await expect(dialer.executeDial(makeCmd('s1'))).rejects.toThrow('pg down');
+
+      expect(bridge.createBridgedCall).not.toHaveBeenCalled();
+      expect(renewers(dialer), 'the agent lease renewer outlived the dial').toBe(0);
+      expect(dialer.activeAttemptIds()).toEqual([]);
+      expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+    } finally {
+      repos.attempt.setState.mockReset();
+      repos.attempt.setState.mockResolvedValue(null);
+    }
+  });
+
+  it('`stillAuthorised` throwing: the number is free', async () => {
+    const { dialer, locks } = await setup();
+    const stillAuthorised = () => { throw new Error('lease check failed'); };
+
+    await expect(dialer.executeDial(makeCmd('s1'), { stillAuthorised })).rejects.toThrow('lease check failed');
+
+    expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+  });
+
+  it('a pooled dial whose `dialing` write rejects: the dial throws, the number is free', async () => {
+    repos.attempt.setState.mockImplementation(async (_id: string, state: string) => {
+      if (state === 'dialing') throw new Error('pg down');
+      return null;
+    });
+    try {
+      const { dialer, bridge, locks } = await setup();
+
+      await expect(dialer.dialPooled(pooledCmd())).rejects.toThrow('pg down');
+
+      expect(bridge.createUnboundBridgedCall).not.toHaveBeenCalled();
+      expect(dialer.activeAttemptIds()).toEqual([]);
+      expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+    } finally {
+      repos.attempt.setState.mockReset();
+      repos.attempt.setState.mockResolvedValue(null);
+    }
+  });
+
+  it('a pooled dial whose `stillAuthorised` throws: the number is free', async () => {
+    const { dialer, locks } = await setup();
+    const stillAuthorised = () => { throw new Error('lease check failed'); };
+
+    await expect(dialer.dialPooled(pooledCmd(), { stillAuthorised })).rejects.toThrow('lease check failed');
+
+    expect(await locks.acquire(scope, 'manual:s9')).toMatchObject({ ok: true });
+  });
+
+  it('the negative control: a dial that is placed still holds its number', async () => {
+    const { dialer, locks } = await setup();
+    await dialer.executeDial(makeCmd('s1'));
+    expect(await locks.acquire(scope, 'manual:s9')).toEqual({ ok: false, heldBy: 'attempt:att-1' });
   });
 });

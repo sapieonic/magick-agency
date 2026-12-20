@@ -26,6 +26,8 @@ import { agencyAgentCallerIdRepository, agencyAssignmentReadRepository } from '.
 import { dedicatedCallerIdOf, usableCallerIds } from '../../../agency/pacing/caller-id-pool.js';
 import { dialableCallerIds } from '../../../agency/campaign-dialability.js';
 import { clampLimit, multiParam, parsePhoneFilter, PHONE_FILTER_UNUSABLE_MESSAGE } from '../../../agency/spine-filters.js';
+import { callingCeilingForDisplay } from '../../../seams/dialling-policy.js';
+import type { CallingCeiling } from '../../../agency/calling-hours.js';
 import { ownerModeOf, poolModeQueueState, readAgentQueueState } from '../../../agency/pacing/agent-queue.js';
 import { UUID_RE } from '../../../utils/uuid.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
@@ -104,15 +106,17 @@ export function summaryQueue(
   read: PromiseSettledResult<AgencyQueueState | undefined>,
   poolNextOpenAt: Date | null,
   now: Date,
+  /** The tenant's calling ceiling (SEC11, SEC19a), for the fallback's window; absent: 8 AM–7 PM. */
+  ceiling?: CallingCeiling,
 ): AgencyQueueState {
-  if (read.status === 'fulfilled') return read.value ?? poolModeQueueState(campaign, poolNextOpenAt, now);
+  if (read.status === 'fulfilled') return read.value ?? poolModeQueueState(campaign, poolNextOpenAt, now, ceiling);
   if (ownerModeOf(campaign) !== null) throw read.reason;
   const err = read.reason;
   log.warn(
     { tenantId: campaign.tenant_id, campaignId: campaign.id, userId, err: err instanceof Error ? err.message : String(err) },
     'My contacts summary: the pool queue read failed; answering from the campaign\'s earliest open contact',
   );
-  return poolModeQueueState(campaign, poolNextOpenAt, now);
+  return poolModeQueueState(campaign, poolNextOpenAt, now, ceiling);
 }
 
 /**
@@ -172,7 +176,7 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
     // What agents can see (AV): the campaign's policy, read for this request.
     const policy = resolveAgentVisibility(campaign);
     // Independent reads, started together; a throw is rethrown in this order.
-    const [tallyRead, outcomeFilterRead, queueRead, callerIdRead] = await Promise.allSettled([
+    const [tallyRead, outcomeFilterRead, queueRead, callerIdRead, ceilingRead] = await Promise.allSettled([
       agencyAssignmentReadRepository.myTally(campaign, userId),
       // AV8: the outcomes the agent may filter by, with their counts; null where the campaign
       // does not offer the filter.
@@ -180,10 +184,13 @@ export async function registerMyContactRoutes(app: FastifyInstance): Promise<voi
       readAgentQueueState(campaign, userId, now),
       agencyAgentCallerIdRepository.findForAgent(campaign.id, userId)
         .then((stored) => dialableStoredCallerId(campaign, stored)),
+      // The tenant's ceiling (SEC19a) for the queue's fallback; cached, and never rejects.
+      callingCeilingForDisplay(campaign.tenant_id),
     ]);
     const tally = settledValue(tallyRead);
     const outcomeFilter = settledValue(outcomeFilterRead);
-    const queue = summaryQueue(campaign, userId, queueRead, tally.pool.next_open_at, now);
+    const ceiling = ceilingRead.status === 'fulfilled' ? ceilingRead.value : undefined;
+    const queue = summaryQueue(campaign, userId, queueRead, tally.pool.next_open_at, now, ceiling);
     const callerId = summaryCallerId(campaign, userId, callerIdRead);
     const body: AgencyMyContactsSummary = {
       campaign_id: campaign.id,

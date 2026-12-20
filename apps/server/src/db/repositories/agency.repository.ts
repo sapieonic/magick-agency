@@ -33,6 +33,7 @@ export type {
   AgencyAwayRingEnded,
   AgencyIdleOfflineSession,
   AgencySoftphoneJoinResult,
+  AgencySessionWithSeat,
 } from './agency/agent-session.repository.js';
 export {
   AgencyPushDeviceRepository,
@@ -72,10 +73,11 @@ export type { AgencyFloorRow } from './agency/floor.repository.js';
 export {
   AgencyFloorAlertsRepository,
   agencyFloorAlertsRepository,
+  FLOOR_ALERTS_DNC_OVERRIDES_SQL,
   FLOOR_ALERTS_HELP_SQL,
   FLOOR_ALERTS_SESSIONS_SQL,
 } from './agency/floor-alerts.repository.js';
-export type { FloorAlertHelpRow, FloorAlertSessionRow } from './agency/floor-alerts.repository.js';
+export type { FloorAlertDncOverrideRow, FloorAlertHelpRow, FloorAlertSessionRow } from './agency/floor-alerts.repository.js';
 export { AgencyPromiseSummaryRepository, agencyPromiseSummaryRepository } from './agency/promise-summary.repository.js';
 export type { AgencyPromiseSummaryRow } from './agency/promise-summary.repository.js';
 export { AgencyCallbacksRepository, agencyCallbacksRepository, callbacksPageStatement, CALLBACK_CANDIDATE_SQL } from './agency/callbacks.repository.js';

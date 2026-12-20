@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, PhoneOff, Search, Trash2 } from 'lucide-react';
+import { AlertCircle, Lock, PhoneOff, Search, Trash2 } from 'lucide-react';
 import { dncSearchShortfall } from '@magick-agency/domain/dnc-search';
 import { useTenant } from '../../contexts/TenantContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -35,7 +35,9 @@ import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { PageDescription } from '../../components/common/PageDescription';
 import { SOFTPHONE_FLAG, useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import {
+  DNC_ERASURE_LOCKED_MESSAGE,
   DNC_SOURCE_LABELS,
+  dncSourceRemovable,
   type DncAddSummary,
   type DncEntry,
   type DncEntryScope,
@@ -122,6 +124,8 @@ const SOURCE_TOOLTIP: Partial<Record<DncSource, string>> = {
   regulator:
     'Loaded from a regulator-supplied list. Like every entry here it suppresses agency dialling '
     + 'only — it is not a platform-wide compliance record.',
+  // SEC9a: such an entry has no Remove; the server refuses it too (409 `dnc_erasure_locked`).
+  erasure: DNC_ERASURE_LOCKED_MESSAGE,
 };
 
 /** The list's scope filter: everything, one reach, or one campaign (`c:<id>`). */
@@ -621,14 +625,27 @@ export function DncPage() {
                   <td className={styles.reason}>{entry.reason || '—'}</td>
                   {canManage && (
                     <td>
-                      <button
-                        type="button"
-                        className={styles.removeBtn}
-                        onClick={() => startRemove(entry)}
-                        aria-label={`Remove ${entry.phone_e164}`}
-                      >
-                        <Trash2 size={15} />
-                      </button>
+                      {dncSourceRemovable(entry.source) && !entry.erasure_locked ? (
+                        <button
+                          type="button"
+                          className={styles.removeBtn}
+                          onClick={() => startRemove(entry)}
+                          aria-label={`Remove ${entry.phone_e164}`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      ) : (
+                        // An entry an erasure keeps (it wrote it, or held one already there): no Remove (SEC9a).
+                        <span
+                          className={styles.locked}
+                          title={DNC_ERASURE_LOCKED_MESSAGE}
+                          aria-label={`${entry.phone_e164} cannot be removed. ${DNC_ERASURE_LOCKED_MESSAGE}`}
+                          role="img"
+                          data-testid="dnc-entry-locked"
+                        >
+                          <Lock size={15} />
+                        </span>
+                      )}
                     </td>
                   )}
                 </tr>

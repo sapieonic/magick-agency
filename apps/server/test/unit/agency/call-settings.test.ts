@@ -33,12 +33,13 @@ describe('agentsWithoutCampaign: who the rule would stop from dialling', () => {
   });
 });
 
-describe('manualDncScope (CL6): how far a soft-phone call\'s Do Not Call reaches', () => {
+describe('manualDncScope (CL6, SEC5): how far a soft-phone call\'s Do Not Call reaches', () => {
   const row = (campaign_id: string | null, contact_id: string | null) => ({ campaign_id, contact_id, account_id: 'acct-1' });
 
-  it('the campaign\'s when the number is on that campaign\'s list', () => {
-    expect(manualDncScope(row('camp-1', 'contact-1'))).toBe('campaign');
-    expect(dncMarkScope(row('camp-1', 'contact-1'))).toEqual({ campaignId: 'camp-1' });
+  it('SEC5: the account\'s even when the number is on that campaign\'s list (was the campaign\'s, CL6)', () => {
+    expect(manualDncScope(row('camp-1', 'contact-1'))).toBe('account');
+    // …and the campaign is the mark's origin, so Insights still counts it there (0106).
+    expect(dncMarkScope(row('camp-1', 'contact-1'))).toEqual({ accountScope: 'acct-1', originCampaignId: 'camp-1' });
   });
 
   it('the account\'s when the campaign is only where the call is filed, and when there is none', () => {

@@ -33,6 +33,8 @@ import { initFeatureFlagService } from '../feature-flags/index.js';
 import { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
 import { initTenantAccessService } from '../tenant-access/index.js';
 import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { setDiallingPolicyReader } from '../seams/dialling-policy.js';
+import { getDiallingPolicyService } from '../dialling-policy/dialling-policy.service.js';
 import { initS3Client } from '../storage/s3.js';
 import { initTtsFileCache } from '../tts/tts-file-cache.js';
 import { setTelephonyReleaseObserver } from '../core/telephony-release.js';
@@ -152,6 +154,9 @@ async function boot(
   await tenantAccess.load();
   tenantAccess.start();
   setTenantAccessGate(tenantAccess);
+  // The tenants' dialling policies (docs/security.md SEC12): the bridge here asks for each leg.
+  // This process's own cache; a super admin's change reaches it within its TTL (30 s).
+  setDiallingPolicyReader(getDiallingPolicyService());
   platformAuditLogger.start();
   auditLogger.start();
   if (config.s3) initS3Client(config.s3);

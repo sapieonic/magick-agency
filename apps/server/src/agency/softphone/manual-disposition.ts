@@ -19,7 +19,7 @@ import type { AgencyCampaignRecord, AgencyContactRecord } from '../../db/models/
 import { resolveDisposition, validateDispositionFields } from '../disposition.js';
 import { resolveDispositionDecision, type DispositionDecision } from '../disposition-policy.js';
 import { resolveOurFaultRedial, resolveRetryDecision, type RetryDecision } from '../retry-policy.js';
-import { resolveCallingWindow, scheduleCallbackInWindow } from '../calling-hours.js';
+import { resolveCallingWindow, scheduleCallbackInWindow, type CallingCeiling } from '../calling-hours.js';
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, dialOutcomeUnknownNotBefore } from '../../telephony/carrier-errors.js';
 import { storedValuesInForce, submittedCallFields, validateCallFieldValues } from './call-fields.js';
 import type { SoftphoneRefusal } from './types.js';
@@ -169,6 +169,8 @@ export function manualDispositionDecision(input: {
   placed: boolean;
   contact: Pick<AgencyContactRecord, 'attempt_count' | 'timezone'> | null;
   tag: Pick<AgencyCampaignRecord, 'calling_window_start' | 'calling_window_end' | 'calling_days' | 'default_timezone'> | null;
+  /** The tenant's calling ceiling (SEC11): a callback lands inside it as well as the tag's window. */
+  ceiling: CallingCeiling;
 }): { decision: DispositionDecision; nextAttemptAt: Date | null } {
   const attemptsUsed = (input.contact?.attempt_count ?? 0) + (input.placed ? 1 : 0);
   const decision = resolveDispositionDecision(input.entry, {
@@ -176,7 +178,7 @@ export function manualDispositionDecision(input: {
   });
   let nextAttemptAt = decision.nextAttemptAt;
   if (nextAttemptAt && input.callbackAt && input.tag) {
-    const window = resolveCallingWindow(input.tag, { timezone: input.contact?.timezone ?? null });
+    const window = resolveCallingWindow(input.tag, { timezone: input.contact?.timezone ?? null }, input.ceiling);
     nextAttemptAt = scheduleCallbackInWindow(window, input.callbackAt);
   }
   return { decision, nextAttemptAt };

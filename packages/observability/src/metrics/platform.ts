@@ -26,6 +26,19 @@ export const agencyCampaignNotificationsTotal = counter<'tenant_id' | 'result'>(
   { description: 'Agency campaign-completion notifications, by outcome' },
 );
 
+// Per-tenant usage (SEC130, docs/security.md §7): mails Mailjet accepted, one per recipient, for
+// the tenant the sender named (`SendEmailParams.tenantId`). `tenant_id` is bounded by the tenant
+// count; the `tenant-usage` alert group reads it.
+const tenantUsageEmailsTotal = counter<'tenant_id'>(meter, 'tenant_usage_emails_total', {
+  description: 'Email recipients Mailjet accepted, by the tenant the mail was sent for (invites, campaign completion, report ready)',
+});
+
+/** Count the recipients of one accepted send. Never throws: the mail is already sent. */
+export function trackTenantEmailsSent(tenantId: string, recipients: number): void {
+  if (!(recipients > 0)) return;
+  try { tenantUsageEmailsTotal.inc({ tenant_id: tenantId }, recipients); } catch { /* a lost count */ }
+}
+
 // `result` mirrors `InviteEmailResult`; no `tenant_id`.
 export const inviteEmailsTotal = counter<'role' | 'result'>(meter, 'invite_emails_total', {
   description: 'Invite emails attempted, by role and outcome',
@@ -87,3 +100,55 @@ export function trackPushSend(platform: PushMetricPlatform, result: PushSendMetr
   agencyPushSendsTotal.inc({ platform, result });
   if (seconds !== undefined) agencyPushSendSeconds.observe({ platform }, Math.max(0, seconds));
 }
+
+/**
+ * A call refused because of where it was going (docs/security.md SEC16): the built-in block of
+ * international-network and premium ranges, or a country the tenant has not allowed. `path` is
+ * the dial path that refused it (`softphone`, `roster_ingest`, `pre_dial`, `bridge`), `reason`
+ * `blocked_range | country_not_allowed`. The calling code is bounded (about 240 values) and is
+ * the only thing of the number kept: no number, no tenant.
+ */
+export const diallingDestinationRefusalsTotal = counter<'path' | 'reason' | 'calling_code'>(
+  meter,
+  'dialling_destination_refusals_total',
+  { description: 'Calls refused for their destination, by dial path, reason and country calling code' },
+);
+
+/** A tenant's first call to a country other than the home one (SEC16), by its calling code. */
+export const diallingFirstForeignDestinationTotal = counter<'calling_code'>(
+  meter,
+  'dialling_first_foreign_destination_total',
+  { description: 'Tenants placing their first call to a new non-home country, by calling code' },
+);
+
+/** A call refused because the customer's local time was outside the tenant's calling ceiling (SEC10), by dial path. */
+export const diallingCeilingRefusalsTotal = counter<'path'>(meter, 'dialling_ceiling_refusals_total', {
+  description: 'Calls refused at the bridge for being outside the calling ceiling, by dial path',
+});
+
+/**
+ * A tenant's highest pause limit could not be read and nothing was cached (docs/security.md SEC18),
+ * so the reader held the tenant's campaigns to the lowest supported limit, 0.5%, rather than a
+ * maximum higher than the one a super admin may have given. `site`: `guardrail` (the auto-pause),
+ * `pacing_brake` (the predictive brake's target), `template_fill_in` (New campaign's fill-in).
+ * One per read, so it counts how long and how widely the reads fail; no tenant label.
+ */
+export const diallingAbandonmentMaxUnreadTotal = counter<'site'>(meter, 'dialling_abandonment_max_unread_total', {
+  description: 'Reads of a tenant\'s highest pause limit that failed with nothing cached and fell to the lowest limit, by site',
+});
+
+// ─── Audit trail durability (docs/security.md §6, SEC104) ───────────────────────────────────
+
+/** The audit tables a buffered write goes to. */
+export type AuditSpillTable = 'audit_logs' | 'platform_audit_log';
+
+/**
+ * Audit events the buffered writers could not write after their retries and wrote instead, whole,
+ * to an ERROR log line ("Audit events could not be written to the database — kept in this log
+ * line", field `audit_events`). Never dropped: the log line is the durable copy until an operator
+ * replays it. `critical` is "true" when the batch held an action the security-critical set names
+ * (SEC104), which should have been written in its action's own transaction.
+ */
+export const auditEventsSpilledTotal = counter<'table' | 'critical'>(meter, 'audit_events_spilled_total', {
+  description: 'Audit events the buffered writer could not write to the database after its retries and kept in an ERROR log line instead, by table and whether the batch held a security-critical action',
+});

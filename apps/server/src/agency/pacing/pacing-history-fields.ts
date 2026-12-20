@@ -59,8 +59,13 @@ export const PACING_IDLE_FIELD: Readonly<Record<AgencyPacingIdleReason, PacingHi
  *    roster is not out, and that column is the stall a supervisor reads as the campaign ending.
  *    Not `no_slots`: `concurrency_limit_minutes` counts every minute with one, and the account's
  *    limit was not what held it.
+ *  - `dialling_policy_unavailable`: the tenant's dialling policy (docs/security.md SEC12: the
+ *    calling ceiling and the allowed countries) could not be read, so the tick reserved and
+ *    claimed nothing. Counted as `idle_no_reservations` for `dedications_unavailable`'s reasons.
  */
-export const TICK_IDLE_REASONS = [...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held'] as const;
+export const TICK_IDLE_REASONS = [
+  ...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held', 'dialling_policy_unavailable',
+] as const;
 
 export type TickIdleReason = (typeof TICK_IDLE_REASONS)[number];
 
@@ -69,4 +74,5 @@ export const PACING_TICK_IDLE_FIELD: Readonly<Record<TickIdleReason, PacingHisto
   ...PACING_IDLE_FIELD,
   dedications_unavailable: 'idle_no_reservations',
   strategy_held: 'idle_no_agents',
+  dialling_policy_unavailable: 'idle_no_reservations',
 };

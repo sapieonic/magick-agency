@@ -127,6 +127,10 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     DB_POOL_MAX: '20',
     TRUST_PROXY_HOPS: '1',
 
+    // The calling ceiling (docs/security.md SEC12) opened to the whole day: the suite runs on
+    // demand at any hour, and its numbers are India's, which the default allow-list keeps.
+    DIALLING_DEFAULT_CEILING: '00:00-24:00',
+
     SUPER_ADMIN_JWT_SECRET: 'e2e-super-admin-jwt-secret-0123456789',
     CONSOLE_BASE_URL: urls.console,
 

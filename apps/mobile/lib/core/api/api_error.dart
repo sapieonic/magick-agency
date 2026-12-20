@@ -1,4 +1,4 @@
-import 'package:agency_wire/agency_wire.dart' show TenantAccessErrorCode;
+import 'package:agency_wire/agency_wire.dart' show SessionEndedCode, TenantAccessErrorCode;
 import 'package:flutter/foundation.dart';
 
 /// Everything an API call can fail with. Callers switch on the subtype:
@@ -81,13 +81,24 @@ final class ApiNetworkError extends ApiError {
 
 @immutable
 final class ApiUnauthorized extends ApiError {
-  const ApiUnauthorized();
+  const ApiUnauthorized({this.code = SessionEndedCode.unknown});
+
+  /// Why the server's session rules ended the sign-in (the 401's `code`,
+  /// SEC21–SEC24); [SessionEndedCode.unknown] for any other 401, or none sent.
+  /// It only chooses the words: every 401 signs out.
+  final SessionEndedCode code;
 
   @override
-  String get userMessage => 'Your sign-in has expired. Please sign in again.';
+  String get userMessage => code == SessionEndedCode.sessionRevoked ? signedOutMessage : expiredMessage;
+
+  /// A sign-in that ran out (its age, a token that no longer verifies).
+  static const expiredMessage = 'Your sign-in has expired. Please sign in again.';
+
+  /// A sign-in the server ended on purpose (`session_revoked`): the console's words.
+  static const signedOutMessage = 'You have been signed out. Please sign in again.';
 
   @override
-  String toString() => 'ApiUnauthorized()';
+  String toString() => 'ApiUnauthorized(${code.wire})';
 }
 
 /// The response decoded into something other than the expected shape. A

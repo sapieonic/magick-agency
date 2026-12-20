@@ -193,6 +193,8 @@ export function noteSentence(note: AgencyCampaignTemplateNote): string {
       return 'Contact assignment is not turned on for this account, so the outcomes start without their agent overrides.';
     case 'automation_codes_missing':
       return 'Some of the template’s automations fire on outcomes this campaign does not have, so they are left out.';
+    case 'pause_limit_lowered':
+      return 'The template’s pause limit is higher than your organisation now allows, so this campaign starts at your organisation’s highest.';
   }
 }
 

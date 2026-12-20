@@ -13,9 +13,9 @@ afterEach(() => cleanup());
 
 describe('UserAvatar', () => {
   it('shows the picture, sent with no referrer', () => {
-    const { container } = render(<UserAvatar user={user('https://example.com/a.png')} size="sm" />);
+    const { container } = render(<UserAvatar user={user('https://lh3.googleusercontent.com/a/abc=s96-c')} size="sm" />);
     const img = container.querySelector('img')!;
-    expect(img.getAttribute('src')).toBe('https://example.com/a.png');
+    expect(img.getAttribute('src')).toBe('https://lh3.googleusercontent.com/a/abc=s96-c');
     expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
   });
 
@@ -26,12 +26,26 @@ describe('UserAvatar', () => {
   });
 
   it('falls back to the initials when the picture fails to load, and tries a new picture again', () => {
-    const { container, rerender } = render(<UserAvatar user={user('https://example.com/old.png')} size="md" />);
+    const { container, rerender } = render(<UserAvatar user={user('https://lh3.googleusercontent.com/a/old')} size="md" />);
     fireEvent.error(container.querySelector('img')!);
     expect(container.querySelector('img')).toBeNull();
     expect(container.textContent).toBe('AR');
 
-    rerender(<UserAvatar user={user('https://example.com/new.png')} size="md" />);
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://example.com/new.png');
+    rerender(<UserAvatar user={user('https://lh5.googleusercontent.com/a/new')} size="md" />);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('https://lh5.googleusercontent.com/a/new');
+  });
+
+  it.each([
+    'https://tracker.example/p.gif?u=asha',
+    'http://lh3.googleusercontent.com/a/abc',
+    'https://lh3.googleusercontent.com.evil.example/a',
+    'https://evil.example@lh3.googleusercontent.com/a',
+    'https://lh3.googleusercontent.com:8443/a',
+    'javascript:alert(1)',
+    'not a url',
+  ])('shows the initials, never the picture, for %s (SEC68)', (url) => {
+    const { container } = render(<UserAvatar user={user(url)} size="lg" />);
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toBe('AR');
   });
 });

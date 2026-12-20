@@ -356,7 +356,7 @@ P = primary, W*k* = the agent's media worker (`slotFor(sessionId)`).
 | Dispatch | P: `IpcDialDispatcher.dispatch` checks the clearance with `rejectClearance` exactly as `LocalDialDispatcher` does, maps `ownerReplica` → slot (refuses a replica not in the live set), sends | request `dial.execute {cmd, grant}` |
 | `executeDial` | W*k*: checks `cmd.ownerReplica === replicaId` (the same loud refusal as today), then `dialer.executeDial(cmd, { stillAuthorised })`, unchanged: flag read, priors, the `reserved` panel, lease CAS, `dialing` stamp, `liveByAttempt`, `createBridgedCall` | response when it settles |
 | `stillAuthorised` | W*k*, **synchronous**, from pushed grants (below) | events `pacing.revoke {campaignId|null, upTo}` |
-| Media URL minting | W*k* in `placeOutboundLeg`: tokens stored in Redis (Q6 memo on failure, in W*k*), URLs with `&w=k`. A throw after the session is registered and before `add_lead` tears the call down in W*k* (its `released` delta told, no `ended`) and rejects the dial | `call.lease` `released` |
+| Media URL minting | W*k* in `placeOutboundLeg`: tokens stored in Redis and remembered in W*k* (SEC96), URLs with `&w=k`. A throw after the session is registered and before `add_lead` tears the call down in W*k* (its `released` delta told, no `ended`) and rejects the dial | `call.lease` `released` |
 | `add_lead` to VoiceLink | W*k* | — |
 | Carrier media connect | P routes by `w` → W*k* verifies the provider token, adopts the leg | `handoff` |
 | Relay | W*k* only, both sockets local | none |
@@ -646,20 +646,25 @@ ping), and written by the worker that holds the socket. Readers:
 - **Supervisor floor**: `connectedBySession` (MGET, presence only), unchanged and correct
   across processes.
 
-### 5.3 The Q6 "SET failed at mint" memo
+### 5.3 The minted-token memory (Q6, amended by SEC96)
 
-It is sound with this design, because **mint and verify are always in the same process**:
+Each process remembers every carrier token it minted (a digest, `BridgeWsTokens.mintedWsTokens`),
+and checks a presented token against it when Redis is absent or erroring or never took that
+token's `SET` (docs/security.md SEC96; it used to accept those cases unchecked). It is sound
+with this design, because **mint and verify are always in the same process**:
 
 - Provider and webhook tokens are minted in `placeOutboundLeg` on W*k*.
 - The provider token is verified on the PSTN connect, routed by `w=k` to W*k*.
 - The webhook token is verified on W*k* by the forwarded `carrier.webhook`.
 
 The only way verify lands elsewhere is that W*k* is gone. Then the call is gone too (§6.1),
-and a late webhook verified in P with no memo is refused when its key is missing. That is the
-same outcome a single-process restart has today ("a bridged call does not survive a
-restart"). The memo stays process-local, and Q6's note that "scaling out needs the memo shared
-or the excuse dropped" is answered by never splitting mint from verify. The cap
-(`UNSTORED_WS_TOKEN_CAP` 10 000) becomes per worker.
+and a late webhook verified in P goes to Redis: matched while Redis answers, refused when its
+key is missing or Redis is down (P never minted it, so it has nothing to compare). That is the
+same outcome a single-process restart has ("a bridged call does not survive a restart"); the
+recording is then recovered by the bridge's own recovery path rather than the late post. The
+memory stays process-local, and Q6's note that "scaling out needs the memo shared or the excuse
+dropped" is answered by never splitting mint from verify. The cap (`MINTED_WS_TOKEN_CAP` 50 000)
+is per worker.
 
 ### 5.4 `StationTokenStore.mint`'s local fallback
 

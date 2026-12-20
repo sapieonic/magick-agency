@@ -41,6 +41,13 @@ vi.mock('../../../src/storage/s3.js', async () => {
   };
   return {
     uploadFile: async (key: string, body: Buffer) => { s3.files.set(key, Buffer.from(body)); },
+    // A CSV upload streams (docs/security.md SEC87).
+    uploadStream: async (key: string, body: AsyncIterable<Buffer>) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of body) chunks.push(chunk);
+      s3.files.set(key, Buffer.concat(chunks));
+      return Buffer.concat(chunks).length;
+    },
     getFile: async (key: string) => read(key),
     headFile: async (key: string) => ({ contentLength: read(key).length }),
     getFileStream: async (key: string) => ({ body: Readable.from([read(key)]), contentLength: read(key).length }),

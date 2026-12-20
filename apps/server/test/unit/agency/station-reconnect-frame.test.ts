@@ -41,6 +41,9 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 vi.mock('../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
+    // The dialling policy's platform defaults (docs/security.md SEC12), opened to any hour and any
+    // country: these cases are not about it.
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
     telephony: { vobiz: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/vobiz' } },
   },
 }));

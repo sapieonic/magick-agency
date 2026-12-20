@@ -169,6 +169,19 @@ export const baseConfigSchema = z.object({
         `DATABASE_URL must not carry TLS parameters (${findUrlTlsParams(v).join(', ')}): they would override `
         + 'the verified TLS settings. Remove them and use DB_SSL_CA / DB_SSL_REJECT_UNAUTHORIZED.',
     })),
+    /**
+     * `DATABASE_MIGRATION_URL` (SEC129, docs/security.md §7): the role the pre-boot migration
+     * step (`migrate.ts`) connects as, when it is not the server's. Unset: migrations run as
+     * `DATABASE_URL`, as before. Set it with a `DATABASE_URL` that names a role holding only
+     * row rights, so the running server cannot change the schema (DEPLOYMENT.md "A database
+     * role for the server"). `docker/entrypoint.sh` drops it from the server's environment once
+     * migrations finish. Same Q1 rule as `DATABASE_URL`: no TLS parameters.
+     */
+    migrationUrl: z.string().url().refine((v) => findUrlTlsParams(v).length === 0, (v) => ({
+      message:
+        `DATABASE_MIGRATION_URL must not carry TLS parameters (${findUrlTlsParams(v).join(', ')}): they would override `
+        + 'the verified TLS settings. Remove them and use DB_SSL_CA / DB_SSL_REJECT_UNAUTHORIZED.',
+    })).optional(),
     poolMin: z.coerce.number().int().min(0).default(2),
     /**
      * `DB_POOL_MAX`: the one pg pool every area queries through (`packages/db`
@@ -322,6 +335,8 @@ export function readBaseEnv(env: Env) {
     },
     db: {
       url: env['DATABASE_URL'],
+      // Blank is unset (migrations run as DATABASE_URL), like READYZ_DETAIL_TOKEN.
+      migrationUrl: env['DATABASE_MIGRATION_URL']?.trim() || undefined,
       poolMin: env['DB_POOL_MIN'],
       poolMax: env['DB_POOL_MAX'],
       sslRejectUnauthorized: env['DB_SSL_REJECT_UNAUTHORIZED'],

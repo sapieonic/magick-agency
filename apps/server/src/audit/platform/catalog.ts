@@ -137,6 +137,10 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // The account's call settings (`PUT /call-settings`, docs/call-log.md §5): "Every call must
   // belong to a campaign" switched on or off (`details.require_campaign`). Account-wide.
   'agency_call_settings.updated',
+  // The account's own calling window for calls filed under no campaign (`PUT
+  // /call-settings/calling-window`, docs/security.md SEC13, SEC19c): `details.before`, `details.after`
+  // and the organisation's ceiling it was judged by. Written in the change's own transaction.
+  'agency_call_settings.calling_window_updated',
   // The account's MagickVoice link (docs/integrations.md §2, MV14): connected, checked again
   // (`details.status`, `details.error_code`), its key replaced (`details.key_version`,
   // `details.previous_key_prefix`) or disconnected. Filed under the link
@@ -254,6 +258,12 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // campaign's recordings setting and whether the agent took the call. One row per play (each
   // request for the bytes, a seek's range request included). Ids only, never a number or audio.
   'agency_call.recording_played_by_agent',
+  // docs/security.md SEC83: a supervisor or admin heard (or saved) a call's recording through an
+  // authenticated recording route: the attempt's, the inbound call's or the soft-phone call's
+  // (`helpers/recording-played-audit.ts`). Filed under that spine row (`agency_attempt`,
+  // `agency_inbound_call`, `agency_manual_call`) with its campaign when it has one; `details` the
+  // call type and whether the request was a range. One row per request for the bytes. Ids only.
+  'agency_call.recording_played',
   // A coaching plan created, reviewed (kept going, or its focus changed), completed or cancelled
   // (TS28), filed under the plan (`agency_coaching_plans.id`); `details` the campaign, the agent's
   // user id, the focus facets, the review date, the decision. Never the note. None of these carries
@@ -279,6 +289,13 @@ export const PLATFORM_AUDIT_ACTIONS = [
   'campaign_template.applied',
   'dnc_entry.created',
   'dnc_entry.deleted',
+  // "Erase this number" (docs/security.md SEC111–SEC116): a customer's data deleted on their
+  // request, from the console (a human actor) or by a super admin (the SYSTEM actor; who, on the
+  // `super_admin_audit_log` row `erase_customer_data`). Filed under the tenant, with the caller's
+  // account when there is one; `resource_type` `customer_data`, no `resource_id`. `details` carry
+  // `{ number_hash, scope: 'tenant' | 'accounts', account_ids, counts, dnc, via }`: a keyed hash of
+  // the number (SEC102), never the number. Written in the erasure's own transaction (SEC104).
+  'customer_data.erased',
   // ── Membership invitations ─────────────────────────────────────────────────
   // Two actions rather than one with a state field, because they are written by
   // two different principals, minutes or days apart, and only one of them is a
@@ -310,6 +327,25 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // for an organisation-wide seat; `details` carry `{ user_id, from, to }`, each a list of
   // `{ account_id, account_name, role }` (`account_id` null for "All accounts").
   'user.access_changed',
+  // Remove (`DELETE /users/:id/membership`, docs/security.md SEC25, SEC27): one row per seat
+  // revoked, written in the removal's own transaction, so a removal is never without its row nor a
+  // row without its removal. Filed under the seat's account (none for an organisation-wide seat);
+  // `resource_type` `membership`, `resource_id` the person's user id (as `user.access_changed`);
+  // `details` carry `{ user_id, membership_id, role, account_id, sessions_revoked }` (`sessions_revoked`: the person had no seat left anywhere, so
+  // their sign-ins ended too, SEC21).
+  'user.membership_removed',
+  // Change role (`PUT /users/:id/role`, SEC27): in the change's own transaction. Filed under the
+  // seat's account (none for an organisation-wide seat); `resource_type` `membership`, `resource_id`
+  // the person's user id; `details` carry `{ user_id, membership_id, from, to, account_id }`.
+  'user.role_changed',
+  // Sign out everywhere by an admin for someone they manage (`POST /users/:id/sign-out-everywhere`,
+  // SEC22). Filed with no account, in the caller's organisation, in the revocation's own
+  // transaction (SEC34, a critical action); `resource_type` `membership`, `resource_id` the
+  // person's user id; `details` carry `{ user_id, signed_out_at, actor_tenant_id, actor_account_id }`
+  // (the caller's organisation and account, null for an organisation-wide seat: the sign-out reaches
+  // the person's other organisations too). A person signing themselves out writes no row (the route
+  // is not an organisation's; the log line records it).
+  'user.signed_out_everywhere',
   // An Organisation admin changed which accounts may use one of the organisation's numbers
   // (`PUT /phone-numbers/organisation/:assignmentId/accounts`, AN12). Resource `phone_number`
   // (`phone_numbers.id`), filed under each account that gained or lost it, or once with no
@@ -324,6 +360,13 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // and never who: those are on the `super_admin_audit_log` row (`tenant_access_set`,
   // `tenant_access_restored`). Written in the same transaction as the `tenant_access` change.
   'tenant.access_changed',
+  // Where calls may go (docs/security.md SEC16): a call refused because of its destination (the
+  // built-in block of international-network and premium ranges, or a country the tenant has not
+  // allowed), and the tenant's first call to a country other than the home one. The SYSTEM actor,
+  // filed under the tenant and, when known, the account (`resource_type` `tenant`); `details`
+  // carry `{ calling_code, reason?, path, user_id? }`: the country code and never the number.
+  'dialling.destination_refused',
+  'dialling.first_foreign_destination',
 ] as const;
 
 export type PlatformAuditAction = (typeof PLATFORM_AUDIT_ACTIONS)[number];
@@ -383,6 +426,8 @@ export const PLATFORM_AUDIT_RESOURCE_TYPES = [
   'phone_number',
   // The tenant itself (`tenants.id`): its account access (docs/tenant-access.md TA12).
   'tenant',
+  // One customer's data, named by a keyed hash of their number in `details` (SEC111): no row id.
+  'customer_data',
 ] as const;
 
 export type PlatformAuditResourceType = (typeof PLATFORM_AUDIT_RESOURCE_TYPES)[number];

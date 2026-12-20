@@ -14,17 +14,44 @@ import type { AgencyDncEntryScope } from '../../agency/softphone';
  * How a number got onto the list: `dnc_entries.source`, mirroring
  * `ck_dnc_entries_source`. The server's validators build their `z.enum` from it.
  */
-export const DNC_SOURCES = ['agent', 'import', 'api', 'regulator'] as const;
+export const DNC_SOURCES = ['agent', 'import', 'api', 'regulator', 'erasure'] as const;
 
 /** One of {@link DNC_SOURCES}. */
 export type DncSource = (typeof DNC_SOURCES)[number];
 
-/** Labels for the four sources. `agent` is the one an operator will see most. */
+/**
+ * The sources a `POST /dnc` may name. `erasure` is not one: only an erasure ("Erase this
+ * number", docs/security.md SEC113) writes it, so an entry that says so always is one.
+ */
+export const DNC_WRITABLE_SOURCES = ['agent', 'import', 'api', 'regulator'] as const satisfies readonly DncSource[];
+
+/**
+ * The sources whose entries cannot be removed (docs/security.md SEC9a). An `erasure` entry is what
+ * keeps an erased customer's number blocked; removing it would make them callable again and copy
+ * the number into the removals table the erasure emptied. `DELETE /dnc/:id` refuses it
+ * `409 dnc_erasure_locked`, and the Do Not Call page offers no Remove on it. An entry of another
+ * source that an erasure found already there is held the same way: {@link DncEntry.erasure_locked}.
+ */
+export const DNC_LOCKED_SOURCES = ['erasure'] as const satisfies readonly DncSource[];
+
+/** Whether an entry of this source can be removed from the Do Not Call page. */
+export function dncSourceRemovable(source: DncSource): boolean {
+  return !(DNC_LOCKED_SOURCES as readonly DncSource[]).includes(source);
+}
+
+/** `DELETE /dnc/:id`'s refusal of an entry an erasure keeps ({@link DncEntry.erasure_locked}): 409. */
+export const DNC_ERASURE_LOCKED_CODE = 'dnc_erasure_locked';
+
+/** The sentence that refusal carries, and the page shows beside such an entry. */
+export const DNC_ERASURE_LOCKED_MESSAGE = "This number was erased at the customer's request and stays blocked.";
+
+/** Labels for the sources. `agent` is the one an operator will see most. */
 export const DNC_SOURCE_LABELS: Record<DncSource, string> = {
   agent: 'Marked by an agent',
   import: 'Imported',
   api: 'Added via API',
   regulator: 'Regulator list',
+  erasure: 'Data erased on request',
 };
 
 /**
@@ -48,6 +75,12 @@ export interface DncEntry {
   reason: string | null;
   added_by: string | null;
   created_at: string;
+  /**
+   * An erasure keeps it, so it cannot be removed (SEC9a): an erasure wrote it (`source:
+   * 'erasure'`), or found it already blocking the number where it erased and held it, keeping its
+   * own source, reason and author (SEC113).
+   */
+  erasure_locked: boolean;
   /** How far it reaches, read from the row. */
   scope: DncEntryScope;
   /** The account it belongs to: its own, or its campaign's. NULL for a tenant-wide entry, or a campaign that no longer exists. */

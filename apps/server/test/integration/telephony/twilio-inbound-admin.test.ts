@@ -24,7 +24,7 @@ vi.hoisted(() => {
   });
 });
 
-import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
@@ -94,7 +94,7 @@ describe('inbound on a Twilio credential, operator side (integration, mock Twili
   beforeEach(async () => {
     await audit.drain();
     rig = await startTwilioInboundRig({ bootstraps: false });
-    auth = { authorization: `Bearer ${jwt.sign({ sub: ADMIN, email: 'twilio-inbound@example.com', type: 'super_admin' }, process.env['SUPER_ADMIN_JWT_SECRET']!)}` };
+    auth = { authorization: `Bearer ${signTestSuperAdminToken({ sub: ADMIN, email: 'twilio-inbound@example.com' }, process.env['SUPER_ADMIN_JWT_SECRET']!)}` };
     // The tenant's number already answers on a TwiML App of theirs (an IVR): Link keeps it, Unlink restores it.
     theirApp = rig.carrier.addApplication(rig.tenantAccount.sid, { friendlyName: 'Their IVR', voiceUrl: 'https://ivr.example.net/answer' });
     rig.carrier.number(TWILIO_NUMBER, rig.tenantAccount.sid)!.voiceApplicationSid = theirApp.sid;

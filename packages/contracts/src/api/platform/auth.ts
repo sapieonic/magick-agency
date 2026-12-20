@@ -236,6 +236,54 @@ export interface SessionRefusal {
   message: string;
 }
 
+/**
+ * Why a signed-in request was refused 401 by the server's own session rules (docs/security.md
+ * SEC21–SEC24), on the body's `code`:
+ * - `session_revoked`: the person was signed out everywhere (by themselves or an admin), removed
+ *   from their last seat or deactivated after this sign-in began;
+ * - `session_too_old`: the sign-in began longer ago than the server's maximum session age.
+ * Every other 401 has no `code`. A client treats all of them as "sign in again"; the code only
+ * chooses the words.
+ */
+export type SessionEndedCode = 'session_revoked' | 'session_too_old';
+
+export const SESSION_ENDED_CODES = [
+  'session_revoked',
+  'session_too_old',
+] as const satisfies readonly SessionEndedCode[];
+
+const _allSessionEndedCodesListed: AllListed<
+  SessionEndedCode,
+  typeof SESSION_ENDED_CODES
+> = true;
+void _allSessionEndedCodesListed;
+
+/** The 401 body of a sign-in the session rules ended. */
+export interface SessionEnded {
+  error: 'Unauthorized';
+  code: SessionEndedCode;
+  message: string;
+}
+
+/**
+ * `POST /auth/sign-out-everywhere` (the person themselves) and
+ * `POST /users/:id/sign-out-everywhere` (an admin who manages them): every sign-in that began at or
+ * before `signed_out_at` is refused from now on (`session_revoked`), this one included.
+ */
+export interface SignOutEverywhereResponse {
+  /** ISO-8601. */
+  signed_out_at: string;
+}
+
+/**
+ * The 403 `code` of `POST /users/:id/sign-out-everywhere` when the person also holds a seat the
+ * caller does not manage: in another organisation, or (an account-scoped caller) in another
+ * account of this one (docs/security.md SEC22a). A sign-out reaches every organisation, so an
+ * admin may end only the sign-ins of someone whose every seat they manage. The person can still
+ * sign themselves out of all devices (`POST /auth/sign-out-everywhere`).
+ */
+export const SIGN_OUT_SEATS_OUTSIDE_REACH = 'seats_outside_reach' as const;
+
 export interface TenantMember {
   membership: Membership;
   user: User;

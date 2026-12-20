@@ -3,6 +3,7 @@ import type { AnalyticsConfig, AnalyticsDimension } from '@magick-agency/db/mode
 import { isSpokenEntry } from '../core/transcript-quality.js';
 import type { AiJsonSchema } from '../ai/index.js';
 import { styleRubric, type StyleRubric } from './style-rubric.js';
+import { neutraliseUntrustedText, UNTRUSTED_BLOCKS, UNTRUSTED_TRANSCRIPT_RULE, wrapUntrusted } from './untrusted-content.js';
 
 const COMMON_ANALYSIS_INSTRUCTIONS = `You are a post-call analysis system. Analyze the following conversation transcript and produce a structured JSON analysis.
 
@@ -115,14 +116,17 @@ function formatTranscript(conversationLog: ConversationEntry[], maxTurns: number
   // always did.
   const formatted = turns.map((entry, i) => {
     if (entry.source === 'silent_marker') return null;
-    const langTag = entry.language ? ` [${entry.language}]` : '';
+    // The language tag is the transcriber's answer, so it is neutralised as the words are (SEC91).
+    const langTag = entry.language ? ` [${neutraliseUntrustedText(entry.language)}]` : '';
     const sourceTag = entry.source === 'intro_clip'
       ? ' (recording)'
       : entry.source === 'nudge_fallback' ? ' (canned re-prompt)' : '';
     // A barge-in cut this line off: the text is what the model generated, and
     // the caller heard only part of it (`ConversationEntry.interrupted`).
     const cutTag = entry.interrupted ? ' (cut off)' : '';
-    return `[${i}] ${entry.role.toUpperCase()}${sourceTag}${cutTag}${langTag}: ${entry.content}`;
+    // SEC91: the words are what someone said, so they can neither close the transcript block nor
+    // start a numbered line of their own.
+    return `[${i}] ${entry.role.toUpperCase()}${sourceTag}${cutTag}${langTag}: ${neutraliseUntrustedText(entry.content)}`;
   }).filter((line): line is string => line !== null).join('\n');
 
   return truncationNote + formatted;
@@ -180,7 +184,9 @@ export function buildAnalysisPrompt(
   const audioSection = opts?.audio ? AUDIO_INSTRUCTIONS : '';
   const rubric = rubricFor(opts?.styleRubricVersion);
   const styleSection = rubric ? `\n\n${rubric.prompt}` : '';
-  const systemPrompt = contextSection + audioSection + COMMON_ANALYSIS_INSTRUCTIONS + customSection + styleSection;
+  // SEC92: the rule that the transcript is data comes first, before the tenant's own context.
+  const systemPrompt = `${UNTRUSTED_TRANSCRIPT_RULE}\n\n` + contextSection + audioSection + COMMON_ANALYSIS_INSTRUCTIONS
+    + customSection + styleSection;
 
   const transcript = formatTranscript(conversationLog, maxConversationTurns);
   // Counts what the model is shown: a `[Silence]` marker is dropped from the
@@ -189,7 +195,8 @@ export function buildAnalysisPrompt(
   const ask = opts?.audio
     ? 'Analyze this conversation, using the attached recording and this transcript, and return the structured JSON result.'
     : 'Analyze this conversation and return the structured JSON result.';
-  const userPrompt = `## Conversation Transcript (${spokenTurns} turns)\n\n${transcript}\n\n${ask}`;
+  // SEC90: the transcript between its delimiters, never bare.
+  const userPrompt = `## Conversation Transcript (${spokenTurns} turns)\n\n${wrapUntrusted(UNTRUSTED_BLOCKS.transcript, transcript)}\n\n${ask}`;
 
   return { systemPrompt, userPrompt };
 }

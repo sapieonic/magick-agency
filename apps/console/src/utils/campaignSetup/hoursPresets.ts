@@ -1,3 +1,4 @@
+import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
 import type { CallingWindowState } from '../agencyCampaignConfigForm';
 import { hhmm, ISO_WEEKDAY_SHORT } from '../format/weekdays';
 
@@ -63,6 +64,33 @@ export function presetOfWindow(window: Pick<CallingWindowState, 'start' | 'end'>
 export function withPreset(window: CallingWindowState, id: HoursPresetId): CallingWindowState {
   const found = HOURS_PRESETS.find((p) => p.id === id);
   return found ? { ...window, start: found.start, end: found.end } : window;
+}
+
+/** `HH:MM` (or `HH:MM:SS`, `24:00`) as minutes past midnight; NaN when it is not a time. */
+function minutesOf(value: string): number {
+  const match = /^(\d{2}):(\d{2})/.exec(value);
+  return match ? Number(match[1]) * 60 + Number(match[2]) : Number.NaN;
+}
+
+/**
+ * The note under "When to call" when the window reaches outside the hours every call is held to
+ * (docs/security.md SEC10, SEC11): the organisation's calling ceiling in the customer's time, the
+ * platform's 8 AM – 7 PM unless a super admin set another (SEC19a; `useDiallingLimits`, SEC19b).
+ * Those hours of the window are not used; nothing is refused, as a wider stored window is simply
+ * clipped. Null when the window lies inside them.
+ */
+export function ceilingNote(
+  window: Pick<CallingWindowState, 'start' | 'end'>,
+  ceiling: { start: string; end: string } = AGENCY_PLATFORM_CALLING_CEILING,
+): string | null {
+  const start = minutesOf(window.start);
+  const end = minutesOf(window.end);
+  const ceilingStart = minutesOf(ceiling.start);
+  const ceilingEnd = minutesOf(ceiling.end);
+  if (Number.isNaN(start) || Number.isNaN(end)) return null;
+  // An overnight window (start after end) always reaches outside a daytime ceiling.
+  if (start <= end && start >= ceilingStart && end <= ceilingEnd) return null;
+  return `Calls are only made between ${windowLabel(ceiling.start, ceiling.end)} in the customer’s time, so hours outside that are not used.`;
 }
 
 const ISO_WEEKDAY_LONG = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;

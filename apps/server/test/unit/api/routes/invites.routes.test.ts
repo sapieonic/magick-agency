@@ -74,6 +74,7 @@ const mocks = vi.hoisted(() => ({
   auditLog: vi.fn(),
   claimsCounted: vi.fn(),
   revokeListens: vi.fn(async () => {}),
+  notifyInviter: vi.fn(async () => 'sent' as const),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -139,6 +140,9 @@ vi.mock('../../../../src/auth/session-payload.js', () => ({
   buildSessionPayload: mocks.buildSessionPayload,
 }));
 vi.mock('../../../../src/invites/invite-issuer.js', () => ({ issueInvite: mocks.issueInvite }));
+vi.mock('../../../../src/notifications/invite-claimed-other-address.js', () => ({
+  notifyInviterOfOtherAddressClaim: mocks.notifyInviter,
+}));
 vi.mock('../../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLogger: { log: mocks.auditLog } }));
 vi.mock('@magick-agency/observability', () => ({ createChildLogger: () => mocks.log }));
 /**
@@ -993,22 +997,22 @@ describe('the claim flow is the same for EVERY role', () => {
   );
 });
 
-describe('account_admin and above must claim with the invited address (decision B25)', () => {
+describe('every role but agent must claim with the invited address (decision B25, SEC31)', () => {
   /**
    * The token binds whatever Firebase identity presents it, so a forwarded or
-   * leaked invitation mail is a bearer credential for the seat it names. Below
-   * `account_admin` that is accepted and audited (the cases above); from
-   * `account_admin` up the seat can invite people, change roles and supervise
-   * calls, so the claim is refused unless the signed-in email IS the invited
-   * address.
+   * leaked invitation mail is a bearer credential for the seat it names. For an
+   * agent that is accepted, audited and told to the inviter (the cases above,
+   * SEC32); from `viewer` up the seat reads the organisation's calls, contacts
+   * and reports (and from `account_admin` up invites people and changes roles),
+   * so the claim is refused unless the signed-in email IS the invited address.
    *
    * The roles are written out rather than read from
    * `inviteRequiresMatchingAddress`, so a moved threshold fails here instead of
    * being echoed back. Every case sweeps `ROLES`, so a new role is covered by
    * the "every role is in one list" case before anybody writes its row.
    */
-  const REQUIRED = ['account_admin', 'tenant_admin', 'tenant_owner'] as const;
-  const FLEXIBLE = ['agent', 'viewer', 'operator'] as const;
+  const REQUIRED = ['viewer', 'operator', 'account_admin', 'tenant_admin', 'tenant_owner'] as const;
+  const FLEXIBLE = ['agent'] as const;
   const required = (role: string) => (REQUIRED as readonly string[]).includes(role);
 
   /** An invitation issued for `inviteRole` whose membership now holds `role`. */
@@ -1075,6 +1079,57 @@ describe('account_admin and above must claim with the invited address (decision 
     await app.close();
   });
 
+  it('an agent claimed with a different address tells the invitation\'s sender, with both addresses (SEC32)', async () => {
+    invitedAs('agent');
+    signedInAs('personal@gmail.test');
+    const app = await buildApp();
+
+    const res = await claim(app);
+
+    expect(res.statusCode, res.body).toBe(200);
+    expect(mocks.notifyInviter).toHaveBeenCalledTimes(1);
+    expect(mocks.notifyInviter).toHaveBeenCalledWith({
+      inviteId: INVITE_ID,
+      tenantId: TENANT,
+      accountId: ACCOUNT,
+      invitedBy: INVITER,
+      invitedEmail: INVITED_EMAIL,
+      claimedEmail: 'personal@gmail.test',
+      claimantName: 'Somebody',
+    });
+    await app.close();
+  });
+
+  it('a claim that never waits on the notice: a hung mail still answers the agent (SEC32)', async () => {
+    invitedAs('agent');
+    signedInAs('personal@gmail.test');
+    mocks.notifyInviter.mockImplementationOnce(() => new Promise(() => {}));
+    const app = await buildApp();
+
+    expect((await claim(app)).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it.each(ROLES)('a %s claimed with the invited address tells nobody (SEC32)', async (role) => {
+    invitedAs(role);
+    signedInAs(INVITED_EMAIL);
+    const app = await buildApp();
+
+    expect((await claim(app)).statusCode).toBe(200);
+    expect(mocks.notifyInviter).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it.each(REQUIRED)('a refused %s claim tells nobody either: nothing was let in', async (role) => {
+    invitedAs(role);
+    signedInAs('personal@gmail.test');
+    const app = await buildApp();
+
+    expect((await claim(app)).statusCode).toBe(409);
+    expect(mocks.notifyInviter).not.toHaveBeenCalled();
+    await app.close();
+  });
+
   it.each(ROLES)('a %s claimed with the invited address binds, whatever its case and surrounding space', async (role) => {
     // `normaliseEmail`'s rule, which the audit flag already used: one inbox.
     // And UNVERIFIED — the password path on the join page creates exactly this,
@@ -1121,11 +1176,11 @@ describe('account_admin and above must claim with the invited address (decision 
     await app.close();
   });
 
-  it('decides on the MEMBERSHIP: invited as an operator, promoted to account_admin, is refused', async () => {
+  it('decides on the MEMBERSHIP: invited as an agent, promoted to account_admin, is refused', async () => {
     // `invite.role` is what the mail was issued for; the claim activates the
     // seat as it is NOW. Deciding on the invitation would let a promotion
     // between the two reopen the hole.
-    invitedAs('account_admin', 'operator');
+    invitedAs('account_admin', 'agent');
     signedInAs('personal@gmail.test');
     const app = await buildApp();
 
@@ -1141,8 +1196,8 @@ describe('account_admin and above must claim with the invited address (decision 
     await app.close();
   });
 
-  it('…and invited as a tenant_admin, demoted to operator, binds with another address', async () => {
-    invitedAs('operator', 'tenant_admin');
+  it('…and invited as a tenant_admin, demoted to agent, binds with another address', async () => {
+    invitedAs('agent', 'tenant_admin');
     signedInAs('personal@gmail.test');
     const app = await buildApp();
 
@@ -1219,11 +1274,11 @@ describe('account_admin and above must claim with the invited address (decision 
   it('GET reads it off the MEMBERSHIP too, so the page and the claim agree after a role change', async () => {
     const app = await buildApp();
 
-    invitedAs('account_admin', 'operator');
+    invitedAs('account_admin', 'agent');
     const promoted = (await app.inject({ method: 'GET', url: `/invites/${TOKEN}` })).json();
-    expect(promoted.invite).toMatchObject({ role: 'operator', requires_matching_address: true });
+    expect(promoted.invite).toMatchObject({ role: 'agent', requires_matching_address: true });
 
-    invitedAs('viewer', 'tenant_owner');
+    invitedAs('agent', 'tenant_owner');
     const demoted = (await app.inject({ method: 'GET', url: `/invites/${TOKEN}` })).json();
     expect(demoted.invite).toMatchObject({ role: 'tenant_owner', requires_matching_address: false });
     await app.close();

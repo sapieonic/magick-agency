@@ -123,6 +123,8 @@ const EXPECTED_AGENT_REACHABLE = [
   'GET /feature-flags',
   'GET /notifications/preferences',
   'POST /auth/session',
+  // SEC22: anyone signed in may sign themselves out of every device (no tenant data).
+  'POST /auth/sign-out-everywhere',
   // The mobile pre-flight's upload-speed probe: any verified user, no tenant data.
   'POST /client-config/uplink-probe',
   'PUT /notifications/preferences',
@@ -136,6 +138,11 @@ const PUBLIC_ROUTES = new Set([
   'GET /invites/:token',
   'POST /invites/:token/claim',
   'POST /super-admin/login',
+  // The second sign-in step (docs/security.md SEC40–SEC44): no session yet, only the challenge
+  // token the password step answers, checked by the route itself.
+  'POST /super-admin/login/mfa/enrol',
+  'POST /super-admin/login/mfa/enrol/confirm',
+  'POST /super-admin/login/mfa/verify',
 ]);
 
 function classify(route: string): RouteClass {

@@ -32,6 +32,9 @@ vi.mock('@magick-agency/observability', () => ({ logger: logSpy, createChildLogg
 const { cfg } = vi.hoisted(() => ({
   cfg: {
     redis: { keyPrefix: '' },
+    // The dialling policy's platform defaults (docs/security.md SEC12), opened to any hour and any
+    // country: these cases are not about it (`bridge-dialling-policy-guard.test.ts` is).
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
     telephony: { voicelink: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/voicelink' } },
     // No `agency` block: the bridge reads no agency config; the tap's budget comes through the
     // seam (`openListenTap`'s options, LS22 j). A read of `config.agency` would throw here.

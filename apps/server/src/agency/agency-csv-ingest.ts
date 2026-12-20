@@ -113,6 +113,33 @@ export const AGENCY_MAX_CELL_BYTES = 8 * 1024;
 /** Per-row ceiling across all retained columns, for the same reason. */
 export const AGENCY_MAX_ROW_BYTES = 64 * 1024;
 
+/**
+ * The most one record may hold while it is parsed, every column counted, ignored ones too
+ * (docs/security.md SEC89): csv-parse's `max_record_size`. Without it a quote that is never
+ * closed made the rest of the file one field, held in memory to the end of a 512 MiB upload.
+ * Twice the widest row the limits above can describe (every column at its cell cap), so every
+ * row a real file holds is still read and gets its own verdict (`value_too_large`,
+ * `row_too_large`, `ragged_row`); only a record past this fails the whole file.
+ */
+export const AGENCY_MAX_RECORD_BYTES = 2 * AGENCY_MAX_COLUMNS * AGENCY_MAX_CELL_BYTES;
+
+/**
+ * The words for a record past {@link AGENCY_MAX_RECORD_BYTES} (SEC89), or null for any other
+ * parse error. The row is the one a spreadsheet shows it on, as the ingest counts rows: one per
+ * record before it (the header included) and one per blank line (`previousRow`). csv-parse's
+ * own `lines` is where the reading had got to, past every line the open quote swallowed.
+ */
+export function recordTooLargeMessage(err: unknown): string | null {
+  if (!err || typeof err !== 'object' || (err as { code?: unknown }).code !== 'CSV_MAX_RECORD_SIZE') return null;
+  const { records, empty_lines: emptyLines } = err as { records?: unknown; empty_lines?: unknown };
+  const row = typeof records === 'number'
+    ? `Row ${(records + 1 + (typeof emptyLines === 'number' ? emptyLines : 0)).toLocaleString('en-IN')} of the file`
+    : 'A row of the file';
+  const kb = Math.round(AGENCY_MAX_RECORD_BYTES / 1024).toLocaleString('en-IN');
+  return `${row} is larger than ${kb} KB. This is usually a quote mark (") that is never closed. `
+    + 'Fix that row and upload the file again.';
+}
+
 /** How many rejections are retained inline for the summary response. */
 const MAX_ERRORS = 100;
 
@@ -137,7 +164,8 @@ export type AgencyIngestErrorCode =
   | 'ragged_row'
   | 'value_too_large'
   | 'row_too_large'
-  | 'dnc_suppressed';
+  | 'dnc_suppressed'
+  | 'destination_not_allowed';
 
 /**
  * Why the whole file was unusable. Nothing is ingested.
@@ -241,6 +269,7 @@ const REJECTION_LABEL: Record<AgencyIngestErrorCode, string> = {
   value_too_large: 'A value is too large',
   row_too_large: 'The row is too large',
   dnc_suppressed: 'On the Do Not Call list',
+  destination_not_allowed: 'A country or number range that may not be called',
 };
 
 export function rejectionLabel(code: AgencyIngestErrorCode): string {
@@ -296,6 +325,11 @@ export const ROW_REASON = {
             : '';
     return `This number is on the Do Not Call list${where}, so it cannot be imported. If the customer has agreed to be called again, an admin must remove it from the Do Not Call list first; otherwise delete the row.`;
   },
+  // SEC14, SEC15. The calling code is named without its `+`, so a spreadsheet never reads it as a formula.
+  destination: (reason: 'blocked_range' | 'country_not_allowed', callingCode: string | null) =>
+    reason === 'blocked_range'
+      ? 'This number is in a premium or international network range that cannot be called, so it cannot be imported. Delete the row.'
+      : `Your organisation may not call numbers in this country${callingCode ? ` (country code ${callingCode})` : ''}, so it cannot be imported. Check the number has the right country code, or delete the row.`,
   alreadyInCampaign: () =>
     'Already in this campaign from an earlier import, so it was skipped. Nothing about that contact was changed.',
 } as const;
@@ -536,6 +570,16 @@ export interface AgencyIngestOptions {
    */
   defaultCountryCode?: string;
   /**
+   * The organisation's destination rule (docs/security.md SEC14, SEC15), asked of every
+   * normalised number: a refused one is rejected `destination_not_allowed` with a reason that
+   * says how to fix it, before its key is claimed. Absent (the preview, the column sampling):
+   * no destination check. Synchronous, so this module stays transport-free: the caller reads
+   * the policy once, before the run.
+   */
+  destination?: (
+    phoneE164: string,
+  ) => { ok: true } | { ok: false; reason: 'blocked_range' | 'country_not_allowed'; callingCode: string | null };
+  /**
    * Stop after this many data rows and report what was read, with
    * `truncated: true`. Powers the preview and the column-sampling pass without
    * reading a 1M-row file.
@@ -687,6 +731,7 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
     maxCellBytes = AGENCY_MAX_CELL_BYTES,
     maxRowBytes = AGENCY_MAX_ROW_BYTES,
     defaultCountryCode,
+    destination,
     rowLimit,
     dedupePhones = true,
     dedupeColumns,
@@ -708,6 +753,8 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
     // Byte offsets for the progress bar, and `empty_lines`, which the row
     // numbers below need (see `previousRow`).
     info: true,
+    // SEC89: an unclosed quote fails the file at this size instead of holding the rest of it.
+    max_record_size: AGENCY_MAX_RECORD_BYTES,
   });
 
   let headers: string[] = [];
@@ -1079,6 +1126,20 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
         continue;
       }
 
+      // SEC14, SEC15: a number the organisation may not call never reaches the roster.
+      const verdict = destination?.(phoneE164);
+      if (verdict && !verdict.ok) {
+        await reject({
+          row_number: startLine,
+          column: headers[phoneIndex]!,
+          raw_value: rawPhone,
+          reason_code: 'destination_not_allowed',
+          reason: ROW_REASON.destination(verdict.reason, verdict.callingCode),
+          context,
+        });
+        continue;
+      }
+
       // The duplicate key: the NORMALISED number for the phone dedupe, so
       // `09876543210`, `+91 98765 43210` and `9876543210` are one contact rather
       // than three calls to one person (see `dedupePhones` for why it is
@@ -1117,7 +1178,7 @@ export async function ingestAgencyCsv(options: AgencyIngestOptions): Promise<Age
     if (isCallerError(err)) throw err;
     throw new AgencyIngestError(
       'malformed_csv',
-      `Could not read the file: ${err instanceof Error ? err.message : 'unknown error'}`,
+      recordTooLargeMessage(err) ?? `Could not read the file: ${err instanceof Error ? err.message : 'unknown error'}`,
     );
   }
 

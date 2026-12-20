@@ -129,20 +129,6 @@ export type RecordingOutcome =
   | { status: 'unreachable' };
 
 /**
- * A recording route's answer in place of the audio, for a call on a tenant's own account on a
- * carrier whose recordings are public (docs/carriers.md CR12): every recording proxy route
- * (attempt, soft phone, inbound, the signed `webrtc-recordings` URL) sends it, `200`,
- * `Cache-Control: no-store`, only when the request's `Accept` names `application/json`. Without
- * that it answers `302 Location: <redirect_url>`, which an `<audio src>` follows; a script
- * fetching the audio cannot follow a cross-origin redirect to a host with no CORS headers, so it
- * asks for this and plays `redirect_url` directly. The URL is the carrier's own, reached by the
- * viewer's browser, never fetched by this service.
- */
-export interface RecordingRedirectBody {
-  redirect_url: string;
-}
-
-/**
  * What a tenant is told about the transcription pass that produced `conversation_log`. The
  * stored meta also names the transcriber's vendor and model, its latency and the recording URL it
  * read; the server never sends those (`tenantTranscriptMeta`, an allow-list).

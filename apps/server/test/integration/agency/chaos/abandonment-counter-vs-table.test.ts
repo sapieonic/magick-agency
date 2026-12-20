@@ -23,6 +23,7 @@ vi.mock('../../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
     telephony: {}, // no carrier config is needed
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' }, // the integration env's open policy (docs/security.md SEC12)
   },
 }));
 

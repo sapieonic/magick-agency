@@ -37,6 +37,11 @@ output "server_env" {
   ]))
 }
 
+output "credential_kms_key_arn" {
+  description = "The server's TELEPHONY_CREDENTIAL_KMS_KEY_ID (null unless enable_credential_kms_key)."
+  value       = one(aws_kms_key.credentials[*].arn)
+}
+
 # ── Server VM (null when create_server is false) ─────────────────────────────────────
 
 output "server_public_ip" {

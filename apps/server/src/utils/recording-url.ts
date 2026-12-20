@@ -41,6 +41,14 @@ export interface SignedRecordingUrl {
   expiresAt: Date;
 }
 
+/**
+ * How long a signed playback link lives (docs/security.md SEC82): 15 minutes, down from an
+ * hour. The link is a bearer credential for the audio; its one minter is the campaign route's
+ * `/recording-url`, whose answer is used at once (the console plays recordings through its own
+ * authenticated routes and never asks for one), so nothing needs it to last longer.
+ */
+export const SIGNED_RECORDING_TTL_SECONDS = 15 * 60;
+
 export function signRecordingUrl(input: {
   callId: string;
   tenantId: string;
@@ -55,7 +63,7 @@ export function signRecordingUrl(input: {
    */
   basePath?: string;
 }): SignedRecordingUrl {
-  const ttl = input.ttlSeconds ?? 3600;
+  const ttl = input.ttlSeconds ?? SIGNED_RECORDING_TTL_SECONDS;
   const exp = Math.floor(Date.now() / 1000) + ttl;
   const sig = sign(canonicalString(input.callId, input.tenantId, input.accountId, exp));
   const qs = new URLSearchParams({

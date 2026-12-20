@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * A station outcome that `suppress`es writes the campaign's Do Not Call entry (decision DS8),
+ * A station outcome that `suppress`es writes the account's Do Not Call entry (decision DS8; the
+ * account's, not the campaign's, since SEC5 in docs/security.md §1.1),
  * through the REAL app: `buildApp` with the agency runtime, real Redis and Postgres, the real
  * session → tenant → RBAC chain (Firebase's token check is the one stub), the public
  * disposition route and the internal handler behind `callCore`, then the real dial-time check
@@ -115,7 +116,7 @@ async function dncAudits() {
 
 async function dncRows() {
   const { rows } = await getTestPool().query(
-    `SELECT account_id, campaign_id, source, reason, added_by, phone_e164 FROM dnc_entries WHERE tenant_id = $1`, [tenant]);
+    `SELECT account_id, campaign_id, origin_campaign_id, source, reason, added_by, phone_e164 FROM dnc_entries WHERE tenant_id = $1`, [tenant]);
   return rows;
 }
 
@@ -153,8 +154,8 @@ afterAll(async () => {
   await closeTestRedis();
 });
 
-describe('a station outcome that suppresses puts the number on the campaign\'s Do Not Call list (DS8)', () => {
-  it('writes one campaign-scoped entry by the agent, and the dial-time check blocks that campaign only', async () => {
+describe('a station outcome that suppresses puts the number on the account\'s Do Not Call list (DS8, SEC5)', () => {
+  it('SEC5: writes one account-scoped entry by the agent, and the dial-time check blocks every campaign of the account, no other account', async () => {
     const c = await parked();
     const sibling = (await insertAgencyCampaign({
       status: 'running', disposition_catalog: CATALOG, tenant_id: tenant, account_id: account,
@@ -164,16 +165,20 @@ describe('a station outcome that suppresses puts the number on the campaign\'s D
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toMatchObject({ contact_state: 'suppressed' });
 
+    // The campaign is the mark's origin (0106): Insights still counts it there.
     expect(await dncRows()).toEqual([{
-      account_id: null, campaign_id: c.campaign, source: 'agent', reason: 'disposition:do_not_call',
+      account_id: account, campaign_id: null, origin_campaign_id: c.campaign, source: 'agent', reason: 'disposition:do_not_call',
       added_by: agent.id, phone_e164: PHONE,
     }]);
     expect(await registry.check(tenant, PHONE, { accountId: account, campaignId: c.campaign })).toBe('suppressed');
     // The internal answer's audit facts stay on the server; the client is told the entry is listed.
     expect(res.json()).not.toHaveProperty('dnc_entry');
     expect(res.json()).toMatchObject({ dnc_recorded: true });
-    // Campaign scope, never the escalation: another campaign of the account may still call.
-    expect(await registry.check(tenant, PHONE, { accountId: account, campaignId: sibling })).not.toBe('suppressed');
+    // Account scope (SEC5): another campaign of the account may not call either…
+    expect(await registry.check(tenant, PHONE, { accountId: account, campaignId: sibling })).toBe('suppressed');
+    // …but never the escalation: another account of the tenant still may.
+    const otherAccount = (await insertAccount({ tenant_id: tenant })).id as string;
+    expect(await registry.check(tenant, PHONE, { accountId: otherAccount, campaignId: null })).not.toBe('suppressed');
   });
 
   it('a same-code replay writes nothing more', async () => {
@@ -188,7 +193,7 @@ describe('a station outcome that suppresses puts the number on the campaign\'s D
     const { rows: [row] } = await getTestPool().query('SELECT id FROM dnc_entries WHERE tenant_id = $1', [tenant]);
     expect(await dncAudits()).toEqual([{
       resource_id: row!.id, user_id: agent.id, campaign_id: c.campaign,
-      details: { attempt_id: c.attempt, scope: 'campaign', disposition_code: 'do_not_call', campaign_id: c.campaign },
+      details: { attempt_id: c.attempt, scope: 'account', disposition_code: 'do_not_call', campaign_id: c.campaign },
     }]);
   });
 
@@ -273,7 +278,7 @@ describe('a station outcome that suppresses puts the number on the campaign\'s D
     const c = await parked();
     const res = await dispose(c, { disposition_code: 'do_not_call', agent_user_id: agent.id }, supervisor);
     expect(res.statusCode, res.body).toBe(200);
-    expect(await dncRows()).toEqual([expect.objectContaining({ campaign_id: c.campaign, added_by: supervisor.id })]);
+    expect(await dncRows()).toEqual([expect.objectContaining({ account_id: account, campaign_id: null, added_by: supervisor.id })]);
   });
 
   it('an outcome that does not suppress writes no entry, and says nothing about the list', async () => {
@@ -292,5 +297,50 @@ describe('a station outcome that suppresses puts the number on the campaign\'s D
     expect(res.json()).not.toHaveProperty('dnc_entry');
     expect(await dncRows()).toEqual([]);
     expect(await dncAudits()).toEqual([]);
+  });
+});
+
+describe('the DNC trail row is written in the entry’s transaction (SEC104)', () => {
+  async function refusingAudit<T>(run: () => Promise<T>): Promise<T> {
+    // The audit insert refused by the database, for this action only (this worker's own copy).
+    await getTestPool().query(`
+      CREATE FUNCTION refuse_dnc_audit() RETURNS trigger LANGUAGE plpgsql AS $f$
+      BEGIN
+        IF NEW.action = 'dnc_entry.created' THEN RAISE EXCEPTION 'audit refused'; END IF;
+        RETURN NEW;
+      END $f$;
+      CREATE TRIGGER refuse_dnc_audit BEFORE INSERT ON platform_audit_log
+        FOR EACH ROW EXECUTE FUNCTION refuse_dnc_audit();`);
+    try {
+      return await run();
+    } finally {
+      await getTestPool().query(`DROP TRIGGER refuse_dnc_audit ON platform_audit_log; DROP FUNCTION refuse_dnc_audit();`);
+    }
+  }
+
+  it('a suppress outcome whose row cannot be written saves neither the outcome nor the entry', async () => {
+    const c = await parked();
+    const failed = await refusingAudit(() => dispose(c, { disposition_code: 'do_not_call' }));
+    expect(failed.statusCode).toBeGreaterThanOrEqual(500);
+    expect(await dncRows()).toEqual([]);
+    const { rows } = await getTestPool().query('SELECT disposition_code FROM agency_call_attempts WHERE id = $1', [c.attempt]);
+    expect(rows[0]!.disposition_code).toBeNull();
+  });
+
+  it('Mark DNC: the row names the entry and its scope, never the number; one that cannot be written lists nothing', async () => {
+    const c = await parked();
+    const failed = await refusingAudit(() => post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { reason: 'asked' }));
+    expect(failed.statusCode).toBeGreaterThanOrEqual(500);
+    expect(await dncRows()).toEqual([]);
+
+    const marked = await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { reason: 'asked' });
+    expect(marked.statusCode, marked.body).toBe(200);
+    const { rows: [entry] } = await getTestPool().query('SELECT id FROM dnc_entries WHERE tenant_id = $1', [tenant]);
+    const audits = await dncAudits();
+    expect(audits).toEqual([{
+      resource_id: entry!.id, user_id: agent.id, campaign_id: c.campaign,
+      details: { attempt_id: c.attempt, scope: 'account', campaign_id: c.campaign },
+    }]);
+    expect(JSON.stringify(audits)).not.toContain(PHONE);
   });
 });

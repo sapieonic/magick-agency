@@ -74,6 +74,8 @@ vi.mock('@magick-agency/observability/metrics/analysis', () => ({
   dialerAnalysisDurationSeconds: { observe: vi.fn() },
   dialerTranscriptionAudioSeconds: { observe: vi.fn() },
   setDialerAnalysisQueueDepth: vi.fn(),
+  trackTenantAiTokens: vi.fn(),
+  trackTenantTranscriptionSeconds: vi.fn(),
 }));
 
 // ── Analytics ───────────────────────────────────────────────────────────────
@@ -108,7 +110,7 @@ const { mockAuditLogger } = vi.hoisted(() => ({ mockAuditLogger: { log: vi.fn() 
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: mockAuditLogger }));
 
 import { createHash } from 'node:crypto';
-import { dialerAnalysisTotal } from '@magick-agency/observability/metrics/analysis';
+import { dialerAnalysisTotal, trackTenantAiTokens, trackTenantTranscriptionSeconds } from '@magick-agency/observability/metrics/analysis';
 import {
   ANALYSIS_TOO_SHORT,
   DialerAnalysisRunner,
@@ -224,6 +226,20 @@ beforeEach(() => {
 });
 
 describe('DialerAnalysisRunner.run', () => {
+  // SEC130: Gemini reports its thinking apart from (and bills it on top of) its completion count.
+  it("counts Gemini's thinking tokens into the tenant's billed output, and no one else's", async () => {
+    const withThinking = (provider: string) => {
+      const r = analysisResult();
+      return { ...r, _meta: { ...r._meta, provider, thinking_tokens: 7 } } as ReturnType<typeof analysisResult>;
+    };
+    for (const [provider, completion] of [['gemini', 12], ['anthropic', 5]] as const) {
+      vi.mocked(trackTenantAiTokens).mockClear();
+      const runner = new DialerAnalysisRunner({ transcriber: makeTranscriber() as never, analysisService: makeAnalysisService(withThinking(provider)) as never, config: CFG });
+      expect(await runner.run(makeJob())).toBe('completed');
+      expect(vi.mocked(trackTenantAiTokens).mock.calls).toEqual([['ten-1', 'prompt', 10], ['ten-1', 'completion', completion]]);
+    }
+  });
+
   it('happy path: fetch → transcribe → persistTranscript → analyze → complete', async () => {
     const transcriber = makeTranscriber();
     const analysisService = makeAnalysisService();
@@ -241,6 +257,9 @@ describe('DialerAnalysisRunner.run', () => {
     expect(mockJobRepo.completeWithAnalysis.mock.calls[0]![3].analysis_audio_seconds).toBe(95);
     expect(mockTrackDialerCallAnalyzed).toHaveBeenCalledOnce();
     expect(mockTrackDialerLlmAnalysis).toHaveBeenCalledOnce();
+    // Per-tenant usage (SEC130): the transcript's audio and the analysis's tokens, on the job's tenant.
+    expect(vi.mocked(trackTenantTranscriptionSeconds).mock.calls).toEqual([['ten-1', 95]]);
+    expect(vi.mocked(trackTenantAiTokens).mock.calls).toEqual([['ten-1', 'prompt', 10], ['ten-1', 'completion', 5]]);
     expect(mockAuditLogger.log).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'dialer_call.analysis.completed' }));
     expect(mockJobRepo.markFailed).not.toHaveBeenCalled();
   });

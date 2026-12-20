@@ -16,6 +16,7 @@
 // caller, never a refusal.
 import { plivoNumberToE164 } from '@magick-agency/domain/plivo-number';
 import { AGENCY_INBOUND_ON_HOLD_WORDS, AGENCY_INBOUND_STANDARD_WORDS } from '@magick-agency/contracts/api/agency/inbound';
+import type { AgencyCallerIdVerification } from '@magick-agency/contracts/agency';
 import type { CallEvent } from '../types.js';
 import { TWILIO_ACCOUNT_SID, TWILIO_CALL_SID } from './twilio-ids.js';
 import { xmlEscape } from './twilio.adapter.js';
@@ -49,6 +50,26 @@ function callerOf(raw: string): string | null {
   return e164 !== null && TWILIO_WITHHELD_CALLERS.has(e164) ? null : e164;
 }
 
+/**
+ * Whether Twilio vouched for the caller's number (docs/security.md SEC94): its `StirVerstat`
+ * answer-URL parameter, the STIR/SHAKEN verification of the call (sent only on calls that carried
+ * a signature, so in practice calls from North American networks):
+ *  - `TN-Validation-Passed-A`: full attestation, the originating carrier knows the caller and that
+ *    they may use the number: `verified`;
+ *  - any other `TN-Validation-Passed-*` (partial `-B` or gateway `-C` attestation: the carrier does
+ *    not vouch for the number) and every `TN-Validation-Failed*`: `unverified`;
+ *  - absent, `No-TN-Validation` (nothing was signed) or a value Twilio may add later: `unknown`.
+ * Read exactly, case-insensitively and trimmed; a caller who withheld their number is `unknown`
+ * whatever the parameter says (there is no number to vouch for).
+ */
+export function twilioCallerIdVerification(stirVerstat: string, fromE164: string | null): AgencyCallerIdVerification {
+  if (fromE164 === null) return 'unknown';
+  const v = stirVerstat.trim().toLowerCase();
+  if (v === 'tn-validation-passed-a') return 'verified';
+  if (/^tn-validation-passed-[a-z]$/.test(v) || /^tn-validation-failed(-[a-z])?$/.test(v)) return 'unverified';
+  return 'unknown';
+}
+
 /** An arriving call, as the answer URL reads it. */
 export interface TwilioInboundArrival {
   /** Twilio's `CallSid` (`CA…`): the spine's `provider_call_id`, the id a REST hangup and the status callback name. */
@@ -61,6 +82,8 @@ export interface TwilioInboundArrival {
   toE164: string;
   /** Lower-cased `CallStatus`, or '' (informational). */
   callStatus: string;
+  /** Whether Twilio vouched for `fromE164` (`StirVerstat`, {@link twilioCallerIdVerification}). */
+  callerIdVerification: AgencyCallerIdVerification;
 }
 
 /** Why an answer callback cannot be read as an arriving call. */
@@ -82,14 +105,16 @@ export function readTwilioInboundArrival(
   const toE164 = plivoNumberToE164(str(params, 'To'));
   if (!toE164) return { ok: false, reason: 'no_to' };
   const accountSid = str(params, 'AccountSid');
+  const fromE164 = callerOf(str(params, 'From'));
   return {
     ok: true,
     arrival: {
       callSid,
       accountSid: TWILIO_ACCOUNT_SID.test(accountSid) ? accountSid : '',
-      fromE164: callerOf(str(params, 'From')),
+      fromE164,
       toE164,
       callStatus: str(params, 'CallStatus').toLowerCase(),
+      callerIdVerification: twilioCallerIdVerification(str(params, 'StirVerstat'), fromE164),
     },
   };
 }

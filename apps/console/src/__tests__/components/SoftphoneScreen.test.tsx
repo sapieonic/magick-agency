@@ -608,6 +608,72 @@ describe('refusals and overrides (SP1, SP2)', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('outside the calling ceiling (SEC11) there is no Call anyway: the pad says when calls can be made', async () => {
+    api.placeManualCall.mockResolvedValueOnce({
+      ...HOURS,
+      refusal: { ...HOURS.refusal, ceiling: { start: '08:00', end: '19:00' }, limit: 'ceiling', overridable: false },
+    });
+    await mount();
+    await dialTo();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('dial-error').textContent).toBe(
+      'Calls can only be made between 8:00 AM and 7:00 PM in the customer’s local time.',
+    );
+    expect(api.placeManualCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('SEC1: an agent the account does not let override sees who must place the call, and no note dialog', async () => {
+    api.placeManualCall.mockResolvedValueOnce({
+      ok: false,
+      refusal: { code: 'dnc_override_not_allowed', status: 403, message: 'Server sentence' },
+    });
+    await mount();
+    await dialTo();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByTestId('override-note')).toBeNull();
+    expect(screen.getByTestId('dial-error').textContent).toBe(
+      'This customer asked us not to call them. Only a supervisor can call this number. Ask your supervisor to place the call.',
+    );
+    expect(api.placeManualCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('an agent outside the window (SEC13) gets no Call anyway: only a supervisor may', async () => {
+    api.placeManualCall.mockResolvedValueOnce({ ...HOURS, refusal: { ...HOURS.refusal, limit: 'window', overridable: false } });
+    await mount();
+    await dialTo();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('dial-error').textContent).toBe(
+      'This number is outside its calling hours. Only a supervisor can call it now.',
+    );
+  });
+
+  it('a number in a country the organisation may not call (SEC14) is refused with no override', async () => {
+    api.placeManualCall.mockResolvedValueOnce({
+      ok: false,
+      refusal: { code: 'destination_not_allowed', status: 403, message: 'x', reason: 'country_not_allowed', calling_code: '44' },
+    });
+    await mount();
+    await dialTo('+447700900123');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('dial-error').textContent).toBe('Your organisation cannot call numbers in this country (+44).');
+  });
+
+  it('SEC3: an override past the day\'s cap closes the dialog and says so', async () => {
+    api.placeManualCall
+      .mockResolvedValueOnce(DNC)
+      .mockResolvedValueOnce({ ok: false, refusal: { code: 'dnc_override_limit_reached', status: 429, message: 'x' } });
+    await mount();
+    await dialTo();
+    fireEvent.change(screen.getByTestId('override-note'), { target: { value: 'Customer rang us and asked for this call' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('override-confirm'));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('dial-error').textContent).toBe(
+      'You have called 5 numbers on the do-not-call list in the last 24 hours, the most allowed. Ask your supervisor to place this call.',
+    );
+  });
+
   it('Don’t call is the primary action and Call anyway the secondary one', async () => {
     api.placeManualCall.mockResolvedValueOnce(DNC);
     await mount();

@@ -22,12 +22,22 @@ const Map<SoftphoneErrorCode, String> softphoneRefusalCopy = {
   SoftphoneErrorCode.campaignNotTaggable:
       'You can’t log calls to that campaign. Pick another, or don’t log this call.',
   SoftphoneErrorCode.dncListed: 'This number is on the Do Not Call list.',
+  // SEC1: only a supervisor may call a listed number, unless the account lets agents.
+  SoftphoneErrorCode.dncOverrideNotAllowed:
+      'This customer asked us not to call them. Only a supervisor can call this number. '
+      'Ask your supervisor to place the call.',
+  // SEC3: the cap on overrides per person per day.
+  SoftphoneErrorCode.dncOverrideLimitReached:
+      'You have called the most numbers on the Do Not Call list allowed in a day. '
+      'Ask your supervisor to place this call.',
   SoftphoneErrorCode.dncUnavailable:
       'We couldn’t check the Do Not Call list just now, so the call wasn’t placed. Try again in a moment.',
   SoftphoneErrorCode.outsideCallingHours: 'This campaign is outside its calling hours.',
   SoftphoneErrorCode.overrideNoteInvalid: 'The note needs 10 to 500 characters.',
   SoftphoneErrorCode.contactInFlight:
       'The campaign is calling this customer right now. Wait for that call to finish, then try again.',
+  // SEC7: one number, one dial at a time.
+  SoftphoneErrorCode.customerBeingCalled: 'This customer is being called right now. Try again when that call ends.',
   SoftphoneErrorCode.sessionOnCampaign: 'You’re still at a campaign station.',
   SoftphoneErrorCode.sessionOnSoftphone: 'You’re on the soft phone. Close it before joining a campaign.',
   SoftphoneErrorCode.sessionNotFound: 'Your soft-phone session has ended. Open the soft phone again to make calls.',
@@ -60,7 +70,48 @@ const Map<SoftphoneErrorCode, String> softphoneRefusalCopy = {
   // older build shows as it comes.
   SoftphoneErrorCode.campaignRequired:
       'Choose a campaign before you dial. Every call in this account must belong to a campaign.',
+  // SEC13: an agent's "Call anyway" outside the window; only a supervisor may.
+  SoftphoneErrorCode.hoursOverrideNotAllowed: 'Only a supervisor can call outside the calling hours.',
+  // SEC14, SEC15: no override.
+  SoftphoneErrorCode.destinationNotAllowed: 'Your organisation can’t call this number’s country or range.',
 };
+
+/// `HH:MM` as the app says a time: `8:00 AM`, `7:00 PM`, `12:00 AM` for midnight.
+String _clock(String value) {
+  final parts = value.split(':');
+  final h = (int.tryParse(parts.first) ?? 0) % 24;
+  final m = parts.length > 1 ? parts[1].padLeft(2, '0').substring(0, 2) : '00';
+  final h12 = h % 12 == 0 ? 12 : h % 12;
+  return '$h12:$m ${h < 12 ? 'AM' : 'PM'}';
+}
+
+/// The line for a calling-hours refusal that has no "Call anyway" for this
+/// caller (SEC11, SEC13): outside the ceiling nobody may call, and outside the
+/// window only a supervisor may.
+String hoursRefusalLine(SoftphoneOutsideHoursRefusal refusal) {
+  final start = refusal.ceilingStart;
+  final end = refusal.ceilingEnd;
+  if (refusal.limit == HoursLimit.ceiling) {
+    return start != null && end != null
+        ? 'Calls can only be made between ${_clock(start)} and ${_clock(end)} in the customer’s local time.'
+        : 'It’s outside the hours calls can be made. Try again later.';
+  }
+  return 'This number is outside its calling hours. Only a supervisor can call it now.';
+}
+
+/// The line for a `destination_not_allowed` refusal (SEC14, SEC15).
+String destinationRefusalLine(SoftphoneDestinationRefusal refusal) {
+  if (refusal.reason == DestinationRefusalReason.blockedRange) {
+    return 'This number is in a premium or international network range that can’t be called.';
+  }
+  final code = refusal.callingCode;
+  return 'Your organisation can’t call numbers in this country${code != null ? ' (+$code)' : ''}.';
+}
+
+/// The line for a `dnc_override_limit_reached` refusal whose counts read (SEC3).
+String dncOverrideLimitLine(SoftphoneDncOverrideLimitRefusal refusal) =>
+    'You have called ${refusal.limit} ${refusal.limit == 1 ? 'number' : 'numbers'} on the Do Not Call list '
+    'in the last ${refusal.windowHours} hours, the most allowed. Ask your supervisor to place this call.';
 
 /// What the refused request was doing, where one code means different things.
 ///
@@ -82,6 +133,9 @@ const _fallback = 'That didn’t work. Try again.';
 String refusalCopy(ErrorBody refusal, {SoftphoneRefusalContext context = SoftphoneRefusalContext.call}) {
   final code = refusal.softphoneCode;
   if (code == SoftphoneErrorCode.unknown) return refusal.message.isNotEmpty ? refusal.message : _fallback;
+  // SEC3: the cap's own numbers, as the console says them, when they read.
+  final limit = refusal.dncOverrideLimit;
+  if (limit != null) return dncOverrideLimitLine(limit);
   // A promise to pay the server refused (PT8, PT13): its reason, in the pad's own words.
   if (code == SoftphoneErrorCode.dispositionInvalid) {
     final reason = refusal.raw['reason'];

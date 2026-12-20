@@ -129,8 +129,8 @@ export async function registerInboundCallRoutes(sub: FastifyInstance, runtime: A
       campaign_id: auditCampaignId(saved.response.call),
       disposition_code: saved.response.call.disposition_code ?? body.code,
       replay: saved.replay,
-      // The mark's scope is the MATCH's (CL6): a campaign the call is only filed under is the account's.
-      dnc_entry: saved.dncEntry ? { ...saved.dncEntry, scope: saved.response.call.match ? 'campaign' : 'account' } : null,
+      // The mark is the account's, matched or not (SEC5; until then the MATCH's campaign, CL6).
+      dnc_entry: saved.dncEntry ? { ...saved.dncEntry, scope: 'account' } : null,
     };
     return sendInboundAnswer(reply, 200, saved.response, audit);
   });

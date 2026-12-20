@@ -11,6 +11,9 @@ import { warnOfEnvDefaultsPastPolicy } from '../feature-flags/flag-policies.js';
 import { TenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
 import { initTenantAccessService } from '../tenant-access/index.js';
 import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { superAdminBootProblems } from '../auth/super-admin-session.js';
+import { setDiallingPolicyReader } from '../seams/dialling-policy.js';
+import { getDiallingPolicyService } from '../dialling-policy/dialling-policy.service.js';
 
 /**
  * The platform's background work:
@@ -38,11 +41,17 @@ import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
  *     Cleared and closed in this stop, after every other area has stopped ringing.
  *  5. A warning line for a flag's env default that turns it on for every tenant past its handling
  *     policy (`FF_AGENCY_LIVE_LISTEN=true`, dev and staging only: `feature-flags/flag-policies.ts`).
- *  6. Tenant access (docs/tenant-access.md TA15): the process's `TenantAccessService` is built,
+ *  6. Super-admin sign-in problems (docs/security.md SEC50, SEC52), one ERROR line each: a
+ *     `SUPER_ADMIN_JWT_SECRET` under 32 characters, and no `TELEPHONY_CREDENTIAL_KEYS` to seal
+ *     two-step sign-in secrets with. Boot goes on: the dialler must not stop over the admin console.
+ *  7. Tenant access (docs/tenant-access.md TA15): the process's `TenantAccessService` is built,
  *     loaded from `tenant_access` and registered on the seam `seams/tenant-access-gate.ts`, here,
  *     before `startVoice` and `startAgency` and before `listen`, so no call, request or socket is
  *     served before the holds are known. The boot load is allowed to throw: a process that cannot
  *     read the holds does not start. It then reloads every 30 s; its timer stops in this stop.
+ *
+ *  7. The tenants' dialling policies (docs/security.md SEC12): the process's
+ *     `DiallingPolicyService` is registered on `seams/dialling-policy.ts` right after the holds.
  *
  * Returns a stop function the process awaits on shutdown.
  */
@@ -51,11 +60,20 @@ export async function startPlatform(ctx: AppContext): Promise<() => Promise<void
   platformAuditLogger.start();
   auditLogger.start();
   warnOfEnvDefaultsPastPolicy();
+  for (const problem of superAdminBootProblems({
+    superAdmin: config.superAdmin,
+    telephonyCredentials: config.telephonyCredentials,
+  })) {
+    logger.error({ component: 'super-admin-auth' }, problem);
+  }
 
   const tenantAccess = initTenantAccessService({ repo: new TenantAccessRepository(ctx.pool), pool: ctx.pool, logger });
   await tenantAccess.load();
   tenantAccess.start();
   setTenantAccessGate(tenantAccess);
+  // The tenants' dialling policies (docs/security.md SEC12): registered before any dial path can
+  // ask, as the holds are. Read on demand and cached per tenant; nothing to load or stop.
+  setDiallingPolicyReader(getDiallingPolicyService());
 
   let subscriber: Redis | null = null;
 

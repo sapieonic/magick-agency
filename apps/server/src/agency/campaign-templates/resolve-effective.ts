@@ -33,7 +33,10 @@
  *    account are dropped and named: on a tenant credential the numbers synced to it and available
  *    to the account (`findCredentialNumbersForAccount`, the rule the create path and the dial
  *    apply); on the service's own account the account's available numbers on no credential
- *    (`findAvailableForAccount`, what the console's caller-ID list offers).
+ *    (`findAvailableForAccount`, what the console's caller-ID list offers);
+ *  - `pause_limit_lowered` (SEC19d): the pause limit is above the organisation's highest now (a
+ *    template saved before a super admin lowered it): it fills in at that highest, so the
+ *    campaign it fills in saves (the create holds the pause limit to it, SEC17).
  * The create path still judges the carrier and the numbers as it does today (`carrierRejected`);
  * these notes only keep the form from opening on something it would refuse.
  */
@@ -66,6 +69,7 @@ import { getFeatureFlagService, FLAGS } from '../../feature-flags/index.js';
 import { resolveBehavioralSettings } from '../campaign-behavioral-settings.js';
 import { preflightAnalysisProfile } from '../../analysis/profile-preflight.js';
 import { UUID_RE } from '../../utils/uuid.js';
+import { maxAbandonmentPctFailClosed } from '../../seams/dialling-policy.js';
 
 const log = createChildLogger({ component: 'campaign-templates' });
 
@@ -239,6 +243,16 @@ async function numbersUnavailable(
   return dropped.length > 0 ? { dropped } : null;
 }
 
+/**
+ * SEC19d: the organisation's highest pause limit (SEC17), through the dialling-policy reader,
+ * failing closed as the runtime does (SEC18, `maxAbandonmentPctFailClosed`): the last one read for
+ * the tenant, else the lowest limit, 0.5%, never the platform's 10%, which may be above the
+ * tenant's. A fill-in is not refused for it: the template's limit is lowered and noted.
+ */
+function organisationMaxPauseLimit(tenantId: string): Promise<number> {
+  return maxAbandonmentPctFailClosed(tenantId, 'template_fill_in');
+}
+
 /** The server's notes (module note), applied in place to a copy of the domain's answer. */
 async function withServerNotes(
   scope: TemplateAccountScope,
@@ -250,10 +264,11 @@ async function withServerNotes(
   const notes: AgencyCampaignTemplateNote[] = [...resolved.notes];
 
   // The profile's note and the numbers' note read independent rows: read them together, apply in order.
-  const [profileRefused, numbersNote] = await Promise.all([
+  const [profileRefused, numbersNote, maxPauseLimit] = await Promise.all([
     profileUnavailable(scope, sections.recording.analysis_profile_id, can),
     // Only numbers an account template set (it names at least one): the built-in pool is empty.
     sources.numbers === 'account' ? numbersUnavailable(scope, sections.numbers) : null,
+    organisationMaxPauseLimit(scope.tenantId),
   ]);
   if (profileRefused) {
     sections.recording.analysis_profile_id = null;
@@ -266,6 +281,10 @@ async function withServerNotes(
   } else if (numbersNote) {
     sections.numbers.caller_ids = sections.numbers.caller_ids.filter((n) => !numbersNote.dropped.includes(n));
     notes.push({ code: 'numbers_unavailable', section: 'numbers', numbers: numbersNote.dropped });
+  }
+  if (sections.safety.abandonment_ceiling_pct > maxPauseLimit) {
+    sections.safety.abandonment_ceiling_pct = maxPauseLimit;
+    notes.push({ code: 'pause_limit_lowered', section: 'safety' });
   }
 
   return { config: configOfSections(sections), sections, sources, notes };

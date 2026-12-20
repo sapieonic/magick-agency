@@ -244,6 +244,14 @@ export interface CampaignConfigOptions {
    * whose calls have no campaign contact to keep the promise on.
    */
   allowPromise?: boolean;
+  /**
+   * SEC17: the most `abandonment_ceiling_pct` may be set to, the tenant's maximum (10 unless a
+   * super admin raised it). Absent: only the column's own bounds (a caller with no tenant). A
+   * value above it is still accepted when it is the campaign's stored value, unchanged
+   * (`base.abandonment_ceiling_pct`): a campaign set wider before SEC17 can save its other
+   * settings, and runs at the tenant's maximum all the same (SEC18).
+   */
+  maxAbandonmentCeilingPct?: number;
 }
 
 /** What the effective config is, before this body is applied. */
@@ -855,7 +863,11 @@ export function validateAgencyCampaignConfig(
     issues.push(...validateRetryPolicy(record['retry_policy']));
   }
   if (record['abandonment_ceiling_pct'] !== undefined) {
-    issues.push(...validateAbandonmentCeiling(record['abandonment_ceiling_pct']));
+    issues.push(...validateAbandonmentCeiling(
+      record['abandonment_ceiling_pct'],
+      options.maxAbandonmentCeilingPct,
+      base.abandonment_ceiling_pct,
+    ));
   }
   if (record['abandonment_grace_ms'] !== undefined) {
     issues.push(...validateAbandonmentGrace(record['abandonment_grace_ms']));
@@ -1097,13 +1109,20 @@ export function validateBreakReasons(value: unknown): CampaignConfigIssue[] {
  * strict setting and behave as a kill switch. An operator who wants no dialing
  * has `pause`.
  */
-function validateAbandonmentCeiling(value: unknown): CampaignConfigIssue[] {
+function validateAbandonmentCeiling(value: unknown, max?: number, stored?: unknown): CampaignConfigIssue[] {
   const field = 'abandonment_ceiling_pct';
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     return [{ field, message: `${field} must be a number.` }];
   }
   if (value <= 0 || value > 100) {
     return [{ field, message: `${field} must be greater than 0 and at most 100.` }];
+  }
+  // SEC17: no higher than the tenant's maximum, unless it is the stored value, unchanged.
+  if (max !== undefined && value > max && !(typeof stored === 'number' && value === stored)) {
+    return [{
+      field,
+      message: `The pause limit can be at most ${max}% for your organisation. Ask your platform administrator if you need it higher.`,
+    }];
   }
   return [];
 }

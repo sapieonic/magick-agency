@@ -426,6 +426,8 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
       tenantId: arrival.tenantId, phoneNumberId, provider: arrival.provider,
       telephonyCredentialId: arrival.credentialId, providerCallId: arrival.carrierCallId,
       fromE164: arrival.fromE164, toE164: arrival.toE164, identification, answered: true,
+      // SEC93: kept on the call for the agent's panel; it never changes who the call goes to.
+      callerIdVerification: arrival.callerIdVerification,
     };
 
     // Past the budget before anything is written: the fallback answered the caller, and the call
@@ -1062,7 +1064,7 @@ export class AgencyInboundCallRouter implements InboundCallRouter, InboundCallEx
       const { call } = await agencyInboundCallRepository.insertArrival({
         tenantId: arrival.tenantId, accountId: null, routeId: null, phoneNumberId, provider: arrival.provider,
         telephonyCredentialId: arrival.credentialId, providerCallId: arrival.carrierCallId,
-        fromE164: arrival.fromE164, toE164: arrival.toE164,
+        fromE164: arrival.fromE164, toE164: arrival.toE164, callerIdVerification: arrival.callerIdVerification,
         identification: { match: null, callerDnc: false, sticky: null }, answered: false,
         recordingRequested: false, analysisProfileId: null,
       }, { client });

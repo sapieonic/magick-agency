@@ -534,6 +534,13 @@
       "reason": "platform route (platform.plugin.ts)"
     },
     {
+      "method": "POST",
+      "path": "/auth/sign-out-everywhere",
+      "source": "apps/console/src/api/auth.ts",
+      "status": "served",
+      "reason": "platform route (platform.plugin.ts)"
+    },
+    {
       "method": "GET",
       "path": "/accounts",
       "source": "apps/console/src/api/accounts.ts",
@@ -606,6 +613,13 @@
     {
       "method": "DELETE",
       "path": "/users/:id/membership",
+      "source": "apps/console/src/api/users.ts",
+      "status": "served",
+      "reason": "platform route (platform.plugin.ts)"
+    },
+    {
+      "method": "POST",
+      "path": "/users/:id/sign-out-everywhere",
       "source": "apps/console/src/api/users.ts",
       "status": "served",
       "reason": "platform route (platform.plugin.ts)"
@@ -726,6 +740,41 @@
       "source": "apps/super-admin/src/api/super-admin.ts",
       "status": "served",
       "reason": "super-admin route (super-admin*.routes.ts)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/login/mfa/enrol",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin two-step sign-in: set-up (docs/security.md SEC40)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/login/mfa/enrol/confirm",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin two-step sign-in: set-up's first code (SEC40)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/login/mfa/verify",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin two-step sign-in: code or recovery code (SEC41, SEC43)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/logout",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin sign-out: every session ends (SEC47)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/session/refresh",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "super-admin session refresh, capped at 12 hours (SEC48)"
     },
     {
       "method": "GET",
@@ -915,6 +964,13 @@
       "source": "apps/super-admin/src/api/super-admin.ts",
       "status": "served",
       "reason": "super-admin route (super-admin*.routes.ts)"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/admins/:id/mfa/reset",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "another admin's two-step sign-in reset (SEC46)"
     },
     {
       "method": "GET",
@@ -1236,6 +1292,41 @@
       "source": "apps/super-admin/src/api/super-admin.ts",
       "status": "served",
       "reason": "tenant access (TA11): restore full access; nothing is resumed; audited"
+    },
+    {
+      "method": "GET",
+      "path": "/super-admin/tenants/:id/dialling-policy",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "dialling policy (docs/security.md SEC19): the Dialling tab reads the tenant's calling ceiling, allowed countries and highest pause limit"
+    },
+    {
+      "method": "PUT",
+      "path": "/super-admin/tenants/:id/dialling-policy",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "dialling policy (SEC19): change the tenant's ceiling, countries or highest pause limit; audited with the reason"
+    },
+    {
+      "method": "GET",
+      "path": "/super-admin/tenants/:id/retention",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "customer data retention (docs/security.md SEC100): the tenant's period, its own or the deployment's"
+    },
+    {
+      "method": "PUT",
+      "path": "/super-admin/tenants/:id/retention",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "customer data retention (SEC111): set the tenant's own period or follow the deployment's; audited in its transaction"
+    },
+    {
+      "method": "POST",
+      "path": "/super-admin/tenants/:id/erasures",
+      "source": "apps/super-admin/src/api/super-admin.ts",
+      "status": "served",
+      "reason": "Erase this number across the tenant (SEC111): a customer's data deleted on request; audited in its transaction"
     },
     {
       "method": "GET",
@@ -2794,6 +2885,20 @@
       "reason": "the account’s call settings (“Every call must belong to a campaign”), served by the public API layer at the console path (docs/call-log.md §5, decision B16)"
     },
     {
+      "method": "PUT",
+      "path": "/proxy/agency/call-settings/calling-window",
+      "source": "apps/console/src/api/callSettings.ts",
+      "status": "served",
+      "reason": "the account’s own calling window for calls filed under no campaign, from Settings › Calls, served by the public API layer at the console path (docs/security.md SEC13, SEC19c, decision B16)"
+    },
+    {
+      "method": "GET",
+      "path": "/proxy/agency/dialling-limits",
+      "source": "apps/console/src/api/callSettings.ts",
+      "status": "served",
+      "reason": "the organisation’s calling ceiling and highest pause limit for the console’s hours and pause-limit controls, served by the public API layer at the console path (docs/security.md SEC19b, decision B16)"
+    },
+    {
       "method": "POST",
       "path": "/proxy/agency/calls/:id/retry-analysis",
       "source": "apps/console/src/api/analysisRetry.ts",
@@ -3149,6 +3254,13 @@
       "source": "apps/console/src/api/customerHistory.ts",
       "status": "served",
       "reason": "customer history: one search's timeline as CSV, served by the public API layer at the console path (contracts api/agency/customer-history.ts, docs/customer-history.md)"
+    },
+    {
+      "method": "POST",
+      "path": "/proxy/agency/customers/erase",
+      "source": "apps/console/src/api/customerHistory.ts",
+      "status": "served",
+      "reason": "Erase this number: one search's number erased in the caller's accounts, served by the public API layer at the console path (contracts api/agency/customer-erasure.ts, docs/security.md SEC111)"
     },
     {
       "method": "GET",

@@ -5,6 +5,7 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
   ListObjectsV2Command,
+  ListObjectVersionsCommand,
   GetObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
@@ -22,20 +23,33 @@ let audioBucket = '';
 export interface S3Config {
   audioBucket: string;
   region: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  /** With `secretAccessKey`, a static key; both absent, the SDK's default chain (SEC125). */
+  accessKeyId?: string | undefined;
+  secretAccessKey?: string | undefined;
+}
+
+/**
+ * The credentials an AWS client of this server is built with (SEC125): the static key when the
+ * config holds one, else nothing, so the SDK walks its default chain (env, shared config, SSO,
+ * the EC2 instance role through IMDSv2). The S3 and SQS clients both use it.
+ */
+export function staticAwsCredentials(
+  config: Pick<S3Config, 'accessKeyId' | 'secretAccessKey'> | undefined,
+): { credentials: { accessKeyId: string; secretAccessKey: string } } | Record<string, never> {
+  return config?.accessKeyId && config.secretAccessKey
+    ? { credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey } }
+    : {};
 }
 
 export function initS3Client(config: S3Config): void {
   audioBucket = config.audioBucket;
-  s3Client = new S3Client({
+  const credentials = staticAwsCredentials(config);
+  s3Client = new S3Client({ region: config.region, ...credentials });
+  log.info({
+    bucket: audioBucket,
     region: config.region,
-    credentials: {
-      accessKeyId: config.accessKeyId,
-      secretAccessKey: config.secretAccessKey,
-    },
-  });
-  log.info({ bucket: audioBucket, region: config.region }, 'S3 client initialized');
+    credentials: 'credentials' in credentials ? 'static key' : 'default chain',
+  }, 'S3 client initialized');
 }
 
 /** Whether object storage is configured in this process (`S3_AUDIO_BUCKET`): what a caller checks before promising to store a file. */
@@ -80,6 +94,50 @@ export async function deleteFile(key: string): Promise<void> {
 }
 
 /**
+ * Delete one key and every version of it the bucket keeps (docs/security.md SEC117). With
+ * versioning on (aws/terraform s3.tf, 30-day noncurrent expiry), `deleteFile` only adds a delete
+ * marker and the bytes stay as a noncurrent version; an erasure must not leave them. Lists the
+ * versions and delete markers under the key (paginated), keeps those of exactly this key (the list
+ * is by prefix), and deletes each by its VersionId. On a bucket without versioning the one version
+ * is `null`, so the same calls delete the object. Throws when a page's delete reports an error, so
+ * the caller counts the file as not deleted. Returns how many versions and markers went; 0 when
+ * the key had none. Needs s3:ListBucketVersions and s3:DeleteObjectVersion (aws/terraform/iam.tf).
+ */
+export async function deleteAllVersions(key: string): Promise<number> {
+  return withSpan('s3.delete_all_versions', { 'storage.key': key }, async () => {
+    const client = getClient();
+    let deleted = 0;
+    let keyMarker: string | undefined;
+    let versionIdMarker: string | undefined;
+    do {
+      const listed = await client.send(new ListObjectVersionsCommand({
+        Bucket: audioBucket, Prefix: key, KeyMarker: keyMarker, VersionIdMarker: versionIdMarker,
+      }));
+      const objects = [...(listed.Versions ?? []), ...(listed.DeleteMarkers ?? [])]
+        .filter((v) => v.Key === key && v.VersionId)
+        .map((v) => ({ Key: key, VersionId: v.VersionId! }));
+      if (objects.length > 0) {
+        const res = await client.send(
+          new DeleteObjectsCommand({ Bucket: audioBucket, Delete: { Objects: objects, Quiet: true } }),
+        );
+        if (res.Errors && res.Errors.length > 0) {
+          throw new Error(`Failed to delete ${res.Errors.length} version(s) of ${key}`);
+        }
+        deleted += objects.length;
+      }
+      if (listed.IsTruncated) {
+        keyMarker = listed.NextKeyMarker;
+        versionIdMarker = listed.NextVersionIdMarker;
+      } else {
+        keyMarker = undefined;
+      }
+    } while (keyMarker);
+    log.info({ key, deleted }, 'Deleted every version of an object from S3');
+    return deleted;
+  });
+}
+
+/**
  * Delete EVERY object under a key prefix (paginated). Used by the knowledge-base
  * hard-purge to reclaim all of a document's/folder's version objects at once —
  * robust to the object-naming scheme and to superseded versions no row still points
@@ -110,6 +168,30 @@ export async function deleteByPrefix(prefix: string): Promise<number> {
     log.info({ prefix, deleted }, 'Deleted objects by prefix from S3');
     return deleted;
   });
+}
+
+/** One object a listing returned: its key and when it was last written. */
+export interface ListedObject {
+  key: string;
+  lastModified: Date;
+}
+
+/**
+ * The current objects under a key prefix, one page (at most 1,000) at a time, in key order. Lists
+ * current versions only (`ListObjectsV2`). Needs `s3:ListBucket` (aws/terraform/iam.tf).
+ */
+export async function* listObjectPages(prefix: string): AsyncGenerator<ListedObject[]> {
+  const client = getClient();
+  let continuationToken: string | undefined;
+  do {
+    const listed = await client.send(
+      new ListObjectsV2Command({ Bucket: audioBucket, Prefix: prefix, ContinuationToken: continuationToken }),
+    );
+    yield (listed.Contents ?? [])
+      .filter((o): o is typeof o & { Key: string; LastModified: Date } => !!o.Key && o.LastModified instanceof Date)
+      .map((o) => ({ key: o.Key, lastModified: o.LastModified }));
+    continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+  } while (continuationToken);
 }
 
 export async function getFile(key: string): Promise<Buffer> {

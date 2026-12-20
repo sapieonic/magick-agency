@@ -13,8 +13,9 @@
  * `agency_inbound_call.hung_up` (only when this request hung it up), `.dispositioned` (with
  * `replay`), `.dnc_marked`, `.campaign_changed` (an unknown caller's call filed under another
  * campaign, docs/call-log.md §5), each with `on_behalf` when the call was another agent's and the
- * campaign the call is filed under as `campaign_id`; and `dnc_entry.created` when a mark or a suppress outcome
- * listed the number anew. Notes and numbers never go in `details`.
+ * campaign the call is filed under as `campaign_id`. `dnc_entry.created`, when a mark or a suppress
+ * outcome listed the number anew, is the runtime's, in the mark's transaction (SEC104,
+ * `agency/inbound/inbound-disposition.ts`). Notes and numbers never go in `details`.
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -28,7 +29,6 @@ import type {
   InboundCallDispositionAudit,
   InboundCallDncAudit,
   InboundCallHangupAudit,
-  InboundDncEntryAudit,
 } from '../agency/inbound-answer.js';
 import type { SoftphoneRequestActor } from '../proxy-agency-softphone/shared.js';
 import {
@@ -51,7 +51,7 @@ const dispositionSchema = z.object({
   campaign_id: z.string().uuid().optional(),
 }).strip();
 const campaignSchema = z.object({ campaign_id: z.string().uuid() }).strip();
-/** The client never asserts the scope: the matched campaign's, else the call's account. */
+/** The client never asserts the scope: the call's account (SEC5). */
 const dncSchema = z.object({ reason: z.string().max(1000).optional() }).strip();
 const emptyBody = z.object({}).strip();
 
@@ -79,30 +79,6 @@ function auditBase(request: FastifyRequest, callId: string, campaignId: string |
 
 function onBehalf(flag: boolean): { on_behalf: true } | Record<string, never> {
   return flag ? { on_behalf: true } : {};
-}
-
-/** `dnc_entry.created` for a mark or a suppress outcome that listed the number anew (the DNC trail's own row). */
-function logDncEntryCreated(
-  request: FastifyRequest,
-  actor: SoftphoneRequestActor,
-  facts: { entry: InboundDncEntryAudit | null; callId: string; campaignId: string | null; onBehalf: boolean; dispositionCode?: string },
-): void {
-  if (!facts.entry?.created) return;
-  platformAuditLogger.log({
-    ...inboundAuditTenancy(request),
-    ...resolvedUserAuditActor(request, actor.agent_user_id),
-    action: 'dnc_entry.created',
-    resource_type: 'dnc_entry',
-    resource_id: facts.entry.id,
-    ...(facts.campaignId ? { campaign_id: facts.campaignId } : {}),
-    details: {
-      inbound_call_id: facts.callId,
-      scope: facts.entry.scope,
-      ...(facts.campaignId ? { campaign_id: facts.campaignId } : {}),
-      ...(facts.dispositionCode ? { disposition_code: facts.dispositionCode } : {}),
-      ...onBehalf(facts.onBehalf),
-    },
-  });
 }
 
 export async function registerInboundCallRoutes(app: FastifyInstance): Promise<void> {
@@ -178,10 +154,7 @@ export async function registerInboundCallRoutes(app: FastifyInstance): Promise<v
           ...onBehalf(audit.on_behalf),
         },
       });
-      logDncEntryCreated(request, actor, {
-        entry: audit.dnc_entry, callId: audit.call_id, campaignId: audit.campaign_id,
-        onBehalf: audit.on_behalf, dispositionCode: audit.disposition_code,
-      });
+      // A suppress outcome's `dnc_entry.created` is the runtime's, in the outcome's transaction (SEC104).
     });
   });
 
@@ -239,7 +212,7 @@ export async function registerInboundCallRoutes(app: FastifyInstance): Promise<v
         action: 'agency_inbound_call.dnc_marked',
         details: { scope: audit.scope, dnc_recorded: audit.dnc_recorded, ...onBehalf(audit.on_behalf) },
       });
-      logDncEntryCreated(request, actor, { entry: audit.dnc_entry, callId: audit.call_id, campaignId: audit.campaign_id, onBehalf: audit.on_behalf });
+      // The entry's `dnc_entry.created` is the runtime's, in the mark's transaction (SEC104).
     });
   });
 }

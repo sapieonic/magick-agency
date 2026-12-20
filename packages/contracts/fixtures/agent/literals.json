@@ -167,6 +167,7 @@
   "dnc_scopes": {
     "source": "packages/contracts/src/agency/actions.ts#AgencyDncScope",
     "values": [
+      "account",
       "campaign",
       "tenant"
     ]
@@ -293,9 +294,12 @@
       "campaign_not_taggable",
       "dnc_listed",
       "dnc_unavailable",
+      "dnc_override_not_allowed",
+      "dnc_override_limit_reached",
       "outside_calling_hours",
       "override_note_invalid",
       "contact_in_flight",
+      "customer_being_called",
       "session_on_campaign",
       "session_on_softphone",
       "session_not_found",
@@ -314,7 +318,9 @@
       "contact_assigned_elsewhere",
       "carrier_account_unavailable",
       "customer_on_inbound_call",
-      "campaign_required"
+      "campaign_required",
+      "hours_override_not_allowed",
+      "destination_not_allowed"
     ]
   },
   "manual_call_states": {
@@ -394,10 +400,25 @@
     ]
   },
   "hours_timezone_sources": {
-    "source": "packages/contracts/src/agency/softphone.ts#AgencySoftphoneOutsideHoursRefusal.timezone_source",
+    "source": "packages/contracts/src/agency/softphone.ts#AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES",
     "values": [
       "contact",
-      "campaign_default"
+      "campaign_default",
+      "account_default"
+    ]
+  },
+  "hours_limits": {
+    "source": "packages/contracts/src/agency/softphone.ts#AGENCY_CALLING_HOURS_LIMITS",
+    "values": [
+      "window",
+      "ceiling"
+    ]
+  },
+  "destination_refusal_reasons": {
+    "source": "packages/contracts/src/agency/softphone.ts#AGENCY_DESTINATION_REFUSAL_REASONS",
+    "values": [
+      "blocked_range",
+      "country_not_allowed"
     ]
   },
   "call_availabilities": {
@@ -413,6 +434,13 @@
     "values": [
       "email_unverified",
       "no_membership"
+    ]
+  },
+  "session_ended_codes": {
+    "source": "packages/contracts/src/api/platform/auth.ts#SESSION_ENDED_CODES",
+    "values": [
+      "session_revoked",
+      "session_too_old"
     ]
   },
   "user_statuses": {
@@ -727,6 +755,14 @@
     "values": [
       "station",
       "push"
+    ]
+  },
+  "caller_id_verifications": {
+    "source": "packages/contracts/src/agency/inbound.ts#AGENCY_CALLER_ID_VERIFICATIONS",
+    "values": [
+      "verified",
+      "unverified",
+      "unknown"
     ]
   },
   "inbound_ring_results": {

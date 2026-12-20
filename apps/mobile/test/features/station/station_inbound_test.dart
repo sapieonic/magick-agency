@@ -42,6 +42,7 @@ InboundCallView caller({
   String? name = 'Rahul Deshpande',
   bool matched = true,
   bool dnc = false,
+  bool unverified = false,
   bool recording = true,
   InboundSticky? sticky = InboundSticky.owner,
   bool isYou = true,
@@ -60,6 +61,7 @@ InboundCallView caller({
       sticky: sticky,
       stickyIsYou: isYou,
       callerDnc: dnc,
+      numberNotVerified: unverified,
       recording: recording,
       waitedSeconds: 65,
       campaignName: matched ? 'Q4 Renewals — Pune' : null,
@@ -265,6 +267,43 @@ void main() {
     });
   });
 
+  group('a number the phone network did not vouch for (SEC95)', () {
+    testWidgets('offered: the badge, and the check where the station names them a customer', (tester) async {
+      final h = await pumpStation(tester, inboundStation(inbound: caller(unverified: true)));
+      expect(find.byKey(const Key('inbound-unverified-badge')), findsOneWidget);
+      expect(find.text('Number not verified'), findsOneWidget);
+      expect(find.byKey(const Key('inbound-unverified-check')), findsOneWidget);
+      expect(
+        find.text('The phone network did not confirm that this number belongs to the caller. '
+            'Check who you are talking to before you share any account details.'),
+        findsOneWidget,
+      );
+      // Another agent's customer, not matched to a contact: still named a customer.
+      await h.setView(inboundStation(inbound: caller(unverified: true, matched: false, isYou: false)));
+      expect(find.byKey(const Key('inbound-unverified-check')), findsOneWidget);
+      // Matched to nobody and nobody's customer: the badge alone (the station asks their name).
+      await h.setView(inboundStation(inbound: caller(unverified: true, matched: false, sticky: null)));
+      expect(find.byKey(const Key('inbound-unverified-badge')), findsOneWidget);
+      expect(find.byKey(const Key('inbound-unverified-check')), findsNothing);
+    });
+
+    testWidgets('a verified number says nothing of it', (tester) async {
+      await pumpStation(tester, inboundStation(inbound: caller()));
+      expect(find.byKey(const Key('inbound-unverified-badge')), findsNothing);
+      expect(find.byKey(const Key('inbound-unverified-check')), findsNothing);
+      expect(find.text('Number not verified'), findsNothing);
+    });
+
+    testWidgets('on the call: the pill and the check stay while they talk', (tester) async {
+      final h = await pumpStation(tester, inboundStation(inbound: caller(unverified: true, stage: InboundStage.connected)));
+      expect(find.byKey(const Key('inbound-unverified-pill')), findsOneWidget);
+      expect(find.byKey(const Key('inbound-unverified-check')), findsOneWidget);
+      await h.setView(inboundStation(inbound: caller(stage: InboundStage.connected)));
+      expect(find.byKey(const Key('inbound-unverified-pill')), findsNothing);
+      expect(find.byKey(const Key('inbound-unverified-check')), findsNothing);
+    });
+  });
+
   group('on the call', () {
     testWidgets('the talk timer, notes, the controls, and Slide to end call hangs up', (tester) async {
       final h = await pumpStation(tester, inboundStation(inbound: caller(stage: InboundStage.connected)));
@@ -284,13 +323,13 @@ void main() {
       expect(h.actions.count('hangUp'), 1);
     });
 
-    testWidgets('Don\'t call again names the caller and the list, then marks this call', (tester) async {
+    testWidgets('Don\'t call again names the caller and the account (SEC5), then marks this call', (tester) async {
       final h = await pumpStation(tester, inboundStation(inbound: caller(stage: InboundStage.connected)));
       await tester.tap(find.byKey(const Key('control-dnc')));
       await settle(tester);
       expect(find.text(StationCopy.stopCallingTitle), findsOneWidget);
       expect(find.text('Rahul Deshpande · +91 87654 32109'), findsOneWidget);
-      expect(find.text(InboundCopy.stopCallingBody('Q4 Renewals — Pune')), findsOneWidget);
+      expect(find.text(InboundCopy.stopCallingBody), findsOneWidget);
       await tester.tap(find.text(StationCopy.yesStopCalls));
       await settle(tester);
       expect(h.actions.args['markDnc'], [null, 'ib-1']);
@@ -398,7 +437,7 @@ void main() {
       });
     });
 
-    testWidgets('a tile that stops calling asks first, naming the matched list; saved shows what was saved', (tester) async {
+    testWidgets('a tile that stops calling asks first, naming the account even for a matched caller (SEC5); saved shows what was saved', (tester) async {
       final h = await pumpStation(tester, inboundStation(inbound: caller(stage: InboundStage.outcome)));
       await tester.tap(find.byKey(const Key('outcome-do_not_call')));
       await settle(tester);
@@ -406,7 +445,7 @@ void main() {
       await tester.tap(find.byKey(const Key('save-outcome')));
       await settle(tester);
       expect(find.text(StationCopy.stopCallingTitle), findsOneWidget);
-      expect(find.text(InboundCopy.stopCallingBody('Q4 Renewals — Pune')), findsOneWidget);
+      expect(find.text(InboundCopy.stopCallingBody), findsOneWidget);
       await tester.tap(find.text(StationCopy.yesStopCalls));
       await settle(tester);
       expect(h.actions.args['submitDisposition'], ['do_not_call', null, null]);
@@ -421,7 +460,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('save-outcome')));
       await tester.tap(find.byKey(const Key('save-outcome')));
       await settle(tester);
-      expect(find.text(InboundCopy.stopCallingBody(null)), findsOneWidget);
+      expect(find.text(InboundCopy.stopCallingBody), findsOneWidget);
       expect(find.textContaining('campaign'), findsNothing);
       await tester.tap(find.text(StationCopy.yesStopCalls));
       await settle(tester);
@@ -506,7 +545,9 @@ void main() {
     testWidgets('every inbound screen fits a 360×640 phone at 200% text, its action on screen', (tester) async {
       final views = [
         inboundStation(inbound: caller(dnc: true), waiting: waiting),
+        inboundStation(inbound: caller(dnc: true, unverified: true), waiting: waiting),
         inboundStation(inbound: caller(stage: InboundStage.connected), waiting: waiting),
+        inboundStation(inbound: caller(stage: InboundStage.connected, dnc: true, unverified: true), waiting: waiting),
         inboundStation(inbound: caller(stage: InboundStage.outcome), waiting: waiting, notice: 'x'),
       ];
       final h = await pumpStation(tester, views.first, size: const Size(360, 640), textScale: 2);

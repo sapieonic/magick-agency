@@ -27,6 +27,7 @@ import { webrtcCallRepository } from '@magick-agency/db/repositories/agency-call
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { getBridgeAnalysisHooks } from '../seams/bridge-analysis-hooks.js';
 import { getTenantAccessGate } from '../seams/tenant-access-gate.js';
+import { admitOutboundLeg } from '../seams/dialling-policy.js';
 import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
 import { auditLogger } from '../audit/audit-logger.js';
 import {
@@ -68,7 +69,8 @@ import {
 import { isAcceptableAlawMessage, rawDataToBuffer } from './bridge/browser-leg-media.js';
 import { LISTEN_TAP_DEFAULT_FAULT_BUDGET } from './bridge/listen-tap.js';
 import {
-  RELAY_DWELL_SAMPLE_EVERY, trackCarrierDialRefusal, trackRelayDwell, trackWebsocketSendBackpressure,
+  RELAY_DWELL_SAMPLE_EVERY, trackCarrierDialRefusal, trackRelayDwell, trackTenantDialPlaced, trackTenantTalkSeconds,
+  trackWebsocketSendBackpressure,
 } from '@magick-agency/observability/metrics/voice';
 import {
   CarrierDialNotSentError, carrierAuthRejectionReason, isCarrierDialAborted, isDialOutcomeUnknown,
@@ -152,7 +154,7 @@ export {
   type WebRtcOutboundParams,
   type WebRtcRejectReason,
 } from './bridge/bridge-types.js';
-export { UNSTORED_WS_TOKEN_CAP } from './bridge/ws-tokens.js';
+export { MINTED_WS_TOKEN_CAP } from './bridge/ws-tokens.js';
 
 const log = createChildLogger({ component: 'webrtc-bridge-manager' });
 
@@ -779,6 +781,21 @@ export class WebRtcBridgeManager {
     if (getTenantAccessGate().refusesOutbound(params.tenantId)) {
       throw new WebRtcCallError(TENANT_ACCESS_REFUSAL_MESSAGE, 'tenant_read_only', 423);
     }
+    // The dialling policy's bottom guard (docs/security.md SEC12): the destination's country and
+    // range (SEC14, SEC15) and the platform's calling ceiling in the customer's zone (SEC10), for
+    // every outbound leg whichever path placed it. Also before any slot or row. Inbound legs
+    // (`acceptInboundCall`) never come here: a call the customer places is not held to either.
+    const admission = await admitOutboundLeg({
+      tenantId: params.tenantId,
+      accountId: params.accountId,
+      destinationE164: params.destinationPhone,
+      customerTimezone: params.customerTimezone ?? null,
+    });
+    if (!admission.ok) {
+      throw admission.code === 'destination_not_allowed'
+        ? new WebRtcCallError('This number is in a country or range the account may not call', 'destination_not_allowed', 403)
+        : new WebRtcCallError('Outside the calling hours every call is held to', 'outside_calling_ceiling', 409);
+    }
     // No provider named: the service's own VoiceLink account.
     const provider = params.provider || 'voicelink';
     // Per-account recording ceiling: an account with allow_recording=false cannot
@@ -1061,6 +1078,8 @@ export class WebRtcBridgeManager {
       });
       session.providerCallId = result.providerCallId || null;
       session.providerRequestId = result.providerRequestId || null;
+      // Per-tenant usage (SEC130): a leg the carrier took, whatever it becomes.
+      trackTenantDialPlaced(params.tenantId);
       this.armRingDeadline(session, adapter);
     } catch (err) {
       // Torn down while the dial waited to be sent, and the adapter sent nothing: the leg
@@ -2303,7 +2322,7 @@ export class WebRtcBridgeManager {
    * Verify the provider-WSS token then attach the PSTN leg.
    *
    * Q6 (Manas, 2026-10-09): the check runs for every live session on a carrier,
-   * and a missing provider key is refused unless its SET failed (`verifyWsToken`).
+   * and a token is accepted only when it matches one minted for the call (SEC96, `verifyWsToken`).
    * An unknown call id skips the check and is refused by `attachPstnLeg` itself.
    */
   async attachPstnLegVerified(callId: string, ws: WebSocket, token: string | undefined): Promise<boolean> {
@@ -3783,7 +3802,9 @@ export class WebRtcBridgeManager {
     });
 
     // No settlement step: there is no billing in v1 (decision S6); the terminal row
-    // above carries the usage facts for metering later.
+    // above carries the usage facts for metering later. The per-tenant usage counter
+    // (SEC130) is what the spend alerts read.
+    trackTenantTalkSeconds(session.tenantId, talkTime);
 
     // Post-call analysis enqueue (agency_call_analysis), through the analysis seam
     // with the facts read off the session. Fire-and-forget so a gate/enqueue failure

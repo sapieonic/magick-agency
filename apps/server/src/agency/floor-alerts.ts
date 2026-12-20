@@ -14,6 +14,9 @@
  *    it is on the soft phone's `break` with a soft-phone call live (the soft phone sits on
  *    `break`/`soft_phone`, during its calls too, and the close keeps that state while the call is
  *    live). Never another break, so an app paused in the background on `device_away` never alerts.
+ *  - `dnc_override` (SEC4, docs/security.md §1.1): every soft-phone call placed through a DNC entry
+ *    in the last `AGENCY_FLOOR_DNC_OVERRIDE_ALERT_MS` (the read passes them), one per call, whoever
+ *    placed it. Its id is the call's (`dnc_override:<call id>`): one override is one alert.
  *
  * **Ids** follow the contract's recipe (`AgencyFloorAlertBase.id`): the kind, the session and the
  * instant the condition began (the raise, the break's start, the detach), so the same condition
@@ -25,7 +28,7 @@ import {
   type AgencyFloorAlert,
 } from '@magick-agency/contracts/api/agency/floor';
 import type { AgencyAgentState } from '@magick-agency/contracts/agency';
-import type { FloorAlertHelpRow, FloorAlertSessionRow } from '../db/repositories/agency.repository.js';
+import type { FloorAlertDncOverrideRow, FloorAlertHelpRow, FloorAlertSessionRow } from '../db/repositories/agency.repository.js';
 import { floorBreak } from './floor.js';
 import { toSessionHelp } from './floor-assist.js';
 import { workingState } from './working-state.js';
@@ -45,6 +48,8 @@ export interface FloorAlertsInput {
   connected: ReadonlyMap<string, boolean> | null;
   /** The call each disconnected session is on, if any. */
   callIds?: ReadonlyMap<string, string | null>;
+  /** SEC4: the account's recent soft-phone calls placed through a DNC entry (the read's window). */
+  dncOverrides?: readonly FloorAlertDncOverrideRow[];
   now: Date;
 }
 
@@ -133,6 +138,19 @@ export function buildFloorAlerts(input: FloorAlertsInput): CoreFloorAlert[] {
         call_id: input.callIds?.get(s.session_id) ?? null,
       });
     }
+  }
+  for (const o of input.dncOverrides ?? []) {
+    alerts.push({
+      id: `dnc_override:${o.call_id}`,
+      kind: 'dnc_override',
+      session_id: o.session_id,
+      agent_user_id: o.agent_user_id,
+      campaign_id: o.campaign_id,
+      campaign_name: o.campaign_name,
+      since: new Date(o.placed_at).toISOString(),
+      call_id: o.call_id,
+      dnc_entry_id: o.dnc_entry_id,
+    });
   }
   return alerts.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

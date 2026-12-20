@@ -53,6 +53,7 @@ import {
   storedTemplateSections,
 } from './validate.js';
 import { zodDetails } from '../../../utils/zod-details.js';
+import { getDiallingPolicyReader } from '../../../seams/dialling-policy.js';
 
 /** A repository refusal every content write can meet. */
 type ContentRefusal =
@@ -155,7 +156,12 @@ async function contentRefused(
     }
   }
 
-  const issues = sectionConfigIssues(sections, kept)
+  // SEC17, SEC19d: the organisation's highest pause limit, read only when the sections set one
+  // (the campaign create's rule, `abandonmentCapFor`). A read that fails throws: refused, not stored unchecked.
+  const limits = sections.safety?.abandonment_ceiling_pct === undefined
+    ? {}
+    : { maxAbandonmentCeilingPct: (await getDiallingPolicyReader().forTenant(request.tenantId!)).maxAbandonmentCeilingPct };
+  const issues = sectionConfigIssues(sections, kept, limits)
     ?? (accountId === null ? null : await sectionAccountIssues({ tenantId: request.tenantId!, accountId }, sections));
   if (issues) {
     sendTemplateRefusal(reply, 'campaign_template_section_invalid', { details: issues.details, extra: { sections: issues.sections } });

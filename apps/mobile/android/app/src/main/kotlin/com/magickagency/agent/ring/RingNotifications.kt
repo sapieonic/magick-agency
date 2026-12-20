@@ -20,17 +20,20 @@ import com.magickagency.agent.R
 /** Extras and actions of the intents the ring sends to [MainActivity], [RingActivity] and [RingActionReceiver]. */
 object RingIntents {
     /** Launched for a ring: [MainActivity] shows over the lock screen and asks to dismiss the keyguard. */
-    const val EXTRA_RING = "com.magickagency.agent.ring.EXTRA_RING"
-    const val EXTRA_CALL_ID = "com.magickagency.agent.ring.EXTRA_CALL_ID"
+    const val EXTRA_RING = RingLaunchExtras.EXTRA_RING
+    const val EXTRA_CALL_ID = RingLaunchExtras.EXTRA_CALL_ID
 
     /** The away notification's "Stop ringing" (this absence only): native declines a ring, Dart reads it (`peekStopRinging`). */
-    const val EXTRA_STOP_RINGING = "com.magickagency.agent.ring.EXTRA_STOP_RINGING"
+    const val EXTRA_STOP_RINGING = RingLaunchExtras.EXTRA_STOP_RINGING
 
-    const val ACTION_ANSWER = "com.magickagency.agent.ring.ANSWER"
-    const val ACTION_SHOW = "com.magickagency.agent.ring.SHOW"
+    /** Every launch of [MainActivity] that drives the ring carries a ticket ([RingLaunchTickets], SEC140). */
+    const val EXTRA_TICKET = RingLaunchExtras.EXTRA_TICKET
+
+    const val ACTION_ANSWER = RingLaunchExtras.ACTION_ANSWER
+    const val ACTION_SHOW = RingLaunchExtras.ACTION_SHOW
     const val ACTION_DECLINE = "com.magickagency.agent.ring.DECLINE"
     const val ACTION_BACK_TO_CALLS = "com.magickagency.agent.ring.BACK_TO_CALLS"
-    const val ACTION_STOP_RINGING = "com.magickagency.agent.ring.STOP_RINGING"
+    const val ACTION_STOP_RINGING = RingLaunchExtras.ACTION_STOP_RINGING
     const val ACTION_OPEN = "com.magickagency.agent.ring.OPEN"
 
     // One request code per action: a PendingIntent's identity ignores extras.
@@ -47,12 +50,25 @@ object RingIntents {
     fun mainActivity(context: Context, action: String): Intent =
         Intent(context, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
+    /** A new ticket for a launch of [MainActivity] ([RingLaunchTickets], SEC140). */
+    private fun ticket(context: Context, kind: RingLaunchKind, callId: String?): String =
+        RingLaunchTicketsHolder.get(context).issue(kind, callId, System.currentTimeMillis())
+
     /** Answer is always an activity start (never a trampoline through a broadcast or a service). */
     fun answer(context: Context, callId: String): PendingIntent = PendingIntent.getActivity(
         context, RC_ANSWER,
-        mainActivity(context, ACTION_ANSWER).putExtra(EXTRA_RING, true).putExtra(EXTRA_CALL_ID, callId),
+        mainActivity(context, ACTION_ANSWER).putExtra(EXTRA_RING, true).putExtra(EXTRA_CALL_ID, callId)
+            .putExtra(EXTRA_TICKET, ticket(context, RingLaunchKind.ANSWER, callId)),
         FLAGS,
     )
+
+    /**
+     * The ring's own start of [MainActivity] over the lock screen for an answered call (the
+     * lock-screen ring's Answer, a headset's), with its ticket.
+     */
+    fun showNow(context: Context, callId: String): Intent =
+        mainActivity(context, ACTION_SHOW).putExtra(EXTRA_RING, true).putExtra(EXTRA_CALL_ID, callId)
+            .putExtra(EXTRA_TICKET, ticket(context, RingLaunchKind.SHOW, callId))
 
     /** The full-screen intent: the lock-screen ring ([RingActivity]), which does not start Flutter. */
     fun fullScreen(context: Context, callId: String): PendingIntent = PendingIntent.getActivity(
@@ -65,11 +81,8 @@ object RingIntents {
     )
 
     /** After Answer: bring the app up over the lock screen (the answered notification's tap and full-screen intent). */
-    fun showAnswered(context: Context, callId: String): PendingIntent = PendingIntent.getActivity(
-        context, RC_SHOW,
-        mainActivity(context, ACTION_SHOW).putExtra(EXTRA_RING, true).putExtra(EXTRA_CALL_ID, callId),
-        FLAGS,
-    )
+    fun showAnswered(context: Context, callId: String): PendingIntent =
+        PendingIntent.getActivity(context, RC_SHOW, showNow(context, callId), FLAGS)
 
     fun decline(context: Context, callId: String): PendingIntent = PendingIntent.getBroadcast(
         context, RC_DECLINE,
@@ -81,7 +94,10 @@ object RingIntents {
         PendingIntent.getActivity(context, RC_BACK, mainActivity(context, ACTION_BACK_TO_CALLS), FLAGS)
 
     fun stopRinging(context: Context): PendingIntent = PendingIntent.getActivity(
-        context, RC_STOP, mainActivity(context, ACTION_STOP_RINGING).putExtra(EXTRA_STOP_RINGING, true), FLAGS,
+        context, RC_STOP,
+        mainActivity(context, ACTION_STOP_RINGING).putExtra(EXTRA_STOP_RINGING, true)
+            .putExtra(EXTRA_TICKET, ticket(context, RingLaunchKind.STOP_RINGING, null)),
+        FLAGS,
     )
 
     fun openApp(context: Context): PendingIntent =
@@ -243,6 +259,8 @@ internal object RingNotifications {
     fun showAway(context: Context, on: Boolean) {
         if (!on) {
             nm(context).cancel(ID_AWAY)
+            // Its "Stop ringing" went with it (SEC140).
+            RingLaunchTicketsHolder.get(context).revoke(RingLaunchKind.STOP_RINGING)
             return
         }
         val n = NotificationCompat.Builder(context, CHANNEL_AWAY)

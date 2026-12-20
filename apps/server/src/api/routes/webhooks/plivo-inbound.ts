@@ -217,6 +217,9 @@ export async function handlePlivoInboundCallback(
         carrierCallId: read.arrival.callUuid,
         fromE164: read.arrival.fromE164,
         toE164: read.arrival.toE164,
+        // SEC94: Plivo's answer callback, as this repo reads it, carries no attestation of the
+        // caller's number, so the call is `unknown` and the agent sees "Number not verified".
+        callerIdVerification: 'unknown',
       }, { signal: budget.signal });
       // A fault of the work itself goes on to the catch below; only the budget's end is TIMED_OUT.
       // (`faulted` is set before the bound's own rejection handler runs: it was attached first.)

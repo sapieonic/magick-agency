@@ -564,6 +564,11 @@ lapse of an owed outcome is never held back.
 
 ### Do Not Call from a call that is only filed under a campaign (CL6)
 
+> **Superseded in part by SEC5** ([`security.md`](security.md) §1.1, 2026-12-19): every agent's
+> Do Not Call mark is now the account's, matched or not, so the campaign case below no longer
+> happens. The account case stands. Insights still counts a matched mark under its campaign
+> (`dnc_entries.origin_campaign_id`, 0106).
+
 "Don't call" from a call tied to a campaign stops that campaign alone. If filing every call
 under a campaign made that true of calls from unknown numbers, the setting would make Do Not
 Call smaller. So: **when the campaign is only where the call was filed, the entry is written
@@ -1419,7 +1424,7 @@ otherwise. In full in [`decisions.md`](decisions.md):
 | CL3 | Default off; switching on is blocked until every inbound route has a default campaign | **P3, built** |
 | CL4 | Unknown caller: the route's default at arrival, the agent may change it at wrap-up; a matched caller's campaign is fixed | **P3, built** |
 | CL5 | Supervisors are not exempt | **P3, built** |
-| CL6 | Do Not Call from a filing-only campaign is written for the whole account | **P3, built** |
+| CL6 | Do Not Call from a filing-only campaign is written for the whole account | **P3, built**; its campaign case superseded by SEC5 (every agent mark is the account's) |
 | CL7 | "All calls connect rate" becomes "Outbound connect rate"; inbound is never blended into a rate | **P4, built** |
 | CL8 | A catch-all campaign is an ordinary campaign. An empty campaign does complete itself, so a campaign a live route files unknown callers under may start with nothing to dial and is not completed when its list runs out; drained, it is quiescent in pacing | **P3, built** |
 | CL9 | The agent's My calls tabs merge into one list with chips; since 2026-12-19 with an outcome filter, Play and one customer's calls (§12, CL61–CL65) | **P5, built**; §12 built |

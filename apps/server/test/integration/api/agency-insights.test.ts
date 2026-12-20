@@ -273,6 +273,50 @@ describe('summary', () => {
     expect(auto.transitions.at(-1)).toMatchObject({ to_status: 'paused', reason: 'abandonment_ceiling', actor: null });
   });
 
+  it('paused: callbacks due before closing stop at the tenant\'s calling ceiling when it closes first (SEC11)', async () => {
+    // A copy of C(2) in a whole-hour zone where it is 10:xx now, open 09:00–20:00 every day, its
+    // tenant's ceiling 08:00–12:00: today closes at 12:00, not 20:00.
+    const utcHour = new Date().getUTCHours();
+    const offset = ((10 - utcHour + 36) % 24) - 12; // −12..+11 hours: local 10:xx
+    const zone = offset === 0 ? 'Etc/GMT' : `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
+    const id = randomUUID();
+    await q(
+      `INSERT INTO agency_campaigns
+       SELECT (jsonb_populate_record(c, jsonb_build_object('id', $2::uuid, 'name', 'Ceiling paused'))).*
+         FROM agency_campaigns c WHERE c.id = $1`,
+      [C(2), id]);
+    await seedRoster(id, floor, [null]);
+    // Six callbacks are due in 2 h (12:xx local: after the ceiling closes, before the window does);
+    // one of them is moved to 30 min from now (10:30–11:00 local: before both).
+    const cb = await q(`SELECT id FROM agency_contacts WHERE campaign_id = $1 AND last_disposition = 'callback' LIMIT 1`, [id]);
+    await q(`UPDATE agency_contacts SET next_attempt_at = now() + interval '30 minutes' WHERE id = $1`, [(cb.rows[0] as { id: string }).id]);
+    await status(id, {
+      status: 'paused', pause_reason: 'supervisor', paused_at: at(-HOUR), started_at: at(-3 * HOUR),
+      calling_window_start: '09:00', calling_window_end: '20:00', calling_days: [1, 2, 3, 4, 5, 6, 7], default_timezone: zone,
+    });
+    const { getDiallingPolicyService } = await import('../../../src/dialling-policy/dialling-policy.service.js');
+    const { resetDiallingPolicyReader, setDiallingPolicyReader } = await import('../../../src/seams/dialling-policy.js');
+
+    // Without a ceiling of its own (the test platform's is all day) the window's 20:00 closes the day.
+    const open = await ok('summary', id);
+    expect(open.headline.paused.callbacks_due_before_window_end).toBe(6);
+
+    await q(`INSERT INTO tenant_dialling_policy (tenant_id, calling_ceiling_start, calling_ceiling_end) VALUES ($1, '08:00', '12:00')`,
+      [floor.tenant]);
+    // The process's reader, as at boot (the harness keeps the platform's defaults otherwise).
+    setDiallingPolicyReader(getDiallingPolicyService());
+    getDiallingPolicyService().invalidate(floor.tenant);
+    insightsCache.clear();
+    try {
+      const capped = await ok('summary', id);
+      expect(capped.headline.paused.callbacks_due_before_window_end).toBe(1);
+    } finally {
+      await q('DELETE FROM tenant_dialling_policy WHERE tenant_id = $1', [floor.tenant]);
+      getDiallingPolicyService().invalidate(floor.tenant);
+      resetDiallingPolicyReader();
+    }
+  });
+
   it('stopping, stopped (with a retry child) and completed', async () => {
     const stopping = C(3);
     await seedRoster(stopping, floor, [null]);

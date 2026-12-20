@@ -26,6 +26,7 @@ vi.mock('../../../src/utils/recording-proxy.js', () => ({
 }));
 
 import { randomUUID } from 'node:crypto';
+import { proxyCallRecording } from '../../../src/utils/recording-proxy.js';
 import { getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import {
   call, drainAudits, seedFloor, startLoadApp, stopLoadApp, verifyTestToken,
@@ -645,7 +646,10 @@ describe('GET /proxy/agency/my-recordings/:callType/:callId (every gate)', () =>
     expect(res.json().code).toBe('capability_disabled');
   });
 
-  it('a call on a carrier whose recordings the supervisor\'s route redirects to (CR12): 404 recording_unavailable, never a redirect', async () => {
+  // docs/security.md SEC81: a call on a tenant's own VoiceLink login was refused here (404
+  // recording_unavailable) while the supervisor's route redirected to the carrier's file (CR12).
+  // Every recording is now streamed by the proxy, so it plays here like any other.
+  it('a call on a tenant\'s own VoiceLink login is streamed like any other (SEC81), never a redirect', async () => {
     // The file's truncate empties the provider list; the credential's foreign key needs the row.
     await pool().query(`INSERT INTO telephony_providers (name, display_name, status) VALUES ('voicelink', 'VoiceLink', 'active') ON CONFLICT (name) DO NOTHING`);
     const { rows: [cred] } = await pool().query(
@@ -657,11 +661,13 @@ describe('GET /proxy/agency/my-recordings/:callType/:callId (every gate)', () =>
     const id = await attempt(ONE(), c, await session(ONE(), A()), { webrtc_call_id: leg });
     await setVisibility(ONE(), { recordings: 'own' });
     const res = await play(A(), id);
-    expect(res.statusCode, res.body).toBe(404);
-    expect(res.json().code).toBe('recording_unavailable');
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.body).toBe('RECORDING-BYTES');
     expect(res.headers['location']).toBeUndefined();
     expect(res.body).not.toContain('recordings.example.com');
-    // The service's own line (no credential) is streamed.
+    // The proxy is handed the media row, credential and all, to resolve before it fetches.
+    expect(vi.mocked(proxyCallRecording).mock.calls.at(-1)![0]).toMatchObject({ provider: 'voicelink', telephony_credential_id: cred.id });
+    // The service's own line (no credential) is streamed too.
     const own = await recorded(A());
     expect((await play(A(), own.id)).statusCode).toBe(200);
   });
@@ -702,5 +708,45 @@ describe('GET /proxy/agency/my-recordings/:callType/:callId (every gate)', () =>
     expect((await play(A(), id, 'voicemail')).json().code).toBe('call_not_found');
     expect((await play(A(), 'not-a-uuid')).json().code).toBe('call_not_found');
     expect((await play(A(), id, 'inbound')).json().code).toBe('call_not_found');
+  });
+});
+
+/*
+ * docs/security.md SEC83: a supervisor hearing or saving a call's recording through the
+ * campaign call log is audited, as an agent's own play is above: one platform audit row per
+ * request for the bytes, ids only. Real catalog, real table.
+ */
+describe('a supervisor playing a recording is audited (SEC83)', () => {
+  it('the attempt\'s recording: one row naming the supervisor, the attempt and its campaign; no number, no URL', async () => {
+    const c = await contact(ONE(), { phone_e164: NUMBER });
+    const leg = await mediaLeg(ONE());
+    const id = await attempt(ONE(), c, await session(ONE(), A()), { webrtc_call_id: leg });
+    const res = await call(app(), 'GET', `/proxy/agency/campaigns/${ONE()}/attempts/${id}/recording`, SUP(), floor);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.body).toBe('RECORDING-BYTES');
+    await drainAudits();
+    const { rows } = await pool().query(
+      `SELECT actor_type, user_id, resource_type, resource_id, campaign_id, details FROM platform_audit_log
+        WHERE tenant_id = $1 AND action = 'agency_call.recording_played'`, [floor.tenant]);
+    expect(rows).toEqual([{
+      actor_type: 'human', user_id: SUP().id, resource_type: 'agency_attempt', resource_id: id, campaign_id: ONE(),
+      details: { call_type: 'dialler', partial: false },
+    }]);
+    expect(JSON.stringify(rows)).not.toContain(NUMBER);
+    expect(JSON.stringify(rows)).not.toContain('recordings.example.com');
+  });
+
+  it('a refused read (the account does not allow recording) writes no row', async () => {
+    const c = await contact(ONE(), { phone_e164: NUMBER });
+    const leg = await mediaLeg(ONE());
+    const id = await attempt(ONE(), c, await session(ONE(), A()), { webrtc_call_id: leg });
+    await allowRecording(false);
+    const res = await call(app(), 'GET', `/proxy/agency/campaigns/${ONE()}/attempts/${id}/recording`, SUP(), floor);
+    expect(res.statusCode).toBe(403);
+    await drainAudits();
+    const { rows } = await pool().query(
+      `SELECT 1 FROM platform_audit_log WHERE tenant_id = $1 AND action = 'agency_call.recording_played' AND resource_id = $2`,
+      [floor.tenant, id]);
+    expect(rows).toEqual([]);
   });
 });

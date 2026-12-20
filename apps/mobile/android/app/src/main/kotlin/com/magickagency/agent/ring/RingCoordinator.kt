@@ -338,11 +338,7 @@ internal object RingCoordinator {
                     // Allowed only where the system lets a bound service start an activity; the
                     // answered notification's full-screen intent covers the rest (field test).
                     try {
-                        a.startActivity(
-                            RingIntents.mainActivity(a, RingIntents.ACTION_SHOW)
-                                .putExtra(RingIntents.EXTRA_RING, true)
-                                .putExtra(RingIntents.EXTRA_CALL_ID, effect.callId),
-                        )
+                        a.startActivity(RingIntents.showNow(a, effect.callId))
                     } catch (e: RuntimeException) {
                         Log.i(TAG, "Could not bring the app up after a headset answer: ${e.javaClass.simpleName}")
                     }

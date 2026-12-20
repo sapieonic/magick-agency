@@ -7,7 +7,13 @@
  * (`apps/server/src/api/routes/super-admin*.ts`). Param names are placeholders.
  */
 export const SA_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
+  // Sign-in in two steps, sign-out and the session's refresh (docs/security.md §3).
   { method: 'POST', path: '/super-admin/login' },
+  { method: 'POST', path: '/super-admin/login/mfa/enrol' },
+  { method: 'POST', path: '/super-admin/login/mfa/enrol/confirm' },
+  { method: 'POST', path: '/super-admin/login/mfa/verify' },
+  { method: 'POST', path: '/super-admin/logout' },
+  { method: 'POST', path: '/super-admin/session/refresh' },
   { method: 'GET', path: '/super-admin/me' },
   { method: 'PUT', path: '/super-admin/change-password' },
 
@@ -24,6 +30,14 @@ export const SA_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: 'GET', path: '/super-admin/tenants/:id/access/impact' },
   { method: 'PUT', path: '/super-admin/tenants/:id/access' },
   { method: 'POST', path: '/super-admin/tenants/:id/access/restore' },
+
+  // Dialling policy (docs/security.md SEC19): the tenant page's Dialling tab.
+  { method: 'GET', path: '/super-admin/tenants/:id/dialling-policy' },
+  { method: 'PUT', path: '/super-admin/tenants/:id/dialling-policy' },
+  // Customer data (docs/security.md §6): the tenant page's Data tab.
+  { method: 'GET', path: '/super-admin/tenants/:id/retention' },
+  { method: 'PUT', path: '/super-admin/tenants/:id/retention' },
+  { method: 'POST', path: '/super-admin/tenants/:id/erasures' },
 
   { method: 'GET', path: '/super-admin/tenants/:id/accounts' },
   { method: 'POST', path: '/super-admin/tenants/:id/accounts' },
@@ -45,6 +59,7 @@ export const SA_ROUTES: ReadonlyArray<{ method: string; path: string }> = [
   { method: 'DELETE', path: '/super-admin/admins/:id' },
   { method: 'POST', path: '/super-admin/admins/:id/reactivate' },
   { method: 'PUT', path: '/super-admin/admins/:id/password' },
+  { method: 'POST', path: '/super-admin/admins/:id/mfa/reset' },
 
   { method: 'GET', path: '/super-admin/audit' },
 

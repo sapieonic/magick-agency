@@ -24,12 +24,17 @@ describe('SuperAdminRepository', () => {
   });
 
   describe('findByEmail', () => {
-    it('should SELECT * (including password_hash) by email', async () => {
+    // Named columns, not `SELECT *` (0110): the hash and the token version for the sign-in, never
+    // the sealed TOTP secret's columns (docs/security.md SEC42).
+    it('should SELECT the safe columns plus password_hash and token_version by email', async () => {
       mocks.pool.query.mockResolvedValue({ rows: [fullRow] });
       const result = await repo.findByEmail('admin@example.com');
       expect(result).toEqual(fullRow);
       const [sql, params] = mocks.pool.query.mock.calls[0]!;
-      expect(sql).toContain('SELECT *');
+      expect(sql).not.toContain('SELECT *');
+      expect(sql).toContain('password_hash');
+      expect(sql).toContain('token_version');
+      expect(sql).not.toMatch(/mfa_secret_ciphertext|mfa_wrapped_dek|mfa_kek_id/);
       expect(sql).toContain('super_admins');
       expect(params[0]).toBe('admin@example.com');
     });

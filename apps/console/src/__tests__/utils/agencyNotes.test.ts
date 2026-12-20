@@ -7,6 +7,9 @@ import {
   notesStorageKey,
   notesUnsaved,
   sweepStaleNoteKeys,
+  clearAllNoteKeys,
+  claimNoteKeysFor,
+  NOTES_OWNER_KEY,
   NOTES_FOREIGN_WRITE_COPY,
   NOTES_FOREIGN_WRITE_TONE,
   type NotesStatusInput,
@@ -395,6 +398,7 @@ describe('the local failure buffer', () => {
       },
       key: (i: number) => [...map.keys()][i] ?? null,
       getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
       removeItem: (k: string) => void map.delete(k),
       _map: map,
     };
@@ -439,5 +443,40 @@ describe('the local failure buffer', () => {
     sweepStaleNoteKeys(storage, NOW);
     expect(storage._map.has('auth.token')).toBe(true);
     expect(storage._map.has('agency.somethingelse')).toBe(true);
+  });
+
+  it('clears every note key at sign-out, fresh ones included, and nothing else (SEC67)', () => {
+    const storage = fakeStorage({
+      'agency.notes.a1': JSON.stringify({ notes: 'Customer asked for a call at 3:00 PM', at: NOW - 1_000 }),
+      'agency.notes.a2': JSON.stringify({ notes: 'b', at: NOW - DAY - 1 }),
+      [NOTES_OWNER_KEY]: 'u-1',
+      'auth.token': 'keep me',
+    });
+    expect(clearAllNoteKeys(storage).sort()).toEqual(['agency.notes.a1', 'agency.notes.a2']);
+    expect([...storage._map.keys()]).toEqual(['auth.token']);
+    expect(clearAllNoteKeys(undefined)).toEqual([]);
+  });
+
+  it("keeps the signed-in person's own notes when their session is adopted again", () => {
+    const storage = fakeStorage({ 'agency.notes.a1': JSON.stringify({ notes: 'mine', at: NOW }), [NOTES_OWNER_KEY]: 'u-1' });
+    expect(claimNoteKeysFor(storage, 'u-1')).toEqual([]);
+    expect(storage._map.has('agency.notes.a1')).toBe(true);
+  });
+
+  it("clears another person's notes, or notes with no owner, before a session is adopted", () => {
+    const other = fakeStorage({ 'agency.notes.a1': JSON.stringify({ notes: 'theirs', at: NOW }), [NOTES_OWNER_KEY]: 'u-1' });
+    expect(claimNoteKeysFor(other, 'u-2')).toEqual(['agency.notes.a1']);
+    expect(other._map.get(NOTES_OWNER_KEY)).toBe('u-2');
+    expect(other._map.has('agency.notes.a1')).toBe(false);
+
+    const unowned = fakeStorage({ 'agency.notes.a1': JSON.stringify({ notes: 'whose?', at: NOW }) });
+    expect(claimNoteKeysFor(unowned, 'u-2')).toEqual(['agency.notes.a1']);
+    expect(unowned._map.get(NOTES_OWNER_KEY)).toBe('u-2');
+  });
+
+  it('the owner record survives the boot sweep', () => {
+    const storage = fakeStorage({ [NOTES_OWNER_KEY]: 'u-1' });
+    expect(sweepStaleNoteKeys(storage, NOW)).toEqual([]);
+    expect(storage._map.get(NOTES_OWNER_KEY)).toBe('u-1');
   });
 });

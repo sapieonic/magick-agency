@@ -6,6 +6,7 @@ import {
   redactInviteToken,
   redactTokenQuery,
   stripJoinPageElements,
+  stripUnmaskedElements,
 } from '../../analytics/redact';
 import { safeAnalyticsPath } from '../../api/error-analytics';
 
@@ -295,5 +296,39 @@ describe('stripJoinPageElements', () => {
   it('leaves every other page’s payload alone', () => {
     const props = click('/app/team');
     expect(stripJoinPageElements(props)).toBe(props);
+  });
+});
+
+describe('stripUnmaskedElements (SEC69)', () => {
+  /**
+   * The second line behind `mask_all_text` / `mask_all_element_attributes`: a capture that still
+   * carries an element's text or attributes, anywhere, loses its element payload.
+   */
+  const masked = {
+    $event_type: 'click',
+    $elements: [{ tag_name: 'button', nth_child: 1, nth_of_type: 1 }],
+    $elements_chain: 'button:nth-child="1"nth-of-type="1";td:nth-child="3"nth-of-type="3"',
+  };
+
+  it('leaves a masked capture as it is', () => {
+    expect(stripUnmaskedElements(masked)).toBe(masked);
+    const noElements = { $event_type: 'pageview' };
+    expect(stripUnmaskedElements(noElements)).toBe(noElements);
+  });
+
+  it.each([
+    ['text in the chain', { $elements_chain: 'td:nth-child="2"nth-of-type="2"text="Rahul Verma"' }],
+    ['an href in the chain', { $elements_chain: 'a:href="tel:+919876543210"nth-child="1"nth-of-type="1"' }],
+    ['an attribute in the chain', { $elements_chain: 'button:attr__aria-label="Call Rahul"nth-child="1"nth-of-type="1"' }],
+    ['an id in the chain', { $elements_chain: 'button:attr_id="row-9876543210"nth-child="1"nth-of-type="1"' }],
+    ['$el_text on the event', { $el_text: 'Rahul Verma' }],
+    ['text on an element', { $elements: [{ tag_name: 'td', $el_text: 'Rahul Verma' }] }],
+    ['an attribute on an element', { $elements: [{ tag_name: 'a', attr__title: '+91 98765 43210' }] }],
+  ])('drops the element payload when it carries %s', (_what, extra) => {
+    const out = stripUnmaskedElements({ ...masked, ...extra }) as Record<string, unknown>;
+    expect(out.$elements).toBeUndefined();
+    expect(out.$elements_chain).toBeUndefined();
+    expect(out.$el_text).toBeUndefined();
+    expect(out.$event_type).toBe('click');
   });
 });

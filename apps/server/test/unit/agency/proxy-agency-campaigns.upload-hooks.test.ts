@@ -17,7 +17,12 @@ const mocks = vi.hoisted(() => ({
   session: vi.fn(),
   tenant: vi.fn(),
   charge: vi.fn(async () => {}),
-  uploadFile: vi.fn().mockResolvedValue(undefined),
+  // The CSV streams to S3 (docs/security.md SEC87): drained as `uploadStream` would, its bytes the answer.
+  uploadStream: vi.fn(async (_key: string, body: AsyncIterable<Buffer>) => {
+    let n = 0;
+    for await (const chunk of body) n += chunk.length;
+    return n;
+  }),
   proxyToCore: vi.fn(),
 }));
 
@@ -44,7 +49,7 @@ vi.mock('../../../src/audit/platform/audit-logger.js', () => ({ platformAuditLog
 vi.mock('../../../src/storage/s3.js', () => ({
   getFileStream: vi.fn(),
   getFile: vi.fn(),
-  uploadFile: mocks.uploadFile,
+  uploadStream: mocks.uploadStream,
 }));
 vi.mock('../../../src/agency/agency-ingest-job.repository.js', () => ({
   agencyIngestJobRepository: { create: vi.fn(), findById: vi.fn(), requestCancel: vi.fn() },
@@ -89,7 +94,7 @@ describe('the roster upload sub-plugin inherits its parent\'s hooks, once', () =
     mocks.session.mockClear();
     mocks.tenant.mockClear();
     mocks.charge.mockClear();
-    mocks.uploadFile.mockClear();
+    mocks.uploadStream.mockClear();
   });
 
   it('an upload runs the session middleware once and charges the per-user bucket once', async () => {
@@ -118,7 +123,7 @@ describe('the roster upload sub-plugin inherits its parent\'s hooks, once', () =
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: `${PREFIX}/ingest/upload`, ...multipart('roster.csv', 'Mobile\n') });
     expect(res.statusCode).toBe(401);
-    expect(mocks.uploadFile).not.toHaveBeenCalled();
+    expect(mocks.uploadStream).not.toHaveBeenCalled();
     await app.close();
   });
 });

@@ -43,6 +43,8 @@ import {
   dialerAnalysisTotal,
   dialerAnalysisDurationSeconds,
   dialerTranscriptionAudioSeconds,
+  trackTenantAiTokens,
+  trackTenantTranscriptionSeconds,
 } from '@magick-agency/observability/metrics/analysis';
 import { trackRecordingFetchFailure } from '@magick-agency/observability/metrics/voice';
 import {
@@ -355,6 +357,7 @@ export class DialerAnalysisRunner {
 
         // Cost-proxy metric — audio actually transcribed.
         dialerTranscriptionAudioSeconds.observe({ transcriber: this.transcriber.provider }, result.durationSeconds);
+        trackTenantTranscriptionSeconds(tenantId, result.durationSeconds); // per-tenant usage (SEC130)
         // LLM-observability span for the transcription call (metrics-only).
         trackDialerTranscription({
           callId, tenantId, accountId,
@@ -477,6 +480,11 @@ export class DialerAnalysisRunner {
         analysis,
       });
       trackDialerLlmAnalysis({ callId, tenantId, accountId, analysis });
+      // Per-tenant usage (SEC130): output as billed, so Gemini's thinking (extra to its
+      // completion count, unlike the other providers') is added.
+      trackTenantAiTokens(tenantId, 'prompt', analysis._meta.prompt_tokens);
+      trackTenantAiTokens(tenantId, 'completion', analysis._meta.completion_tokens
+        + (analysis._meta.provider === 'gemini' ? analysis._meta.thinking_tokens ?? 0 : 0));
       auditLogger.log({
         callId, tenantId, accountId,
         eventType: 'dialer_call.analysis.completed',

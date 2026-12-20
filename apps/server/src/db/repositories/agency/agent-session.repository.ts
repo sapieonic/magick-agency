@@ -347,6 +347,44 @@ export interface AgencyAwayRingEnded {
   away_since: Date | null;
 }
 
+/**
+ * SEC29, SEC30: whether a session's agent still holds an active seat reaching its account: the
+ * account's own seat or an organisation-wide one in the session's tenant (what the tenant context
+ * would resolve for that account). Every role may hold a station (`agency.station.connect` floors at
+ * the lowest), so any active seat counts.
+ *
+ * "Removed" is read as **membership rows in the tenant, none of them active and reaching the
+ * account**. A removal, a role change and an access save never delete a membership row (they set
+ * `status`), so a person who ever joined has rows; an agent with no row at all in the tenant cannot
+ * have joined through the routes (joining needs a seat) and is not judged here, so a fixture that
+ * seeds a bare session is not taken for a removal. Two probes per session on the memberships'
+ * `user_id` index (a person holds a handful of rows).
+ */
+export const STATION_SEAT_SQL = (alias: string): string =>
+  `(EXISTS (SELECT 1 FROM memberships m
+             WHERE m.user_id = ${alias}.agent_user_id AND m.tenant_id = ${alias}.tenant_id
+               AND m.status = 'active'
+               AND (m.account_id IS NULL OR m.account_id = ${alias}.account_id))
+    OR NOT EXISTS (SELECT 1 FROM memberships m
+                    WHERE m.user_id = ${alias}.agent_user_id AND m.tenant_id = ${alias}.tenant_id))`;
+
+/**
+ * SEC34: whether the session's agent was signed out of every device (`users.sessions_revoked_at`,
+ * SEC22) at or after the session began. "Sign out of all devices" ends every session that existed
+ * when it was pressed (once its live call is over), so a session that began before the revocation is
+ * one being ended, wherever its socket is and whenever that socket was opened; a session joined after
+ * signing in again is not touched. One probe on the users primary key.
+ */
+export const STATION_SIGNED_OUT_SQL = (alias: string): string =>
+  `EXISTS (SELECT 1 FROM users u
+            WHERE u.id = ${alias}.agent_user_id AND u.sessions_revoked_at >= ${alias}.joined_at)`;
+
+/**
+ * A session row with whether its agent still holds a seat reaching it (SEC29) and whether they were
+ * signed out everywhere since it began (SEC34).
+ */
+export type AgencySessionWithSeat = AgencyAgentSessionRecord & { seat_active: boolean; signed_out: boolean };
+
 export class AgencyAgentSessionRepository {
   /**
    * Append the transition log rows for a write that just happened.
@@ -1380,13 +1418,36 @@ export class AgencyAgentSessionRepository {
     return rows.length > 0;
   }
 
-  /** Live sessions on a campaign, whatever their state. */
-  async findLiveForCampaign(campaignId: string): Promise<AgencyAgentSessionRecord[]> {
-    const { rows } = await getPool().query<AgencyAgentSessionRecord>(
-      'SELECT * FROM agency_agent_sessions WHERE campaign_id = $1 AND left_at IS NULL',
+  /**
+   * Live sessions on a campaign, whatever their state, each with `seat_active`: whether the agent
+   * still holds a seat that reaches the session's account ({@link STATION_SEAT_SQL}), and
+   * `signed_out` ({@link STATION_SIGNED_OUT_SQL}). The pacing tick dials for none whose seat is gone
+   * or whose agent was signed out everywhere (SEC30, SEC34), so a removed agent whose session lingers (a
+   * live call finishing, a station not yet closed) is offered no new call. One statement, as before.
+   */
+  async findLiveForCampaign(campaignId: string): Promise<AgencySessionWithSeat[]> {
+    const { rows } = await getPool().query<AgencySessionWithSeat>(
+      `SELECT s.*, ${STATION_SEAT_SQL('s')} AS seat_active, ${STATION_SIGNED_OUT_SQL('s')} AS signed_out
+         FROM agency_agent_sessions s
+        WHERE s.campaign_id = $1 AND s.left_at IS NULL`,
       [campaignId],
     );
     return rows;
+  }
+
+  /**
+   * {@link findById} with `seat_active` ({@link STATION_SEAT_SQL}) and `signed_out`
+   * ({@link STATION_SIGNED_OUT_SQL}): the station's presence renewal reads it in place of the plain
+   * read, so a station whose agent lost their seat (SEC29) or was signed out of every device
+   * (SEC34) is ended within one renewal, at no extra round trip.
+   */
+  async findByIdWithSeat(id: string): Promise<AgencySessionWithSeat | null> {
+    const { rows } = await getPool().query<AgencySessionWithSeat>(
+      `SELECT s.*, ${STATION_SEAT_SQL('s')} AS seat_active, ${STATION_SIGNED_OUT_SQL('s')} AS signed_out
+         FROM agency_agent_sessions s WHERE s.id = $1`,
+      [id],
+    );
+    return rows[0] ?? null;
   }
 
   /**

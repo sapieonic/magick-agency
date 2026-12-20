@@ -58,6 +58,10 @@ operator applies to Supabase or to the server's environment (sections 2 to 6).
 | The runs whose last send is unclear, for the worker's sweep after a Stop (MV98): a partial index on `agency_action_runs` | `0085_action_run_unclear_index.sql` | Builds 1 index under SHARE on a young, small table (writes wait for the moment it takes); it may be built beforehand with CONCURRENTLY (section 2). Fails if a pre-built one is invalid |
 | A link's signing secret (MV106–MV110): nullable columns, a constant-default version and four CHECKs on `agency_integration_links` | `0086_integration_link_signing_secret.sql` | Columns catalogue only; the CHECKs are validated in place, one read of a small table (one live link per account) under ACCESS EXCLUSIVE |
 | The webhook receiver's events, for its de-dup (MV111–MV114): a new table, `agency_integration_events`, with a retention index | `0087_integration_events.sql` | A new, empty table; its FK takes SHARE ROW EXCLUSIVE on `agency_integration_links` until commit (a short transaction) |
+| A removed Do Not Call entry kept, not deleted (SEC101): a new table, `dnc_entry_removals`, with two indexes | `0113_dnc_entry_removals.sql` | A new, empty table; its FKs take SHARE ROW EXCLUSIVE on `tenants` and `accounts` until commit |
+| A tenant's own retention period (SEC100), the Insights trigger function replaced so the purge keeps the rollup (SEC107), and a partial index of the settled DNC outbox rows | `0114_data_retention.sql` | A new, empty table; a function replaced (no table lock); 1 index under SHARE on the small `agency_dnc_outbox` |
+| The Do Not Call source `erasure` (SEC113): `ck_dnc_entries_source` replaced NOT VALID, then validated | `0115_dnc_source_erasure.sql`, `0116_dnc_source_erasure_validate.sql` | ACCESS EXCLUSIVE on `dnc_entries` for an instant (no scan); then one read under SHARE UPDATE EXCLUSIVE, which blocks nothing |
+| An erasure's call records by destination (SEC112): `idx_agency_calls_destination (tenant_id, destination_phone)` | `0117_calls_destination_index.sql` | Builds 1 index on every call record under SHARE: dials wait while it builds; above about a million rows build it CONCURRENTLY beforehand (section 2). Fails if a pre-built one is invalid |
 | The events sweep's place on a link (MV120–MV125): five nullable columns, a constant-default failure count and two CHECKs on `agency_integration_links` | `0088_integration_link_events_cursor.sql` | Columns catalogue only; the CHECKs are validated in place, one read of a small table (one live link per account) under ACCESS EXCLUSIVE |
 | Talking style coaching (TS22–TS28): each call's reading (`agency_call_style`, four indexes, no foreign key), coaching plans with a partial unique index for one active plan per agent and campaign, and "Not right?" feedback | `0090_call_style.sql`, `0091_coaching_plans.sql`, `0092_style_moment_feedback.sql` | New, empty tables. 0090 locks nothing the server writes; 0091's FKs take SHARE ROW EXCLUSIVE on `agency_campaigns` and `tenants`, 0092's on `agency_call_style` and `tenants`, until commit (short transactions). `agency_call_style` grows by a row per dialler or soft-phone conversation once a tenant has the flag on, and is deleted with its call (the retention purge reads it on `idx_agency_call_style_started`). 0092 also adds `agency_style_facet_demotions`, a few rows per tenant |
 | A data-subject erasure takes the call's talking style with it (TS26): a trigger on `agency_calls` and its function | `0093_call_style_erasure.sql` | Catalogue only, no scan, but CREATE TRIGGER (and the Down's DROP TRIGGER) takes SHARE ROW EXCLUSIVE on `agency_calls`, the hot call table, until commit: every call write waits behind it. So its `lock_timeout` is `2s`, not 10 s: blocked by a long transaction it fails fast rather than stall calls. On that failure find the holder (section 6) and retry the deploy, at a quiet moment if it keeps failing |
@@ -128,6 +132,9 @@ If `agency_agent_session_events` holds more than about a million rows, build
 `0065_session_events_offline_index.sql`'s and `0066_session_events_break_overrun_index.sql`'s
 indexes beforehand the same way: each holds a sliver of the event log, but each build reads it
 whole while state changes wait.
+If `agency_calls` holds more than about a million rows, build
+`0117_calls_destination_index.sql`'s one beforehand too (every call record is in it, so it is about
+the size of `0072`'s; a plain build blocks every dial while it runs).
 
 Check the sizes first (Supabase SQL editor):
 
@@ -213,6 +220,11 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agency_session_events_break_overrun
   WHERE break_overrun_seconds IS NOT NULL;
 ```
 
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_agency_calls_destination
+  ON agency_calls (tenant_id, destination_phone);
+```
+
 Check what was built. `IF NOT EXISTS` checks the name only, so the definitions must match the
 migration exactly, and a build that was cancelled or failed leaves an **invalid** index under the
 name (the migration refuses to run on one):
@@ -225,15 +237,15 @@ SELECT c.relname, i.indisvalid, pg_get_indexdef(i.indexrelid) AS definition
                      'idx_agency_manual_calls_promise_written', 'idx_agency_inbound_calls_promise_written',
                      'idx_agency_session_events_offline', 'idx_agency_session_events_break_overrun',
                      'idx_agency_attempts_account_created', 'idx_agency_inbound_calls_from',
-                     'idx_agency_inbound_calls_campaign');
+                     'idx_agency_inbound_calls_campaign', 'idx_agency_calls_destination');
 ```
 
 Every `indisvalid` must be `t`, and each definition must read as in
 `packages/db/migrations/0039_retention_purge_indexes.sql`, `0046_unrequested_recordings_index.sql`,
 `0050_promise_summary_indexes.sql`, `0065_session_events_offline_index.sql`,
 `0066_session_events_break_overrun_index.sql`, `0070_call_log_inbound_indexes.sql`,
-`0072_attempts_account_created_index.sql` or `0073_inbound_calls_from_index.sql`
-(Postgres adds `public.`, `USING btree` and brackets). For a wrong or invalid one: `DROP INDEX CONCURRENTLY <name>;` and build it again.
+`0072_attempts_account_created_index.sql`, `0073_inbound_calls_from_index.sql` or
+`0117_calls_destination_index.sql` (Postgres adds `public.`, `USING btree` and brackets). For a wrong or invalid one: `DROP INDEX CONCURRENTLY <name>;` and build it again.
 
 As before every release with a migration, take a dump or a provider snapshot first
 (`DEPLOYMENT.md` 3.3 and 12 "Logs, monitoring, backups").

@@ -23,6 +23,9 @@ export const SIDE_COPY = {
   dncBadge: 'Asked not to be called',
   dncEnquiry: 'This customer asked us not to call. They called us, so help them now. Do not call them back unless they ask.',
   otherAgentsCustomer: 'Usually talks to another agent, who is busy',
+  // SEC93: the phone network did not vouch that the caller owns the number they call from.
+  numberNotVerified: 'Number not verified',
+  numberNotVerifiedCheck: 'The phone network did not confirm that this number belongs to the caller. Check who you are talking to before you share any account details.',
 
   // What happened? on a side view
   save: 'Save',
@@ -32,7 +35,6 @@ export const SIDE_COPY = {
   fillCallDetails: 'Fill in the call details first.',
   closesAt: (time: string) => `If you do not choose, this call closes at ${time}.`,
   closing: 'Closing…',
-  stopBodyWork: (work: string) => `We will not call this number again for ${work}. You cannot change this later.`,
   stopBodyAll: 'We will not call this number again for any work in this account. You cannot change this later.',
   stoppedCalls: 'We will not call this number again.',
   callBackYourself: (when: string) => `This time is saved with the call. No one will call by themselves, so call back ${when} yourself.`,

@@ -28,7 +28,7 @@ import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js'
 vi.mock('@magick-agency/db', () => ({ getPool: () => getTestPool() }));
 vi.mock('@magick-agency/db/connection', () => ({ getPool: () => getTestPool() }));
 vi.mock('../../../src/config/index.js', () => ({
-  config: { redis: { keyPrefix: '' }, telephony: {} },
+  config: { redis: { keyPrefix: '' }, telephony: {}, dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' } },
 }));
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),

@@ -15,8 +15,8 @@ Rulings are Manas's of 2026-10-30 (`decisions.md`, "Soft phone"); the app's are 
 
 | # | Question | Ruling | What the code does |
 |---|---|---|---|
-| SP1 | Does DNC block soft-phone dials? | **Override with a note** | A DNC hit refuses the dial with `dnc_listed` and the matching entry; the agent may redial with an override note (10–500 chars). The note, the entry id and the actor are stored on the call and audited. A DNC **lookup failure** still refuses (fail closed) and cannot be overridden |
-| SP2 | Do calling hours apply? | **Override with a note** | A call logged to a campaign whose calling window is closed (contact timezone when the number is on the roster, else the campaign default) is refused with `outside_calling_hours`; the agent may redial with an override note. Untagged calls have no window |
+| SP1 | Does DNC block soft-phone dials? | **Override with a note** (who may: superseded by SEC1–SEC4, [`security.md`](security.md) §1.1) | A DNC hit refuses the dial with `dnc_listed` and the matching entry; a supervisor (`agency.supervise`), or an agent where the account's soft-phone setting allows it, may redial with an override note (10–500 chars); anyone else is refused `dnc_override_not_allowed` (403) and is not offered the note (SEC1). Each person may override at most `SOFTPHONE_DNC_OVERRIDE_DAILY_MAX` times in `SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS` hours (`dnc_override_limit_reached`, 429; SEC3), and each override raises a supervisor alert (SEC4). The note, the entry id and the actor are stored on the call and audited. A DNC **lookup failure** still refuses (fail closed) and cannot be overridden |
+| SP2 | Do calling hours apply? | **Override with a note** | A call logged to a campaign whose calling window is closed (contact timezone when the number is on the roster, else the campaign default) is refused with `outside_calling_hours`; the agent may redial with an override note. Untagged calls have no window. **Superseded in part by SEC10, SEC11 and SEC13 (`docs/security.md` §1.2):** every call, untagged too, is held to the tenant's calling ceiling, which nothing overrides; an untagged call is judged by the account's own window; and only a supervisor or above may call with a note while the window is closed |
 | SP3 | VoiceLink cannot cancel a ringing call | **Accept** | Hang-up while ringing is hold-to-confirm and the console says the customer's phone may keep ringing. Nothing else is built for it |
 | SP4 | Who gets the soft phone? | **Every agent** in an account where `agency_softphone_enabled` is on | One permission at the agent floor; no per-agent switch |
 | SP5 | Metering | **Same agency rate** | Manual calls are counted in usage counts and sit in the `agency` call scope |
@@ -174,12 +174,27 @@ Owned by `AgencyRuntime`. One call at a time per session.
    (contact assignment, decision CA15), a picked contact assigned to another agent refuses
    `contact_assigned_elsewhere` (409) with no override, unless the caller supervises (the pool, the
    caller's own contacts and `pool` / `preferred` campaigns are not checked);
-   calling window (tagged) → `outside_calling_hours` unless overridden; DNC, one read →
-   `dnc_listed` unless overridden, lookup error → `dnc_unavailable` (503). Tagged, it reads the
+   the destination (SEC14, SEC15) → `destination_not_allowed` (403), no override; the calling
+   window (the tag's, or untagged the account's, SEC13) under the tenant's ceiling (SEC11) →
+   `outside_calling_hours` unless a supervisor overrides it inside the ceiling (an agent's note
+   → `hours_override_not_allowed`, 403); DNC, one read →
+   `dnc_listed` unless overridden, lookup error → `dnc_unavailable` (503). A hit for a caller who
+   may not override (not supervising, and the account's `agents_may_override_dnc` off) is
+   `dnc_override_not_allowed` (403) with the entry, note or no note (SEC1). Tagged, it reads the
    tag's own dials' scopes (tenant, account, the tag); untagged, tenant, account and a
-   campaign-scoped entry of any campaign of the account (`findMatchingEntryForAccount`), so the
-   campaign-scoped row an agent's station mark writes by default stops an untagged call too.
-3. **Insert** the manual-call row (`queued`) and, for a roster match in `pending`, claim the
+   campaign-scoped entry of any campaign of the account (`findMatchingEntryForAccount`), so a
+   campaign-scoped row (B8's station default before SEC5, or an explicit `scope: 'campaign'`) stops
+   an untagged call too.
+3. **The number lock (SEC7, `docs/security.md` §1.1)**, in the transaction under the session
+   lock, after the session's own unsettled call is checked (so a second dial from one session
+   still meets `manual_call_live`): the dial takes the account's lock on the destination's digits,
+   held by `manual:<session>`; a number another dial of the account holds (pacing, a pooled dial,
+   another agent's soft phone) refuses `customer_being_called` (409) with no override, and the
+   transaction rolls back, so nothing is written. The lock goes to the `ManualDialer` with the call
+   and is released at `untrack`; a refusal or an error before the dial releases it at once. A Redis
+   error lets the dial go unlocked (SEC8). This is the lock the reads in step 2 are not: it closes
+   the race they leave and covers an untagged call, which claims no contact. Then **insert** the
+   manual-call row (`queued`) and, for a roster match in `pending`, claim the
    contact (`pending → in_flight`, `FOR UPDATE SKIP LOCKED`, recording its prior state). A
    contact in any other state is linked, not claimed.
 4. **Dial agent first**: `createBridgedCall` with the session's station socket and the
@@ -232,10 +247,10 @@ Owned by `AgencyRuntime`. One call at a time per session.
    the settings' catalog, else (empty) the followed template catalog or the built-in one
    (`untagged-outcomes.ts`, CT11, read again at the outcome; a tag whose catalog is empty falls
    back to the built-in, still source `campaign`: a bridged call always owes an outcome); call fields with `required`
-   enforced; suppress codes write DNC in the same transaction (B8; campaign scope when the call
-   is tagged **and its number is on that campaign's list**, else the call's ACCOUNT: a call with
-   no tag, and since 2026-11-22 a tagged call whose number matched no roster contact, whose tag
-   is only where it was filed (CL6, `docs/call-log.md` §5, `manualDncScope`) — never tenant-wide,
+   enforced; suppress codes write DNC in the same transaction (B8; the call's ACCOUNT, always,
+   since SEC5 (`docs/security.md` §1.1, superseding the campaign case of CL6): a tagged call whose
+   number is on the tag's list names the tag as the entry's `origin_campaign_id`, so Insights still
+   counts it there (`manualDncScope`, `dncMarkScope`) — never tenant-wide,
    which the station keeps behind
    `agency.dnc.manage`; `markDnc`'s `accountScope`, used by this path only); then the contact
    settles (§5); then the Redis `manual` field is released.
@@ -324,6 +339,7 @@ Only when the call is tagged and the number matched a contact of that campaign.
 |---|---|---|
 | `pending` | claimed → `in_flight` | the disposition decision applies as on the station: suppress → `suppressed` (+ DNC), terminal / success → `completed`, callback → `pending` at the callback time (inside the window), retry → `pending` after the delay (or `exhausted` past max attempts), none → back to `pending` unchanged. `attempt_count` + 1 when the call was placed. With **no outcome** (below) the tag's retry policy decides |
 | `in_flight` (live campaign attempt) | refused `contact_in_flight` | — |
+| any state (or no match, or untagged), while another dial of the account holds the number's lock (SEC7) | refused `customer_being_called` | — |
 | any state, while the number is `in_flight` on another campaign of the account (MC4) | refused `contact_in_flight`, naming that campaign's contact | — |
 | any state (or no match, or untagged), while the number's customer is on an inbound call to the account (live, or bridged and owing its outcome; inbound.md §5.4) | refused `customer_on_inbound_call`, naming the inbound call | — |
 | `connected` (campaign call awaiting its own disposition) | linked only | only suppress applies |
@@ -384,11 +400,11 @@ from `audit` (a success without the envelope is a 502).
 |---|---|---|
 | `GET /softphone/bootstrap` | `softphone.dial` | `softphone_enabled` (the flag; bootstrap answers while it is off); `campaign_required` (the account's "Every call must belong to a campaign": the pad then asks for a campaign and offers no "none", `docs/call-log.md` §5); taggable campaigns — `running` or `paused` only (`SOFTPHONE_TAGGABLE_CAMPAIGN_STATUSES`, the rule `placeCall`'s `campaign_not_taggable` applies too); agent: active staffing, filtered in the query before the 500 cap; supervise: every such campaign of the account — each with status, caller IDs, catalog (the built-in when empty), calling window and whether it is open now, recording and summary profile, context display; untagged caller IDs (`findAvailableForAccount`), default caller ID, catalog (the soft phone's own, else the followed template's or the built-in, `untagged-outcomes.ts`, CT11) and recording/profile; call fields; `default_country_code` (`+<digits>`); the caller's live session in the tenant (`account_id`, the account it is in; `on_softphone`, a queued switch as `pending_state` / `pending_break_reason`) and, in this account, its live or unsettled call (`agent_name` filled) with `call_campaign`, that call's campaign described as a taggable one whatever its status now (completed, or the agent unstaffed, since the dial), so the outcome pad keeps the catalog the server saves against |
 | `POST /softphone/sessions` | `softphone.dial` | open (201) or rehydrate (200) the soft-phone session in THIS account: `rehydrateAgent`, a station token, `station_ws_url` on `/proxy/agency/station`; 409 `session_on_campaign` with `session_id`, `campaign_id`, `campaign_name`, `state`, `account_id` and `account_name` (the account the campaign session is in, which may be a sibling one: the switch is scoped to it); 409 `session_on_softphone` with `session_id`, `account_id` and `account_name` when the agent's soft-phone session is in another account of the tenant, which is never rehydrated here (the join upsert's rehydrate arm matches the account as well as the kind and campaign: `joinSoftphone`'s `softphone_elsewhere`), since every route on it is scoped to its account. `account_name` is best-effort (NULL when the read failed). With the flag off it only rehydrates an existing live soft-phone session in this account (the internal handler's `rehydrate_only`); else 403 `softphone_disabled` |
-| `POST /softphone/calls` | `softphone.dial` | `{ session_id, to, caller_id?, campaign_id? (null = untagged), fields?, overrides?: { dnc_note?, hours_note? }, callback_of_inbound_call_id? }` → 201 `AgencyManualCall`. With the account's setting **Every call must belong to a campaign** on (`docs/call-log.md` §5), a dial with no `campaign_id` is refused `409 campaign_required`, whoever dials, before the call details are judged. `callback_of_inbound_call_id` is the Missed inbound call the dial rings back: kept on the call only when it is a Missed row of the account from the number dialled, else dropped without refusing the dial, a string that is not an id included (CL15, `docs/call-log.md` §4) |
+| `POST /softphone/calls` | `softphone.dial` | `{ session_id, to, caller_id?, campaign_id? (null = untagged), fields?, overrides?: { dnc_note?, hours_note? }, callback_of_inbound_call_id? }` → 201 `AgencyManualCall`. A `dnc_note` counts only for a supervisor, or an agent while the account's `agents_may_override_dnc` is on (else 403 `dnc_override_not_allowed`, SEC1); an override dial past the person's day's cap is 429 `dnc_override_limit_reached` with `limit` and `window_hours`, checked in step 3's transaction under a per-person lock (SEC3). A number another dial of the account is placing or on (pacing, a pooled dial, another agent) is 409 `customer_being_called` (SEC7, SEC9). With the account's setting **Every call must belong to a campaign** on (`docs/call-log.md` §5), a dial with no `campaign_id` is refused `409 campaign_required`, whoever dials, before the call details are judged. `callback_of_inbound_call_id` is the Missed inbound call the dial rings back: kept on the call only when it is a Missed row of the account from the number dialled, else dropped without refusing the dial, a string that is not an id included (CL15, `docs/call-log.md` §4) |
 | `PATCH /softphone/calls/:id` | `softphone.dial` | `{ fields?, notes? }` while live or awaiting an outcome → the row (`fields` per §3: omitted, or `{}` with no call fields in force, is unchanged) |
 | `POST /softphone/calls/:id/hangup` | `softphone.dial` | → the row; a supervisor may act on behalf |
 | `POST /softphone/calls/:id/disposition` | `softphone.dial` | `{ code, notes?, callback_at?, fields? }` → `AgencyManualCallDispositionResponse`; a supervisor may act on behalf. The same code again is a replay: notes and callback last-write-wins, and a corrected callback moves the `next_attempt_at` of the contact this call settled while it is still `pending` on that code (`rescheduleFromManualReplay`, as the station's replay moves its contact through `releaseFromDisposition`); no DNC mark, settlement or claim release repeats, and its audit row carries `replay: true` |
-| `POST /softphone/calls/:id/dnc` | `softphone.dial` | `{ reason? }`: campaign scope when tagged and the number is on the campaign's list, else the call's account (`scope: 'account'`: untagged, or tagged to a campaign whose list does not hold the number, CL6); never tenant-wide |
+| `POST /softphone/calls/:id/dnc` | `softphone.dial` | `{ reason? }`: the call's account, always (`scope: 'account'`, SEC5; the campaign case of CL6 is superseded); never tenant-wide |
 | `GET /softphone/calls` | `softphone.dial` | own calls; the account's with supervise. Query: `limit` (1–100, default 50), `cursor`, `agent_user_id` (an agent naming another agent: 403), `campaign_id` (uuid or `untagged`), `status`, `outcome`, `disposition_code`, `phone` (digits, suffix match), `contact_id` (the roster contact the call matched, claimed or linked, settled calls included: `idx_agency_manual_calls_contact_history`; an agent still sees only their own calls), `from`, `to` (exclusive). Rows carry `agent_name`, the media leg's `analysis_status` and, beside a `pending` one, `analysis_delay` (`vendor_unavailable` while the AI service refuses, decision AD1). Since 2026-11-22 the console's lists do not read it (the account's is All calls, the agent's is My calls: [`call-log.md`](call-log.md) §7); a roster contact's soft-phone calls (`contact_id`) and app builds from before then do |
 | `GET /softphone/calls/:id` | `softphone.dial` | `AgencyManualCallDetail`: the call (contact context, prior attempts, `agent_name`), `dispositioned_by_name`, the override notes, `call_availability`, and — with supervise only — the media leg (recording, transcript, AI analysis) with the attempt detail's entitlement strip (`allow_recording`, `analyze_calls` of the account). An agent reading their own call gets the call record with `media: null`: a call's media is `agency.supervise`'s, as a campaign call's is (`rbac.ts`); the internal handler and the public route both withhold it |
 | `GET /softphone/calls/:id/recording` | `agency.supervise` | the bytes through the authenticated proxy (no signed URL), range forwarded; 403 `capability_disabled` without `allow_recording`; 404 `call_never_placed` / `call_purged` / no recording; any call of the account. An agent's own call is refused too (RBAC 403; the internal handler refuses a non-supervise actor itself) |
@@ -413,7 +429,7 @@ it with that one). New station frame: `manual_call { call: AgencyManualCall }`.
 Audit (`platform_audit_log`, resource types `agency_manual_call`, `agency_softphone_settings`, and
 `agency_session`), each with the real actor and `campaign_id` set to the tag:
 `agency_manual_call.placed` (session, `dnc_overridden` / `hours_overridden` flags),
-`.dnc_overridden` (the note and the `dnc_entries` id), `.hours_overridden` (the note), `.hung_up`
+`.dnc_overridden` (the note, the `dnc_entries` id and `allowed_by`: `supervisor`, or `agent` under the account's setting, SEC1), `.hours_overridden` (the note), `.hung_up`
 (only when a hang-up was issued: none for a call that had already ended, nor for a live row this
 process does not hold, a crash's leftover the orphan sweep ends),
 `.dispositioned` (code, `replay`), `.dnc_marked` (scope, `dnc_recorded`; never the number), each
@@ -554,6 +570,13 @@ manual-call actions (not the account-wide settings one) and the reaper's `audit_
   account, reads that call in that account, says a supervisor can save an owed outcome, and can
   close it, with the session's own account (`leave` is scoped to it). The station shows the soft phone in place on `break/soft_phone`
   whatever the flag map says; only the switch to it needs the flag on.
+- **Calling hours and destinations (SEC11, SEC13, SEC14).** An `outside_calling_hours` refusal
+  that is not `overridable` for this caller (outside the ceiling, or an agent outside the window)
+  opens no dialog: the pad says when calls can be made, or that only a supervisor can call now. A
+  `destination_not_allowed` refusal says the country (or the blocked range) and offers nothing.
+- **Who may override a DNC hit (SEC1).** `dnc_override_not_allowed` opens no dialog: the pad says
+  "Only a supervisor can call this number. Ask your supervisor to place the call." A supervisor's
+  override past the day's cap (`dnc_override_limit_reached`, SEC3) closes the dialog and says so.
 - **Overrides (SP1, SP2).** A `dnc_listed` or `outside_calling_hours` refusal opens a dialog that
   shows what matched (the DNC entry's scope, reason and date; the window, timezone and next
   opening), says the call is logged with the agent's name and note, and requires a note of 10–500
@@ -561,7 +584,8 @@ manual-call actions (not the account-wide settings one) and the reaper's `audit_
   the secondary one. A campaign entry an untagged call met is named "One of this account's
   campaigns". A second refusal of the other kind keeps the first note.
   `dnc_unavailable` and `dial_failed` are plain errors with no override; `contact_in_flight` says
-  the campaign is calling that customer right now.
+  the campaign is calling that customer right now. `customer_being_called` (SEC9) says "This customer is
+  being called right now. Try again when that call ends."
 - **Opened with a number (a Missed inbound call's Call back, `docs/inbound.md` §8.4).**
   `/dialer/phone` reads a prefill from history state, never the URL (`utils/softphone/prefill.ts`):
   the number goes on the pad as Redial puts it (Call takes focus, nothing is dialled) and the
@@ -676,7 +700,10 @@ manual-call actions (not the account-wide settings one) and the reaper's `audit_
   outcomes of <template>, the account's (or organisation's) default campaign template", or "… use
   the built-in outcomes" when no template is the default; which of the two is chosen comes from the
   soft phone's own list, empty or not), the call fields editor (keys locked once saved), summary
-  profile, recording, default caller ID. While the account's **Every call must belong to a campaign**
+  profile, recording, default caller ID, and the **Do-not-call list** card's switch "Agents may call
+  numbers on the do-not-call list" (`agents_may_override_dnc`, off by default; applies to every
+  soft-phone call, logged or not, so it stays usable while every call must belong to a campaign;
+  SEC1). While the account's **Every call must belong to a campaign**
   is on (Settings → Calls, [`call-log.md`](call-log.md) §5) the untagged settings, the outcome list's
   template choice included, are greyed with "Not used while every call must belong to a campaign.";
   the call fields still apply to every call.
@@ -707,7 +734,8 @@ manual-call actions (not the account-wide settings one) and the reaper's `audit_
   caller's own calls, and "none" would be untrue when a colleague called the number.
 - **DNC page.** Where `agency_softphone_enabled` is on, its copy says exactly what the soft phone
   reads (a tagged call the tag's scopes; an untagged one the workspace's, its account's and any of
-  the account's campaigns'), with an audited override (SP1), and the account and campaign scope
+  the account's campaigns'), with an audited override (SP1; supervisors only unless the account
+  allows agents, SEC1), and the account and campaign scope
   tooltips say the soft phone honours them; where it is off, the page does not mention the soft phone.
 
 ### The agent app

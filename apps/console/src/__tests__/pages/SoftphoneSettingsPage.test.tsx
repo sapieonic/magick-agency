@@ -41,6 +41,7 @@ const SAVED: AgencySoftphoneSettings = {
   analysis_profile_id: null,
   record_calls: false,
   default_caller_id: null,
+  agents_may_override_dnc: false,
   updated_at: '2026-10-30T09:00:00Z',
 };
 
@@ -74,6 +75,7 @@ describe('Settings → Soft phone', () => {
     expect(screen.getByTestId('softphone-settings-readonly')).toBeTruthy();
     expect(screen.queryByTestId('softphone-settings-save')).toBeNull();
     expect((screen.getByTestId('softphone-settings-record') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId('softphone-settings-dnc-agents') as HTMLInputElement).disabled).toBe(true);
     expect(screen.queryByTestId('softphone-settings-customise')).toBeNull();
     expect(screen.queryByTestId('softphone-settings-add-field')).toBeNull();
   });
@@ -127,11 +129,42 @@ describe('Settings → Soft phone', () => {
         analysis_profile_id: 'prof-1',
         record_calls: true,
         default_caller_id: '+912248908888',
+        agents_may_override_dnc: false,
       },
       't-1',
       'a-1',
     );
     expect(mocks.showToast).toHaveBeenCalledWith('Soft-phone settings saved.', 'success');
+  });
+
+  it('SEC1: the do-not-call switch is off by default, says who may call, and saves when turned on', async () => {
+    mocks.putSoftphoneSettings.mockImplementation(async (body: Record<string, unknown>) => ({ ok: true, value: { settings: { ...SAVED, ...body }, outcomesTemplate: undefined } }));
+    await renderPage();
+    const toggle = screen.getByTestId('softphone-settings-dnc-agents') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(toggle.disabled).toBe(false);
+    expect(document.getElementById(toggle.getAttribute('aria-describedby')!)!.textContent).toMatch(
+      /only supervisors and admins can call a number on the list/,
+    );
+    fireEvent.click(toggle);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('softphone-settings-save'));
+    });
+    expect(mocks.putSoftphoneSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ agents_may_override_dnc: true }),
+      't-1',
+      'a-1',
+    );
+  });
+
+  it('SEC1: the do-not-call switch reads the saved value and stays usable while every call must belong to a campaign', async () => {
+    mocks.readSoftphoneSettings.mockResolvedValue({
+      settings: { ...SAVED, agents_may_override_dnc: true }, outcomesTemplate: null, campaignRequired: true,
+    });
+    await renderPage();
+    const toggle = screen.getByTestId('softphone-settings-dnc-agents') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(false);
   });
 
   it('puts the server’s settings_invalid details on their fields', async () => {

@@ -24,6 +24,7 @@ import { resetSearchCampaignsCache } from '../hooks/useSearchCampaigns';
 import { resetCampaignTabBadges } from '../hooks/useCampaignTabBadges';
 import { resetHomeAcks } from '../hooks/useHomeAcks';
 import { clearRecentCampaigns } from '../utils/recentCampaigns';
+import { claimNoteKeysFor, clearAllNoteKeys } from '../utils/agencyNotes';
 import { isJoinInProgress, isThisTabsJoin } from '../utils/inviteJoin';
 import type { User, Tenant, Membership, SessionResponse, SessionRefusalCode } from '../types/auth';
 import { sessionRefusalCode } from '../utils/sessionRefusal';
@@ -43,7 +44,10 @@ import { useSessionWatchdog } from './useSessionWatchdog';
  *   machine the next person must not inherit the last one's;
  * - search's campaign list (`useSearchCampaigns`) and the campaign bar's badge counts
  *   (`useCampaignTabBadges`), each kept for up to a minute per account;
- * - search's recent campaigns on this device (`utils/recentCampaigns.ts`).
+ * - search's recent campaigns on this device (`utils/recentCampaigns.ts`);
+ * - the agent's draft call notes kept on this device as the autosave's failure buffer
+ *   (`agency.notes.<attemptId>`, `utils/agencyNotes.ts`; docs/security.md SEC67). A different
+ *   person signing in clears them too (`claimNoteKeysFor` in `adoptSession`).
  */
 function clearSignedInStores(): void {
   clearRecentCustomerSearches(browserStorage());
@@ -52,6 +56,7 @@ function clearSignedInStores(): void {
   resetCampaignTabBadges();
   clearRecentCampaigns(browserStorage());
   resetHomeAcks();
+  clearAllNoteKeys(browserStorage());
 }
 
 // The invite types are part of this context's API; they live with the flow.
@@ -220,6 +225,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       not see. See `utils/inviteJoin.ts`.
     */
     endJoin();
+    // Another person's draft notes on this device go before this one's session starts (SEC67).
+    claimNoteKeysFor(browserStorage(), session.user.id);
     // Stamp the session start (idempotent — reloads keep the original clock).
     markSessionStart();
     setState({

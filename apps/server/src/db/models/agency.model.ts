@@ -827,6 +827,8 @@ export interface AgencySoftphoneSettingsRecord {
   analysis_profile_id: string | null;
   record_calls: boolean;
   default_caller_id: string | null;
+  /** SEC1 (0105): agents may call a DNC-listed number with a note; false = supervisors only. */
+  agents_may_override_dnc: boolean;
   created_at: Date;
   updated_at: Date;
 }

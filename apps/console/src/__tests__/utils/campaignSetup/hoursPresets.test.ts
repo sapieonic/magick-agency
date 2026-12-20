@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAY_PILLS,
+  ceilingNote,
   DEFAULT_HOURS_PRESET_ID,
   HOURS_PRESETS,
   dayPillValues,
@@ -86,5 +87,28 @@ describe('the day pills', () => {
     expect(daysPerWeekLabel([3])).toBe('1 day a week');
     expect(daysPerWeekLabel([])).toBe('no days');
     expect(daysPerWeekLabel([1, 1, 8])).toBe('1 day a week');
+  });
+});
+
+describe('ceilingNote (docs/security.md SEC10, SEC11)', () => {
+  it('says the hours outside 8 AM – 7 PM are not used, and is silent inside them', () => {
+    const note = 'Calls are only made between 8 AM – 7 PM in the customer’s time, so hours outside that are not used.';
+    expect(ceilingNote({ start: '09:00', end: '20:00' })).toBe(note);
+    expect(ceilingNote({ start: '07:30:00', end: '18:00:00' })).toBe(note);
+    expect(ceilingNote({ start: '22:00', end: '06:00' })).toBe(note);
+    expect(ceilingNote({ start: '09:00', end: '18:00' })).toBeNull();
+    expect(ceilingNote({ start: '08:00:00', end: '19:00:00' })).toBeNull();
+  });
+
+  it('names the organisation\'s own ceiling when a super admin set one (SEC19a)', () => {
+    const wide = { start: '09:00', end: '21:00' };
+    expect(ceilingNote({ start: '09:00', end: '21:00' }, wide)).toBeNull();
+    expect(ceilingNote({ start: '09:00', end: '20:00' }, wide)).toBeNull();
+    expect(ceilingNote({ start: '08:00', end: '19:00' }, wide)).toBe(
+      'Calls are only made between 9 AM – 9 PM in the customer’s time, so hours outside that are not used.',
+    );
+    expect(ceilingNote({ start: '09:00', end: '18:00' }, { start: '10:00', end: '17:00' })).toBe(
+      'Calls are only made between 10 AM – 5 PM in the customer’s time, so hours outside that are not used.',
+    );
   });
 });

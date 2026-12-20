@@ -19,13 +19,13 @@ function parse(extra: Record<string, string> = {}) {
 
 describe('analysis config block', () => {
   // Recording hosts default to VoiceLink's, transcript retention to 30 days; the row
-  // window stays unset.
-  it('defaults: dialer analysis off, VoiceLink recording host, no secret, row retention unset, transcripts 30 days', () => {
+  // window to 180 days (SEC100).
+  it('defaults: dialer analysis off, VoiceLink recording host, no secret, row retention 180 days, transcripts 30 days', () => {
     const c = parse();
     expect(c.dialerAnalysis).toBeUndefined();
     expect(c.voicelinkRecording.allowedHosts).toEqual(['recording.app.voicelink.co.in']);
     expect(c.recordingUrlSigningSecret).toBeUndefined();
-    expect(c.retention.agencyRetentionDays).toBeUndefined();
+    expect(c.retention.agencyRetentionDays).toBe(180);
     expect(c.retention.agencyTranscriptRetentionDays).toBe(30);
     expect(c.postCallAnalysis).toMatchObject({
       enabled: true,

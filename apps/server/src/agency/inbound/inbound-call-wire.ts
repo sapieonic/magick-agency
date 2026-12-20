@@ -286,6 +286,9 @@ export function inboundCallToWire(
     to_e164: call.to_e164,
     route: ctx.route,
     caller_dnc: call.caller_dnc,
+    // SEC93: the panel says "Number not verified" unless the carrier vouched for the number. A row
+    // read without the column (an older replica's write) is `unknown`, never `verified`.
+    caller_id_verification: call.caller_id_verification ?? 'unknown',
     sticky,
     match: agentMatchOf(ctx, sessionAgentUserId),
     // The row's own filing wins over a context read before it changed (a Change at wrap-up).

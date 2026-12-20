@@ -10,6 +10,8 @@ import {
   dedupeKey,
   AGENCY_MAX_COLUMNS,
   AGENCY_LIMIT_MESSAGES,
+  AGENCY_MAX_RECORD_BYTES,
+  recordTooLargeMessage,
 } from './agency-csv-ingest.js';
 
 /**
@@ -152,6 +154,8 @@ export async function analyzeAgencyCsvColumns(options: AnalyzeOptions): Promise<
     trim: true,
     columns: false,
     info: true,
+    // SEC89: as the ingest's, so the analysis fails a file the import would fail.
+    max_record_size: AGENCY_MAX_RECORD_BYTES,
   });
 
   let headers: string[] = [];
@@ -223,7 +227,7 @@ export async function analyzeAgencyCsvColumns(options: AnalyzeOptions): Promise<
     if (err instanceof AgencyIngestError) throw err;
     throw new AgencyIngestError(
       'malformed_csv',
-      `Could not read the file: ${err instanceof Error ? err.message : 'unknown error'}`,
+      recordTooLargeMessage(err) ?? `Could not read the file: ${err instanceof Error ? err.message : 'unknown error'}`,
     );
   } finally {
     source.destroy();

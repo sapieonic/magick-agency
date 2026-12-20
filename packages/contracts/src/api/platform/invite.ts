@@ -59,7 +59,7 @@ export interface AgencyInvite {
   /**
    * Whether only a sign-in AT {@link email} can claim this invitation —
    * `inviteRequiresMatchingAddress` (`../../rbac`) of the membership's CURRENT
-   * role, so `account_admin` and above (decision B25).
+   * role, so every role but `agent` (decision B25, amended by docs/security.md SEC31).
    *
    * Sent so the page can say so BEFORE anything is claimed: with it set, a Google
    * account on another address gets "this invitation must be accepted with
@@ -83,7 +83,7 @@ export interface AgencyInvite {
  *
  *  - `identity_in_use`: the Firebase account already belongs to a different user
  *    row here.
- *  - `address_required`: the invitation is for `account_admin` or above
+ *  - `address_required`: the invitation is for a role other than `agent`
  *    ({@link AgencyInvite.requires_matching_address}) and the sign-in's email is
  *    not the invited address — or it has none. The 409's body also carries the
  *    invited address as `email`, which `GET /invites/:token` already discloses

@@ -81,9 +81,33 @@ export const WORKBOOK_TOO_LARGE: UploadRefusal = {
   },
 };
 
+/** The organisation already has its uploads in flight (docs/security.md SEC88). */
+export const UPLOADS_BUSY: UploadRefusal = {
+  status: 429,
+  body: {
+    error: 'Too Many Requests',
+    code: 'uploads_busy',
+    message: 'Your organisation is already uploading two files. Wait for one to finish, then upload this one again.',
+    retry_after_seconds: 30,
+  },
+};
+
+/** The server has its uploads in flight (docs/security.md SEC88). */
+export const SERVER_BUSY: UploadRefusal = {
+  status: 503,
+  body: {
+    error: 'Service Unavailable',
+    code: 'server_busy',
+    message: 'Many files are being uploaded just now. Upload this one again in a minute.',
+    retry_after_seconds: 30,
+  },
+};
+
 /** The refusals that ask the supervisor to try again later: [status, refusal]. */
 export const BUSY_REFUSALS: ReadonlyArray<[number, UploadRefusal]> = [
   [WORKBOOK_BUSY.status, WORKBOOK_BUSY],
   [UPLOAD_RATE_LIMITED.status, UPLOAD_RATE_LIMITED],
   [SERVER_RESTARTING.status, SERVER_RESTARTING],
+  [UPLOADS_BUSY.status, UPLOADS_BUSY],
+  [SERVER_BUSY.status, SERVER_BUSY],
 ];

@@ -1,26 +1,25 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import jwt from 'jsonwebtoken';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
 import { config } from '../config/index.js';
-import { createChildLogger } from '@magick-agency/observability';
 import type { SafeSuperAdminRecord } from '@magick-agency/db/models/super-admin.model';
-
-const log = createChildLogger({ component: 'super-admin-middleware' });
+import { verifySession, type SessionClaims } from './super-admin-session.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
     superAdmin?: SafeSuperAdminRecord;
+    /** The verified session's claims (SEC47), for the sign-out and refresh routes. */
+    superAdminSession?: SessionClaims;
   }
 }
 
-interface SuperAdminJwtPayload {
-  sub: string;
-  email: string;
-  type: 'super_admin';
-}
-
 /**
- * Middleware that verifies super admin JWT and attaches request.superAdmin.
+ * Middleware that verifies the super admin's session token and attaches request.superAdmin.
+ *
+ * A session is the token both sign-in steps earn (`super-admin-session.ts`): HS256 pinned, its
+ * own audience, so an MFA challenge token is no session. On every request the admin's row is read
+ * and the token refused unless the admin is active and the token's `ver` is the row's
+ * `token_version` (docs/security.md SEC47): a password change, an MFA reset, a deactivation or a
+ * sign-out ends every session at once. A token signed before 0110 carries no `ver` and is refused.
  */
 export async function superAdminMiddleware(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const secret = config.superAdmin?.jwtSecret;
@@ -33,23 +32,17 @@ export async function superAdminMiddleware(request: FastifyRequest, reply: Fasti
     return reply.code(401).send({ error: 'Unauthorized', message: 'Missing Bearer token' });
   }
 
-  const token = authHeader.slice(7);
-
-  let payload: SuperAdminJwtPayload;
-  try {
-    payload = jwt.verify(token, secret) as SuperAdminJwtPayload;
-  } catch {
+  const claims = verifySession(authHeader.slice(7), secret);
+  if (!claims) {
     return reply.code(401).send({ error: 'Unauthorized', message: 'Invalid or expired token' });
   }
 
-  if (payload.type !== 'super_admin') {
-    return reply.code(401).send({ error: 'Unauthorized', message: 'Invalid token type' });
+  const admin = await superAdminRepository.findSessionById(claims.sub);
+  if (!admin || admin.status !== 'active' || admin.token_version !== claims.ver) {
+    return reply.code(401).send({ error: 'Unauthorized', message: 'Invalid or expired token' });
   }
 
-  const admin = await superAdminRepository.findById(payload.sub);
-  if (!admin || admin.status !== 'active') {
-    return reply.code(401).send({ error: 'Unauthorized', message: 'Admin account not found or inactive' });
-  }
-
-  request.superAdmin = admin;
+  const { token_version: _version, ...safe } = admin;
+  request.superAdmin = safe;
+  request.superAdminSession = claims;
 }

@@ -17,6 +17,8 @@ vi.mock('../../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
     telephony: {}, // no carrier config is needed
+    // The policy's platform defaults (SEC12), wide open so no dial is refused for the hour or the country.
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
   },
 }));
 
@@ -360,6 +362,10 @@ describe('lease renewer killed (chaos, slow)', () => {
         //                        (`AGENCY_LISTEN_TOKEN_TTL_MS`):
         //                        authenticates ONE listener socket upgrade, as the
         //                        station token does one station upgrade.
+        //   this.timing.ttlMs  — ONLY in `dial-lock.ts`: the per-number dial lock
+        //                        (`DIAL_LOCK_TTL_MS`, SEC7), a liveness window renewed by
+        //                        its holder while the call lives, as the leader lease is.
+        //                        The runtime half below holds it to the lease ceiling.
         const ok = arg.startsWith('AGENT_LEASE_MS.')
           || arg === 'OWNERSHIP_TTL_MS'
           || arg === 'leaseMs'
@@ -367,7 +373,9 @@ describe('lease renewer killed (chaos, slow)', () => {
           || arg === 'STATION_TOKEN_TTL_MS'
           || arg === 'ttlMs'
           // Narrowed to its one file (the listen token store): a generic `this.tokenTtlMs` anywhere else is not it.
-          || (arg === 'this.tokenTtlMs' && file === 'listen/listen-token.ts');
+          || (arg === 'this.tokenTtlMs' && file === 'listen/listen-token.ts')
+          // Narrowed to its one file (the dial lock, SEC7).
+          || (arg === 'this.timing.ttlMs' && file === 'dial-lock.ts');
         if (!ok) offenders.push(`${file}: TTL from an unrecognised source — ${arg}`);
       }
     }

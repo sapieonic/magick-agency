@@ -83,6 +83,11 @@ services:
         VITE_POSTHOG_ENVIRONMENT: ${VITE_POSTHOG_ENVIRONMENT:-production}
         # The console's API origin when the API has its own host; unset = same origin.
         CONSOLE_API_BASE_URL: ${CONSOLE_API_BASE_URL:-}
+        # The server's recording hosts, for the console's Content-Security-Policy (a carrier
+        # recording plays from its host in the browser; docs/security.md SEC63). Unset = VoiceLink's
+        # own host, as the server reads it; set (even empty) = exactly that list. Rebuild `web` after
+        # changing it.
+        VOICELINK_RECORDING_HOSTS: ${VOICELINK_RECORDING_HOSTS-recording.app.voicelink.co.in}
     image: magick-agency-web
     # Universal Links / App Links for the mobile app (docker/mobile-app-links.sh, read at
     # every start): unset or empty = that file is not served (404).
@@ -103,7 +108,9 @@ services:
     logging: *logging
 
   redis:
-    image: redis:7-alpine
+    # Pinned by digest (SEC127): a `pull` or a new host gets the Redis this stack was tested on.
+    # Move the pin on purpose (docs/operations.md "Pinned images").
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     # AOF persistence (fsync every second) and no eviction (invariant 4). No
     # maxmemory is set, so Redis grows rather than evicts; size the host for it.
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory-policy", "noeviction"]

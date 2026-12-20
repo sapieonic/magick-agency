@@ -1,4 +1,5 @@
 import { ENDPOINTS } from '../config';
+import type { SignOutEverywhereResponse } from '../types/auth';
 import type {
   InviteUserInput,
   InviteUserResult,
@@ -31,10 +32,25 @@ export function updateUserRole(tenantId: string, userId: string, data: UpdateRol
   }, tenantId);
 }
 
-export function removeUserMembership(tenantId: string, userId: string): Promise<void> {
+/**
+ * Remove a member (SEC25, SEC26). `accountId` is the account in view for a caller who acts through
+ * an account seat (no organisation-wide seat that may remove), so the server judges that seat and
+ * removes the member from that account only; omitted, an organisation-wide caller removes every
+ * seat the member holds in the organisation.
+ */
+export function removeUserMembership(tenantId: string, userId: string, accountId?: string): Promise<void> {
   return apiFetch(ENDPOINTS.users.membership(userId), {
     method: 'DELETE',
-  }, tenantId);
+  }, tenantId, accountId);
+}
+
+/** Sign a member out on every device (SEC22); they keep their access and sign in again. */
+export function signOutMemberEverywhere(
+  tenantId: string,
+  userId: string,
+  accountId?: string,
+): Promise<SignOutEverywhereResponse> {
+  return apiFetch(ENDPOINTS.users.signOutEverywhere(userId), { method: 'POST' }, tenantId, accountId);
 }
 
 /**

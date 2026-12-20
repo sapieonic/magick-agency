@@ -17,11 +17,15 @@ import { DB_APPLICATION_NAMES } from './db-session.js';
  * `index.ts`), so migrations and the server connect identically. The entry point loads the
  * full config first, so an invalid environment fails before any DDL runs.
  *
+ * It connects as `DATABASE_MIGRATION_URL` when that is set (SEC129): the role that owns the
+ * schema, while the server's `DATABASE_URL` holds only row rights. Unset, it is `DATABASE_URL`.
+ *
  * Usage: `node dist/migrate.js <migrations dir>`.
  */
 
 export interface MigrateConfig extends DbTlsConfig {
-  db: DbTlsConfig['db'] & { url: string };
+  /** `migrationUrl` (`DATABASE_MIGRATION_URL`, SEC129) wins when set: the schema owner's role. */
+  db: DbTlsConfig['db'] & { url: string; migrationUrl?: string | undefined };
 }
 
 /** The connection the migrations run on; a test passes a fake. */
@@ -43,7 +47,7 @@ export async function runMigrations(
   newClient: (config: pg.ClientConfig) => MigrateClient = (config) => new pg.Client(config),
 ): Promise<string[]> {
   const ssl = buildSslOption(dbTlsOptions(cfg));
-  const client = newClient({ connectionString: cfg.db.url, application_name: DB_APPLICATION_NAMES.migrate, ...(ssl ? { ssl } : {}) });
+  const client = newClient({ connectionString: cfg.db.migrationUrl ?? cfg.db.url, application_name: DB_APPLICATION_NAMES.migrate, ...(ssl ? { ssl } : {}) });
   // A connection lost between statements fails the next one (and so the step) instead of
   // surfacing as an unhandled 'error' event.
   client.on('error', (err) => logger.error({ err }, 'migration connection error'));

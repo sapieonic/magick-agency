@@ -131,6 +131,8 @@ describe('/notifications/preferences through the real app (integration)', () => 
         enabled: true, frequency: null, is_default: true,
       }),
       expect.objectContaining({ key: 'agency.report.ready', enabled: true, is_default: true }),
+      // A supervisor can invite people, so they see the SEC32 notice too.
+      expect.objectContaining({ key: 'team.member.joined_with_other_address', category: 'team', enabled: true, is_default: true }),
     ]);
 
     const put = await app.inject({
@@ -148,6 +150,7 @@ describe('/notifications/preferences through the real app (integration)', () => 
     expect(after.json().events).toEqual([
       expect.objectContaining({ key: 'agency.campaign.completed', enabled: false, is_default: false }),
       expect.objectContaining({ key: 'agency.report.ready', enabled: true, is_default: true }),
+      expect.objectContaining({ key: 'team.member.joined_with_other_address', enabled: true, is_default: true }),
     ]);
   });
 

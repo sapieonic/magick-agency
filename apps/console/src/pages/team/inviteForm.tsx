@@ -271,7 +271,7 @@ export function InviteHandoff({ created }: { created: CreatedInvite }) {
   const tokenLink = isInvitationLink(signInUrl);
   /**
    * Whether THIS role's invitation can only be accepted at the invited address
-   * — `account_admin` and above, by the rule the claim enforces (decision B25,
+   * — every role but agent, by the rule the claim enforces (decision B25, SEC31,
    * `inviteRequiresMatchingAddress`, shared with the server). For those the
    * "any address will do" reading below is false, and the inviter is the
    * one person who can tell the invitee before they try with the wrong account.
@@ -287,11 +287,11 @@ export function InviteHandoff({ created }: { created: CreatedInvite }) {
 
       The address is still shown, because it is where the mail went and a typo is
       the one failure the inviter can still fix. What is NOT said any more for
-      most roles is "they have to sign in with this exact address": a mailed
-      invitation is a token link for every role, and below `account_admin` the
+      an agent is "they have to sign in with this exact address": a mailed
+      invitation is a token link for every role, and for an agent the
       join page lets them confirm a different address rather than refusing it —
       so that sentence would send somebody with only a personal account away
-      believing they could not join. From `account_admin` up it is TRUE again
+      believing they could not join. For every other role (SEC31) it is TRUE
       (`exactAddress`), and it is said.
     */
     return (

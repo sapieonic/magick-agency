@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Ban, Info, MicOff, PhoneIncoming, TriangleAlert, UserRound } from 'lucide-react';
+import { Ban, Info, MicOff, PhoneIncoming, ShieldAlert, TriangleAlert, UserRound } from 'lucide-react';
 import type { DispositionPadHandle } from '../../../utils/agencyDispositionForm';
 import { StationBanner, StationFrame } from '../station/StationFrame';
 import { CustomerCardView, LastCallsCard, NoteCard } from '../station/StationCustomer';
@@ -259,10 +259,8 @@ export function InboundCallView({
     );
   }
 
-  // Marking the number reaches the matched work, else the whole account; an outcome, its list's.
-  const stopBody = stopAsk !== null
-    ? call.match ? STATION_COPY.stopCallingBody : SIDE_COPY.stopBodyAll
-    : call.match ? SIDE_COPY.stopBodyWork(call.match.campaign_name) : SIDE_COPY.stopBodyAll;
+  // Marking the number, or an outcome that stops calls, reaches the whole account (SEC5).
+  const stopBody = SIDE_COPY.stopBodyAll;
 
   return (
     <>
@@ -362,6 +360,15 @@ function FiledUnderCard({ filing }: { filing: InboundFiling }) {
   );
 }
 
+/**
+ * SEC93: the caller's number is shown but the carrier did not vouch that it is theirs: anything
+ * but `verified`, a call from an older server (no field) included. A hidden number has nothing to
+ * vouch for, and already says "Number hidden".
+ */
+export function callerNumberUnverified(call: Pick<AgencyInboundCall, 'from_e164' | 'caller_id_verification'>): boolean {
+  return call.from_e164 !== null && call.caller_id_verification !== 'verified';
+}
+
 function whoLine(card: CustomerCard): string {
   return [card.name, card.phone].filter(Boolean).join(' · ');
 }
@@ -374,13 +381,17 @@ function whoLine(card: CustomerCard): string {
  */
 function AboutCallCard({ call }: { call: AgencyInboundCall }) {
   const sticky = call.sticky ? (call.sticky.is_you ? STICKY_WORDS[call.sticky.reason] : SIDE_COPY.otherAgentsCustomer) : null;
+  const unverified = callerNumberUnverified(call);
   return (
     <section className={styles.card} aria-label={SIDE_COPY.aboutCall} data-testid="inbound-about">
       <h2 className={styles.cardTitle}><PhoneIncoming size={20} aria-hidden="true" />{SIDE_COPY.aboutCall}</h2>
-      {call.caller_dnc || sticky ? (
+      {call.caller_dnc || sticky || unverified ? (
         <div className={side.tags}>
           {call.caller_dnc ? (
             <span className={`${styles.tag} ${side.tagStop}`} data-testid="inbound-dnc-badge"><Ban size={16} aria-hidden="true" />{SIDE_COPY.dncBadge}</span>
+          ) : null}
+          {unverified ? (
+            <span className={`${styles.tag} ${side.tagStop}`} data-testid="inbound-unverified-badge"><ShieldAlert size={16} aria-hidden="true" />{SIDE_COPY.numberNotVerified}</span>
           ) : null}
           {sticky ? (
             <span className={`${styles.tag} ${call.sticky?.is_you ? '' : side.tagQuiet}`} data-testid="inbound-sticky"><UserRound size={16} aria-hidden="true" />{sticky}</span>
@@ -388,6 +399,10 @@ function AboutCallCard({ call }: { call: AgencyInboundCall }) {
         </div>
       ) : null}
       {call.caller_dnc ? <p className={side.warnLine} data-testid="inbound-dnc-enquiry">{SIDE_COPY.dncEnquiry}</p> : null}
+      {/* SEC93: where we name the caller as a customer, say the number alone does not prove it. */}
+      {unverified && (call.match || call.sticky) ? (
+        <p className={side.warnLine} data-testid="inbound-unverified-check">{SIDE_COPY.numberNotVerifiedCheck}</p>
+      ) : null}
       <dl className={side.about}>
         <div>
           <dt>{SIDE_COPY.theyCalled}</dt>

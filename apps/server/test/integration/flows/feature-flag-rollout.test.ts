@@ -18,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import Fastify from 'fastify';
-import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
 
 // ─── Mocks ──────────────────────────────────────────────────────────────────
 // Real DB via the test pool; the feature-flag service singleton runs over the test Redis,
@@ -113,7 +113,7 @@ describe('agency_dialer_enabled rollout — write → read through-line (integra
       email: 'root@agency.example', password_hash: 'not-a-real-hash', name: 'Root',
     });
     superAdminId = admin.id;
-    const token = jwt.sign({ sub: admin.id, email: admin.email, type: 'super_admin' }, SA_JWT_SECRET, { expiresIn: '1h' });
+    const token = signTestSuperAdminToken({ sub: admin.id, email: admin.email }, SA_JWT_SECRET);
     saHeaders = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   });
 

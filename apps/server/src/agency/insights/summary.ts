@@ -16,7 +16,7 @@
  *  - **paused**: `paused_at`, who (the row's `last_transition_by`, null for the guardrail), why,
  *    the frozen rate of an auto-pause, live attempts still finishing, contacts due now (what a
  *    resume dials first), callbacks that fell due since the pause, and callbacks due before
- *    today's calling window closes (`windowEndToday`).
+ *    today's calling window closes (`windowEndToday`, under the tenant's calling ceiling, SEC11).
  *  - **stopping**: when Stop was pressed (its transition, else the row's `updated_at`), who, and
  *    the live attempts still draining.
  *  - **stopped**: `ended_at`, who pressed Stop (`stopping → stopped` keeps that actor), the pending
@@ -48,6 +48,7 @@ import {
 } from '../../db/repositories/agency.repository.js';
 import { agentNamesOrNone } from '../agency-agent-identity.js';
 import { windowEndToday } from '../calling-hours.js';
+import { callingCeilingForDisplay } from '../../seams/dialling-policy.js';
 import { isCarrierAccountPauseReason } from '../carrier-account-pause-reasons.js';
 import { RETRY_NO_OUTCOME } from '../spine-filters.js';
 import { computeReadiness } from './readiness.js';
@@ -89,12 +90,16 @@ export async function computeSummary(campaign: AgencyCampaignRecord, deps: Summa
   const paused = status === 'paused';
   const roster = await readRoster(campaign, {
     pausedAt: paused ? campaign.paused_at : null,
+    // SEC11: the window as calls are placed, under the tenant's ceiling (a reading, so a policy that
+    // cannot be read is the platform's 8 AM–7 PM, `callingCeilingForDisplay`), or a callback due
+    // after the ceiling closes would count as due before closing.
     windowEndAt: paused
       ? windowEndToday({
           start: campaign.calling_window_start,
           end: campaign.calling_window_end,
           days: campaign.calling_days,
           timezone: campaign.default_timezone,
+          ceiling: await callingCeilingForDisplay(campaign.tenant_id),
         }, now)
       : null,
   });

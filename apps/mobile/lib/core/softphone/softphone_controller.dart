@@ -1490,6 +1490,12 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
           _dialError = copy;
           return;
         }
+        if (!hours.overridable || hours.limit == HoursLimit.ceiling) {
+          // SEC11, SEC13: no "Call anyway" for this caller (the ceiling, or an agent).
+          _override = null;
+          _dialError = hoursRefusalLine(hours);
+          return;
+        }
         _override = _Override(
           describeHoursRefusal(
             hours,
@@ -1501,6 +1507,10 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
           overrides,
           number,
         );
+      case SoftphoneErrorCode.destinationNotAllowed:
+        _override = null;
+        final destination = refusal.destinationNotAllowed;
+        _dialError = destination != null ? destinationRefusalLine(destination) : copy;
       case SoftphoneErrorCode.overrideNoteInvalid:
         if (_override != null) {
           _overrideError = refusal.message.isNotEmpty ? refusal.message : copy;
@@ -2193,9 +2203,8 @@ class SoftphoneController extends Notifier<SoftphoneCoreState> implements Softph
       // (CallKit, the notification), which only the host sees.
       hangupFailure: _hangupFailure ?? host?.hangupFailure,
       dncEnabled: _dncEnabled,
-      // The server's rule (CL6): the campaign's list only when the number is on it; a call merely
-      // logged to a campaign stops the number for the whole account.
-      dncScopeLabel: call == null ? null : softphoneDncScopeLabel(call.contact == null ? null : call.tag?.campaignName),
+      // The server's rule (SEC5, supersedes CL6's campaign case): the mark stops the number for the
+      // whole account, whether or not it is on the campaign's list.
       dncInFlight: _dncInFlight,
       dncOutcome: _dncOutcome,
       dncFailure: _dncFailure,

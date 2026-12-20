@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 import { randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 
@@ -197,9 +198,6 @@ async function superAdminToken(): Promise<string> {
     `INSERT INTO super_admins (id, email, password_hash, name, status) VALUES ($1, $2, $3, $4, 'active')`,
     [randomUUID(), 'root@platform.test', await bcrypt.hash('RootPassword123!', 10), 'Root'],
   );
-  const res = await app().inject({
-    method: 'POST', url: '/super-admin/login', payload: { email: 'root@platform.test', password: 'RootPassword123!' },
-  });
-  expect(res.statusCode, res.body).toBe(200);
-  return res.json().token as string;
+  // Both sign-in steps (docs/security.md §3): password, then enrolment with a TOTP code.
+  return superAdminSessionToken(app(), 'root@platform.test', 'RootPassword123!');
 }

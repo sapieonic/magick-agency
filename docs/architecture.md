@@ -341,8 +341,10 @@ every account the caller belongs to (CH2) where every internal handler is single
   per number in a tick (a roster deduped on a loan number can hold one borrower twice). Claims for
   one account's campaigns run one at a time in the engine, so the read probe is enough against
   other pacing ticks. The agent's own dial (`claimForAgentDial`) and the soft phone's pre-dial
-  check the account the same way but run outside that lock, a millisecond race `decisions.md` §5
-  keeps open.
+  check the account the same way but run outside that lock; that millisecond race, and an
+  untagged soft-phone call (which claims no contact), are closed where the call is placed: every
+  outbound dial takes the account's per-number dial lock first (`dial-lock.ts`, SEC7–SEC9 in
+  `docs/security.md` §1.1), and a dial that finds it held is let go before the carrier.
   `pre-dial-gates.ts` checks phone validity, then calling hours, then DNC (fail closed).
   `stop()` waits up to 5 s (`TICK_DRAIN_TIMEOUT_MS`) for ticks in flight, and every dial site
   re-checks `mayDial`, so no tick dials after shutdown begins.
@@ -1026,15 +1028,22 @@ every account the caller belongs to (CH2) where every internal handler is single
   `RECORDING_URL_SIGNING_SECRET`), fetched through the same per-carrier access; a refused access
   answers 404 `recording_unavailable`.
 - **Retention** (`maintenance/retention-purge.ts`, scheduled in `bootstrap/analysis.ts`):
-  transcripts nulled after `AGENCY_TRANSCRIPT_RETENTION_DAYS` (default 30); call rows deleted only if
-  `AGENCY_RETENTION_DAYS` is set. Runs 60 s after boot, then daily.
+  transcripts nulled after `AGENCY_TRANSCRIPT_RETENTION_DAYS` (default 30); customer rows (calls,
+  attempts, soft-phone and inbound calls, contacts, roster uploads, settled DNC messages, removed DNC
+  entries) deleted past each tenant's period (`AGENCY_RETENTION_DAYS`, default 180, or the tenant's
+  own, never under `RETENTION_MIN_DAYS`; `retention-periods.ts`, `retention-tenant-rows.ts`; docs/security.md
+  SEC100, SEC100a, SEC103), and roster files no import names past a week
+  (`retention-abandoned-uploads.ts`, SEC103a). Runs 60 s
+  after boot, then daily. "Erase this number" (`agency/customer-erasure.ts`, SEC111–SEC117) deletes
+  one number's rows on request.
 
 ## DNC (B8)
 
 One table, `dnc_entries`. Ingest drops suppressed numbers before they enter a roster. At dial time
 `agency/dnc-registry.ts` does one indexed read (`idx_dnc_entries_tenant_phone`), widened by scope
 (tenant, account, campaign), and **fails closed**: a database error halts the dial and aborts the
-claimed batch. An agent's mark (`agency/dnc-mark.ts`) is campaign-scoped by default and written in
+claimed batch. An agent's mark (`agency/dnc-mark.ts`) is the call's account by default (SEC5, `docs/security.md`
+§1.1; it was the campaign's under B8) and written in
 the same transaction as the attempt bookkeeping. Operators manage the list at `/dnc`
 (`dnc/dnc.service.ts`, E.164 required), choosing every campaign, one account or one campaign for
 each add (DS1–DS4: every campaign needs a membership of the whole organisation; a campaign add is

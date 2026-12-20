@@ -3,6 +3,8 @@ import type { AppContext } from '../app-context.js';
 import { config as loadedConfig } from '../config/index.js';
 import { redisCache } from '../cache/redis-cache.js';
 import { initFirebase } from '../auth/firebase.js';
+import { configureSessionRules } from '../auth/session-rules.js';
+import { assertNumberHashSecretConfigured } from '../audit/number-hash.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { tenantRoutes } from './routes/tenant.routes.js';
 import { accountRoutes } from './routes/account.routes.js';
@@ -17,6 +19,7 @@ import { superAdminFeatureFlagsRoutes } from './routes/super-admin-feature-flags
 import { superAdminUsageCountsRoutes } from './routes/super-admin-usage-counts.routes.js';
 import { superAdminAccountSettingsRoutes } from './routes/super-admin-account-settings.routes.js';
 import { superAdminTelephonyCredentialRoutes } from './routes/super-admin-telephony-credentials.routes.js';
+import { SuperAdminLoginGuard, redisLoginGuardStore } from '../auth/super-admin-login-guard.js';
 
 /**
  * Every prefix the platform plugin registers a route plugin under. The route-table tests
@@ -60,7 +63,10 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
       // refuses here instead.
       throw new Error('FIREBASE_PROJECT_ID is required in production (platform config block)');
     }
+    // SEC102: an audit row's number hash must be keyed by a secret the deployment keeps.
+    assertNumberHashSecretConfigured(config.server.env, config.auditNumberHashSecret);
     await initFirebase(config);
+    configureSessionRules(config.sessions);
   }
 
   /*
@@ -87,7 +93,11 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
 
   // The super-admin tree exists only with its JWT secret.
   if (config.superAdmin) {
-    await app.register(superAdminRoutes, { prefix: P.superAdmin });
+    // The sign-in lockout counts in Redis (SEC45); the routing-only app (no ctx) counts in-process.
+    await app.register(superAdminRoutes, {
+      prefix: P.superAdmin,
+      ...(opts.ctx ? { loginGuard: new SuperAdminLoginGuard(redisLoginGuardStore(opts.ctx.redis, config.redis.keyPrefix)) } : {}),
+    });
     await app.register(superAdminPhoneRoutes, { prefix: P.superAdmin });
     await app.register(superAdminFeatureFlagsRoutes, { prefix: P.superAdmin });
     await app.register(superAdminUsageCountsRoutes, { prefix: P.superAdmin });

@@ -86,6 +86,7 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   ['DELETE /proxy/agency/integrations/magickvoice/signing-secret', 'clear the events signing secret'],
   // ── Settings ──
   ['PUT /proxy/agency/call-settings', 'change the account\'s call settings'],
+  ['PUT /proxy/agency/call-settings/calling-window', 'change the account\'s calling hours for calls with no campaign (SEC19c)'],
   ['PUT /proxy/agency/softphone/settings', 'change the soft phone\'s settings'],
   // ── DNC page (the DNC of a call in progress is allowed through its wrap-up route) ──
   ['POST /dnc', 'add numbers to the DNC list from the DNC page'],
@@ -112,6 +113,7 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
  */
 export const NOT_TENANT_SCOPED: ReadonlyMap<string, string> = new Map([
   ['POST /auth/session', 'sign in (TA3); answers `access` (TA14)'],
+  ['POST /auth/sign-out-everywhere', 'the person ends their own sign-ins (SEC22): theirs in every organisation, no organisation data'],
   ['POST /invites/:token/claim', 'refused 423 by its own check off the invite\'s tenant (TA17)'],
   ['POST /client-config/uplink-probe', 'the mobile pre-flight upload probe: a body sink, writes nothing'],
   ['POST /proxy/agency/inbound/calls/:id/ring/answering', 'native ring Answer, token only: no ring reaches a held tenant (TA9)'],

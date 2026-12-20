@@ -4,8 +4,10 @@ import { tenantContextMiddleware } from '../middleware/tenant-context.middleware
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
-import { membershipAdded, membershipRevoked } from '../../rbac/membership-changed.js';
+import { membershipAdded, membershipRevoked, signInsRevoked } from '../../rbac/membership-changed.js';
 import { sendRevocationCacheUnavailable } from '../../cache/revocation-unavailable.js';
 import { inviteUserSchema, updateRoleSchema } from '../validators/user.validator.js';
 import { canManageRole, ROLE_HIERARCHY } from '@magick-agency/contracts/rbac';
@@ -27,6 +29,11 @@ import { parseOr400 } from './helpers/parse-or-400.js';
 import { closeAgencyStaffing } from './helpers/close-agency-staffing.js';
 import { registerUserAccessRoutes } from './user/access.js';
 import { canManageExistingRole } from '../../rbac/account-access.js';
+import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
+import type { PlatformCreateAuditLogInput } from '../../audit/platform/audit-logger.js';
+import { invalidateUserCacheForRevocation } from '../../auth/session.middleware.js';
+import { isUuid } from '../../utils/uuid.js';
+import { SIGN_OUT_SEATS_OUTSIDE_REACH, type SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
 
 const log = createChildLogger({ component: 'user-routes' });
 
@@ -526,11 +533,31 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     // the count then write and two concurrent demotions both see two owners.
     // The role read above is re-asserted there too, so a promotion racing this
     // request cannot land on a stale `canManageExistingRole` verdict.
+    // SEC27: the change's audit row is written in its own transaction, so a role change is never
+    // without its row (a buffered row is lost with the process) nor a row without its change.
     const result = await membershipRepository.updateRoleGuardingLastOwner(
       targetMembership.id,
       request.tenantId!,
       targetMembership.role,
       role as MembershipRole,
+      async (client, before, after) => {
+        await auditRepository.insertBatch([{
+          tenant_id: request.tenantId!,
+          ...(before.account_id ? { account_id: before.account_id } : {}),
+          ...requestAuditActor(request),
+          action: 'user.role_changed',
+          resource_type: 'membership',
+          resource_id: targetUserId,
+          details: {
+            user_id: targetUserId,
+            membership_id: before.id,
+            from: before.role,
+            to: after.role,
+            account_id: before.account_id,
+          },
+          ip_address: request.ip,
+        } satisfies PlatformCreateAuditLogInput], client);
+      },
     );
     if (!result.ok) {
       if (result.reason === 'last_owner') {
@@ -594,50 +621,100 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   /**
-   * DELETE /users/:id/membership — remove user from tenant (tenant_admin+)
+   * DELETE /users/:id/membership — remove a person (SEC25, SEC26, SEC28).
+   *
+   * ── Which seats ─────────────────────────────────────────────────────────────
+   * A person can hold several seats here: an organisation-wide one and one per account (invite's
+   * duplicate check is per account). The console promises an organisation admin that the person
+   * "will lose access to this organisation", so:
+   *  - **an organisation-wide caller** (`account_id` null) revokes EVERY active seat the person
+   *    holds in the organisation, in one transaction. The caller must be able to manage each one
+   *    (`canManageExistingRole`): if any seat is at or above the caller's role, nothing is removed
+   *    and the answer is 403, as Change role answers it;
+   *  - **an account-scoped caller** revokes the person's seat in the caller's own account only,
+   *    as before; their seats elsewhere are not the caller's to see or take. The console says
+   *    exactly that ("They will lose access to this account").
+   * Before SEC25 one seat was picked (the strongest) and any other survived, so a person "removed"
+   * by an organisation admin could keep working through an account seat.
+   *
+   * ── One transaction ─────────────────────────────────────────────────────────
+   * `revokeSeatsGuardingLastOwner` locks the tenant's owner rows and the seats, re-checks the roles
+   * the route judged (409 when one moved meanwhile), refuses to leave no owner (400), revokes the
+   * seats, writes one audit row per seat (`user.membership_removed`, SEC27) and, when the person is
+   * left with no seat in any organisation, revokes their sign-ins (`users.sessions_revoked_at`,
+   * SEC21): all or nothing.
+   *
+   * ── Then, outside it ────────────────────────────────────────────────────────
+   * The cached membership is dropped with retries and the membership-change subscribers told
+   * (`membershipRevoked`): live listens are re-checked (LS10) and the person's live agent session
+   * in this organisation is ended (SEC29: their station closed once any live call has finished);
+   * the cached user row is dropped too when their sign-ins were revoked; then their staffing is
+   * closed (never fails the request).
+   *
+   * ── A cache that cannot be cleared answers 503 (SEC28, finding F32) ─────────
+   * As Change role answers it (Q5): a 2xx while the cached membership still grants access for up
+   * to 30 minutes would tell the admin the person was out when they were not. Unlike before, the
+   * retry can finish the job: re-sent, a removal whose seats are already revoked (in the caller's
+   * reach, manageable by the caller) drops the caches again and answers 200 `already_removed`
+   * rather than 404.
    */
   app.delete<{ Params: { id: string } }>('/:id/membership', {
     preHandler: [requirePermission('user.remove')],
   }, async (request, reply) => {
     const targetUserId = request.params.id;
+    // A non-uuid id would reach a `uuid` cast as 22P02 (a masked 500): not found, at the edge.
+    if (!isUuid(targetUserId)) {
+      return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
+    }
 
     // Prevent removing yourself
     if (request.user && request.user.id === targetUserId) {
       return reply.code(400).send({ error: 'Bad Request', message: 'Cannot remove yourself' });
     }
-
-    // Find the target's membership. Same account-scope filter-then-pick order
-    // as PUT /:id/role, and for the same reason — see that route's comment.
-    const memberships = await membershipRepository.findByUserAndTenant(targetUserId, request.tenantId!);
-    const callerAccountId = request.membership?.account_id ?? null;
-    const targetMembership = primaryMembership(
-      callerAccountId !== null
-        ? memberships.filter((m) => m.account_id === callerAccountId)
-        : memberships,
-    );
-    if (!targetMembership) {
-      return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
+    // Fails closed without a membership rather than relying on `requirePermission` having run first.
+    if (!request.membership) {
+      return reply.code(403).send({
+        error: 'Forbidden',
+        message: 'Cannot manage a user with a role equal to or above your own',
+      });
     }
+    const caller = request.membership;
+    const callerAccountId = caller.account_id ?? null;
+    const inReach = (m: MembershipRecord): boolean => callerAccountId === null || m.account_id === callerAccountId;
 
-    // Same current-role check as PUT /:id/role. Without it a tenant_admin
-    // could revoke a co-owner (when more than one remains) or a peer admin:
-    // DELETE previously only protected the last owner.
-    // Fails closed without a membership rather than relying on
-    // `requirePermission` having run first.
-    if (!request.membership || !canManageExistingRole(request.membership.role, targetMembership.role)) {
+    const targets = (await membershipRepository.findByUserAndTenant(targetUserId, request.tenantId!)).filter(inReach);
+    if (targets.length === 0) return removeAgain(request, reply, targetUserId, inReach);
+
+    // The caller must outrank EVERY seat removed (co-owners allowed; last owner refused below).
+    // Without it a tenant_admin could revoke a co-owner or a peer admin through a weaker seat.
+    if (targets.some((m) => !canManageExistingRole(caller.role, m.role))) {
       return reply.code(403).send({
         error: 'Forbidden',
         message: 'Cannot manage a user with a role equal to or above your own',
       });
     }
 
-    // Prevent removing last tenant_owner. Same reasoning as PUT /:id/role: the
-    // count and the revoke are one transaction, because a count read separately
-    // lets two concurrent removals each see the other's owner and commit.
-    const result = await membershipRepository.removeGuardingLastOwner(
-      targetMembership.id,
+    const result = await membershipRepository.revokeSeatsGuardingLastOwner(
       request.tenantId!,
-      targetMembership.role,
+      targetUserId,
+      targets.map((m) => ({ id: m.id, role: m.role })),
+      async (client, removed) => {
+        await auditRepository.insertBatch(removed.map((m) => ({
+          tenant_id: request.tenantId!,
+          ...(m.account_id ? { account_id: m.account_id } : {}),
+          ...requestAuditActor(request),
+          action: 'user.membership_removed',
+          resource_type: 'membership',
+          resource_id: targetUserId,
+          details: {
+            user_id: targetUserId,
+            membership_id: m.id,
+            role: m.role,
+            account_id: m.account_id,
+          },
+          ip_address: request.ip,
+        } satisfies PlatformCreateAuditLogInput)), client);
+      },
     );
     if (!result.ok) {
       if (result.reason === 'last_owner') {
@@ -652,44 +729,145 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
 
-    // Q5 (Manas, 2026-10-09): a revocation, so the delete is retried and a final failure is
-    // logged at ERROR (`delForRevocation`). The 2xx is KEPT: this route is not idempotent on
-    // retry — the membership is already gone, so a re-sent DELETE answers 404 before it
-    // reaches this line and could never clear the key. A 503 would only send the admin into
-    // a retry that cannot help; the TTL (30 min) bounds the exposure.
-    // The subscribers are told too (live call listening, LS10: their open listens end now, unless
-    // another membership they keep in the tenant still clears the floor).
-    await membershipRevoked(request.tenantId!, targetUserId);
+    const { sessionsRevoked } = result.value;
+    if (sessionsRevoked) {
+      log.info({ userId: targetUserId, tenantId: request.tenantId }, 'Removed from their last seat: sign-ins revoked (SEC21)');
+    }
+    const cachesCleared = await clearRevokedAccess(request.tenantId!, targetUserId, sessionsRevoked?.firebase_uid);
 
     /**
      * Close their agency staffing — last, and unable to fail this request.
      *
-     * ── Ordering, stated as the reason rather than as the sequence ─────────
-     * The membership removal is the authoritative change and it has already
-     * committed; the cache `del` is what makes the revocation take effect on every
-     * instance rather than after a TTL. Both of those are access. Staffing is not:
-     * a closed row revokes nothing (see `closeAgencyStaffing`), so it goes last and
-     * its failure is swallowed there. Doing it FIRST would be strictly worse in the
-     * only case that distinguishes the two orders — the removal then failing would
-     * leave a member unstaffed from every campaign for no reason anybody can see,
-     * and a supervisor would have to reconstruct the roster by hand.
-     *
-     * ── Unconditional here, unlike the role route ─────────────────────────
-     * No `agent`-role predicate. A membership removal takes away
-     * `agency.station.connect` outright, whatever the role was, so nobody who no
-     * longer has a membership should appear on a staffing list — and supervisors
-     * and admins can be staffed too (covering a shift is an ordinary act). Filtering
-     * on `role === 'agent'` here would leave exactly those rows behind, which is
-     * the leak restated one role narrower.
-     *
-     * One nuance the multi-membership case makes real: a user with a tenant-level
-     * membership AND an account-scoped one keeps the other, since this route removes
-     * one row. Their staffing is still closed, which is the safe direction — a
-     * supervisor can restaff in one click, whereas a row left standing for someone
-     * half-removed is the exact residue this closes.
+     * The membership removal is the authoritative change and it has already committed; the cache
+     * drop is what makes it take effect at once. Staffing is not access: a closed row revokes
+     * nothing (see `closeAgencyStaffing`), so it goes last and its failure is swallowed there.
+     * Unconditional (no `agent`-role predicate): a removal takes away `agency.station.connect` in
+     * the seats removed, whatever the role, and supervisors and admins can be staffed too. An
+     * account-scoped removal of someone who keeps a seat elsewhere still closes their staffing,
+     * which is the safe direction: a supervisor can restaff in one click.
      */
     await closeAgencyStaffing(request, targetUserId, 'membership_removed');
 
-    return reply.send({ message: 'Membership removed' });
+    if (!cachesCleared) return sendRevocationCacheUnavailable(request, reply);
+    return reply.send({ message: 'Membership removed', removed: result.value.removed.length });
   });
+
+  /**
+   * POST /users/:id/sign-out-everywhere — an admin signs a person they manage out of every device
+   * (SEC22): every sign-in that began until now is refused (`session_revoked`), in every organisation
+   * (a sign-in is the person's, not the organisation's). The person keeps their seats and signs in
+   * again. Remove's permission and reach: the caller holds `user.remove`, sees at least one active
+   * seat of the person (account-scoped callers: in their own account) and outranks every one of
+   * them. And, because the sign-out reaches every organisation, the person holds no seat the caller
+   * does not manage (SEC22a): none in another organisation, none (account-scoped callers) in another
+   * account of this one. Otherwise 403 `seats_outside_reach`: an admin of one organisation cannot
+   * keep the owner of another signed out of it. The person can sign themselves out.
+   *
+   * Allowed on an organisation on hold (`write-allow-list.ts`): it takes access away and writes no
+   * organisation data, as a departing employee's sign-in must be endable whatever the account's
+   * standing. A cache that cannot be cleared answers 503; re-sending records a later instant and
+   * drops it again.
+   */
+  app.post<{ Params: { id: string } }>('/:id/sign-out-everywhere', {
+    preHandler: [requirePermission('user.remove')],
+  }, async (request, reply) => {
+    const targetUserId = request.params.id;
+    if (!isUuid(targetUserId)) {
+      return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
+    }
+    if (!request.membership) {
+      return reply.code(403).send({ error: 'Forbidden', message: 'Cannot manage a user with a role equal to or above your own' });
+    }
+    const caller = request.membership;
+    const callerAccountId = caller.account_id ?? null;
+    const seats = (await membershipRepository.findByUserAndTenant(targetUserId, request.tenantId!))
+      .filter((m) => callerAccountId === null || m.account_id === callerAccountId);
+    if (seats.length === 0) {
+      return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
+    }
+    // Yourself included: the self-service route is `POST /auth/sign-out-everywhere`, and an admin
+    // cannot manage their own role (their seat is not below itself).
+    if (request.user?.id === targetUserId || seats.some((m) => !canManageExistingRole(caller.role, m.role))) {
+      return reply.code(403).send({ error: 'Forbidden', message: 'Cannot manage a user with a role equal to or above your own' });
+    }
+    // The reach check (SEC22a), the revocation and its audit row in one transaction (SEC34, SEC104):
+    // both or neither. Filed in the caller's organisation, which the row names again with the
+    // caller's account.
+    const revoked = await withTransaction(async (client) => {
+      if (await membershipRepository.hasActiveSeatOutside(targetUserId, request.tenantId!, callerAccountId, client)) {
+        return 'outside_reach' as const;
+      }
+      const row = await userRepository.revokeSessions(targetUserId, client);
+      if (!row) return null;
+      await platformAuditLogger.logInTransaction(client, {
+        tenant_id: request.tenantId!,
+        ...requestAuditActor(request),
+        action: 'user.signed_out_everywhere',
+        resource_type: 'membership',
+        resource_id: targetUserId,
+        details: {
+          user_id: targetUserId,
+          signed_out_at: new Date(row.sessions_revoked_at).toISOString(),
+          actor_tenant_id: request.tenantId!,
+          actor_account_id: callerAccountId,
+        },
+        ip_address: request.ip,
+      });
+      return row;
+    }, { pool: getPool() });
+    if (revoked === 'outside_reach') {
+      return reply.code(403).send({
+        error: 'Forbidden',
+        code: SIGN_OUT_SEATS_OUTSIDE_REACH,
+        message: 'This person also works in an organisation or account that you do not manage, so you cannot sign them out of all devices. They can sign themselves out of all devices from their profile menu.',
+      });
+    }
+    if (!revoked) {
+      return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
+    }
+    // Their open stations and listens end too (SEC34): a socket is not a request the session check sees.
+    await signInsRevoked(targetUserId);
+    const cleared = await invalidateUserCacheForRevocation(revoked.id, revoked.firebase_uid);
+    if (!cleared) return sendRevocationCacheUnavailable(request, reply);
+    const body: SignOutEverywhereResponse = { signed_out_at: new Date(revoked.sessions_revoked_at).toISOString() };
+    return reply.send(body);
+  });
+}
+
+/**
+ * Drop what still grants a removed person access from the caches (SEC28): the cached membership
+ * (retried, `membershipRevoked`, which also tells the subscribers: listens re-checked, the agent
+ * session ended, SEC29) and, when their sign-ins were revoked, the cached user row (retried).
+ * True when both were cleared.
+ */
+async function clearRevokedAccess(tenantId: string, userId: string, firebaseUid: string | undefined): Promise<boolean> {
+  const membershipCleared = await membershipRevoked(tenantId, userId);
+  const userCleared = firebaseUid === undefined ? true : await invalidateUserCacheForRevocation(userId, firebaseUid);
+  return membershipCleared && userCleared;
+}
+
+/**
+ * A removal re-sent after a 503 (SEC28): the person holds no active seat in the caller's reach.
+ * When they held one (revoked now) that the caller could manage, the caches are dropped again and
+ * the answer is 200 with `already_removed`, so the admin's retry finishes what the first request
+ * could not; otherwise 404, as before. Nothing is written.
+ */
+async function removeAgain(
+  request: FastifyRequest<{ Params: { id: string } }>,
+  reply: FastifyReply,
+  targetUserId: string,
+  inReach: (m: MembershipRecord) => boolean,
+): Promise<FastifyReply> {
+  const caller = request.membership!;
+  const revoked = (await membershipRepository.findAnyByUserAndTenant(targetUserId, request.tenantId!))
+    .filter((m) => m.status === 'revoked' && inReach(m));
+  if (revoked.length === 0 || revoked.some((m) => !canManageExistingRole(caller.role, m.role))) {
+    return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
+  }
+  // The user row is dropped too, whatever it holds: a cached copy from before a revocation of their
+  // sign-ins would carry none.
+  const user = await userRepository.findById(targetUserId);
+  const cleared = await clearRevokedAccess(request.tenantId!, targetUserId, user?.firebase_uid);
+  if (!cleared) return sendRevocationCacheUnavailable(request, reply);
+  return reply.send({ message: 'Membership removed', removed: 0, already_removed: true });
 }

@@ -479,7 +479,8 @@ describe('remove', () => {
     const removed = await service.remove('e1', TENANT);
 
     expect(removed?.phone_e164).toBe('+15551230001');
-    expect(mocks.deleteById).toHaveBeenCalledWith('e1', TENANT);
+    // SEC101: the removal is kept, marked as made on the DNC page.
+    expect(mocks.deleteById).toHaveBeenCalledWith('e1', TENANT, undefined, { via: 'dnc_page' });
   });
 
   it('returns null for an id this tenant does not own', async () => {
@@ -495,19 +496,21 @@ describe('remove', () => {
 
     await service.remove('e1', TENANT, 'acct-a');
 
-    expect(mocks.deleteById).toHaveBeenCalledWith('e1', TENANT, 'acct-a');
+    expect(mocks.deleteById).toHaveBeenCalledWith('e1', TENANT, 'acct-a', { via: 'dnc_page' });
   });
 
-  it('omitting accountScope calls the repository with exactly two arguments', async () => {
-    // Not a third `undefined` — that would change nothing about the SQL but
-    // would be a different call shape from every pre-existing assertion here.
+  it('omitting accountScope passes no account scope, and forwards the caller\'s client and remover', async () => {
+    // SEC101 added the options argument (the route's transaction and who removed
+    // the row); the account scope stays undefined, so the repository takes its
+    // tenant-wide path.
     mocks.deleteById.mockResolvedValue({
       entry: { id: 'e1', phone_e164: '+15551230001', account_id: null, campaign_id: null },
     });
+    const client = { query: vi.fn() } as never;
 
-    await service.remove('e1', TENANT);
+    await service.remove('e1', TENANT, undefined, { client, removedBy: 'u1' });
 
-    expect(mocks.deleteById).toHaveBeenCalledWith('e1', TENANT);
-    expect(mocks.deleteById.mock.calls[0]).toHaveLength(2);
+    expect(mocks.deleteById).toHaveBeenCalledWith('e1', TENANT, undefined, { client, removedBy: 'u1', via: 'dnc_page' });
+    expect(mocks.deleteById.mock.calls[0]?.[2]).toBeUndefined();
   });
 });

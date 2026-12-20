@@ -297,9 +297,19 @@ const VOCABULARIES = {
     'agency/softphone.ts#AgencyManualCallListQuery.status',
     () => fieldUnion('agency/softphone.ts', 'AgencyManualCallListQuery', 'status'),
   ],
+  // The refusal's `timezone_source`, `limit` and a destination refusal's `reason` are typed by
+  // these lists (docs/security.md SEC11, SEC13, SEC14).
   hours_timezone_sources: [
-    'agency/softphone.ts#AgencySoftphoneOutsideHoursRefusal.timezone_source',
-    () => fieldUnion('agency/softphone.ts', 'AgencySoftphoneOutsideHoursRefusal', 'timezone_source'),
+    'agency/softphone.ts#AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES',
+    () => constList('agency/softphone.ts', 'AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES'),
+  ],
+  hours_limits: [
+    'agency/softphone.ts#AGENCY_CALLING_HOURS_LIMITS',
+    () => constList('agency/softphone.ts', 'AGENCY_CALLING_HOURS_LIMITS'),
+  ],
+  destination_refusal_reasons: [
+    'agency/softphone.ts#AGENCY_DESTINATION_REFUSAL_REASONS',
+    () => constList('agency/softphone.ts', 'AGENCY_DESTINATION_REFUSAL_REASONS'),
   ],
   call_availabilities: [
     'api/agency/attempt-call.ts#AgencyCallAvailability',
@@ -308,6 +318,11 @@ const VOCABULARIES = {
   session_refusal_codes: [
     'api/platform/auth.ts#SESSION_REFUSAL_CODES',
     () => constList('api/platform/auth.ts', 'SESSION_REFUSAL_CODES'),
+  ],
+  // A 401's `code` when the server's session rules ended the sign-in (docs/security.md SEC21–SEC24).
+  session_ended_codes: [
+    'api/platform/auth.ts#SESSION_ENDED_CODES',
+    () => constList('api/platform/auth.ts', 'SESSION_ENDED_CODES'),
   ],
   user_statuses: ['api/platform/auth.ts#User.status', () => fieldUnion('api/platform/auth.ts', 'User', 'status')],
   tenant_statuses: ['api/platform/auth.ts#Tenant.status', () => fieldUnion('api/platform/auth.ts', 'Tenant', 'status')],
@@ -419,6 +434,11 @@ const VOCABULARIES = {
   inbound_offer_channels: [
     'agency/inbound.ts#AGENCY_INBOUND_OFFER_CHANNELS',
     () => constList('agency/inbound.ts', 'AGENCY_INBOUND_OFFER_CHANNELS'),
+  ],
+  // Whether the carrier vouched for an inbound caller's number (docs/security.md SEC93).
+  caller_id_verifications: [
+    'agency/inbound.ts#AGENCY_CALLER_ID_VERIFICATIONS',
+    () => constList('agency/inbound.ts', 'AGENCY_CALLER_ID_VERIFICATIONS'),
   ],
   inbound_ring_results: [
     'agency/inbound.ts#AGENCY_INBOUND_RING_RESULTS',

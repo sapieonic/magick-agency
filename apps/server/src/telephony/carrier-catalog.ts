@@ -39,11 +39,10 @@ export interface CarrierDescriptor {
   /** Whether a tenant account on it takes inbound calls (docs/inbound.md; CR11). */
   readonly inbound: boolean;
   /**
-   * Whether its recording URLs, on every account it supports, are unauthenticated and playable
-   * by the viewer's browser directly (`utils/recording-url-resolver.ts`). A call on the
-   * service's account goes to the client as its raw URL; a call pinned to a credential goes
-   * through the recording proxy, which checks the credential and then redirects the viewer to
-   * the URL rather than fetching it (CR12).
+   * Whether its recording URLs, on every account it supports, are unauthenticated. A fact
+   * about the carrier only: it no longer changes playback, which streams every recording
+   * through our proxy and never hands a viewer the URL (docs/security.md SEC80, SEC81; it once
+   * sent VoiceLink's URL to the browser, CR12).
    */
   readonly recordingsArePublic: boolean;
   /**

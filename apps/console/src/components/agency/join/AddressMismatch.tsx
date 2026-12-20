@@ -23,10 +23,10 @@ import styles from './AgencyJoin.module.css';
  * to the same screen and read as a page that does not work.
  *
  * ── `required`: the same screen with nothing to confirm (decision B25) ─────
- * An invitation for `account_admin` or above can be claimed only by an account
- * at the invited address — the server refuses any other, because there a
- * forwarded mail would hand over a seat that can invite people and supervise
- * calls. So that mode drops "Use this account" altogether rather than offering a
+ * An invitation for any role but agent can be claimed only by an account at
+ * the invited address (B25, SEC31) — the server refuses any other, because there
+ * a forwarded mail would hand over a seat that reads the organisation's calls and
+ * reports, or one that can invite people and supervise calls. So that mode drops "Use this account" altogether rather than offering a
  * button that can only fail, says which address the invitation needs and how to
  * get to it, and keeps one action: back to the options. The other account has
  * already been signed out by the time this renders (`useInviteClaim`'s

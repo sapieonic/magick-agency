@@ -271,6 +271,10 @@ export const SETTINGS_SEARCH: Record<string, SettingsSearchTerms> = {
         label: 'Every call must belong to a campaign',
         keywords: ['every call', 'must belong', 'belong to a campaign', 'require a campaign', 'filed under'],
       },
+      {
+        label: 'Calling hours for calls with no campaign',
+        keywords: ['calling hours', 'hours', 'calling window', 'calling days', 'time zone', 'when to call'],
+      },
     ],
   },
   inbound: {

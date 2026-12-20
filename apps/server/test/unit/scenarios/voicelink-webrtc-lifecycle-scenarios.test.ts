@@ -33,6 +33,9 @@ vi.mock('@magick-agency/observability', () => ({
 vi.mock('../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
+    // The dialling policy's platform defaults (docs/security.md SEC12), opened to any hour and any
+    // country: these cases are not about it (`bridge-dialling-policy-guard.test.ts` is).
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
     telephony: {
       vobiz: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/vobiz' },
       voicelink: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/voicelink' },
@@ -188,6 +191,16 @@ function makeCallManager() {
   };
 }
 
+/**
+ * The provider token the bridge minted and handed VoiceLink in the dial request's media URL.
+ * The carrier's media socket presents it; with no Redis the minting process checks it from
+ * memory (docs/security.md SEC96), so a socket without it is refused.
+ */
+function providerTokenSent(): string {
+  const url = new URL(mockAdapter.initiateCall.mock.calls.at(-1)![0].mediaStreamUrl);
+  return url.searchParams.get('token') ?? decodeURIComponent(url.pathname.split('/').at(-1)!);
+}
+
 const VL_PARAMS = {
   tenantId: 't1',
   accountId: 'a1',
@@ -218,7 +231,7 @@ describe('VoiceLink WebRTC lifecycle — answered call to completion (real paylo
     const browser = fakeWs();
     const pstn = fakeWs();
     await mgr.createBridgedCall({ ...VL_PARAMS, ...AGENCY, browserSocket: browser as any });
-    await mgr.attachPstnLegVerified('call-1', pstn as any, undefined);
+    expect(await mgr.attachPstnLegVerified('call-1', pstn as any, providerTokenSent())).toBe(true);
 
     // 1. Real `start` frame negotiates the A-law 8k stream + anchors answer.
     pstn.emit('message', JSON.stringify(START_FRAME));
@@ -272,7 +285,7 @@ describe('VoiceLink WebRTC lifecycle — answered call to completion (real paylo
     const browser = fakeWs();
     const pstn = fakeWs();
     await mgr.createBridgedCall({ ...VL_PARAMS, ...AGENCY, browserSocket: browser as any });
-    await mgr.attachPstnLegVerified('call-1', pstn as any, undefined);
+    expect(await mgr.attachPstnLegVerified('call-1', pstn as any, providerTokenSent())).toBe(true);
     pstn.emit('message', JSON.stringify(START_FRAME));
 
     // The user hangup is `localHangup`, by attempt.
@@ -303,7 +316,7 @@ describe('VoiceLink WebRTC lifecycle — unanswered / stop-before-start (real st
     const browser = fakeWs();
     const pstn = fakeWs();
     await mgr.createBridgedCall({ ...VL_PARAMS, ...AGENCY, browserSocket: browser as any });
-    await mgr.attachPstnLegVerified('call-1', pstn as any, undefined);
+    expect(await mgr.attachPstnLegVerified('call-1', pstn as any, providerTokenSent())).toBe(true);
 
     expect(mgr.getSession('call-1')!.answeredAt).toBeNull();
     pstn.emit('message', JSON.stringify(STOP_FRAME));

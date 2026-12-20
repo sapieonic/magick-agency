@@ -58,6 +58,7 @@ import type { StationRegistry } from '../station-registry.js';
 import type { AgentStateMachine } from '../agent-state-machine.js';
 import { classifyAttemptOutcome } from '../outcome-classifier.js';
 import { applyNoOutcomeSettlement, noOutcomeSettlementFor } from './manual-settlement.js';
+import type { DialLockHandle } from '../dial-lock.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -91,6 +92,10 @@ export function manualDialFailureFor(err: unknown): ManualDialFailure {
     // the route answers 423 with the refusal body every other held write gets.
     case 'tenant_read_only':
       return 'tenant_read_only';
+    // SEC12: the bridge's bottom guard on where and when. The pre-dial answers both first, with
+    // their fields; a policy a super admin changed between the two is refused here.
+    case 'dial_policy':
+      return refusal.code === 'destination_not_allowed' ? 'destination_not_allowed' : 'outside_calling_hours';
     default:
       return 'dial_failed';
   }
@@ -151,6 +156,11 @@ interface LiveManualCall {
    * whether the carrier may still ring the customer. Never rejects.
    */
   dialSettled: Promise<boolean>;
+  /**
+   * The customer's number, held for this call (SEC7, `dial-lock.ts`): taken by the service before
+   * the row was written, handed to the dial, let go by {@link ManualDialer.untrack}.
+   */
+  dialLock: DialLockHandle | null;
 }
 
 export type ManualDialFailure =
@@ -158,7 +168,11 @@ export type ManualDialFailure =
   | 'station_unavailable'
   | 'carrier_account_unavailable'
   | 'dial_failed'
-  | 'tenant_read_only';
+  | 'tenant_read_only'
+  // The bridge's bottom guard on where and when (docs/security.md SEC12): the pre-dial refuses
+  // these first, so only a policy changed between the two lands here.
+  | 'destination_not_allowed'
+  | 'outside_calling_hours';
 
 export class ManualDialer {
   /** manualCallId → the call, from the dial until its `ended` is handled. */
@@ -192,6 +206,7 @@ export class ManualDialer {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+    for (const entry of this.live.values()) if (entry.dialLock) void entry.dialLock.release();
     this.live.clear();
     this.liveBySession.clear();
     this.chains.clear();
@@ -220,6 +235,8 @@ export class ManualDialer {
   private untrack(manualCallId: string): void {
     const entry = this.live.get(manualCallId);
     this.live.delete(manualCallId);
+    // The call has left this process: its number is free for the next dial (SEC7).
+    if (entry?.dialLock) void entry.dialLock.release();
     // Only while it still names this call, so a removal can never drop a newer one's.
     if (entry && this.liveBySession.get(entry.sessionId) === manualCallId) this.liveBySession.delete(entry.sessionId);
   }
@@ -280,7 +297,14 @@ export class ManualDialer {
    */
   async dial(
     call: AgencyManualCallRecord,
-    opts: { socket: WebSocket; provider?: string; telephonyCredentialId?: string | null },
+    opts: {
+      socket: WebSocket;
+      provider?: string;
+      telephonyCredentialId?: string | null;
+      /** SEC12: the zone the pre-dial read the call's window in, for the bridge's own ceiling check. */
+      customerTimezone?: string | null;
+      dialLock?: DialLockHandle;
+    },
   ): Promise<{ ok: true } | { ok: false; failure: ManualDialFailure }> {
     // Registered before the first await: a hang-up (or the reconnect, or the orphan
     // sweep's live set) arriving while the priors load must find the call.
@@ -296,6 +320,7 @@ export class ManualDialer {
       // Lifecycle events exist only once the bridge has the call, so nothing awaits this
       // before the dial below; it is resolved on every way out of that dial.
       dialSettled: new Promise<boolean>((resolve) => { dialReturned = resolve; }),
+      dialLock: opts.dialLock ?? null,
     };
     this.track(entry);
     // ── Everything between the registration and the bridge is guarded ──────────
@@ -340,6 +365,7 @@ export class ManualDialer {
         initiatedBy: call.session_id,
         browserSocket: opts.socket,
         correlation: { kind: 'manual', manualCallId: call.id },
+        ...(opts.customerTimezone ? { customerTimezone: opts.customerTimezone } : {}),
         // Answer-anchored for a manual leg (the bridge's rule): 0 while ringing, the
         // deferred-hangup window once the customer is on the line.
         browserCloseGraceMs: DEFERRED_HANGUP_MS,

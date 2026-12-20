@@ -591,6 +591,29 @@ describe('account rename and member access through the real middleware (integrat
       }
     });
 
+    it('a save that leaves no seat in any organisation revokes the sign-ins in its transaction (SEC33)', async () => {
+      // The route refuses an empty save (`no_accounts`); the repository keeps the rule all the same.
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      const judged = accessFingerprint([{ account_id: north.id, role: 'viewer' }]);
+
+      const result = await membershipRepository.replaceAccess(tenant.id, ravi.id, [], judged);
+
+      expect(result).toMatchObject({ ok: true, sessionsRevoked: { id: ravi.id } });
+      const { rows } = await getPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [ravi.id]);
+      expect(rows[0].sessions_revoked_at).toBeInstanceOf(Date);
+    });
+
+    it('a save that leaves a seat keeps the sign-ins', async () => {
+      const ravi = await person([{ role: 'viewer', account_id: north.id }]);
+      const judged = accessFingerprint([{ account_id: north.id, role: 'viewer' }]);
+
+      const result = await membershipRepository.replaceAccess(tenant.id, ravi.id, [{ account_id: south.id, role: 'viewer' }], judged);
+
+      expect(result).toMatchObject({ ok: true, sessionsRevoked: null });
+      const { rows } = await getPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [ravi.id]);
+      expect(rows[0].sessions_revoked_at).toBeNull();
+    });
+
     it('the repository refuses a save judged against seats that changed meanwhile (access_changed)', async () => {
       const ravi = await person([{ role: 'viewer', account_id: north.id }]);
       const judged = accessFingerprint([{ account_id: north.id, role: 'viewer' }]);

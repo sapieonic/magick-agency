@@ -421,6 +421,22 @@ export interface AgencyInboundCallCampaign {
   source: AgencyInboundCampaignSource;
 }
 
+/**
+ * Whether the carrier vouched that the caller owns the number they call from (docs/security.md
+ * SEC93–SEC95). Caller ID alone can be spoofed, so a call routed to its sticky agent as "Your
+ * customer" may not be from that customer at all; the panel says "Number not verified" unless
+ * this is `verified`.
+ *  - `verified`: the carrier passed the number's full attestation (Twilio's `StirVerstat`
+ *    `TN-Validation-Passed-A`: the originating carrier knows the caller and that they may use the
+ *    number);
+ *  - `unverified`: the carrier checked and could not vouch for it (a failed check, or only partial
+ *    or gateway attestation, `-B` / `-C`);
+ *  - `unknown`: the carrier sent nothing to go on (no attestation on the call, a carrier that
+ *    sends none to us, a call from before the field).
+ */
+export const AGENCY_CALLER_ID_VERIFICATIONS = ['verified', 'unverified', 'unknown'] as const;
+export type AgencyCallerIdVerification = (typeof AGENCY_CALLER_ID_VERIFICATIONS)[number];
+
 /** Why the panel names this agent as the caller's own (§4.1), and whether it is the viewer. */
 export interface AgencyInboundCallSticky {
   reason: AgencyInboundStickyReason;
@@ -452,6 +468,12 @@ export interface AgencyInboundCall {
   route: { id: string; name: string } | null;
   /** The caller's number is on a DNC list: show the badge; a customer's own call is an enquiry. */
   caller_dnc: boolean;
+  /**
+   * Whether the carrier vouched for `from_e164` ({@link AgencyCallerIdVerification}, SEC93): the
+   * panel shows "Number not verified" unless `verified`. Absent on an older server (read as
+   * `unknown`).
+   */
+  caller_id_verification?: AgencyCallerIdVerification;
   /** NULL: no sticky agent was found. */
   sticky: AgencyInboundCallSticky | null;
   /** NULL: the caller matched no roster contact. */

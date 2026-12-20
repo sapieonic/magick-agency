@@ -3,7 +3,10 @@ import { Users, UserPlus } from 'lucide-react';
 import { useTeam } from '../../hooks/useTeam';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
-import { removeUserMembership } from '../../api/users';
+import { hasPermission } from '@magick-agency/contracts/rbac';
+import { removeUserMembership, signOutMemberEverywhere } from '../../api/users';
+import { SIGN_OUT_SEATS_OUTSIDE_REACH } from '@magick-agency/contracts/api/platform/auth';
+import { errorCode } from '../../utils/agencyErrors';
 import { formatRelativeTime } from '@magick-agency/web-ui/format';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
@@ -116,14 +119,41 @@ export function accountLabel(accountId: string | null, names: ReadonlyMap<string
   return names.get(accountId) ?? accountId.slice(0, 8);
 }
 
+/**
+ * What Remove takes away, said in the confirmation as the server does it (SEC26): a caller with an
+ * organisation-wide seat that may remove people removes every seat the member holds in the
+ * organisation; a caller acting through an account seat removes the member from that account only.
+ */
+export function removalConsequence(orgWide: boolean): string {
+  return orgWide
+    ? 'They will lose access to this organisation, in every account.'
+    : 'They will lose access to this account. Their access to other accounts does not change.';
+}
+
+/**
+ * Why an admin cannot sign this member out (SEC22a): they also work in an organisation or account
+ * the admin does not manage, and a sign-out reaches every organisation.
+ */
+export function signOutOutsideReach(who: string): string {
+  return `You cannot sign ${who} out of all devices: they also work in an organisation or account that you do not manage. `
+    + 'They can sign themselves out of all devices from their profile menu.';
+}
+
 export default function TeamPage() {
-  const { tenantId, role, accounts } = useTenant();
+  const { tenantId, accountId, role, organisationRole, accounts } = useTenant();
+  /* The seat Remove and Sign out are judged on (SEC26): the organisation-wide one when it may
+     remove people (sent with no account, as the server then picks it), else the account in view. */
+  const removesOrgWide = hasPermission(organisationRole, 'user.remove');
+  const actingAccount = removesOrgWide ? undefined : accountId ?? undefined;
   const accountNames = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
   const { members, loading, loaded, error, reload } = useTeam();
   const canInvite = usePermission('user.invite');
   const [showInvite, setShowInvite] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<TenantMember | null>(null);
   const [removing, setRemoving] = useState(false);
+  /** The member about to be signed out of every device (SEC22). */
+  const [confirmSignOut, setConfirmSignOut] = useState<TenantMember | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   /** The member whose invitation is being re-issued. See {@link ResendInviteModal}. */
   const [resendFor, setResendFor] = useState<TenantMember | null>(null);
   /** The member whose Account access panel is open (AX4). */
@@ -147,7 +177,7 @@ export default function TeamPage() {
     if (!tenantId || !confirmRemove) return;
     setRemoving(true);
     try {
-      await removeUserMembership(tenantId, confirmRemove.user.id);
+      await removeUserMembership(tenantId, confirmRemove.user.id, actingAccount);
       setConfirmRemove(null);
       setActionError(null);
       reload();
@@ -161,7 +191,25 @@ export default function TeamPage() {
     } finally {
       setRemoving(false);
     }
-  }, [tenantId, confirmRemove, reload]);
+  }, [tenantId, confirmRemove, reload, actingAccount]);
+
+  const handleSignOut = useCallback(async () => {
+    if (!tenantId || !confirmSignOut) return;
+    const who = memberName(confirmSignOut);
+    setSigningOut(true);
+    try {
+      await signOutMemberEverywhere(tenantId, confirmSignOut.user.id, actingAccount);
+      setActionError(null);
+      setNotice(`${who} has been signed out on every device. They can sign in again.`);
+    } catch (err) {
+      setActionError(errorCode(err) === SIGN_OUT_SEATS_OUTSIDE_REACH
+        ? signOutOutsideReach(who)
+        : `Could not sign ${who} out: ${errorMessage(err, 'the request failed')}`);
+    } finally {
+      setConfirmSignOut(null);
+      setSigningOut(false);
+    }
+  }, [tenantId, confirmSignOut, actingAccount]);
 
   // Most access first, by the contract's hierarchy — the one the server enforces —
   // rather than a second ordering kept here. An unknown role reads level 0, last.
@@ -331,6 +379,7 @@ export default function TeamPage() {
                         onRemoveClick={setConfirmRemove}
                         onResendClick={setResendFor}
                         onAccessClick={(m) => { setNotice(null); setAccessFor(m); }}
+                        onSignOutClick={(m) => { setNotice(null); setConfirmSignOut(m); }}
                       />
                     </td>
                   </tr>
@@ -374,11 +423,20 @@ export default function TeamPage() {
       <ConfirmDialog
         open={!!confirmRemove}
         title="Remove team member"
-        message={`Are you sure you want to remove ${confirmRemove?.user.display_name || confirmRemove?.user.email}? They will lose access to this organisation.`}
+        message={`Are you sure you want to remove ${confirmRemove?.user.display_name || confirmRemove?.user.email}? ${removalConsequence(removesOrgWide)}`}
         confirmLabel={removing ? 'Removing...' : 'Remove'}
         danger
         onConfirm={handleRemove}
         onCancel={() => setConfirmRemove(null)}
+      />
+
+      <ConfirmDialog
+        open={!!confirmSignOut}
+        title="Sign out of all devices"
+        message={`Sign ${confirmSignOut ? memberName(confirmSignOut) : ''} out on every device? Their access does not change: they can sign in again straight away.`}
+        confirmLabel={signingOut ? 'Signing out...' : 'Sign out'}
+        onConfirm={handleSignOut}
+        onCancel={() => setConfirmSignOut(null)}
       />
     </div>
   );

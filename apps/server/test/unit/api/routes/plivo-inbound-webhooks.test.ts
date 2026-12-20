@@ -135,6 +135,8 @@ describe('Plivo inbound webhooks', () => {
       expect(router.answer).toHaveBeenCalledWith({
         credentialId: CRED, tenantId: TENANT, provider: 'plivo', credentialStatus: 'active',
         carrierCallId: 'cu-1', fromE164: '+919812345678', toE164: '+14155550101',
+        // SEC94: Plivo's answer callback carries no attestation this repo reads.
+        callerIdVerification: 'unknown',
       }, { signal: expect.any(AbortSignal) });
       expect(bridge.inboundCallbackAdapter).toHaveBeenCalledWith(CRED, TENANT, 'plivo');
       expect(bridge.inboundCallbackAdapter).toHaveBeenCalledTimes(1); // the one that verified it renders the stream

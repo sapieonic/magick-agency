@@ -27,13 +27,24 @@ export interface SuperAdmin {
   name: string;
   status: 'active' | 'inactive';
   is_system: boolean;
+  /** Two-step sign-in set up (docs/security.md SEC40). False: set up at the next sign-in. */
+  mfa_enabled: boolean;
   created_at: string;
   updated_at: string;
 }
 
+/**
+ * `POST /super-admin/login`, the first step (docs/security.md SEC44): a right password earns a
+ * five-minute challenge, never a session. `mfa` says what the second step is: `verify` (send a
+ * code or a recovery code) or `enrol` (set up an authenticator first). Every failure is the one
+ * 401 `{ error: 'Unauthorized', message: 'Invalid credentials' }`; a locked address is 429
+ * `sign_in_locked`; no lockout store is 503.
+ */
 export interface SuperAdminLoginResponse {
-  token: string;
-  admin: Pick<SuperAdmin, 'id' | 'email' | 'name'>;
+  mfa: 'verify' | 'enrol';
+  challenge_token: string;
+  /** Seconds the challenge lasts. */
+  expires_in: number;
 }
 
 /** `POST /super-admin/login` — `superAdminLoginSchema`. Rate-limited 5/min. */
@@ -42,7 +53,67 @@ export interface SuperAdminLoginBody {
   password: string;
 }
 
-/** `POST /super-admin/admins` — `createSuperAdminSchema` (password ≥ 8, name 1..100). */
+/** `POST /super-admin/login/mfa/enrol` (SEC40). */
+export interface SuperAdminMfaEnrolStartBody {
+  challenge_token: string;
+}
+
+/** The new secret, shown once: the `otpauth://` URI (for a QR code) and the base32 secret to type. */
+export interface SuperAdminMfaEnrolStartResponse {
+  secret: string;
+  otpauth_uri: string;
+}
+
+/** `POST /super-admin/login/mfa/enrol/confirm` (SEC40): the first six-digit code. */
+export interface SuperAdminMfaEnrolConfirmBody {
+  challenge_token: string;
+  code: string;
+}
+
+/** `POST /super-admin/login/mfa/verify` (SEC41, SEC43): exactly one of `code` and `recovery_code`. */
+export interface SuperAdminMfaVerifyBody {
+  challenge_token: string;
+  code?: string;
+  recovery_code?: string;
+}
+
+/** A signed-in session (SEC47, SEC48): one hour, refreshed by the console while in use. */
+export interface SuperAdminSessionResponse {
+  token: string;
+  /** Seconds the token lasts. */
+  expires_in: number;
+  admin: Pick<SuperAdmin, 'id' | 'email' | 'name'>;
+}
+
+/** The enrolment's session, with the ten recovery codes, shown this once. */
+export interface SuperAdminMfaEnrolConfirmResponse extends SuperAdminSessionResponse {
+  recovery_codes: string[];
+}
+
+/** The verify step's session; after a recovery code, how many are left. */
+export interface SuperAdminMfaVerifyResponse extends SuperAdminSessionResponse {
+  recovery_codes_left?: number;
+}
+
+/** `POST /super-admin/session/refresh` (SEC48): a fresh token, never past 12 hours from the sign-in. */
+export interface SuperAdminSessionRefreshResponse {
+  token: string;
+  expires_in: number;
+}
+
+/** `PUT /super-admin/change-password`: this session continues on the new token; every other one ends (SEC47). */
+export interface SuperAdminChangePasswordResponse {
+  success: true;
+  token: string;
+  expires_in: number;
+}
+
+/** `POST /super-admin/admins/:id/mfa/reset` (SEC46): the acting admin's own password. */
+export interface ResetSuperAdminMfaBody {
+  admin_password: string;
+}
+
+/** `POST /super-admin/admins` — `createSuperAdminSchema` (password ≥ 12, name 1..100). */
 export interface CreateSuperAdminBody {
   email: string;
   password: string;
@@ -161,6 +232,79 @@ export interface SuperAdminTenantAccessImpact {
   agents_online: number;
   inbound_numbers: number;
 }
+
+// ─── Dialling policy (docs/security.md §1.2, SEC19) ──────────────────────────
+
+/** A tenant's three dialling limits: the calling ceiling (SEC10), the countries (SEC14), the most abandonment (SEC17). */
+export interface SuperAdminDiallingPolicyValues {
+  /** `HH:MM` in the customer's local time; `end` may be `24:00`. */
+  calling_ceiling: { start: string; end: string };
+  /**
+   * Country calling codes (`91`, `44`), digits only, where `1` is the US and Canada; another NANP
+   * country or territory is named by `1-` and its area code (`1-876`, {@link NANP_SEPARATE_AREA_CODES},
+   * SEC14a). `*` (any) only from a non-production default.
+   */
+  allowed_calling_codes: string[] | '*';
+  /** Percent, above 0 and at most 100. */
+  max_abandonment_ceiling_pct: number;
+}
+
+/**
+ * `GET /super-admin/tenants/:id/dialling-policy`, and the 200 of the PUT. `effective` is what the
+ * tenant dials under; `platform` the defaults; `overrides` what this tenant's row sets (null: the
+ * platform's). `dialled_calling_codes`: the non-home countries the tenant has called (SEC16).
+ */
+export interface SuperAdminTenantDiallingPolicy {
+  tenant_id: string;
+  effective: SuperAdminDiallingPolicyValues;
+  platform: SuperAdminDiallingPolicyValues;
+  overrides: {
+    calling_ceiling: { start: string; end: string } | null;
+    allowed_calling_codes: string[] | null;
+    max_abandonment_ceiling_pct: number | null;
+  };
+  dialled_calling_codes: string[];
+  /**
+   * The outer limit a tenant's ceiling may be set to (SEC19a, `AGENCY_ABSOLUTE_CALLING_BOUND`):
+   * 08:00 to 21:00. A ceiling may be narrower or wider than `platform`'s, never outside this.
+   */
+  calling_ceiling_bound: { start: string; end: string };
+  /** ISO; null when the tenant has no row (every value the platform's). */
+  updated_at: string | null;
+}
+
+/**
+ * `PUT /super-admin/tenants/:id/dialling-policy` (SEC19). A key left out is unchanged; `null` puts
+ * it back to the platform's. At least one key. `calling_ceiling`: `HH:MM`, start before end,
+ * inside `calling_ceiling_bound` (08:00 to 21:00, SEC19a): narrower or wider than the platform's
+ * 8 AM–7 PM, never past the bound. `allowed_calling_codes`: 1 to 50
+ * distinct codes, none in the blocked ranges (SEC15); `1-876` names a NANP area outside the US and
+ * Canada (SEC14a). `max_abandonment_ceiling_pct`: above 0, at
+ * most 100. `reason` (1..500) goes on the super-admin audit row with the values before and after.
+ * A bad body is `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
+ */
+export interface UpdateTenantDiallingPolicyBody {
+  calling_ceiling?: { start: string; end: string } | null;
+  allowed_calling_codes?: string[] | null;
+  max_abandonment_ceiling_pct?: number | null;
+  reason: string;
+}
+
+/** The longest `reason` a dialling-policy change takes. */
+export const DIALLING_POLICY_REASON_MAX = 500;
+/** The most country codes an allow-list holds. */
+export const DIALLING_POLICY_MAX_CALLING_CODES = 50;
+
+/**
+ * NANP area codes outside the US and Canada (docs/security.md SEC14a). `1` in an allow-list is the
+ * US and Canada only: a number on one of these is its own destination, listed as `1-` and the area
+ * code (`1-876` Jamaica). Source: NANPA's NANP area codes by country and territory, cross-checked
+ * against the ITU-T E.164 list (2026); the server's `dialling-policy/destinations.ts` names each.
+ */
+export const NANP_SEPARATE_AREA_CODES = [
+  '242', '246', '264', '268', '284', '340', '345', '441', '473', '649', '658', '664', '670', '671',
+  '684', '721', '758', '767', '784', '787', '809', '829', '849', '868', '869', '876', '939',
+] as const;
 
 /** `POST /super-admin/tenants` — `createTenantSchema` (name 1..200, owner_name 1..100). */
 export interface CreateTenantBody {
@@ -556,6 +700,42 @@ export interface AssignPhoneNumberBody {
 /** `GET /super-admin/tenants/:id/phone-numbers`. */
 export interface TenantPhoneNumbersResponse {
   phone_numbers: TenantPhoneAssignment[];
+}
+
+// ─── Customer data retention (docs/security.md §6, SEC100, SEC111) ──────────
+
+/** The longest retention period a tenant may be given, in days (`ck_tenant_data_retention_days`). */
+export const DATA_RETENTION_MAX_DAYS = 3650;
+
+/**
+ * `GET /super-admin/tenants/:id/retention`, and the 200 of the PUT: how long the tenant's customer
+ * data (calls, roster rows, recordings, analyses, …) is kept before the daily purge deletes it.
+ */
+export interface SuperAdminTenantRetention {
+  tenant_id: string;
+  /** The tenant's own period, set by a super-admin; null when it follows the deployment's. */
+  retention_days: number | null;
+  /** The deployment's period (`AGENCY_RETENTION_DAYS`, default 180). */
+  deployment_days: number;
+  /** What the purge uses for this tenant: its own period, else the deployment's, never under `min_days` (SEC100a). */
+  effective_days: number;
+  /** The shortest period a super-admin may set (`RETENTION_MIN_DAYS`). */
+  min_days: number;
+  /** The longest ({@link DATA_RETENTION_MAX_DAYS}). */
+  max_days: number;
+  /** ISO: when the tenant's own period was last set; null with none. */
+  updated_at: string | null;
+  /** Who set it; null with none, or when that super-admin was deleted. */
+  updated_by: { id: string; email: string } | null;
+}
+
+/**
+ * `PUT /super-admin/tenants/:id/retention`: a period in whole days, `min_days`..`max_days`, or null
+ * to follow the deployment's again. A shorter period deletes more at the next daily run. A bad body
+ * is `400 { error: 'Bad Request', details }`; an unknown tenant `404`.
+ */
+export interface SetTenantRetentionBody {
+  retention_days: number | null;
 }
 
 // ─── Per-account concurrency limits ─────────────────────────────────────────

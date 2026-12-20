@@ -154,6 +154,15 @@ vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
 const { markDncSpy } = vi.hoisted(() => ({ markDncSpy: vi.fn() }));
 vi.mock('../../../src/agency/dnc-mark.js', () => ({ markDnc: markDncSpy }));
 
+// The compliance row is written on the route's client, in its transaction (SEC104): recorded in
+// the statement log as `AUDIT <action>`, where the INSERT would run.
+const auditInTx = vi.hoisted(() => vi.fn(async (c: { query: (sql: string) => Promise<unknown> }, event: { action: string }) => {
+  await c.query(`AUDIT ${event.action}`);
+}));
+vi.mock('../../../src/audit/platform/audit-logger.js', () => ({
+  platformAuditLogger: { log: vi.fn(), logInTransaction: auditInTx },
+}));
+
 // The ONE transaction (B8): every write on this route goes through this client.
 const { pool, client, txLog } = vi.hoisted(() => {
   const txLog: string[] = [];
@@ -442,7 +451,10 @@ describe('the suppression EFFECT — the number stops being dialable', () => {
     await markDnc(app);
     // If `markDnc` ran first and the roster write then failed, the response
     // would claim a suppression that never happened.
-    expect(order).toEqual(['BEGIN', 'suppress', 'markDnc', 'COMMIT']);
+    expect(order).toEqual(['BEGIN', 'suppress', 'markDnc', 'AUDIT dnc_entry.created', 'COMMIT']);
+    // The row: the entry's scope, never the number.
+    expect(auditInTx.mock.calls[0]![1]).toMatchObject({ action: 'dnc_entry.created', resource_type: 'dnc_entry' });
+    expect(JSON.stringify(auditInTx.mock.calls[0]![1])).not.toContain('+14155550100');
     await app.close();
   });
 
@@ -461,8 +473,8 @@ describe('the suppression EFFECT — the number stops being dialable', () => {
   });
 });
 
-describe('the hand-off to markDnc — the campaign-scoped default', () => {
-  it("hands markDnc a campaign-scoped request on the route's transaction client", async () => {
+describe('the hand-off to markDnc — the account-scoped default (SEC5)', () => {
+  it("hands markDnc an account-scoped request on the route's transaction client", async () => {
     // The write must join the route's transaction rather than open its own.
     const app = await buildApp();
     await markDnc(app, { reason: 'customer asked to be removed' });
@@ -471,31 +483,32 @@ describe('the hand-off to markDnc — the campaign-scoped default', () => {
     expect(deps).toEqual({ client });
     expect(markDncRequest()).toMatchObject({
       tenantId: 't1',
-      campaignId: 'camp-1',
+      accountScope: 'a1',
       phoneE164: '+14155550100',
       reason: 'customer asked to be removed',
     });
+    expect(markDncRequest()).not.toHaveProperty('campaignId');
     await app.close();
   });
 
-  // FALSIFICATION: dropping `campaignId` from the `markDnc` call in the
-  // route — predicted red: this test only. It is the most dangerous omission in
-  // the route, because an ABSENT campaign_id is read as a tenant-wide entry:
-  // the number would be suppressed across every campaign the tenant runs, the
-  // response would still say `dnc_recorded: true`, and the only evidence would be
-  // customers no longer being reached by campaigns they never complained about.
-  it('sends the CAMPAIGN the mark was made from, so the record is scoped to it', async () => {
+  // FALSIFICATION: dropping `accountScope` from the `markDnc` call in the
+  // route — predicted red: this test and SC1. It is the most dangerous omission in
+  // the route, because a mark with neither an account nor a campaign is read as a
+  // tenant-wide entry: the number would be suppressed across every account the
+  // tenant runs, the response would still say `dnc_recorded: true`, and the only
+  // evidence would be customers no longer being reached by accounts they never
+  // complained to.
+  it('sends the ACCOUNT the attempt belongs to, so the record covers its campaigns (SEC5)', async () => {
     const app = await buildApp();
     await markDnc(app);
-    // Asserted on the `markDnc` request.
-    expect(markDncRequest().campaignId).toBe('camp-1');
+    // Asserted on the `markDnc` request: the attempt's own account, never a client's.
+    expect(markDncRequest().accountScope).toBe('a1');
     await app.close();
   });
 
-  it('never sends account_id — an account-scoped row would never reach the dial-time set', async () => {
-    // An account-scoped row is enforced at ingest only and never enters the flat
-    // `dnc:{tenantId}` set. Sending one would look correct in the list and suppress
-    // nothing at dial time.
+  it('never sends accountId — the account is named by the server, through accountScope only', async () => {
+    // `markDnc` refuses `accountId` (`invalid_dnc_scope`): the account a mark covers
+    // is always the one the server resolved the attempt to.
     const app = await buildApp();
     await markDnc(app);
     // Asserted on the `markDnc` request.
@@ -599,22 +612,32 @@ describe('the hand-off to markDnc — the campaign-scoped default', () => {
 //       reds, all of them requests with no `scope` key.
 // ───────────────────────────────────────────────────────────────────────────
 describe('the scope of the mark (`scope`)', () => {
-  it('SC1: an ABSENT scope is campaign-scoped — ignorance narrows, it never escalates', async () => {
-    // The fail-safe direction, pinned on the request `markDnc` actually receives. An
-    // absent `campaignId` reads as tenant-wide, so "the route forgot to send
-    // it" and "the customer asked for a workspace-wide block" are the same bytes.
+  it('SC1 (SEC5): an ABSENT scope is the account\'s — wider than one campaign, never the tenant', async () => {
+    // The default, pinned on the request `markDnc` actually receives. A mark with
+    // neither an account nor a campaign reads as tenant-wide, so "the route forgot to
+    // send it" and "the customer asked for a workspace-wide block" are the same bytes.
     const app = await buildApp();
     await markDnc(app, {});
     // Asserted on the `markDnc` request.
-    expect(markDncRequest().campaignId).toBe('camp-1');
+    expect(markDncRequest().accountScope).toBe('a1');
+    expect(markDncRequest()).not.toHaveProperty('campaignId');
     await app.close();
   });
 
-  it("SC2: scope 'campaign' sends the campaign id", async () => {
+  it("SC2: scope 'campaign' sends the campaign id, and no account", async () => {
     const app = await buildApp();
     await markDnc(app, { scope: 'campaign' });
     // Asserted on the `markDnc` request.
     expect(markDncRequest().campaignId).toBe('camp-1');
+    expect(markDncRequest()).not.toHaveProperty('accountScope');
+    await app.close();
+  });
+
+  it("SC2b (SEC5): scope 'account' sends the attempt's account, and no campaign", async () => {
+    const app = await buildApp();
+    await markDnc(app, { scope: 'account' });
+    expect(markDncRequest().accountScope).toBe('a1');
+    expect(markDncRequest()).not.toHaveProperty('campaignId');
     await app.close();
   });
 
@@ -632,6 +655,7 @@ describe('the scope of the mark (`scope`)', () => {
     await markDnc(app, { scope: 'tenant' });
     // Asserted on the `markDnc` request.
     expect(markDncRequest()).not.toHaveProperty('campaignId');
+    expect(markDncRequest()).not.toHaveProperty('accountScope');
     // And nothing else about the payload moved with it.
     expect(markDncRequest()).toMatchObject({ tenantId: 't1', phoneE164: '+14155550100' });
     expect(markDncRequest()).not.toHaveProperty('accountId');
@@ -674,7 +698,7 @@ describe('the scope of the mark (`scope`)', () => {
     const res = await markDnc(app, { scope: 'workspace' });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe('invalid_dnc_scope');
-    expect(res.json().allowed_codes).toEqual(['campaign', 'tenant']);
+    expect(res.json().allowed_codes).toEqual(['account', 'campaign', 'tenant']);
     expect(repos.contact.suppressByPhone).not.toHaveBeenCalled();
     expect(repos.contact.markState).not.toHaveBeenCalled();
     // `markDnc` is never called, and the refusal comes before the transaction opens.
@@ -781,7 +805,8 @@ describe('when the DNC write does not land (decision B8)', () => {
     expect(repos.contact.suppressByPhone).toHaveBeenCalledTimes(1);
     expect(repos.contact.suppressByPhone.mock.calls[0]![3])
       .toMatchObject({ alwaysContactId: 'contact-1' });
-    expect(txLog).toEqual(['BEGIN', 'COMMIT']);
+    // The mark is still audited (no entry to name) in the transaction.
+    expect(txLog).toEqual(['BEGIN', 'AUDIT dnc_entry.created', 'COMMIT']);
     await app.close();
   });
 });
@@ -943,7 +968,7 @@ describe('the optional disposition_code', () => {
     expect(res.statusCode).toBe(200);
     expect(repos.attempt.recordDisposition.mock.calls[0]![1]).toEqual({ client });
     expect(runtime.wrapup.noteDisposition).toHaveBeenCalledWith('sess-1', 'att-1');
-    expect(order).toEqual(['BEGIN', 'COMMIT', 'noteDisposition']);
+    expect(order).toEqual(['BEGIN', 'AUDIT dnc_entry.created', 'COMMIT', 'noteDisposition']);
     await app.close();
   });
 });

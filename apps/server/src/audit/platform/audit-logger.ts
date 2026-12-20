@@ -1,4 +1,7 @@
+import type { PoolClient } from 'pg';
+import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import { AuditBuffer } from './audit-buffer.js';
+import { isCriticalAuditAction } from '../audit-spill.js';
 import type { CreateAuditLogInput as DbCreateAuditLogInput } from '@magick-agency/db/models/platform/audit.model';
 import { createChildLogger } from '@magick-agency/observability';
 import type { PlatformAuditAction, PlatformAuditResourceType } from './catalog.js';
@@ -33,8 +36,26 @@ class AuditLogger {
     log.info('Audit logger started');
   }
 
+  /**
+   * Buffered: written within half a second, never waited on. For the security-critical actions
+   * (SEC104, `CRITICAL_PLATFORM_AUDIT_ACTIONS`) use {@link logInTransaction}; one that still comes
+   * here is written by the buffer like any other and, if the database keeps refusing it, kept in
+   * the log rather than dropped. It is logged at WARN so the call site is found.
+   */
   log(event: CreateAuditLogInput): void {
+    if (isCriticalAuditAction(event.action)) {
+      log.warn({ action: event.action }, 'A security-critical audit action was buffered instead of written in its transaction');
+    }
     this.buffer.push(event);
+  }
+
+  /**
+   * Write `event` now, on `client` (the caller's transaction), and resolve once the INSERT has run
+   * (SEC104). The row commits or rolls back with the change it records: a change whose audit row
+   * cannot be written does not happen, and a change that rolls back leaves no row saying it did.
+   */
+  async logInTransaction(client: Pick<PoolClient, 'query'>, event: CreateAuditLogInput): Promise<void> {
+    await auditRepository.insertBatch([event], client);
   }
 
   /**

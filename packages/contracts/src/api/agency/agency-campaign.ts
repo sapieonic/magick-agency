@@ -91,7 +91,9 @@ export type AgencyIngestReasonCode =
   | 'ragged_row'
   | 'value_too_large'
   | 'row_too_large'
-  | 'dnc_suppressed';
+  | 'dnc_suppressed'
+  /** SEC14, SEC15: a number in a country the organisation may not call, or in a blocked range. */
+  | 'destination_not_allowed';
 
 /**
  * Why a row was skipped rather than rejected (IM3): nothing is wrong with it, the
@@ -172,8 +174,10 @@ export interface AgencyUploadSheet {
  * - 422 `too_many_rows`, `too_many_columns` (the ingest's own limits, checked at upload for an
  *   Excel file), `workbook_too_slow`, `workbook_too_complex` (the reader's heap cap, or one of
  *   its caps on work: shared strings, cells, a part that expands too far).
- * - 429 `workbook_busy` and `upload_rate_limited`, with `retry_after_seconds` and `Retry-After`.
- * - 503 `server_restarting`, `upload_storage_slow`, with `retry_after_seconds` and `Retry-After`.
+ * - 429 `workbook_busy`, `upload_rate_limited` and `uploads_busy` (the tenant already has its
+ *   uploads in flight, docs/security.md SEC88), with `retry_after_seconds` and `Retry-After`.
+ * - 503 `server_restarting`, `upload_storage_slow` and `server_busy` (the server's uploads in
+ *   flight, SEC88), with `retry_after_seconds` and `Retry-After`.
  */
 export type AgencyUploadRefusalCode =
   | 'workbook_unsupported'
@@ -192,7 +196,9 @@ export type AgencyUploadRefusalCode =
   | 'workbook_busy'
   | 'upload_rate_limited'
   | 'server_restarting'
-  | 'upload_storage_slow';
+  | 'upload_storage_slow'
+  | 'uploads_busy'
+  | 'server_busy';
 
 /** `POST /proxy/agency/ingest/upload`. Refusals: `AgencyUploadRefusalCode`. */
 export interface AgencyUploadResponse {

@@ -12,7 +12,7 @@ import type { FastifyInstance } from 'fastify';
 const mocks = vi.hoisted(() => {
   process.env['SUPER_ADMIN_JWT_SECRET'] = 'test-super-admin-secret-at-least-16';
   return {
-    superAdminRepository: { findById: vi.fn() },
+    superAdminRepository: { findById: vi.fn(), findSessionById: vi.fn() },
     tenantRepository: { findById: vi.fn() },
     accountRepository: { findByIdInTenant: vi.fn() },
     accountSettingsRepository: {
@@ -58,6 +58,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 import Fastify from 'fastify';
 import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../../helpers/super-admin-token.js';
 import { superAdminAccountSettingsRoutes } from '../../../../src/api/routes/super-admin-account-settings.routes.js';
 import { setConcurrencyControl, resetConcurrencyControl } from '../../../../src/seams/concurrency-control.js';
 
@@ -71,7 +72,7 @@ const ROW_UPDATED_AT = '2026-02-02T00:00:00.000Z';
 const url = `/super-admin/tenants/${TENANT}/accounts/${ACCOUNT}/settings`;
 
 const auth = () => ({
-  authorization: `Bearer ${jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, SECRET)}`,
+  authorization: `Bearer ${signTestSuperAdminToken({ sub: ADMIN.id, email: ADMIN.email }, SECRET)}`,
 });
 
 /** The settings row as stored; the CACHED read returns it. */
@@ -87,6 +88,7 @@ beforeEach(async () => {
     webrtc_max_duration_seconds: 900, updated_at: ROW_UPDATED_AT,
   };
   mocks.superAdminRepository.findById.mockImplementation(async (id: string) => (id === ADMIN.id ? ADMIN : null));
+  mocks.superAdminRepository.findSessionById.mockImplementation(async (id: string) => (id === ADMIN.id ? { token_version: 1, ...ADMIN } : null));
   mocks.tenantRepository.findById.mockImplementation(async (id: string) => (id === TENANT || id === OTHER_TENANT ? { id } : null));
   mocks.accountRepository.findByIdInTenant.mockImplementation(async (id: string, tenantId: string) =>
     (id === ACCOUNT && tenantId === TENANT ? { id: ACCOUNT, tenant_id: TENANT, updated_at: ACCOUNT_UPDATED_AT } : null));

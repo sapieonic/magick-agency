@@ -177,6 +177,66 @@ export const AGENCY_UNANSWERED_RETRY_DEFAULTS = Object.freeze({
 export const AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT = 3;
 
 /**
+ * The highest abandonment ceiling an account admin may set on a campaign, as a percentage
+ * (docs/security.md SEC17, Manas's ruling SEC-D), and what every campaign's guardrail runs at
+ * most at. A super admin may allow a tenant more (`max_abandonment_ceiling_pct` on the tenant's
+ * dialling policy, audited); a campaign stored above its tenant's maximum keeps its row and is
+ * clipped to it at run time (SEC18).
+ */
+export const AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT = 10;
+
+/**
+ * The lowest pause limit the campaign controls offer, as a percentage: below it one abandoned call
+ * in 200 answered pauses a campaign. Also the lowest a tenant's maximum may be (SEC19), and what a
+ * runtime that cannot read the tenant's maximum holds its campaigns to (SEC18).
+ */
+export const AGENCY_ABANDONMENT_CEILING_MIN_PCT = 0.5;
+
+/** The highest any pause limit may be: the `abandonment_ceiling_pct` column's own bound. */
+export const AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT = 100;
+
+/**
+ * What a tenant's highest pause limit (`max_abandonment_ceiling_pct`, SEC19) may be set to: the
+ * range and precision the campaign controls can honour, so every tenant can save a campaign. The
+ * super-admin form and the policy `PUT` both judge by {@link isSupportedAbandonmentMaximumPct} and
+ * say {@link AGENCY_ABANDONMENT_MAXIMUM_RULE}.
+ */
+export const AGENCY_ABANDONMENT_MAXIMUM_RULE =
+  'The highest pause limit must be between 0.5% and 100%, with at most one decimal place, like 7.5.';
+
+/**
+ * True when `value` is a highest pause limit the campaign controls can honour: from
+ * {@link AGENCY_ABANDONMENT_CEILING_MIN_PCT} to {@link AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT},
+ * on the controls' 0.1 grid (a maximum of 7.25 could not be reached by a slider in tenths).
+ */
+export function isSupportedAbandonmentMaximumPct(value: unknown): value is number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  if (value < AGENCY_ABANDONMENT_CEILING_MIN_PCT || value > AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT) return false;
+  // Compared on the 0.1 grid with a tolerance: 2.3 is not exactly representable.
+  return Math.abs(Math.round(value * 10) / 10 - value) < 1e-9;
+}
+
+/**
+ * The platform's calling ceiling (docs/security.md SEC10, ruling SEC-B): no call before 8 AM or
+ * from 7 PM in the customer's local time, whatever a campaign's or an account's window says. A
+ * super admin may set another per tenant, narrower or wider, inside
+ * {@link AGENCY_ABSOLUTE_CALLING_BOUND} (SEC19a). `HH:MM`, the start inclusive and the end
+ * exclusive. Every dial path and display reads the TENANT's ceiling through the dialling-policy
+ * reader; this constant is the default a tenant with no ceiling of its own is held to, and what a
+ * display shows when the tenant's cannot be read.
+ */
+export const AGENCY_PLATFORM_CALLING_CEILING = Object.freeze({ start: '08:00', end: '19:00' } as const);
+
+/**
+ * The outer limit no tenant's calling ceiling may cross (docs/security.md SEC19a): 8 AM to 9 PM in
+ * the customer's local time. A super admin may give a tenant (a client that is not a lender, say)
+ * a ceiling wider than the platform's {@link AGENCY_PLATFORM_CALLING_CEILING}, up to 9 AM–9 PM or
+ * 8 AM–9 PM, never past this; the `PUT` refuses anything outside it. Not configurable: the
+ * platform's default (`DIALLING_DEFAULT_CEILING`) may only narrow 8 AM–7 PM in production.
+ */
+export const AGENCY_ABSOLUTE_CALLING_BOUND = Object.freeze({ start: '08:00', end: '21:00' } as const);
+
+/**
  * The `agency_campaigns` column DEFAULTs that are a choice rather than an empty value, as a
  * campaign create that omits the field stores them: the carrier (the service's own VoiceLink
  * account), the calling hours (09:00 to 20:00, Monday to Friday, in UTC; `HH:MM:SS`, as Postgres

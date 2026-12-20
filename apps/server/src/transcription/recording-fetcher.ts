@@ -69,12 +69,12 @@ export interface FetchedRecording {
  *  - Maps non-2xx to `TranscriptionError`; 401/403/404 are marked **non-retryable**
  *    (a permanently unfetchable recording must not burn 3 attempts).
  *
- * EGRESS: unlike the streaming proxy, this fetch has no client to fall back on —
- * it runs server-side, so the recording host must be reachable from this
- * service's own egress. That is NOT implied by the recording being playable in a browser:
- * the direct-recording rule (`recordingsArePublic`, see recording-url-resolver.ts) exists precisely
- * because a VoiceLink/Elision recording is reachable by an Indian end user and
- * historically was not reachable from our cloud. A blocked route surfaces here as
+ * EGRESS: this fetch runs server-side, as the playback proxy's does, so the
+ * recording host must be reachable from this service's own egress. That is NOT
+ * implied by the recording being playable in a browser: a VoiceLink/Elision recording
+ * is reachable by an Indian end user and historically was not always reachable from
+ * our cloud (playback once sent the browser to it for that reason; docs/security.md
+ * SEC81 ended that, so playback now shares this dependency). A blocked route surfaces here as
  * a TimeoutError or a network error, both of which default to **retryable**, so
  * the symptom is not "unreachable" — it is a dialer-analysis job that quietly
  * burns its whole retry budget and lands on `analysis_status='failed'`. If

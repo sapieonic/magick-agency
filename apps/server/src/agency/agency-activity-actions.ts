@@ -75,6 +75,7 @@ type CampaignScopedAuditAction = Exclude<
   | 'agency_softphone_settings.updated'
   // The account's call settings are account-wide too (docs/call-log.md §5).
   | 'agency_call_settings.updated'
+  | 'agency_call_settings.calling_window_updated'
   // The account's MagickVoice link is account-wide too (docs/integrations.md §2).
   | 'agency_integration.connected'
   | 'agency_integration.checked'
@@ -240,6 +241,7 @@ export const CAMPAIGN_ACTIVITY_ACTIONS = [
   { value: 'agency_call.analysis_retried', label: 'Call summary retried', group: 'Calls' },
   { value: 'agency_call.analysis_retried_bulk', label: 'Failed call summaries retried', group: 'Calls' },
   { value: 'agency_call.recording_played_by_agent', label: 'Agent played a call recording', group: 'Calls' },
+  { value: 'agency_call.recording_played', label: 'Call recording played or saved', group: 'Calls' },
   { value: 'agency_contacts.callback_fallback', label: 'Overdue callbacks returned to the pool', group: 'Staffing' },
   { value: 'agency_campaign_agent.assigned', label: 'Agent assigned', group: 'Staffing' },
   { value: 'agency_campaign_agent.unassigned', label: 'Agent unassigned', group: 'Staffing' },

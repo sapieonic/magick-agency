@@ -23,6 +23,7 @@ import {
   insertMembershipInvite,
 } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
+import { ensureTestMfaSealer, superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 
 // ── Mocks (must be before dynamic imports) ─────────────────────────────────
 
@@ -98,12 +99,8 @@ async function loginAndGetToken(
   email = ADMIN_EMAIL,
   password = ADMIN_PASSWORD,
 ): Promise<string> {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/super-admin/login',
-    payload: { email, password },
-  });
-  return res.json().token;
+  // Both sign-in steps (docs/security.md §3): password, then enrolment with a TOTP code.
+  return superAdminSessionToken(app, email, password);
 }
 
 // ── Test suite ─────────────────────────────────────────────────────────────
@@ -113,6 +110,7 @@ describe('super-admin routes (integration)', () => {
 
   beforeAll(() => {
     initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 });
+    ensureTestMfaSealer();
   });
 
   beforeEach(async () => {
@@ -145,7 +143,9 @@ describe('super-admin routes (integration)', () => {
   // ── POST /login ──────────────────────────────────────────────────────────
 
   describe('POST /super-admin/login', () => {
-    it('returns JWT for valid credentials', async () => {
+    // docs/security.md SEC44: a right password earns a five-minute MFA challenge, never a
+    // session (was: the session JWT itself). This admin has not enrolled, so the step is `enrol`.
+    it('returns an MFA challenge, not a session, for valid credentials', async () => {
       const res = await app.inject({
         method: 'POST',
         url: '/super-admin/login',
@@ -154,12 +154,11 @@ describe('super-admin routes (integration)', () => {
 
       expect(res.statusCode).toBe(200);
       const body = res.json();
-      expect(body.token).toBeDefined();
-      expect(typeof body.token).toBe('string');
-      expect(body.admin).toBeDefined();
-      expect(body.admin.email).toBe(ADMIN_EMAIL);
-      expect(body.admin.name).toBe(ADMIN_NAME);
-      expect(body.admin.id).toBe(adminId);
+      expect(body).toEqual({ mfa: 'enrol', challenge_token: expect.any(String), expires_in: 300 });
+      expect(body.token).toBeUndefined();
+      // The challenge is no session.
+      const me = await app.inject({ method: 'GET', url: '/super-admin/me', headers: { authorization: `Bearer ${body.challenge_token}` } });
+      expect(me.statusCode).toBe(401);
     });
 
     it('returns 401 for wrong password', async () => {
@@ -201,7 +200,9 @@ describe('super-admin routes (integration)', () => {
       expect(body.details).toBeDefined();
     });
 
-    it('returns 403 for inactive admin', async () => {
+    // SEC44: an inactive admin answers the same 401 as a wrong password (was 403 "Account is
+    // inactive", which told an attacker the address and password were right).
+    it('returns the uniform 401 for an inactive admin', async () => {
       const inactiveId = randomUUID();
       await insertSuperAdmin({
         id: inactiveId,
@@ -216,10 +217,8 @@ describe('super-admin routes (integration)', () => {
         payload: { email: 'inactive@test.com', password: 'InactivePass123!' },
       });
 
-      expect(res.statusCode).toBe(403);
-      const body = res.json();
-      expect(body.error).toBe('Forbidden');
-      expect(body.message).toBe('Account is inactive');
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: 'Unauthorized', message: 'Invalid credentials' });
     });
   });
 
@@ -510,14 +509,15 @@ describe('super-admin routes (integration)', () => {
       // Should not expose password_hash
       expect(body.admin.password_hash).toBeUndefined();
 
-      // Verify the new admin can log in
+      // Verify the new admin can log in: the password step passes, and they must enrol (SEC40)
       const loginRes = await app.inject({
         method: 'POST',
         url: '/super-admin/login',
         payload: { email: 'newadmin@test.com', password: 'NewAdminPass123!' },
       });
       expect(loginRes.statusCode).toBe(200);
-      expect(loginRes.json().token).toBeDefined();
+      expect(loginRes.json().mfa).toBe('enrol');
+      expect(body.admin.mfa_enabled).toBe(false);
     });
 
     it('returns 409 for duplicate email', async () => {
@@ -579,6 +579,12 @@ describe('super-admin routes (integration)', () => {
       expect(res.statusCode).toBe(200);
       const body = res.json();
       expect(body.success).toBe(true);
+      // SEC47: the change ended every session, this one's old token included; the answer carries
+      // this session's new token.
+      const old = await app.inject({ method: 'GET', url: '/super-admin/me', headers: { authorization: `Bearer ${token}` } });
+      expect(old.statusCode).toBe(401);
+      const fresh = await app.inject({ method: 'GET', url: '/super-admin/me', headers: { authorization: `Bearer ${body.token}` } });
+      expect(fresh.statusCode).toBe(200);
 
       // Verify old password no longer works
       const oldLoginRes = await app.inject({
@@ -595,10 +601,10 @@ describe('super-admin routes (integration)', () => {
         payload: { email: ADMIN_EMAIL, password: 'NewSecurePassword456!' },
       });
       expect(newLoginRes.statusCode).toBe(200);
-      expect(newLoginRes.json().token).toBeDefined();
+      expect(newLoginRes.json().mfa).toBe('verify');
     });
 
-    it('returns 401 for wrong current password', async () => {
+    it('returns 422 current_password_wrong for a wrong current password, not 401: the session goes on (SEC54)', async () => {
       const token = await loginAndGetToken(app);
 
       const res = await app.inject({
@@ -611,10 +617,13 @@ describe('super-admin routes (integration)', () => {
         },
       });
 
-      expect(res.statusCode).toBe(401);
+      expect(res.statusCode).toBe(422);
       const body = res.json();
-      expect(body.error).toBe('Unauthorized');
-      expect(body.message).toBe('Current password is incorrect');
+      expect(body).toEqual({ error: 'Unprocessable Entity', code: 'current_password_wrong', message: 'Your current password is wrong.' });
+
+      // The session was not ended by the wrong password: the same token still works.
+      const me = await app.inject({ method: 'GET', url: '/super-admin/me', headers: { authorization: `Bearer ${token}` } });
+      expect(me.statusCode).toBe(200);
     });
 
     it('returns 400 for new password shorter than 8 characters', async () => {
@@ -864,6 +873,68 @@ describe('super-admin routes (integration)', () => {
     });
   });
 
+  // ── DELETE /tenants/:id/memberships/:membershipId ────────────────────────
+
+  describe('DELETE /super-admin/tenants/:id/memberships/:membershipId (SEC33)', () => {
+    const revokedAt = async (userId: string): Promise<Date | null> =>
+      (await getTestPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [userId])).rows[0].sessions_revoked_at;
+
+    it('their last seat anywhere: the seat is revoked and their sign-ins with it', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant();
+      const owner = await insertUser();
+      await insertMembership({ user_id: owner.id, tenant_id: tenant.id, role: 'tenant_owner' });
+      const person = await insertUser();
+      const seat = await insertMembership({ user_id: person.id, tenant_id: tenant.id, role: 'agent' });
+
+      const res = await app.inject({
+        method: 'DELETE', url: `/super-admin/tenants/${tenant.id}/memberships/${seat.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json().membership).toMatchObject({ id: seat.id, status: 'revoked' });
+      expect(await revokedAt(person.id)).toBeInstanceOf(Date);
+      await auditWrites.drain();
+      const { rows } = await getTestPool().query(
+        `SELECT details FROM super_admin_audit_log WHERE action = 'revoke_membership' AND resource_id = $1`, [seat.id],
+      );
+      expect(rows[0].details).toMatchObject({ user_id: person.id, sessions_revoked: true });
+    });
+
+    it('a seat kept in another organisation keeps their sign-ins', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant();
+      const other = await insertTenant();
+      const person = await insertUser();
+      const seat = await insertMembership({ user_id: person.id, tenant_id: tenant.id, role: 'agent' });
+      await insertMembership({ user_id: person.id, tenant_id: other.id, role: 'agent' });
+
+      const res = await app.inject({
+        method: 'DELETE', url: `/super-admin/tenants/${tenant.id}/memberships/${seat.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await revokedAt(person.id)).toBeNull();
+    });
+
+    it('the last owner is still refused, and nothing is revoked', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant();
+      const owner = await insertUser();
+      const seat = await insertMembership({ user_id: owner.id, tenant_id: tenant.id, role: 'tenant_owner' });
+
+      const res = await app.inject({
+        method: 'DELETE', url: `/super-admin/tenants/${tenant.id}/memberships/${seat.id}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+
+      expect(res.statusCode).toBe(400);
+      expect(await revokedAt(owner.id)).toBeNull();
+    });
+  });
+
   // ── GET /tenants ─────────────────────────────────────────────────────────
 
   describe('GET /super-admin/tenants', () => {
@@ -983,7 +1054,7 @@ describe('super-admin routes (integration)', () => {
         url: '/super-admin/login',
         payload: { email: 'other@test.com', password: ADMIN_PASSWORD },
       });
-      expect(loginRes.statusCode).toBe(403); // inactive
+      expect(loginRes.statusCode).toBe(401); // inactive: the uniform failure (SEC44)
     });
 
     it('returns 400 when trying to remove yourself', async () => {

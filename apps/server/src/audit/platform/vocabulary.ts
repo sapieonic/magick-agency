@@ -177,6 +177,7 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_contact.agent_dialed', label: 'Agent called one of their contacts', group: 'Calls', product: 'agency' },
   { value: 'dnc_entry.created', label: 'Number marked do-not-call', group: 'Calls', product: 'agency' },
   { value: 'dnc_entry.deleted', label: 'Do Not Call entry removed', group: 'Calls', product: 'agency' },
+  { value: 'customer_data.erased', label: 'Customer data erased', group: 'Calls', product: 'agency' },
   // The soft phone (docs/softphone.md §6). "Soft-phone call" in every label: on this
   // tenant-wide screen a bare "Call placed" would read as a campaign dial.
   { value: 'agency_manual_call.placed', label: 'Soft-phone call placed', group: 'Calls', product: 'agency' },
@@ -187,6 +188,7 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_manual_call.dnc_marked', label: 'Soft-phone number marked do-not-call', group: 'Calls', product: 'agency' },
   { value: 'agency_softphone_settings.updated', label: 'Soft-phone settings changed', group: 'Calls', product: 'agency' },
   { value: 'agency_call_settings.updated', label: 'Call settings changed', group: 'Calls', product: 'agency' },
+  { value: 'agency_call_settings.calling_window_updated', label: 'Calling hours for calls with no campaign changed', group: 'Calls', product: 'agency' },
   { value: 'agency_customer_history.searched', label: 'Customer history searched', group: 'Calls', product: 'agency' },
   { value: 'agency_customer_history.exported', label: 'Customer history exported', group: 'Calls', product: 'agency' },
 
@@ -224,6 +226,7 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'agency_call.analysis_retried', label: 'Call summary retried', group: 'Calls', product: 'agency' },
   { value: 'agency_call.analysis_retried_bulk', label: 'Failed call summaries retried', group: 'Calls', product: 'agency' },
   { value: 'agency_call.recording_played_by_agent', label: 'Agent played a call recording', group: 'Calls', product: 'agency' },
+  { value: 'agency_call.recording_played', label: 'Call recording played or saved', group: 'Calls', product: 'agency' },
   { value: 'agency_coaching_plan.created', label: 'Coaching plan started', group: 'Team', product: 'agency' },
   { value: 'agency_coaching_plan.reviewed', label: 'Coaching plan reviewed', group: 'Team', product: 'agency' },
   { value: 'agency_coaching_plan.completed', label: 'Coaching plan completed', group: 'Team', product: 'agency' },
@@ -282,9 +285,16 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'account.renamed', label: 'Account renamed', group: 'Team', product: 'platform' },
   // "Member's accounts", so it is not read as the organisation's hold below.
   { value: 'user.access_changed', label: "Member's accounts changed", group: 'Team', product: 'platform' },
+  { value: 'user.membership_removed', label: 'Member removed', group: 'Team', product: 'platform' },
+  { value: 'user.role_changed', label: "Member's role changed", group: 'Team', product: 'platform' },
+  { value: 'user.signed_out_everywhere', label: 'Member signed out everywhere', group: 'Team', product: 'platform' },
   { value: 'phone_number.accounts_changed', label: "Number's accounts changed", group: 'Team', product: 'platform' },
   // Under Team, with the account: the hold is on the whole organisation (docs/tenant-access.md).
   { value: 'tenant.access_changed', label: 'Account access changed', group: 'Team', product: 'platform' },
+  // Where calls may go (docs/security.md SEC16), under Calls: a call refused for its destination,
+  // and the first call to a new country.
+  { value: 'dialling.destination_refused', label: 'Call refused: country or number range not allowed', group: 'Calls', product: 'platform' },
+  { value: 'dialling.first_foreign_destination', label: 'First call to a new country', group: 'Calls', product: 'platform' },
 ] as const satisfies readonly AuditActionOption[];
 
 /**

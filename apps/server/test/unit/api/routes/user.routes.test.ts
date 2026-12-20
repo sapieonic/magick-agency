@@ -37,14 +37,21 @@ const mocks = vi.hoisted(() => ({
     // customer route can put an owner back, since both role schemas exclude
     // `tenant_owner`. Same principle as the `findById` note above: with only
     // the guarded methods present, a route that reverts to the racy pair calls
-    // `undefined` and every case below fails loudly.
+    // `undefined` and every case below fails loudly. Remove revokes every seat in the caller's
+    // reach in one guarded transaction (SEC25), so the single-seat remove is not here either.
     updateRoleGuardingLastOwner: vi.fn(),
-    removeGuardingLastOwner: vi.fn(),
+    revokeSeatsGuardingLastOwner: vi.fn(),
+    // SEC34: the organisations a signed-out person holds a seat in, for the subscribers.
+    findAllByUserId: vi.fn(async (_userId: string): Promise<unknown[]> => []),
+    // SEC22a: whether the person holds a seat the caller does not manage.
+    hasActiveSeatOutside: vi.fn(async (_userId: string, _tenantId: string, _accountId: string | null, _client?: unknown) => false),
   },
   userRepository: {
     findByProvenEmail: vi.fn(),
     resolveByProvenEmail: vi.fn(),
     create: vi.fn(),
+    findById: vi.fn(),
+    revokeSessions: vi.fn(),
   },
   accountRepository: {
     findByIdInTenant: vi.fn(),
@@ -53,10 +60,26 @@ const mocks = vi.hoisted(() => ({
     del: vi.fn().mockResolvedValue(undefined),
   },
   revokeListens: vi.fn(async () => {}),
+  // SEC28: what the membership cache drop reports (true unless a case says Redis failed).
+  revocation: { cleared: true },
+  // SEC21: the cached user row's drop after a revocation of the person's sign-ins.
+  invalidateUserCache: vi.fn(async () => true),
+  auditLog: vi.fn(),
+  // SEC34: the sign-out's audit row, on the revocation's transaction (the client it was given).
+  auditLogInTx: vi.fn(async (_client: unknown, _event: unknown) => {}),
+  tx: { client: { query: async () => ({ rows: [] }) } },
 }));
 
 vi.mock('../../../../src/auth/session.middleware.js', () => ({
   sessionMiddleware: async () => {},
+  invalidateUserCacheForRevocation: mocks.invalidateUserCache,
+}));
+vi.mock('../../../../src/audit/platform/audit-logger.js', () => ({
+  platformAuditLogger: { log: mocks.auditLog, logInTransaction: mocks.auditLogInTx },
+}));
+vi.mock('@magick-agency/db', () => ({ getPool: () => ({}) }));
+vi.mock('@magick-agency/db/utils/transaction', () => ({
+  withTransaction: async (fn: (client: unknown) => Promise<unknown>) => fn(mocks.tx.client),
 }));
 vi.mock('../../../../src/api/middleware/tenant-context.middleware.js', () => ({
   tenantContextMiddleware: async () => {},
@@ -79,7 +102,10 @@ vi.mock('../../../../src/cache/redis-cache.js', () => ({
   // Q5: revocation deletes go through `delForRevocation` (retried, reports
   // failure); this double forwards to the `del` mock and reports success, so the assertions on
   // `del` still observe the key.
-  redisCache: { ...mocks.redisCache, delForRevocation: async (...k: string[]) => { await mocks.redisCache.del(...k); return true; } },
+  redisCache: {
+    ...mocks.redisCache,
+    delForRevocation: async (...k: string[]) => { await mocks.redisCache.del(...k); return mocks.revocation.cleared; },
+  },
 }));
 
 import Fastify from 'fastify';
@@ -301,7 +327,7 @@ describe('user.routes — POST /invite account-scope enforcement (sibling-accoun
     // `canManageRole` only compares ROLES, so without this check an
     // account-scoped `account_admin` could hand out a membership that
     // reaches every account in the tenant, wider than their own authority.
-    const app = await buildApp('account_admin', ACCOUNT_OWN_TENANT);
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
 
     const res = await app.inject({
       method: 'POST',
@@ -314,7 +340,7 @@ describe('user.routes — POST /invite account-scope enforcement (sibling-accoun
   });
 
   it('refuses (403) an account-scoped account_admin naming a SIBLING account', async () => {
-    const app = await buildApp('account_admin', ACCOUNT_OWN_TENANT);
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
 
     const res = await app.inject({
       method: 'POST',
@@ -327,7 +353,7 @@ describe('user.routes — POST /invite account-scope enforcement (sibling-accoun
   });
 
   it('allows an account-scoped account_admin naming their OWN account', async () => {
-    const app = await buildApp('account_admin', ACCOUNT_OWN_TENANT);
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
 
     const res = await app.inject({
       method: 'POST',
@@ -595,6 +621,11 @@ describe('user.routes — POST /invite reactivates a leftover membership', () =>
 const TARGET_USER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const TARGET_MEMBERSHIP = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
+/** What `revokeSeatsGuardingLastOwner` answers for a removal that went through (SEC25). */
+function removedSeats(seats: Array<Record<string, unknown>> = [], sessionsRevoked: Record<string, unknown> | null = null) {
+  return { ok: true, value: { removed: seats, sessionsRevoked } };
+}
+
 function targetMembership(role: string) {
   return {
     id: TARGET_MEMBERSHIP,
@@ -663,7 +694,7 @@ describe('user.routes — PUT /:id/role current-role check', () => {
     // The role read for the RBAC check is passed back in as the expected role,
     // so the write is a compare-and-swap rather than a blind UPDATE.
     expect(mocks.membershipRepository.updateRoleGuardingLastOwner)
-      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_admin', 'operator');
+      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_admin', 'operator', expect.any(Function));
   });
 
   it('lets a tenant_owner demote a co-owner when another owner remains', async () => {
@@ -680,7 +711,7 @@ describe('user.routes — PUT /:id/role current-role check', () => {
 
     expect(res.statusCode).toBe(200);
     expect(mocks.membershipRepository.updateRoleGuardingLastOwner)
-      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_owner', 'tenant_admin');
+      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_owner', 'tenant_admin', expect.any(Function));
   });
 
   it('refuses demoting the last tenant_owner', async () => {
@@ -736,7 +767,10 @@ describe('user.routes — DELETE /:id/membership current-role check', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.redisCache.del.mockResolvedValue(undefined);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: true });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removedSeats());
+    mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([]);
+    mocks.revocation.cleared = true;
+    mocks.invalidateUserCache.mockResolvedValue(true);
   });
 
   it('refuses a tenant_admin removing a tenant_owner even when another owner remains', async () => {
@@ -750,7 +784,7 @@ describe('user.routes — DELETE /:id/membership current-role check', () => {
 
     expect(res.statusCode).toBe(403);
     expect(res.json().message).toMatch(/equal to or above your own/);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   });
 
   it('refuses a tenant_admin removing a peer tenant_admin', async () => {
@@ -763,7 +797,7 @@ describe('user.routes — DELETE /:id/membership current-role check', () => {
     });
 
     expect(res.statusCode).toBe(403);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   });
 
   it('lets a tenant_owner remove a tenant_admin', async () => {
@@ -780,8 +814,8 @@ describe('user.routes — DELETE /:id/membership current-role check', () => {
     expect(res.statusCode).toBe(200);
     expect(mocks.revokeListens).toHaveBeenCalledWith(TENANT, TARGET_USER, 'revoked');
     await release();
-    expect(mocks.membershipRepository.removeGuardingLastOwner)
-      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_admin');
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner)
+      .toHaveBeenCalledWith(TENANT, TARGET_USER, [{ id: TARGET_MEMBERSHIP, role: 'tenant_admin' }], expect.any(Function));
   });
 
   it('lets a tenant_owner remove a co-owner when another owner remains', async () => {
@@ -794,13 +828,13 @@ describe('user.routes — DELETE /:id/membership current-role check', () => {
     });
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.membershipRepository.removeGuardingLastOwner)
-      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_owner');
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner)
+      .toHaveBeenCalledWith(TENANT, TARGET_USER, [{ id: TARGET_MEMBERSHIP, role: 'tenant_owner' }], expect.any(Function));
   });
 
   it('refuses removing the last tenant_owner', async () => {
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([targetMembership('tenant_owner')]);
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'last_owner' });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'last_owner' });
 
     const app = await buildApp('tenant_owner');
     const res = await app.inject({
@@ -868,7 +902,7 @@ describe('user.routes — a target holding more than one membership', () => {
 
       expect(res.statusCode).toBe(200);
       expect(mocks.membershipRepository.updateRoleGuardingLastOwner)
-        .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_admin', 'viewer');
+        .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'tenant_admin', 'viewer', expect.any(Function));
     });
   }
 });
@@ -905,7 +939,10 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
     mocks.redisCache.del.mockResolvedValue(undefined);
     mocks.membershipRepository.updateRoleGuardingLastOwner
       .mockResolvedValue({ ok: true, value: targetMembership('viewer') });
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: true });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removedSeats());
+    mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([]);
+    mocks.revocation.cleared = true;
+    mocks.invalidateUserCache.mockResolvedValue(true);
   });
 
   it('PUT /:id/role — 404s an account-scoped caller against a TENANT-WIDE target', async () => {
@@ -954,7 +991,7 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
 
     expect(res.statusCode).toBe(200);
     expect(mocks.membershipRepository.updateRoleGuardingLastOwner)
-      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'operator', 'viewer');
+      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'operator', 'viewer', expect.any(Function));
   });
 
   it('PUT /:id/role — a TENANT-WIDE caller is unaffected — may manage any target', async () => {
@@ -994,7 +1031,7 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
       // caller who plainly had a manageable row in their own account.
       expect(res.statusCode).toBe(200);
       expect(mocks.membershipRepository.updateRoleGuardingLastOwner)
-        .toHaveBeenCalledWith(IN_SCOPE_MEMBERSHIP, TENANT, 'operator', 'viewer');
+        .toHaveBeenCalledWith(IN_SCOPE_MEMBERSHIP, TENANT, 'operator', 'viewer', expect.any(Function));
     });
   }
 
@@ -1005,7 +1042,7 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
     expect(res.statusCode).toBe(404);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   });
 
   it('DELETE /:id/membership — 404s an account-scoped caller against a SIBLING account\'s target', async () => {
@@ -1017,7 +1054,7 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
     expect(res.statusCode).toBe(404);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   });
 
   it('DELETE /:id/membership — allows an account-scoped caller against their OWN account\'s target', async () => {
@@ -1029,8 +1066,8 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.membershipRepository.removeGuardingLastOwner)
-      .toHaveBeenCalledWith(TARGET_MEMBERSHIP, TENANT, 'operator');
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner)
+      .toHaveBeenCalledWith(TENANT, TARGET_USER, [{ id: TARGET_MEMBERSHIP, role: 'operator' }], expect.any(Function));
   });
 
   it('DELETE /:id/membership — a TENANT-WIDE caller is unaffected — may manage any target', async () => {
@@ -1040,7 +1077,7 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalled();
   });
 
   it('DELETE /:id/membership — removes the IN-SCOPE row even when a STRONGER sibling-account row outranks it', async () => {
@@ -1052,7 +1089,291 @@ describe('user.routes — PUT /:id/role and DELETE /:id/membership account-scope
     const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.membershipRepository.removeGuardingLastOwner)
-      .toHaveBeenCalledWith(IN_SCOPE_MEMBERSHIP, TENANT, 'operator');
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner)
+      .toHaveBeenCalledWith(TENANT, TARGET_USER, [{ id: IN_SCOPE_MEMBERSHIP, role: 'operator' }], expect.any(Function));
+  });
+});
+
+/**
+ * SEC25, SEC26, SEC28: Remove takes away every seat the caller can see, in one guarded write,
+ * and never answers 2xx while a cache still grants the access it took away.
+ */
+describe('user.routes — DELETE /:id/membership removes every seat in reach (SEC25, SEC26, SEC28)', () => {
+  const ACCOUNT_SEAT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const SIBLING_SEAT = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const orgSeat = (role: string) => targetMembership(role);
+  const accountSeat = (role: string) => ({ ...targetMembership(role), id: ACCOUNT_SEAT, account_id: ACCOUNT_OWN_TENANT });
+  const siblingSeat = (role: string) => ({ ...targetMembership(role), id: SIBLING_SEAT, account_id: ACCOUNT_OTHER_TENANT });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.redisCache.del.mockResolvedValue(undefined);
+    mocks.revocation.cleared = true;
+    mocks.invalidateUserCache.mockResolvedValue(true);
+    mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([]);
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockImplementation(
+      async (_t: string, _u: string, expected: Array<{ id: string; role: string }>) =>
+        removedSeats(expected.map((e) => ({ ...targetMembership(e.role), id: e.id }))),
+    );
+  });
+
+  it('an organisation-wide caller removes the organisation seat AND every account seat, in one call', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      orgSeat('viewer'), accountSeat('agent'), siblingSeat('operator'),
+    ]);
+
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ message: 'Membership removed', removed: 3 });
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalledTimes(1);
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalledWith(
+      TENANT,
+      TARGET_USER,
+      [
+        { id: TARGET_MEMBERSHIP, role: 'viewer' },
+        { id: ACCOUNT_SEAT, role: 'agent' },
+        { id: SIBLING_SEAT, role: 'operator' },
+      ],
+      expect.any(Function),
+    );
+  });
+
+  it('refuses the whole removal (403) when any one seat is at or above the caller, removing nothing', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([orgSeat('viewer'), siblingSeat('tenant_admin')]);
+
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toMatch(/equal to or above your own/);
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.redisCache.del).not.toHaveBeenCalled();
+  });
+
+  it('an account-scoped caller removes only the seat in their own account (SEC26)', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([accountSeat('agent'), siblingSeat('operator')]);
+
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ message: 'Membership removed', removed: 1 });
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalledWith(
+      TENANT, TARGET_USER, [{ id: ACCOUNT_SEAT, role: 'agent' }], expect.any(Function),
+    );
+  });
+
+  it('409s when a seat\u2019s role moved between the check and the write', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([orgSeat('viewer')]);
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'role_changed' });
+
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(409);
+    expect(mocks.redisCache.del).not.toHaveBeenCalled();
+  });
+
+  it('404s a non-uuid id at the edge, before any read', async () => {
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: '/users/not-a-uuid/membership' });
+
+    expect(res.statusCode).toBe(404);
+    expect(mocks.membershipRepository.findByUserAndTenant).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 (not 200) when the cached membership could not be dropped (SEC28)', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([orgSeat('viewer')]);
+    mocks.revocation.cleared = false;
+
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(503);
+    // The removal itself committed: the retry below finishes the job.
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalledTimes(1);
+  });
+
+  it('a removal that revoked the person\u2019s sign-ins drops their cached user row too; its failure is a 503', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([orgSeat('viewer')]);
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue(removedSeats(
+      [orgSeat('viewer')],
+      { id: TARGET_USER, firebase_uid: 'fb-target', sessions_revoked_at: new Date() },
+    ));
+
+    const app = await buildApp('tenant_admin');
+    const ok = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+    expect(ok.statusCode).toBe(200);
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith(TARGET_USER, 'fb-target');
+
+    mocks.invalidateUserCache.mockResolvedValue(false);
+    const failed = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+    expect(failed.statusCode).toBe(503);
+  });
+
+  it('the retry after a 503 drops the caches again and answers 200 already_removed', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([]);
+    mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([{ ...orgSeat('viewer'), status: 'revoked' }]);
+    mocks.userRepository.findById.mockResolvedValue({ id: TARGET_USER, firebase_uid: 'fb-target' });
+
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ message: 'Membership removed', removed: 0, already_removed: true });
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.redisCache.del).toHaveBeenCalled();
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith(TARGET_USER, 'fb-target');
+  });
+
+  it('the retry path is still a 404 for a revoked seat the caller could not have removed', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([]);
+    mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([{ ...orgSeat('tenant_owner'), status: 'revoked' }]);
+
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(404);
+    expect(mocks.redisCache.del).not.toHaveBeenCalled();
+  });
+
+  it('the retry path is a 404 for a revoked seat outside an account-scoped caller\u2019s account', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([]);
+    mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([{ ...siblingSeat('viewer'), status: 'revoked' }]);
+
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
+    const res = await app.inject({ method: 'DELETE', url: `/users/${TARGET_USER}/membership` });
+
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+/** SEC22: an admin signs a person they manage out of every device. */
+describe('user.routes — POST /:id/sign-out-everywhere (SEC22)', () => {
+  const REVOKED_AT = new Date('2026-12-01T10:00:00.000Z');
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.invalidateUserCache.mockResolvedValue(true);
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([targetMembership('agent')]);
+    mocks.userRepository.revokeSessions.mockResolvedValue({ id: TARGET_USER, firebase_uid: 'fb-target', sessions_revoked_at: REVOKED_AT });
+    mocks.membershipRepository.findAllByUserId.mockResolvedValue([]);
+    mocks.membershipRepository.hasActiveSeatOutside.mockResolvedValue(false);
+    mocks.auditLogInTx.mockResolvedValue(undefined);
+    mocks.revokeListens.mockImplementation(async () => {});
+  });
+
+  it('revokes the person\u2019s sign-ins, audits it in the same transaction, drops their cached user row and answers the instant', async () => {
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ signed_out_at: REVOKED_AT.toISOString() });
+    expect(mocks.userRepository.revokeSessions).toHaveBeenCalledWith(TARGET_USER, mocks.tx.client);
+    expect(mocks.invalidateUserCache).toHaveBeenCalledWith(TARGET_USER, 'fb-target');
+    // SEC34: on the revocation's own client, never the buffer; with the caller's organisation and account.
+    expect(mocks.auditLog).not.toHaveBeenCalled();
+    expect(mocks.auditLogInTx).toHaveBeenCalledWith(mocks.tx.client, expect.objectContaining({
+      tenant_id: TENANT, action: 'user.signed_out_everywhere', resource_type: 'membership', resource_id: TARGET_USER,
+      details: {
+        user_id: TARGET_USER, signed_out_at: REVOKED_AT.toISOString(), actor_tenant_id: TENANT, actor_account_id: null,
+      },
+    }));
+  });
+
+  it('a failed audit row fails the request before anything else: no cache dropped, nobody told (SEC34)', async () => {
+    mocks.auditLogInTx.mockRejectedValueOnce(new Error('audit insert failed'));
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(500);
+    expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.findAllByUserId).not.toHaveBeenCalled();
+  });
+
+  it('tells the subscribers once for each organisation the person holds a seat in, so their stations and listens end (SEC34)', async () => {
+    mocks.membershipRepository.findAllByUserId.mockResolvedValue([
+      { ...targetMembership('agent'), tenant_id: TENANT },
+      { ...targetMembership('agent'), tenant_id: TENANT, account_id: ACCOUNT_OWN_TENANT },
+    ]);
+    const app = await buildApp('tenant_admin');
+    expect((await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` })).statusCode).toBe(200);
+    await membershipNotificationsSettled();
+
+    expect((mocks.revokeListens.mock.calls as unknown as unknown[][]).map((c) => [c[0], c[1], c[2]])).toEqual([
+      [TENANT, TARGET_USER, 'revoked'],
+    ]);
+  });
+
+  it('refuses 403 seats_outside_reach a person who also holds a seat the caller does not manage, revoking nothing (SEC22a)', async () => {
+    mocks.membershipRepository.hasActiveSeatOutside.mockResolvedValue(true);
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({
+      error: 'Forbidden',
+      code: 'seats_outside_reach',
+      message: 'This person also works in an organisation or account that you do not manage, so you cannot sign them out of all devices. They can sign themselves out of all devices from their profile menu.',
+    });
+    // Asked on the revocation's own transaction, for the caller's organisation (organisation-wide).
+    expect(mocks.membershipRepository.hasActiveSeatOutside).toHaveBeenCalledWith(TARGET_USER, TENANT, null, mocks.tx.client);
+    expect(mocks.userRepository.revokeSessions).not.toHaveBeenCalled();
+    expect(mocks.auditLogInTx).not.toHaveBeenCalled();
+    expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+    await membershipNotificationsSettled();
+    expect(mocks.revokeListens).not.toHaveBeenCalled();
+  });
+
+  it('an account-scoped caller\u2019s reach is their account: the check is asked for it (SEC22a)', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { ...targetMembership('agent'), account_id: ACCOUNT_OWN_TENANT },
+    ]);
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
+    expect((await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` })).statusCode).toBe(200);
+    expect(mocks.membershipRepository.hasActiveSeatOutside).toHaveBeenCalledWith(TARGET_USER, TENANT, ACCOUNT_OWN_TENANT, mocks.tx.client);
+  });
+
+  it('refuses a person at or above the caller (403), revoking nothing', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([targetMembership('tenant_admin')]);
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(403);
+    expect(mocks.userRepository.revokeSessions).not.toHaveBeenCalled();
+  });
+
+  it('refuses the caller themselves (403): their own is POST /auth/sign-out-everywhere', async () => {
+    const app = Fastify({ logger: false });
+    app.addHook('onRequest', async (request: any) => {
+      request.user = { id: TARGET_USER };
+      request.tenantId = TENANT;
+      request.membership = { role: 'tenant_owner' };
+    });
+    await app.register(userRoutes, { prefix: '/users' });
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(403);
+    expect(mocks.userRepository.revokeSessions).not.toHaveBeenCalled();
+  });
+
+  it('404s a person with no seat in an account-scoped caller\u2019s account, and a non-uuid id', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { ...targetMembership('agent'), account_id: ACCOUNT_OTHER_TENANT },
+    ]);
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
+    expect((await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: '/users/nope/sign-out-everywhere' })).statusCode).toBe(404);
+    expect(mocks.userRepository.revokeSessions).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when the cached user row could not be dropped', async () => {
+    mocks.invalidateUserCache.mockResolvedValue(false);
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(503);
   });
 });

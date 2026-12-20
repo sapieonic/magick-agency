@@ -93,7 +93,7 @@ vi.mock('../../analytics/events', () => ({
   trackEmailVerificationRequired: mocks.trackEmailVerificationRequired,
 }));
 
-import { SESSION_EXPIRED_MESSAGE } from '../../utils/session';
+import { SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE } from '../../utils/session';
 import { ApiError } from '../../api/client';
 import AgencyLoginPage from '../../pages/agency/AgencyLoginPage';
 
@@ -340,6 +340,20 @@ describe('the session-expiry notice', () => {
     renderAt('/agency/login?session=expired');
 
     expect(screen.getByRole('alert').textContent).toBe(SESSION_EXPIRED_MESSAGE);
+  });
+
+  it('says "signed out", not "expired", after a sign-in the server ended on purpose (SEC21)', () => {
+    renderAt('/agency/login?session=signed_out');
+
+    expect(screen.getByRole('alert').textContent).toBe(SESSION_SIGNED_OUT_MESSAGE);
+    expect(SESSION_SIGNED_OUT_MESSAGE).toBe('You have been signed out. Please sign in again.');
+  });
+
+  it('says the sign-in is too old, not that it expired after 6 hours, after session_too_old (SEC33)', () => {
+    renderAt('/agency/login?session=too_old');
+
+    expect(screen.getByRole('alert').textContent).toBe(SESSION_TOO_OLD_MESSAGE);
+    expect(SESSION_TOO_OLD_MESSAGE).not.toMatch(/6 hours/);
   });
 
   it('shows no alert on an ordinary cold open', () => {

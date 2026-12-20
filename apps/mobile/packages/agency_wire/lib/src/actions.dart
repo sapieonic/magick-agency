@@ -245,8 +245,9 @@ final class NotesResponse {
   int get hashCode => Object.hash(attemptId, notes, updatedAt);
 }
 
-/// `POST .../dnc`: mark the contact on the line as Do Not Call **for this
-/// campaign**. The scope is always sent explicitly as `campaign`: the agent
+/// `POST .../dnc`: mark the contact on the line as Do Not Call **for every
+/// campaign of this account** (SEC5, docs/security.md §1.1; supersedes B8's
+/// campaign scope). The scope is always sent explicitly as `account`: the agent
 /// role cannot escalate to `tenant`, and an explicit scope keeps the request
 /// self-describing in logs.
 ///
@@ -261,7 +262,7 @@ final class DncRequest {
   /// Also disposition the attempt in the same call (a catalog code).
   final String? dispositionCode;
 
-  DncScope get scope => DncScope.campaign;
+  DncScope get scope => DncScope.account;
 
   Map<String, Object?> toJson() {
     final json = <String, Object?>{'scope': scope.wire};

@@ -34,6 +34,7 @@ const { agencyManualCallRepository: repo, agencyAttemptRepository } = await impo
   '../../../src/db/repositories/agency.repository.js'
 );
 const { withTransaction } = await import('@magick-agency/db/utils/transaction');
+const { auditManualCallOverrides } = await import('../../../src/agency/softphone/softphone-audit.js');
 const { SOFTPHONE_OUTCOME_LAPSE_MS } = await import('@magick-agency/contracts/agency');
 
 const TENANT = DEFAULTS.tenantId;
@@ -172,6 +173,79 @@ describe('AgencyManualCallRepository (integration)', () => {
       expect(results.filter((r) => r.ok)).toHaveLength(1);
       const { rows } = await getTestPool().query('SELECT id FROM agency_manual_calls WHERE session_id = $1', [session.id]);
       expect(rows).toHaveLength(1);
+    });
+  });
+
+  // ── the DNC override cap (SEC3) ───────────────────────────────────────────
+
+  describe('lockAndCountDncOverrides (SEC3)', () => {
+    const DAY = 24 * 60 * MIN;
+
+    /**
+     * An override as `placeCall` leaves it: the call row and its `dnc_overridden` audit row (SEC104),
+     * which is what the cap counts (a customer's erasure deletes the call row, not the audit row).
+     */
+    async function override(session: Session, createdAt = new Date(), action = 'agency_manual_call.dnc_overridden'): Promise<void> {
+      const call = await insertManualCall(session, {
+        state: 'ended', ended_at: createdAt, settled_at: createdAt, created_at: createdAt,
+        dnc_override_entry_id: randomUUID(), dnc_override_note: 'The customer asked for it.',
+      });
+      await getTestPool().query(
+        `INSERT INTO platform_audit_log (tenant_id, account_id, user_id, actor_type, action, resource_type, resource_id, details, created_at)
+         VALUES ($1, $2, $3, 'human', $4, 'agency_manual_call', $5, '{}', $6)`,
+        [session.tenant_id, session.account_id, session.agent_user_id, action, call.id, createdAt]);
+    }
+
+    it('counts only this person\'s overrides in this account since the given instant, by their audit rows', async () => {
+      const agent = randomUUID();
+      const session = await insertSoftphoneSession({ agent_user_id: agent }) as Session;
+      await override(session, new Date(Date.now() - 60 * MIN));
+      await override(session, new Date(Date.now() - 2 * MIN));
+      await override(session, new Date(Date.now() - DAY - MIN));
+      await insertManualCall(session, { state: 'ended', ended_at: new Date(), settled_at: new Date() }); // no override
+      await override(session, new Date(), 'agency_manual_call.hours_overridden'); // another override's row
+      const colleague = await insertSoftphoneSession() as Session;
+      await override(colleague);
+      const elsewhere = await insertSoftphoneSession({ account_id: OTHER_ACCOUNT, agent_user_id: agent, left_at: new Date() }) as Session;
+      await override(elsewhere);
+
+      const since = new Date(Date.now() - DAY);
+      const count = () => withTransaction((client) => repo.lockAndCountDncOverrides({ ...SCOPE, agentUserId: agent, since }, { client }), { pool: getTestPool() });
+      expect(await count()).toBe(2);
+      // The call rows gone (a customer's erasure deletes them, SEC3): the overrides still count.
+      await getTestPool().query('DELETE FROM agency_manual_calls WHERE agent_user_id = $1', [agent]);
+      expect(await count()).toBe(2);
+    });
+
+    it('under concurrency the cap holds: six racing override dials by one person with four used, exactly one more lands', async () => {
+      // FALSIFIED: without the advisory lock every racer counts 4 and inserts, and this reds.
+      const agent = randomUUID();
+      const old = await insertSoftphoneSession({ agent_user_id: agent }) as Session;
+      for (let i = 0; i < 4; i++) await override(old);
+      // One live session per person per tenant (uq_agency_agent_live_tenant): the racers stand on
+      // rows that have left, which `create` does not read; the lock is per person, not per session.
+      const sessions = await Promise.all(Array.from({ length: 6 }, () => insertSoftphoneSession({ agent_user_id: agent, left_at: new Date() })));
+      const since = new Date(Date.now() - DAY);
+      const placed = await Promise.all(sessions.map((session) => withTransaction(async (client) => {
+        const used = await repo.lockAndCountDncOverrides({ ...SCOPE, agentUserId: agent, since }, { client });
+        if (used >= 5) return false;
+        await client.query('SELECT pg_sleep(0.05)'); // widen the window a missing lock would lose
+        const dncOverride = { note: 'The customer asked us to call today.', entryId: randomUUID(), by: 'supervisor' as const };
+        const created = await repo.create(createInput(session as Session, { dncOverride }), { client });
+        if (!created.ok) return false;
+        // As `placeCall`: the override's audit row in the dial's transaction (SEC104).
+        await auditManualCallOverrides(client, {
+          ...SCOPE, userId: agent, callId: created.call.id, campaignId: null, dncOverride, hoursOverrideNote: null,
+        });
+        return true;
+      }, { pool: getTestPool() })));
+      expect(placed.filter(Boolean)).toHaveLength(1);
+      const { rows } = await getTestPool().query(
+        'SELECT count(*)::int AS n FROM agency_manual_calls WHERE agent_user_id = $1 AND dnc_override_entry_id IS NOT NULL', [agent]);
+      expect(rows[0].n).toBe(5);
+      const { rows: audited } = await getTestPool().query(
+        `SELECT count(*)::int AS n FROM platform_audit_log WHERE user_id = $1 AND action = 'agency_manual_call.dnc_overridden'`, [agent]);
+      expect(audited[0].n).toBe(5);
     });
   });
 

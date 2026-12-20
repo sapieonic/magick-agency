@@ -6,10 +6,11 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { superAdminRepository } from '@magick-agency/db/repositories/super-admin.repository';
 import { superAdminAuditRepository } from '@magick-agency/db/repositories/super-admin-audit.repository';
-import { recordSuperAdminAudit } from '../../../audit/super-admin-audit.js';
+import { writeSuperAdminAudit } from '../../../audit/super-admin-audit.js';
 import { createChildLogger } from '@magick-agency/observability';
 import {
   createSuperAdminSchema,
+  resetAdminMfaSchema,
   resetAdminPasswordSchema,
   superAdminAuditQuerySchema,
 } from '../../validators/super-admin.validator.js';
@@ -17,6 +18,9 @@ import { parseOr400 } from '../helpers/parse-or-400.js';
 import { BCRYPT_ROUNDS } from './account.js';
 
 const log = createChildLogger({ component: 'super-admin-routes' });
+
+/** `:id` is a UUID column: anything else is not an admin (never a `22P02`). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Registered by `superAdminRoutes` inside its authenticated scope (`authApp`, the one
@@ -47,7 +51,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     });
 
     log.info({ adminId: admin.id, email }, 'Super admin created new admin');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'create_admin', resource_type: 'super_admin', resource_id: admin.id,
       details: { email, name },
@@ -89,7 +93,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     await superAdminRepository.deactivate(id);
 
     log.info({ adminId: id, removedBy: request.superAdmin!.id }, 'Super admin removed another admin');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'remove_admin', resource_type: 'super_admin', resource_id: id,
       details: { email: target.email, name: target.name },
@@ -125,7 +129,7 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     }
 
     log.info({ adminId: id, reactivatedBy: request.superAdmin!.id }, 'Super admin reactivated another admin');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'reactivate_admin', resource_type: 'super_admin', resource_id: id,
       details: { email: target.email, name: target.name },
@@ -175,10 +179,56 @@ export async function registerSuperAdminAdminRoutes(authApp: FastifyInstance): P
     await superAdminRepository.updatePasswordHash(id, newHash);
 
     log.info({ adminId: id, resetBy: request.superAdmin!.id }, 'Super admin reset another admin password');
-    void recordSuperAdminAudit({
+    await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
       action: 'reset_admin_password', resource_type: 'super_admin', resource_id: id,
       details: { email: target.email },
+    });
+
+    return reply.send({ success: true });
+  });
+
+  /**
+   * POST /super-admin/admins/:id/mfa/reset
+   * Clear ANOTHER admin's two-step sign-in (docs/security.md SEC46): their secret, enrolment and
+   * recovery codes go and every session of theirs ends; they set it up again at their next
+   * sign-in. Requires the acting admin's own password (re-auth, 422 when wrong, as the password
+   * reset). Not yourself, not the system admin: those go through the CLI break-glass
+   * (`create-super-admin --reset-mfa`).
+   */
+  authApp.post('/admins/:id/mfa/reset', async (request: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply) => {
+    const parsed = parseOr400(resetAdminMfaSchema, request.body, reply, 'platform');
+    if (!parsed) return reply;
+
+    const { id } = request.params;
+    if (!UUID_RE.test(id)) {
+      return reply.code(404).send({ error: 'Not Found', message: 'Admin not found' });
+    }
+    if (id === request.superAdmin!.id) {
+      return reply.code(400).send({ error: 'Bad Request', message: 'You cannot reset your own two-step sign-in. Ask another admin.' });
+    }
+
+    const target = await superAdminRepository.findById(id);
+    if (!target) {
+      return reply.code(404).send({ error: 'Not Found', message: 'Admin not found' });
+    }
+    if (target.is_system) {
+      return reply.code(403).send({ error: 'Forbidden', message: 'System admin cannot be modified' });
+    }
+
+    const actor = await superAdminRepository.findByIdWithHash(request.superAdmin!.id);
+    if (!actor || !(await bcrypt.compare(parsed.data.admin_password, actor.password_hash))) {
+      // 422, not 401: the console signs out on any 401 (see the password reset above).
+      return reply.code(422).send({ error: 'Unprocessable Entity', message: 'Your password is incorrect' });
+    }
+
+    await superAdminRepository.resetMfa(id);
+
+    log.info({ adminId: id, resetBy: request.superAdmin!.id }, 'Super admin reset another admin\'s two-step sign-in');
+    await writeSuperAdminAudit({
+      admin_id: request.superAdmin!.id, admin_email: request.superAdmin!.email,
+      action: 'reset_admin_mfa', resource_type: 'super_admin', resource_id: id,
+      details: { email: target.email, was_enrolled: target.mfa_enabled },
     });
 
     return reply.send({ success: true });

@@ -74,10 +74,10 @@ function extractCallSites(): { sites: CallSite[]; dynamic: string[]; callers: st
           }
         }
       }
-      // `callCore(req)` and `forwardCore(request, reply, req)`: the request object must
+      // `callCore(req)`, `callCoreStream(req)` and `forwardCore(request, reply, req)`: the request object must
       // carry a literal `path:` (or be a known dynamic site below).
       const dispatchArg = ts.isCallExpression(node) && ts.isIdentifier(node.expression)
-        ? { callCore: 0, forwardCore: 2 }[node.expression.text]
+        ? { callCore: 0, callCoreStream: 0, forwardCore: 2 }[node.expression.text]
         : undefined;
       if (ts.isCallExpression(node) && dispatchArg !== undefined) {
         const arg = node.arguments[dispatchArg];

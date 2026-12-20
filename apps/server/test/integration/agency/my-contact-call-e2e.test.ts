@@ -12,6 +12,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
  *     a note (`override_note_invalid`), dialled with one (both overrides spent, the note on the
  *     attempt), and can never spend it twice; a DNC-listed contact holding EVERY override is
  *     refused `dnc_listed` and nothing is written.
+ *  4. A number another dial holds (an untagged soft-phone call, SEC9b): refused
+ *     `contact_in_flight`, nothing placed, the overrides the claim spent given back; once the
+ *     number is free the call goes out on them.
  *
  * Mutation-checked: making the gate option skip the DNC check (the `callingHoursOverridden`
  * arm returning `dial` before DNC) reds the `dnc_listed` assertion here and in
@@ -396,6 +399,61 @@ describe('an agent dials one of their own contacts — real app, real runtime, f
     const attemptId = res.json().attempt_id as string;
     expect((await agencyAttemptRepository.findById(attemptId))?.caller_id).toBe('+918041000003');
 
+    await waitFor('reserved', () => frames.find((f) => f['event'] === 'reserved' && f['attempt'].attempt_id === attemptId));
+    ringOut(await legOf(attemptId));
+    await waitFor('ended', async () => (await agencyAttemptRepository.findById(attemptId))?.state === 'ended');
+    await waitFor('available', async () => (await runtime.agents.get(sessionId))?.state === 'available');
+  }, 60_000);
+
+  it('4. a number another dial holds is not called, and the one-use overrides the claim spent stay usable (SEC9b)', async () => {
+    await reset();
+    // Closed all day today, as in 2: only a calling-hours override lets the agent call.
+    const today = ((new Date().getUTCDay() + 6) % 7) + 1;
+    const campaign = await insertAgencyCampaign({
+      tenant_id: tenant, account_id: account, status: 'running',
+      wrapup_seconds: 0, wrapup_auto_return: true, disposition_catalog: CATALOG,
+      calling_days: [1, 2, 3, 4, 5, 6, 7].filter((d) => d !== today), default_timezone: 'UTC',
+    });
+    const later = new Date(Date.now() + 86_400_000);
+    const phone = '+919812350005';
+    const granted = await insertAgencyContact(campaign.id, {
+      tenant_id: tenant, account_id: account, phone_e164: phone,
+      state: 'pending', attempt_count: 1, last_outcome: 'connected', last_disposition: 'callback', next_attempt_at: later,
+      assigned_user_id: agent.id, assigned_at: new Date(),
+      override_disposition: 'callback', override_retry_delay: true, override_calling_hours: true, override_granted_at: new Date(),
+    });
+    const { sessionId, frames } = await station(campaign.id);
+    const callIt = () => post(`/proxy/agency/my-contacts/${granted.id}/call`, agent, {
+      campaign_id: campaign.id, session_id: sessionId, override_note: 'Customer asked for a call after hours today.',
+    });
+    // An untagged soft-phone call to the customer, the number written another way: it claims no
+    // contact, so the claim's busy probe cannot see it; only the number's lock can.
+    const other = await runtime.dialLocks.acquire({ tenantId: tenant, accountId: account, phone: '+91 98123 50005' }, 'manual:elsewhere');
+    expect(other.ok).toBe(true);
+    const dialsBefore = mocks.fakeAdapter.initiateCall.mock.calls.length;
+
+    const refused = await callIt();
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.json().code).toBe('contact_in_flight');
+    // Nothing placed, nothing shown; the attempt let go before the carrier.
+    expect(mocks.fakeAdapter.initiateCall.mock.calls.length).toBe(dialsBefore);
+    expect(frames.find((f) => f['event'] === 'reserved')).toBeUndefined();
+    const { rows: attempts } = await getTestPool().query<{ state: string; outcome: string }>(
+      'SELECT state, outcome FROM agency_call_attempts WHERE contact_id = $1', [granted.id]);
+    expect(attempts).toEqual([{ state: 'ended', outcome: 'orphaned' }]);
+    // Both one-use overrides are back, the contact not due before the pre-carrier delay.
+    expect(await contactRow(granted.id)).toMatchObject({ state: 'pending', override_calling_hours: true, override_retry_delay: true });
+    const { rows: [due] } = await getTestPool().query<{ next_attempt_at: Date }>(
+      'SELECT next_attempt_at FROM agency_contacts WHERE id = $1', [granted.id]);
+    expect(due!.next_attempt_at.getTime()).toBeGreaterThanOrEqual(later.getTime());
+    await waitFor('available', async () => (await runtime.agents.get(sessionId))?.state === 'available');
+
+    // Once the other call lets the number go, the promised call goes out on the same overrides.
+    if (other.ok) await other.handle.release();
+    const placed = await callIt();
+    expect(placed.statusCode, placed.body).toBe(200);
+    expect(placed.json()).toMatchObject({ override_applied: ['retry_delay', 'calling_hours'] });
+    const attemptId = placed.json().attempt_id as string;
     await waitFor('reserved', () => frames.find((f) => f['event'] === 'reserved' && f['attempt'].attempt_id === attemptId));
     ringOut(await legOf(attemptId));
     await waitFor('ended', async () => (await agencyAttemptRepository.findById(attemptId))?.state === 'ended');

@@ -27,6 +27,9 @@ vi.mock('@magick-agency/observability', () => ({
 vi.mock('../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
+    // The dialling policy's platform defaults (docs/security.md SEC12), opened to any hour and any
+    // country: these cases are not about it (`bridge-dialling-policy-guard.test.ts` is).
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
     telephony: {
       vobiz: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/vobiz' },
       voicelink: { webhookBaseUrl: 'https://server.test/api/v1/webhooks/voicelink' },
@@ -97,9 +100,9 @@ const { mockAnalytics } = vi.hoisted(() => ({
 }));
 vi.mock('../../../src/analytics/posthog.js', () => mockAnalytics);
 
-import { WebRtcBridgeManager, WebRtcCallError, UNSTORED_WS_TOKEN_CAP, PSTN_EARLY_FRAME_CAP } from '../../../src/core/webrtc-bridge-manager.js';
+import { WebRtcBridgeManager, WebRtcCallError, MINTED_WS_TOKEN_CAP, PSTN_EARLY_FRAME_CAP } from '../../../src/core/webrtc-bridge-manager.js';
 import { CarrierRequestTimeoutError, isDialOutcomeUnknown } from '../../../src/telephony/carrier-errors.js';
-import { BridgeWsTokens, UNSTORED_WS_TOKEN_SWEEP_MS } from '../../../src/core/bridge/ws-tokens.js';
+import { BridgeWsTokens, MINTED_WS_TOKEN_SWEEP_MS } from '../../../src/core/bridge/ws-tokens.js';
 import { encodeAlaw, decodeAlaw } from '../../../src/utils/audio.js';
 // The platform's default for an unset allow_recording; the bridge must agree with it.
 import { DEFAULT_ALLOW_RECORDING } from '../../../src/settings/agency-account-settings.js';
@@ -1253,14 +1256,15 @@ describe('WebRtcBridgeManager oversized-frame gate (MAX_MEDIA_FRAME_BYTES)', () 
   });
 });
 
-describe('WebRtcBridgeManager.verifyWsToken — fail-open under Redis degradation', () => {
+describe('WebRtcBridgeManager.verifyWsToken — Redis degraded (SEC96: only a minted token passes)', () => {
   const PURPOSES = ['provider', 'webhook'] as const;
 
-  it('returns true for every purpose when redis is null (degraded)', async () => {
+  // SEC96 (amends Q6): these used to be accepted on the call id alone.
+  it('refuses a token this process never minted when redis is null', async () => {
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
     for (const p of PURPOSES) {
-      expect(await mgr.verifyWsToken('call-x', 'any-token', p)).toBe(true);
-      expect(await mgr.verifyWsToken('call-x', undefined, p)).toBe(true);
+      expect(await mgr.verifyWsToken('call-x', 'any-token', p)).toBe(false);
+      expect(await mgr.verifyWsToken('call-x', undefined, p)).toBe(false);
     }
   });
 
@@ -1273,15 +1277,48 @@ describe('WebRtcBridgeManager.verifyWsToken — fail-open under Redis degradatio
       expect(await mgr.verifyWsToken('call-x', 'whatever', p)).toBe(false);
       expect(await mgr.verifyWsToken('call-x', undefined, p)).toBe(false);
     }
-    // A key was consulted per purpose (not short-circuited by the null-redis branch).
-    expect(redis.get).toHaveBeenCalledTimes(PURPOSES.length * 2);
+    // A key was consulted per purpose for a presented token (an absent one is refused first).
+    expect(redis.get).toHaveBeenCalledTimes(PURPOSES.length);
   });
 
-  it('returns true for every purpose when redis.get throws (fail-open)', async () => {
+  // SEC96 (amends Q6): this used to be accepted unchecked (fail-open).
+  it('refuses a token this process never minted when redis.get throws', async () => {
     const redis = { get: vi.fn().mockRejectedValue(new Error('redis down')), set: vi.fn(), del: vi.fn() };
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, redis as any);
     for (const p of PURPOSES) {
-      expect(await mgr.verifyWsToken('call-x', 'whatever', p)).toBe(true);
+      expect(await mgr.verifyWsToken('call-x', 'whatever', p)).toBe(false);
+    }
+  });
+
+  it('with Redis absent, a minted token passes, compared: the right one only, for its purpose and call', async () => {
+    const tokens = new BridgeWsTokens(null, '');
+    await tokens.storeWsToken('call-1', 'provider-secret', 600, 'provider');
+    await tokens.storeWsToken('call-1', 'webhook-secret', 600, 'webhook');
+    expect(await tokens.verifyWsToken('call-1', 'provider-secret', 'provider')).toBe(true);
+    expect(await tokens.verifyWsToken('call-1', 'webhook-secret', 'webhook')).toBe(true);
+    expect(await tokens.verifyWsToken('call-1', 'provider-secrex', 'provider')).toBe(false);
+    expect(await tokens.verifyWsToken('call-1', 'webhook-secret', 'provider')).toBe(false);
+    expect(await tokens.verifyWsToken('call-2', 'webhook-secret', 'webhook')).toBe(false);
+    expect(await tokens.verifyWsToken('call-1', undefined, 'webhook')).toBe(false);
+  });
+
+  it('keeps the minted digest, never the token itself, in memory', async () => {
+    const tokens = new BridgeWsTokens(null, '');
+    await tokens.storeWsToken('call-1', 'webhook-secret', 600, 'webhook');
+    const held: Map<string, { digest: Buffer }> = (tokens as any).mintedWsTokens;
+    expect(held.get('webhook:call-1')!.digest.toString('utf8')).not.toContain('webhook-secret');
+    expect(held.get('webhook:call-1')!.digest).toHaveLength(32);
+  });
+
+  it('a minted token expires from memory with its TTL', async () => {
+    vi.useFakeTimers();
+    try {
+      const tokens = new BridgeWsTokens(null, '');
+      await tokens.storeWsToken('call-1', 'webhook-secret', 600, 'webhook');
+      vi.advanceTimersByTime(600_000 + 1);
+      expect(await tokens.verifyWsToken('call-1', 'webhook-secret', 'webhook')).toBe(false);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -1355,35 +1392,66 @@ describe('WebRtcBridgeManager ws tokens — Q6 legitimate paths', () => {
     expect(await mgr.verifyWsToken('call-1', undefined, 'webhook')).toBe(false);
     expect(await mgr.verifyWsToken('call-1', provider, 'provider')).toBe(false);
 
-    // Once the grace has run out (Redis expired the key), nothing is accepted on the id alone.
+    // Once the grace has run out (Redis expired the key, and the process's memory of the
+    // minted token with it, SEC96), nothing is accepted.
     redis.store.delete('webrtc:ws-token:webhook:call-1');
-    expect(await mgr.verifyWsToken('call-1', webhook, 'webhook')).toBe(false);
+    const graceOver = Date.now() + 2 * 60 * 60 * 1000 + 1;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(graceOver);
+    try {
+      expect(await mgr.verifyWsToken('call-1', webhook, 'webhook')).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
-  it('a token whose SET failed at mint (Redis down then, up now) is accepted, live and through the grace', async () => {
+  it('a token whose SET failed at mint (Redis down then, up now) still verifies, live and through the grace — compared, not waved through (SEC96)', async () => {
     const redis = memoryRedis();
     redis.failSet = true;
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, redis as any);
     await dial(mgr);
     redis.failSet = false;
     expect(redis.store.size).toBe(0);
-    // The live call is not hard-failed by the earlier outage.
-    expect(await mgr.verifyWsToken('call-1', 'anything', 'provider')).toBe(true);
-    expect(await mgr.verifyWsToken('call-1', 'anything', 'webhook')).toBe(true);
-    // A different call never had that excuse.
-    expect(await mgr.verifyWsToken('call-2', 'anything', 'webhook')).toBe(false);
+    // The tokens the dial tried to store (the SET threw, but was handed them).
+    const attempted = (purpose: string) =>
+      redis.set.mock.calls.find((c) => c[0] === `webrtc:ws-token:${purpose}:call-1`)![1] as string;
+    const minted = { provider: attempted('provider'), webhook: attempted('webhook') };
+    // The live call is not hard-failed by the earlier outage, and the right token is needed.
+    expect(await mgr.verifyWsToken('call-1', minted.provider, 'provider')).toBe(true);
+    expect(await mgr.verifyWsToken('call-1', minted.webhook, 'webhook')).toBe(true);
+    expect(await mgr.verifyWsToken('call-1', 'anything', 'provider')).toBe(false);
+    expect(await mgr.verifyWsToken('call-1', 'anything', 'webhook')).toBe(false);
+    // A different call never had that token.
+    expect(await mgr.verifyWsToken('call-2', minted.webhook, 'webhook')).toBe(false);
 
     await endByUser(mgr);
     await carrierEnded(mgr);
     // The carrier's late posts still land; its media leg does not reattach.
-    expect(await mgr.verifyWsToken('call-1', 'anything', 'webhook')).toBe(true);
-    expect(await mgr.verifyWsToken('call-1', 'anything', 'provider')).toBe(false);
+    expect(await mgr.verifyWsToken('call-1', minted.webhook, 'webhook')).toBe(true);
+    expect(await mgr.verifyWsToken('call-1', 'anything', 'webhook')).toBe(false);
+    expect(await mgr.verifyWsToken('call-1', minted.provider, 'provider')).toBe(false);
   });
 
-  it('Redis absent or erroring still accepts (never hard-fail a live call on an outage)', async () => {
-    expect(await new WebRtcBridgeManager(makeCallManager() as any, null).verifyWsToken('call-1', undefined, 'webhook')).toBe(true);
+  it('Redis erroring during the call: the right token still passes, a wrong one or none is refused (SEC96)', async () => {
+    const redis = memoryRedis();
+    const mgr = new WebRtcBridgeManager(makeCallManager() as any, redis as any);
+    await dial(mgr);
+    const webhook = tokenOf(redis, 'webhook')!;
+    const provider = tokenOf(redis, 'provider')!;
+    redis.get.mockRejectedValue(new Error('redis down'));
+    expect(await mgr.verifyWsToken('call-1', webhook, 'webhook')).toBe(true);
+    expect(await mgr.verifyWsToken('call-1', provider, 'provider')).toBe(true);
+    expect(await mgr.verifyWsToken('call-1', 'FORGED', 'webhook')).toBe(false);
+    expect(await mgr.verifyWsToken('call-1', undefined, 'webhook')).toBe(false);
+    expect(await mgr.verifyWsToken('call-2', webhook, 'webhook')).toBe(false);
+    await endByUser(mgr);
+  });
+
+  // SEC96 (amends Q6): both used to answer true.
+  it('Redis absent or erroring refuses a call id this process never minted for', async () => {
+    expect(await new WebRtcBridgeManager(makeCallManager() as any, null).verifyWsToken('call-1', undefined, 'webhook')).toBe(false);
+    expect(await new WebRtcBridgeManager(makeCallManager() as any, null).verifyWsToken('call-1', 'x', 'webhook')).toBe(false);
     const failing = { get: vi.fn().mockRejectedValue(new Error('down')), set: vi.fn(), del: vi.fn() };
-    expect(await new WebRtcBridgeManager(makeCallManager() as any, failing as any).verifyWsToken('call-1', 'x', 'provider')).toBe(true);
+    expect(await new WebRtcBridgeManager(makeCallManager() as any, failing as any).verifyWsToken('call-1', 'x', 'provider')).toBe(false);
   });
 });
 
@@ -1571,27 +1639,27 @@ describe('WebRtcBridgeManager.attachPstnLegVerified — provider-token gate (Voi
   });
 });
 
-describe('WebRtcBridgeManager — the unstored-token memory is bounded', () => {
-  // Pruning only removed EXPIRED entries, so a sustained Redis outage with more
-  // calls than fit in one grace window grew the map without bound.
-  it('caps the remembered unstored tokens even when none has expired', () => {
+describe('WebRtcBridgeManager — the minted-token memory is bounded (SEC96)', () => {
+  const digest = Buffer.alloc(32);
+  // Pruning only removed EXPIRED entries, so more calls than fit in one grace window
+  // grew the map without bound.
+  it('caps the remembered tokens even when none has expired', () => {
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
-    const note = (i: number) => (mgr as any).tokens.noteUnstoredWsToken(`call-${i}`, 'webhook', 3_600_000);
-    for (let i = 0; i < UNSTORED_WS_TOKEN_CAP + 500; i++) note(i);
-    const held: Map<string, number> = (mgr as any).tokens.unstoredWsTokens;
-    expect(held.size).toBeLessThanOrEqual(UNSTORED_WS_TOKEN_CAP);
+    const note = (i: number) => (mgr as any).tokens.rememberMinted(`call-${i}`, 'webhook', digest, 3_600_000, true);
+    for (let i = 0; i < MINTED_WS_TOKEN_CAP + 500; i++) note(i);
+    const held: Map<string, unknown> = (mgr as any).tokens.mintedWsTokens;
+    expect(held.size).toBeLessThanOrEqual(MINTED_WS_TOKEN_CAP);
     // The newest are kept: the oldest windows are the ones nearest to ending.
-    expect(held.has(`webhook:call-${UNSTORED_WS_TOKEN_CAP + 499}`)).toBe(true);
+    expect(held.has(`webhook:call-${MINTED_WS_TOKEN_CAP + 499}`)).toBe(true);
     expect(held.has('webhook:call-0')).toBe(false);
   });
 
-  // The expired-entry sweep ran on EVERY insert once 1000 entries were held, a full
-  // scan on the dial path exactly when an outage fills the map.
+  // A full scan on every insert would sit on the dial path.
   it('sweeps expired entries at most once per sweep interval, not on every insert', () => {
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
-    const note = (i: number) => (mgr as any).tokens.noteUnstoredWsToken(`call-${i}`, 'webhook', 3_600_000);
+    const note = (i: number) => (mgr as any).tokens.rememberMinted(`call-${i}`, 'webhook', digest, 3_600_000, true);
     for (let i = 0; i < 1500; i++) note(i);
-    const held: Map<string, number> = (mgr as any).tokens.unstoredWsTokens;
+    const held: Map<string, unknown> = (mgr as any).tokens.mintedWsTokens;
     const scans = vi.spyOn(held, Symbol.iterator);
     for (let i = 1500; i < 1600; i++) note(i);
     expect(scans.mock.calls.length).toBeLessThanOrEqual(1);
@@ -1601,28 +1669,31 @@ describe('WebRtcBridgeManager — the unstored-token memory is bounded', () => {
     vi.useFakeTimers();
     try {
       const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
-      const note = (i: number, forMs: number) => (mgr as any).tokens.noteUnstoredWsToken(`call-${i}`, 'webhook', forMs);
+      const note = (i: number, forMs: number) => (mgr as any).tokens.rememberMinted(`call-${i}`, 'webhook', digest, forMs, true);
       for (let i = 0; i < 10; i++) note(i, 1_000);
-      vi.advanceTimersByTime(UNSTORED_WS_TOKEN_SWEEP_MS + 1);
+      vi.advanceTimersByTime(MINTED_WS_TOKEN_SWEEP_MS + 1);
       note(99, 3_600_000);
-      const held: Map<string, number> = (mgr as any).tokens.unstoredWsTokens;
+      const held: Map<string, unknown> = (mgr as any).tokens.mintedWsTokens;
       expect([...held.keys()]).toEqual(['webhook:call-99']);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('a call ending re-arms its webhook entry as the newest, so the cap evicts others first', async () => {
+  it('a call ending drops its provider entry and re-arms its webhook entry as the newest, so the cap evicts others first', async () => {
     const mgr = new WebRtcBridgeManager(makeCallManager() as any, null);
-    const note = (i: number) => (mgr as any).tokens.noteUnstoredWsToken(`call-${i}`, 'webhook', 3_600_000);
-    for (let i = 0; i < UNSTORED_WS_TOKEN_CAP; i++) note(i);
-    const held: Map<string, number> = (mgr as any).tokens.unstoredWsTokens;
+    const note = (i: number) => (mgr as any).tokens.rememberMinted(`call-${i}`, 'webhook', digest, 3_600_000, true);
+    for (let i = 0; i < MINTED_WS_TOKEN_CAP - 1; i++) note(i);
+    (mgr as any).tokens.rememberMinted('call-5', 'provider', digest, 3_600_000, true);
+    const held: Map<string, unknown> = (mgr as any).tokens.mintedWsTokens;
     await (mgr as any).tokens.clearWsToken('call-5');
-    // Re-noting a held key evicts nobody, and moves it to the newest end.
-    expect(held.size).toBe(UNSTORED_WS_TOKEN_CAP);
+    expect(held.has('provider:call-5')).toBe(false);
+    // Re-remembering a held key evicts nobody, and moves it to the newest end.
+    expect(held.size).toBe(MINTED_WS_TOKEN_CAP - 1);
     expect(held.has('webhook:call-0')).toBe(true);
     expect([...held.keys()].at(-1)).toBe('webhook:call-5');
-    note(UNSTORED_WS_TOKEN_CAP);
+    note(MINTED_WS_TOKEN_CAP);
+    note(MINTED_WS_TOKEN_CAP + 1);
     expect(held.has('webhook:call-0')).toBe(false);
     expect(held.has('webhook:call-5')).toBe(true);
   });

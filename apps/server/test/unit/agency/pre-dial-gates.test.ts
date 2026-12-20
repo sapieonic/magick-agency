@@ -44,6 +44,13 @@ const CAMPAIGN = {
   default_timezone: 'Asia/Kolkata',
 };
 
+/**
+ * The tenant's dialling policy opened to any hour and any country, so the cases below decide on
+ * the campaign's window alone (the ceiling and the destination have their own cases,
+ * `pre-dial-gates-policy.test.ts`).
+ */
+const OPEN_POLICY = { callingCeiling: { start: '00:00', end: '24:00' }, allowedCallingCodes: '*' as const };
+
 const CONTACT = { id: 'contact-1', phone_e164: '+14155550100', timezone: null as string | null };
 
 /** Tue 2026-08-11, 10:30 IST — squarely inside the window. */
@@ -62,7 +69,7 @@ beforeEach(() => {
 
 describe('the clear path', () => {
   it('dials and mints a clearance bound to this contact and this instant', async () => {
-    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS }, deps);
+    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps);
 
     expect(decision.action).toBe('dial');
     if (decision.action !== 'dial') throw new Error('unreachable');
@@ -74,7 +81,7 @@ describe('the clear path', () => {
   });
 
   it('asks the DNC set for this tenant and this number', async () => {
-    await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS }, deps);
+    await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps);
     // The tenant comes from the campaign, never from the contact row: a contact
     // whose tenant_id disagreed with its campaign's would otherwise be checked
     // against the wrong tenant's DNC list, which is a check that always passes.
@@ -90,7 +97,7 @@ describe('the clear path', () => {
 describe('DNC', () => {
   it('suppresses a member with reason dnc, and does not dial', async () => {
     check.mockResolvedValue('suppressed');
-    expect(await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS }, deps))
+    expect(await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps))
       .toEqual({ action: 'suppress', gate: 'dnc', suppressedReason: 'dnc' });
   });
 
@@ -99,7 +106,7 @@ describe('DNC', () => {
     // tenant, and a read error — all campaign-wide, so the campaign stops rather
     // than placing one unchecked call.
     check.mockResolvedValue('unavailable');
-    expect(await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS }, deps))
+    expect(await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps))
       .toEqual({ action: 'halt', gate: 'dnc_unavailable' });
   });
 
@@ -108,7 +115,7 @@ describe('DNC', () => {
     // Collapsing them means one junk CSV row stops the campaign, and the outage
     // reads as a Redis problem.
     check.mockResolvedValue('unverifiable');
-    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS }, deps);
+    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps);
     expect(decision.action).toBe('suppress');
     expect(decision).toMatchObject({ suppressedReason: 'invalid' });
   });
@@ -117,7 +124,7 @@ describe('DNC', () => {
 describe('phone validity is checked first, and is terminal', () => {
   it('suppresses a malformed number without asking Redis or the clock', async () => {
     const decision = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: { ...CONTACT, phone_e164: 'not-a-number' }, now: IN_HOURS }, deps,
+      { campaign: CAMPAIGN, contact: { ...CONTACT, phone_e164: 'not-a-number' }, now: IN_HOURS, policy: OPEN_POLICY }, deps,
     );
     expect(decision).toEqual({ action: 'suppress', gate: 'phone_invalid', suppressedReason: 'invalid' });
     expect(check).not.toHaveBeenCalled();
@@ -128,7 +135,7 @@ describe('phone validity is checked first, and is terminal', () => {
     // never be dialed would be deferred to the next window every night for the
     // life of the campaign instead of leaving the roster once.
     const decision = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: { ...CONTACT, phone_e164: '' }, now: AFTER_HOURS }, deps,
+      { campaign: CAMPAIGN, contact: { ...CONTACT, phone_e164: '' }, now: AFTER_HOURS, policy: OPEN_POLICY }, deps,
     );
     expect(decision.action).toBe('suppress');
   });
@@ -140,7 +147,7 @@ describe('phone validity is checked first, and is terminal', () => {
     const { normalizeE164 } = await import('../../../src/agency/dnc-registry.js');
     for (const phone of ['+14155550100', '14155550100', 'nope', '', '+0123']) {
       const decision = await evaluatePreDialGates(
-        { campaign: CAMPAIGN, contact: { ...CONTACT, phone_e164: phone }, now: IN_HOURS }, deps,
+        { campaign: CAMPAIGN, contact: { ...CONTACT, phone_e164: phone }, now: IN_HOURS, policy: OPEN_POLICY }, deps,
       );
       const gateRefused = decision.action === 'suppress' && decision.gate === 'phone_invalid';
       expect(gateRefused).toBe(normalizeE164(phone) === null);
@@ -150,7 +157,7 @@ describe('phone validity is checked first, and is terminal', () => {
 
 describe('calling hours', () => {
   it('defers to the exact next window open and never to now', async () => {
-    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: AFTER_HOURS }, deps);
+    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: AFTER_HOURS, policy: OPEN_POLICY }, deps);
 
     expect(decision.action).toBe('defer');
     if (decision.action !== 'defer') throw new Error('unreachable');
@@ -167,7 +174,7 @@ describe('calling hours', () => {
     // hours would HALT on a Redis outage instead of deferring cleanly, and the
     // difference is "paused because it is 3am" versus "paused, cause unknown".
     check.mockResolvedValue('unavailable');
-    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: AFTER_HOURS }, deps);
+    const decision = await evaluatePreDialGates({ campaign: CAMPAIGN, contact: CONTACT, now: AFTER_HOURS, policy: OPEN_POLICY }, deps);
     expect(decision.action).toBe('defer');
     expect(check).not.toHaveBeenCalled();
   });
@@ -175,7 +182,7 @@ describe('calling hours', () => {
   it('defers a New York contact to 09:00 New York, not 09:00 in the campaign zone', async () => {
     // The contact's timezone end to end through the gate: 10:30 IST is 01:00 in New York.
     const decision = await evaluatePreDialGates(
-      { campaign: CAMPAIGN, contact: { ...CONTACT, timezone: 'America/New_York' }, now: IN_HOURS }, deps,
+      { campaign: CAMPAIGN, contact: { ...CONTACT, timezone: 'America/New_York' }, now: IN_HOURS, policy: OPEN_POLICY }, deps,
     );
     expect(decision).toMatchObject({ action: 'defer', gate: 'calling_hours' });
     if (decision.action !== 'defer') throw new Error('unreachable');
@@ -188,7 +195,7 @@ describe('calling hours', () => {
     // roster returns on its own once someone fixes the config, and long enough
     // not to re-defer the same rows four times a second.
     const decision = await evaluatePreDialGates(
-      { campaign: { ...CAMPAIGN, default_timezone: 'Not/AZone' }, contact: CONTACT, now: IN_HOURS }, deps,
+      { campaign: { ...CAMPAIGN, default_timezone: 'Not/AZone' }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps,
     );
     expect(decision).toEqual({
       action: 'defer',
@@ -201,7 +208,7 @@ describe('calling hours', () => {
     // Empty `calling_days`: closed, and `nextWindowOpen` has no answer. Returning
     // `now()` here is the spin; returning null would crash the caller.
     const decision = await evaluatePreDialGates(
-      { campaign: { ...CAMPAIGN, calling_days: [] }, contact: CONTACT, now: IN_HOURS }, deps,
+      { campaign: { ...CAMPAIGN, calling_days: [] }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps,
     );
     expect(decision.action).toBe('defer');
     if (decision.action !== 'defer') throw new Error('unreachable');
@@ -211,7 +218,7 @@ describe('calling hours', () => {
 
   it('parks a same-start-as-end window instead of treating it as always open', async () => {
     const decision = await evaluatePreDialGates(
-      { campaign: { ...CAMPAIGN, calling_window_end: '09:00:00' }, contact: CONTACT, now: IN_HOURS }, deps,
+      { campaign: { ...CAMPAIGN, calling_window_end: '09:00:00' }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY }, deps,
     );
     expect(decision.action).toBe('defer');
     expect(check).not.toHaveBeenCalled();
@@ -224,12 +231,12 @@ describe('every defer is strictly in the future', () => {
     // set rather than case by case: a contact returned at `now()` is re-claimed
     // immediately, and the campaign burns agent reservations all night.
     const inputs = [
-      { campaign: CAMPAIGN, contact: CONTACT, now: AFTER_HOURS },
-      { campaign: CAMPAIGN, contact: { ...CONTACT, timezone: 'America/New_York' }, now: IN_HOURS },
-      { campaign: { ...CAMPAIGN, default_timezone: 'Not/AZone' }, contact: CONTACT, now: IN_HOURS },
-      { campaign: { ...CAMPAIGN, calling_days: [] }, contact: CONTACT, now: IN_HOURS },
-      { campaign: { ...CAMPAIGN, calling_days: [0] }, contact: CONTACT, now: IN_HOURS },
-      { campaign: { ...CAMPAIGN, calling_window_end: '09:00:00' }, contact: CONTACT, now: IN_HOURS },
+      { campaign: CAMPAIGN, contact: CONTACT, now: AFTER_HOURS, policy: OPEN_POLICY },
+      { campaign: CAMPAIGN, contact: { ...CONTACT, timezone: 'America/New_York' }, now: IN_HOURS, policy: OPEN_POLICY },
+      { campaign: { ...CAMPAIGN, default_timezone: 'Not/AZone' }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY },
+      { campaign: { ...CAMPAIGN, calling_days: [] }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY },
+      { campaign: { ...CAMPAIGN, calling_days: [0] }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY },
+      { campaign: { ...CAMPAIGN, calling_window_end: '09:00:00' }, contact: CONTACT, now: IN_HOURS, policy: OPEN_POLICY },
     ];
     for (const input of inputs) {
       const decision = await evaluatePreDialGates(input, deps);

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   flags: { agency_inbound_enabled: true } as Record<string, boolean>,
   getCallSettings: vi.fn(),
   putCallSettings: vi.fn(),
+  putCallingWindow: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -31,18 +32,24 @@ vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
 vi.mock('../../api/callSettings', () => ({
   getCallSettings: mocks.getCallSettings,
   putCallSettings: mocks.putCallSettings,
+  putCallingWindow: mocks.putCallingWindow,
 }));
 
 import CallsSettingsPage from '../../pages/settings/CallsSettingsPage';
 import type { AgencyCallSettingsResponse } from '../../types/call-settings';
 
+const ANY_TIME_WINDOW = { start: '00:00', end: '24:00', days: [1, 2, 3, 4, 5, 6, 7], timezone: 'Asia/Kolkata' };
 const OFF: AgencyCallSettingsResponse = {
-  settings: { require_campaign: false, require_campaign_since: null, updated_at: null },
+  settings: { require_campaign: false, require_campaign_since: null, updated_at: null, calling_window: ANY_TIME_WINDOW },
   readiness: { routes_missing_default: [], agents_without_campaign: [], agents_without_campaign_total: 0, unfiled_calls: 0 },
+  calling_ceiling: { start: '08:00', end: '19:00' },
 };
 const ON: AgencyCallSettingsResponse = {
   ...OFF,
-  settings: { require_campaign: true, require_campaign_since: '2026-11-22T09:30:00.000Z', updated_at: '2026-11-22T09:30:00.000Z' },
+  settings: {
+    require_campaign: true, require_campaign_since: '2026-11-22T09:30:00.000Z', updated_at: '2026-11-22T09:30:00.000Z',
+    calling_window: ANY_TIME_WINDOW,
+  },
 };
 const BLOCKED: AgencyCallSettingsResponse = {
   ...OFF,
@@ -74,6 +81,7 @@ beforeEach(() => {
   mocks.flags = { agency_inbound_enabled: true };
   mocks.getCallSettings.mockReset();
   mocks.putCallSettings.mockReset();
+  mocks.putCallingWindow.mockReset();
   mocks.showToast.mockReset();
 });
 afterEach(cleanup);
@@ -237,5 +245,117 @@ describe('Settings → Calls', () => {
       fireEvent.click(screen.getByRole('button', { name: /try again|retry/i }));
     });
     expect(screen.getByTestId('calls-require-switch')).toBeTruthy();
+  });
+});
+
+describe('Settings → Calls: calling hours for calls with no campaign (SEC19c)', () => {
+  const section = () => screen.getByTestId('calls-window');
+  const save = () => screen.getByTestId('calls-window-save') as HTMLButtonElement;
+
+  it('names the organisation’s calling hours and starts on “Any time”, with nothing to save', async () => {
+    await renderPage();
+    expect(within(section()).getByRole('heading', { level: 2, name: 'Calling hours for calls with no campaign' })).toBeTruthy();
+    expect(screen.getByTestId('calls-window-ceiling').textContent).toBe(
+      'Your organisation’s calling hours are 8:00 AM to 7:00 PM in the customer’s time. Calls are never made outside them.');
+    expect((screen.getByTestId('calls-window-any') as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByTestId('calls-window-start')).toBeNull();
+    expect(save().disabled).toBe(true);
+  });
+
+  it('own hours start from the organisation’s; hours reaching outside them are saved and said to be unused', async () => {
+    const saved = { ...OFF, settings: { ...OFF.settings, calling_window: { ...ANY_TIME_WINDOW, start: '08:00', end: '21:00' } } };
+    mocks.putCallingWindow.mockResolvedValue({ ok: true, value: saved });
+    await renderPage();
+    fireEvent.click(screen.getByTestId('calls-window-own'));
+    expect((screen.getByTestId('calls-window-start') as HTMLInputElement).value).toBe('08:00');
+    expect((screen.getByTestId('calls-window-end') as HTMLInputElement).value).toBe('19:00');
+    expect(screen.queryByTestId('calls-window-clipped')).toBeNull();
+
+    fireEvent.change(screen.getByTestId('calls-window-end'), { target: { value: '21:00' } });
+    expect(screen.getByTestId('calls-window-clipped').textContent).toBe(
+      'Calls are only made between 8:00 AM to 7:00 PM, so the hours outside that are not used.');
+    await act(async () => {
+      fireEvent.click(save());
+    });
+    expect(mocks.putCallingWindow).toHaveBeenCalledWith(
+      { start: '08:00', end: '21:00', days: [1, 2, 3, 4, 5, 6, 7], timezone: 'Asia/Kolkata' }, 't-1', 'a-1');
+    expect(mocks.showToast).toHaveBeenCalledWith('Calling hours saved.', 'success');
+    expect(save().disabled).toBe(true);
+  });
+
+  it('hours wholly outside the organisation’s, or no day, are named on the field and not sent', async () => {
+    await renderPage();
+    fireEvent.click(screen.getByTestId('calls-window-own'));
+    fireEvent.change(screen.getByTestId('calls-window-start'), { target: { value: '20:00' } });
+    fireEvent.change(screen.getByTestId('calls-window-end'), { target: { value: '23:00' } });
+    for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) {
+      fireEvent.click(within(screen.getByTestId('calls-window-days')).getByRole('button', { name: day }));
+    }
+    await act(async () => {
+      fireEvent.click(save());
+    });
+    expect(mocks.putCallingWindow).not.toHaveBeenCalled();
+    expect(section().textContent).toContain(
+      'These hours are all outside your organisation’s calling hours, 8:00 AM to 7:00 PM in the customer’s time, so no call could be placed. Choose hours that overlap them.');
+    expect(section().textContent).toContain('Pick at least one day.');
+    expect(screen.getByTestId('calls-window-end').getAttribute('aria-describedby')).toBeTruthy();
+  });
+
+  /** A response as the page gets it off the wire: every object fresh, the same values. */
+  const fromWire = (value: AgencyCallSettingsResponse): AgencyCallSettingsResponse => JSON.parse(JSON.stringify(value));
+
+  it('hours typed and not yet saved are kept when the switch above is saved, with the same window', async () => {
+    mocks.putCallSettings.mockResolvedValue({ ok: true, value: fromWire(OFF) });
+    mocks.putCallingWindow.mockResolvedValue({ ok: true, value: OFF });
+    await renderPage(fromWire(ON));
+    fireEvent.click(screen.getByTestId('calls-window-own'));
+    fireEvent.change(screen.getByTestId('calls-window-start'), { target: { value: '10:00' } });
+    fireEvent.change(screen.getByTestId('calls-window-end'), { target: { value: '17:00' } });
+    fireEvent.click(within(screen.getByTestId('calls-window-days')).getByRole('button', { name: 'Sunday' }));
+    fireEvent.change(screen.getByTestId('calls-window-timezone'), { target: { value: 'Asia/Dubai' } });
+
+    // Switching off does not ask; its answer carries the same saved window, freshly read.
+    await act(async () => {
+      fireEvent.click(theSwitch());
+    });
+    expect(mocks.putCallSettings).toHaveBeenCalledWith(false, 't-1', 'a-1');
+    expect(screen.getByTestId('calls-require-state').getAttribute('data-on')).toBe('false');
+
+    expect((screen.getByTestId('calls-window-own') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('calls-window-start') as HTMLInputElement).value).toBe('10:00');
+    expect((screen.getByTestId('calls-window-end') as HTMLInputElement).value).toBe('17:00');
+    expect((screen.getByTestId('calls-window-timezone') as HTMLInputElement).value).toBe('Asia/Dubai');
+    expect(save().disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(save());
+    });
+    expect(mocks.putCallingWindow).toHaveBeenCalledWith(
+      { start: '10:00', end: '17:00', days: [1, 2, 3, 4, 5, 6], timezone: 'Asia/Dubai' }, 't-1', 'a-1');
+  });
+
+  it('a saved window that did change (saved from elsewhere) replaces what is shown', async () => {
+    const elsewhere = { start: '09:00', end: '18:00', days: [1, 2, 3, 4, 5], timezone: 'Asia/Kolkata' };
+    mocks.putCallSettings.mockResolvedValue({ ok: true, value: fromWire({ ...OFF, settings: { ...OFF.settings, calling_window: elsewhere } }) });
+    await renderPage(fromWire(ON));
+    fireEvent.change(screen.getByTestId('calls-window-timezone'), { target: { value: 'Asia/Dubai' } });
+    await act(async () => {
+      fireEvent.click(theSwitch());
+    });
+    expect((screen.getByTestId('calls-window-own') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('calls-window-start') as HTMLInputElement).value).toBe('09:00');
+    expect((screen.getByTestId('calls-window-timezone') as HTMLInputElement).value).toBe('Asia/Kolkata');
+    expect(save().disabled).toBe(true);
+  });
+
+  it('a refusal from the server is shown on its field', async () => {
+    mocks.putCallingWindow.mockResolvedValue({ ok: false, fieldErrors: { timezone: 'Use a full time zone name, like Asia/Kolkata.' }, message: 'Validation Error' });
+    await renderPage();
+    fireEvent.change(screen.getByTestId('calls-window-timezone'), { target: { value: 'Asia/Dubai' } });
+    await act(async () => {
+      fireEvent.click(save());
+    });
+    expect(mocks.putCallingWindow).toHaveBeenCalledWith({ ...ANY_TIME_WINDOW, timezone: 'Asia/Dubai' }, 't-1', 'a-1');
+    expect(section().textContent).toContain('Use a full time zone name, like Asia/Kolkata.');
+    expect(mocks.showToast).not.toHaveBeenCalled();
   });
 });

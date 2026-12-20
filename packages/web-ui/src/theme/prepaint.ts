@@ -15,9 +15,10 @@ import { getPalette } from './palettes/index.ts';
  * Not exported from `theme/index.ts` (the browser bundle has no use for it); import it as
  * `@magick-agency/web-ui/theme/prepaint`.
  *
- * No Content-Security-Policy is set today (`docker/nginx.conf` sends none). One that forbids
- * inline script and style must allow these two by hash (`'sha256-…'` of each tag's `children`),
- * which change only when the palette or the options do.
+ * The Content-Security-Policy nginx sends (docs/security.md SEC61) allows the theme script by
+ * the hash of its text in the BUILT `index.html`, computed at image build by
+ * `docker/web-headers.mjs`, so changing the script or its options needs nothing else. Styles are
+ * allowed inline, so the palette `<style>` needs no hash.
  */
 
 export interface PrepaintOptions {

@@ -38,6 +38,11 @@
 
 const PREFIX = 'agency-ingest';
 
+/** The prefix every object under it starts with: what the retention purge's sweep lists (SEC103a). */
+export const INGEST_KEY_PREFIX = `${PREFIX}/`;
+
+const UUID_SEGMENT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** The basename every rejected-rows export is written under. */
 export const REJECTED_EXPORT_FILE_NAME = 'rejected-rows.csv';
 
@@ -85,4 +90,17 @@ export function isTenantUploadKey(key: string, tenantId: string): boolean {
   if (prefix !== PREFIX || tenant !== tenantId) return false;
   if (id.length === 0 || name.length === 0 || EXPORT_FILE_NAMES.includes(name)) return false;
   return true;
+}
+
+/**
+ * The tenant of a key under `agency-ingest/` in the shape this module mints (an upload or an
+ * export: `agency-ingest/{tenant}/{id}/{name}`, the tenant a uuid), else null: the retention
+ * purge's sweep of abandoned uploads (SEC103a) touches only these.
+ */
+export function ingestKeyTenant(key: string): string | null {
+  const parts = key.split('/');
+  if (parts.length !== 4) return null;
+  const [prefix, tenant, id, name] = parts as [string, string, string, string];
+  if (prefix !== PREFIX || !UUID_SEGMENT.test(tenant) || id.length === 0 || name.length === 0) return null;
+  return tenant.toLowerCase();
 }

@@ -35,6 +35,8 @@ export const ENDPOINTS = {
   auth: {
     session: `${API_BASE}/auth/session`,
     me: `${API_BASE}/auth/me`,
+    /** Sign yourself out on every device (SEC22). */
+    signOutEverywhere: `${API_BASE}/auth/sign-out-everywhere`,
   },
   // `tenants.base` / `tenants.get` and `accounts.get`
   // are deleted — nothing in the console calls them (`listTenants`,
@@ -93,6 +95,8 @@ export const ENDPOINTS = {
     invite: `${API_BASE}/users/invite`,
     role: (id: string) => `${API_BASE}/users/${id}/role`,
     membership: (id: string) => `${API_BASE}/users/${id}/membership`,
+    /** Sign a member out on every device (SEC22). */
+    signOutEverywhere: (id: string) => `${API_BASE}/users/${id}/sign-out-everywhere`,
     /** A member's account access, GET and PUT (docs/decisions.md AX4–AX9). */
     access: (id: string) => `${API_BASE}/users/${id}/access`,
   },

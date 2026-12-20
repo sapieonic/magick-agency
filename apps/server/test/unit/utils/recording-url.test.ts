@@ -10,7 +10,7 @@ const { mockConfig } = vi.hoisted(() => ({
 }));
 vi.mock('../../../src/config/index.js', () => ({ config: mockConfig }));
 
-const { signRecordingUrl, verifyRecordingToken } = await import('../../../src/utils/recording-url.js');
+const { signRecordingUrl, verifyRecordingToken, SIGNED_RECORDING_TTL_SECONDS } = await import('../../../src/utils/recording-url.js');
 
 function parseQuery(path: string) {
   const url = new URL(`http://x${path}`);
@@ -38,6 +38,18 @@ describe('signRecordingUrl', () => {
     expect(parsed.exp).toBeDefined();
     expect(parsed.sig).toBeDefined();
     expect(expiresAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  // docs/security.md SEC82: a signed link is a bearer credential for the audio, so it lives
+  // 15 minutes by default (it was an hour).
+  it('lives 15 minutes when no TTL is given (SEC82)', () => {
+    expect(SIGNED_RECORDING_TTL_SECONDS).toBe(900);
+    const now = Date.now();
+    const { path, expiresAt } = signRecordingUrl({ callId: 'c', tenantId: 't', accountId: 'a' });
+    const exp = Number(parseQuery(path).exp);
+    expect(exp - Math.floor(now / 1000)).toBeGreaterThanOrEqual(899);
+    expect(exp - Math.floor(now / 1000)).toBeLessThanOrEqual(901);
+    expect(expiresAt.getTime()).toBe(exp * 1000);
   });
 
   it('url-encodes call IDs containing special characters', () => {

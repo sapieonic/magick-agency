@@ -87,6 +87,7 @@ import { InProcessPacingInvalidationBus } from '../../../src/agency/pacing/inval
 import { AGENCY_PACING_IDLE_REASONS } from '@magick-agency/contracts/api/agency/insights';
 import type { DncCheck } from '../../../src/agency/dnc-registry.js';
 import { resetSafeEmitLatches } from '../../../src/utils/safe-emit.js';
+import { resetDiallingPolicyReader, setDiallingPolicyReader } from '../../../src/seams/dialling-policy.js';
 
 /** Tue 2026-08-11 10:30 IST (05:00 UTC): inside a 09:00–20:00 Mon–Fri Kolkata window. */
 const IN_HOURS = new Date('2026-08-11T05:00:00Z');
@@ -179,6 +180,7 @@ function gateFieldOfLabels(gate: string, action: string): PacingHistoryField {
   if (action === 'defer') return 'calling_hours_deferrals';
   if (action === 'suppress' && gate === 'dnc') return 'predial_dnc_suppressed';
   if (action === 'suppress' && gate === 'phone_invalid') return 'predial_invalid_suppressed';
+  if (action === 'suppress' && gate === 'destination_not_allowed') return 'predial_invalid_suppressed';
   throw new Error(`unmapped gate ${gate}/${action}`);
 }
 
@@ -202,6 +204,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetDiallingPolicyReader();
   idleInc.mockRestore();
   gateInc.mockRestore();
   vi.useRealTimers();
@@ -209,12 +212,16 @@ afterEach(() => {
 
 describe('every idle reason counts into its pacing history column, with its metric', () => {
   it('the engine\'s reasons are the insights page\'s, plus the metric\'s own, each in a column', () => {
-    expect(TICK_IDLE_REASONS).toEqual([...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held']);
+    expect(TICK_IDLE_REASONS).toEqual([
+      ...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held', 'dialling_policy_unavailable',
+    ]);
     // Written out: a DB fault reading the dedications is "Could not reserve an agent" on the page.
     expect(PACING_TICK_IDLE_FIELD.dedications_unavailable).toBe('idle_no_reservations');
     // A strategy holding back with agents free is "No agents free": they are spoken for by the
     // calls in flight, as power's agents reserved for ringing dials are.
     expect(PACING_TICK_IDLE_FIELD.strategy_held).toBe('idle_no_agents');
+    // The tenant's dialling policy unreadable (SEC12): like the dedications, a fault, not the campaign's.
+    expect(PACING_TICK_IDLE_FIELD.dialling_policy_unavailable).toBe('idle_no_reservations');
   });
 
   const scenarios: Record<TickIdleReason, () => ReturnType<typeof rig>> = {
@@ -242,6 +249,13 @@ describe('every idle reason counts into its pacing history column, with its metr
       repos.callerIds.mapForCampaign.mockRejectedValue(new Error('connection reset'));
       return rig();
     },
+    dialling_policy_unavailable: () => {
+      setDiallingPolicyReader({
+        forTenant: () => Promise.reject(new Error('connection reset')),
+        noteDialledCode: () => Promise.resolve(false),
+      });
+      return rig();
+    },
     // Power never asks 0 with an agent free: a predictive-shaped stub that holds back.
     strategy_held: () => rig({ strategyFor: () => ({ mode: 'predictive', demand: () => 0 }) }),
   };
@@ -264,6 +278,14 @@ describe('every gate decision counts into its pacing history column, with its me
     repos.contact.claimDialable.mockResolvedValue([contact('c-01')]);
     await engine.tickOnce('camp-1');
     expect(expectMetricAndHistoryAgree(history).predial_dnc_suppressed).toBe(1);
+  });
+
+  it('a destination the tenant may not call (SEC14): predial_invalid_suppressed', async () => {
+    const { engine, history } = rig();
+    repos.contact.claimDialable.mockResolvedValue([contact('c-01', { phone_e164: '+88216123456' })]);
+    await engine.tickOnce('camp-1');
+    expect(gateInc).toHaveBeenCalledWith(expect.objectContaining({ gate: 'destination_not_allowed', action: 'suppress' }));
+    expect(expectMetricAndHistoryAgree(history).predial_invalid_suppressed).toBe(1);
   });
 
   it('an unusable number: predial_invalid_suppressed', async () => {

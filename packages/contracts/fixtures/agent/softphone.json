@@ -784,6 +784,24 @@
       "created_at": "2026-10-20T11:00:00.000Z"
     }
   },
+  "refusal_dnc_override_not_allowed": {
+    "error": "Forbidden",
+    "message": "Only a supervisor can call a number on the do-not-call list.",
+    "code": "dnc_override_not_allowed",
+    "entry": {
+      "id": "e5d4c3b2-a1f0-4e9d-8c7b-6a5f4e3d2c1b",
+      "scope": "account",
+      "reason": "Asked not to be called",
+      "created_at": "2026-10-20T11:00:00.000Z"
+    }
+  },
+  "refusal_dnc_override_limit_reached": {
+    "error": "Too Many Requests",
+    "message": "You have placed the most do-not-call overrides allowed in 24 hours.",
+    "code": "dnc_override_limit_reached",
+    "limit": 5,
+    "window_hours": 24
+  },
   "refusal_outside_hours": {
     "error": "Conflict",
     "message": "The campaign's calling hours are closed for this number.",
@@ -803,6 +821,39 @@
     },
     "timezone_source": "contact",
     "next_open_at": "2026-11-02T03:30:00.000Z"
+  },
+  "refusal_outside_hours_ceiling": {
+    "error": "Conflict",
+    "message": "Calls can only be made between 8:00 AM and 7:00 PM in the customer's local time.",
+    "code": "outside_calling_hours",
+    "window": {
+      "start": "09:00:00",
+      "end": "20:00:00",
+      "days": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "timezone": "Asia/Kolkata"
+    },
+    "timezone_source": "account_default",
+    "next_open_at": "2026-11-02T02:30:00.000Z",
+    "ceiling": {
+      "start": "08:00",
+      "end": "19:00"
+    },
+    "limit": "ceiling",
+    "overridable": false
+  },
+  "refusal_destination_not_allowed": {
+    "error": "Forbidden",
+    "message": "Your organisation cannot call numbers in this country (+44).",
+    "code": "destination_not_allowed",
+    "reason": "country_not_allowed",
+    "calling_code": "44"
   },
   "refusal_contact_in_flight": {
     "error": "Conflict",

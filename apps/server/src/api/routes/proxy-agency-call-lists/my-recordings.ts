@@ -19,10 +19,10 @@
  *     recording it asked for (a `recording_url`, and the leg's own `recording_requested` not
  *     false, as the proxy judges it, RC1; else 404 `no_recording`: a call never put through, or
  *     whose recording has not landed yet, has none).
- *  8. Its carrier's recordings can be streamed: a call on a carrier whose recordings are public
- *     files that the supervisor's route REDIRECTS to (CR12, `recordingRedirectsToCarrier`) is
- *     refused 404 `recording_unavailable`, since that redirect would hand the agent a lasting
- *     public link to the file (review fix 2026-12-18).
+ *
+ * (A step 8 refused a call on a tenant's own VoiceLink account, whose recordings the
+ * supervisor's route used to redirect to (CR12). Every recording is now streamed by the proxy,
+ * on every carrier (docs/security.md SEC81), so that call plays here too.)
  *
  * Then one platform audit row (`agency_call.recording_played_by_agent`) and the bytes, streamed
  * through the authenticated proxy (`proxyCallRecording`): the carrier's URL never reaches an
@@ -43,7 +43,6 @@ import { DEFAULT_ALLOW_RECORDING } from '../../../settings/agency-account-settin
 import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { UUID_RE } from '../../../utils/uuid.js';
-import { recordingRedirectsToCarrier } from '../../../utils/recording-url-resolver.js';
 import { accountOrRefuse } from '../helpers/account-scope.js';
 import { sendRefusal } from '../helpers/refusal.js';
 
@@ -113,10 +112,6 @@ export async function registerMyRecordingRoute(app: FastifyInstance): Promise<vo
       // The leg's own flag too, as the proxy judges it (RC1): a leg that did not ask for a
       // recording has none, whatever its row holds. Refused here, before the audit row.
       if (!media.recording_url || media.recording_requested === false) return refuse(reply, 404, 'no_recording');
-      // 8. Streamed only: never a redirect to the carrier's public file (CR12).
-      if (recordingRedirectsToCarrier(media.provider, media.telephony_credential_id)) {
-        return refuse(reply, 404, 'recording_unavailable');
-      }
 
       platformAuditLogger.log({
         tenant_id: tenantId,

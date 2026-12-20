@@ -48,9 +48,24 @@ export interface DialCommand {
    * The agent's own dial of one of their contacts (`my-contact-call.ts`, CA7/CA8), not pacing's.
    * Such a dial never asks for answering-machine detection (docs/predictive.md stage 8): the agent
    * chose to call and is listening, so a machine is theirs to hear (and leave a message on), not
-   * hung up after seconds of silence. Absent on a paced dial.
+   * hung up after seconds of silence. Absent on a paced dial. Its number held by another dial,
+   * `executeDial` throws `CustomerBeingCalledError` instead of returning (SEC9b).
    */
   agentDial?: boolean;
+}
+
+/**
+ * Thrown by `AgencyDialer.executeDial` for an agent's own dial of one of their contacts (My
+ * contacts) whose number another dial holds (SEC9b), after the attempt is ended and the agent
+ * freed. The contact is left `in_flight`: the caller gives its claim back, with what the claim
+ * spent, not before `notBefore` (the pre-carrier redial delay a paced dial waits too), and tells
+ * the agent the customer is on another call.
+ */
+export class CustomerBeingCalledError extends Error {
+  constructor(readonly notBefore: Date) {
+    super('The customer is being called by another dial');
+    this.name = 'CustomerBeingCalledError';
+  }
 }
 
 /**

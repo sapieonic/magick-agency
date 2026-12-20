@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
  * The tenant access service (docs/tenant-access.md TA7, TA11, TA12, TA15): the cache, its reload and
- * change events, and the write order `set()` pins — the transaction (row + platform audit row),
- * the super-admin audit row, `apply` (every gate reads "on hold"), and only then the hold hook.
+ * change events, and the write order `set()` pins — the transaction (row, platform audit row and,
+ * SEC105, the super-admin audit row), `apply` (every gate reads "on hold"), and only then the hold hook.
  * The repository and the two audit writers are fakes; the SQL is covered by the integration
  * suites.
  */
@@ -32,7 +32,12 @@ vi.mock('@magick-agency/db/repositories/platform/audit.repository', () => ({
   auditRepository: { insertBatch: (...args: unknown[]) => { h.calls.push('platform_audit'); return h.insertBatch(...args); } },
 }));
 vi.mock('../../../src/audit/super-admin-audit.js', () => ({
-  recordSuperAdminAudit: (entry: unknown) => { h.calls.push('super_admin_audit'); h.superAdminAudit(entry); return Promise.resolve(); },
+  // SEC105: written in the change's transaction, so it must be handed the transaction's client.
+  writeSuperAdminAudit: (entry: unknown, opts?: { client?: unknown }) => {
+    h.calls.push(opts?.client ? 'super_admin_audit' : 'super_admin_audit_outside_transaction');
+    h.superAdminAudit(entry);
+    return Promise.resolve();
+  },
 }));
 
 import type { TenantAccessRow } from '@magick-agency/db/models/tenant-access.model';
@@ -191,7 +196,7 @@ describe('set (TA7, TA11, TA12)', () => {
     setTenantHoldHook(async (t) => { h.calls.push('hook'); gateAtHook = svc.refusesOutbound(t); return ['c1', 'c2']; });
     svc.onChange(() => h.calls.push('change'));
     const result = await svc.set({ tenantId: T1, ...BODY }, ACTOR);
-    expect(h.calls).toEqual(['begin', 'upsert', 'platform_audit', 'commit', 'super_admin_audit', 'change', 'hook']);
+    expect(h.calls).toEqual(['begin', 'upsert', 'platform_audit', 'super_admin_audit', 'commit', 'change', 'hook']);
     expect(gateAtHook).toBe(true);
     expect(result.campaignsPaused).toEqual(['c1', 'c2']);
     expect(result.previous).toBeNull();
@@ -265,7 +270,7 @@ describe('restore (TA7, TA11)', () => {
     const seen: Array<TenantAccessState | null> = [];
     svc.onChange((_t, s) => seen.push(s));
     const out = await svc.restore(T1, 'Paid in full', ACTOR);
-    expect(h.calls).toEqual(['begin', 'delete', 'platform_audit', 'commit', 'super_admin_audit']);
+    expect(h.calls).toEqual(['begin', 'delete', 'platform_audit', 'super_admin_audit', 'commit']);
     expect(out.previous?.level).toBe('read_only');
     expect(seen).toEqual([null]);
     expect(svc.level(T1)).toBe('active');

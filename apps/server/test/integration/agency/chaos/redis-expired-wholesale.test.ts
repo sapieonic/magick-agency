@@ -27,6 +27,8 @@ vi.mock('../../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
     telephony: {}, // no carrier config is needed
+    // The policy's platform defaults (SEC12), wide open so no dial is refused for the hour or the country.
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' },
   },
 }));
 

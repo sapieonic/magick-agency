@@ -14,6 +14,7 @@ import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
 import { hasPermission } from '@magick-agency/contracts/rbac';
+import { AGENCY_DNC_DEFAULT_SCOPE } from '@magick-agency/contracts/agency';
 import { callCore, forwardCore } from '../core-dispatch.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { rewriteStationWsUrl } from './proxy-agency-station.routes.js';
@@ -121,20 +122,18 @@ const dncSchema = z.object({
    * every step is internally consistent: the browser sends a field, the route
    * answers 200, the internal handler writes the scope it defaults to.
    *
-   * **Absent means `'campaign'`** — the narrower, safer scope — and that
-   * direction is deliberate rather than incidental. A console built before this
-   * field existed sends no `scope`, and the cost of guessing wrong has to fall
-   * on the recoverable side: a campaign-scoped mark that should have been
-   * tenant-wide under-blocks one campaign and is fixed by marking again, while
-   * the reverse silently suppresses a number across every campaign in the
-   * tenant and is not reversible by the agent who caused it.
+   * **Absent means `'account'`** (SEC5, docs/security.md §1.1; B8's campaign
+   * default is superseded): a customer who asks not to be called means every
+   * campaign of the account. Absent never escalates to the tenant: that row
+   * stays behind the gate below. `'campaign'` is still accepted when sent
+   * explicitly (an older agent app sends it).
    *
    * Absent is forwarded to the internal handler as absent, not normalised to
    * `'campaign'` here. The handler owns the default; a second copy of it in this
    * route is a second copy that goes stale, and the two would then disagree
    * without either side erroring.
    */
-  scope: z.enum(['campaign', 'tenant']).optional(),
+  scope: z.enum(['account', 'campaign', 'tenant']).optional(),
 });
 
 /**
@@ -720,27 +719,11 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
           ...(actor.actor.on_behalf ? { on_behalf: true } : {}),
         },
       });
-      // A suppress outcome's Do Not Call entry (DS8) gets the same `dnc_entry.created` row as
-      // the station's Mark DNC, the soft phone's and inbound's, so the DNC trail lists every
-      // entry whatever surface made it. Only when a NEW row was recorded; no phone number.
+      // A suppress outcome's Do Not Call entry (DS8) gets its `dnc_entry.created` row from the
+      // runtime, in the outcome's transaction (SEC104, `agency/attempts.ts`), as the station's
+      // mark, the soft phone's and inbound's do.
       const dncEntry = dispositionDncEntry(result.body);
-      if (dncEntry?.created && dncEntry.id) {
-        platformAuditLogger.log({
-          ...accountAudit(request),
-          ...resolvedUserAuditActor(request, actor.actor.agent_user_id),
-          action: 'dnc_entry.created',
-          resource_type: 'dnc_entry',
-          resource_id: dncEntry.id,
-          ...(campaignId ? { campaign_id: campaignId } : {}),
-          details: {
-            attempt_id: request.params.id,
-            scope: 'campaign',
-            disposition_code: parsed.data.disposition_code,
-            ...(campaignId ? { campaign_id: campaignId } : {}),
-            ...(actor.actor.on_behalf ? { on_behalf: true } : {}),
-          },
-        });
-      } else if (dncEntry && !dncEntry.recorded) {
+      if (dncEntry && !dncEntry.recorded) {
         log.warn({ tenantId: request.tenantId, attemptId: request.params.id },
           'Suppress outcome recorded, but the contact\'s number is not usable E.164: no Do Not Call entry was written');
       }
@@ -907,27 +890,8 @@ export async function proxyAgencyAgentRoutes(app: FastifyInstance): Promise<void
         'Agent marked contact do-not-call',
       );
 
-      // Compliance audit row. Deliberately NO phone number in `details` — the
-      // internal handler's response carries `phone_e164`, but that is PII, and
-      // the row records only that a suppression happened and its scope.
-      // `entry_id` is included when the (untyped, passed-through) response
-      // happens to carry one.
-      const entryId = stringField(result.body, 'entry_id');
-      const campaignId = stringField(result.body, 'campaign_id');
-      platformAuditLogger.log({
-        ...accountAudit(request),
-        ...resolvedUserAuditActor(request, actor.actor.agent_user_id),
-        action: 'dnc_entry.created',
-        resource_type: 'dnc_entry',
-        ...(entryId ? { resource_id: entryId } : {}),
-        ...(campaignId ? { campaign_id: campaignId } : {}),
-        details: {
-          attempt_id: request.params.id,
-          scope: parsed.data.scope,
-          ...(campaignId ? { campaign_id: campaignId } : {}),
-          ...(actor.actor.on_behalf ? { on_behalf: true } : {}),
-        },
-      });
+      // The compliance row (`dnc_entry.created`, no phone number) is the runtime's, written in the
+      // mark's transaction (SEC104, `agency/attempts.ts`).
     }
     return reply.code(result.status).send(maskAnswer ? maskedDncAnswer(result.body) : result.body);
   });

@@ -17,6 +17,16 @@
  * `--system` marks the admin `is_system` (cannot be removed, reactivated or have
  * its password reset by another admin).
  *
+ * The new admin signs in with the password, then must set up two-step sign-in (an authenticator
+ * app) before getting a session (docs/security.md SEC40).
+ *
+ * Break-glass (SEC46): `--reset-mfa --email <email>` clears an admin's two-step sign-in (the
+ * secret, the enrolment and every recovery code) and ends every session they hold; they set it up
+ * again at their next sign-in. For an admin who lost their authenticator and their recovery codes.
+ * It writes a `super_admin_audit_log` row (`reset_mfa`, `via: cli`). No password is read:
+ *
+ *   node dist/create-super-admin.js --reset-mfa --email ops@example.com
+ *
  * In the production image it is bundled to `dist/create-super-admin.js`:
  *
  *   docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='…' server \
@@ -70,7 +80,7 @@ export async function createSuperAdmin(args: CreateSuperAdminArgs): Promise<Crea
   if (args.system) {
     const { rows } = await getPool().query<SafeSuperAdminRecord>(
       `UPDATE super_admins SET is_system = true, updated_at = NOW() WHERE id = $1
-       RETURNING id, email, name, status, is_system, created_at, updated_at`,
+       RETURNING id, email, name, status, is_system, (mfa_enabled_at IS NOT NULL) AS mfa_enabled, created_at, updated_at`,
       [admin.id],
     );
     admin = rows[0]!;
@@ -90,13 +100,38 @@ export async function createSuperAdmin(args: CreateSuperAdminArgs): Promise<Crea
   return { ok: true, admin };
 }
 
-export function parseArgs(argv: string[]): { email?: string; name?: string; system: boolean } {
-  const out: { email?: string; name?: string; system: boolean } = { system: false };
+export type ResetSuperAdminMfaResult =
+  | { ok: true; admin: { id: string; email: string } }
+  | { ok: false; error: string };
+
+/**
+ * The break-glass MFA reset (SEC46): clears the admin's secret, enrolment and recovery codes and
+ * bumps the token version (every session ends), then audits it, attributed to the admin itself
+ * (there is no acting admin on a CLI run). Works on an inactive or system admin too.
+ */
+export async function resetSuperAdminMfa(args: { email: string }): Promise<ResetSuperAdminMfaResult> {
+  const admin = await superAdminRepository.findByEmail(args.email);
+  if (!admin) return { ok: false, error: 'No super admin has that email' };
+  if (!(await superAdminRepository.resetMfa(admin.id))) return { ok: false, error: 'No super admin has that email' };
+  await superAdminAuditRepository.log({
+    admin_id: admin.id,
+    admin_email: admin.email,
+    action: 'reset_mfa',
+    resource_type: 'super_admin',
+    resource_id: admin.id,
+    details: { email: admin.email, via: 'cli', was_enrolled: admin.mfa_enabled },
+  });
+  return { ok: true, admin: { id: admin.id, email: admin.email } };
+}
+
+export function parseArgs(argv: string[]): { email?: string; name?: string; system: boolean; resetMfa: boolean } {
+  const out: { email?: string; name?: string; system: boolean; resetMfa: boolean } = { system: false, resetMfa: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--email') out.email = argv[++i];
     else if (arg === '--name') out.name = argv[++i];
     else if (arg === '--system') out.system = true;
+    else if (arg === '--reset-mfa') out.resetMfa = true;
   }
   return out;
 }
@@ -109,9 +144,10 @@ async function readStdin(): Promise<string> {
 }
 
 async function main(): Promise<number> {
-  const { email, name, system } = parseArgs(process.argv.slice(2));
-  if (!process.env['DATABASE_URL'] || !email || !name) {
+  const { email, name, system, resetMfa } = parseArgs(process.argv.slice(2));
+  if (!process.env['DATABASE_URL'] || !email || (!name && !resetMfa)) {
     console.error('usage: SUPER_ADMIN_PASSWORD=… create-super-admin --email <email> --name <name> [--system]  (DATABASE_URL required)');
+    console.error('       create-super-admin --reset-mfa --email <email>  (clears two-step sign-in; DATABASE_URL required)');
     return 2;
   }
   // The server's own validation of DATABASE_URL and the TLS settings (refuses TLS
@@ -121,11 +157,26 @@ async function main(): Promise<number> {
     for (const issue of base.error.issues) console.error(`Invalid config: ${issue.path.join('.')}: ${issue.message}`);
     return 2;
   }
+  if (resetMfa) {
+    initDbPool({ url: base.data.db.url, poolMin: 0, poolMax: 2, ...dbTlsOptions(base.data), applicationName: DB_APPLICATION_NAMES.cli });
+    try {
+      const result = await resetSuperAdminMfa({ email });
+      if (!result.ok) {
+        console.error(`refused: ${result.error}`);
+        return 1;
+      }
+      console.log(`reset two-step sign-in for ${result.admin.email} (${result.admin.id}); every session ended. They set it up again at their next sign-in.`);
+      return 0;
+    } finally {
+      await closePool();
+    }
+  }
+
   const password = process.env['SUPER_ADMIN_PASSWORD'] ?? (await readStdin());
 
   initDbPool({ url: base.data.db.url, poolMin: 0, poolMax: 2, ...dbTlsOptions(base.data), applicationName: DB_APPLICATION_NAMES.cli });
   try {
-    const result = await createSuperAdmin({ email, name, password, system });
+    const result = await createSuperAdmin({ email, name: name!, password, system });
     if (!result.ok) {
       console.error(`refused: ${result.error}`);
       return 1;

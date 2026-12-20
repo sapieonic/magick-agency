@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useDiallingLimits } from '../../../../contexts/DiallingLimitsContext';
 import type { AgencyPhoneDisplay } from '@magick-agency/contracts/agency';
 import { AdvancedFold, SetupCard, SetupColumns, SetupSection } from '../../../../components/campaign-setup';
 import { validateConfig, type CampaignConfigState } from '../../../../utils/agencyCampaignConfigForm';
@@ -189,6 +190,8 @@ export function AgentsTimingStep({
   const editorOn = !readOnly && automationEditorShown(automation);
   const rules = config.automationRules;
   const dailyTarget = agentScreen?.dailyTarget;
+  // The organisation's highest pause limit (SEC19b): the abandonment field's check goes up to it.
+  const { maxAbandonmentCeilingPct } = useDiallingLimits();
   const live = useMemo(() => {
     if (readOnly) return {};
     // The rules' findings are Purpose & buttons', but a campaign trigger's are this step's (MV145).
@@ -196,12 +199,13 @@ export function AgentsTimingStep({
       Object.entries(validateConfig(config, {
         ...(editorOn && automation ? automation.checks : {}),
         ...(diallingChecked && dialling ? { dialling: dialling.clipSet === undefined ? {} : { clip: dialling.clipSet } } : {}),
+        maxAbandonmentCeilingPct,
       }))
         .filter(([field]) => !field.startsWith('automation_rules') || isCampaignRulePath(field, config.automationRules)),
     );
     const target = dailyTarget === undefined ? null : dailyTargetError(dailyTarget);
     return target ? { ...found, daily_target_calls: target } : found;
-  }, [readOnly, config, dailyTarget, editorOn, automation, dialling, diallingChecked]);
+  }, [readOnly, config, dailyTarget, editorOn, automation, dialling, diallingChecked, maxAbandonmentCeilingPct]);
   const merged = useMemo(() => ({ ...live, ...fieldErrors }), [live, fieldErrors]);
   const quiet = useMemo(
     () => new Set(Object.keys(live).filter((field) => !(field in fieldErrors))),

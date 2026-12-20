@@ -19,6 +19,11 @@ export interface SoftphoneSettingsDraft {
   profileId: string | null;
   record: boolean;
   defaultCallerId: string | null;
+  /**
+   * SEC1 (docs/security.md §1.1): whether agents may call a number on the do-not-call list
+   * with a note. Off: only a supervisor may.
+   */
+  agentsMayOverrideDnc: boolean;
 }
 
 export function draftFromSettings(settings: AgencySoftphoneSettings): SoftphoneSettingsDraft {
@@ -28,6 +33,7 @@ export function draftFromSettings(settings: AgencySoftphoneSettings): SoftphoneS
     profileId: settings.analysis_profile_id,
     record: settings.record_calls,
     defaultCallerId: settings.default_caller_id,
+    agentsMayOverrideDnc: settings.agents_may_override_dnc === true,
   };
 }
 
@@ -38,6 +44,7 @@ export function payloadFromDraft(draft: SoftphoneSettingsDraft): AgencySoftphone
     analysis_profile_id: draft.profileId,
     record_calls: draft.record,
     default_caller_id: draft.defaultCallerId,
+    agents_may_override_dnc: draft.agentsMayOverrideDnc,
   };
 }
 

@@ -134,6 +134,22 @@ void main() {
       expect(h.auth.signOuts, 1);
     });
 
+    test('session 401 session_revoked (SEC21) → signed out with "You have been signed out"', () async {
+      h.server.json('POST', '/auth/session', {'error': 'Unauthorized', 'code': 'session_revoked', 'message': 'x'}, status: 401);
+      signedIn();
+      final gate = await startGate(h.container());
+      expect(gate, const GateSignedOut(notice: sessionSignedOutNotice));
+      expect(sessionSignedOutNotice, 'You have been signed out. Please sign in again.');
+      expect(h.auth.signOuts, 1);
+    });
+
+    test('session 401 session_too_old (SEC24) → the expiry notice', () async {
+      h.server.json('POST', '/auth/session', {'error': 'Unauthorized', 'code': 'session_too_old', 'message': 'x'}, status: 401);
+      signedIn();
+      final gate = await startGate(h.container());
+      expect(gate, const GateSignedOut(notice: sessionExpiredNotice));
+    });
+
     test('offline session → loading with a notice, then retries to ready', () async {
       h.server.offline('POST', '/auth/session');
       signedIn();
@@ -416,6 +432,22 @@ void main() {
       signals.set(const StationSignals(onDuty: true, campaignId: 'c1'));
       await settle();
       expect(c.read(appGateProvider), const GateSignedOut(notice: sessionExpiredNotice));
+      expect(h.auth.signOuts, 1);
+    });
+
+    test('a revoked sign-in seen during a call says "signed out" once the call ends, a plain sign-out never replacing it', () async {
+      signedIn();
+      final c = h.container();
+      final ready = await startGate(c);
+      final signals = c.read(testSignalsProvider.notifier)
+        ..set(const StationSignals(onDuty: true, callActive: true, campaignId: 'c1'));
+      c.read(appGateProvider.notifier).reportError(const ApiUnauthorized(code: SessionEndedCode.sessionRevoked));
+      await settle();
+      expect(c.read(appGateProvider), ready);
+      await c.read(appGateProvider.notifier).signOut();
+      signals.set(const StationSignals(onDuty: true, campaignId: 'c1'));
+      await settle();
+      expect(c.read(appGateProvider), const GateSignedOut(notice: sessionSignedOutNotice));
       expect(h.auth.signOuts, 1);
     });
 

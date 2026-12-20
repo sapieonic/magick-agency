@@ -238,6 +238,7 @@ export async function handleTwilioInboundCallback(
         carrierCallId: read.arrival.callSid,
         fromE164: read.arrival.fromE164,
         toE164: read.arrival.toE164,
+        callerIdVerification: read.arrival.callerIdVerification,
       }, { signal: budget.signal });
       // A fault of the work itself goes on to the catch below; only the budget's end is TIMED_OUT.
       let faulted = false;

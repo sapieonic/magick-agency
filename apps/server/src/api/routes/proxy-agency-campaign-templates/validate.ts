@@ -13,6 +13,10 @@
  *    (`configRejected`'s `validateAgencyCampaignConfig(body, CAMPAIGN_CONFIG_COLUMN_DEFAULTS)`).
  *    The details are keyed by the campaign's own field paths, with the create's messages, so an
  *    editor marks the field where campaign Settings does: `400 campaign_template_section_invalid`.
+ *    The pause limit is held to the organisation's maximum as a campaign's is (SEC17, SEC19d:
+ *    `maxAbandonmentCeilingPct`; a replace keeps the value it replaces, unchanged); the calling
+ *    hours are not judged against the organisation's ceiling, as a campaign's are not: they are
+ *    clipped where calls are placed (SEC11).
  *    Predictive dialling's conditions as far as a template holds them (`predictiveTemplateIssues`:
  *    a predictive dialling section beside a non-shared assignment section, or numbers on a carrier
  *    that cannot cancel ringing) are refused the same way.
@@ -202,7 +206,12 @@ export function storedTemplateSections(sections: AgencyCampaignTemplateSections)
  * database are {@link sectionAccountIssues}. `kept`: the sections a replace replaces, whose
  * automation rules keep the value names they stored (MV142 amended); none on a create.
  */
-export function sectionConfigIssues(sections: AgencyCampaignTemplateSections, kept?: AgencyCampaignTemplateSections): SectionIssues | null {
+export function sectionConfigIssues(
+  sections: AgencyCampaignTemplateSections,
+  kept?: AgencyCampaignTemplateSections,
+  /** SEC17, SEC19d: the organisation's highest pause limit; absent, no maximum but the bound (100). */
+  limits: { maxAbandonmentCeilingPct?: number } = {},
+): SectionIssues | null {
   const nulls = issuesOf(sectionNullIssues(sections));
   if (nulls) return nulls;
   const body = sectionsAsCampaignBody(sections);
@@ -210,16 +219,21 @@ export function sectionConfigIssues(sections: AgencyCampaignTemplateSections, ke
   // codes by: the fill-in leaves out a rule the filled-in catalog cannot fire (MV35), so the check
   // here is the rules' shape alone. With the outcomes set, the codes are checked against them.
   const keptRules = kept ? sectionsAsCampaignBody(kept)['automation_rules'] ?? [] : [];
+  // A replace keeps the pause limit it replaces, unchanged, as a campaign keeps its stored one (SEC17).
+  const keptCeiling = kept?.safety?.abandonment_ceiling_pct;
+  const columns = keptCeiling === undefined
+    ? CAMPAIGN_CONFIG_COLUMN_DEFAULTS
+    : { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, abandonment_ceiling_pct: keptCeiling };
   const base = sections.outcomes === undefined
-    ? { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, disposition_catalog: undefined, kept_automation_rules: keptRules }
-    : { ...CAMPAIGN_CONFIG_COLUMN_DEFAULTS, kept_automation_rules: keptRules };
+    ? { ...columns, disposition_catalog: undefined, kept_automation_rules: keptRules }
+    : { ...columns, kept_automation_rules: keptRules };
   // The public layer's first (the console's wording), then the internal handler's; first per field wins.
   // Then what of predictive dialling's conditions a template can be judged on (docs/predictive.md
   // §3: PD4 between the dialling and assignment sections, the numbers' carrier;
   // `predictiveTemplateIssues`), after the bounds, so a malformed value is named by its bound.
   const details = issuesToDetails([
     ...validatePublicConfig(body),
-    ...validateStoredConfig(body, base),
+    ...validateStoredConfig(body, base, limits.maxAbandonmentCeilingPct === undefined ? {} : { maxAbandonmentCeilingPct: limits.maxAbandonmentCeilingPct }),
   ]);
   for (const [field, message] of Object.entries(predictiveTemplateIssues(body))) {
     if (!(field in details)) details[field] = message;

@@ -6,12 +6,13 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import { z } from 'zod';
 import crypto from 'node:crypto';
+import { Readable, Transform } from 'node:stream';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { createChildLogger } from '@magick-agency/observability';
 // `getFileBuffer` is `storage/s3.ts`'s `getFile`, the one S3 module (decision B14): a
 // `GetObjectCommand` on the agency bucket, returning the whole object as a Buffer. The alias
 // names what the call sites want back.
-import { uploadFile, uploadStream, getFileStream, getFile as getFileBuffer, isS3NotFound } from '../../../storage/s3.js';
+import { uploadStream, getFileStream, getFile as getFileBuffer, deleteFile, isS3NotFound } from '../../../storage/s3.js';
 import { AGENCY_INGEST_CHECK_VALID_HOURS, AGENCY_MAX_DEDUPE_COLUMNS } from '@magick-agency/contracts/api/agency/agency-campaign';
 import { analyzeAgencyCsvColumns } from '../../../agency/agency-column-analysis.js';
 import {
@@ -42,6 +43,7 @@ import {
 } from '../../../agency/agency-xlsx-runner.js';
 import type { AgencyUploadRefusalCode, AgencyUploadResponse } from '@magick-agency/contracts/api/agency/agency-campaign';
 import { XlsxStartCap } from '../../../agency/agency-xlsx-start-cap.js';
+import { UploadGate, type UploadSlotRefusal } from '../../../agency/agency-upload-gate.js';
 import {
   agencyIngestJobRepository,
   IngestCheckImportUnavailableError,
@@ -130,6 +132,8 @@ const UPLOAD_REFUSAL_MESSAGES = {
   tooComplex: 'This workbook is too large or complex to read. Save the sheet with your customers as a CSV file, '
     + 'or as a workbook with only that sheet, and upload it again.',
   busy: 'Another Excel file is being read just now. Try again in a minute.',
+  tenantBusy: 'Your organisation is already uploading two files. Wait for one to finish, then upload this one again.',
+  serverBusy: 'Many files are being uploaded just now. Upload this one again in a minute.',
   shutdown: 'The server is restarting. Upload the file again in a minute.',
   storage: 'The file was read, but it could not be saved in time. Upload it again in a few minutes.',
   noFile: 'No file uploaded.',
@@ -246,6 +250,116 @@ function xlsxErrorReason(err: unknown): string {
   if (err instanceof XlsxShutdownError) return 'shutdown';
   if (err instanceof XlsxStorageTimeoutError) return 'storage_slow';
   return err instanceof Error ? `${err.name}: ${err.message}` : 'unknown';
+}
+
+/** When an upload refused for want of a slot (SEC88) may try again. */
+const UPLOAD_SLOT_RETRY_AFTER_SECONDS = 30;
+
+/** The answer to an upload with no slot (SEC88): 429 for the tenant's own uploads, 503 for the server's. */
+function refuseNoSlot(reply: FastifyReply, why: UploadSlotRefusal): FastifyReply {
+  if (why === 'tenant_busy') {
+    return refuseUpload(reply, 429, 'uploads_busy', UPLOAD_REFUSAL_MESSAGES.tenantBusy, UPLOAD_SLOT_RETRY_AFTER_SECONDS);
+  }
+  reply.request.preserveReviewedUpstreamError = true;
+  return refuseUpload(reply, 503, 'server_busy', UPLOAD_REFUSAL_MESSAGES.serverBusy, UPLOAD_SLOT_RETRY_AFTER_SECONDS);
+}
+
+/** The bytes the file's format is read from (`detectUploadFormat`: a zip or OLE signature). */
+const UPLOAD_HEAD_BYTES = 8;
+
+/**
+ * Read the first `bytes` of an upload without reading the rest (SEC87): the bytes, and
+ * whether that was the whole file. When it was not, they are put back on the stream, so
+ * whoever reads it next reads the file from its first byte; when it was (a file shorter than
+ * `bytes`), the stream has ended and `bytes` is all of it.
+ */
+async function readUploadHead(stream: Readable, bytes: number, earlier: () => Error | null): Promise<{ head: Buffer; whole: boolean }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let length = 0;
+    const cleanup = () => {
+      stream.off('readable', onReadable);
+      stream.off('end', onEnd);
+      stream.off('error', onError);
+      stream.off('close', onClose);
+    };
+    // Destroyed before its end, with no error: the form ended early.
+    const onClose = () => {
+      if (stream.readableEnded) return;
+      cleanup();
+      reject(earlier() ?? new Error('The upload ended before the file did.'));
+    };
+    const onEnd = () => {
+      cleanup();
+      resolve({ head: Buffer.concat(chunks), whole: true });
+    };
+    const onError = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    function onReadable() {
+      let chunk: Buffer | null;
+      while (length < bytes && (chunk = stream.read() as Buffer | null) !== null) {
+        chunks.push(chunk);
+        length += chunk.length;
+      }
+      if (length >= bytes) {
+        cleanup();
+        const head = Buffer.concat(chunks);
+        stream.unshift(head);
+        resolve({ head, whole: false });
+      }
+    }
+    // A cut-off form may have destroyed the file stream before anyone read it
+    // (`@fastify/multipart` destroys the part in flight when the form ends early).
+    const failed = earlier() ?? stream.errored ?? (stream.destroyed ? new Error('The upload ended before the file did.') : null);
+    if (failed) return reject(failed);
+    stream.on('readable', onReadable);
+    stream.once('end', onEnd);
+    stream.once('error', onError);
+    stream.once('close', onClose);
+  });
+}
+
+/** A CSV upload that went past the multipart size limit while it streamed (SEC87). */
+class UploadTooLargeError extends Error {
+  constructor() {
+    super('The file is over the upload size limit.');
+    this.name = 'UploadTooLargeError';
+  }
+}
+
+/**
+ * The CSV as it streams to S3 (SEC87), never held whole: the multipart file stream, failed
+ * with {@link UploadTooLargeError} the moment it passes the size limit (busboy would end it
+ * quietly, truncated, and S3 would keep the first 512 MiB as if it were the file), and with
+ * the form's own error when the body is cut off. `sourceError` says which, once it failed.
+ */
+function csvUploadBody(file: Readable, earlier: () => Error | null): { body: Readable; sourceError: () => Error | null } {
+  let failed: Error | null = null;
+  const body = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      done(null, chunk);
+    },
+  });
+  const fail = (err: Error) => {
+    if (!failed) failed = err;
+    body.destroy(err);
+  };
+  file.once('limit', () => fail(new UploadTooLargeError()));
+  file.once('error', (err: Error) => fail(err));
+  // `pipe` does not pass on a destroy: a file stream closed before its end fails the upload.
+  file.once('close', () => {
+    if (!file.readableEnded) fail(earlier() ?? new Error('The upload ended before the file did.'));
+  });
+  // Past the limit, or failed, already: busboy said so while the head was read, before this
+  // listened (a cut-off form fails its file stream as soon as the request ends, by an `error`
+  // event that destroys nothing, so only a listener from the start, `earlier`, has seen it).
+  if ((file as { truncated?: boolean }).truncated) fail(new UploadTooLargeError());
+  else if (earlier() ?? file.errored) fail((earlier() ?? file.errored)!);
+  else if (file.destroyed) fail(new Error('The upload ended before the file did.'));
+  else file.pipe(body);
+  return { body, sourceError: () => failed };
 }
 
 const dedupeColumnName = z.string().trim().min(1).max(200);
@@ -377,6 +491,10 @@ export async function registerCampaignIngestRoutes(app: FastifyInstance): Promis
 
     // Each user's Excel conversions, capped so one supervisor cannot keep the one slot (IM8).
     const xlsxStarts = new XlsxStartCap();
+    // Uploads in flight, per tenant and server-wide (SEC88), and whether a workbook's body is
+    // held in memory: one at a time, as the conversion is (SEC87).
+    const uploads = new UploadGate();
+    let workbookHeld = false;
 
     // Closing the server stops a conversion in flight, so the upload answers at once (503)
     // and `app.close()` does not wait out the conversion's deadline (IM8).
@@ -392,142 +510,213 @@ export async function registerCampaignIngestRoutes(app: FastifyInstance): Promis
       if (!file) {
         return refuseUpload(reply, 400, 'no_file', UPLOAD_REFUSAL_MESSAGES.noFile);
       }
-      const userKey = request.user?.id ?? '';
-      // A workbook over its user's cap, or a second one while one converts, is told so before
-      // its body is read into memory; the authoritative checks are below, once the bytes say
-      // it is a workbook, and the runner's own.
-      const rateLimitedFor = (): number => xlsxStarts.retryAfterSeconds(userKey);
-      const refuseRateLimited = (retryAfter: number): FastifyReply => {
-        log.info({ tenantId: request.tenantId, reason: 'rate_limited' }, 'Agency roster workbook refused');
-        return refuseUpload(reply, 429, 'upload_rate_limited', rateLimitedMessage(retryAfter), retryAfter);
-      };
-      if (isWorkbookName(file.filename)) {
-        const retryAfter = rateLimitedFor();
-        const busy = retryAfter === 0 && xlsxConversionRunning();
-        if (retryAfter > 0 || busy) {
-          // The file is neither held in memory nor converted, but the rest of it is read and
-          // dropped before the answer; otherwise a browser still sending it would see the
-          // connection reset instead of the 429. Neither the slot nor the cap is held meanwhile.
-          if (!(await discardUpload(file, request))) reply.header('Connection', 'close');
-          if (retryAfter > 0) return refuseRateLimited(retryAfter);
-          log.info({ tenantId: request.tenantId, reason: 'busy' }, 'Agency roster workbook refused');
-          return refuseXlsx(new XlsxBusyError(), reply);
-        }
+      // SEC88: a slot before the body is read; given back when this request ends.
+      const slot = uploads.acquire(request.tenantId!);
+      if (typeof slot === 'string') {
+        log.info({ tenantId: request.tenantId, reason: slot }, 'Agency roster upload refused: no upload slot');
+        if (!(await discardUpload(file, request))) reply.header('Connection', 'close');
+        return refuseNoSlot(reply, slot);
       }
-
-      // A multipart body that ends mid-part raises busboy's `Unexpected end of form`, an
-      // error with no status, which reached the client as a masked 500. It is the caller's
-      // malformed upload: a 400. A file over `CSV_MAX_BYTES` is the upload's own 413
-      // `file_too_large`; other errors the plugin classifies keep their status
-      // (`load/hostile-input-fuzz.test.ts`).
-      let buffer: Buffer;
+      let holdsWorkbook = false;
       try {
-        buffer = await file.toBuffer();
-      } catch (err) {
-        if (err instanceof sub.multipartErrors.RequestFileTooLargeError) {
-          log.info({ tenantId: request.tenantId }, 'Agency roster upload refused: over the size limit');
-          return refuseUpload(reply, 413, 'file_too_large', UPLOAD_REFUSAL_MESSAGES.fileTooLarge);
-        }
-        if (typeof (err as { statusCode?: unknown }).statusCode === 'number') throw err;
-        log.warn({ err, tenantId: request.tenantId }, 'Agency roster upload refused: malformed multipart body');
-        return refuseUpload(reply, 400, 'upload_malformed', UPLOAD_REFUSAL_MESSAGES.malformed);
-      }
-
-      // What the file is, by its bytes and then its name (`detectUploadFormat`): an `.xls`
-      // or a workbook with a password, or text named `.xlsx`, is refused here.
-      const fileSizeBytes = buffer.length;
-      const refused = (err: unknown): FastifyReply | null => {
-        if (!(err instanceof XlsxRefusal || err instanceof XlsxLimitError || err instanceof XlsxBusyError
-          || err instanceof XlsxShutdownError || err instanceof XlsxStorageTimeoutError)) return null;
-        log.info({ tenantId: request.tenantId, bytes: fileSizeBytes, reason: xlsxErrorReason(err) }, 'Agency roster workbook refused');
-        return refuseXlsx(err, reply);
-      };
-      let format: UploadFormat;
-      try {
-        format = detectUploadFormat(buffer, file.filename);
-      } catch (err) {
-        const answer = refused(err);
-        if (answer) return answer;
-        throw err;
-      }
-
-      // A workbook is converted in a child process (`agency-xlsx-runner.ts`): its first pass
-      // (rows, width, merges) before anything is stored. A client that goes away stops it.
-      let conversion: XlsxConversion | null = null;
-      const gone = new AbortController();
-      const onClose = () => {
-        if (!reply.raw.writableEnded) gone.abort(new Error('The client closed the upload.'));
-      };
-      reply.raw.on('close', onClose);
-      try {
-        if (format === 'xlsx') {
-          // A workbook under another name (`customers.csv`) meets the cap only now (its body read).
-          const retryAfter = rateLimitedFor();
-          if (retryAfter > 0) return refuseRateLimited(retryAfter);
-          // A start counts only when the slot is free, so a `workbook_busy` costs the user nothing.
-          if (!xlsxConversionRunning()) xlsxStarts.record(userKey);
-          try {
-            conversion = await convertXlsxInChild(buffer, XLSX_LIMITS, { signal: gone.signal });
-          } catch (err) {
-            const answer = refused(err);
-            if (answer) return answer;
-            if (gone.signal.aborted) {
-              log.info({ tenantId: request.tenantId, bytes: fileSizeBytes }, 'Agency roster workbook abandoned by the client');
-              return refuseUpload(reply, 400, 'upload_stopped', UPLOAD_REFUSAL_MESSAGES.stopped);
-            }
-            throw err;
-          }
-        }
-
-        const uploadId = crypto.randomUUID();
-        // The shape is load-bearing: `isTenantUploadKey` proves ownership of a
-        // client-supplied key from exactly what `uploadKey` mints, and refuses the
-        // rejected-rows export that shares its prefix. A workbook is stored as CSV, so
-        // its key ends `.csv` (`customers.xlsx.csv`).
-        const safeName = file.filename.replace(/[^A-Za-z0-9._-]/g, '_');
-        const s3Key = uploadKey(request.tenantId!, uploadId, conversion ? `${safeName}.csv` : safeName);
-
-        if (conversion) {
-          try {
-            // Stopped by the client going, or by the conversion's own end (its deadline, shutdown).
-            const csvBytes = await uploadStream(s3Key, conversion.csv, 'text/csv', AbortSignal.any([gone.signal, conversion.signal]));
-            log.info(
-              { tenantId: request.tenantId, s3Key, bytes: fileSizeBytes, csvBytes, rows: conversion.rows, columns: conversion.columns },
-              'Agency roster workbook converted and uploaded',
-            );
-          } catch (err) {
-            // The conversion's own failure is the answer, whatever the aborted upload then
-            // reported (lib-storage's abort of the multipart upload can fail on its own).
-            // Then stopped, so an upload that failed without reading (no S3) frees the slot now.
-            const cause = conversion.failure() ?? err;
-            conversion.dispose();
-            const answer = refused(cause);
-            if (answer) return answer;
-            if (gone.signal.aborted) {
-              log.info({ tenantId: request.tenantId, bytes: fileSizeBytes }, 'Agency roster workbook abandoned by the client');
-              return refuseUpload(reply, 400, 'upload_stopped', UPLOAD_REFUSAL_MESSAGES.stopped);
-            }
-            throw cause;
-          }
-        } else {
-          await uploadFile(s3Key, buffer, 'text/csv');
-          log.info(
-            { tenantId: request.tenantId, s3Key, bytes: fileSizeBytes },
-            'Agency roster CSV uploaded',
-          );
-        }
-
-        const response: AgencyUploadResponse = {
-          s3_key: s3Key,
-          file_name: file.filename,
-          file_size_bytes: fileSizeBytes,
-          format,
-          ...(conversion ? { sheet: conversion.sheet } : {}),
-        };
-        return reply.code(201).send(response);
+        return await handleUpload(file);
       } finally {
-        reply.raw.off('close', onClose);
-        conversion?.dispose();
+        if (holdsWorkbook) workbookHeld = false;
+        slot();
+      }
+
+      async function handleUpload(file: MultipartFile): Promise<FastifyReply | null> {
+        const userKey = request.user?.id ?? '';
+        // A workbook over its user's cap, or a second one while one converts, is told so before
+        // its body is read into memory; the authoritative checks are below, once the bytes say
+        // it is a workbook, and the runner's own.
+        const rateLimitedFor = (): number => xlsxStarts.retryAfterSeconds(userKey);
+        const refuseRateLimited = (retryAfter: number): FastifyReply => {
+          log.info({ tenantId: request.tenantId, reason: 'rate_limited' }, 'Agency roster workbook refused');
+          return refuseUpload(reply, 429, 'upload_rate_limited', rateLimitedMessage(retryAfter), retryAfter);
+        };
+        if (isWorkbookName(file.filename)) {
+          const retryAfter = rateLimitedFor();
+          const busy = retryAfter === 0 && (xlsxConversionRunning() || workbookHeld);
+          if (retryAfter > 0 || busy) {
+            // The file is neither held in memory nor converted, but the rest of it is read and
+            // dropped before the answer; otherwise a browser still sending it would see the
+            // connection reset instead of the 429. Neither the slot nor the cap is held meanwhile.
+            if (!(await discardUpload(file, request))) reply.header('Connection', 'close');
+            if (retryAfter > 0) return refuseRateLimited(retryAfter);
+            log.info({ tenantId: request.tenantId, reason: 'busy' }, 'Agency roster workbook refused');
+            return refuseXlsx(new XlsxBusyError(), reply);
+          }
+        }
+
+        // A multipart body that ends mid-part raises busboy's `Unexpected end of form`, an
+        // error with no status, which reached the client as a masked 500. It is the caller's
+        // malformed upload: a 400. A file over `CSV_MAX_BYTES` is the upload's own 413
+        // `file_too_large`; other errors the plugin classifies keep their status
+        // (`load/hostile-input-fuzz.test.ts`).
+        const refuseBody = (err: unknown): FastifyReply => {
+          if (err instanceof sub.multipartErrors.RequestFileTooLargeError || err instanceof UploadTooLargeError) {
+            log.info({ tenantId: request.tenantId }, 'Agency roster upload refused: over the size limit');
+            return refuseUpload(reply, 413, 'file_too_large', UPLOAD_REFUSAL_MESSAGES.fileTooLarge);
+          }
+          if (typeof (err as { statusCode?: unknown }).statusCode === 'number') throw err;
+          log.warn({ err, tenantId: request.tenantId }, 'Agency roster upload refused: malformed multipart body');
+          return refuseUpload(reply, 400, 'upload_malformed', UPLOAD_REFUSAL_MESSAGES.malformed);
+        };
+
+        // SEC87: only the first bytes are read to tell a workbook from a CSV. A CSV then
+        // streams to S3 and is never held whole (it used to be read into memory, up to 512 MiB
+        // a request); a workbook is still read whole, for the converter, one at a time.
+        // Every failure of the file stream, from the start: busboy's cut-off form is an `error`
+        // event that may come while nothing else is listening.
+        let fileFailure: Error | null = null;
+        file.file.on('error', (err: Error) => {
+          fileFailure ??= err;
+        });
+        const earlierFailure = (): Error | null => fileFailure;
+        let head: { head: Buffer; whole: boolean };
+        try {
+          head = await readUploadHead(file.file, UPLOAD_HEAD_BYTES, earlierFailure);
+        } catch (err) {
+          return refuseBody(err);
+        }
+
+        // What the file is, by its bytes and then its name (`detectUploadFormat`): an `.xls`
+        // or a workbook with a password, or text named `.xlsx`, is refused here.
+        let fileSizeBytes = head.whole ? head.head.length : 0;
+        const refused = (err: unknown): FastifyReply | null => {
+          if (!(err instanceof XlsxRefusal || err instanceof XlsxLimitError || err instanceof XlsxBusyError
+            || err instanceof XlsxShutdownError || err instanceof XlsxStorageTimeoutError)) return null;
+          log.info({ tenantId: request.tenantId, bytes: fileSizeBytes, reason: xlsxErrorReason(err) }, 'Agency roster workbook refused');
+          return refuseXlsx(err, reply);
+        };
+        let format: UploadFormat;
+        try {
+          format = detectUploadFormat(head.head, file.filename);
+        } catch (err) {
+          if (!head.whole && !(await discardUpload(file, request))) reply.header('Connection', 'close');
+          // Over the size limit is the answer first, as when the whole body was read before this.
+          if (file.file.truncated) return refuseBody(new UploadTooLargeError());
+          const answer = refused(err);
+          if (answer) return answer;
+          throw err;
+        }
+
+        let buffer: Buffer | null = null;
+        if (format === 'xlsx') {
+          // A workbook under another name (`customers.csv`) meets the busy check only now: its
+          // body is held whole, so a second one waits until the first is done (SEC87).
+          if (workbookHeld || xlsxConversionRunning()) {
+            if (!head.whole && !(await discardUpload(file, request))) reply.header('Connection', 'close');
+            log.info({ tenantId: request.tenantId, reason: 'busy' }, 'Agency roster workbook refused');
+            return refuseXlsx(new XlsxBusyError(), reply);
+          }
+          workbookHeld = true;
+          holdsWorkbook = true;
+          try {
+            buffer = head.whole ? head.head : await file.toBuffer();
+          } catch (err) {
+            return refuseBody(err);
+          }
+          fileSizeBytes = buffer.length;
+        }
+
+        // A workbook is converted in a child process (`agency-xlsx-runner.ts`): its first pass
+        // (rows, width, merges) before anything is stored. A client that goes away stops it.
+        let conversion: XlsxConversion | null = null;
+        const gone = new AbortController();
+        const onClose = () => {
+          if (!reply.raw.writableEnded) gone.abort(new Error('The client closed the upload.'));
+        };
+        reply.raw.on('close', onClose);
+        try {
+          if (format === 'xlsx') {
+            // A workbook under another name (`customers.csv`) meets the cap only now (its body read).
+            const retryAfter = rateLimitedFor();
+            if (retryAfter > 0) return refuseRateLimited(retryAfter);
+            // A start counts only when the slot is free, so a `workbook_busy` costs the user nothing.
+            if (!xlsxConversionRunning()) xlsxStarts.record(userKey);
+            try {
+              conversion = await convertXlsxInChild(buffer!, XLSX_LIMITS, { signal: gone.signal });
+            } catch (err) {
+              const answer = refused(err);
+              if (answer) return answer;
+              if (gone.signal.aborted) {
+                log.info({ tenantId: request.tenantId, bytes: fileSizeBytes }, 'Agency roster workbook abandoned by the client');
+                return refuseUpload(reply, 400, 'upload_stopped', UPLOAD_REFUSAL_MESSAGES.stopped);
+              }
+              throw err;
+            }
+          }
+
+          const uploadId = crypto.randomUUID();
+          // The shape is load-bearing: `isTenantUploadKey` proves ownership of a
+          // client-supplied key from exactly what `uploadKey` mints, and refuses the
+          // rejected-rows export that shares its prefix. A workbook is stored as CSV, so
+          // its key ends `.csv` (`customers.xlsx.csv`).
+          const safeName = file.filename.replace(/[^A-Za-z0-9._-]/g, '_');
+          const s3Key = uploadKey(request.tenantId!, uploadId, conversion ? `${safeName}.csv` : safeName);
+
+          if (conversion) {
+            try {
+              // Stopped by the client going, or by the conversion's own end (its deadline, shutdown).
+              const csvBytes = await uploadStream(s3Key, conversion.csv, 'text/csv', AbortSignal.any([gone.signal, conversion.signal]));
+              log.info(
+                { tenantId: request.tenantId, s3Key, bytes: fileSizeBytes, csvBytes, rows: conversion.rows, columns: conversion.columns },
+                'Agency roster workbook converted and uploaded',
+              );
+            } catch (err) {
+              // The conversion's own failure is the answer, whatever the aborted upload then
+              // reported (lib-storage's abort of the multipart upload can fail on its own).
+              // Then stopped, so an upload that failed without reading (no S3) frees the slot now.
+              const cause = conversion.failure() ?? err;
+              conversion.dispose();
+              const answer = refused(cause);
+              if (answer) return answer;
+              if (gone.signal.aborted) {
+                log.info({ tenantId: request.tenantId, bytes: fileSizeBytes }, 'Agency roster workbook abandoned by the client');
+                return refuseUpload(reply, 400, 'upload_stopped', UPLOAD_REFUSAL_MESSAGES.stopped);
+              }
+              throw cause;
+            }
+          } else {
+            // SEC87: streamed, about 16 MiB in memory whatever the file's size.
+            const source = csvUploadBody(head.whole ? Readable.from([head.head]) : file.file, head.whole ? () => null : earlierFailure);
+            try {
+              fileSizeBytes = await uploadStream(s3Key, source.body, 'text/csv', gone.signal);
+            } catch (err) {
+              const cause = source.sourceError();
+              if (cause) return refuseBody(cause);
+              if (gone.signal.aborted) {
+                log.info({ tenantId: request.tenantId }, 'Agency roster CSV abandoned by the client');
+                return refuseUpload(reply, 400, 'upload_stopped', UPLOAD_REFUSAL_MESSAGES.stopped);
+              }
+              throw err;
+            }
+            // Busboy ends a file past its limit quietly; `csvUploadBody` fails it first, and this
+            // is the backstop: an object cut at the limit is never kept as the file.
+            if (file.file.truncated) {
+              await deleteFile(s3Key).catch((err: unknown) => log.warn({ err, s3Key }, 'Truncated roster upload not deleted'));
+              return refuseBody(new UploadTooLargeError());
+            }
+            log.info(
+              { tenantId: request.tenantId, s3Key, bytes: fileSizeBytes },
+              'Agency roster CSV uploaded',
+            );
+          }
+
+          const response: AgencyUploadResponse = {
+            s3_key: s3Key,
+            file_name: file.filename,
+            file_size_bytes: fileSizeBytes,
+            format,
+            ...(conversion ? { sheet: conversion.sheet } : {}),
+          };
+          return reply.code(201).send(response);
+        } finally {
+          reply.raw.off('close', onClose);
+          conversion?.dispose();
+        }
       }
     });
   });

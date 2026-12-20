@@ -16,6 +16,8 @@
  * for a call they cannot place: they answer `fallback` (a fault) or `hangup` (a refusal).
  */
 
+import type { AgencyCallerIdVerification } from '@magick-agency/contracts/agency';
+
 /** A verified call arriving on a credential's inbound Application. */
 export interface InboundCallArrival {
   credentialId: string;
@@ -30,6 +32,13 @@ export interface InboundCallArrival {
   fromE164: string | null;
   /** The number rung, +E.164. */
   toE164: string;
+  /**
+   * Whether the carrier vouched that the caller owns `fromE164` (docs/security.md SEC93, SEC94):
+   * read by the voice area from the carrier's own answer callback (Twilio's `StirVerstat`), or
+   * `unknown` where the carrier sends us nothing to go on (Plivo). Kept on the call and shown to
+   * the agent, never used to route it.
+   */
+  callerIdVerification: AgencyCallerIdVerification;
 }
 
 /**

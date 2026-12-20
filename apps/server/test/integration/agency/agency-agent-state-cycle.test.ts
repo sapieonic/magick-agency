@@ -102,6 +102,7 @@ vi.mock('../../../src/config/index.js', () => ({
   config: {
     redis: { keyPrefix: '' },
     telephony: {},
+    dialling: { ceiling: { start: '00:00', end: '24:00' }, callingCodes: '*' }, // the integration env's open policy (docs/security.md SEC12)
   },
 }));
 

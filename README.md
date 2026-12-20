@@ -57,7 +57,7 @@ own directory. Add these as you need them:
 
 | Variable | Needed for |
 |---|---|
-| `SUPER_ADMIN_JWT_SECRET` (16+ chars) | The `/super-admin` API. Without it those routes are not registered and the super-admin UI cannot log in. |
+| `SUPER_ADMIN_JWT_SECRET` (16+ chars; 32+ to boot without an error) and `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` (`v1:<openssl rand -base64 32>`, `v1`) | The `/super-admin` API. Without the secret those routes are not registered; without the keyring no super-admin can finish signing in (two-step sign-in seals its secret with it, docs/security.md §3). |
 | `FIREBASE_PROJECT_ID` (no service account needed) | Console login. Without Firebase, outside production, every token check fails with 401. `FIREBASE_AUTH_EMULATOR_HOST` is also read. |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink`, `VOICELINK_*` | Placing real calls. Once VoiceLink is enabled, its fields are required at boot. |
 | `S3_AUDIO_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Contact-list (CSV) uploads, rejected-row exports and abandon clips. Without them every upload fails with "S3 client not initialized". `aws/README.md` provisions a bucket and IAM user per environment and prints these lines. |
@@ -83,10 +83,12 @@ No admin is seeded. Create the first one once (this needs `DATABASE_URL` from st
 
 ```bash
 cd apps/server
-SUPER_ADMIN_PASSWORD='choose-one' pnpm tsx scripts/create-super-admin.ts --email you@example.com --name "Your Name"
+SUPER_ADMIN_PASSWORD='choose-at-least-12' pnpm tsx scripts/create-super-admin.ts --email you@example.com --name "Your Name"
 ```
 
 Add `--system` if this admin should never be removable. Every later admin is created from the super-admin UI.
+The password is at least 12 characters. The first sign-in sets up two-step sign-in with an
+authenticator app (the page shows a QR code and the key) and shows ten recovery codes once.
 
 ### 6. Configure the console (for login)
 

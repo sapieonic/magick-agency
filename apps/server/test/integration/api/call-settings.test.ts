@@ -22,7 +22,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
  *     matched caller's campaign is fixed; a call that arrived before the switch finishes as it is;
  *  5. "Change" at wrap-up: the campaigns offered, the new campaign's outcomes (without those that
  *     ask for a promise), the audit row;
- *  6. Do Not Call from a call that is only FILED under a campaign is written for the account.
+ *  6. Do Not Call from a call that is only FILED under a campaign is written for the account;
+ *  7. the organisation's dialling limits for the console (SEC19b): the tenant's ceiling and highest
+ *     pause limit as a super admin set them, over the platform's.
  */
 
 const mocks = vi.hoisted(() => {
@@ -40,6 +42,8 @@ import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { getPacingInvalidationBus } from '../../../src/agency/pacing/invalidation-bus.js';
 import { agencyCallSettingsRepository, agencyInboundCallRepository } from '../../../src/db/repositories/agency.repository.js';
 import { insertAgencyContact } from '../agency/agency-factories.js';
+import { getDiallingPolicyService } from '../../../src/dialling-policy/dialling-policy.service.js';
+import { setDiallingPolicyReader } from '../../../src/seams/dialling-policy.js';
 
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
 
@@ -144,7 +148,7 @@ beforeEach(async () => {
   await q('DELETE FROM agency_inbound_routes');
   // Each test counts its own switch's audit rows.
   await drainAudits();
-  await q(`DELETE FROM platform_audit_log WHERE action = 'agency_call_settings.updated'`);
+  await q(`DELETE FROM platform_audit_log WHERE action IN ('agency_call_settings.updated', 'agency_call_settings.calling_window_updated')`);
 });
 
 afterAll(async () => {
@@ -166,7 +170,12 @@ describe('Settings › Calls: the setting and what stands in its way', () => {
 
     const read = await request('GET', '/call-settings', sup());
     expect(read.statusCode, read.body).toBe(200);
-    expect(read.json().settings).toEqual({ require_campaign: false, require_campaign_since: null, updated_at: null });
+    expect(read.json().settings).toEqual({
+      require_campaign: false, require_campaign_since: null, updated_at: null,
+      // SEC13's default: any hour, every day; the organisation's ceiling still bounds it.
+      calling_window: { start: '00:00', end: '24:00', days: [1, 2, 3, 4, 5, 6, 7], timezone: 'Asia/Kolkata' },
+    });
+    expect(read.json().calling_ceiling).toEqual({ start: '00:00', end: '24:00' });
     expect(read.headers['cache-control']).toContain('no-store');
     expect((await request('PUT', '/call-settings', sup(), { require_campaign: 'yes' })).statusCode).toBe(400);
   });
@@ -783,10 +792,10 @@ describe('Do Not Call from a call that is only filed under a campaign (CL6)', ()
     expect(mark.json()).toMatchObject({ scope: 'account', dnc_recorded: true });
     expect(await dnc(marked.phone)).toEqual([{ campaign_id: null, account_id: floor.account }]);
 
-    // A caller on the campaign's own list still stops that campaign alone.
+    // A caller on the campaign's own list: the account's too since SEC5 (was that campaign alone).
     const matched = await takenCall(agent(0), { match: true });
     expect((await request('POST', `/inbound/calls/${matched.id}/disposition`, agent(0), { code: 'do_not_call' })).statusCode).toBe(200);
-    expect(await dnc(matched.phone)).toEqual([{ campaign_id: staffed, account_id: null }]);
+    expect(await dnc(matched.phone)).toEqual([{ campaign_id: null, account_id: floor.account }]);
   });
 });
 
@@ -809,6 +818,161 @@ describe('a call is filed under a campaign of its own account', () => {
     for (const source of ['contact', 'route', 'agent', 'supervisor']) {
       expect(bySource.get(source)?.calls ?? 0, source).toBeGreaterThan(0);
       expect(bySource.get(source)?.elsewhere, source).toBe(0);
+    }
+  });
+});
+
+describe('GET /dialling-limits: the organisation\'s limits for the console (SEC19b)', () => {
+  beforeEach(async () => {
+    setDiallingPolicyReader(getDiallingPolicyService());
+    await q('DELETE FROM tenant_dialling_policy');
+    for (const f of [floor, other]) getDiallingPolicyService().invalidate(f.tenant);
+  });
+
+  it('answers the platform\'s with no row, and the tenant\'s own once a super admin set them; never another tenant\'s', async () => {
+    const none = await request('GET', '/dialling-limits', sup());
+    expect(none.statusCode, none.body).toBe(200);
+    // The test env's platform ceiling is the whole day (test/setup/integration-env.ts).
+    expect(none.json()).toEqual({
+      calling_ceiling: { start: '00:00', end: '24:00' },
+      platform_calling_ceiling: { start: '00:00', end: '24:00' },
+      max_abandonment_ceiling_pct: 10,
+    });
+
+    await q(
+      `INSERT INTO tenant_dialling_policy (tenant_id, calling_ceiling_start, calling_ceiling_end, max_abandonment_ceiling_pct)
+       VALUES ($1, '09:00', '21:00', 20)`, [floor.tenant]);
+    getDiallingPolicyService().invalidate(floor.tenant);
+    const own = await request('GET', '/dialling-limits', sup());
+    expect(own.json()).toEqual({
+      calling_ceiling: { start: '09:00', end: '21:00' },
+      platform_calling_ceiling: { start: '00:00', end: '24:00' },
+      max_abandonment_ceiling_pct: 20,
+    });
+    const theirs = await request('GET', '/dialling-limits', other.supervisors[0]!, undefined, other);
+    expect(theirs.json().max_abandonment_ceiling_pct).toBe(10);
+  });
+
+  it('needs agency.campaigns.read: an agent is refused', async () => {
+    const res = await request('GET', '/dialling-limits', agent(0));
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe('Insufficient permissions. Required: agency.campaigns.read');
+  });
+});
+
+describe('PUT /call-settings/calling-window: the account\'s hours for calls with no campaign (SEC19c)', () => {
+  const WINDOW = { start: '10:00', end: '18:30', days: [5, 1, 2, 3, 4], timezone: 'Asia/Kolkata' };
+
+  beforeEach(async () => {
+    setDiallingPolicyReader(getDiallingPolicyService());
+    await q('DELETE FROM tenant_dialling_policy');
+    for (const f of [floor, other]) getDiallingPolicyService().invalidate(f.tenant);
+  });
+
+  async function ceiling(start: string, end: string): Promise<void> {
+    await q(
+      `INSERT INTO tenant_dialling_policy (tenant_id, calling_ceiling_start, calling_ceiling_end, max_abandonment_ceiling_pct)
+       VALUES ($1, $2, $3, 10)`, [floor.tenant, start, end]);
+    getDiallingPolicyService().invalidate(floor.tenant);
+  }
+
+  it('is an account admin`s: an agent is refused', async () => {
+    const res = await request('PUT', '/call-settings/calling-window', agent(0), WINDOW);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().message).toBe('Insufficient permissions. Required: agency.calls.manage');
+    expect(await agencyCallSettingsRepository.find(floor.tenant, floor.account)).toBeNull();
+  });
+
+  it('saves the window, answers it with the ceiling, audits the change once, and is what the soft phone reads', async () => {
+    await ceiling('09:00', '21:00');
+    const res = await request('PUT', '/call-settings/calling-window', sup(), WINDOW);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().settings).toMatchObject({
+      require_campaign: false,
+      calling_window: { start: '10:00', end: '18:30', days: [1, 2, 3, 4, 5], timezone: 'Asia/Kolkata' },
+    });
+    expect(res.json().calling_ceiling).toEqual({ start: '09:00', end: '21:00' });
+    expect(res.json().readiness).toBeDefined();
+    expect((await request('GET', '/call-settings', sup())).json().settings.calling_window)
+      .toEqual({ start: '10:00', end: '18:30', days: [1, 2, 3, 4, 5], timezone: 'Asia/Kolkata' });
+    // The soft phone's untagged pre-dial reads the same row (softphone-service.ts).
+    expect(await agencyCallSettingsRepository.callingWindow(floor.tenant, floor.account)).toMatchObject({
+      calling_window_start: '10:00:00', calling_window_end: '18:30:00', calling_days: [1, 2, 3, 4, 5], default_timezone: 'Asia/Kolkata',
+    });
+
+    const rows = await audits('agency_call_settings.calling_window_updated');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.user_id).toBe(sup().id);
+    expect(rows[0]!.details).toMatchObject({
+      before: null,
+      after: { start: '10:00', end: '18:30', days: [1, 2, 3, 4, 5], timezone: 'Asia/Kolkata' },
+      ceiling: { start: '09:00', end: '21:00' },
+    });
+
+    // The same hours again: saved, no second row.
+    expect((await request('PUT', '/call-settings/calling-window', sup(), WINDOW)).statusCode).toBe(200);
+    expect(await audits('agency_call_settings.calling_window_updated')).toHaveLength(1);
+    // A change: a second row, with the hours it replaced.
+    expect((await request('PUT', '/call-settings/calling-window', sup(), { ...WINDOW, end: '20:00' })).statusCode).toBe(200);
+    const after = await audits('agency_call_settings.calling_window_updated');
+    expect(after).toHaveLength(2);
+    expect(after[1]!.details).toMatchObject({ before: { end: '18:30' }, after: { end: '20:00' } });
+    // Another tenant's account is untouched.
+    expect((await request('GET', '/call-settings', other.supervisors[0]!, undefined, other)).json().settings.calling_window.start).toBe('00:00');
+  });
+
+  it('keeps the switch as it was', async () => {
+    await q(
+      `INSERT INTO agency_call_settings (tenant_id, account_id, require_campaign, require_campaign_since, updated_by)
+       VALUES ($1, $2, true, now(), $3)`, [floor.tenant, floor.account, sup().id]);
+    const res = await request('PUT', '/call-settings/calling-window', sup(), WINDOW);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().settings.require_campaign).toBe(true);
+  });
+
+  it('refuses a malformed window, field by field', async () => {
+    const bad: Array<[Record<string, unknown>, string]> = [
+      [{ ...WINDOW, start: '9:00' }, 'start'],
+      [{ ...WINDOW, end: '24:30' }, 'end'],
+      [{ ...WINDOW, end: '10:00' }, 'end'],
+      [{ ...WINDOW, days: [] }, 'days'],
+      [{ ...WINDOW, days: [1, 1] }, 'days'],
+      [{ ...WINDOW, days: [0] }, 'days'],
+      [{ ...WINDOW, timezone: 'IST' }, 'timezone'],
+      [{ ...WINDOW, extra: true }, ''],
+    ];
+    for (const [body, field] of bad) {
+      const res = await request('PUT', '/call-settings/calling-window', sup(), body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+      expect(res.json().error).toBe('Validation Error');
+      if (field) expect(res.json().details.fieldErrors[field], JSON.stringify(body)).toBeDefined();
+    }
+    expect(await agencyCallSettingsRepository.find(floor.tenant, floor.account)).toBeNull();
+    expect(await audits('agency_call_settings.calling_window_updated')).toEqual([]);
+  });
+
+  it('refuses hours wholly outside the organisation`s ceiling; takes hours partly outside it (shown clipped)', async () => {
+    await ceiling('09:00', '21:00');
+    for (const window of [
+      { ...WINDOW, start: '21:00', end: '24:00' },
+      { ...WINDOW, start: '06:00', end: '09:00' },
+      { ...WINDOW, start: '22:00', end: '06:00' },
+    ]) {
+      const res = await request('PUT', '/call-settings/calling-window', sup(), window);
+      expect(res.statusCode, JSON.stringify(window)).toBe(400);
+      expect(res.json().details.fieldErrors.end[0]).toBe(
+        'These hours are all outside your organisation’s calling hours, 9:00 AM to 9:00 PM in the customer’s time, so no call could be placed. Choose hours that overlap them.');
+    }
+    expect(await agencyCallSettingsRepository.find(floor.tenant, floor.account)).toBeNull();
+
+    for (const window of [
+      { ...WINDOW, start: '07:00', end: '12:00' },
+      { ...WINDOW, start: '00:00', end: '24:00' },
+      { ...WINDOW, start: '20:00', end: '10:00' },
+    ]) {
+      const res = await request('PUT', '/call-settings/calling-window', sup(), window);
+      expect(res.statusCode, JSON.stringify(window)).toBe(200);
+      expect(res.json().settings.calling_window).toMatchObject({ start: window.start, end: window.end });
     }
   });
 });

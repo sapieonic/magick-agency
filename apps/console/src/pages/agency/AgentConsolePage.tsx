@@ -506,7 +506,8 @@ function StationScreen({
       setStopAsk(null);
       return;
     }
-    dnc.confirm('campaign', stopAsk.origin);
+    // SEC5: the mark is the account's (every campaign of it), not this campaign's alone.
+    dnc.confirm('account', stopAsk.origin);
   };
   useEffect(() => {
     if (dnc.outcome) setStopAsk(null);

@@ -63,7 +63,7 @@ export function shouldAutoCheck(
 
 // ─── CS6: the chips ─────────────────────────────────────────────────────────
 
-export type IngestChipKey = 'ready' | 'bad_phone' | 'duplicates' | 'other' | 'dnc' | 'skipped';
+export type IngestChipKey = 'ready' | 'bad_phone' | 'duplicates' | 'destination' | 'other' | 'dnc' | 'skipped';
 
 export interface IngestChip {
   key: IngestChipKey;
@@ -136,6 +136,8 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
   };
   const badPhone = take(sumOf(byReason, BAD_PHONE_CODES));
   const duplicates = take(sumOf(byReason, DUPLICATE_CODES));
+  // SEC14, SEC15: numbers in a country or range the organisation may not call.
+  const destination = take(byReason.destination_not_allowed ?? 0);
   const dnc = take(byReason.dnc_suppressed ?? 0);
   const other = left;
   const skipped = job.skipped ?? 0;
@@ -171,6 +173,16 @@ export function ingestChips(job: AgencyIngestJob): IngestChip[] {
       text: `${formatCount(duplicates)} ${duplicateWords(job, duplicates)}. ${leftOut(duplicates, check)}`,
       download: null,
       changesDedupe: check,
+    });
+  }
+  if (destination > 0) {
+    chips.push({
+      key: 'destination',
+      tone: 'warning',
+      count: destination,
+      text: `${formatCount(destination)} ${destination === 1 ? 'number is' : 'numbers are'} in a country or range your organisation cannot call. ${leftOut(destination, check)}`,
+      download: null,
+      changesDedupe: false,
     });
   }
   if (other > 0) {

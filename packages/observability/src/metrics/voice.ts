@@ -357,7 +357,7 @@ export function trackRecordingDiscardedUnrequested(provider: string): void {
 /** Why a recording fetch did not return the audio (RC3; `recording_fetch_failures_total`'s `reason`). */
 export type RecordingFetchFailureReason =
   | 'access_refused' | 'access_error' | 'host_not_allowed' | 'redirect_refused' | 'too_many_redirects'
-  | 'upstream_unauthorized' | 'upstream_not_found' | 'upstream_status' | 'timeout' | 'network';
+  | 'upstream_unauthorized' | 'upstream_not_found' | 'upstream_status' | 'timeout' | 'network' | 'too_large';
 
 // ── Recording fetch failures (RC3) ────────────────────────────────────────────
 // A recording fetch that did not return the audio: the playback proxy (`surface="playback"`; the
@@ -368,7 +368,8 @@ export type RecordingFetchFailureReason =
 // recording hosts), `redirect_refused` (a redirect hop's host is off them; the log names the
 // host, never the URL), `too_many_redirects`, `upstream_unauthorized` (401 or 403 from the
 // carrier), `upstream_not_found` (404 or 410), `upstream_status` (any other non-2xx), `timeout`,
-// `network`. `provider` is the call's carrier. No tenant, account or call ids.
+// `network`, `too_large` (playback only: over the proxy's byte cap, declared or streamed,
+// docs/security.md SEC84). `provider` is the call's carrier. No tenant, account or call ids.
 const recordingFetchFailuresTotal = counter<'provider' | 'surface' | 'reason'>(meter, 'recording_fetch_failures_total', {
   description: 'Recording fetches that did not return the audio, by provider, surface (playback, analysis) and reason',
 });
@@ -380,4 +381,28 @@ export function trackRecordingFetchFailure(
   reason: RecordingFetchFailureReason,
 ): void {
   safeEmit('recording-fetch-failure', () => recordingFetchFailuresTotal.inc({ provider, surface, reason }));
+}
+
+// ── Per-tenant usage (SEC130, docs/security.md §7) ────────────────────────────
+// What each tenant spends on carriers, counted where it happens, so a day far above the tenant's
+// usual one shows (the `tenant-usage` alert group: a stolen login dialling out, a runaway
+// campaign). `tenant_id` only, a deliberate exception to the no-tenant-label rule on the call
+// path: it is bounded by the tenant count, one series per tenant per counter.
+const tenantUsageDialsTotal = counter<'tenant_id'>(meter, 'tenant_usage_dials_total', {
+  description: 'Outbound carrier legs the carrier accepted (campaign, soft phone and callback dials), by tenant',
+});
+
+const tenantUsageTalkSecondsTotal = counter<'tenant_id'>(meter, 'tenant_usage_talk_seconds_total', {
+  description: 'Talk time of ended calls in seconds (from the answer, or from the bind where talk counts from it), by tenant',
+});
+
+/** Count one outbound leg the carrier accepted. Guarded: it runs on the dial path. */
+export function trackTenantDialPlaced(tenantId: string): void {
+  safeEmit('tenant-usage-dial', () => tenantUsageDialsTotal.inc({ tenant_id: tenantId }));
+}
+
+/** Add an ended call's talk time. Guarded: it runs on the teardown path. A call never answered adds nothing. */
+export function trackTenantTalkSeconds(tenantId: string, seconds: number): void {
+  if (!(seconds > 0)) return;
+  safeEmit('tenant-usage-talk', () => tenantUsageTalkSecondsTotal.inc({ tenant_id: tenantId }, seconds));
 }

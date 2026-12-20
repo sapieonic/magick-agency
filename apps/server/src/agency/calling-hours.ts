@@ -45,6 +45,18 @@ export type { LocalParts } from '@magick-agency/domain/zone-clock';
  * console's day picker follow this one definition.
  */
 
+/**
+ * The tenant's calling ceiling (docs/security.md SEC10, SEC11): the hours of the customer's day
+ * no call may be placed outside, every day of the week, whatever window a campaign or an account
+ * sets. `HH:MM[:SS]`, `start < end` (a same-day stretch: a ceiling that wraps midnight, or is
+ * empty, cannot be read and closes every window it is attached to). The platform's is 08:00–19:00
+ * (SEC-B); a super admin may set another per tenant (`tenant_dialling_policy`).
+ */
+export interface CallingCeiling {
+  start: string;
+  end: string;
+}
+
 /** Everything the window predicate needs, resolved. */
 export interface CallingWindow {
   /** `HH:MM` or `HH:MM:SS` — Postgres renders a `TIME` column as the latter. */
@@ -54,6 +66,13 @@ export interface CallingWindow {
   days: number[];
   /** IANA zone the window is evaluated in. */
   timezone: string;
+  /**
+   * SEC11: the tenant's calling ceiling, evaluated in the same zone. Set, the window is open only
+   * where BOTH it and the ceiling are (their intersection): nothing widens the ceiling, so a
+   * campaign window of 00:00–24:00 is open 08:00–19:00. Absent or null: the window alone, which
+   * only readers that place no call use (an automation's quiet hours, MV52).
+   */
+  ceiling?: CallingCeiling | null;
 }
 
 /**
@@ -67,7 +86,11 @@ export interface CallingWindow {
  */
 export type CallingWindowState = 'open' | 'closed' | 'unresolvable';
 
-export type TimezoneSource = 'contact' | 'campaign_default';
+/**
+ * Where the zone came from: the contact's mapped column, the campaign's default, or (an untagged
+ * soft-phone call, which has neither, SEC13) the account's call settings.
+ */
+export type TimezoneSource = 'contact' | 'campaign_default' | 'account_default';
 
 /** Which zone applies to this contact, and where it came from. */
 export interface ResolvedCallingWindow extends CallingWindow {
@@ -148,6 +171,11 @@ export function resolveCallingWindow(
   campaign: Pick<AgencyCampaignRecord,
     'calling_window_start' | 'calling_window_end' | 'calling_days' | 'default_timezone'>,
   contact: Pick<AgencyContactRecord, 'timezone'>,
+  /**
+   * SEC11: the tenant's calling ceiling, intersected with the campaign's window. Required, so
+   * every reader says whether it is asking about a dial (the ceiling) or not (null).
+   */
+  ceiling: CallingCeiling | null,
 ): ResolvedCallingWindow {
   const mapped = contact.timezone;
   const usable = isUsableTimezone(mapped);
@@ -155,6 +183,7 @@ export function resolveCallingWindow(
     start: campaign.calling_window_start,
     end: campaign.calling_window_end,
     days: campaign.calling_days,
+    ceiling,
     // Trimmed, because `isUsableTimezone` trims before deciding and ICU does not
     // — so an accepted-but-untrimmed value would come back `unresolvable` later,
     // which is safe but would make the two answers disagree.
@@ -163,6 +192,41 @@ export function resolveCallingWindow(
     // Absent is the ordinary case (no mapped column) and is not a rejection.
     contactTimezoneRejected: mapped !== null && mapped !== undefined && mapped.trim() !== '' && !usable,
   };
+}
+
+/** An account's own calling window (`agency_call_settings`, 0108, SEC13), for a call filed under no campaign. */
+export interface AccountCallingWindow {
+  calling_window_start: string;
+  calling_window_end: string;
+  calling_days: number[];
+  default_timezone: string;
+}
+
+/**
+ * The window of a soft-phone call filed under no campaign (SEC13): the account's own, in its zone
+ * (there is no contact and no campaign to name one), intersected with the tenant's ceiling.
+ */
+export function resolveAccountCallingWindow(account: AccountCallingWindow, ceiling: CallingCeiling | null): ResolvedCallingWindow {
+  return {
+    start: account.calling_window_start,
+    end: account.calling_window_end,
+    days: account.calling_days,
+    ceiling,
+    timezone: account.default_timezone.trim(),
+    timezoneSource: 'account_default',
+    contactTimezoneRejected: false,
+  };
+}
+
+/**
+ * The state of a window's CEILING alone at `now` (every day, the window's zone): which of the two
+ * closed a window that is not open. `open` when the window carries no ceiling.
+ */
+export function ceilingState(window: CallingWindow, now: Date): CallingWindowState {
+  const ceiling = ceilingWindowOf(window);
+  if (ceiling === undefined) return 'open';
+  if (ceiling === null) return 'unresolvable';
+  return baseWindowState(ceiling, now);
 }
 
 /**
@@ -180,6 +244,44 @@ export function resolveCallingWindow(
  * of a config typo.
  */
 export function callingWindowState(window: CallingWindow, now: Date): CallingWindowState {
+  const ceiling = ceilingWindowOf(window);
+  if (ceiling === undefined) return baseWindowState(window, now);
+  // An unreadable ceiling closes the window for good (fail closed): there is no lawful hour to find.
+  if (ceiling === null) return 'unresolvable';
+  const base = baseWindowState(window, now);
+  if (base !== 'open') return base;
+  return baseWindowState(ceiling, now);
+}
+
+/**
+ * The ceiling as a window of its own: every day, the window's zone. `undefined` when the window
+ * carries none; `null` when it carries one that cannot be read (not `start < end`), which closes
+ * the window rather than dropping the ceiling.
+ */
+function ceilingWindowOf(window: CallingWindow): CallingWindow | null | undefined {
+  if (!window.ceiling) return undefined;
+  const start = parseTimeOfDay(window.ceiling.start);
+  const end = parseTimeOfDay(window.ceiling.end);
+  if (start === null || end === null || start >= end) return null;
+  return { start: window.ceiling.start, end: window.ceiling.end, days: [...EVERY_DAY], timezone: window.timezone };
+}
+
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7] as const;
+
+/** {@link CallingCeiling} is readable: both times parse and `start < end`. The super-admin route's check. */
+export function isValidCallingCeiling(ceiling: CallingCeiling): boolean {
+  const start = parseTimeOfDay(ceiling.start);
+  const end = parseTimeOfDay(ceiling.end);
+  return start !== null && end !== null && start < end;
+}
+
+/** The window without its ceiling. */
+function baseOf(window: CallingWindow): CallingWindow {
+  return { start: window.start, end: window.end, days: window.days, timezone: window.timezone };
+}
+
+/** {@link callingWindowState} of the window alone, its ceiling ignored. */
+function baseWindowState(window: CallingWindow, now: Date): CallingWindowState {
   const w = validate(window);
   if (!w) return 'unresolvable';
   if (w.days.length === 0 || w.start === w.end) return 'closed';
@@ -231,6 +333,41 @@ const GAP_SCAN_STEP_MS = 5 * 60 * 1000;
  * the later one merely starts up to an hour late.
  */
 export function nextWindowOpen(window: CallingWindow, now: Date): Date | null {
+  const ceiling = ceilingWindowOf(window);
+  if (ceiling === undefined) return baseNextOpen(window, now);
+  if (ceiling === null) return null;
+  return nextOpenOfBoth(baseOf(window), ceiling, now);
+}
+
+/** How far ahead the intersection's search looks: the base search's own eight days, and one more. */
+const INTERSECTION_HORIZON_MS = 9 * 24 * 3_600_000;
+
+/**
+ * SEC11: the first instant after `now` at which BOTH windows are open. Each step moves to the
+ * next instant one of them opens and asks the other there, so it only moves forward; it gives up
+ * (null: no opening, the gate parks the contact) past {@link INTERSECTION_HORIZON_MS}, which is
+ * what a window that never meets the ceiling (a 20:00–23:00 campaign under 08:00–19:00) reaches.
+ * Called when the window is closed at `now`, as the base search is, so the answer is after it.
+ */
+function nextOpenOfBoth(base: CallingWindow, ceiling: CallingWindow, now: Date): Date | null {
+  const limit = now.getTime() + INTERSECTION_HORIZON_MS;
+  const openAtOrAfter = (w: CallingWindow, t: Date): Date | null =>
+    baseWindowState(w, t) === 'open' ? t : baseNextOpen(w, t);
+  let t = now;
+  for (let step = 0; step < 64 && t.getTime() <= limit; step++) {
+    const a = openAtOrAfter(base, t);
+    if (!a) return null;
+    const b = openAtOrAfter(ceiling, a);
+    if (!b) return null;
+    if (b.getTime() > limit) return null;
+    if (baseWindowState(base, b) === 'open') return b;
+    t = b;
+  }
+  return null;
+}
+
+/** {@link nextWindowOpen} of the window alone, its ceiling ignored. */
+function baseNextOpen(window: CallingWindow, now: Date): Date | null {
   const w = validate(window);
   if (!w) return null;
   if (w.days.length === 0 || w.start === w.end) return null;
@@ -262,10 +399,10 @@ export function nextWindowOpen(window: CallingWindow, now: Date): Date | null {
  * not every transition is a whole hour (Lord Howe shifts 30 minutes).
  */
 function snapForwardToOpen(window: CallingWindow, candidate: Date): Date | null {
-  if (callingWindowState(window, candidate) === 'open') return candidate;
+  if (baseWindowState(window, candidate) === 'open') return candidate;
   for (let delta = GAP_SCAN_STEP_MS; delta <= GAP_SCAN_LIMIT_MS; delta += GAP_SCAN_STEP_MS) {
     const stepped = new Date(candidate.getTime() + delta);
-    if (callingWindowState(window, stepped) === 'open') return stepped;
+    if (baseWindowState(window, stepped) === 'open') return stepped;
   }
   return null;
 }
@@ -362,6 +499,18 @@ export function localDayStart(timezone: string, now: Date): Date | null {
  * window already closed today) counts nothing.
  */
 export function windowEndToday(window: CallingWindow, now: Date): Date | null {
+  const ceiling = ceilingWindowOf(window);
+  if (ceiling === undefined) return baseWindowEndToday(window, now);
+  if (ceiling === null) return null;
+  // SEC11: the earlier of the two closings; a ceiling closed for the day already ends it in the past.
+  const base = baseWindowEndToday(baseOf(window), now);
+  const cap = baseWindowEndToday(ceiling, now);
+  if (!base || !cap) return null;
+  return base.getTime() <= cap.getTime() ? base : cap;
+}
+
+/** {@link windowEndToday} of the window alone, its ceiling ignored. */
+function baseWindowEndToday(window: CallingWindow, now: Date): Date | null {
   const w = validate(window);
   if (!w || w.days.length === 0 || w.start === w.end) return null;
   const p = localParts(w.timezone, now);

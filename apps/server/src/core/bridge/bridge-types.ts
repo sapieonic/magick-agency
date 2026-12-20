@@ -44,7 +44,13 @@ export type WebRtcRejectReason =
   | 'carrier_dial_not_sent'
   // The tenant's account is on hold (docs/tenant-access.md TA6): the bottom guard of
   // `placeOutboundLeg` refused the leg before any slot, row or carrier request. HTTP 423.
-  | 'tenant_read_only';
+  | 'tenant_read_only'
+  // The bottom guard on where and when (docs/security.md SEC12, `seams/dialling-policy.ts`): the
+  // destination is in a blocked range or a country the tenant may not call (HTTP 403), or the
+  // customer's local time is outside the tenant's calling ceiling (HTTP 409). Refused before any
+  // slot, row or carrier request; nothing was placed.
+  | 'destination_not_allowed'
+  | 'outside_calling_ceiling';
 
 export class WebRtcCallError extends Error {
   constructor(
@@ -86,6 +92,12 @@ export interface WebRtcOutboundParams {
    * nobody is bound); a person's is answered as any call.
    */
   machineDetection?: boolean;
+  /**
+   * The customer's zone as the dial path resolved it (the contact's, else the campaign's, else the
+   * account's), for the bottom guard's calling-ceiling check (docs/security.md SEC12). Absent:
+   * the platform's home zone.
+   */
+  customerTimezone?: string | null;
 }
 
 /**

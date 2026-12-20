@@ -151,6 +151,23 @@ describe('the write', () => {
     expect(mocks.insertMany).not.toHaveBeenCalled();
   });
 
+  it('SEC5: refuses an accountScope that is null or empty — an account mark never falls through to the tenant-wide row', async () => {
+    for (const accountScope of [null, '', 42] as unknown as string[]) {
+      const res = await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', accountScope });
+      expect(res, String(accountScope)).toMatchObject({ recorded: false, refused: 'invalid_dnc_scope', written: null });
+    }
+    expect(mocks.insertMany).not.toHaveBeenCalled();
+  });
+
+  it('SEC5: stores the origin campaign beside an account scope only, never beside a campaign or tenant-wide mark', async () => {
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', accountScope: ACCOUNT, originCampaignId: CAMPAIGN });
+    expect(mocks.insertMany.mock.calls[0]![0]).toMatchObject({ account_id: ACCOUNT, campaign_id: null, origin_campaign_id: CAMPAIGN });
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', campaignId: CAMPAIGN, originCampaignId: CAMPAIGN });
+    expect(mocks.insertMany.mock.calls[1]![0]).toMatchObject({ account_id: null, campaign_id: CAMPAIGN, origin_campaign_id: null });
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', originCampaignId: CAMPAIGN });
+    expect(mocks.insertMany.mock.calls[2]![0]).toMatchObject({ account_id: null, campaign_id: null, origin_campaign_id: null });
+  });
+
   it('tolerates an explicit account_id: null', async () => {
     const res = await markDnc({ tenantId: TENANT, phoneE164: '+15551230001', accountId: null });
     expect(res.recorded).toBe(true);
@@ -219,5 +236,38 @@ describe('the result the route populates `dnc_recorded` from', () => {
     await expect(markDnc({ tenantId: TENANT, phoneE164: '+15551230001' }, { client: client as never }))
       .rejects.toThrow('deadlock detected');
     expect(mocks.insertMany.mock.calls[1]![1]).toEqual({ client });
+  });
+});
+
+describe('the DNC trail row, in the caller’s transaction (SEC104)', () => {
+  const row = (w: { id: string }) => ({
+    tenant_id: TENANT, actor_type: 'human' as const, user_id: 'u-1', action: 'dnc_entry.created' as const,
+    resource_type: 'dnc_entry' as const, resource_id: w.id, details: {},
+  });
+
+  it('writes the caller’s row on its client, for a new entry only', async () => {
+    const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
+    const write = vi.spyOn(platformAuditLogger, 'logInTransaction').mockResolvedValue();
+    const client = { query: vi.fn(), release: vi.fn() };
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001' }, { client: client as never, auditCreated: row });
+    expect(write).toHaveBeenCalledWith(client, expect.objectContaining({ action: 'dnc_entry.created', resource_id: 'entry-1' }));
+
+    write.mockClear();
+    mocks.insertMany.mockResolvedValue(insertResult(false));
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001' }, { client: client as never, auditCreated: row });
+    // Without a transaction to join there is nothing to write it in: the caller writes its own.
+    mocks.insertMany.mockResolvedValue(insertResult(true));
+    await markDnc({ tenantId: TENANT, phoneE164: '+15551230001' }, { auditCreated: row });
+    expect(write).not.toHaveBeenCalled();
+    write.mockRestore();
+  });
+
+  it('rethrows a row that cannot be written, so the caller rolls the entry back', async () => {
+    const { platformAuditLogger } = await import('../../../src/audit/platform/audit-logger.js');
+    const write = vi.spyOn(platformAuditLogger, 'logInTransaction').mockRejectedValue(new Error('audit refused'));
+    const client = { query: vi.fn(), release: vi.fn() };
+    await expect(markDnc({ tenantId: TENANT, phoneE164: '+15551230001' }, { client: client as never, auditCreated: row }))
+      .rejects.toThrow('audit refused');
+    write.mockRestore();
   });
 });

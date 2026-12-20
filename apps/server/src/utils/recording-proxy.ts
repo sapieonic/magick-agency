@@ -1,8 +1,8 @@
+import { Readable, Transform, pipeline } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
-import type { RecordingRedirectBody } from '@magick-agency/contracts/api/agency/webrtc-call';
 import { trackRecordingFetchFailure, type RecordingFetchFailureReason } from '@magick-agency/observability/metrics/voice';
-import { recordingRedirectsToCarrier } from './recording-url-resolver.js';
 import {
   RecordingAccessRefusedError,
   type RecordingAccess,
@@ -25,8 +25,6 @@ import {
 
 const log = createChildLogger({ component: 'recording-proxy' });
 
-// Re-exported so callers of this module can reach it here too.
-export { isDirectRecordingProvider } from './recording-url-resolver.js';
 
 /**
  * The normalised hostname of an https URL, or null for an unparseable or non-https one
@@ -260,22 +258,50 @@ export function recordingUpstreamStatusReason(status: number): RecordingFetchFai
 export const RECORDING_PROXY_HEADERS_TIMEOUT_MS = 20_000;
 
 /**
- * Whether the request's `Accept` names `application/json` itself (not through a wildcard), with
- * a non-zero quality. A script that fetches a recording to make a blob asks this way: it cannot
- * follow a cross-origin redirect to a carrier that sends no CORS headers, so it is told the URL
- * instead (CR12). An `<audio src>` asks for audio or for anything (a wildcard), and keeps the 302.
+ * The most bytes one playback answer streams (docs/security.md SEC84). The proxy never holds a
+ * recording in memory (it streams, and so do the public routes in front of it), so the cap is
+ * not a memory bound: it bounds what a forged or runaway carrier answer can make this one
+ * process send. 256 MiB is over two hours of the largest format a carrier records in (Twilio's
+ * two-channel 8 kHz WAV, about 115 MB an hour) and twenty hours of 128 kbit/s MP3. A declared
+ * `Content-Length` over it is refused 502 before any byte; a body that runs past it is cut off
+ * there (the answer's headers are already out, so the client sees a truncated download).
  */
-export function acceptsJsonRedirect(accept: string | string[] | undefined): boolean {
-  const value = Array.isArray(accept) ? accept.join(',') : accept;
-  if (!value) return false;
-  return value.split(',').some((part) => {
-    const [type, ...params] = part.split(';').map((p) => p.trim().toLowerCase());
-    if (type !== 'application/json') return false;
-    const q = params.find((p) => p.startsWith('q='));
-    if (q === undefined) return true;
-    const quality = Number(q.slice(2));
-    return Number.isFinite(quality) && quality > 0;
+export const RECORDING_PROXY_MAX_BYTES = 256 * 1024 * 1024;
+
+/** The carrier's body ran past {@link RECORDING_PROXY_MAX_BYTES} while streaming. */
+export class RecordingTooLargeError extends Error {
+  constructor(public readonly maxBytes: number) {
+    super(`Recording exceeded the playback cap of ${maxBytes} bytes while streaming`);
+    this.name = 'RecordingTooLargeError';
+  }
+}
+
+/**
+ * The upstream body as a Node stream that passes chunks through as they arrive (nothing
+ * accumulated) and fails with {@link RecordingTooLargeError} the moment the running count passes
+ * `maxBytes`. `pipeline` ties the two together both ways: when Fastify releases the returned
+ * stream (the viewer went away) the carrier's body is cancelled, and when the cap trips the
+ * carrier's body is cancelled too. A body that is not a web stream (a test double's string) is
+ * returned as is.
+ */
+export function cappedRecordingBody(body: unknown, maxBytes: number, onTooLarge: () => void): unknown {
+  if (body === null || typeof body !== 'object' || typeof (body as { getReader?: unknown }).getReader !== 'function') return body;
+  const source = Readable.fromWeb(body as NodeWebReadableStream<Uint8Array>);
+  let total = 0;
+  const cap = new Transform({
+    transform(chunk: Buffer, _enc, done) {
+      total += chunk.length;
+      if (total > maxBytes) {
+        onTooLarge();
+        done(new RecordingTooLargeError(maxBytes));
+        return;
+      }
+      done(null, chunk);
+    },
   });
+  // Errors are the reader's to see (Fastify ends the answer on one); nothing more to do here.
+  pipeline(source, cap, () => undefined);
+  return cap;
 }
 
 /** The call-row fields the proxy reads. */
@@ -292,13 +318,11 @@ export type ProxiedRecordingCall = RecordingCallRef & {
  * audio seeking works on long recordings.
  *
  * The call's own provider, pinned credential and tenant decide the hosts and headers
- * (`resolveAccess`). A call pinned to a credential on a carrier whose recordings are public
- * (`recordingRedirectsToCarrier`, CR12) is answered 302 to its URL once the access is resolved
- * and the URL's host passes the allow-list, with `Cache-Control: no-store`; nothing is fetched.
- * When the request's `Accept` names `application/json` ({@link acceptsJsonRedirect}), the same
- * answer is `200 { redirect_url }` (`RecordingRedirectBody`), still `no-store`: the console's
- * blob fetchers cannot follow a cross-origin redirect to a host that sends no CORS headers.
- * A refused access (a revoked credential, a BYOC call with none, an
+ * (`resolveAccess`). Every recording is fetched here and streamed, on every carrier
+ * (docs/security.md SEC81): the viewer never receives the carrier's URL. A call pinned to a
+ * credential on a carrier whose recordings are public (VoiceLink) used to be answered 302 to
+ * that URL, or `{ redirect_url }` (CR12, superseded): a lasting public link to the audio in
+ * the viewer's hands. A refused access (a revoked credential, a BYOC call with none, an
  * unknown provider) is a 404 `recording_unavailable`, before any fetch. A URL, or a
  * redirect hop, whose host is off the allow-list is a 502, rather than fetching
  * whatever `recording_url` says.
@@ -320,7 +344,11 @@ export type ProxiedRecordingCall = RecordingCallRef & {
  *    first request to the carrier. Resolving the access before it is not timed here: it is our
  *    database and keyring, not the carrier, so a stall there is not "the recording host did not
  *    answer" (the pool's timeouts bound it, db-hygiene.md §5) and a failure is `access_error`;
- *  - 502 `network`: the fetch failed (DNS, refused, reset, TLS).
+ *  - 502 `network`: the fetch failed (DNS, refused, reset, TLS);
+ *  - 502 `too_large`: the carrier declared a `Content-Length` over
+ *    {@link RECORDING_PROXY_MAX_BYTES} (refused before any byte), or its body ran past it while
+ *    streaming (logged and counted the same; the answer is cut off, its headers already sent).
+ * The body is streamed to the client as it arrives, never held whole (SEC84).
  * The 404s (`access_refused`, a call with no recording) read as "not recorded".
  */
 export async function proxyCallRecording(
@@ -328,7 +356,7 @@ export async function proxyCallRecording(
   request: FastifyRequest,
   reply: FastifyReply,
   resolveAccess: RecordingAccessResolver,
-  opts: { headersTimeoutMs?: number } = {},
+  opts: { headersTimeoutMs?: number; maxBytes?: number } = {},
 ): Promise<FastifyReply> {
   // RC1: a call that did not ask for a recording has none, whatever the row still holds.
   if (!callRecord.recording_url || callRecord.recording_requested === false) {
@@ -362,36 +390,6 @@ export async function proxyCallRecording(
   }
 
   const host = recordingHostname(callRecord.recording_url);
-
-  // CR12: a pinned call on a carrier whose recordings are public. The credential has served
-  // `recording` above (B21: a revoked one is the 404 already), so the viewer is sent to the
-  // file itself, which their browser can reach where our egress cannot. Only a URL the fetch
-  // would have taken: the same allow-list check, else the same refusal as a fetch's.
-  if (recordingRedirectsToCarrier(provider, callRecord.telephony_credential_id)) {
-    if (!recordingFirstUrlAllowed(callRecord.recording_url, access)) {
-      failed('host_not_allowed');
-      log.warn(
-        { callId: callRecord.id, provider, reason: 'host_not_allowed', hop: 0, host },
-        'Recording URL is not on the recording-host allow-list; refusing to redirect',
-      );
-      return reply.code(502).send({
-        error: 'Bad Gateway',
-        message: 'The recording is not hosted on an allowed carrier host',
-      });
-    }
-    // The URL as the host check parsed it, never the stored string: the parser drops tabs and
-    // line breaks and percent-encodes what a header may not carry, so the viewer is sent exactly
-    // where the check looked and a stray character cannot make writing `Location` throw.
-    const target = new URL(callRecord.recording_url).href;
-    // `no-store`: the redirect is this request's answer, after this check, never a cached one
-    // that would outlive the credential's revocation. `Vary: Accept`: the two answers differ by it.
-    if (acceptsJsonRedirect(request.headers['accept'])) {
-      const body: RecordingRedirectBody = { redirect_url: target };
-      return reply.code(200).header('Cache-Control', 'no-store').header('Vary', 'Accept').send(body);
-    }
-    return reply.code(302).header('Location', target).header('Cache-Control', 'no-store')
-      .header('Vary', 'Accept').send();
-  }
 
   const headers: Record<string, string> = { ...access.headers };
   const range = request.headers['range'];
@@ -428,8 +426,19 @@ export async function proxyCallRecording(
         .send({ error: 'Bad Gateway', message: 'Failed to fetch recording from provider' });
     }
 
-    const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
+    const maxBytes = opts.maxBytes ?? RECORDING_PROXY_MAX_BYTES;
     const contentLength = upstream.headers.get('content-length');
+    if (contentLength !== null && Number(contentLength) > maxBytes) {
+      failed('too_large');
+      await discardResponseBody(upstream);
+      log.warn(
+        { callId: callRecord.id, provider, reason: 'too_large', declaredBytes: Number(contentLength), maxBytes, host },
+        'Recording is larger than the playback cap; not proxying',
+      );
+      return reply.code(502).send({ error: 'Bad Gateway', message: 'The recording is too large to play here' });
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'audio/mpeg';
     const contentRange = upstream.headers.get('content-range');
     const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
 
@@ -440,7 +449,10 @@ export async function proxyCallRecording(
     if (contentRange) reply.header('Content-Range', contentRange);
     reply.header('Cache-Control', 'private, max-age=3600');
 
-    return reply.send(upstream.body);
+    return reply.send(cappedRecordingBody(upstream.body, maxBytes, () => {
+      failed('too_large');
+      log.warn({ callId: callRecord.id, provider, reason: 'too_large', maxBytes, host }, 'Recording ran past the playback cap while streaming; cut off');
+    }));
   } catch (err) {
     const reason = recordingFetchErrorReason(err, headersTimeout.signal.aborted);
     failed(reason);

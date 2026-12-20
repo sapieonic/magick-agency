@@ -46,6 +46,7 @@ class InboundOfferView extends ConsumerWidget {
         const SizedBox(height: Space.md),
         InboundBadges(call: call),
         if (call.callerDnc) ...[const SizedBox(height: Space.md), const _DncEnquiry()],
+        if (unverifiedCheck(call)) ...[const SizedBox(height: Space.md), const _UnverifiedCheck()],
         const SizedBox(height: Space.lg),
         InboundFacts(call: call),
         const SizedBox(height: Space.lg),
@@ -71,6 +72,10 @@ class InboundOnCallView extends ConsumerWidget {
     return CallPage(
       body: [
         if (interrupted != AudioInterruption.none) _InboundInterruption(kind: interrupted) else InboundSummary(call: call),
+        if (interrupted == AudioInterruption.none && unverifiedCheck(call)) ...[
+          const SizedBox(height: Space.md),
+          const _UnverifiedCheck(),
+        ],
         const SizedBox(height: Space.lg),
         StationNotesField(controller: notes),
         const SizedBox(height: Space.lg),
@@ -215,7 +220,7 @@ class _InboundOutcomeViewState extends ConsumerState<InboundOutcomeView> {
         detail: InboundCopy.who(call, masked: view.maskPhone) == stationPhone(from, masked: view.maskPhone)
             ? stationPhone(from, masked: view.maskPhone)
             : '${InboundCopy.who(call, masked: view.maskPhone)} · ${stationPhone(from, masked: view.maskPhone)}',
-        message: InboundCopy.stopCallingBody(call.matched ? call.campaignName : null),
+        message: InboundCopy.stopCallingBody,
         confirm: StationCopy.yesStopCalls,
         cancel: StationCopy.noGoBack,
         scope: scope,
@@ -302,7 +307,7 @@ class _InboundSaveArea extends ConsumerWidget {
 }
 
 /// Don't call again, under the tiles, when the list has no such tile (spec §6.2): the caller's
-/// number, in the matched campaign's list, else the account's, with the same confirm.
+/// number, in the account's list whether matched or not (SEC5), with the same confirm.
 class _InboundDontCallAgain extends StatelessWidget {
   const _InboundDontCallAgain({required this.busy});
 
@@ -420,6 +425,13 @@ class InboundBadges extends StatelessWidget {
             tone: Tone.danger,
             leading: Icon(Icons.block, size: 14, color: t.danger),
           ),
+        if (call.numberNotVerified)
+          StatusPill(
+            InboundCopy.numberNotVerified,
+            key: const Key('inbound-unverified-badge'),
+            tone: Tone.danger,
+            leading: Icon(Icons.gpp_maybe_outlined, size: 14, color: t.danger),
+          ),
         call.recording
             ? StatusPill(
                 InboundCopy.recorded,
@@ -429,6 +441,25 @@ class InboundBadges extends StatelessWidget {
               )
             : const StatusPill(InboundCopy.notRecorded, key: Key('inbound-recording')),
       ],
+    );
+  }
+}
+
+/// SEC95: where the station names the caller as a customer (a matched contact, or whose customer
+/// they are), say the number alone does not prove it, as the console's About this call does.
+bool unverifiedCheck(InboundCallView call) => call.numberNotVerified && (call.matched || call.sticky != null);
+
+class _UnverifiedCheck extends StatelessWidget {
+  const _UnverifiedCheck();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.tokens;
+    return AppCard(
+      key: const Key('inbound-unverified-check'),
+      color: t.warningSubtle,
+      borderColor: t.warning.withValues(alpha: 0.35),
+      child: Text(InboundCopy.numberNotVerifiedCheck, style: Theme.of(context).textTheme.bodyMedium),
     );
   }
 }
@@ -554,6 +585,8 @@ class InboundSummary extends ConsumerWidget {
             leading: Icon(Icons.fiber_manual_record, size: 12, color: t.danger),
           ),
         if (call.callerDnc) const StatusPill(InboundCopy.dncBadge, tone: Tone.danger),
+        if (call.numberNotVerified)
+          const StatusPill(InboundCopy.numberNotVerified, key: Key('inbound-unverified-pill'), tone: Tone.danger),
         for (final f in facts) StatusPill('${f.label} ${f.value}'),
       ],
     );
@@ -739,7 +772,7 @@ Future<void> markInboundDnc(BuildContext context) async {
     context,
     title: StationCopy.stopCallingTitle,
     detail: who == phone ? phone : '$who · $phone',
-    message: InboundCopy.stopCallingBody(call.matched ? call.campaignName : null),
+    message: InboundCopy.stopCallingBody,
     confirm: StationCopy.yesStopCalls,
     cancel: StationCopy.noGoBack,
     scope: scope,

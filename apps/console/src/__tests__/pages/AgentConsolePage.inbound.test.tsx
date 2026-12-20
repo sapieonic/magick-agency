@@ -181,11 +181,35 @@ describe('the offer', () => {
     expect(screen.getByTestId('customer-phone').textContent).toBe('98••• ••733');
   });
 
+  it('says "Number not verified" unless the carrier vouched for the number, and asks to check who it is (SEC93)', async () => {
+    await mounted();
+    // From an older server: no field, so not verified.
+    await call(inboundCall());
+    expect(screen.getByTestId('inbound-unverified-badge').textContent).toBe('Number not verified');
+    expect(screen.getByTestId('inbound-unverified-check').textContent).toMatch(/did not confirm that this number belongs to the caller/);
+    await call(inboundCall({ caller_id_verification: 'unknown' }));
+    expect(screen.getByTestId('inbound-unverified-badge')).toBeTruthy();
+    await call(inboundCall({ caller_id_verification: 'unverified' }));
+    expect(screen.getByTestId('inbound-unverified-badge')).toBeTruthy();
+    await call(inboundCall({ caller_id_verification: 'verified' }));
+    expect(screen.queryByTestId('inbound-unverified-badge')).toBeNull();
+    expect(screen.queryByTestId('inbound-unverified-check')).toBeNull();
+  });
+
+  it('an unverified caller we do not know: the badge, but no "check who it is" line (we name no customer)', async () => {
+    await mounted();
+    await call(inboundCall({ caller_id_verification: 'unknown', match: null, sticky: null, catalog_source: 'route' }));
+    expect(screen.getByTestId('inbound-unverified-badge').textContent).toBe('Number not verified');
+    expect(screen.queryByTestId('inbound-unverified-check')).toBeNull();
+  });
+
   it('a withheld, unmatched caller on a DNC list: "Number hidden", the enquiry, ask their name, no Don’t call again', async () => {
     await mounted();
     await call(connected({ from_e164: null, match: null, caller_dnc: true, sticky: null, catalog_source: 'route' }));
     expect(screen.getByTestId('customer-name').textContent).toBe('Number hidden');
     expect(screen.getByTestId('inbound-dnc-badge').textContent).toBe('Asked not to be called');
+    // A hidden number has nothing to verify.
+    expect(screen.queryByTestId('inbound-unverified-badge')).toBeNull();
     expect(screen.getByTestId('inbound-dnc-enquiry').textContent).toMatch(/They called us, so help them now/);
     expect(screen.getByTestId('inbound-no-match').textContent).toMatch(/number is hidden\. Ask the customer’s name and number/);
     expect(screen.getByTestId('inbound-campaign').textContent).toBe('Not in any work');
@@ -277,17 +301,18 @@ describe('finishing the call', () => {
     await waitFor(() => expect(mocks.updateInboundCallNotes).toHaveBeenCalledWith('ib-1', 'Moved house', 't-1', 'a-1'));
   });
 
-  it('Don’t call again under the tiles asks first, for the caller’s work, then marks the number', async () => {
+  it('Don’t call again under the tiles asks first, for the whole account (SEC5), then marks the number', async () => {
     mocks.markInboundCallDnc.mockResolvedValue({
       ok: true,
-      value: { call_id: 'ib-1', phone_e164: '+919820461733', scope: 'campaign', dnc_recorded: true, contact_state: 'suppressed' },
+      value: { call_id: 'ib-1', phone_e164: '+919820461733', scope: 'account', dnc_recorded: true, contact_state: 'suppressed' },
     });
     await mounted();
     await call(owing());
     fireEvent.click(screen.getByTestId('dont-call-again-row'));
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toMatch(/Stop calling this customer\?/);
-    expect(dialog.textContent).toMatch(/We will not call this number again for Card Renewals\./);
+    expect(dialog.textContent).toMatch(/We will not call this number again for any work in this account\./);
+    expect(dialog.textContent).not.toMatch(/Card Renewals\./);
     expect(mocks.markInboundCallDnc).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(within(dialog).getByTestId('stop-calling-yes'));

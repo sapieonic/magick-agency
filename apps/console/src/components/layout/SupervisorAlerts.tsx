@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BellRing, Coffee, Hand, Volume2, VolumeX, WifiOff, type LucideIcon } from 'lucide-react';
+import { BellRing, Coffee, Hand, PhoneOff, Volume2, VolumeX, WifiOff, type LucideIcon } from 'lucide-react';
 import type { AgencyFloorAlertKind } from '@magick-agency/contracts/api/agency/floor';
 import { useTenant } from '../../contexts/TenantContext';
 import { useFloorAlerts } from '../../hooks/useFloorAlerts';
@@ -8,6 +8,7 @@ import { useHelpChime } from '../../hooks/useHelpChime';
 import { useNavGate } from '../../hooks/useNavGate';
 import { HOME_GATE, HOME_PATH, passesGate, pathWithin } from '../../utils/consoleNav';
 import {
+  FLOOR_ALERT_KINDS_BEYOND_LIVE_FLOOR,
   FLOOR_ALERTS_SHOWN_MAX,
   floorAlertItems,
   type FloorAlertItem,
@@ -19,6 +20,7 @@ const KIND_ICONS: Readonly<Record<AgencyFloorAlertKind, LucideIcon>> = {
   help: Hand,
   break_over: Coffee,
   disconnected: WifiOff,
+  dnc_override: PhoneOff,
 };
 
 /**
@@ -31,7 +33,8 @@ const KIND_ICONS: Readonly<Record<AgencyFloorAlertKind, LucideIcon>> = {
  * Only for a reader Live floor is for (`HOME_GATE`: `agency.supervise`, the `agency` capability and
  * the dialer flag); anyone else never asks, and a 403 or a failing read shows nothing.
  *
- * On Live floor itself the banner is not shown: Needs you now has a row for each kind, each with
+ * On Live floor itself the banner shows only the kinds Live floor has no row for (a call placed
+ * through the do-not-call list, SEC4): Needs you now has a row for each other kind, each with
  * its action (Need help, an agent disconnected past 20 s, a break over its limit), and the cards
  * say the same. The alerts are still read there, and chimed, into the one set of heard alerts the
  * page's own chime shares (`useHelpChime`): whichever read hears an alert first chimes it, once,
@@ -79,14 +82,21 @@ export function SupervisorAlerts() {
     if (fresh.length > 0) setAnnouncement(fresh.map((item) => item.text).join('. '));
   }, [ids, stableItems]);
 
-  if (!enabled || onLiveFloor) return null;
+  // On Live floor, only what it has no row of its own for (SEC4); memoised so a poll keeps the rows.
+  const bannerItems = useMemo(
+    () => (onLiveFloor ? stableItems.filter((item) => FLOOR_ALERT_KINDS_BEYOND_LIVE_FLOOR.has(item.kind)) : stableItems),
+    [onLiveFloor, stableItems],
+  );
+
+  if (!enabled) return null;
+  if (onLiveFloor && bannerItems.length === 0) return null;
   return (
     <>
-      <p className="sr-only" aria-live="polite" data-testid="supervisor-alerts-announcement">{announcement}</p>
-      {stableItems.length > 0 ? (
+      {onLiveFloor ? null : <p className="sr-only" aria-live="polite" data-testid="supervisor-alerts-announcement">{announcement}</p>}
+      {bannerItems.length > 0 ? (
         <section className={styles.banner} aria-label="Alerts" data-testid="supervisor-alerts">
           <BellRing size={16} aria-hidden="true" className={styles.bell} />
-          <AlertRows items={stableItems} />
+          <AlertRows items={bannerItems} />
           <button
             type="button"
             className={styles.sound}
@@ -104,28 +114,42 @@ export function SupervisorAlerts() {
   );
 }
 
-/** The rows, each a link to Live floor; past {@link FLOOR_ALERTS_SHOWN_MAX}, the rest counted. */
+/**
+ * The rows, each a link: to the call for a DNC override (SEC4), to Live floor for the rest. Past
+ * {@link FLOOR_ALERTS_SHOWN_MAX} the rest are counted on a button that opens them all here, on
+ * whatever page the banner is (SEC4a): a link to Live floor would lead nowhere new for the kinds Live
+ * floor has no row of its own for, and on Live floor it is the page already shown.
+ */
 const AlertRows = memo(function AlertRows({ items }: { items: readonly FloorAlertItem[] }) {
-  const shown = items.slice(0, FLOOR_ALERTS_SHOWN_MAX);
-  const more = items.length - shown.length;
+  const [open, setOpen] = useState(false);
+  const hidden = Math.max(0, items.length - FLOOR_ALERTS_SHOWN_MAX);
+  // Closed again once nothing is hidden, so the next time the rows overflow they start counted.
+  if (open && hidden === 0) setOpen(false);
+  const shown = open ? items : items.slice(0, FLOOR_ALERTS_SHOWN_MAX);
   return (
     <ul className={styles.rows}>
       {shown.map((item) => {
         const Icon = KIND_ICONS[item.kind];
         return (
           <li key={item.id} className={styles.row} data-kind={item.kind}>
-            <Link to={HOME_PATH} className={styles.link} data-testid={`supervisor-alert-${item.kind}`}>
+            <Link to={item.href ?? HOME_PATH} className={styles.link} data-testid={`supervisor-alert-${item.kind}`}>
               <Icon size={14} aria-hidden="true" />
               {item.text}
             </Link>
           </li>
         );
       })}
-      {more > 0 ? (
+      {hidden > 0 ? (
         <li className={styles.row}>
-          <Link to={HOME_PATH} className={styles.link} data-testid="supervisor-alerts-more">
-            {`and ${formatCount(more)} more on Live floor`}
-          </Link>
+          <button
+            type="button"
+            className={styles.more}
+            onClick={() => setOpen((was) => !was)}
+            aria-expanded={open}
+            data-testid="supervisor-alerts-more"
+          >
+            {open ? 'Show fewer' : `Show ${formatCount(hidden)} more`}
+          </button>
         </li>
       ) : null}
     </ul>

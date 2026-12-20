@@ -1,7 +1,7 @@
 /**
  * CSV primitives shared by every agency export.
  *
- * A LEAF module — no imports, no I/O. Shared by the activity-trail export
+ * A LEAF module — no I/O; its one import is the formula guard, itself a leaf. Shared by the activity-trail export
  * (`agency-activity.ts`), the attempts and roster exports (`agency-spine.ts`), the
  * customer-history export and the import's rejected- and skipped-rows downloads
  * (`agency-rejected-csv.ts`, whose files the import reads back: `unguardFormulaSigil`).
@@ -14,45 +14,14 @@
  * one place to fix.
  */
 
-/** The characters that make a spreadsheet treat a cell as a formula. */
-const FORMULA_SIGIL = /^[=+\-@\t\r]/;
-
-/**
- * The spreadsheet-formula guard, applied to ONE cell's worth of text.
- *
- * A leading `=`, `+`, `-`, `@`, tab or CR makes Excel/Sheets treat the cell as a
- * formula on open. These exports carry tenant-controlled text — display names,
- * emails, agent-typed notes, uploaded CSV column values as-is — and they are
- * compliance artifacts opened outside the organisation. Prefixing an apostrophe
- * is the standard neutralisation: it is not shown as data by any spreadsheet and
- * round-trips through a CSV parser as a literal character, so the value stays
- * legible either way.
- *
- * ── Leading spaces are tested through, and that is not pedantry ─────────────
- * The sigil is looked for after any leading SPACES, because a spreadsheet
- * classifies the cell after trimming them — Google Sheets and LibreOffice both
- * do, and `Q3, =SUM(A1:A9)` (the comma-and-space spelling a human actually
- * types) is the realistic hostile value, not `Q3,=SUM(...)`. A guard that only
- * looked at character zero would pass it straight through. The apostrophe is
- * still prefixed at position zero, ahead of the spaces, because that is the
- * position at which a spreadsheet reads it as the text marker.
+/*
+ * The formula guard and its inverse live in `@magick-agency/domain/csv-formula-guard`
+ * (docs/security.md SEC66), so the console's browser-built CSVs run the same rule as these
+ * exports. Re-exported here so every server caller keeps one import site.
  */
-export function guardFormulaSigil(cell: string): string {
-  return FORMULA_SIGIL.test(cell.replace(/^ +/, '')) ? `'${cell}` : cell;
-}
+import { guardFormulaSigil } from '@magick-agency/domain/csv-formula-guard';
 
-/** A cell {@link guardFormulaSigil} prefixed: an apostrophe ahead of a sigil (spaces allowed between). */
-const GUARDED_SIGIL = /^'(?= *[=+\-@\t\r])/;
-
-/**
- * The inverse of {@link guardFormulaSigil}, for a file coming back IN: the roster import
- * reads a cell an export of ours guarded (a rejected or skipped row fixed in a spreadsheet
- * and uploaded again, `'+919876543210`) as the value it was. Only the apostrophe the guard
- * would have added is removed, so any other text is read unchanged.
- */
-export function unguardFormulaSigil(cell: string): string {
-  return GUARDED_SIGIL.test(cell) ? cell.slice(1) : cell;
-}
+export { guardFormulaSigil, unguardFormulaSigil } from '@magick-agency/domain/csv-formula-guard';
 
 /**
  * RFC 4180 quoting, plus the formula guard above.

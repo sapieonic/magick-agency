@@ -40,9 +40,9 @@ Rules that hold whatever cloud you pick (details in `docs/operations.md`, "Deplo
 - **Exactly two proxies in front of the server**: your TLS terminator plus the bundled nginx, so
   `TRUST_PROXY_HOPS=2`. Port 3021 is never reachable, and :8080 is reachable only from the
   terminator.
-- **The super-admin UI (:8081) is not public by default.** nginx binds it to loopback. Reach it
+- **The super-admin UI (:8081) is never open to the internet.** nginx binds it to loopback. Reach it
   over an SSH or Session Manager tunnel or a VPN, or publish it through Caddy on its own domain
-  (section 8.4, which lists what that costs).
+  behind an IP allow-list (section 8.4, which lists what that costs; docs/security.md SEC51).
 - **Redis persists and never evicts.** The compose file's Redis already does both.
 - **Stop grace of at least 45 s.** The compose file sets it.
 - **One public HTTPS origin for the console and the carrier.** VoiceLink's webhooks and media
@@ -182,6 +182,11 @@ terraform output -raw server_env
 
 The server talks to AWS S3 itself (there is no custom endpoint setting), so keep the bucket on AWS
 even if you run the rest on another cloud.
+
+**Without a long-lived key** (recommended once the VM runs; SEC125–SEC126): with the VM from
+`aws/terraform`, the server can use the VM's instance role instead of the access key, and a key
+that stays can be bound to the VM's addresses. Both are off by default and turned on in the order
+in [`aws/README.md`](aws/README.md), "Server credentials".
 
 ### 3.5 Reports renderer (optional)
 
@@ -349,6 +354,62 @@ expects):
 printf "DB_SSL_CA='%s'\n" "$(awk 'NF {printf "%s\\n", $0}' ~/supabase-ca.pem)" >> docker/.env
 ```
 
+**A database role for the server (recommended; SEC129, [`docs/security.md`](docs/security.md) §7).**
+With `DATABASE_URL` as the project's `postgres` user, the running server can alter or drop any
+table, so a flaw in it reaches the schema. Give it a role that reads and writes rows only, and let
+the migrations alone run as `postgres`. Both settings are optional: with only `DATABASE_URL` set,
+everything runs as that role, as before.
+
+1. Apply this release's migrations first (start the stack once, or step 12's deploy), so the
+   tables exist. Then, in the SQL editor (it runs as `postgres`), once, with a password of your own:
+
+   ```sql
+   -- Rows only, on every table and sequence there is now ...
+   create role magick_app login password '<a long random password>';
+   grant connect on database postgres to magick_app;
+   grant usage on schema public to magick_app;
+   grant select, insert, update, delete on all tables in schema public to magick_app;
+   grant usage, select, update on all sequences in schema public to magick_app;
+   -- ... and on what later migrations create (they run as postgres).
+   alter default privileges in schema public grant select, insert, update, delete on tables to magick_app;
+   alter default privileges in schema public grant usage, select, update on sequences to magick_app;
+   -- The audit log's monthly partitions: the server creates the coming months' and drops aged ones,
+   -- which needs it to own the two audit tables. postgres stays a member, so migrations can still
+   -- alter them.
+   grant create on schema public to magick_app;
+   grant magick_app to postgres;
+   do $$
+   declare t regclass;
+   begin
+     for t in
+       select c.oid::regclass from pg_class c
+       where c.relnamespace = 'public'::regnamespace
+         and (c.relname in ('audit_logs', 'platform_audit_log')
+              or c.oid in (select inhrelid from pg_inherits
+                           where inhparent in ('public.audit_logs'::regclass, 'public.platform_audit_log'::regclass)))
+     loop
+       execute format('alter table %s owner to magick_app', t);
+     end loop;
+   end $$;
+   ```
+
+2. In `docker/.env`, move the `postgres` URL to `DATABASE_MIGRATION_URL` and point `DATABASE_URL`
+   at the new role (on the session pooler its user is `magick_app.<project ref>`):
+
+   ```ini
+   DATABASE_MIGRATION_URL='postgresql://postgres.<project ref>:<password>@<pooler host>:5432/postgres'
+   DATABASE_URL='postgresql://magick_app.<project ref>:<its password>@<pooler host>:5432/postgres'
+   ```
+
+3. Recreate the server. The entrypoint runs the migrations as `DATABASE_MIGRATION_URL`, then starts
+   the server without it in its environment. Check `/readyz`, place a test call, and look for
+   `permission denied` in the log; a table a migration created *before* step 1's `alter default
+   privileges` needs the `grant ... on all tables` line run again.
+
+What it leaves: the role can still create new tables in `public` (the audit partitions need it)
+and can delete the audit rows it owns. It cannot alter, drop or truncate any other table. To go
+back, set `DATABASE_URL` to the `postgres` URL again and remove `DATABASE_MIGRATION_URL`.
+
 ### 6.2 Domain-dependent values
 
 These must all name the same public origin (with the API on its own host, step 7.3 says which
@@ -377,7 +438,10 @@ TRUST_PROXY_HOPS=2
 | `FIREBASE_PROJECT_ID` | Your Firebase project id. Must match `VITE_FIREBASE_PROJECT_ID` |
 | `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design |
 | `TELEPHONY_ENABLED_PROVIDERS`, `VOICELINK_BASE_URL`, `VOICELINK_USERNAME`, `VOICELINK_PASSWORD` | From VoiceLink |
-| `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48` |
+| `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48`. A super-admin secret under 32 characters logs an error at every boot (under 16 the server does not start) |
+| `TELEPHONY_CREDENTIAL_KEYS`, `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | `v1:<openssl rand -base64 32>` and `v1`. Required unless `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set (8.6): super-admin two-step sign-in seals each admin's authenticator secret with the credential key, and without one no super-admin can sign in (docs/security.md SEC52, SEC53). The same key seals tenants' carrier accounts (8.6). Back it up apart from the database |
+| `AUDIT_NUMBER_HASH_SECRET` | A third random string, `openssl rand -base64 48`. Required: the server refuses to start in production without it (docs/security.md SEC102). Never change it afterwards |
+| `AGENCY_RETENTION_DAYS`, `RETENTION_PURGE_DRY_RUN` | Leave unset for 180 days. On a deployment that already holds older data, set `RETENTION_PURGE_DRY_RUN=true` for the first run (`docs/operations.md` "Retention purge") |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` | From Mailjet; the sender must be on the domain verified in 4.2 |
 | `S3_AUDIO_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The four lines from step 3.4 |
 | Analysis, PostHog, OpenTelemetry | Optional; see the comments in the file and `apps/server/.env.example` |
@@ -457,6 +521,14 @@ way. It shows again at every renewal; ignore it.
 
 The chain is now client → Caddy → nginx → server, which is what `TRUST_PROXY_HOPS=2` describes.
 
+Caddy forwards `X-Forwarded-Proto: https`, and nginx answers with the browser security headers,
+HSTS (`max-age=31536000`, this name only) among them (`docs/security.md` SEC60–SEC64). Leave HSTS
+to nginx; if a load balancer in front sets its own, give it the same value. Check:
+
+```bash
+curl -sI https://agency.example.com/login | grep -iE 'strict-transport|content-security|x-frame'
+```
+
 ### 7.3 Optional: the API on its own host
 
 By default the console calls the API on its own origin (`agency.example.com/auth/...`), and nginx
@@ -524,7 +596,8 @@ super-admin keeps calling its own origin: only nginx's :8081 block proxies `/sup
    ```
 
    The build stops with `CONSOLE_API_BASE_URL must be …` if the value has a path, a trailing slash
-   or is not `https://` (plain `http://` only for `localhost`).
+   or is not `https://` (plain `http://` only for `localhost`). The console's Content-Security-Policy
+   picks the API name up from the same value (https and wss), so there is nothing else to allow.
 
 5. The rest that follows the console's new name:
    - Firebase: add `app.example.com` to the authorised domains (step 8.1). If the Web API key has
@@ -559,7 +632,9 @@ The server sends VoiceLink the webhook base with each call, so there is usually 
 their side beyond your account and numbers. Two things to confirm with them:
 
 - the host their recordings are delivered from. If it is not `recording.app.voicelink.co.in`, set
-  `VOICELINK_RECORDING_HOSTS` (see `docs/operations.md`, "Recordings");
+  `VOICELINK_RECORDING_HOSTS` (see `docs/operations.md`, "Recordings"), then rebuild `web` as well
+  as restarting `server`: the console's Content-Security-Policy lets recordings play only from
+  those hosts, and it is written at the web image's build (`docs/security.md` SEC63);
 - whether your account allow-lists API callers by IP. If it does, give them the Elastic IP.
 
 Add the numbers to the super-admin's number inventory once you can log in (next step).
@@ -572,7 +647,24 @@ No admin is seeded. Create the first one inside the server container:
 docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='<a strong password>' server node dist/create-super-admin.js --email you@example.com --name "Your Name"
 ```
 
-Add `--system` if this admin should never be removable.
+Add `--system` if this admin should never be removable. The password must be at least 12
+characters.
+
+Sign in (next step). The first sign-in sets up two-step sign-in: scan the QR code with an
+authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or
+similar), type its code, then save the ten recovery codes it shows once. Every later sign-in asks
+for the password and a code (docs/security.md §3). Every admin you add sets it up the same way.
+
+**An admin who lost their phone and their recovery codes.** Another admin resets their two-step
+sign-in on the Admins page (shield icon; it asks for that admin's own password). If no admin can
+sign in, reset it on the server (it is audited, and ends every session of that admin):
+
+```bash
+docker compose -f docker/docker-compose.prod.yml exec server node dist/create-super-admin.js --reset-mfa --email you@example.com
+```
+
+They set it up again at their next sign-in, with new recovery codes. Check that it is really them
+before you reset it.
 
 ### 8.4 Reaching the super-admin UI
 
@@ -600,21 +692,14 @@ changes: the UI calls its API on its own origin, and nginx's :8081 block already
 
 1. Add an `A` record for the name pointing at the Elastic IP, as in step 4.1, and wait until
    `dig +short admin.example.com` prints it.
-2. Add a site block to `/etc/caddy/Caddyfile`, next to the console's. Allow-listed (preferred;
-   space-separate several CIDRs):
+2. Add a site block to `/etc/caddy/Caddyfile`, next to the console's, allow-listed to your
+   admins' addresses (space-separate several CIDRs). Never publish it without the allow-list
+   (docs/security.md SEC51): use the tunnel or a VPN for an admin whose address changes.
 
    ```caddy
    admin.example.com {
    	@outside not remote_ip 198.51.100.7/32
    	respond @outside 403
-   	reverse_proxy 127.0.0.1:8081
-   }
-   ```
-
-   or open to everyone:
-
-   ```caddy
-   admin.example.com {
    	reverse_proxy 127.0.0.1:8081
    }
    ```
@@ -638,10 +723,8 @@ What publishing it costs:
   sees, which is now Caddy's. Every super-admin request looks like it comes from one address, so
   the 5-per-minute login limit is one bucket for all admins, and any IP the server records for
   super-admin actions is Caddy's.
-- **Open to everyone, the password is the only gate** for an account that manages every tenant,
-  user, number and limit, and anyone who hammers the login page uses up the shared bucket, so real
-  admins get rate-limited too. Use long, unique passwords, keep the admin list short, and add the
-  allow-list when you can (two lines and a reload).
+- **Keep the allow-list current.** An admin whose address changes gets a 403 until it is updated
+  (see Troubleshooting); the tunnel still works meanwhile.
 - **Not Caddy's `basic_auth`** as a substitute for the allow-list: the UI sends its own
   `Authorization: Bearer` header on every API call, so a basic-auth gate rejects them after login.
 
@@ -682,16 +765,19 @@ Skip this until the agent app is published. Two things on the server side, both 
 
 Skip this unless a tenant will dial on its own Plivo account (decisions B18–B22). No Plivo
 account goes in `docker/.env`: super-admins add each tenant's in the super-admin console, sealed
-under a master keyring. In `docker/.env`:
+under the master keyring you set in 6.3 (`TELEPHONY_CREDENTIAL_KEYS`, which super-admin sign-in
+needs too). In `docker/.env`:
 
 ```ini
-TELEPHONY_CREDENTIAL_KEYS=v1:<openssl rand -base64 32>
-TELEPHONY_CREDENTIAL_ACTIVE_KEY=v1
 PLIVO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/plivo
 ```
 
 - Back the keyring up apart from the database: losing it makes every stored credential unreadable,
   and storing it with the database backups defeats the sealing.
+- Better, keep the master key in AWS KMS instead (SEC128): `TELEPHONY_CREDENTIAL_KMS_KEY_ID` with
+  the key `aws/terraform` makes (`enable_credential_kms_key`), so `docker/.env` no longer holds a
+  key that opens the database's secrets. On a new deployment set it instead of the two keyring
+  lines; on a running one, follow `docs/operations.md`, "Moving the credential key to KMS".
 - `PLIVO_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/plivo` (the API name
   with step 7.3). Plivo fetches each call's answer XML and posts its callbacks there, and opens the
   media socket on that host (under the same path prefix, if any). It must be an absolute `https:`
@@ -816,9 +902,7 @@ TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio
 # the service's own Twilio account (optional; both or neither):
 # TWILIO_ACCOUNT_SID=AC<32 lowercase hex>
 # TWILIO_AUTH_TOKEN=<32 lowercase hex>
-# tenants' own Twilio accounts need the keyring of step 8.6:
-# TELEPHONY_CREDENTIAL_KEYS=v1:<openssl rand -base64 32>
-# TELEPHONY_CREDENTIAL_ACTIVE_KEY=v1
+# tenants' own Twilio accounts are sealed with the keyring set in 6.3 (TELEPHONY_CREDENTIAL_KEYS)
 ```
 
 - `TWILIO_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/twilio` (the API name
@@ -870,9 +954,10 @@ which name each check uses.
       the server.
 - [ ] Ports 8080, 8081 and 3021 are closed from outside:
       `nc -zv -w 3 203.0.113.10 8080` fails.
-- [ ] Super-admin: log in (over the tunnel, or at its domain if you published it), create a tenant,
-      set its limits, add numbers, and invite a tenant admin. If it is allow-listed, check that
-      another network (a phone on mobile data) gets a 403.
+- [ ] Super-admin: log in (over the tunnel, or at its domain if you published it) with the
+      password and a code, set up two-step sign-in on the first sign-in and save the recovery
+      codes, then create a tenant, set its limits, add numbers, and invite a tenant admin. If it is
+      published, check that another network (a phone on mobile data) gets a 403.
 - [ ] The invite mail arrives, its link starts with `https://agency.example.com`, and Google or
       email sign-in works.
 - [ ] Upload a small roster CSV (proves S3).
@@ -1251,6 +1336,18 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   ```bash
   docker run --rm -v ~/supabase-ca.pem:/ca.pem:ro -v ~/backups:/out postgres:17-alpine pg_dump "host=<host> port=5432 dbname=postgres user=<user> sslmode=verify-full sslrootcert=/ca.pem" -Fc -f /out/pre-<tag>.dump
   ```
+
+  The dump holds every customer's number, notes and call analysis, and the sealed carrier secrets.
+  Encrypt it before it leaves the VM, to a key kept off the VM (SEC127): with
+  `age` (the file encryption tool, `apt-get install age`) and the public key of whoever keeps the backups,
+
+  ```bash
+  age -r <age1… public key> -o ~/backups/pre-<tag>.dump.age ~/backups/pre-<tag>.dump && shred -u ~/backups/pre-<tag>.dump
+  ```
+
+  and decrypt with `age -d -i <identity file>` only where you restore. Keep the dumps for a fixed
+  time (a release's rollback window), not for ever. Dump as the owner (`postgres`), not the
+  server's own role (6.1), which can only read the tables granted to it.
 - Redis holds leases and call tokens, not business data. Its volume (`redisdata`) matters across
   restarts during live calls; it does not need backups.
 - Disk: after each deploy, clear old images and build cache, which otherwise fill a 20 GB disk in a
@@ -1262,12 +1359,28 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 
 ### Rotating secrets
 
-- S3 key: `aws/README.md` ("The state holds the server's secret access key").
-- `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out.
+- S3 key: `aws/README.md` ("The state holds the server's secret access key"). On the instance role
+  there is no key to rotate ("Server credentials").
+- `SUPER_ADMIN_JWT_SECRET`: changing it signs every super-admin out (and voids any sign-in
+  half-way through its two steps); nothing else depends on it. Set a new value of 32 characters or
+  more (`openssl rand -base64 48`) in `docker/.env` and recreate the server; admins sign in again
+  with their password and a code. A value under 32 characters logs
+  `SUPER_ADMIN_JWT_SECRET is shorter than 32 characters` at every boot until replaced.
+- `TELEPHONY_CREDENTIAL_KEYS`: add a new id and make it the active one; keep every old id listed
+  while anything is sealed under it (carrier credentials, MagickVoice keys, super-admins'
+  authenticator secrets). `node dist/rewrap-telephony-credentials.js` moves all three under the
+  active key (its `--dry-run` counts what is left); drop an old id only once the dry run reports
+  nothing. The same script moves them to KMS (`docs/operations.md`, "Moving the credential key to
+  KMS"). An admin whose secret was sealed under a dropped id cannot sign in until their two-step
+  sign-in is reset (8.3).
 - `RECORDING_URL_SIGNING_SECRET`: changing it breaks recording links already handed out.
+- `AUDIT_NUMBER_HASH_SECRET`: never rotate it. Audit rows hold a hash of a customer's number made
+  with it, and a new key no longer matches them to a complaint.
 - Database password: reset it in Supabase (*Database settings → Reset database password*), update
   `DATABASE_URL`, recreate the server. The old password stops working at once, so do both
   together, outside calling hours.
+  With the server's own role (6.1), reset its password with `alter role magick_app password '…'`
+  and update `DATABASE_URL`; the `postgres` password goes in `DATABASE_MIGRATION_URL`.
 - `PUSH_FCM_SERVICE_ACCOUNT_JSON_B64`: generate a new key for the service account, replace the
   value, recreate the server, then delete the old key in the Firebase console (8.7). Nothing an agent
   holds changes: their phones' tokens are the app's, not the key's.
@@ -1286,6 +1399,9 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | The console's *EC2 Instance Connect* tab fails to connect | TCP 22 not open to the Instance Connect range, or the `ec2-instance-connect` package missing | `enable_instance_connect = true` in `aws/terraform`; `sudo apt-get install -y ec2-instance-connect` over Session Manager |
 | Console loads, but every API call fails and the browser console says `blocked by CORS policy` | The console's origin is not in `CORS_ALLOWED_ORIGINS` (a typo, a trailing slash, an old name), or the `web` image was built with `CONSOLE_API_BASE_URL` and the server was not restarted with the allow-list | Fix `CORS_ALLOWED_ORIGINS`, restart `server`; check with the `curl` in step 7.3 |
 | Super-admin domain answers 403 | Your IP is not in the Caddyfile's allow-list (it changed, or you are on another network) | Update `remote_ip`, `sudo systemctl reload caddy`; the tunnel still works meanwhile |
+| Super-admin sign-in says two-step sign-in is unavailable (503 `mfa_unavailable`) | Neither `TELEPHONY_CREDENTIAL_KEYS` nor `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set (boot logged an error), or the admin's secret was sealed under a key no longer configured (the keyring removed before the rewrap script ran) | Set the key (6.3, 8.6) and recreate the server; put the old keyring back and run the rewrap script; for one admin, reset their two-step sign-in (8.3) |
+| Super-admin sign-in says "Sign-in is unavailable right now" (503) | Redis did not answer: the lockout count is kept there and sign-in fails closed without it | Check `docker compose ps` and Redis's logs; sign-in works again once `/readyz` is 200 |
+| "Too many failed sign-ins. Try again in 15 minutes." | Ten failed passwords or codes for that address | Wait 15 minutes. A code that keeps failing means the phone's clock is off: set it to automatic |
 | Server exits with `unable to verify the first certificate` | `DB_SSL_CA` missing or wrong | Redo step 6.1; test with step 5.1 |
 | Server (or step 5.1) times out or says `ENETUNREACH` / `Network is unreachable` on `db.<ref>.supabase.co` | The direct host is IPv6 only, and the VM has no IPv6 | The session pooler's host and user (3.3), or Supabase's IPv4 add-on |
 | Migrations fail with `function uuid_generate_v4() does not exist` | `extensions` is not on the database role's `search_path` | The `alter role` in 3.3 ("Extensions"), restart the Supabase project so the pooler reconnects, then restart the server |
@@ -1303,6 +1419,7 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | Twilio callbacks refused (WARN "Twilio callback with a signature that does not verify — refusing") | `TWILIO_WEBHOOK_BASE_URL` is not the URL Twilio called (another host, a different path, a proxy rewriting it), or the Auth Token changed at Twilio | Set the base to the public URL as Twilio reaches it; rotate the credential's secret, or set `TWILIO_AUTH_TOKEN` for the service's account |
 | Uploads fail with "S3 client not initialized" | `S3_AUDIO_BUCKET` / `AWS_*` missing | Step 3.4 |
 | Recording playback answers 502 "not hosted on an allowed carrier host" | Recordings come from another VoiceLink host | `VOICELINK_RECORDING_HOSTS` (`docs/operations.md`, "Recordings") |
+| A recording does not play and the browser console says "Refused to load media" (or sign-in, analytics or the API name is "Refused to connect") | The web image was built before the host was set: the Content-Security-Policy is written at build | Set the value in `docker/.env` and rebuild `web` (`docs/security.md` SEC62, SEC63) |
 | The console says "We could not reach the service that stores this recording" | One of the proxy's failure reasons (host, redirect, carrier status, timeout, network) | `recording_fetch_failures_total` by `reason`, then the `recording-proxy` logs (`docs/operations.md`, "Recordings that will not play") |
 | Calls are recorded with recording off | The carrier records anyway (VoiceLink is never told); we discard and count it | `recording_discarded_unrequested_total` (`docs/operations.md`, "Recordings a call did not ask for") |
 | Recording links stop working after every restart | `RECORDING_URL_SIGNING_SECRET` unset | Set it once and keep it |

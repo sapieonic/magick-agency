@@ -100,6 +100,14 @@ const EXPECTED_TABLES = [
   'agency_call_style', 'agency_coaching_plans', 'agency_style_moment_feedback', 'agency_style_facet_demotions',
   // tenant access: one row per tenant on hold (0101, docs/tenant-access.md)
   'tenant_access',
+  // super-admin recovery codes for two-step sign-in (0110, docs/security.md SEC43)
+  'super_admin_recovery_codes',
+  // a tenant's dialling policy, set by a super admin (0107, docs/security.md §1.2)
+  'tenant_dialling_policy',
+  // a removed DNC entry kept (0113) and a tenant's own retention period (0114), docs/security.md §6
+  'dnc_entry_removals', 'tenant_data_retention',
+  // the Insights counts the purge and erasures carry out of the attempts they delete (0120, SEC107)
+  'agency_insights_carried_agents', 'agency_insights_carried_codes', 'agency_insights_carried_facets',
 ].sort();
 
 const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
@@ -130,6 +138,7 @@ const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
   ['trg_agency_inbound_calls_updated_at', 'agency_inbound_calls'],
   ['trg_agency_push_devices_updated_at', 'agency_push_devices'],
   ['trg_agency_call_settings_updated_at', 'agency_call_settings'],
+  ['trg_tenant_dialling_policy_updated_at', 'tenant_dialling_policy'],
 ];
 
 const ALL_TRIGGERS: Array<[trigger: string, table: string]> = [

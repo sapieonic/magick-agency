@@ -90,11 +90,9 @@ export class StationTokenStore {
    * already-used tokens — the caller must close the socket, never degrade to
    * accepting it.
    *
-   * Note this deliberately does NOT have the `verifyWsToken` accept-on-missing-key
-   * fallback the per-call browser leg uses. That fallback is defensible for a
-   * token whose call id is already unguessable and short-lived; it is not
-   * defensible for the credential guarding an eight-hour socket that can hear
-   * every customer an agent talks to.
+   * Fails closed with Redis configured: a missing key, or Redis erroring, is a refusal.
+   * (The carrier's per-call tokens, `verifyWsToken`, no longer accept on a missing key
+   * either: SEC96 checks them against the minting process's memory.)
    */
   async verifyAndConsume(sessionId: string, token: string | undefined): Promise<boolean> {
     if (!token) return false;

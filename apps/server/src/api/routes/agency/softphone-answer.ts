@@ -28,11 +28,17 @@ export const SOFTPHONE_REFUSAL_STATUS: Readonly<Record<AgencySoftphoneErrorCode,
   caller_id_not_allowed: 400,
   campaign_not_taggable: 403,
   campaign_required: 409,
+  // docs/security.md SEC13, SEC14.
+  hours_override_not_allowed: 403,
+  destination_not_allowed: 403,
   dnc_listed: 409,
   dnc_unavailable: 503,
+  dnc_override_not_allowed: 403,
+  dnc_override_limit_reached: 429,
   outside_calling_hours: 409,
   override_note_invalid: 400,
   contact_in_flight: 409,
+  customer_being_called: 409,
   contact_assigned_elsewhere: 409,
   customer_on_inbound_call: 409,
   session_on_campaign: 409,
@@ -152,8 +158,8 @@ export interface SoftphonePlaceAudit {
   session_id: string;
   /** The tag; NULL when untagged. */
   campaign_id: string | null;
-  /** SP1: the override used to place it. */
-  dnc_override: { note: string; entry_id: string } | null;
+  /** SP1: the override used to place it; `by` is why the actor could (SEC1). */
+  dnc_override: { note: string; entry_id: string; by: 'supervisor' | 'agent' } | null;
   /** SP2. */
   hours_override_note: string | null;
 }

@@ -379,3 +379,54 @@ export function sweepStaleNoteKeys(storage: Pick<Storage, 'length' | 'key' | 'ge
   }
   return removed;
 }
+
+/**
+ * Removes every note key, whatever its age, and the record of whose they were (docs/security.md
+ * SEC67). A draft note is what an agent typed about a customer during a call; on a shared machine
+ * it must not outlive the session it was typed in, so sign-out (every path: the menu, the session
+ * cap, a sign-out in another tab) clears them, and so does a different person signing in
+ * ({@link claimNoteKeysFor}). While the agent stays signed in the buffer works as before.
+ *
+ * Returns the keys removed. Storage that cannot be read (blocked site data) held nothing.
+ */
+export function clearAllNoteKeys(storage: Pick<Storage, 'length' | 'key' | 'removeItem'> | undefined): string[] {
+  if (!storage) return [];
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith(NOTES_KEY_PREFIX)) keys.push(key);
+    }
+    for (const key of keys) storage.removeItem(key);
+    storage.removeItem(NOTES_OWNER_KEY);
+    return keys;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whose note keys this device holds: the signed-in user's id. Outside the `agency.notes.` prefix,
+ * so the boot sweep (which drops what it cannot age) leaves it alone.
+ */
+export const NOTES_OWNER_KEY = 'agency.notesOwner';
+
+/**
+ * A session was adopted for `userId`: keep the note keys if they are this person's, else clear
+ * them first (SEC67). Keys with no recorded owner (written before the owner was recorded, or
+ * after storage was partly cleared) are cleared too: they may be someone else's, and they are at
+ * most a day's failure buffer. Then records `userId` as the owner.
+ */
+export function claimNoteKeysFor(
+  storage: Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'> | undefined,
+  userId: string,
+): string[] {
+  if (!storage) return [];
+  try {
+    const removed = storage.getItem(NOTES_OWNER_KEY) === userId ? [] : clearAllNoteKeys(storage);
+    storage.setItem(NOTES_OWNER_KEY, userId);
+    return removed;
+  } catch {
+    return [];
+  }
+}

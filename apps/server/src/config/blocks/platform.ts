@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { envBoolean, type Env } from '../env.js';
+import { AGENCY_PLATFORM_CALLING_CEILING } from '@magick-agency/contracts/agency';
+import { blankAsUnset, envBoolean, type Env } from '../env.js';
 import { DEFAULT_RATE_LIMIT_USER_MAX } from '../../api/middleware/rate-limit-defaults.js';
 import { APNS_ENVIRONMENTS, parseApnsKey, parseFcmServiceAccount } from '../../notifications/push/credentials.js';
 import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email.layout.js';
@@ -20,6 +21,14 @@ import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email
  *  - `push` (`PUSH_*`): the carriers that ring an away agent's phone (Mode B; `docs/seams.md`
  *    §3.6): `fcm` (Android) and `apns` (iOS VoIP), each present only when its keys are set and
  *    parsed into keys at load, so a broken credential fails boot, not the first ring.
+ *  - `sessions` (`AUTH_SESSION_MAX_AGE_HOURS`, `FIREBASE_AUTH_EMULATOR_HOST`): the server's own
+ *    session rules (SEC20, SEC24); see the schema.
+ *  - `auditNumberHashSecret` (`AUDIT_NUMBER_HASH_SECRET`, docs/security.md SEC102): the HMAC key
+ *    an audit row's customer number is hashed with (a DNC removal, an erasure), so a later
+ *    complaint can be matched without the trail storing the number. Optional in the schema, as
+ *    `firebase` is; the platform plugin refuses to boot in production without it, and outside
+ *    production a fixed development key is used (`audit/number-hash.ts`). Never rotate it: a new
+ *    key cannot match the hashes written under the old one.
  *  - There are no peer-service, encryption, service-token, webhook, LLM, scheduler, SQS or
  *    credit blocks (no peer service, no API keys, no credits).
  */
@@ -28,6 +37,41 @@ const firebaseSchema = z.object({
   projectId: z.string(),
   authEmulatorHost: z.string().optional(),
 });
+
+/**
+ * `sessions`: what the server enforces on a signed-in person's Firebase ID token beyond its
+ * signature and expiry (docs/security.md §2).
+ *
+ *  - `maxAgeHours` (`AUTH_SESSION_MAX_AGE_HOURS`, default 720 = 30 days, 1–8760): a token whose
+ *    sign-in (`auth_time`) is older is refused 401 `session_too_old` (SEC24). Longer than the
+ *    console's own 6 h cap on purpose: the console signs itself out first, and the agent app,
+ *    which stays signed in on a phone with no cap of its own, is sent back to sign-in once a
+ *    month rather than once a shift.
+ *  - `firebaseAuthEmulatorHost` (`FIREBASE_AUTH_EMULATOR_HOST`), read whether or not the
+ *    `firebase` block is on, because firebase-admin reads it from the environment itself: with it
+ *    set, ID tokens are accepted UNSIGNED. Refused at boot when `NODE_ENV=production` (SEC20).
+ *  - `production`: set by the env reader when `NODE_ENV=production`.
+ */
+export const SESSION_MAX_AGE_HOURS_DEFAULT = 720;
+const sessionsSchema = z.object({
+  maxAgeHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(8760).default(SESSION_MAX_AGE_HOURS_DEFAULT)),
+  firebaseAuthEmulatorHost: z.preprocess(blankAsUnset, z.string().optional()),
+  production: z.boolean().default(false),
+}).superRefine((data, ctx) => {
+  if (data.production && data.firebaseAuthEmulatorHost !== undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['firebaseAuthEmulatorHost'],
+      message: FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE,
+    });
+  }
+});
+
+/** The refusal's words, shared by the config check and the runtime check in `auth/firebase.ts` (SEC20). */
+export const FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE =
+  'FIREBASE_AUTH_EMULATOR_HOST is set with NODE_ENV=production: firebase-admin would then accept '
+  + 'unsigned sign-in tokens, so anyone could sign in as anyone. It is for tests and the e2e stack '
+  + 'only; unset it in production (SEC20)';
 
 const superAdminSchema = z.object({
   jwtSecret: z.string().min(16, 'SUPER_ADMIN_JWT_SECRET must be at least 16 characters'),
@@ -190,6 +234,71 @@ const pushSchema = z.object({
   apns: pushApnsSchema.optional(),
 });
 
+/**
+ * `dialling` (docs/security.md SEC12, SEC14): the platform's defaults for a tenant whose
+ * dialling policy (`tenant_dialling_policy`, a super admin's) leaves a column unset.
+ *
+ *  - `ceiling` (`DIALLING_DEFAULT_CEILING`, default `08:00-19:00`, SEC-B): the calling ceiling,
+ *    `HH:MM-HH:MM`, start before end (`24:00` a lawful end). In production it may narrow the
+ *    8 AM–7 PM ceiling, never widen it: a wider value is refused at load, so only a super admin's
+ *    per-tenant setting, which is audited, can widen it for a tenant, and only up to the absolute
+ *    bound, 8 AM–9 PM (`AGENCY_ABSOLUTE_CALLING_BOUND`, SEC19a).
+ *  - `callingCodes` (`DIALLING_DEFAULT_CALLING_CODES`, default the home code,
+ *    `DEFAULT_PHONE_COUNTRY_CODE` else `91`): the country calling codes calls may go to, comma
+ *    separated digits, or `*` for any. `*` is refused in production: it is for tests and dev
+ *    machines that dial other countries' test numbers. The built-in block (SEC15) applies to `*`
+ *    too.
+ *  - `production`: set by the env reader when `NODE_ENV=production`.
+ */
+const DIALLING_PLATFORM_CEILING = AGENCY_PLATFORM_CALLING_CEILING;
+
+function minutesOf(hhmm: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h === 24 && mi === 0) return 1440;
+  return h <= 23 && mi <= 59 ? h * 60 + mi : null;
+}
+
+const diallingSchema = z.object({
+  ceiling: z.preprocess(blankAsUnset, z.string().default(`${DIALLING_PLATFORM_CEILING.start}-${DIALLING_PLATFORM_CEILING.end}`)),
+  callingCodes: z.preprocess(blankAsUnset, z.string().default('91')),
+  production: z.boolean().default(false),
+}).transform((data, ctx) => {
+  const parts = /^\s*(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})\s*$/.exec(data.ceiling);
+  const start = parts ? minutesOf(parts[1]!) : null;
+  const end = parts ? minutesOf(parts[2]!) : null;
+  if (!parts || start === null || end === null || start >= end) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ceiling'], message: 'DIALLING_DEFAULT_CEILING must be HH:MM-HH:MM with the start before the end, e.g. 08:00-19:00' });
+    return z.NEVER;
+  }
+  if (data.production && (start < minutesOf(DIALLING_PLATFORM_CEILING.start)! || end > minutesOf(DIALLING_PLATFORM_CEILING.end)!)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom, path: ['ceiling'],
+      message: 'DIALLING_DEFAULT_CEILING may not widen 08:00-19:00 in production (SEC-B). A wider ceiling is set per tenant by a super admin (Dialling tab), up to 08:00-21:00 (SEC19a)',
+    });
+    return z.NEVER;
+  }
+  const raw = data.callingCodes.trim();
+  let callingCodes: string[] | '*';
+  if (raw === '*') {
+    if (data.production) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['callingCodes'], message: 'DIALLING_DEFAULT_CALLING_CODES=* is for tests and dev machines; list the codes in production' });
+      return z.NEVER;
+    }
+    callingCodes = '*';
+  } else {
+    const codes = raw.split(',').map((c) => c.trim().replace(/^\+/, ''));
+    if (codes.length === 0 || codes.some((c) => !/^[1-9]\d{0,2}$/.test(c))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['callingCodes'], message: 'DIALLING_DEFAULT_CALLING_CODES must be country calling codes, comma separated (e.g. 91 or 91,44), or *' });
+      return z.NEVER;
+    }
+    callingCodes = [...new Set(codes)];
+  }
+  return { ceiling: { start: parts[1]!, end: parts[2]! }, callingCodes };
+});
+
 export const platformConfigSchema = z.object({
   firebase: firebaseSchema.optional(),
   superAdmin: superAdminSchema,
@@ -203,6 +312,10 @@ export const platformConfigSchema = z.object({
   userRateLimit: userRateLimitSchema.default({}),
   mobile: mobileSchema.default({}),
   push: pushSchema.default({}),
+  dialling: diallingSchema.default({}),
+  sessions: sessionsSchema.default({}),
+  /** `AUDIT_NUMBER_HASH_SECRET`: at least 32 characters (SEC102). Required in production (platform plugin). */
+  auditNumberHashSecret: z.string().min(32, 'AUDIT_NUMBER_HASH_SECRET must be at least 32 characters').optional(),
 });
 
 /** Drop unset values so `.default({})` blocks see an absent key, not `{ x: undefined }`. */
@@ -244,6 +357,7 @@ export function readPlatformEnv(env: Env): Record<string, unknown> {
       maxEntries: env['LOCAL_CACHE_MAX_ENTRIES'],
     }),
     consoleBaseUrl: env['CONSOLE_BASE_URL'] || undefined,
+    auditNumberHashSecret: env['AUDIT_NUMBER_HASH_SECRET'] || undefined,
     auditPartitions: compact({
       enabled: env['AUDIT_PARTITION_MAINTENANCE_ENABLED'],
       retentionDays: env['AUDIT_RETENTION_DAYS'],
@@ -257,6 +371,16 @@ export function readPlatformEnv(env: Env): Record<string, unknown> {
       iosStoreUrl: env['MOBILE_IOS_STORE_URL'],
       androidStoreUrl: env['MOBILE_ANDROID_STORE_URL'],
     }),
+    dialling: {
+      ceiling: env['DIALLING_DEFAULT_CEILING'],
+      callingCodes: env['DIALLING_DEFAULT_CALLING_CODES'] || env['DEFAULT_PHONE_COUNTRY_CODE']?.replace(/^\+/, '') || undefined,
+      production: env['NODE_ENV'] === 'production',
+    },
+    sessions: {
+      maxAgeHours: env['AUTH_SESSION_MAX_AGE_HOURS'],
+      firebaseAuthEmulatorHost: env['FIREBASE_AUTH_EMULATOR_HOST'],
+      production: env['NODE_ENV'] === 'production',
+    },
     push: {
       fcm: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64']
         ? { serviceAccountJsonB64: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64'] }

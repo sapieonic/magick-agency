@@ -881,6 +881,100 @@ void main() {
       expect(h.view.phase, SoftphonePhase.dialing);
     });
 
+    softphoneTest('outside the ceiling (SEC11) there is no "Call anyway": the pad says when calls can be made', (h) {
+      h.openWith();
+      h.reply('POST $callsPath', {
+        ...hoursBody,
+        'ceiling': {'start': '08:00', 'end': '19:00'},
+        'limit': 'ceiling',
+        'overridable': false,
+      }, status: 409);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'Calls can only be made between 8:00 AM and 7:00 PM in the customer’s local time.');
+      h.pump();
+      expect(h.dials, hasLength(1));
+    });
+
+    softphoneTest('an agent outside the window (SEC13) gets no "Call anyway": only a supervisor may', (h) {
+      h.openWith();
+      h.reply('POST $callsPath', {...hoursBody, 'limit': 'window', 'overridable': false}, status: 409);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'This number is outside its calling hours. Only a supervisor can call it now.');
+    });
+
+    softphoneTest('destination_not_allowed (SEC14) names the country and offers no override', (h) {
+      h.openWith();
+      h.refuse(
+        'POST $callsPath',
+        'destination_not_allowed',
+        status: 403,
+        extra: {'reason': 'country_not_allowed', 'calling_code': '44'},
+      );
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'Your organisation can’t call numbers in this country (+44).');
+    });
+
+    softphoneTest('dnc_override_not_allowed (SEC1): no prompt to write a note the server would refuse', (h) {
+      h.openWith();
+      h.reply('POST $callsPath', {...dncBody, 'error': 'Forbidden', 'code': 'dnc_override_not_allowed'}, status: 403);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, softphoneRefusalCopy[SoftphoneErrorCode.dncOverrideNotAllowed]);
+      h.pump();
+      expect(h.dials, hasLength(1));
+    });
+
+    softphoneTest('dnc_override_limit_reached (SEC3) after the note: the prompt closes and the pad names the cap', (h) {
+      h.openWith();
+      final replies = [
+        json(409, dncBody),
+        json(429, {
+          'error': 'Too Many Requests',
+          'code': 'dnc_override_limit_reached',
+          'message': 'Limit',
+          'limit': 5,
+          'window_hours': 24,
+        }),
+      ];
+      h.routes['POST $callsPath'] = (_) => replies.removeAt(0);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNotNull);
+      h.run(h.actions.confirmOverride('Customer asked us to call back'));
+      expect(h.view.overridePrompt, isNull);
+      expect(
+        h.view.dialError,
+        'You have called 5 numbers on the Do Not Call list in the last 24 hours, the most allowed. '
+        'Ask your supervisor to place this call.',
+      );
+      h.pump();
+      expect(h.dials, hasLength(2));
+    });
+
+    softphoneTest('hours_override_not_allowed (SEC13) after the note: the prompt closes, only a supervisor may', (h) {
+      h.openWith();
+      final replies = [
+        json(409, hoursBody),
+        json(403, {'error': 'Forbidden', 'code': 'hours_override_not_allowed', 'message': 'No'}),
+      ];
+      h.routes['POST $callsPath'] = (_) => replies.removeAt(0);
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt!.kind, SoftphoneOverrideKind.hours);
+      h.run(h.actions.confirmOverride('They asked for a call now'));
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'Only a supervisor can call outside the calling hours.');
+    });
+
+    softphoneTest('customer_being_called (SEC7): no prompt, the pad says to try when that call ends', (h) {
+      h.openWith();
+      h.refuse('POST $callsPath', 'customer_being_called');
+      h.run(h.actions.dial());
+      expect(h.view.overridePrompt, isNull);
+      expect(h.view.dialError, 'This customer is being called right now. Try again when that call ends.');
+    });
+
     softphoneTest('"Don\'t call" closes the prompt and dials nothing', (h) {
       h.openWith();
       h.reply('POST $callsPath', dncBody, status: 409);
@@ -1450,7 +1544,8 @@ void main() {
   // ─── Rule 14 ──────────────────────────────────────────────────────────────
 
   group('rule 14: Mark DNC and recent calls', () {
-    softphoneTest('a call logged to a campaign whose list holds the number is marked for that campaign', (h) {
+    // SEC5 (supersedes CL6's campaign case): even a number on the campaign's list is marked for the account.
+    softphoneTest('a call logged to a campaign whose list holds the number is marked for the account', (h) {
       h.openWith(
         call: bridged({
           'tag': tag,
@@ -1463,24 +1558,21 @@ void main() {
           },
         }),
       );
-      expect(h.view.dncScopeLabel, 'for Home Loan Renewals');
       h.reply('POST $callsPath/mc-1/dnc', {
         'call_id': 'mc-1',
         'phone_e164': '+919820461733',
-        'scope': 'campaign',
+        'scope': 'account',
         'dnc_recorded': true,
         'contact_state': null,
       });
       h.run(h.actions.markDnc(callId: 'mc-1', reason: 'Asked'));
       expect(h.requests('POST', '$callsPath/mc-1/dnc').single.json, {'reason': 'Asked'});
-      expect(h.view.dncOutcome, '+91 98204 61733 is on the Do Not Call list for Home Loan Renewals.');
+      expect(h.view.dncOutcome, '+91 98204 61733 is on the Do Not Call list for this account.');
       expect(h.view.announcement, h.view.dncOutcome);
     });
 
-    // CL6: the campaign is only where the call is logged, so the mark covers the whole account.
     softphoneTest('a call logged to a campaign whose list does not hold the number is marked for the account', (h) {
       h.openWith(call: bridged({'tag': tag}));
-      expect(h.view.dncScopeLabel, 'for this account');
       h.reply('POST $callsPath/mc-1/dnc', {
         'call_id': 'mc-1',
         'phone_e164': '+919820461733',
@@ -1494,7 +1586,6 @@ void main() {
 
     softphoneTest('an untagged call for the account; another call on screen marks nothing', (h) {
       h.openWith(call: bridged());
-      expect(h.view.dncScopeLabel, 'for this account');
       h.run(h.actions.markDnc(callId: 'mc-other'));
       expect(h.requests('POST', '$callsPath/mc-1/dnc'), isEmpty);
     });

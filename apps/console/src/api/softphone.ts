@@ -83,8 +83,13 @@ export type SoftphoneCallPendingRefusal = RefusalBase & Omit<AgencySoftphoneCall
 export interface SoftphoneGenericRefusal extends RefusalBase {
   code: Exclude<AgencySoftphoneErrorCode, NarrowedCode>;
   allowed_codes?: string[];
-  /** `disposition_invalid`: which rule refused (`AgencySoftphoneDispositionInvalidRefusal['reason']`). */
+  /**
+   * `disposition_invalid`: which rule refused (`AgencySoftphoneDispositionInvalidRefusal['reason']`);
+   * `destination_not_allowed`: `blocked_range` or `country_not_allowed` (SEC14, SEC15).
+   */
   reason?: string;
+  /** `destination_not_allowed`: the number's country calling code (`44`), digits only. */
+  calling_code?: string | null;
   details?: Array<{ path: string; message: string }>;
 }
 
@@ -174,6 +179,7 @@ export function parseSoftphoneRefusal(err: unknown): SoftphoneRefusal {
     }
     case 'outside_calling_hours': {
       const window = details['window'];
+      const ceiling = details['ceiling'];
       if (!isRecord(window) || typeof window['start'] !== 'string' || typeof window['end'] !== 'string') {
         return unknown();
       }
@@ -187,8 +193,17 @@ export function parseSoftphoneRefusal(err: unknown): SoftphoneRefusal {
           days: Array.isArray(window['days']) ? (window['days'] as unknown[]).filter((d): d is number => typeof d === 'number') : [],
           timezone: typeof window['timezone'] === 'string' ? window['timezone'] : 'UTC',
         },
-        timezone_source: details['timezone_source'] === 'contact' ? 'contact' : 'campaign_default',
+        timezone_source:
+          details['timezone_source'] === 'contact' || details['timezone_source'] === 'account_default'
+            ? details['timezone_source']
+            : 'campaign_default',
         next_open_at: typeof details['next_open_at'] === 'string' ? details['next_open_at'] : null,
+        // SEC11, SEC13. A server before them sends none: the window closed it, and a note was enough.
+        ...(isRecord(ceiling) && typeof ceiling['start'] === 'string' && typeof ceiling['end'] === 'string'
+          ? { ceiling: { start: ceiling['start'], end: ceiling['end'] } }
+          : {}),
+        limit: details['limit'] === 'ceiling' ? 'ceiling' : 'window',
+        overridable: details['overridable'] !== false,
       };
     }
     case 'contact_in_flight':
@@ -243,6 +258,8 @@ export function parseSoftphoneRefusal(err: unknown): SoftphoneRefusal {
     default: {
       const generic: SoftphoneGenericRefusal = { code: known, status, message };
       if (typeof details['reason'] === 'string') generic.reason = details['reason'];
+      // `destination_not_allowed` (SEC14): the number's country calling code.
+      if (typeof details['calling_code'] === 'string') generic.calling_code = details['calling_code'];
       if (Array.isArray(details['allowed_codes'])) {
         generic.allowed_codes = (details['allowed_codes'] as unknown[]).filter((c): c is string => typeof c === 'string');
       }
@@ -383,8 +400,7 @@ export async function fetchManualCallRecordingBlobUrl(
     if (outcome.status !== 'ready') trackAgencyRecordingOutcome({ status: outcome.status });
     return outcome;
   }
-  // The bytes as a blob URL, or the carrier's own URL for a pinned call on a carrier whose
-  // recordings are public (docs/carriers.md CR12).
+  // The bytes as a blob URL; never a carrier's URL (docs/security.md SEC81).
   return readyRecording(res);
 }
 

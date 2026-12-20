@@ -11,7 +11,10 @@
  * actor's flags as it does for `on_behalf`.
  */
 import type {
+  AgencyCallingHoursLimit,
   AgencyCallingWindow,
+  AgencyCallingWindowTimezoneSource,
+  AgencyDestinationRefusalReason,
   AgencyManualCall,
   AgencySoftphoneDispositionInvalidRefusal,
   AgencySoftphoneDncListedRefusal,
@@ -50,6 +53,8 @@ export type SoftphoneRefusal =
   | { code: 'override_note_invalid'; details: CallFieldIssue[] }
   | { code: 'fields_invalid'; details: CallFieldIssue[] }
   | { code: 'contact_in_flight'; campaign_id: string; contact_id: string }
+  /** SEC7: another call to this number in this account is live; one dial per number at a time. */
+  | { code: 'customer_being_called' }
   | { code: 'contact_assigned_elsewhere' }
   /** The number is on an inbound call to the account (docs/inbound.md §5.4, MC4). */
   | { code: 'customer_on_inbound_call'; inbound_call_id: string }
@@ -62,10 +67,24 @@ export type SoftphoneRefusal =
   | {
     code: 'outside_calling_hours';
     window: AgencyCallingWindow;
-    timezone_source: 'contact' | 'campaign_default';
+    timezone_source: AgencyCallingWindowTimezoneSource;
     next_open_at: string | null;
+    /** SEC11: the tenant's calling ceiling, read in `window.timezone`. */
+    ceiling: { start: string; end: string };
+    /** SEC11: which closed it, the window or the ceiling. */
+    limit: AgencyCallingHoursLimit;
+    /** SEC13: whether this caller may place it with `overrides.hours_note` (a supervisor, inside the ceiling). */
+    overridable: boolean;
   }
+  /** SEC13: an hours note from someone who may not call outside the window (only a supervisor may). */
+  | { code: 'hours_override_not_allowed' }
+  /** SEC14, SEC15: the number's country may not be called, or it is in a blocked range. No override. */
+  | { code: 'destination_not_allowed'; reason: AgencyDestinationRefusalReason; calling_code: string | null }
   | { code: 'dnc_listed'; entry: AgencySoftphoneDncListedRefusal['entry'] }
+  /** SEC1: on the DNC list, and the actor may not call it anyway (a supervisor must). */
+  | { code: 'dnc_override_not_allowed'; entry: AgencySoftphoneDncListedRefusal['entry'] }
+  /** SEC3: the actor has used their DNC overrides for the window. */
+  | { code: 'dnc_override_limit_reached'; limit: number; window_hours: number }
   | { code: 'dnc_unavailable' }
   | { code: 'manual_call_live'; call: AgencyManualCall }
   | { code: 'outcome_pending'; call: AgencyManualCall }
@@ -115,6 +134,15 @@ export const CAMPAIGN_REQUIRED_OUTCOME_MESSAGE =
 /** An operation's answer. */
 export type SoftphoneResult<T> = ({ ok: true } & T) | { ok: false; refusal: SoftphoneRefusal };
 
+/** `HH:MM` (24-hour, `24:00` allowed) as the apps say a time: `8:00 AM`, `7:00 PM`, `12:00 AM` for midnight. */
+export function clock(hhmm: string): string {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number);
+  const hour = h % 24;
+  const suffix = hour < 12 ? 'AM' : 'PM';
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+}
+
 /** The floor copy for each refusal — the `message` a client that does not know the code can show. */
 export function softphoneRefusalMessage(refusal: SoftphoneRefusal): string {
   switch (refusal.code) {
@@ -128,11 +156,22 @@ export function softphoneRefusalMessage(refusal: SoftphoneRefusal): string {
     case 'override_note_invalid': return 'An override note must be 10 to 500 characters.';
     case 'fields_invalid': return 'Some call details are invalid.';
     case 'contact_in_flight': return 'A campaign call to this contact is in progress.';
+    case 'customer_being_called': return 'This customer is being called right now. Try again when that call ends.';
     case 'contact_assigned_elsewhere': return 'This number belongs to another agent on this campaign.';
     case 'customer_on_inbound_call': return 'This customer is on a call to us right now.';
     case 'inbound_call_live': return 'Save the outcome of your inbound call first.';
-    case 'outside_calling_hours': return 'The campaign\'s calling hours are closed for this number.';
+    case 'outside_calling_hours':
+      return refusal.limit === 'ceiling'
+        ? `Calls can only be made between ${clock(refusal.ceiling.start)} and ${clock(refusal.ceiling.end)} in the customer's local time.`
+        : 'The calling hours are closed for this number.';
+    case 'hours_override_not_allowed': return 'Only a supervisor can call outside the calling hours.';
+    case 'destination_not_allowed':
+      return refusal.reason === 'blocked_range'
+        ? 'This number is in a premium or international network range that cannot be called.'
+        : `Your organisation cannot call numbers in this country${refusal.calling_code ? ` (+${refusal.calling_code})` : ''}.`;
     case 'dnc_listed': return 'This number is on the Do Not Call list.';
+    case 'dnc_override_not_allowed': return 'This number is on the Do Not Call list. Only a supervisor can call it.';
+    case 'dnc_override_limit_reached': return `You have called ${refusal.limit} numbers on the Do Not Call list in the last ${refusal.window_hours} hours, the most allowed. Ask a supervisor to place this call.`;
     case 'dnc_unavailable': return 'The Do Not Call list could not be checked. Try again shortly.';
     case 'manual_call_live': return 'You have a soft-phone call in progress or awaiting its outcome.';
     case 'outcome_pending': return 'Save the outcome of your last call before dialling again.';

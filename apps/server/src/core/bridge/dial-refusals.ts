@@ -82,6 +82,10 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  *    bridge's bottom guard refused the leg before any slot, row or carrier request. Says
  *    nothing about the contact or the carrier: the paced dialler returns the contact at once,
  *    uncharged; the soft phone answers 423; the refusal breaker never counts it;
+ *  - `dial_policy`: the bridge's bottom guard on where and when (docs/security.md SEC12): the
+ *    destination may not be called (`destination_not_allowed`), or it is outside the tenant's
+ *    calling ceiling in the customer's zone (`outside_calling_ceiling`). Before any slot, row or
+ *    carrier request; the refusal breaker never counts it;
  *  - `other`: anything else (a bridge failure before the carrier, or not a bridge rejection).
  */
 export type DialRefusal =
@@ -92,6 +96,7 @@ export type DialRefusal =
   | { kind: 'carrier_api_refused' }
   | { kind: 'carrier_refused'; outcomeUnknown: boolean; httpStatus: number | null }
   | { kind: 'tenant_read_only' }
+  | { kind: 'dial_policy'; code: 'destination_not_allowed' | 'outside_calling_ceiling' }
   | { kind: 'other' };
 
 /** Classify a dial's rejection ({@link DialRefusal}); the one reading every caller shares. */
@@ -99,6 +104,7 @@ export function classifyDialRefusal(err: unknown): DialRefusal {
   if (!(err instanceof WebRtcCallError)) return { kind: 'other' };
   if (err.code === 'station_socket_unavailable') return { kind: 'station_unavailable' };
   if (err.code === 'tenant_read_only') return { kind: 'tenant_read_only' };
+  if (err.code === 'destination_not_allowed' || err.code === 'outside_calling_ceiling') return { kind: 'dial_policy', code: err.code };
   if (CAPACITY_REFUSAL_CODES.has(err.code)) return { kind: 'capacity' };
   const pause = CARRIER_ACCOUNT_PAUSES.get(err.code);
   if (pause) return { kind: 'carrier_account', pause };

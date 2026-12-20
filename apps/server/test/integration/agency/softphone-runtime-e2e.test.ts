@@ -52,11 +52,12 @@ vi.mock('../../../src/telephony/factory.js', () => ({
 
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { SOFTPHONE_DNC_OVERRIDE_DAILY_MAX, SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS } from '@magick-agency/contracts/agency';
 import WebSocket from 'ws';
 import type { FastifyInstance } from 'fastify';
 import { closePool, getPool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
-import { insertTenant, uuidFor } from '../../../../../packages/db/test/integration/setup/factories.js';
+import { insertTenant, insertUser, uuidFor } from '../../../../../packages/db/test/integration/setup/factories.js';
 import { closeTestRedis, flushTestRedis, getTestRedis } from '../../helpers/test-redis.js';
 import { insertAgencyCampaign, insertAgencyContact } from './agency-factories.js';
 import { config } from '../../../src/config/index.js';
@@ -552,7 +553,8 @@ describe('soft phone runtime end to end — real app, real bridge, fake carrier 
     });
     if (!overridden.ok) throw new Error(overridden.refusal.code);
     expect(overridden.call.dnc_overridden).toBe(true);
-    expect(overridden.dncOverride).toEqual({ note: 'Customer called in and asked us to ring back today.', entryId: entry.id });
+    // The test's actor supervises by default (SEC1: a supervisor may override).
+    expect(overridden.dncOverride).toEqual({ note: 'Customer called in and asked us to ring back today.', entryId: entry.id, by: 'supervisor' });
     const row = await manualRow(overridden.call.id);
     expect(row.dnc_override_entry_id).toBe(entry.id);
     expect(row.dnc_override_note).toBe('Customer called in and asked us to ring back today.');
@@ -569,7 +571,96 @@ describe('soft phone runtime end to end — real app, real bridge, fake carrier 
     expect(unavailable.ok ? null : unavailable.refusal.code).toBe('dnc_unavailable');
   });
 
-  it('outside calling hours: refused with the window, placed with an hours note', async () => {
+  it('SEC1: an agent is refused dnc_override_not_allowed (note or none, nothing written); with the account setting on the agent overrides', async () => {
+    const agent = (await insertUser()).id as string;
+    const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: TENANT, account_id: ACCOUNT, disposition_catalog: CATALOG });
+    // An agent tags only a campaign they are staffed on (its row keys on a real account).
+    await getTestPool().query(
+      `INSERT INTO accounts (id, tenant_id, name, slug, settings, status)
+       VALUES ($1, $2, 'Soft phone', 'soft-phone-sec1', '{}', 'active') ON CONFLICT (id) DO NOTHING`, [ACCOUNT, TENANT]);
+    await getTestPool().query(
+      `INSERT INTO agency_campaign_agents (tenant_id, account_id, campaign_id, user_id) VALUES ($1, $2, $3, $4)`,
+      [TENANT, ACCOUNT, campaign.id, agent]);
+    await getTestPool().query(
+      `INSERT INTO dnc_entries (tenant_id, account_id, campaign_id, phone_e164, source, reason)
+       VALUES ($1, NULL, NULL, '+919811100012', 'import', 'asked') RETURNING id`, [TENANT]);
+    const session = await softphoneSession(agent);
+    await openStation(session.id);
+    const note = 'Customer called in and asked us to ring back today.';
+    const bare = await runtime.softphone.placeCall(actor(agent, { supervise: false }), { sessionId: session.id, to: '+919811100012', campaignId: campaign.id });
+    expect(bare.ok ? null : bare.refusal.code).toBe('dnc_override_not_allowed');
+    const noted = await runtime.softphone.placeCall(actor(agent, { supervise: false }), {
+      sessionId: session.id, to: '+919811100012', campaignId: campaign.id, overrides: { dnc_note: note },
+    });
+    expect(noted.ok ? null : noted.refusal.code).toBe('dnc_override_not_allowed');
+    const { rows: none } = await getTestPool().query('SELECT id FROM agency_manual_calls WHERE session_id = $1', [session.id]);
+    expect(none).toHaveLength(0);
+
+    await getTestPool().query(
+      `INSERT INTO agency_softphone_settings (tenant_id, account_id, agents_may_override_dnc) VALUES ($1, $2, true)`, [TENANT, ACCOUNT]);
+    try {
+      const listed = await runtime.softphone.placeCall(actor(agent, { supervise: false }), { sessionId: session.id, to: '+919811100012', campaignId: campaign.id });
+      expect(listed.ok ? null : listed.refusal.code).toBe('dnc_listed');
+      const placed = await runtime.softphone.placeCall(actor(agent, { supervise: false }), {
+        sessionId: session.id, to: '+919811100012', campaignId: campaign.id, overrides: { dnc_note: note },
+      });
+      if (!placed.ok) throw new Error(placed.refusal.code);
+      expect(placed.dncOverride).toMatchObject({ note, by: 'agent' });
+      await runtime.softphone.hangup(actor(agent, { supervise: false }), placed.call.id);
+      await waitFor('settled', async () => (await manualRow(placed.call.id)).settled_at);
+    } finally {
+      await getTestPool().query('DELETE FROM agency_softphone_settings WHERE tenant_id = $1 AND account_id = $2', [TENANT, ACCOUNT]);
+    }
+  });
+
+  it('SEC3: the override cap per person per day: overrides older than the window do not count; at the cap the dial is refused, nothing written', async () => {
+    const boss = randomUUID();
+    const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: TENANT, account_id: ACCOUNT, disposition_catalog: CATALOG });
+    const { rows: [entry] } = await getTestPool().query(
+      `INSERT INTO dnc_entries (tenant_id, account_id, campaign_id, phone_e164, source, reason)
+       VALUES ($1, NULL, NULL, '+919811100013', 'import', 'asked') RETURNING id`, [TENANT]);
+    const session = await softphoneSession(boss);
+    await openStation(session.id);
+    // Earlier overrides as `placeCall` leaves them: the call row and its `dnc_overridden` audit row,
+    // which is what the cap counts (SEC3).
+    const seed = async (count: number, createdAt: Date) => {
+      for (let i = 0; i < count; i++) {
+        const { rows: [call] } = await getTestPool().query<{ id: string }>(
+          `INSERT INTO agency_manual_calls (tenant_id, account_id, session_id, agent_user_id, destination_e164, caller_id,
+             state, ended_at, settled_at, dnc_override_entry_id, dnc_override_note, created_at)
+           VALUES ($1, $2, $3, $4, '+919811100013', '+919000000001', 'ended', now(), now(), $5, 'An earlier override.', $6)
+           RETURNING id`,
+          [TENANT, ACCOUNT, session.id, boss, entry.id, createdAt]);
+        await getTestPool().query(
+          `INSERT INTO platform_audit_log (tenant_id, account_id, user_id, actor_type, action, resource_type, resource_id, details, created_at)
+           VALUES ($1, $2, $3, 'human', 'agency_manual_call.dnc_overridden', 'agency_manual_call', $4, '{}', $5)`,
+          [TENANT, ACCOUNT, boss, call!.id, createdAt]);
+      }
+    };
+    await seed(SOFTPHONE_DNC_OVERRIDE_DAILY_MAX, new Date(Date.now() - (SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS * 3_600_000 + 60_000)));
+    await seed(SOFTPHONE_DNC_OVERRIDE_DAILY_MAX - 1, new Date(Date.now() - 3_600_000));
+    const note = 'Customer called in and asked us to ring back today.';
+
+    const last = await runtime.softphone.placeCall(actor(boss), { sessionId: session.id, to: '+919811100013', campaignId: campaign.id, overrides: { dnc_note: note } });
+    if (!last.ok) throw new Error(last.refusal.code);
+    await runtime.softphone.hangup(actor(boss), last.call.id);
+    await waitFor('settled', async () => (await manualRow(last.call.id)).settled_at);
+
+    const capped = await runtime.softphone.placeCall(actor(boss), { sessionId: session.id, to: '+919811100013', campaignId: campaign.id, overrides: { dnc_note: note } });
+    expect(capped.ok ? null : capped.refusal).toEqual({
+      code: 'dnc_override_limit_reached', limit: SOFTPHONE_DNC_OVERRIDE_DAILY_MAX, window_hours: SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS,
+    });
+    const { rows } = await getTestPool().query(
+      'SELECT count(*)::int AS n FROM agency_manual_calls WHERE session_id = $1 AND settled_at IS NULL', [session.id]);
+    expect(rows[0].n).toBe(0);
+    // The cap is on overrides only: a number that is not listed still dials.
+    const plain = await runtime.softphone.placeCall(actor(boss), { sessionId: session.id, to: '+919811100014', campaignId: campaign.id });
+    if (!plain.ok) throw new Error(plain.refusal.code);
+    await runtime.softphone.hangup(actor(boss), plain.call.id);
+    await waitFor('settled', async () => (await manualRow(plain.call.id)).settled_at);
+  });
+
+  it('outside calling hours: refused with the window, placed with a supervisor\'s hours note (SEC13)', async () => {
     const agent = randomUUID();
     // A window that is never open (start = end).
     const campaign = await insertAgencyCampaign({
@@ -588,6 +679,8 @@ describe('soft phone runtime end to end — real app, real bridge, fake carrier 
       window: { timezone: 'Asia/Kolkata' },
     });
 
+    // A supervisor (the default actor here) may call outside the window with a note (SEC13);
+    // an agent's note is refused (the untagged test below: an agent cannot tag this campaign).
     const placed = await runtime.softphone.placeCall(actor(agent), {
       sessionId: session.id, to: '+919811100020', campaignId: campaign.id,
       overrides: { hours_note: 'Customer asked for an evening call.' },
@@ -595,9 +688,109 @@ describe('soft phone runtime end to end — real app, real bridge, fake carrier 
     if (!placed.ok) throw new Error(placed.refusal.code);
     expect(placed.call.hours_overridden).toBe(true);
     expect(placed.hoursOverrideNote).toBe('Customer asked for an evening call.');
-    // Untagged calls have no window at all.
     await runtime.softphone.hangup(actor(agent), placed.call.id);
     await waitFor('settled', async () => (await manualRow(placed.call.id)).settled_at);
+  });
+
+  it('the calling ceiling (SEC10, SEC11): refused when it is closed, whatever the window, and no note places the call', async () => {
+    const agent = randomUUID();
+    const campaign = await insertAgencyCampaign({ status: 'paused', tenant_id: TENANT, account_id: ACCOUNT, disposition_catalog: CATALOG });
+    const session = await softphoneSession(agent);
+    await openStation(session.id);
+    // A one-hour ceiling twelve hours from now in India: closed for the whole test.
+    const istHour = (new Date().getUTCHours() + 5) % 24;
+    const start = (istHour + 12) % 23;
+    const ceiling = { start: `${String(start).padStart(2, '0')}:00`, end: `${String(start + 1).padStart(2, '0')}:00` };
+    const seam = await import('../../../src/seams/dialling-policy.js');
+    const unwired = seam.getDiallingPolicyReader();
+    seam.setDiallingPolicyReader({
+      forTenant: async () => ({ callingCeiling: ceiling, allowedCallingCodes: '*', maxAbandonmentCeilingPct: 10, dialledCallingCodes: [] }),
+      noteDialledCode: async () => false,
+    });
+    try {
+      const refused = await runtime.softphone.placeCall(actor(agent), {
+        sessionId: session.id, to: '+919811100021', campaignId: campaign.id,
+        overrides: { hours_note: 'Customer asked for a call at this time.' },
+      });
+      expect(refused.ok).toBe(false);
+      if (refused.ok) return;
+      expect(refused.refusal).toMatchObject({ code: 'outside_calling_hours', limit: 'ceiling', overridable: false, ceiling });
+      expect(await getTestPool().query('SELECT 1 FROM agency_manual_calls WHERE destination_e164 = $1', ['+919811100021']))
+        .toMatchObject({ rowCount: 0 });
+    } finally {
+      seam.setDiallingPolicyReader(unwired);
+    }
+  });
+
+  it("an untagged call keeps to the account's calling window, and an agent's hours note is refused (SEC13)", async () => {
+    // A number the account may dial from, so the call reaches the hours step.
+    const pool = getTestPool();
+    await pool.query(
+      `INSERT INTO telephony_providers (name, display_name, status) VALUES ('voicelink', 'VoiceLink', 'active'), ('plivo', 'Plivo', 'active')
+       ON CONFLICT (name) DO UPDATE SET status = 'active'`);
+    const { rows: [cred] } = await pool.query<{ id: string }>(
+      `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'plivo', 'Own (hours test)', $2) RETURNING id`,
+      [TENANT, `MA${randomUUID().replace(/-/g, '').slice(0, 18).toUpperCase()}`]);
+    const CALLER = '+14155550112';
+    const { phoneNumberRepository } = await import('@magick-agency/db/repositories/phone-number.repository');
+    expect(await phoneNumberRepository.syncForCredential(cred!.id, [{ phone_number: CALLER, label: null }], null)).not.toBeNull();
+    const agent = randomUUID();
+    const session = await softphoneSession(agent);
+    await openStation(session.id);
+    // A window that is never open: no day of the week.
+    await getTestPool().query(
+      `INSERT INTO agency_call_settings (tenant_id, account_id, calling_window_start, calling_window_end, calling_days, default_timezone)
+       VALUES ($1, $2, '09:00', '18:00', '{}', 'Asia/Kolkata')
+       ON CONFLICT (tenant_id, account_id) DO UPDATE SET calling_days = '{}'`,
+      [TENANT, ACCOUNT],
+    );
+    try {
+      const refused = await runtime.softphone.placeCall(actor(agent, { supervise: false }), {
+        sessionId: session.id, to: '+919811100022', callerId: CALLER,
+      });
+      expect(refused.ok).toBe(false);
+      if (refused.ok) return;
+      expect(refused.refusal).toMatchObject({
+        code: 'outside_calling_hours', timezone_source: 'account_default', limit: 'window', overridable: false,
+        window: { start: '09:00:00', end: '18:00:00', days: [], timezone: 'Asia/Kolkata' }, // as a campaign's: the column's TIME
+      });
+      // Only a supervisor may call outside the window: an agent's note is refused, and no row is written.
+      const agentNote = await runtime.softphone.placeCall(actor(agent, { supervise: false }), {
+        sessionId: session.id, to: '+919811100022', callerId: CALLER,
+        overrides: { hours_note: 'Customer asked for an evening call.' },
+      });
+      expect(agentNote.ok ? null : agentNote.refusal.code).toBe('hours_override_not_allowed');
+      // A supervisor is told the window may be overridden.
+      const asSupervisor = await runtime.softphone.placeCall(actor(agent), { sessionId: session.id, to: '+919811100022', callerId: CALLER });
+      expect(asSupervisor.ok ? null : asSupervisor.refusal).toMatchObject({ code: 'outside_calling_hours', limit: 'window', overridable: true });
+      expect(await pool.query('SELECT 1 FROM agency_manual_calls WHERE destination_e164 = $1', ['+919811100022']))
+        .toMatchObject({ rowCount: 0 });
+    } finally {
+      await getTestPool().query('DELETE FROM agency_call_settings WHERE tenant_id = $1 AND account_id = $2', [TENANT, ACCOUNT]);
+    }
+  });
+
+  it('a destination the organisation may not call is refused before any row is written (SEC14, SEC15)', async () => {
+    const agent = randomUUID();
+    const session = await softphoneSession(agent);
+    await openStation(session.id);
+    const seam = await import('../../../src/seams/dialling-policy.js');
+    const unwired = seam.getDiallingPolicyReader();
+    seam.setDiallingPolicyReader({
+      forTenant: async () => ({ callingCeiling: { start: '00:00', end: '24:00' }, allowedCallingCodes: ['91'], maxAbandonmentCeilingPct: 10, dialledCallingCodes: [] }),
+      noteDialledCode: async () => false,
+    });
+    try {
+      const uk = await runtime.softphone.placeCall(actor(agent), { sessionId: session.id, to: '+447911123456' });
+      expect(uk.ok ? null : uk.refusal).toEqual({ code: 'destination_not_allowed', reason: 'country_not_allowed', calling_code: '44' });
+      const premium = await runtime.softphone.placeCall(actor(agent), { sessionId: session.id, to: '+881612345678' });
+      expect(premium.ok ? null : premium.refusal).toMatchObject({ code: 'destination_not_allowed', reason: 'blocked_range' });
+      expect(await getTestPool().query(
+        `SELECT 1 FROM agency_manual_calls WHERE destination_e164 IN ('+447911123456', '+881612345678')`,
+      )).toMatchObject({ rowCount: 0 });
+    } finally {
+      seam.setDiallingPolicyReader(unwired);
+    }
   });
 
   it('contact_in_flight: a live campaign attempt on the roster contact refuses the dial, no override', async () => {

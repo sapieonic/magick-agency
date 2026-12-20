@@ -193,6 +193,9 @@ export type AgencyCampaignTemplateFilledSource = Exclude<AgencyCampaignTemplateS
  *  - `automation_codes_missing`: some of the template's automation rules fire on outcome codes the
  *    filled-in outcomes do not have (the outcomes came from another level of the chain), so those
  *    rules were left out (MV35; `rules` names them by id).
+ *  - `pause_limit_lowered`: the template's pause limit is above the organisation's highest now
+ *    (a super admin lowered it after the template was saved), so it fills in at that highest
+ *    (docs/security.md SEC19d; the server's judgement).
  */
 export type AgencyCampaignTemplateNoteCode =
   | 'recording_not_allowed'
@@ -201,7 +204,8 @@ export type AgencyCampaignTemplateNoteCode =
   | 'carrier_unavailable'
   | 'section_flag_off'
   | 'outcome_overrides_off'
-  | 'automation_codes_missing';
+  | 'automation_codes_missing'
+  | 'pause_limit_lowered';
 
 export const AGENCY_CAMPAIGN_TEMPLATE_NOTE_CODES = [
   'recording_not_allowed',
@@ -211,6 +215,7 @@ export const AGENCY_CAMPAIGN_TEMPLATE_NOTE_CODES = [
   'section_flag_off',
   'outcome_overrides_off',
   'automation_codes_missing',
+  'pause_limit_lowered',
 ] as const satisfies readonly AgencyCampaignTemplateNoteCode[];
 
 /**

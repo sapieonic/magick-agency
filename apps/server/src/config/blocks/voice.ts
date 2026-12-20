@@ -302,12 +302,24 @@ const rateLimitSchema = z.object({
   timeWindow: z.string().default(DEFAULT_RATE_LIMIT_WINDOW),
 });
 
-// The app's own bucket.
+// The app's own bucket. The static key (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) is optional
+// (SEC125, docs/security.md §7): both set, the S3 and SQS clients use it as before; both unset
+// (or blank), they use the AWS SDK's default credential chain, which on the EC2 VM is the instance
+// role. One without the other is refused at boot rather than silently using the chain.
 const s3Schema = z.object({
   audioBucket: z.string(),
   region: z.string().default('ap-south-1'),
-  accessKeyId: z.string(),
-  secretAccessKey: z.string(),
+  accessKeyId: z.preprocess(blankAsUnset, z.string().optional()),
+  secretAccessKey: z.preprocess(blankAsUnset, z.string().optional()),
+}).superRefine((s3, ctx) => {
+  if ((s3.accessKeyId === undefined) !== (s3.secretAccessKey === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [s3.accessKeyId === undefined ? 'accessKeyId' : 'secretAccessKey'],
+      message: 'set both AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (a static key), or neither (the default '
+        + 'credential chain: the instance role on the EC2 VM)',
+    });
+  }
 });
 
 // Only the on-disk clip-cache sweeper knobs: the app synthesises no TTS. The key
@@ -374,6 +386,8 @@ const analyticsSchema = z.object({
  *
  * Errors name the key id, never the key material.
  */
+/** A KMS key ARN, as `kms-key-wrapper.ts` accepts it (kept here so config imports no SDK). */
+const KMS_KEY_ARN = /^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key\/[A-Za-z0-9-]{1,128}$/;
 const KEY_ID = /^[a-z0-9_-]{1,32}$/;
 
 /**
@@ -391,6 +405,11 @@ export function keyringEntries(keyring: string): string[] {
 export const telephonyCredentialsSchema = z.object({
   keyring: z.string().optional().default(''),
   activeKeyId: z.string().optional().default(''),
+  /**
+   * `TELEPHONY_CREDENTIAL_KMS_KEY_ID` (SEC128): a symmetric KMS key's ARN. Set, new seals are
+   * wrapped by KMS, and the keyring above (optional then) only opens what it sealed before.
+   */
+  kmsKeyId: z.preprocess(blankAsUnset, z.string().regex(KMS_KEY_ARN, 'TELEPHONY_CREDENTIAL_KMS_KEY_ID must be a KMS key ARN (arn:aws:kms:<region>:<account>:key/<id>), not an alias').optional()),
 }).superRefine((data, ctx) => {
   const entries = keyringEntries(data.keyring);
   if (entries.length === 0) {
@@ -490,6 +509,7 @@ export function readVoiceEnv(env: Env): Record<string, unknown> {
     telephonyCredentials: {
       keyring: env['TELEPHONY_CREDENTIAL_KEYS'],
       activeKeyId: env['TELEPHONY_CREDENTIAL_ACTIVE_KEY'],
+      kmsKeyId: env['TELEPHONY_CREDENTIAL_KMS_KEY_ID'],
     },
     rateLimit: {
       max: env['RATE_LIMIT_MAX'],

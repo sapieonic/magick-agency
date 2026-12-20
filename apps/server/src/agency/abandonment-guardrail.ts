@@ -6,6 +6,8 @@ import {
   type AgencyAbandonmentWindowRow,
 } from '@magick-agency/domain/abandonment-predicate';
 import { auditLogger } from '../audit/audit-logger.js';
+import { maxAbandonmentPctFailClosed } from '../seams/dialling-policy.js';
+import { effectiveAbandonmentLimits } from '../dialling-policy/abandonment.js';
 
 const log = createChildLogger({ component: 'agency-abandonment-guardrail' });
 
@@ -200,6 +202,46 @@ export function breachedRows(rows: readonly AgencyAbandonmentWindowRow[]): Aband
   return breaches;
 }
 
+/** `campaign:configured:max` of each clip already logged, so a clip is logged once, not once a minute. */
+const clipsLogged = new Set<string>();
+
+/** Test seam: forget the clips already logged. */
+export function resetAbandonmentClipLog(): void {
+  clipsLogged.clear();
+}
+
+/**
+ * SEC18: each row's ceiling at most its tenant's maximum (10% unless a super admin set another), so
+ * a campaign set wider before SEC17, or a maximum lowered since, pauses at the maximum. The
+ * maximum is read through the dialling-policy seam once per tenant in the rows, failing closed
+ * (`maxAbandonmentPctFailClosed`): the last one read for the tenant, else the lowest limit, 0.5%,
+ * never the platform's 10%, which may be above the tenant's. Logged once per campaign and value.
+ * Never throws (the guardrail's own rule).
+ */
+export async function clipToTenantMaximum(
+  rows: readonly AgencyAbandonmentWindowRow[],
+): Promise<AgencyAbandonmentWindowRow[]> {
+  const tenants = [...new Set(rows.filter((r) => r.ceiling_pct !== null).map((r) => r.tenant_id))];
+  const maxima = new Map<string, number>(await Promise.all(tenants.map(
+    async (tenantId): Promise<[string, number]> => [tenantId, await maxAbandonmentPctFailClosed(tenantId, 'guardrail')],
+  )));
+  return rows.map((row) => {
+    const max = maxima.get(row.tenant_id);
+    if (row.ceiling_pct === null || max === undefined) return row;
+    const { ceilingPct, clipped } = effectiveAbandonmentLimits(row.ceiling_pct, 0, max);
+    if (!clipped) return row;
+    const key = `${row.campaign_id}:${row.ceiling_pct}:${max}`;
+    if (!clipsLogged.has(key)) {
+      clipsLogged.add(key);
+      log.warn(
+        { campaignId: row.campaign_id, tenantId: row.tenant_id, campaignCeilingPct: row.ceiling_pct, tenantMaxPct: max },
+        'Campaign pause limit is above its organisation\'s maximum — pausing at the maximum',
+      );
+    }
+    return { ...row, ceiling_pct: ceilingPct };
+  });
+}
+
 /**
  * Apply the guardrail to one refresh's worth of window rows.
  *
@@ -213,7 +255,7 @@ export async function enforceAbandonmentCeiling(
 ): Promise<AbandonmentBreach[]> {
   const paused: AbandonmentBreach[] = [];
 
-  for (const breach of breachedRows(rows)) {
+  for (const breach of breachedRows(await clipToTenantMaximum(rows))) {
     try {
       const campaign = await agencyCampaignRepository.pauseForAbandonment(
         breach.campaign_id,

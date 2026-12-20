@@ -81,7 +81,8 @@ on the live socket (`StationRegistry`'s `caps`), never the session row (IQ46,
   `src/feature-flags/registry.ts`.
 - Redis holds leases, station and call tokens; it must not evict (`.env.example`).
 - `scripts/build.mjs` bundles `dist/index.js`, `dist/migrate.js`, `dist/create-super-admin.js`, the read-only AN2 report
-  `dist/report-service-campaign-caller-ids.js`, the
+  `dist/report-service-campaign-caller-ids.js`, the one-off SEC128 key move
+  `dist/rewrap-telephony-credentials.js`, the
   one-off CR9 clean-up `dist/cleanup-service-campaign-pinned-caller-ids.js` (`docs/operations.md`) and
   `dist/xlsx-worker.js`, the child process an Excel upload is converted in (IM8,
   `agency-xlsx-runner.ts`). The worker is forked with only `PATH` and its own heap cap; keep its
@@ -125,6 +126,12 @@ INTEGRATION_LANE=rest pnpm test:integration        # skip the ~2 min wall-clock 
   integration jobs); they fail rather than skip without them.
 - First super-admin (no seeded credentials):
   `SUPER_ADMIN_PASSWORD=… pnpm tsx scripts/create-super-admin.ts --email … --name …`
+  (password 12+). Sign-in is in two steps and needs a credential key set (`TELEPHONY_CREDENTIAL_KEYS` or
+  `TELEPHONY_CREDENTIAL_KMS_KEY_ID`, SEC53): the first
+  sets up an authenticator (docs/security.md §3). `--reset-mfa --email …` clears an admin's
+  two-step sign-in (break-glass, SEC46). Integration tests sign in through
+  `test/helpers/super-admin-sign-in.ts`; unit route tests sign a session with
+  `test/helpers/super-admin-token.ts`.
 
 **Guard tests to keep green:** route tables (`test/unit/api/*route-table*.test.ts`,
 `test/unit/agency/proxy-agency-route-table.test.ts`), agent-reach

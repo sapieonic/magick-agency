@@ -52,6 +52,7 @@ export const REDIAL_MESSAGES = {
   dnc: 'This number is on a do-not-call list, so it cannot be redialled. Save the outcome.',
   calling_hours: "It is outside this customer's calling hours, so they cannot be redialled now. Save the outcome.",
   phone_invalid: 'This number is not a valid phone number, so it cannot be redialled. Save the outcome.',
+  destination_not_allowed: 'Your account may not call this country or number range, so it cannot be redialled. Save the outcome.',
   dnc_unavailable: 'The do-not-call list cannot be checked right now, so the customer cannot be redialled. Try again, or save the outcome.',
   no_caller_id: 'This campaign has no caller ID to dial from. Save the outcome.',
   no_station: 'Your station is not connected, so the customer cannot be redialled.',

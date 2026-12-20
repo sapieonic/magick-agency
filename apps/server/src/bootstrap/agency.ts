@@ -15,6 +15,7 @@ import { FLAGS, getFeatureFlagService } from '../feature-flags/index.js';
 import { AWAY_RING_RECONCILE_MS } from '../agency/away-ring.js';
 import { IdleSessionSweep } from '../agency/idle-session-sweep.js';
 import { onMembershipChanged } from '../rbac/membership-changed.js';
+import { StationSeatGuard } from '../agency/station-seat-guard.js';
 import { ActionRunWorker, deadlineAboveBudgetMs, type ActionRunWorkerDeps } from '../agency/integrations/action-run-worker.js';
 import { ActionRunStatusCheck } from '../agency/integrations/action-run-status-check.js';
 import { IntegrationEventSweep } from '../agency/integrations/integration-event-sweep.js';
@@ -224,6 +225,13 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
   // revocation, not on a seat added (LS22 w); with media workers it holds none (the primary's relay
   // to the workers is registered by `startMediaWorkers`).
   const offListenRevocation = onMembershipChanged((tenantId, userId, change) => agencyRuntime.listen.revokeUser(tenantId, userId, change));
+  // SEC29: a member removed (or narrowed off the account their session is on) stops working there:
+  // their station here ends once nothing is in flight; a station no process holds is ended here
+  // (OS7's rule). With media workers the primary holds none: each worker ends its own, told
+  // through the same `listen.revoke` relay (`media-child.ts`).
+  agencyRuntime.seats = new StationSeatGuard(agencyRuntime, { endDetached: true });
+  const offSeatRevocation = onMembershipChanged((tenantId, userId, change) =>
+    change === 'revoked' ? agencyRuntime.seats?.recheckUser(tenantId, userId) : undefined);
 
   // Inbound calls (docs/inbound.md): the startup sweep ends calls a restart left open, then
   // the router takes the inbound answer and hangup webhooks (`seams/inbound-call-router.ts`).
@@ -277,6 +285,7 @@ export async function startAgency(ctx: AppContext): Promise<() => Promise<void>>
     if (activeStop === stop) activeStop = null;
     setTenantHoldHook(null);
     offListenRevocation();
+    offSeatRevocation();
     if (agencyIngestReapInterval) clearInterval(agencyIngestReapInterval);
     // Mode B: no new reconcile pass from here (its timer stops before any await).
     const awayRingStopped = agencyRuntime.awayRing.stop();

@@ -288,6 +288,7 @@ async function buildBootstrap(
 
 const SETTINGS_KEYS = [
   'disposition_catalog', 'call_fields', 'analysis_profile_id', 'record_calls', 'default_caller_id',
+  'agents_may_override_dnc',
 ] as const;
 
 /** The body's problems: the shape (`validateSoftphoneSettings`), then the caller ID and the profile in this account. */
@@ -442,7 +443,9 @@ export async function registerSoftphoneRoutes(sub: FastifyInstance, runtime: Age
     const audit: SoftphonePlaceAudit = {
       session_id: placed.call.session_id,
       campaign_id: placed.call.tag?.campaign_id ?? null,
-      dnc_override: placed.dncOverride ? { note: placed.dncOverride.note, entry_id: placed.dncOverride.entryId } : null,
+      dnc_override: placed.dncOverride
+        ? { note: placed.dncOverride.note, entry_id: placed.dncOverride.entryId, by: placed.dncOverride.by }
+        : null,
       hours_override_note: placed.hoursOverrideNote,
     };
     return answer(reply, 201, placed.call, audit);
@@ -671,6 +674,8 @@ export async function registerSoftphoneRoutes(sub: FastifyInstance, runtime: Age
       analysis_profile_id: next.analysis_profile_id,
       record_calls: next.record_calls,
       default_caller_id: next.default_caller_id,
+      // SEC1: absent keeps the stored value (the repository's COALESCE).
+      ...(typeof next.agents_may_override_dnc === 'boolean' ? { agents_may_override_dnc: next.agents_may_override_dnc } : {}),
     });
     const audit: SoftphoneSettingsAudit = {
       changed: SETTINGS_KEYS.filter((key) => JSON.stringify(before[key]) !== JSON.stringify(settings[key])),

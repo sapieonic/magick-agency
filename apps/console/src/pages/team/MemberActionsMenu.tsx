@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useId, useRef, useLayoutEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { Building2, ChevronDown, MoreVertical, Send, Shield, Trash2 } from 'lucide-react';
+import { Building2, ChevronDown, LogOut, MoreVertical, Send, Shield, Trash2 } from 'lucide-react';
 import { canManageRole } from '@magick-agency/contracts/rbac';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
@@ -31,6 +31,11 @@ export interface MemberActionsMenuProps {
   onResendClick: (member: TenantMember) => void;
   /** Open the member's Account access panel (AX4). Absent: the item is not offered. */
   onAccessClick?: (member: TenantMember) => void;
+  /**
+   * Ask to sign the member out on every device (SEC22). Offered with Remove (the same permission
+   * and the same reach on the server). Absent: the item is not offered.
+   */
+  onSignOutClick?: (member: TenantMember) => void;
 }
 
 export function MemberActionsMenu({
@@ -41,6 +46,7 @@ export function MemberActionsMenu({
   onRemoveClick,
   onResendClick,
   onAccessClick,
+  onSignOutClick,
 }: MemberActionsMenuProps) {
   const { tenantId } = useTenant();
   const canUpdateRole = usePermission('user.update_role');
@@ -258,6 +264,17 @@ export function MemberActionsMenu({
               >
                 <Send size={14} />
                 Resend invite
+              </button>
+            )}
+            {canRemove && onSignOutClick && (
+              <button
+                type="button"
+                className={styles.actionsItem}
+                role="menuitem"
+                onClick={() => { onSignOutClick(member); closeMenu(); }}
+              >
+                <LogOut size={14} />
+                Sign out of all devices
               </button>
             )}
             {canRemove && (

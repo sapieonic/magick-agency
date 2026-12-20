@@ -713,6 +713,86 @@ locals {
       },
     ]
 
+    # ── Per-tenant usage (SEC130, docs/security.md §7) ──
+    #
+    # Unusual spend: a tenant whose last 24 hours are more than three times its usual day (the
+    # mean of the seven days before), and at least three times the rule's floor, so a quiet tenant
+    # waking up or a brand-new one does not fire on a handful. A stolen login dialling abroad, a
+    # runaway campaign or a vendor loop shows here a day before the invoice. The last 24 hours are
+    # one guarded total (the new-series guard, header), and that same total is what is compared,
+    # and what stands in for a tenant with no week before (`* 0`, so the floor decides): a new
+    # tenant's first sample counts on both sides. (A bare increase() on the compared side read a new
+    # tenant first scraped at 301 emails and then flat as 0, and never fired; the validators now
+    # refuse a guarded series read again without its guard.) The counters are labelled by tenant
+    # only (bounded by the tenant count). Warnings only: a planned ramp-up fires once, the day it
+    # happens.
+    #
+    # No rule yet for calls to international or premium destinations: no metric counts them
+    # (a destination-prefix counter, agency_destination_refused_total or
+    # agency_international_dial_total, would be its source; docs/security.md §7, SEC130).
+    "tenant-usage" = [
+      {
+        uid           = "agy-tenant-dials-unusual"
+        name          = "A tenant dialled far more than its usual day"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_dials_total{${local.agency}} unless tenant_usage_dials_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_dials_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_dials_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_dials_total{${local.agency}} unless tenant_usage_dials_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_dials_total{${local.agency}}[1d])) * 0), 1000)"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Tenant {{ $labels.tenant_id }}: dials in the last 24 hours over three times its usual day"
+        description   = "tenant_usage_dials_total for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }} counted {{ $value }} dials in the last 24 hours (outbound legs the carrier accepted, from campaigns, the soft phone and callbacks): more than three times the tenant's daily mean over the seven days before, and over 3,000 (three times the floor of 1,000). Check the tenant's running campaigns and who placed soft phone calls (the Call log, All calls), and the sign-ins on its users. A planned ramp-up is fine; otherwise pause its campaigns, and a super-admin can put the tenant on hold (read-only) while you look. Runbook: docs/operations.md, 'Unusual tenant usage'."
+      },
+      {
+        uid           = "agy-tenant-talk-unusual"
+        name          = "A tenant talked far more than its usual day"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_talk_seconds_total{${local.agency}} unless tenant_usage_talk_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_talk_seconds_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_talk_seconds_total{${local.agency}} unless tenant_usage_talk_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) * 0), 36000)"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Tenant {{ $labels.tenant_id }}: talk seconds in the last 24 hours over three times its usual day"
+        description   = "tenant_usage_talk_seconds_total for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }} counted {{ $value }} talk seconds in the last 24 hours (talk time of ended calls, which carriers bill): more than three times the tenant's daily mean over the seven days before, and over 108,000 (three times the floor of 36,000 (10 hours)). Check the tenant's calls by length in the Call log: a few very long calls (a line left open, a call to a premium number) look different from many ordinary ones. Pause its campaigns, or have a super-admin put the tenant on hold, while you look. Runbook: docs/operations.md, 'Unusual tenant usage'."
+      },
+      {
+        uid           = "agy-tenant-ai-tokens-unusual"
+        name          = "A tenant used far more AI tokens than its usual day"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_ai_tokens_total{${local.agency}} unless tenant_usage_ai_tokens_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_ai_tokens_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_ai_tokens_total{${local.agency}} unless tenant_usage_ai_tokens_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) * 0), 2000000)"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Tenant {{ $labels.tenant_id }}: AI tokens in the last 24 hours over three times its usual day"
+        description   = "tenant_usage_ai_tokens_total for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }} counted {{ $value }} AI tokens in the last 24 hours (prompt and output tokens of stored post-call analyses): more than three times the tenant's daily mean over the seven days before, and over 6,000,000 (three times the floor of 2,000,000). A tenant that turned on audio analysis, a longer checklist or talking style for more calls spends more per call; many more calls analysed follows its dialling. To cap the spend, lower its talking style daily cap or sample, or turn analysis off for its campaigns. Runbook: docs/operations.md, 'Unusual tenant usage'."
+      },
+      {
+        uid           = "agy-tenant-transcription-unusual"
+        name          = "A tenant transcribed far more audio than its usual day"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_transcription_seconds_total{${local.agency}} unless tenant_usage_transcription_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_transcription_seconds_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_transcription_seconds_total{${local.agency}} unless tenant_usage_transcription_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) * 0), 36000)"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Tenant {{ $labels.tenant_id }}: transcribed seconds in the last 24 hours over three times its usual day"
+        description   = "tenant_usage_transcription_seconds_total for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }} counted {{ $value }} transcribed seconds in the last 24 hours (seconds of call audio transcribed): more than three times the tenant's daily mean over the seven days before, and over 108,000 (three times the floor of 36,000 (10 hours)). This follows talk time: read it with agy-tenant-talk-unusual. On its own it is retries of the same calls (the analysis jobs' attempts) or recording turned on for more campaigns. Runbook: docs/operations.md, 'Unusual tenant usage'."
+      },
+      {
+        uid           = "agy-tenant-emails-unusual"
+        name          = "A tenant sent far more email than its usual day"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_emails_total{${local.agency}} unless tenant_usage_emails_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_emails_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_emails_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_emails_total{${local.agency}} unless tenant_usage_emails_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_emails_total{${local.agency}}[1d])) * 0), 100)"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Tenant {{ $labels.tenant_id }}: emails in the last 24 hours over three times its usual day"
+        description   = "tenant_usage_emails_total for tenant_id={{ $labels.tenant_id }} on {{ $labels.service_name }} counted {{ $value }} emails in the last 24 hours (email recipients Mailjet accepted for it: invites, campaign completion and report ready): more than three times the tenant's daily mean over the seven days before, and over 300 (three times the floor of 100). Many invites from one tenant can be a stolen admin login inviting addresses it does not own: check its audit log for user.invited and its admins' sign-ins. Many report or completion mails follow subscriptions and campaign churn. Runbook: docs/operations.md, 'Unusual tenant usage'."
+      },
+    ]
+
     "processes" = [
       {
         uid  = "agy-cluster-child-crash"
@@ -966,6 +1046,47 @@ locals {
         labels        = { nightly_window = "mute" }
         summary       = "10 or more agency error logs in 15 minutes"
         description   = "{{ $labels.service_name }} logged 10+ ERROR/FATAL lines in the last 15m (count_over_time, severity_number >= 17). There is no baseline for agency yet, so read the burst before assuming an outage. Open Explore on {service_name=\"{{ $labels.service_name }}\"} | severity_number >= 17 and read the `component` field — it usually names the part (pacing engine, dialer, bridge, invites) whose own alert is about to fire."
+      },
+    ]
+
+    # ── Audit trail durability (docs/security.md §6, SEC104) ────────────────
+    #
+    # The buffered audit writers give up on a batch after their retries and keep it, whole, in an
+    # ERROR log line instead of dropping it. Every such batch is an audit row missing from its
+    # table until an operator writes it back. Sparse counter: new-series guard.
+    "audit" = [
+      {
+        uid  = "agy-audit-events-spilled"
+        name = "Audit events could not be written to the database"
+        # Any spill: threshold 0 over a 15m window, for 0s.
+        expr          = "sum by (service_name, table, critical) (((audit_events_spilled_total{${local.agency}} unless audit_events_spilled_total{${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(audit_events_spilled_total{${local.agency}}[15m]))"
+        op            = "gt"
+        threshold     = 0
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Audit events were kept in the log because the database refused them"
+        description   = "audit_events_spilled_total{table=\"{{ $labels.table }}\", critical=\"{{ $labels.critical }}\"} advanced in the last 15m on {{ $labels.service_name }}: the buffered audit writer failed to write a batch to {{ $labels.table }} after its retries and kept it, whole, in an ERROR log line ('Audit events could not be written to the database — kept in this log line', component=audit-spill, field audit_events) instead of the table. Nothing was dropped, but the trail in the console is missing those rows until they are written back. Read the err on that line: it is almost always agency's Postgres. Once it is healthy, write the events back from the log line (docs/operations.md, 'Audit events kept in the log'). critical=true means a security-critical action (a DNC change, a DNC or hours override, an erasure) came through the buffer instead of its own transaction: file it as a bug against the call site too."
+      },
+    ]
+
+    # ── Customer data retention (docs/security.md §6, SEC103, SEC109) ───────
+    #
+    # The daily purge runs each step on its own: a failed step is counted and the others still
+    # run. Customer data past its period stays until a run succeeds, so a failure is a compliance
+    # gap, not an outage. Sparse counter: new-series guard. One run a day: a 25h window.
+    "retention" = [
+      {
+        uid  = "agy-retention-step-failed"
+        name = "A customer data retention step failed"
+        expr          = "sum by (service_name, step) (((retention_step_failures_total{${local.agency}} unless retention_step_failures_total{${local.agency}} offset 25h) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 25h)) or increase(retention_step_failures_total{${local.agency}}[25h]))"
+        op            = "gt"
+        threshold     = 0
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Customer data past its retention period was not all deleted"
+        description   = "retention_step_failures_total{step=\"{{ $labels.step }}\"} advanced in the last 25h on {{ $labels.service_name }}: a step of the daily retention purge failed, so some customer data past its retention period (180 days unless a super-admin set a tenant's own) is still stored. The other steps still ran. Read the ERROR lines of component=retention-purge for the step's err: a statement timeout or agency's Postgres for the database steps (tenant, call_styles, coaching_plans, action_runs, ...); the bucket for voicemails and roster_files, most often a missing s3:DeleteObject permission on the service's IAM user. step=run is a run that stopped part way. step=erasure_files is a voicemail of a number erased on request that the bucket refused (component=customer-erasure, the key on the line): its rows are already gone, so delete the object by hand. Every step is idempotent and the next run (daily, and 60 s after a restart) carries on. Runbook: docs/operations.md, 'Retention purge'."
       },
     ]
 

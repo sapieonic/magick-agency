@@ -1,4 +1,8 @@
-import type { AgencySoftphoneErrorCode } from '../../types/softphone';
+import {
+  SOFTPHONE_DNC_OVERRIDE_DAILY_MAX,
+  SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS,
+  type AgencySoftphoneErrorCode,
+} from '../../types/softphone';
 import type { SoftphoneRefusal } from '../../api/softphone';
 import { STATION_BLOCK_COPY, STATION_COPY } from '../agency/stationCopy';
 import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/platform/tenant-access';
@@ -19,10 +23,18 @@ export const SOFTPHONE_REFUSAL_COPY: Record<AgencySoftphoneErrorCode, string> = 
   caller_id_not_allowed: 'You cannot call from that number. Choose another in Call from.',
   campaign_not_taggable: 'You cannot save calls to that work. Choose another, or Not in any work.',
   dnc_listed: 'This customer asked us not to call them.',
+  // SEC1: an agent is not offered the note; a supervisor must place the call.
+  dnc_override_not_allowed:
+    'This customer asked us not to call them. Only a supervisor can call this number. Ask your supervisor to place the call.',
+  // SEC3: the cap on overrides per person per day.
+  dnc_override_limit_reached:
+    `You have called ${SOFTPHONE_DNC_OVERRIDE_DAILY_MAX} numbers on the do-not-call list in the last ${SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS} hours, the most allowed. Ask your supervisor to place this call.`,
   dnc_unavailable: 'We could not check the do-not-call list, so we did not call. Try again in a moment.',
   outside_calling_hours: 'It is outside this work’s calling hours.',
   override_note_invalid: 'Write a note of 10 to 500 letters.',
   contact_in_flight: 'Another call to this customer is going on now. Wait for it to end, then try again.',
+  // SEC7: one number, one dial at a time, whoever is calling.
+  customer_being_called: 'This customer is being called right now. Try again when that call ends.',
   session_on_campaign: 'You are still working on your calls. Finish there first.',
   session_on_softphone: 'Your soft phone is still open. Close it first.',
   session_not_found: 'Your soft phone was closed. Open the page again.',
@@ -45,7 +57,40 @@ export const SOFTPHONE_REFUSAL_COPY: Record<AgencySoftphoneErrorCode, string> = 
   customer_on_inbound_call: 'This customer is on a call with us right now. Wait for it to end, then try again.',
   // The account's "Every call must belong to a campaign" (docs/call-log.md §5), in the station's words.
   campaign_required: 'Choose the work to save this call to, then press Call.',
+  // SEC13: an agent's "Call anyway" outside the calling hours.
+  hours_override_not_allowed: 'Only a supervisor can call outside the calling hours.',
+  // SEC14, SEC15: no override.
+  destination_not_allowed: 'Your organisation cannot call this number’s country or range.',
 };
+
+/** `HH:MM` (24-hour, `24:00` allowed) as the console says a time: `8:00 AM`, `7:00 PM`. */
+function clock(hhmm: string): string {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number);
+  const hour = h % 24;
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
+/**
+ * The line for a calling-hours refusal with no "Call anyway" for this caller (SEC11, SEC13):
+ * outside the ceiling nobody may call; outside the window only a supervisor may.
+ */
+export function hoursRefusalLine(refusal: Extract<SoftphoneRefusal, { code: 'outside_calling_hours' }>): string {
+  if (refusal.limit === 'ceiling') {
+    return refusal.ceiling
+      ? `Calls can only be made between ${clock(refusal.ceiling.start)} and ${clock(refusal.ceiling.end)} in the customer’s local time.`
+      : 'It is outside the hours calls can be made. Try again later.';
+  }
+  return 'This number is outside its calling hours. Only a supervisor can call it now.';
+}
+
+/** The line for a `destination_not_allowed` refusal (SEC14, SEC15). */
+export function destinationRefusalLine(refusal: { reason?: string; calling_code?: string | null }): string {
+  if (refusal.reason === 'blocked_range') {
+    return 'This number is in a premium or international network range that cannot be called.';
+  }
+  return `Your organisation cannot call numbers in this country${refusal.calling_code ? ` (+${refusal.calling_code})` : ''}.`;
+}
 
 /** The line for a refusal the console has no words for: never the server's own sentence (AS15). */
 export const SOFTPHONE_UNKNOWN_REFUSAL_COPY = 'That did not go through. Try again in a moment.';

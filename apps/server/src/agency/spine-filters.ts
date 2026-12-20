@@ -83,7 +83,9 @@ export const CONTACT_STATES = vocabulary<AgencyContactState>({
  * ({@link RETRY_SELECTABLE_SUPPRESSED_REASONS}).
  */
 export const SUPPRESSED_REASON_NONE = 'none';
-export const SUPPRESSED_REASONS = ['dnc', 'invalid', 'max_attempts', 'manual', SUPPRESSED_REASON_NONE] as const;
+export const SUPPRESSED_REASONS = [
+  'dnc', 'invalid', 'max_attempts', 'manual', 'destination_not_allowed', SUPPRESSED_REASON_NONE,
+] as const;
 
 /**
  * How a `phone=` filter is matched.
@@ -678,7 +680,10 @@ export function parseContactFilters(query: Record<string, unknown>): FilterParse
  * the reader to conclude the server does not know what DNC is. See
  * {@link SELECTOR_SUPPRESSION_REFUSAL}.
  */
-export const RETRY_SELECTABLE_SUPPRESSED_REASONS = ['max_attempts', 'manual'] as const;
+// `destination_not_allowed` (SEC14): a number in a country the tenant could not call when it was
+// dialled. Retrying it is safe: the pre-dial gate checks the destination again, so only a country
+// a super-admin has since allowed is dialled.
+export const RETRY_SELECTABLE_SUPPRESSED_REASONS = ['max_attempts', 'manual', 'destination_not_allowed'] as const;
 
 /** The two never-retried excludes, as their own set so the refusal and the message agree. */
 const NEVER_RETRIED_SUPPRESSIONS: readonly string[] = ['dnc', 'invalid'];

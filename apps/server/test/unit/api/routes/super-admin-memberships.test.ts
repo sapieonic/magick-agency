@@ -22,14 +22,14 @@ const mocks = vi.hoisted(() => {
   return {
     touched,
     untouchable,
-    superAdminRepository: { findById: vi.fn() },
+    superAdminRepository: { findById: vi.fn(), findSessionById: vi.fn() },
     tenantRepository: { findById: vi.fn() },
     accountRepository: { findByIdInTenant: vi.fn() },
     userRepository: { resolveByProvenEmail: vi.fn() },
     membershipRepository: {
       findByIdInTenant: vi.fn(),
       updateRoleGuardingLastOwner: vi.fn(),
-      removeGuardingLastOwner: vi.fn(),
+      revokeSeatsGuardingLastOwner: vi.fn(),
       findByUserAndTenant: vi.fn(),
       findAnyByUserAndTenant: vi.fn(),
     },
@@ -102,6 +102,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 import Fastify from 'fastify';
 import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../../helpers/super-admin-token.js';
 import { superAdminRoutes } from '../../../../src/api/routes/super-admin.routes.js';
 import { membershipNotificationsSettled, onMembershipChanged } from '../../../../src/rbac/membership-changed.js';
 import { UNVERIFIED_ADDRESS_HOLDER } from '../../../../src/auth/firebase-identity.js';
@@ -137,7 +138,7 @@ const NEW_TENANT = '99999999-9999-4999-8999-999999999999';
 const OWNER_MEMBERSHIP = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
 function token(secret = SECRET): string {
-  return jwt.sign({ sub: ADMIN.id, email: ADMIN.email, type: 'super_admin' }, secret, { expiresIn: '1h' });
+  return signTestSuperAdminToken({ sub: ADMIN.id, email: ADMIN.email }, secret);
 }
 const auth = () => ({ authorization: `Bearer ${token()}` });
 
@@ -197,6 +198,7 @@ beforeEach(async () => {
   installClient();
   mocks.connect.mockResolvedValue(mocks.client);
   mocks.superAdminRepository.findById.mockImplementation(async (id: string) => (id === ADMIN.id ? ADMIN : null));
+  mocks.superAdminRepository.findSessionById.mockImplementation(async (id: string) => (id === ADMIN.id ? { token_version: 1, ...ADMIN } : null));
   mocks.tenantRepository.findById.mockImplementation(async (id: string) => (id === TENANT ? { id: TENANT, name: 'Acme' } : null));
   mocks.accountRepository.findByIdInTenant.mockImplementation(async (id: string, tenantId: string) =>
     (id === ACCOUNT && tenantId === TENANT ? { id: ACCOUNT, tenant_id: TENANT } : null));
@@ -251,7 +253,7 @@ describe('every membership/tenant route requires a super-admin JWT', () => {
       headers: { authorization: `Bearer ${userToken}` },
     });
     expect(res.statusCode).toBe(401);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   });
 });
 
@@ -752,7 +754,7 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
 
   beforeEach(() => {
     mocks.membershipRepository.findByIdInTenant.mockResolvedValue(row('viewer'));
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: true, value: true });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: true, value: { removed: [row('viewer')], sessionsRevoked: null } });
     mocks.membershipRepository.findAnyByUserAndTenant.mockResolvedValue([
       { ...row('agent'), id: OTHER_MEMBERSHIP, status: 'revoked' },
       row('viewer', { status: 'revoked' }),
@@ -772,7 +774,7 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
     const res = await del(`/super-admin/tenants/${NEW_TENANT}/memberships/${MEMBERSHIP}`);
     expect(res.statusCode).toBe(404);
     expect(res.json().message).toBe('Tenant not found');
-    expect(mocks.membershipRepository.removeGuardingLastOwner).not.toHaveBeenCalled();
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).not.toHaveBeenCalled();
   });
 
   it('404s a membership not active in THIS tenant', async () => {
@@ -786,7 +788,7 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
 
   it('400s removing the last tenant owner and closes no staffing', async () => {
     mocks.membershipRepository.findByIdInTenant.mockResolvedValue(row('tenant_owner'));
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'last_owner' });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'last_owner' });
     const res = await del();
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: 'Bad Request', message: 'Cannot remove the last tenant owner' });
@@ -795,14 +797,14 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
   });
 
   it('409s when the role changed under the request', async () => {
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'role_changed' });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'role_changed' });
     const res = await del();
     expect(res.statusCode).toBe(409);
     expect(mocks.closeAllForUser).not.toHaveBeenCalled();
   });
 
   it('404s when the guarded write finds the row gone', async () => {
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'not_found' });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({ ok: false, reason: 'not_found' });
     const res = await del();
     expect(res.statusCode).toBe(404);
   });
@@ -815,7 +817,7 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
     const res = await del();
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.membershipRepository.removeGuardingLastOwner).toHaveBeenCalledWith(MEMBERSHIP, TENANT, 'viewer');
+    expect(mocks.membershipRepository.revokeSeatsGuardingLastOwner).toHaveBeenCalledWith(TENANT, USER, [{ id: MEMBERSHIP, role: 'viewer' }]);
     expect(mocks.redisDel).toHaveBeenCalledWith(`cache:membership:${USER}:${TENANT}`);
     expect(mocks.closeAllForUser).toHaveBeenCalledWith(TENANT, USER);
     expect(mocks.closeAllForUser.mock.invocationCallOrder[0]!)
@@ -839,8 +841,25 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
           { id: 'asg-1', campaign_id: 'camp-1' },
           { id: 'asg-2', campaign_id: 'camp-2' },
         ],
+        sessions_revoked: false,
       },
     });
+    // They keep a seat elsewhere: their sign-ins stand, the cached user row is left.
+    expect(mocks.redisDel).not.toHaveBeenCalledWith(`cache:user:id:${USER}`, expect.anything());
+  });
+
+  it('SEC33: their last seat anywhere: sign-ins revoked in the removal (the guard), the cached user row dropped, audited', async () => {
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValue({
+      ok: true,
+      value: { removed: [row('viewer')], sessionsRevoked: { id: USER, firebase_uid: 'fb-uid-1', sessions_revoked_at: new Date() } },
+    });
+    const res = await del();
+    expect(res.statusCode).toBe(200);
+    expect(mocks.redisDel).toHaveBeenCalledWith(`cache:user:id:${USER}`, 'cache:user:fb:fb-uid-1');
+    expect(mocks.auditLog).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'revoke_membership',
+      details: expect.objectContaining({ sessions_revoked: true }),
+    }));
   });
 
   it('LS10: ends the user\'s open listens in the tenant at once, after the cache delete; a refused removal does not', async () => {
@@ -852,7 +871,7 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
     expect(mocks.revokeListens.mock.invocationCallOrder[0]!).toBeGreaterThan(mocks.redisDel.mock.invocationCallOrder[0]!);
     await release();
     mocks.revokeListens.mockClear();
-    mocks.membershipRepository.removeGuardingLastOwner.mockResolvedValueOnce({ ok: false, reason: 'last_owner' });
+    mocks.membershipRepository.revokeSeatsGuardingLastOwner.mockResolvedValueOnce({ ok: false, reason: 'last_owner' });
     expect((await del()).statusCode).toBe(400);
     expect(mocks.revokeListens).not.toHaveBeenCalled();
   });

@@ -45,19 +45,37 @@ variable "force_destroy" {
 
 variable "create_access_key" {
   type        = bool
-  description = "Create an access key for the server's IAM user. The server reads S3 credentials only from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, so it needs one. The secret is stored in this module's state, so keep the state private."
+  description = "Create a long-lived access key for the server's IAM user (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY). The secret is stored in this module's state, so keep the state private. Set false once the server uses the instance role (server_storage_via_instance_role; aws/README.md, \"Server credentials\"): the apply deletes the key."
   default     = true
+}
+
+variable "server_storage_via_instance_role" {
+  type        = bool
+  description = "Give the VM's instance role the server's S3 and SQS grants, and raise the IMDS hop limit to 2 so the server's container can read the role's credentials (SEC125). The server uses them when its env has no static key. Only with create_server."
+  default     = false
+}
+
+variable "bind_access_key_to_server" {
+  type        = bool
+  description = "With create_server and create_access_key: the static key works only from the VM's Elastic IP (or its private IP through a VPC endpoint), except for presigned GETs (SEC126). Off by default so an apply changes no running deployment's reach; turn it on once nothing else uses the key (aws/README.md, \"Server credentials\")."
+  default     = false
 }
 
 variable "noncurrent_version_expiration_days" {
   type        = number
-  description = "Days a replaced or deleted object version is kept before S3 removes it. 0 leaves versioning off."
-  default     = 0
+  description = "Days a replaced or deleted object version is kept before S3 removes it (SEC126: an overwritten upload can be restored this long). 0 leaves versioning off; turning it off after it was on suspends it (S3 cannot unversion a bucket)."
+  default     = 30
 
   validation {
     condition     = var.noncurrent_version_expiration_days >= 0
     error_message = "noncurrent_version_expiration_days must be 0 (versioning off) or a positive number of days."
   }
+}
+
+variable "enable_credential_kms_key" {
+  type        = bool
+  description = "Create a KMS key for the server's credential master key (TELEPHONY_CREDENTIAL_KMS_KEY_ID; SEC128, kms.tf) and grant it to the identity the server uses. Off by default: the env keyring stays the default. The key is protected from destroy."
+  default     = false
 }
 
 # ── Server VM (ec2.tf) ────────────────────────────────────────────────────────────────

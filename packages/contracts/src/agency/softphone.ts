@@ -84,6 +84,16 @@ export const SOFTPHONE_OVERRIDE_NOTE_MIN = 10;
 export const SOFTPHONE_OVERRIDE_NOTE_MAX = 500;
 
 /**
+ * SEC3 (docs/security.md §1.1): the most DNC overrides one person may place from the soft phone
+ * in one account in any {@link SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS} hours, supervisors included.
+ * The next is refused `dnc_override_limit_reached`.
+ */
+export const SOFTPHONE_DNC_OVERRIDE_DAILY_MAX = 5;
+
+/** SEC3: the rolling window {@link SOFTPHONE_DNC_OVERRIDE_DAILY_MAX} counts over, in hours. */
+export const SOFTPHONE_DNC_OVERRIDE_WINDOW_HOURS = 24;
+
+/**
  * The campaign statuses a soft-phone call may be logged to: a campaign that is live
  * (`running`) or will be again (`paused`). A draft has not started, and a stopping,
  * stopped or completed campaign is over, so a call logged to one would settle roster
@@ -294,12 +304,25 @@ export interface AgencySoftphoneSettings {
   record_calls: boolean;
   /** Pre-selected caller ID for untagged calls; must be one of the account's assigned numbers. */
   default_caller_id: string | null;
+  /**
+   * SEC1 (docs/security.md §1.1): whether agents (callers without `agency.supervise`) may call a
+   * number on the DNC list with an override note, tagged or untagged. Off by default: only a
+   * supervisor may, and an agent is refused `dnc_override_not_allowed`. Every override, either
+   * way, is capped ({@link SOFTPHONE_DNC_OVERRIDE_DAILY_MAX}), audited and alerted.
+   */
+  agents_may_override_dnc: boolean;
   /** ISO-8601; NULL when the account has no row yet. */
   updated_at: string | null;
 }
 
-/** `PUT /settings`: replaces the whole row. `agency.softphone.manage`. */
-export type AgencySoftphoneSettingsUpdateRequest = Omit<AgencySoftphoneSettings, 'updated_at'>;
+/**
+ * `PUT /settings`: replaces the whole row. `agency.softphone.manage`. `agents_may_override_dnc`
+ * is optional so a client that predates it (SEC1) does not switch it off by saving: absent keeps
+ * the stored value.
+ */
+export type AgencySoftphoneSettingsUpdateRequest =
+  Omit<AgencySoftphoneSettings, 'updated_at' | 'agents_may_override_dnc'>
+  & { agents_may_override_dnc?: boolean };
 
 /**
  * What untagged calls' outcomes follow while the soft phone sets none of its own
@@ -837,16 +860,80 @@ export interface AgencySoftphoneDncListedRefusal extends AgencySoftphoneErrorRes
 }
 
 /**
- * 409 `outside_calling_hours` (SP2): the tagged campaign's window is closed for
- * this number, in the contact's timezone when the number is on the roster, else
- * the campaign default. Redial with `overrides.hours_note` to place it anyway.
+ * 403 `dnc_override_not_allowed` (SEC1): the number is on the DNC list and the caller may not
+ * call it anyway: they do not hold `agency.supervise`, and the account's
+ * `agents_may_override_dnc` is off. A note does not change it (a client offers none); a
+ * supervisor must place the call. `entry` is what matched, as `dnc_listed` shows it.
+ */
+export interface AgencySoftphoneDncOverrideNotAllowedRefusal extends AgencySoftphoneErrorResponse {
+  code: 'dnc_override_not_allowed';
+  entry: AgencySoftphoneDncListedRefusal['entry'];
+}
+
+/**
+ * 429 `dnc_override_limit_reached` (SEC3): the caller has placed `limit` DNC overrides in this
+ * account in the last `window_hours` hours. Nothing was dialled; another person (a supervisor)
+ * may place the call.
+ */
+export interface AgencySoftphoneDncOverrideLimitRefusal extends AgencySoftphoneErrorResponse {
+  code: 'dnc_override_limit_reached';
+  limit: number;
+  window_hours: number;
+}
+
+/**
+ * Where an `outside_calling_hours` window's zone came from: the matched roster contact's, the
+ * tagged campaign's default, or (an untagged call, docs/security.md SEC13) the account's.
+ */
+export const AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES = ['contact', 'campaign_default', 'account_default'] as const;
+export type AgencyCallingWindowTimezoneSource = (typeof AGENCY_CALLING_WINDOW_TIMEZONE_SOURCES)[number];
+
+/**
+ * Which limit closed the call: the campaign's (or, untagged, the account's) own `window`, or the
+ * tenant's calling `ceiling` (SEC10), which nobody can override.
+ */
+export const AGENCY_CALLING_HOURS_LIMITS = ['window', 'ceiling'] as const;
+export type AgencyCallingHoursLimit = (typeof AGENCY_CALLING_HOURS_LIMITS)[number];
+
+/**
+ * 409 `outside_calling_hours` (SP2, docs/security.md SEC11, SEC13): the calling window is closed
+ * for this number: the tagged campaign's (in the contact's timezone when the number is on the
+ * roster, else the campaign default), or, untagged, the account's own window (its zone), each
+ * under the tenant's calling `ceiling`. A supervisor may redial with `overrides.hours_note` when
+ * `overridable` (the window is closed but the ceiling is open); an agent may not
+ * (`hours_override_not_allowed`), and nobody may outside the ceiling.
  */
 export interface AgencySoftphoneOutsideHoursRefusal extends AgencySoftphoneErrorResponse {
   code: 'outside_calling_hours';
   window: AgencyCallingWindow;
-  timezone_source: 'contact' | 'campaign_default';
-  /** ISO-8601: when the window next opens; NULL when it never does (no calling days). */
+  timezone_source: AgencyCallingWindowTimezoneSource;
+  /** ISO-8601: when the window (under the ceiling) next opens; NULL when it never does. */
   next_open_at: string | null;
+  /** SEC11: the tenant's calling ceiling, `HH:MM`, read in `window.timezone`. Absent from a server before SEC11. */
+  ceiling?: { start: string; end: string };
+  /** Which closed it: the window, or the ceiling. Absent from a server before SEC11 (read as `window`). */
+  limit?: AgencyCallingHoursLimit;
+  /** Whether this caller may place it with `overrides.hours_note` now. Absent from a server before SEC13 (read as true). */
+  overridable?: boolean;
+}
+
+/**
+ * Why a destination was refused (SEC14, SEC15): a blocked international-network or premium range,
+ * or a country the organisation may not call.
+ */
+export const AGENCY_DESTINATION_REFUSAL_REASONS = ['blocked_range', 'country_not_allowed'] as const;
+export type AgencyDestinationRefusalReason = (typeof AGENCY_DESTINATION_REFUSAL_REASONS)[number];
+
+/** 403 `destination_not_allowed` (SEC14, SEC15): the number may not be called from this organisation. No override. */
+export interface AgencySoftphoneDestinationRefusal extends AgencySoftphoneErrorResponse {
+  code: 'destination_not_allowed';
+  reason: AgencyDestinationRefusalReason;
+  /**
+   * The number's destination: its country calling code (`91`, `44`), digits only, or for a NANP
+   * area outside the US and Canada `1-` and the area code (`1-876`, SEC14a); NULL when it could not
+   * be read.
+   */
+  calling_code: string | null;
 }
 
 /**

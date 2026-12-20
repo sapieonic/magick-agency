@@ -50,13 +50,20 @@ vi.mock('../../../src/storage/s3.js', () => ({
   isS3NotFound: () => false,
   deleteFile: async () => undefined,
   uploadFile: async () => undefined,
+  // A CSV upload streams (docs/security.md SEC87): drained, as S3 would.
+  uploadStream: async (_key: string, body: AsyncIterable<Buffer>) => {
+    let n = 0;
+    for await (const chunk of body) n += chunk.length;
+    return n;
+  },
   getFile: async () => Buffer.from('Name,Mobile\nA,9876543210\n'),
   headFile: async () => ({ contentLength: 24 }),
   getFileStream: async () => { const { Readable } = await import('node:stream'); return { body: Readable.from([Buffer.from('Name,Mobile\nA,9876543210\n')]), contentLength: 24 }; },
 }));
 
 import { randomUUID } from 'node:crypto';
-import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
+import { invalidateUserCacheForRevocation } from '../../../src/auth/session.middleware.js';
 import type { LightMyRequestResponse, RouteOptions } from 'fastify';
 import { getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
@@ -95,7 +102,7 @@ beforeAll(async () => {
   const admin = randomUUID();
   await getTestPool().query(
     `INSERT INTO super_admins (id, email, password_hash, name, status) VALUES ($1, 'fuzz@load.example.com', 'x', 'Fuzz', 'active')`, [admin]);
-  superToken = jwt.sign({ sub: admin, email: 'fuzz@load.example.com', type: 'super_admin' }, process.env['SUPER_ADMIN_JWT_SECRET']!, { expiresIn: '1h' });
+  superToken = signTestSuperAdminToken({ sub: admin, email: 'fuzz@load.example.com' }, process.env['SUPER_ADMIN_JWT_SECRET']!);
 }, 60_000);
 
 afterAll(async () => {
@@ -240,6 +247,18 @@ describe('hostile input at volume, every route from onRoute (integration, load)'
         } catch {
           failures.push(label);
         }
+      }
+      // The super-admin sign-out ends every session of the admin (docs/security.md SEC47): put
+      // the fuzz admin's token version back, so the routes after it are still reached signed in.
+      if (route.url === '/super-admin/logout') {
+        await getTestPool().query(`UPDATE super_admins SET token_version = 1 WHERE email = 'fuzz@load.example.com'`);
+      }
+      // So does the person's own "Sign out of all devices" (SEC22): clear the supervisor's
+      // revocation and its cached user row, so the routes after it are still reached signed in.
+      if (route.url === '/auth/sign-out-everywhere') {
+        const me = floor.supervisors[0]!;
+        await getTestPool().query('UPDATE users SET sessions_revoked_at = NULL WHERE id = $1', [me.id]);
+        expect(await invalidateUserCacheForRevocation(me.id, me.uid)).toBe(true);
       }
     }
     console.log(`[hostile-input-fuzz] ${sent} hostile requests over ${routes.length} routes`);

@@ -70,6 +70,8 @@ import { campaignChangeReasonFor } from './outcome-classifier.js';
 import type { AgencyCampaignChangeReason, AgencyCampaignStatus } from '@magick-agency/contracts/agency';
 import type { DncRegistry } from './dnc-registry.js';
 import { evaluatePreDialGates, type PreDialDecision } from './pre-dial-gates.js';
+import { getDiallingPolicyReader, maxAbandonmentPctFailClosed } from '../seams/dialling-policy.js';
+import type { TenantDiallingPolicy } from '../dialling-policy/policy.js';
 import { callingWindowState } from './calling-hours.js';
 import { PacingHistoryAccumulator } from './pacing/pacing-history.js';
 import { PACING_TICK_IDLE_FIELD, type PacingHistoryField, type TickIdleReason } from './pacing/pacing-history-fields.js';
@@ -679,6 +681,8 @@ export class PacingEngine {
   private readonly scopeGranted = new Map<string, number>();
   /** Per campaign: when its dial scopes' unreadable warning was last logged (throttled like the dedication read's). */
   private readonly scopeReadFailing = new Map<string, number>();
+  /** Per campaign: when its tenant's unreadable dialling policy (SEC12) was last logged (throttled likewise). */
+  private readonly policyReadFailing = new Map<string, number>();
 
   /**
    * The CLAIM-SHORTFALL CAP, per campaign: under contention a campaign's demand can exceed
@@ -1238,6 +1242,7 @@ export class PacingEngine {
     for (const id of this.fallbackSweptAt.keys()) if (!known.has(id)) this.fallbackSweptAt.delete(id);
     for (const id of this.dedicationReadFailing.keys()) if (!known.has(id)) this.dedicationReadFailing.delete(id);
     for (const id of this.scopeReadFailing.keys()) if (!known.has(id)) this.scopeReadFailing.delete(id);
+    for (const id of this.policyReadFailing.keys()) if (!known.has(id)) this.policyReadFailing.delete(id);
     // `revoked` too, which `beginLeading` alone used to clear — except under a tick
     // still in flight, whose dial sites are what the mark exists to stop. A campaign
     // absent from `findActive` is neither running nor stopping, so no later tick of
@@ -1389,6 +1394,7 @@ export class PacingEngine {
     this.fallbackSweptAt.delete(campaignId);
     this.dedicationReadFailing.delete(campaignId);
     this.scopeReadFailing.delete(campaignId);
+    this.policyReadFailing.delete(campaignId);
     this.windowClosedAt.delete(campaignId);
     // A new leader starts the brake again at 1:1 (`pacing/predictive-pacing-state.ts`).
     this.forgetPredictive(campaignId);
@@ -1957,6 +1963,13 @@ export class PacingEngine {
       // was created for, an advertised host on the bridge webhook URLs, and those
       // three pieces of state moved out of process. Separate work, not a comment.
       if (!this.stations.isLocallyOwned(s.id)) continue;
+      // SEC30: an agent removed from the organisation (or the session's account) is dialled for no
+      // more. Their session may linger while a live call finishes or until the station guard ends it
+      // (SEC29); the row says whether a seat still reaches it, read in this same statement. Only an
+      // explicit `false` skips: a row without the column (a test double) dials as before.
+      if (s.seat_active === false) continue;
+      // SEC34: nor one whose agent was signed out of every device since the session began.
+      if (s.signed_out === true) continue;
       local.push(s.id);
       userOf.set(s.id, s.agent_user_id);
     }
@@ -2239,9 +2252,13 @@ export class PacingEngine {
     // started before the lead was given up (or a stop) must not bring the campaign's brake and
     // candidates back after `relinquish` forgot them, and nothing below the guard yields
     // (final review; review A, round 2).
-    const predictiveEnabled = await this.predictiveEnabled(campaign);
+    // SEC18: the tenant's maximum pause limit, read beside the flag (still before the guard).
+    const [predictiveEnabled, tenantMaxAbandonmentPct] = await Promise.all([
+      this.predictiveEnabled(campaign),
+      this.tenantMaxAbandonmentPct(campaign),
+    ]);
     if (!this.mayDial(campaign.id)) return null;
-    this.predictive.track(campaign);
+    this.predictive.track(campaign, tenantMaxAbandonmentPct);
     const agents = states.reduce((n, live) => n + (countsTowardMinimum(live?.state) ? 1 : 0), 0);
     const oneToOne = predictiveOneToOneReason({
       campaign,
@@ -2814,6 +2831,11 @@ export class PacingEngine {
     //       and the throttled log ({@link noteDedicationReadFailed}) is written before return.
     const dedicated = await this.readDedicatedForTick(campaign, fresh);
     if (!dedicated) return 0;
+    // ── 0b. The tenant's dialling policy (SEC10, SEC14): the ceiling and the countries the gates
+    //        below hold every contact to. Also before any reservation or claim, for the same
+    //        reason: a failed read dials nothing and leaves nothing to unwind.
+    const policy = await this.readDiallingPolicyForTick(campaign);
+    if (!policy) return 0;
 
     // ── 1. Reserve agents first, strictly before the dial and now also
     //       strictly before the claim. The agent is committed before the carrier
@@ -2895,7 +2917,7 @@ export class PacingEngine {
       //       to unwind, and a `dial` decision carries the clearance the dispatcher
       //       refuses to place a call without.
       const gate = await evaluatePreDialGates(
-        { campaign, contact, now: new Date() }, { dnc: this.dnc },
+        { campaign, contact, now: new Date(), policy }, { dnc: this.dnc },
       );
       this.recordGate(campaign, gate);
 
@@ -3080,6 +3102,8 @@ export class PacingEngine {
     if (!pooled) return 0;
     const dedicated = await this.readDedicatedForTick(campaign, fresh);
     if (!dedicated) return 0;
+    const policy = await this.readDiallingPolicyForTick(campaign);
+    if (!policy) return 0;
 
     const contacts = await this.withAccountClaim(accountKeyOf(campaign.tenant_id, campaign.account_id),
       () => this.claimExactly(campaign, plan.toDial));
@@ -3094,7 +3118,7 @@ export class PacingEngine {
     try {
       for (const [index, contact] of contacts.entries()) {
         this.trimDials(hold, contacts.length - index);
-        const gate = await evaluatePreDialGates({ campaign, contact, now: new Date() }, { dnc: this.dnc });
+        const gate = await evaluatePreDialGates({ campaign, contact, now: new Date(), policy }, { dnc: this.dnc });
         this.recordGate(campaign, gate);
         if (gate.action === 'halt') {
           await returnRest(index);
@@ -3245,6 +3269,41 @@ export class PacingEngine {
    * null when the read failed: the tick records `dedications_unavailable`, logs (throttled) and
    * dials nothing.
    */
+  /**
+   * The tenant's dialling policy for one dialling batch (SEC12), through the seam (its service
+   * caches it 30 s). Null when it cannot be read: the tick dials nothing, records
+   * `dialling_policy_unavailable`, and the warning is logged at most once a minute while it lasts.
+   */
+  /**
+   * SEC18: the tenant's maximum pause limit, for the brake's target. Fails closed
+   * (`maxAbandonmentPctFailClosed`): the last one read for the tenant, else the lowest limit,
+   * 0.5%, never the platform's 10%. A tick whose policy read fails with nothing cached dials
+   * nothing anyway (`readDiallingPolicyForTick`); the brake is simply never told a wider target.
+   */
+  private tenantMaxAbandonmentPct(campaign: AgencyCampaignRecord): Promise<number> {
+    return maxAbandonmentPctFailClosed(campaign.tenant_id, 'pacing_brake');
+  }
+
+  private async readDiallingPolicyForTick(campaign: AgencyCampaignRecord): Promise<TenantDiallingPolicy | null> {
+    try {
+      const policy = await getDiallingPolicyReader().forTenant(campaign.tenant_id);
+      this.policyReadFailing.delete(campaign.id);
+      return policy;
+    } catch (err) {
+      this.recordIdle(campaign.id, campaign.tenant_id, 'dialling_policy_unavailable');
+      const now = this.now();
+      const last = this.policyReadFailing.get(campaign.id);
+      if (last === undefined || now - last >= DEDICATION_READ_FAILURE_LOG_MS) {
+        this.policyReadFailing.set(campaign.id, now);
+        log.warn(
+          { err, campaignId: campaign.id, tenantId: campaign.tenant_id },
+          'Pacing could not read the tenant\'s dialling policy — dialling nothing for the campaign until it can',
+        );
+      }
+      return null;
+    }
+  }
+
   private async readDedicatedForTick(campaign: AgencyCampaignRecord, fresh: boolean): Promise<DedicatedCallerIds | null> {
     let dedicated: DedicatedCallerIds;
     try {

@@ -156,6 +156,19 @@ describe('ingestChips (CS6)', () => {
     ]);
   });
 
+  it('counts numbers the organisation may not call (SEC14) as a chip of their own, and the chips still add up', () => {
+    const job = {
+      dry_run: false, rows_read: 10, accepted: 6, skipped: 0, rejected: 4,
+      rejected_by_reason: { invalid_phone: 1, destination_not_allowed: 3 },
+    };
+    const chips = ingestChips(ingestJob(job));
+    expect(chips.map((c) => [c.key, c.count])).toEqual([['ready', 6], ['bad_phone', 1], ['destination', 3]]);
+    expect(chips.find((c) => c.key === 'destination')!.text).toBe(
+      '3 numbers are in a country or range your organisation cannot call. They were left out',
+    );
+    expect(chips.reduce((sum, c) => sum + c.count, 0)).toBe(10);
+  });
+
   it('puts the rejected-rows download on the first rejection chip, and the skipped one on its own', () => {
     const chips = ingestChips(ingestJob());
     expect(chips.filter((c) => c.download !== null).map((c) => [c.key, c.download])).toEqual([

@@ -57,16 +57,12 @@ export function tenantTranscriptMeta(meta: TranscriptMeta | null): TenantTranscr
  * discriminator, and a client that branches on it would be reimplementing the
  * boundary the server already enforces.
  *
- * ── The one provider that overrides `recordingPath` ─────────────────────────
+ * ── `recordingPath`, on every carrier ───────────────────────────────────────
  *
- * A direct-recording carrier (VoiceLink, on the service's own account) serves its
- * recording as a public URL on a host our own egress is firewalled from, so there the
- * raw URL IS the playable resource and pointing at any proxy path would 502.
- * `resolveClientRecordingUrl` makes that call from the one rule
- * (`isDirectRecordingProvider`: the carrier catalogue, and no pinned credential), so
- * the surfaces cannot drift. Consumers therefore
- * get either an absolute URL or a relative path and must not blindly prepend an
- * API base.
+ * `resolveClientRecordingUrl` answers with the caller's own proxy path whenever the
+ * call has a recording, on every carrier and account, never the carrier's URL
+ * (docs/security.md SEC80). VoiceLink on the service's own account was once the
+ * exception, its public URL handed out raw: a lasting link to the audio.
  *
  * ── `analysisDelay`, required for the same reason ──────────────────────────
  *

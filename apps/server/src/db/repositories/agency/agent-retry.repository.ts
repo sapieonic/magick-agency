@@ -66,9 +66,15 @@ const UNDO_AGENT_DIAL_CLAIM_SET = `
               agent_reopen_pending = c.agent_reopen_pending OR $7::boolean,
               updated_at = now()`;
 
-function undoValues(contactId: string, claim: Pick<AgentDialClaim, 'prior' | 'spent'>): unknown[] {
+function undoValues(
+  contactId: string,
+  claim: Pick<AgentDialClaim, 'prior' | 'spent'>,
+  notBefore: Date | null = null,
+): unknown[] {
+  const prior = claim.prior.nextAttemptAt;
+  const nextAttemptAt = notBefore && notBefore.getTime() > new Date(prior).getTime() ? notBefore : prior;
   return [
-    contactId, claim.prior.state, claim.prior.nextAttemptAt,
+    contactId, claim.prior.state, nextAttemptAt,
     claim.spent.round ? 1 : 0, claim.spent.retryDelay, claim.spent.callingHours, claim.spent.agentReopen,
   ];
 }
@@ -320,12 +326,16 @@ export class AgencyAgentRetryRepository {
    * something else moved since is left alone. The DNC freeze holds (`markState`'s rule): a row
    * marked DNC meanwhile goes to `suppressed`, keeping its due time.
    *
+   * `notBefore`: not due again before this instant (the later of it and the prior due time). A
+   * dial the number's lock refused (SEC9b) gives its spends back but keeps the pre-carrier redial
+   * delay, as a paced dial refused the same way does.
+   *
    * Returns whether it was released.
    */
   async releaseAgentDialClaim(
     contactId: string,
     claim: Pick<AgentDialClaim, 'prior' | 'spent'>,
-    deps: { client?: Pick<PoolClient, 'query'> } = {},
+    deps: { client?: Pick<PoolClient, 'query'>; notBefore?: Date } = {},
   ): Promise<boolean> {
     const { rowCount } = await (deps.client ?? getPool()).query(
       `UPDATE agency_contacts c${UNDO_AGENT_DIAL_CLAIM_SET}
@@ -334,7 +344,7 @@ export class AgencyAgentRetryRepository {
           AND NOT EXISTS (
                 SELECT 1 FROM agency_call_attempts a
                  WHERE a.contact_id = c.id AND a.state <> 'ended')`,
-      undoValues(contactId, claim),
+      undoValues(contactId, claim, deps.notBefore ?? null),
     );
     return (rowCount ?? 0) > 0;
   }

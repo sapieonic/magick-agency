@@ -40,6 +40,7 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'station_media_formats': MediaFormat.values,
   'stats_bucket_units': StatsBucketUnit.values,
   'session_refusal_codes': SessionRefusalCode.values,
+  'session_ended_codes': SessionEndedCode.values,
   'user_statuses': UserStatus.values,
   'tenant_statuses': TenantStatus.values,
   'membership_statuses': MembershipStatus.values,
@@ -55,6 +56,8 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'dnc_entry_scopes': DncEntryScope.values,
   'manual_call_list_statuses': ManualCallListStatus.values,
   'hours_timezone_sources': HoursTimezoneSource.values,
+  'hours_limits': HoursLimit.values,
+  'destination_refusal_reasons': DestinationRefusalReason.values,
   'call_availabilities': CallAvailability.values,
   // Contact assignment: the agent's queue, own contacts and retry.
   'assignment_modes': AssignmentMode.values,
@@ -89,6 +92,7 @@ final Map<String, List<WireEnum>> dartVocabularies = {
   'inbound_disposition_rules': InboundDispositionRule.values,
   // Mode B: ringing an away agent's phone (`agency/inbound.ts`, `agency/push-devices.ts`).
   'inbound_offer_channels': InboundOfferChannel.values,
+  'caller_id_verifications': CallerIdVerification.values,
   'inbound_ring_results': InboundRingResult.values,
   'inbound_ring_decline_reasons': InboundRingDeclineReason.values,
   'push_platforms': PushPlatform.values,
@@ -139,7 +143,7 @@ const notOneToOne = {
 final Map<String, List<WireEnum>> appSends = {
   'client_kinds': [ClientKind.mobile],
   'station_media_formats': [MediaFormat.alaw8],
-  'dnc_scopes': [DncScope.campaign],
+  'dnc_scopes': [DncScope.account],
   'stats_bucket_units': [
     for (final u in StatsBucketUnit.values)
       if (!u.isUnknown) u,

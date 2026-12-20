@@ -13,7 +13,12 @@ locals {
     contains(data.aws_ec2_instance_type.server[0].supported_architectures, "arm64") ? "arm64" : "amd64"
   ) : null
 
-  server_subnet_id = var.create_server ? try(coalesce(var.subnet_id, sort(data.aws_subnets.default[0].ids)[0]), null) : null
+  # Not coalesce(): it evaluates every argument, and data.aws_subnets.default has no [0] when
+  # subnet_id is set, so the try() swallowed the error and a set subnet_id read as "no subnet".
+  server_subnet_id = var.create_server ? (var.subnet_id != null ? var.subnet_id : try(sort(data.aws_subnets.default[0].ids)[0], null)) : null
+
+  # The VM has a role when something needs one: Session Manager, or the server's storage grants.
+  server_instance_role = var.create_server && (var.enable_ssm || var.server_storage_via_instance_role)
 }
 
 data "aws_ec2_instance_type" "server" {
@@ -125,9 +130,10 @@ resource "aws_vpc_security_group_egress_rule" "server_all" {
   cidr_ipv4         = "0.0.0.0/0"
 }
 
-# ── Instance role: Session Manager only ──────────────────────────────────────────────
-# Lets you open a shell or the super-admin tunnel through SSM without opening port 22.
-# It grants no S3 access: the server reads S3 credentials from its env only (iam.tf).
+# ── Instance role ────────────────────────────────────────────────────────────────────
+# With enable_ssm, Session Manager: a shell or the super-admin tunnel without port 22. With
+# server_storage_via_instance_role, the server's S3 and SQS grants too (iam.tf, SEC125), for a
+# server that has no static key.
 
 data "aws_iam_policy_document" "server_assume" {
   statement {
@@ -140,7 +146,7 @@ data "aws_iam_policy_document" "server_assume" {
 }
 
 resource "aws_iam_role" "server_instance" {
-  count              = var.create_server && var.enable_ssm ? 1 : 0
+  count              = local.server_instance_role ? 1 : 0
   name               = "${local.server_name}-instance"
   path               = "/${var.name_prefix}/"
   assume_role_policy = data.aws_iam_policy_document.server_assume.json
@@ -153,7 +159,7 @@ resource "aws_iam_role_policy_attachment" "server_ssm" {
 }
 
 resource "aws_iam_instance_profile" "server" {
-  count = var.create_server && var.enable_ssm ? 1 : 0
+  count = local.server_instance_role ? 1 : 0
   name  = "${local.server_name}-instance"
   path  = "/${var.name_prefix}/"
   role  = aws_iam_role.server_instance[0].name
@@ -174,7 +180,7 @@ resource "aws_instance" "server" {
   subnet_id              = local.server_subnet_id
   vpc_security_group_ids = [aws_security_group.server[0].id]
   key_name               = var.ssh_public_key != null ? aws_key_pair.server[0].key_name : var.key_name
-  iam_instance_profile   = var.enable_ssm ? aws_iam_instance_profile.server[0].name : null
+  iam_instance_profile   = local.server_instance_role ? aws_iam_instance_profile.server[0].name : null
 
   # Docker, Caddy, git and a swap file. The repo, docker/.env and the Caddyfile are
   # still set up by hand (DEPLOYMENT.md, sections 5 to 7).
@@ -189,12 +195,15 @@ resource "aws_instance" "server" {
     tags        = { Name = local.server_name }
   }
 
-  # IMDSv2 only. Hop limit 1 keeps the instance credentials out of reach of the
-  # containers, which have no use for them.
+  # IMDSv2 only. The server runs in a container on Compose's bridge network
+  # (docker/docker-compose.prod.yml), one hop beyond the host: hop limit 1 keeps the instance
+  # credentials out of every container's reach, which is right while the role holds only
+  # Session Manager. With server_storage_via_instance_role the server must reach them, so the
+  # limit is 2 (SEC125): nginx and Redis then could too, and get nothing the server lacks.
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 1
+    http_put_response_hop_limit = var.server_storage_via_instance_role ? 2 : 1
   }
 
   tags = { Name = local.server_name }

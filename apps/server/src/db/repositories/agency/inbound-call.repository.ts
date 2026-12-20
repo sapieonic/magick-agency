@@ -38,6 +38,7 @@ import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import type {
+  AgencyCallerIdVerification,
   AgencyInboundCallOutcome,
   AgencyInboundCallState,
   AgencyInboundClosedCause,
@@ -137,6 +138,11 @@ export interface AgencyInboundCallRecord {
   /** How it came by `campaign_id`; set exactly when that is (CHECKed). */
   campaign_source: AgencyInboundCampaignSource | null;
   caller_dnc: boolean;
+  /**
+   * Whether the carrier vouched that the caller owns `from_e164` (docs/security.md SEC93, 0111):
+   * `verified`, `unverified` or `unknown` (the default, and every call from before it).
+   */
+  caller_id_verification: AgencyCallerIdVerification;
   sticky_user_id: string | null;
   sticky_reason: AgencyInboundStickyReason | null;
   state: AgencyInboundCallState;
@@ -242,6 +248,12 @@ export interface AgencyInboundArrivalInput {
    * need not name it; the router always passes the route's.
    */
   wrapupSeconds?: number | null;
+  /**
+   * SEC93: whether the carrier vouched for `fromE164` (`caller_id_verification`, 0111). Absent:
+   * `unknown`. Optional only so the many test callers need not name it; the router always passes
+   * the carrier's answer.
+   */
+  callerIdVerification?: AgencyCallerIdVerification;
   /**
    * The route's campaign for unknown callers (`agency_inbound_routes.default_campaign_id`, 0071):
    * a call that matched no contact is filed under it (`campaign_source = 'route'`), whether or not
@@ -354,7 +366,7 @@ export type AgencyInboundReassignResult =
 
 const CALL_COLUMNS = `c.id, c.tenant_id, c.account_id, c.route_id, c.phone_number_id, c.provider, c.telephony_credential_id,
   c.provider_call_id, c.from_e164, c.to_e164, c.matched_contact_id, c.matched_campaign_id,
-  c.campaign_id, c.campaign_source, c.caller_dnc,
+  c.campaign_id, c.campaign_source, c.caller_dnc, c.caller_id_verification,
   c.sticky_user_id, c.sticky_reason, c.state, c.outcome, c.arrived_at, c.answered_at, c.bridged_at,
   c.answered_by_user_id, c.ended_at, c.talk_seconds, c.webrtc_call_id, c.voicemail_key, c.callback_due_at,
   c.follow_up_status, c.follow_up_reason, c.follow_up_assignee_user_id, c.handled_by_user_id, c.handled_at,
@@ -413,12 +425,14 @@ export class AgencyInboundCallRepository {
         `INSERT INTO agency_inbound_calls AS c
            (tenant_id, account_id, route_id, phone_number_id, provider, telephony_credential_id, provider_call_id,
             from_e164, to_e164, matched_contact_id, matched_campaign_id, caller_dnc, sticky_user_id, sticky_reason,
-            answered_at, recording_requested, closed_cause, wrapup_seconds, campaign_id, campaign_source)
+            answered_at, recording_requested, closed_cause, wrapup_seconds, campaign_id, campaign_source,
+            caller_id_verification)
          VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::varchar, $6::uuid, $7::varchar,
                  $8::varchar, $9::varchar, $10::uuid, $11::uuid, $12::boolean, $13::uuid, $14::varchar,
                  CASE WHEN $15::boolean THEN now() END, $16::boolean, $17::varchar, $18::smallint,
                  COALESCE($11::uuid, $19::uuid),
-                 CASE WHEN $11::uuid IS NOT NULL THEN 'contact' WHEN $19::uuid IS NOT NULL THEN 'route' END)
+                 CASE WHEN $11::uuid IS NOT NULL THEN 'contact' WHEN $19::uuid IS NOT NULL THEN 'route' END,
+                 $20::varchar)
          ON CONFLICT (provider, provider_call_id) DO NOTHING
          RETURNING ${CALL_COLUMNS}`,
         [
@@ -426,7 +440,7 @@ export class AgencyInboundCallRepository {
           input.providerCallId, input.fromE164, input.toE164, id.match?.contactId ?? null, id.match?.campaignId ?? null,
           id.callerDnc, id.sticky?.userId ?? null, id.sticky?.reason ?? null, input.answered,
           input.recordingRequested, input.closedCause ?? null, input.wrapupSeconds ?? null,
-          input.routeDefaultCampaignId ?? null,
+          input.routeDefaultCampaignId ?? null, input.callerIdVerification ?? 'unknown',
         ],
       );
       const inserted = rows[0];

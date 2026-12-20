@@ -88,6 +88,8 @@ interface CoreOutboundParams {
   analysisConsent?: boolean | null;
   /** Ask the carrier for answering-machine detection (docs/predictive.md stage 8); where it declares it. */
   machineDetection?: boolean;
+  /** The customer's zone the leg's calling ceiling is read in (SEC12); absent = the platform's home zone. */
+  customerTimezone?: string | null;
 }
 /** What a leg belongs to: a campaign attempt, or a soft-phone call (docs/softphone.md §4.3). */
 type CoreCallCorrelation =
@@ -181,7 +183,9 @@ type CoreRejectReason =
   | 'carrier_rate_limited'
   | 'carrier_auth_rejected'
   | 'carrier_dial_not_sent'
-  | 'tenant_read_only';
+  | 'tenant_read_only'
+  | 'destination_not_allowed'
+  | 'outside_calling_ceiling';
 
 describe('WebRtcBridgeManager — the docs/seams.md seam (type-level)', () => {
   it('has exactly the seam member signatures', () => {

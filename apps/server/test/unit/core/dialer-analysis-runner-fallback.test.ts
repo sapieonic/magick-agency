@@ -37,6 +37,8 @@ vi.mock('@magick-agency/observability/metrics/analysis', () => ({
   dialerAnalysisDurationSeconds: { observe: vi.fn() },
   dialerTranscriptionAudioSeconds: { observe: vi.fn() },
   setDialerAnalysisQueueDepth: vi.fn(),
+  trackTenantAiTokens: vi.fn(),
+  trackTenantTranscriptionSeconds: vi.fn(),
 }));
 vi.mock('../../../src/analytics/posthog.js', () => ({ trackDialerCallAnalyzed: vi.fn() }));
 vi.mock('../../../src/analytics/llm-observability.js', () => ({ trackDialerTranscription: vi.fn(), trackDialerLlmAnalysis: vi.fn() }));

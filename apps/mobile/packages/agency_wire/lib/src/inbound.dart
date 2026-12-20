@@ -253,6 +253,8 @@ final class InboundCall {
     required this.toE164,
     this.route,
     required this.callerDnc,
+    this.callerIdVerification = CallerIdVerification.unknown,
+    String? callerIdVerificationRaw,
     this.sticky,
     this.match,
     this.campaign,
@@ -283,6 +285,7 @@ final class InboundCall {
        outcomeRaw = outcomeRaw ?? outcome?.wire,
        catalogSourceRaw = catalogSourceRaw ?? catalogSource.wire,
        offerChannelRaw = offerChannelRaw ?? offerChannel?.wire,
+       callerIdVerificationRaw = callerIdVerificationRaw ?? callerIdVerification.wire,
        dispositionCatalog = List.unmodifiable(dispositionCatalog);
 
   factory InboundCall.fromJson(Map<String, Object?> j) {
@@ -298,6 +301,9 @@ final class InboundCall {
     // Mode B's three fields are read leniently: absent (a server from before
     // them) decodes as null, a station offer with no ring.
     final channel = j.strOrNull('offer_channel');
+    // Read leniently (SEC93): absent (a server from before it) is unknown, so
+    // the app says "Number not verified".
+    final verification = j.strOrNull('caller_id_verification');
     return InboundCall(
       id: j.str('id'),
       sessionId: j.str('session_id'),
@@ -309,6 +315,8 @@ final class InboundCall {
       toE164: j.str('to_e164'),
       route: route == null ? null : InboundCallRoute.fromJson(route),
       callerDnc: j.boolean('caller_dnc'),
+      callerIdVerification: CallerIdVerification.fromWire(verification),
+      callerIdVerificationRaw: verification,
       sticky: sticky == null ? null : InboundCallSticky.fromJson(sticky),
       match: match == null ? null : InboundCallMatch.fromJson(match),
       campaign: campaign == null ? null : InboundCallCampaign.fromJson(campaign),
@@ -372,6 +380,15 @@ final class InboundCall {
   /// The caller's number is on a DNC list: show the badge. A customer's own
   /// call is an enquiry, so the call is still taken.
   final bool callerDnc;
+
+  /// Whether the carrier vouched that the caller owns [fromE164] (SEC93).
+  /// Anything but [CallerIdVerification.verified] shows "Number not verified":
+  /// caller ID alone can be spoofed.
+  final CallerIdVerification callerIdVerification;
+  final String callerIdVerificationRaw;
+
+  /// The carrier vouched for the caller's number.
+  bool get isCallerIdVerified => callerIdVerification == CallerIdVerification.verified;
 
   /// Null: no sticky agent was found.
   final InboundCallSticky? sticky;
@@ -482,6 +499,7 @@ final class InboundCall {
       other.toE164 == toE164 &&
       other.route == route &&
       other.callerDnc == callerDnc &&
+      other.callerIdVerificationRaw == callerIdVerificationRaw &&
       other.sticky == sticky &&
       other.match == match &&
       other.campaign == campaign &&

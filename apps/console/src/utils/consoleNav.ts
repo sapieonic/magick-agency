@@ -627,7 +627,8 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
      route itself is ungated, so nobody is locked out of their own unsubscribe. */
   { id: 'notifications', label: 'Email notifications', path: '/settings/notifications', scope: 'you', gate: settingsGate({ permission: 'tenant.read' }) },
   /* `docs/call-log.md` §5: "Every call must belong to a campaign", over the soft phone and inbound
-     calls alike, so behind neither's flag. Account admins (`agency.calls.manage`). */
+     calls alike, so behind neither's flag, and the calling hours for calls with no campaign
+     (docs/security.md SEC19c). Account admins (`agency.calls.manage`). */
   {
     id: 'calls',
     label: 'Calls',

@@ -210,12 +210,41 @@ describe('PATCH /proxy/agency/campaigns/:id — abandonment_ceiling_pct', () => 
 
   it.each([
     ['the smallest positive value', 0.1],
-    ['exactly 100 (the CHECK is <= 100)', 100],
+    ['exactly 10 (the most an account admin may set, SEC17)', 10],
   ])('accepts %s', async (_label, value) => {
     const id = await campaignAt('draft');
     const res = await patch(id, { abandonment_ceiling_pct: value });
     expect(res.statusCode, res.body).toBe(200);
     expect(await storedCeiling(id)).toBe(value);
+  });
+
+  it('refuses above the tenant maximum (10% unless a super admin raised it, SEC17), and writes nothing', async () => {
+    const id = await campaignAt('running');
+    const res = await patch(id, { abandonment_ceiling_pct: 10.5 });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(res.json().details).toEqual({
+      abandonment_ceiling_pct: 'The pause limit can be at most 10% for your organisation. Ask your platform administrator if you need it higher.',
+    });
+    expect(await storedCeiling(id)).toBe(3);
+    expect(await configChangedRows(id)).toEqual([]);
+  });
+
+  it('accepts exactly 100 (the CHECK is <= 100) once a super admin raised the tenant maximum to 100', async () => {
+    const seam = await import('../../../src/seams/dialling-policy.js');
+    const { DiallingPolicyService } = await import('../../../src/dialling-policy/dialling-policy.service.js');
+    const unwired = seam.getDiallingPolicyReader();
+    seam.setDiallingPolicyReader(new DiallingPolicyService());
+    try {
+      await getTestPool().query(
+        'INSERT INTO tenant_dialling_policy (tenant_id, max_abandonment_ceiling_pct) VALUES ($1, 100)', [w.tenant],
+      );
+      const id = await campaignAt('draft');
+      const res = await patch(id, { abandonment_ceiling_pct: 100 });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(await storedCeiling(id)).toBe(100);
+    } finally {
+      seam.setDiallingPolicyReader(unwired);
+    }
   });
 
   it.each(REFUSED)('refuses %s with a 400 naming the field, and writes nothing', async (_label, value, message) => {

@@ -294,10 +294,12 @@ built `index.html` (and the dev server's) carries, at the end of `<head>`:
 `main.tsx` still calls `applyPalette` and `applyTheme` before the first render (the same answers),
 so a page served without the inlined tags (a test, an old cached `index.html`) is unchanged.
 
-**Content-Security-Policy.** None is sent today (`docker/nginx.conf` sets no CSP header, nor does
-the server for these pages). A policy that forbids inline script and style must allow these two
-tags by hash: `'sha256-…'` of each tag's text, which changes only when the palette or the
-`prepaintTags` options do.
+**Content-Security-Policy.** nginx sends one on both UIs (docs/security.md SEC60–SEC65). It allows
+the inline theme script by its hash, which `docker/web-headers.mjs` takes from the BUILT
+`index.html` at image build, so a change to the script or its options ships with its own hash and
+needs nothing else. Styles are allowed `'unsafe-inline'` (the palette `<style>`, the brand `<style>`
+added at run time), so the palette tag needs no hash. A new inline script in `index.html` is
+hashed the same way; an inline event handler or a `javascript:` URL there fails the image build.
 
 ## 7. The mobile app
 

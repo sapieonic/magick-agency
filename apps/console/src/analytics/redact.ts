@@ -304,3 +304,47 @@ export function stripJoinPageElements<T extends Record<string, unknown>>(props: 
   }
   return out as T;
 }
+
+/**
+ * What only an UNMASKED element payload carries: the clicked element's text (`text="…"` in the
+ * chain, `$el_text` on the element) or one of its attributes (`href`, its id, any `attr__…`).
+ * With `mask_all_text` and `mask_all_element_attributes` on (`posthog.ts`), a chain holds tag
+ * names and positions only (`button:nth-child="2"nth-of-type="1"`), so any of these is a sign
+ * the masking did not happen.
+ */
+const UNMASKED_CHAIN = /(?:^|[:"])(?:text|href|attr_id|attr__[^=";]*)="/;
+
+function hasUnmaskedElement(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.some((el) =>
+    typeof el === 'object' && el !== null
+    && Object.keys(el).some((key) => key === '$el_text' || key.startsWith('attr__')));
+}
+
+/**
+ * Take the element payload off any capture whose element text or attributes were NOT masked
+ * (docs/security.md SEC69).
+ *
+ * The console's pages show customers' names, numbers and call transcripts, and autocapture,
+ * rage clicks and dead clicks read the clicked element off the DOM. `posthog.ts` turns on
+ * `mask_all_text` and `mask_all_element_attributes`, which is the fix: the element's text and
+ * attributes never leave the browser, and what does is its tag and position, the page and the
+ * event. This is the second line, for the same reason {@link stripJoinPageElements} exists: the
+ * masking is a behaviour of a dependency, and the dead-click detector is a script posthog-js
+ * fetches at run time, so a version that ignored the options would leak silently. A capture that
+ * still carries text or an attribute loses `$el_text`, `$elements` and `$elements_chain`; the
+ * event itself is kept.
+ */
+export function stripUnmaskedElements<T extends Record<string, unknown>>(props: T): T {
+  const chain = props['$elements_chain'];
+  const leaks = '$el_text' in props
+    || (typeof chain === 'string' && UNMASKED_CHAIN.test(chain))
+    || hasUnmaskedElement(props['$elements']);
+  if (!leaks) return props;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(props)) {
+    if (key === '$el_text' || (ELEMENT_PROPERTIES as readonly string[]).includes(key)) continue;
+    out[key] = value;
+  }
+  return out as T;
+}

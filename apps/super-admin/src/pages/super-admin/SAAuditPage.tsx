@@ -33,6 +33,8 @@ const ACTION_LABELS: Record<string, string> = {
   // A tenant's account hold (docs/tenant-access.md TA12).
   tenant_access_set: 'Account put on hold',
   tenant_access_restored: 'Account access restored',
+  // docs/security.md SEC19.
+  update_dialling_policy: 'Changed dialling policy',
 };
 
 function formatAction(action: string): string {

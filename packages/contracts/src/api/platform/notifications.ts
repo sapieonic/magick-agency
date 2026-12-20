@@ -65,7 +65,10 @@ export interface NotificationPreferenceUpdate {
 // (category `agency`, cadence `immediate`, audience: role floor
 // `agency.supervise`) and `agency.report.ready` (category `agency`, cadence
 // `immediate`, audience: explicit — the requester who asked to be emailed, or a
-// report subscription's recipients; `docs/reports.md`). The agent invite email is sent on
+// report subscription's recipients; `docs/reports.md`), and
+// `team.member.joined_with_other_address` (category `team`, cadence `immediate`,
+// audience: role floor `user.invite`; sent only to the invitation's sender when an
+// agent accepts it signed in with another address, docs/security.md SEC32). The agent invite email is sent on
 // every invite and is not a preference. `campaign.dispatched`,
 // `campaign.completed` (broadcasts) and `usage.digest` do not exist.
 // `NotificationCadence` / `NotificationFrequency` stay because they are part of

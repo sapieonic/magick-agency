@@ -48,7 +48,7 @@ const fb = vi.hoisted(() => ({ verifyIdToken: vi.fn() }));
 vi.mock('../../../src/auth/firebase.js', () => ({ initFirebase: vi.fn(), verifyIdToken: fb.verifyIdToken }));
 
 import { randomUUID } from 'node:crypto';
-import jwt from 'jsonwebtoken';
+import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
 import WebSocket from 'ws';
 import { getPool } from '@magick-agency/db';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
@@ -645,7 +645,7 @@ describe('live call listening, end to end on VoiceLink', () => {
     await pool().query(
       `INSERT INTO super_admins (id, email, password_hash, name, status) VALUES ($1, $2, 'x', 'Root', 'active')`,
       [adminId, 'root@listen.test']);
-    const token = jwt.sign({ sub: adminId, email: 'root@listen.test', type: 'super_admin' }, env['SUPER_ADMIN_JWT_SECRET']!, { expiresIn: '1h' });
+    const token = signTestSuperAdminToken({ sub: adminId, email: 'root@listen.test' }, env['SUPER_ADMIN_JWT_SECRET']!);
     // Its token is no Firebase session: every live-call route refuses it, nothing read, no grant.
     for (const [method, url] of [
       ['GET', '/proxy/agency/live-calls'], ['GET', `/proxy/agency/live-calls/${call.callId}/number`],

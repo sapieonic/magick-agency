@@ -1,4 +1,8 @@
-import { AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT } from '@magick-agency/contracts/agency';
+import {
+  AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT,
+  AGENCY_ABANDONMENT_CEILING_MIN_PCT,
+  AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
+} from '@magick-agency/contracts/agency';
 import { clampPercent, pct } from '../format/number';
 
 /**
@@ -26,11 +30,17 @@ import { clampPercent, pct } from '../format/number';
  * campaign in the offered range still reads on the builder's own scale.
  *
  * ── The range ───────────────────────────────────────────────────────────────
- * The server accepts `> 0` and `<= 100` (`validateAbandonmentCeiling`, the column
- * CHECK). The console offers {@link ABANDONMENT_CEILING_MIN_PCT} to
- * {@link ABANDONMENT_CEILING_MAX_PCT}: below 0.5% one abandoned call in 200
- * answered pauses the campaign, and above 10% the guardrail is no longer a
- * guardrail. Above {@link ABANDONMENT_CEILING_REFERENCE_PCT} the field warns but
+ * The column accepts `> 0` and `<= 100`; the server refuses a new value above the
+ * organisation's maximum, 10% unless a super admin raised it (docs/security.md SEC17,
+ * `validateAbandonmentCeiling`), and runs a stored one above it at the maximum (SEC18).
+ * The console offers {@link ABANDONMENT_CEILING_MIN_PCT} to the organisation's maximum: the
+ * platform's {@link ABANDONMENT_CEILING_MAX_PCT} (10%), or what a super admin raised the tenant's
+ * to (docs/security.md SEC19b; read from `GET /proxy/agency/dialling-limits` by
+ * `useDiallingLimits`, and passed in as `maxPct`). Below 0.5% one abandoned call in 200 answered
+ * pauses the campaign; above the maximum the server refuses the value. The maximum itself is held
+ * to the same 0.5% floor and the same 0.1 grid (`isSupportedAbandonmentMaximumPct` in the
+ * contract, which the policy `PUT` and the super-admin form judge by; SEC19), so the offered range
+ * is never empty and its top is always a value the slider, the keys and the box can land on. Above {@link ABANDONMENT_CEILING_REFERENCE_PCT} the field warns but
  * does not refuse: 3% is the limit most dropped-call rules set, and whether a
  * campaign falls under one is the account's call, not the form's.
  *
@@ -46,12 +56,28 @@ import { clampPercent, pct } from '../format/number';
 export const DEFAULT_ABANDONMENT_CEILING_PCT = AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT;
 /** The common regulatory dropped-call limit. Above it the field warns. */
 export const ABANDONMENT_CEILING_REFERENCE_PCT = 3;
-export const ABANDONMENT_CEILING_MIN_PCT = 0.5;
-export const ABANDONMENT_CEILING_MAX_PCT = 10;
+/** The contract's floor: the lowest a campaign's limit is offered, and a tenant's maximum may be (SEC19). */
+export const ABANDONMENT_CEILING_MIN_PCT = AGENCY_ABANDONMENT_CEILING_MIN_PCT;
+/**
+ * SEC17: the platform's maximum an account admin may set, from the contract. The default of every
+ * `maxPct` below: a tenant a super admin raised passes its own (SEC19b).
+ */
+export const ABANDONMENT_CEILING_MAX_PCT = AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT;
 /** One decimal place: the step the slider, the keys and the box offer. */
 export const ABANDONMENT_CEILING_STEP_PCT = 0.1;
 /** The right-hand end of the editable meter, and of Insights' while nothing is above it. */
 export const ABANDONMENT_SCALE_MAX_PCT = 10;
+
+/**
+ * The right-hand end of the editable meter for an organisation whose maximum is `maxPct`: the
+ * usual 10% while the maximum fits on it, else the next multiple of 5 at or above it (15 → 15,
+ * 12 → 15, 20 → 20), so the whole offered range can be dragged to and the ticks stay on whole
+ * percents (SEC19b).
+ */
+export function editableScaleMaxPct(maxPct: number = ABANDONMENT_CEILING_MAX_PCT): number {
+  if (!Number.isFinite(maxPct) || maxPct <= ABANDONMENT_SCALE_MAX_PCT) return ABANDONMENT_SCALE_MAX_PCT;
+  return Math.ceil(maxPct / 5) * 5;
+}
 /** How many labelled intervals the scale has: six ticks, 0 to the end. */
 const SCALE_INTERVALS = 5;
 
@@ -144,18 +170,18 @@ export function ceilingLabelAlign(positionPct: number): 'start' | 'center' | 'en
   return 'center';
 }
 
-/** A value forced into the offered range, on the 0.1 grid. */
-export function clampCeiling(valuePct: number): number {
+/** A value forced into the offered range (up to `maxPct`, the organisation's maximum), on the 0.1 grid. */
+export function clampCeiling(valuePct: number, maxPct: number = ABANDONMENT_CEILING_MAX_PCT): number {
   if (!Number.isFinite(valuePct)) return DEFAULT_ABANDONMENT_CEILING_PCT;
-  return round1(Math.min(ABANDONMENT_CEILING_MAX_PCT, Math.max(ABANDONMENT_CEILING_MIN_PCT, valuePct)));
+  return round1(Math.min(maxPct, Math.max(ABANDONMENT_CEILING_MIN_PCT, valuePct)));
 }
 
 /**
  * The ceiling under a pointer at `fraction` of the track's width (0 = left edge,
  * 1 = right edge), snapped and clamped. A drag past either end holds at the bound.
  */
-export function ceilingFromTrackFraction(fraction: number): number {
-  return clampCeiling(fraction * ABANDONMENT_SCALE_MAX_PCT);
+export function ceilingFromTrackFraction(fraction: number, maxPct: number = ABANDONMENT_CEILING_MAX_PCT): number {
+  return clampCeiling(fraction * editableScaleMaxPct(maxPct), maxPct);
 }
 
 /**
@@ -164,11 +190,14 @@ export function ceilingFromTrackFraction(fraction: number): number {
  * bounds (25 with a maximum of 10 is an invalid slider). A cleared field claims
  * no value and keeps the offered range.
  */
-export function ceilingSliderBounds(valuePct: number): { min: number; max: number } {
-  if (!Number.isFinite(valuePct)) return { min: ABANDONMENT_CEILING_MIN_PCT, max: ABANDONMENT_CEILING_MAX_PCT };
+export function ceilingSliderBounds(
+  valuePct: number,
+  maxPct: number = ABANDONMENT_CEILING_MAX_PCT,
+): { min: number; max: number } {
+  if (!Number.isFinite(valuePct)) return { min: ABANDONMENT_CEILING_MIN_PCT, max: maxPct };
   return {
     min: Math.min(ABANDONMENT_CEILING_MIN_PCT, valuePct),
-    max: Math.max(ABANDONMENT_CEILING_MAX_PCT, valuePct),
+    max: Math.max(maxPct, valuePct),
   };
 }
 
@@ -187,27 +216,32 @@ const DECREASE_KEYS = new Set(['ArrowLeft', 'ArrowDown', 'PageDown', 'Home']);
  * bound (ArrowDown or Page Down on 25 lands on 10, ArrowUp or Page Up on 0.2 on
  * 0.5); Home and End still go to the far bound.
  */
-export function ceilingAfterKey(valuePct: number, key: string): number | null {
+export function ceilingAfterKey(valuePct: number, key: string, maxPct: number = ABANDONMENT_CEILING_MAX_PCT): number | null {
   const dir = INCREASE_KEYS.has(key) ? 1 : DECREASE_KEYS.has(key) ? -1 : 0;
   if (dir === 0) return null;
   const from = Number.isFinite(valuePct) ? valuePct : DEFAULT_ABANDONMENT_CEILING_PCT;
   // Never pushed further out of the range than it already is.
-  if (dir > 0 ? from >= ABANDONMENT_CEILING_MAX_PCT : from <= ABANDONMENT_CEILING_MIN_PCT) return from;
+  if (dir > 0 ? from >= maxPct : from <= ABANDONMENT_CEILING_MIN_PCT) return from;
   if (key === 'Home') return ABANDONMENT_CEILING_MIN_PCT;
-  if (key === 'End') return ABANDONMENT_CEILING_MAX_PCT;
+  if (key === 'End') return maxPct;
   // A step from outside the range enters it at the nearer bound (only an increase
   // reaches the first line, only a decrease the second).
   if (from < ABANDONMENT_CEILING_MIN_PCT) return ABANDONMENT_CEILING_MIN_PCT;
-  if (from > ABANDONMENT_CEILING_MAX_PCT) return ABANDONMENT_CEILING_MAX_PCT;
-  return clampCeiling(from + dir * (key.startsWith('Page') ? 1 : ABANDONMENT_CEILING_STEP_PCT));
+  if (from > maxPct) return maxPct;
+  return clampCeiling(from + dir * (key.startsWith('Page') ? 1 : ABANDONMENT_CEILING_STEP_PCT), maxPct);
 }
 
-/** The field's error, or `null`. Keyed `abandonment_ceiling_pct`, as the server keys its `details`. */
-export function abandonmentCeilingError(valuePct: number): string | null {
-  const range = `${pct(ABANDONMENT_CEILING_MIN_PCT)} and ${pct(ABANDONMENT_CEILING_MAX_PCT)}`;
-  if (!Number.isFinite(valuePct)) return `Enter a limit between ${range}.`;
-  if (valuePct < ABANDONMENT_CEILING_MIN_PCT || valuePct > ABANDONMENT_CEILING_MAX_PCT) {
-    return `Set the limit between ${range}.`;
+/**
+ * The field's error, or `null`. Keyed `abandonment_ceiling_pct`, as the server keys its `details`.
+ * `maxPct`: the organisation's maximum (SEC19b), the platform's 10% unless a super admin raised it.
+ */
+export function abandonmentCeilingError(valuePct: number, maxPct: number = ABANDONMENT_CEILING_MAX_PCT): string | null {
+  // An organisation held to the floor itself (0.5%, the lowest maximum SEC19 allows) has one value.
+  const only = maxPct === ABANDONMENT_CEILING_MIN_PCT;
+  const range = `${pct(ABANDONMENT_CEILING_MIN_PCT)} and ${ceilingPctText(maxPct)}`;
+  if (!Number.isFinite(valuePct)) return only ? `Enter ${ceilingPctText(maxPct)}.` : `Enter a limit between ${range}.`;
+  if (valuePct < ABANDONMENT_CEILING_MIN_PCT || valuePct > maxPct) {
+    return only ? `Set the limit to ${ceilingPctText(maxPct)}, your organisation’s highest.` : `Set the limit between ${range}.`;
   }
   // Compared on the 0.1 grid with a tolerance: 2.3 is not exactly representable.
   if (Math.abs(round1(valuePct) - valuePct) > 1e-9) return 'Use at most one decimal place, like 3.5.';
@@ -221,9 +255,13 @@ export function abandonmentCeilingError(valuePct: number): string | null {
  * with `Object.is`, the comparison the form uses everywhere else for this value,
  * so moving the line away and back to 25 is "unchanged" again. See "The range".
  */
-export function ceilingFieldError(valuePct: number, storedPct: number | null): string | null {
+export function ceilingFieldError(
+  valuePct: number,
+  storedPct: number | null,
+  maxPct: number = ABANDONMENT_CEILING_MAX_PCT,
+): string | null {
   if (storedPct !== null && Object.is(valuePct, storedPct)) return null;
-  return abandonmentCeilingError(valuePct);
+  return abandonmentCeilingError(valuePct, maxPct);
 }
 
 /** True when the ceiling is above the common regulatory limit, so the field warns. */

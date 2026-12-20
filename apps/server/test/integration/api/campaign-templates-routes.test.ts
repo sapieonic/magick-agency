@@ -61,6 +61,8 @@ import { buildApp } from '../../../src/app.js';
 import { platformAuditLogger } from '../../../src/audit/platform/audit-logger.js';
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { agencyCampaignTemplateRepository } from '../../../src/db/repositories/agency.repository.js';
+import { getDiallingPolicyService } from '../../../src/dialling-policy/dialling-policy.service.js';
+import { setDiallingPolicyReader } from '../../../src/seams/dialling-policy.js';
 
 initDbPool({ url: TEST_DB_URL, poolMin: 0, poolMax: 4 });
 
@@ -866,5 +868,101 @@ describe('the audit (CT9)', () => {
       { account_id: null, resource_id: org.id, details: expect.objectContaining({ scope: 'organisation', version: 1, sections: ['hours'] }) });
     expect(rows.get(acc.id)).toEqual(
       { account_id: w.a, resource_id: acc.id, details: expect.objectContaining({ scope: 'account', version: 1, based_on_template_id: org.id }) });
+  });
+});
+
+describe('the organisation\'s highest pause limit holds a template as it holds a campaign (SEC17, SEC19d)', () => {
+  /** The tenant's highest pause limit, as a super admin sets it (the reader re-read). */
+  async function maxPauseLimit(pct: number): Promise<void> {
+    await q(
+      `INSERT INTO tenant_dialling_policy (tenant_id, max_abandonment_ceiling_pct) VALUES ($1, $2)
+       ON CONFLICT (tenant_id) DO UPDATE SET max_abandonment_ceiling_pct = EXCLUDED.max_abandonment_ceiling_pct`, [w.tenant, pct]);
+    getDiallingPolicyService().invalidate(w.tenant);
+  }
+
+  beforeEach(() => {
+    setDiallingPolicyReader(getDiallingPolicyService());
+    getDiallingPolicyService().invalidate(w.tenant);
+  });
+
+  it('a create above the highest is refused with the campaign create\'s key and message; at or below it is saved', async () => {
+    const over = await call(w.supA, w.a, 'POST', '/campaign-templates', {
+      scope: 'account', name: 'Too loose', sections: { safety: { abandonment_ceiling_pct: 12 } },
+    });
+    expect(over.statusCode, over.body).toBe(400);
+    expect(over.json()).toMatchObject({ code: 'campaign_template_section_invalid', sections: ['safety'] });
+    const campaign = await call(w.supA, w.a, 'POST', '/campaigns', { name: 'Same', caller_ids: ['+919000000001'], abandonment_ceiling_pct: 12 });
+    expect(campaign.statusCode).toBe(400);
+    expect(over.json().details).toEqual({ abandonment_ceiling_pct: campaign.json().details.abandonment_ceiling_pct });
+    expect(over.json().details.abandonment_ceiling_pct)
+      .toBe('The pause limit can be at most 10% for your organisation. Ask your platform administrator if you need it higher.');
+    // An organisation template is held to the same organisation's highest.
+    const org = await call(w.orgAdmin, null, 'POST', '/campaign-templates', {
+      scope: 'organisation', name: 'Org loose', sections: { safety: { abandonment_ceiling_pct: 10.5 } },
+    });
+    expect(org.statusCode).toBe(400);
+    expect(Object.keys(org.json().details)).toEqual(['abandonment_ceiling_pct']);
+    expect(await agencyCampaignTemplateRepository.list({ tenantId: w.tenant, accountId: w.a })).toEqual([]);
+
+    await accountTemplate({ sections: { safety: { abandonment_ceiling_pct: 10 } } });
+    // Raised by a super admin: the wider value is saved.
+    await maxPauseLimit(20);
+    await accountTemplate({ sections: { safety: { abandonment_ceiling_pct: 18 } } });
+  });
+
+  it('a replace keeps its own stored value, unchanged, once the highest is lowered; a new value above it is refused', async () => {
+    await maxPauseLimit(20);
+    const tpl = await accountTemplate({ sections: { outcomes: OUTCOMES, safety: { abandonment_ceiling_pct: 15 } } });
+    await maxPauseLimit(10);
+    const put = (version: number, pct: number) => call(w.supA, w.a, 'PUT', `/campaign-templates/${tpl.id}`, {
+      name: tpl.name, description: null, based_on_template_id: null, expected_version: version,
+      sections: { outcomes: OUTCOMES, hours: HOURS, safety: { abandonment_ceiling_pct: pct } },
+    });
+    // Its other sections can still be saved around the value it holds.
+    const kept = await put(1, 15);
+    expect(kept.statusCode, kept.body).toBe(200);
+    const raised = await put(2, 16);
+    expect(raised.statusCode).toBe(400);
+    expect(raised.json().details.abandonment_ceiling_pct)
+      .toBe('The pause limit can be at most 10% for your organisation. Ask your platform administrator if you need it higher.');
+  });
+
+  it('New campaign\'s fill-in lowers a template\'s pause limit above the highest now, and says so; the campaign it fills in saves', async () => {
+    await maxPauseLimit(20);
+    const tpl = await accountTemplate({ sections: { outcomes: OUTCOMES, safety: { abandonment_ceiling_pct: 15 } } });
+    const atTwenty = (await call(w.supA, w.a, 'GET', `/campaign-templates/effective?template_id=${tpl.id}`)).json() as AgencyCampaignTemplateEffective;
+    expect(atTwenty.config.abandonment_ceiling_pct).toBe(15);
+    expect(atTwenty.notes).toEqual([]);
+
+    await maxPauseLimit(10);
+    const res = await call(w.supA, w.a, 'GET', `/campaign-templates/effective?template_id=${tpl.id}`);
+    expect(res.statusCode, res.body).toBe(200);
+    const effective = res.json() as AgencyCampaignTemplateEffective;
+    expect(effective.config.abandonment_ceiling_pct).toBe(10);
+    expect(effective.notes).toContainEqual({ code: 'pause_limit_lowered', section: 'safety' });
+
+    // A campaign made from it, the pause limit left to the template, saves at the highest.
+    const created = await call(w.supA, w.a, 'POST', '/campaigns', { name: 'From template', caller_ids: ['+919000000001'], template_id: tpl.id });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json().abandonment_ceiling_pct).toBe(10);
+  });
+
+  it('a fill-in whose policy read fails with nothing cached starts at the lowest limit, never the platform\'s 10% (SEC18)', async () => {
+    // Held to 3% by a super admin, a template saved at 4% before that; then the policy cannot be read.
+    const tpl = await accountTemplate({ sections: { outcomes: OUTCOMES, safety: { abandonment_ceiling_pct: 4 } } });
+    await maxPauseLimit(3);
+    setDiallingPolicyReader({
+      forTenant: () => Promise.reject(new Error('connection reset')),
+      noteDialledCode: () => Promise.resolve(false),
+    });
+    try {
+      const res = await call(w.supA, w.a, 'GET', `/campaign-templates/effective?template_id=${tpl.id}`);
+      expect(res.statusCode, res.body).toBe(200);
+      const effective = res.json() as AgencyCampaignTemplateEffective;
+      expect(effective.config.abandonment_ceiling_pct).toBe(0.5);
+      expect(effective.notes).toContainEqual({ code: 'pause_limit_lowered', section: 'safety' });
+    } finally {
+      setDiallingPolicyReader(getDiallingPolicyService());
+    }
   });
 });

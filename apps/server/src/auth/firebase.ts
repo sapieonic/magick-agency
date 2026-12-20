@@ -1,5 +1,6 @@
 import type { AppConfig } from '../config/schema.js';
 import { createChildLogger } from '@magick-agency/observability';
+import { FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE } from '../config/blocks/platform.js';
 
 const log = createChildLogger({ component: 'firebase' });
 
@@ -13,6 +14,29 @@ export interface DecodedFirebaseToken {
   name?: string;
   picture?: string;
   email_verified?: boolean;
+  /**
+   * When the person signed in (seconds since the epoch, Firebase's `auth_time` claim): unchanged by
+   * the SDK's hourly token refresh, so it measures the sign-in, not the token. The session rules
+   * read it (SEC23, SEC24). Absent only on a token that does not carry it.
+   */
+  auth_time?: number;
+}
+
+/**
+ * SEC20: refuse to run with the Auth emulator switch in production. firebase-admin reads
+ * `FIREBASE_AUTH_EMULATOR_HOST` from `process.env` itself and then verifies NO signature, so the
+ * config check (`sessions` in `config/blocks/platform.ts`) is repeated here against the environment
+ * as it stands when Firebase is initialised: a variable set after the config was parsed is caught
+ * too. Throws, which fails the platform plugin and so the boot.
+ */
+export function assertNoAuthEmulatorInProduction(
+  nodeEnv: string | undefined,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  const host = env['FIREBASE_AUTH_EMULATOR_HOST'];
+  if (nodeEnv === 'production' && host !== undefined && host.trim() !== '') {
+    throw new Error(FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE);
+  }
 }
 
 /*
@@ -29,6 +53,7 @@ export interface DecodedFirebaseToken {
  * credential added back here.
  */
 export async function initFirebase(config: AppConfig): Promise<void> {
+  assertNoAuthEmulatorInProduction(config.server.env);
   const firebase = config.firebase;
   if (!firebase) {
     log.warn('Firebase not configured (FIREBASE_PROJECT_ID unset): every ID-token verification will fail closed');
@@ -58,5 +83,6 @@ export async function verifyIdToken(idToken: string): Promise<DecodedFirebaseTok
     name: decoded.name,
     picture: decoded.picture,
     email_verified: decoded.email_verified,
+    ...(typeof decoded.auth_time === 'number' ? { auth_time: decoded.auth_time } : {}),
   };
 }

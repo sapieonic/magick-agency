@@ -13,8 +13,8 @@ Everything is in `docker/`, built from the repo root:
 
 | File | What it is |
 |---|---|
-| `docker/Dockerfile` | The server image: Node 22 (`node:22-slim`), the esbuild bundle plus the server's production `node_modules` (`pnpm deploy --prod`), `mpg123` and `sndfile-programs` for clip decoding, the migrations in `/app/migrations`. Runs as `node`, `NODE_ENV=production`, port 3021 |
-| `docker/entrypoint.sh` | Runs the migrations (`node dist/migrate.js migrations`), then `exec node … dist/index.js`. A failed migration stops the container |
+| `docker/Dockerfile` | The server image: Node 22 (`node:22-slim`, pinned by digest: "Pinned images"), the esbuild bundle plus the server's production `node_modules` (`pnpm deploy --prod`), `mpg123` and `sndfile-programs` for clip decoding, the migrations in `/app/migrations`. Runs as `node`, `NODE_ENV=production`, port 3021 |
+| `docker/entrypoint.sh` | Runs the migrations (`node dist/migrate.js migrations`, as `DATABASE_MIGRATION_URL` when set: "Migrations"), then `exec node … dist/index.js` without `DATABASE_MIGRATION_URL` in its environment. A failed migration stops the container |
 | `docker/web.Dockerfile`, `docker/nginx.conf` | nginx with both UIs: the console on :8080 and the super-admin on :8081. It is also the server's reverse proxy. The build copies the two apps and the source packages they import (`packages/contracts`, `packages/web-ui`) |
 | `docker/docker-compose.prod.yml` | `server`, `web` and `redis`, as compose project `magick-agency-prod`. No Postgres (see "Postgres TLS") |
 | `docker/.env.example` | The settings to fill in, copied to `docker/.env` (git-ignored) |
@@ -41,6 +41,24 @@ ffmpeg. ffmpeg would add about 395 MB to the image for a format the server does 
 image leaves it out. `apps/server/test/unit/audio/decoder-toolchain-packaging.test.ts` asserts the
 decoder packages and the absence of ffmpeg.
 
+### Pinned images
+
+SEC127 (`docs/security.md` §7). The server image's base (`docker/Dockerfile`, both stages) and the
+production Redis (`docker/docker-compose.prod.yml`) are pinned by digest (`image:tag@sha256:…`), so
+a rebuild or a new host gets exactly what was tested, not whatever the tag points at that day.
+Dependabot (`.github/dependabot.yml`, `docker` and `docker-compose` under `docker/`) opens a
+`deps:` pull request when a tag's digest moves, weekly; CI builds and tests it like any change.
+To move a pin by hand, read the tag's current digest and replace it:
+
+```bash
+docker buildx imagetools inspect node:22-slim | head -3      # Digest: sha256:…
+```
+
+Keep the tag beside the digest: it is what Dependabot and a reader go by. `production-packaging.test.ts`
+fails on a `FROM` or the Redis image without a digest. The dev stack (`docker-compose.dev.yml`) is
+not pinned, but publishes Postgres and Redis on `127.0.0.1` only: reach them from another machine
+through an SSH tunnel, not by opening the ports. `web.Dockerfile`'s bases are not pinned yet.
+
 ### What nginx serves
 
 The two UIs can't share an origin, because both own `/` and call the API on their own origin
@@ -66,6 +84,20 @@ The two UIs can't share an origin, because both own `/` and call the API on thei
   `127.0.0.1` only, so reach it over an SSH or Session Manager tunnel or a VPN
   (`SUPER_ADMIN_BIND` to change), or publish it through the host's TLS terminator on its own
   domain (`DEPLOYMENT.md` section 8.4; the bind stays loopback).
+
+Every response of both blocks carries the browser security headers: a Content-Security-Policy
+written at image build from the built pages and the build's hosts, X-Frame-Options,
+X-Content-Type-Options, Referrer-Policy, Permissions-Policy and, over https, HSTS
+(`docs/security.md` SEC60–SEC65). A page that will not load something in production with a
+"Refused to …" console error is the policy: the fix is the host in the build args or in
+`docker/web-headers.mjs`, never a wildcard.
+
+nginx's access log (the web container's stdout) is one JSON line per request with the path only:
+no query string, no Referer, and each token segment (invites, join pages, media streams) written
+as `:token` (SEC70–SEC72), with `upstream_status` and `upstream_addr`. Its error log (stderr) is
+at `crit` (SEC74), so a server that is down or restarting writes nothing there: read the access
+log's 502 and 504 lines (`upstream_status`, `upstream_addr`, `upstream_time`) and the server's own
+logs instead.
 
 ### Mobile app links
 
@@ -125,8 +157,9 @@ it, because it is reached directly over SSH or a VPN. A client-sent header there
 reaches the server, and `POST /super-admin/login`'s 5/min limit holds for any hop count. Published
 through a terminator, the address it sees is the terminator's: the limit is then one bucket shared
 by every admin (and by anyone hammering the login page), and recorded super-admin IPs are the
-terminator's. That is the accepted cost of a super-admin domain; an IP allow-list at the
-terminator keeps strangers out of the bucket.
+terminator's. That is the accepted cost of a super-admin domain; the IP allow-list at the
+terminator, which a published super-admin domain must have (docs/security.md SEC51), keeps
+strangers out of the bucket. The per-address lockout (SEC45) does not depend on the IP.
 
 `apps/server/test/unit/deploy/production-packaging.test.ts` checks four things:
 
@@ -135,6 +168,11 @@ terminator keeps strangers out of the bucket.
 - the two header policies above;
 - the loopback binds;
 - the hop count in the example.
+
+`apps/server/test/unit/deploy/web-edge.test.ts` checks the web edge: every location of both blocks
+includes its UI's header snippet, `docker/web-headers.mjs` writes the policy from the built pages
+and refuses bad hosts, the access log's format and its masks, the error log's `crit` level, and the
+pinned nginx image.
 
 nginx re-resolves `server` through Docker's DNS while it runs (`resolver 127.0.0.11`,
 `server … resolve`, nginx 1.27.3 or later), so a recreated server container is followed without
@@ -175,11 +213,12 @@ production.
 | Set this | To enable | Notes |
 |---|---|---|
 | `FIREBASE_PROJECT_ID` | Console sign-in. No service account: ID tokens are verified against Google's public keys | **Required in production** (boot refuses). `FIREBASE_AUTH_EMULATOR_HOST` also read |
-| `SUPER_ADMIN_JWT_SECRET` (16+ chars) | `/super-admin/*` API | Absent: routes not registered |
+| `SUPER_ADMIN_JWT_SECRET` (16+ chars; 32+ recommended) | `/super-admin/*` API | Absent: routes not registered. Under 16 the server does not start; under 32 boot logs an error (docs/security.md SEC50). Super-admin sign-in also needs the keyring below (SEC52) |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | Invite and completion mail | `MAILJET_FROM_EMAIL` default `noreply@sapionic.ai`, `MAILJET_FROM_NAME` default `Sapionic` |
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
-| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19) and accounts' MagickVoice integration keys (MV5) | Master keyring that seals the credentials super-admins add and the MagickVoice keys account admins paste (`v1:<base64 32 bytes>,…`). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
+| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19), accounts' MagickVoice integration keys (MV5) and super-admins' two-step sign-in (docs/security.md SEC42) | Master keyring that seals the credentials super-admins add, the MagickVoice keys account admins paste and each super-admin's authenticator secret (`v1:<base64 32 bytes>,…`). Needed wherever super-admins sign in: unset, a right password answers 503 `mfa_unavailable` and boot logs an error (SEC52). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
+| `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals (super-admins' two-step secrets included) are wrapped by KMS and the keyring above, while set, opens only what it sealed before; once the rewrap script has run the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
@@ -207,6 +246,7 @@ production.
 | `AGENCY_REPORTS_MAX_DETAIL_ROWS`, `AGENCY_REPORTS_ASSEMBLER_INTERVAL_MS`, `AGENCY_REPORTS_TICK_INTERVAL_MS`, `AGENCY_REPORTS_RENDER_TIMEOUT_MS`, `AGENCY_REPORTS_MAX_ATTEMPTS`, `AGENCY_REPORTS_RETENTION_DAYS`, `AGENCY_REPORTS_TENANT_PENDING_LIMIT`, `AGENCY_REPORTS_USER_PER_MINUTE` | `100000`, `2000`, `60000`, `900000`, `3`, `90`, `5`, `3` | Reports: detail-sheet row cap (RP12), assembler poll, tick, render timeout and sends before `render_timed_out` (RP13), file retention in days (RP8), runs pending per tenant, ad hoc requests per user per minute |
 | `AGENCY_LISTEN_MAX_PER_CALL`, `AGENCY_LISTEN_MAX_PER_PROCESS`, `AGENCY_LISTEN_MAX_PER_USER`, `AGENCY_LISTEN_RECHECK_MS`, `AGENCY_LISTEN_TOKEN_TTL_MS`, `AGENCY_LISTEN_FAULT_BUDGET` | `2` (1–5), `20` (1–200), `1` (1–5), `30000` (5000–300000), `60000` (5000–300000), `50` (1–1000) | Live call listening (`docs/listening.md`): supervisors on one call at once (`listen_limit_call` past it), listeners one process carries across its calls (each media worker its own; `listen_limit_server` past it), listens one supervisor holds (a new one past it ends their oldest, `superseded`), how often an open listen re-reads the supervisor's membership from the database and the flags (the longest a missed revocation takes to bite, LS10), how long a grant's single-use socket token lasts, and the frames in a row the tap may fail before it detaches (`tap_error`; 50 is one second of one leg). Per tenant it also needs the `agency_live_listen_enabled` flag (default off, the consent gate). `FF_AGENCY_LIVE_LISTEN=true` sets the default for every tenant: dev/staging only: bypasses the flag policy (LS20 a), no reason, no audit row; boot logs a warning while it is set. Never in production |
 | `AGENCY_AWAY_RING_MAX_MS` | `14400000` (4 h; 60000–86400000) | Mode B (IQ67): how long one absence on the `away_ring` break may last, from its start across the rings in it, before the server ends it (`device_away`, a `ring_off` push with `max_age`). It is the Redis key's TTL; the reconcile (boot and every 60 s) ends an absence past it |
+| `DIALLING_DEFAULT_CEILING`, `DIALLING_DEFAULT_CALLING_CODES` | `08:00-19:00`; `DEFAULT_PHONE_COUNTRY_CODE`, else `91` | The platform's dialling policy (`docs/security.md` SEC10, SEC14): the hours every outbound call is held to in the customer's time (`HH:MM-HH:MM`, start before end, `24:00` allowed), and the country calling codes calls may go to, comma separated. Production refuses a ceiling wider than 08:00–19:00 and `*` (any country) at start; tests and the e2e stack use `00:00-24:00` (and tests `*`). A super admin sets a tenant's own on its Dialling tab (SEC19) |
 | `CORS_ALLOWED_ORIGINS` | unset (no CORS) | Origins allowed to call the API cross-origin, comma separated, bare origins only (`*` refused). Only for the API on its own host (`DEPLOYMENT.md` 7.3, decision B27); the web image is then built with `CONSOLE_API_BASE_URL` |
 | `READYZ_DETAIL_TOKEN` | unset (detail off) | Bearer for `GET /readyz?detail=1` ("Health"); at least 32 characters. Plain `/readyz` needs nothing (D13) |
 | `DB_POOL_MIN`, `DB_POOL_MAX` | `2`, `30` | pg pool of the server process (the primary, with workers), one for every area. 30 for a 500-agent floor. **Per process**: worker processes open their own pools (`MEDIA_WORKER_DB_POOL_MAX` below; an analysis worker `min(DB_POOL_MAX, DIALER_ANALYSIS_CONCURRENCY + 2)`), and the sum must fit Postgres's `max_connections` with room for migrations and an operator ("Sizing the media workers", *Postgres connections*). Saturation: `db_pool_clients_waiting`, `db_pool_acquire_seconds` |
@@ -247,8 +287,10 @@ production.
 | `ANALYSIS_WORKERS` | `0` (0-32) | Separate analysis processes, each with its own slots and budget; 0 keeps the slots in the server process. See "Sizing the analysis worker" |
 | `AGENCY_TRANSCRIPT_RETENTION_DAYS` | `30` (falls back to `DIALER_TRANSCRIPT_RETENTION_DAYS`) | Transcripts nulled after this |
 | `AGENCY_ACTION_RUN_RETENTION_DAYS` | `90` | Automation runs (`agency_action_runs`) that finished longer ago are deleted; pending and sending runs never (`docs/integrations.md` MV39) |
-| `AGENCY_RETENTION_DAYS` | unset | Call and analysis rows deleted after this; unset = kept. Must be ≥ `RETENTION_MIN_DAYS` (30) |
+| `AGENCY_RETENTION_DAYS` | `180` (to 3,650) | Customer data (calls, attempts, soft-phone and inbound calls, contacts, roster uploads, analyses, settled DNC messages, removed DNC entries) deleted this long after it settled (docs/security.md SEC100, SEC103; it was unset = kept). A super-admin may set a tenant's own (the tenant page's Data tab). Must be ≥ `RETENTION_MIN_DAYS` (30). See "Retention purge" |
+| `RETENTION_PURGE_DRY_RUN` | `false` | `true`: the purge counts what it would delete and deletes nothing (run it once before the first real purge) |
 | `RETENTION_PURGE_INTERVAL_MS` | 1 day | Purge cadence (also runs 60 s after boot) |
+| `AUDIT_NUMBER_HASH_SECRET` | unset (required in production, ≥ 32 characters) | The key of the keyed hash an audit row holds in place of a customer's number (docs/security.md SEC102). Set once; never rotate it, or old rows stop matching a complaint |
 | `AUDIT_RETENTION_DAYS` | `85` (min 30) | Audit partitions older than this are dropped, and listen sessions (`agency_listen_sessions`) go with their month's audit partition: a session is deleted once it started before the first instant (UTC) of the cutoff's month, so it can outlive the cutoff by up to a month (`docs/listening.md` §6, LS16 s); a pass in which a partition drop failed deletes none, and the next pass does both |
 | `AUDIT_PARTITION_MAINTENANCE_ENABLED` | `true` | Creates partitions 3 months ahead and drops old ones, daily |
 | `INVITE_TOKEN_TTL_DAYS` | `7` (1–90) | Invite expiry |
@@ -475,7 +517,11 @@ One process saturates at 200 calls, and at 500 it cannot bridge more than about 
 - Size the RAM for the primary's heap (the entrypoint's 4 GB), plus
   `MEDIA_WORKERS × MEDIA_WORKER_HEAP_MB`, plus the analysis children, plus the Excel upload's
   conversion child while one runs (one at a time: a 1 GiB heap, plus the workbook, up to 512 MiB;
-  IM8, `apps/server/src/agency/agency-xlsx-runner.ts`), plus Redis, nginx and the OS.
+  IM8, `apps/server/src/agency/agency-xlsx-runner.ts`), plus Redis, nginx and the OS. A CSV upload
+  is streamed to S3 and holds about 16 MiB whatever its size; at most six customer-file uploads
+  run at once on the server and two per organisation, the rest refused 503 `server_busy` or 429
+  `uploads_busy` with `Retry-After: 30` (docs/security.md SEC87, SEC88,
+  `apps/server/src/agency/agency-upload-gate.ts`).
 
 **Postgres connections.** Every process opens its own pool, so the host can open the sum:
 
@@ -635,7 +681,13 @@ every start, before the server, through `dist/migrate.js` (`apps/server/src/migr
 node-pg-migrate's runner with the server's own config and Postgres TLS settings (the CLI cannot
 verify TLS, because Q1 keeps TLS parameters out of `DATABASE_URL`). An invalid environment or a
 failed migration stops the container before the server starts. Same table (`pgmigrations`) as
-`pnpm migrate:up`. `0003_agency_attempt_indexes.sql` and `0004_agency_contacts_in_flight_index.sql` build their indexes with plain `CREATE INDEX`
+`pnpm migrate:up`. `dist/migrate.js`
+connects as `DATABASE_MIGRATION_URL` when that is set (SEC129: the schema owner, while
+`DATABASE_URL` names a role with row rights only, `DEPLOYMENT.md` 6.1), else as `DATABASE_URL`;
+the server then starts without `DATABASE_MIGRATION_URL` in its environment. Outside the image,
+`pnpm migrate:up` reads `DATABASE_URL` only: give it the owner's URL
+(`DATABASE_URL="$DATABASE_MIGRATION_URL" pnpm migrate:up`).
+`0003_agency_attempt_indexes.sql` and `0004_agency_contacts_in_flight_index.sql` build their indexes with plain `CREATE INDEX`
 (a migration file runs in one transaction, where `CONCURRENTLY` is not allowed), so writes to
 `agency_call_attempts` and `agency_contacts` wait while it builds; that is safe only because the
 migrations run before the server starts. `0005_softphone.sql`'s Down section refuses (raises) while
@@ -1518,7 +1570,11 @@ The console says "We could not reach the service that stores this recording. The
 fine — try again in a few minutes." for every answer of the recording route but a 403 (recording
 not enabled for the account) or a 404 (not recorded, purged, or the credential cannot serve it).
 Every recording reaches the console through our proxy, VoiceLink's included (the public call
-detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier.
+detail always points the player at `/proxy/agency/.../recording`), so this covers every carrier. A
+call on a tenant's own VoiceLink login is fetched by our egress too since docs/security.md SEC81
+(it used to be redirected to the viewer's browser, CR12), so `network` to VoiceLink's host now
+stops its playback as well as its analysis. The bytes are streamed through to the browser as the
+carrier sends them, never held whole in the server's memory (SEC84).
 The server's answers that land there (RC3):
 
 | Status | `reason` in the log and in `recording_fetch_failures_total{surface="playback"}` | What it means |
@@ -1532,6 +1588,7 @@ The server's answers that land there (RC3):
 | 504 | `timeout` | No response headers within 20 s of the first request to the carrier; before RC3 the request hung until the browser gave up. Resolving the access before it is ours (database and keyring), not timed here: a failure there is `access_error`, a stall is bounded by the pool's timeouts (`db-hygiene.md` §5) |
 | 502 | `network` | DNS, refused, reset or TLS failure: our egress cannot reach the host (VoiceLink's host has been unreachable from some clouds) |
 | 502 | `access_error` | Resolving the call's access threw (database or credential store) |
+| 502 | `too_large` | The carrier declared a length over the playback cap (256 MiB, `RECORDING_PROXY_MAX_BYTES`, docs/security.md SEC84): refused before any byte. Also logged and counted when a body without a length runs past the cap while streaming; that answer is already 200, so the browser sees a download cut off there. A real recording is far below it: look at what the stored URL points at |
 
 `access_refused` (a 404) is counted too, though the console shows it as not recorded. Also
 "unreachable" to the console, with no proxy log: a 401 (the viewer's session expired), a 429 (the
@@ -1563,6 +1620,106 @@ Never list a host the logs did not name.
 by default: none followed). Whether `api.twilio.com` redirects a recording, and where, is step 1 of
 "Twilio: the staging check".
 
+## Moving the credential key to KMS
+
+SEC128 (`docs/security.md` §7). Tenant carrier credentials, MagickVoice keys and super-admins'
+two-step sign-in secrets (SEC42, SEC53) are sealed under a master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
+`docker/.env` beside `DATABASE_URL`: one file opens both. With a KMS key, the master key never
+leaves AWS, and each use is in CloudTrail. The move keeps every secret readable throughout:
+
+1. Create the key: `aws/terraform` with `enable_credential_kms_key = true`, then
+   `terraform output -raw credential_kms_key_arn` (or your own symmetric key, whose policy lets the
+   server's identity call `kms:Encrypt` and `kms:Decrypt`).
+2. Add `TELEPHONY_CREDENTIAL_KMS_KEY_ID=<the ARN>` to `docker/.env`, **keeping**
+   `TELEPHONY_CREDENTIAL_KEYS` and `TELEPHONY_CREDENTIAL_ACTIVE_KEY`, and recreate the server. New
+   seals now go to KMS; the keyring still opens the old ones. An alias is refused at boot: use the ARN.
+3. Count what is left on the keyring, then move it (from the VM):
+
+   ```bash
+   docker compose -f docker/docker-compose.prod.yml exec server node dist/rewrap-telephony-credentials.js --dry-run
+   docker compose -f docker/docker-compose.prod.yml exec server node dist/rewrap-telephony-credentials.js
+   ```
+
+   It re-wraps each sealed data key (tenant credential secrets, MagickVoice keys and signing
+   secrets, and each super-admin's two-step sign-in secret, enrolled or still being set up) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
+   rotation wrote it (and a super-admin who re-enrolled meanwhile keeps the new secret). Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
+   the output; run it again. Run it again until the dry run reports nothing to move.
+4. Remove `TELEPHONY_CREDENTIAL_KEYS` and `TELEPHONY_CREDENTIAL_ACTIVE_KEY` from `docker/.env`,
+   recreate the server, and check that boot logs no missing key ids and that
+   `telephony_credential_missing_key_ids` reads 0 (`agy-credential-keyring-missing-keys`). Sign in
+   to the super-admin console once (password and code) to confirm two-step sign-in opens under KMS
+   alone. Keep the keyring backup until a credential check passes on each tenant's account and
+   every super-admin has signed in.
+
+A KMS outage makes sealed secrets unreadable while it lasts (calls on tenant accounts fail closed,
+as with a missing key, and super-admin sign-in answers 503 at the second step); it is not mistaken
+for a bad seal. Never schedule the key for deletion
+while anything is sealed under it.
+
+## Retention purge
+
+The daily purge deletes customer data past each tenant's period (docs/security.md SEC100,
+SEC103): 180 days by default (`AGENCY_RETENTION_DAYS`), or a tenant's own, set by a super-admin on
+the tenant page's **Data** tab. It runs 60 s after boot, then daily, in short batches; a running
+campaign keeps every contact it may still dial, and the Insights counts stay (SEC107).
+Raising `RETENTION_MIN_DAYS` raises every tenant period saved under it, from the next run
+(SEC100a): the run's warning and Slack summary count those tenants; a super-admin re-saves or
+clears each.
+
+**The first run on a deployment that kept everything** deletes the whole backlog older than the
+period. Before that release:
+
+1. Take a dump or snapshot (`DEPLOYMENT.md` 3.3).
+2. Deploy with `RETENTION_PURGE_DRY_RUN=true`. The first run logs and posts its report with what it
+   would delete, per table, and deletes nothing. Check the counts against what you expect, and give
+   any tenant that must keep longer its own period first.
+3. Set `RETENTION_PURGE_DRY_RUN=false` and restart. The next run deletes, many short transactions;
+   `retention_rows_deleted_total{source="purge"}` shows the progress.
+
+Roster files no import names (a wizard closed after the upload) go a week after they were
+uploaded, or after the tenant's period when shorter (SEC103a); the run lists `agency-ingest/` for
+them, with `s3:ListBucket`.
+
+The bucket needs `s3:DeleteObject` for the roster uploads and voicemails, and an erasure's
+voicemails also `s3:DeleteObjectVersion` and `s3:ListBucketVersions`: the erasure deletes every
+version the bucket keeps, so no copy waits out the 30-day noncurrent expiry (docs/security.md
+SEC117). `aws/terraform/iam.tf` grants all three; a deployment whose policy predates them needs a
+`terraform apply` (aws/README.md "The server's permissions"). Without them each file step fails, keeps
+its rows for the next run, and alerts.
+
+**`agy-retention-step-failed`** fires when a step (`retention_step_failures_total{step}`) failed in
+the last 25 hours. Read the server log for `component: retention-purge` (or `customer-erasure`):
+each failure names its step and, for a file, its key, never a number. A file step usually means a
+missing bucket permission. `step="run"` is the whole run failing (the database). `step="erasure_files"`
+is an erased voicemail the bucket refused: the rows are already gone, so delete the object and
+every version of it by hand with the key from the log: list them with
+`aws s3api list-object-versions --bucket <bucket> --prefix <key>`, then
+`aws s3api delete-object --bucket <bucket> --key <key> --version-id <id>` for each version and
+delete marker of exactly that key (`aws s3 rm` alone only adds a delete marker on a versioned bucket). The next run (daily, and 60 s after
+a restart) retries everything else.
+
+### Erasing a number on request
+
+A customer's request to erase their data is answered from the console (customer history: search
+the number, **Erase this number**; account admins in their accounts, organisation admins and
+owners across the organisation) or by a super-admin (the tenant page's **Data** tab, the number in
+E.164). Both delete every row with the number in one go, keep the number on the Do Not Call list,
+and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC117). A call with the
+number in progress or in wrap-up refuses it: try again once it has ended. What it does not reach
+(SEC116): recordings at the carrier, report files already rendered, and data at MagickVoice, which
+is erased there.
+
+### Audit events kept in the log
+
+The buffered audit writers no longer drop a batch they cannot write (docs/security.md SEC104).
+After their retries the whole batch goes to one ERROR log line, `component: audit-spill`, with the
+events under `audit_events` and the table under `table`, and `audit_events_spilled_total{table,
+critical}` counts them; **`agy-audit-events-spilled`** fires on any. Once the database is healthy,
+write them back: take the line's `audit_events` from the log store and insert each event into its
+table (`platform_audit_log` or `audit_logs`) with the same fields; `critical="true"` means a
+security-critical action is among them, so do it before closing the incident. The events hold ids,
+hashes and counts, never a number.
+
 ## Postgres TLS
 
 TLS is on only when `NODE_ENV=production`. Then the server certificate is verified
@@ -1575,6 +1732,8 @@ parameters inside `DATABASE_URL` (`ssl`, `sslmode`, `sslrootcert`, `sslcert`, `s
 
 No admin is seeded. Create the first with `apps/server/scripts/create-super-admin.ts`, which the
 image also carries as `dist/create-super-admin.js`. Later admins are created in the super-admin UI.
+Passwords are at least 12 characters. Every admin sets up two-step sign-in (an authenticator app)
+at their first sign-in and gets ten recovery codes (docs/security.md §3).
 
 ```bash
 docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='…' server \
@@ -1584,6 +1743,24 @@ docker compose -f docker/docker-compose.prod.yml exec -e SUPER_ADMIN_PASSWORD='�
 It reads only the base settings (`DATABASE_URL`, `NODE_ENV`, `DB_SSL_CA`,
 `DB_SSL_REJECT_UNAUTHORIZED`) and connects with the server's TLS decision. From a checkout, run
 `pnpm tsx scripts/create-super-admin.ts` with those set (see the README).
+
+**Break-glass: resetting an admin's two-step sign-in** (SEC46). For an admin who lost their
+authenticator and their recovery codes when no other admin can reset it from the Admins page:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml exec server \
+  node dist/create-super-admin.js --reset-mfa --email ops@example.com
+```
+
+It clears the secret, the enrolment and the recovery codes, ends every session of that admin and
+writes an audit row (`reset_mfa`, `via: cli`). They set it up again at their next sign-in. Check
+that the request really comes from them first.
+
+**Sign-in and sessions** (SEC44–SEC48). Every failure is the same 401. Ten failures for one
+address lock it for 15 minutes (429 `sign_in_locked`); the count is in Redis and sign-in answers
+503 while Redis does not answer. A session lasts an hour and the console refreshes it while in use,
+never past 12 hours from the sign-in. Sign out, a password change, a two-step reset and a
+deactivation end every session of that admin.
 
 ## Health
 
@@ -2291,6 +2468,27 @@ the same project's quota. Each analysis process logs INFO "AI vendor accepted di
 again" when a job of its own completes; the backlog (`dialer_analysis_queue_depth{status="queued"}`)
 then drains by itself.
 
+### Unusual tenant usage (`agy-tenant-*-unusual`)
+
+SEC130 (`docs/security.md` §7). Warnings. **Means:** one tenant's last 24 hours of dials
+(`tenant_usage_dials_total`), talk time (`tenant_usage_talk_seconds_total`), AI tokens
+(`tenant_usage_ai_tokens_total`), transcribed audio (`tenant_usage_transcription_seconds_total`) or
+email recipients (`tenant_usage_emails_total`) are more than three times its daily mean over the
+seven days before, and more than three times the rule's floor (dials 1,000; talk and transcription
+10 hours; tokens 2,000,000; emails 100), so a new or quiet tenant fires only on a large day. Spend
+the service pays for, or a stolen login using it, shows here before the invoice.
+
+**Check:** the tenant (`tenant_id` on the alert) in the super-admin console. A planned ramp-up (a
+new campaign, more agents, a new roster) explains it, and the alert stops once the day rolls past.
+Otherwise read, by tenant: the running campaigns and who started them, soft phone calls in All
+calls, sign-ins and invites in its audit log (`user.invited`), and for tokens whether audio analysis
+or talking style was just turned on.
+
+**Do:** pause the campaigns that should not be running; for a login that is not its owner's,
+remove the user and have the tenant's admin reset it; while you look, a super-admin can put the
+tenant on hold (read-only, `docs/tenant-access.md`). The floors are in
+`grafana/terraform/alert-rules.tf` (the `tenant-usage` group); raise one if it fires on normal days.
+
 ## What CI runs
 
 A pull request runs what its diff reaches, not everything: the full server unit suite alone is
@@ -2312,7 +2510,7 @@ everything twice per merge (once for the change, once for release-please's relea
 | The release-please config, the manifest, a `package.json` or `pubspec.yaml` | `pnpm test:release` |
 | `apps/mobile/`, `packages/contracts/`, the literal extractor, every domain rule `agency_wire` ports by hand (`customer-search-number.ts`; agent station AS19 S7: `context-columns.ts`, `context-facts.ts`, `context-hero.ts`, `customer-name.ts`, `fact-fields.ts`, `fact-phone.ts`, `fact-tiles.ts`), the web palettes the app's colours are generated from (`packages/web-ui/src/theme/`) and their generator (`tooling/palette-dart.*`, docs/theming.md §7), `mobile.yml` (prose aside) | the Mobile workflow's analyze and tests. These are also the workflow's path filter: a change outside them starts no Mobile run at all |
 | What the builds compile beyond Dart (`ANDROID_INPUTS`, `IOS_INPUTS`): `apps/mobile/android/` and each plugin's `android/` (or `ios/`), the pubspecs and `pubspec.lock`, `apps/mobile/env/`, `mobile.yml` | the Android build: on a pull request the debug build and the Kotlin unit tests, on `main` the release build; the iOS build (macOS) on `main` only |
-| A shared root file (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `.npmrc`, `.nvmrc`), `ci.yml` or `tooling/ci-scope.mjs` | everything in CI (not the Mobile workflow) |
+| A shared root file (`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `tsconfig.base.json`, `.npmrc`, `.nvmrc`), anything under `patches/` (the dependency patches every install applies, SEC120), `ci.yml` or `tooling/ci-scope.mjs` | everything in CI (not the Mobile workflow) |
 | Anything else (`docs/`, `aws/`, the other workflows) | the repository guards only |
 
 The golden end-to-end suite (`apps/e2e`, [`e2e.md`](e2e.md)) is never in this scope: it runs
@@ -2336,6 +2534,18 @@ after lint, failed or not, per commit, and restores the newest (`tsc-<os>-<sha>`
 unchanged package type-checks in seconds. tsc compares file contents, not times, so a restored
 state cannot hide an error. To start a cache over, delete its entries under Actions, Caches (or
 bump the `-v1` in the apt key).
+
+**Dependency audit.** On a full run (any of the shared root files above, a manual or weekly run,
+`full-ci`), `lint-test` runs `pnpm audit --prod --audit-level=high` after the install (SEC121). It
+fails on a high or critical advisory in a production dependency that is not in
+`pnpm-workspace.yaml` `auditConfig.ignoreGhsas`, each entry there with its reason. Fix by upgrading
+(lockfile and `patches/` together); ignore only an advisory that does not reach this service, and
+say why beside it.
+
+**Actions and tokens.** Every `uses:` is pinned to a full commit with its version in a comment, and
+every workflow declares its token `permissions` (SEC122; `tooling/ci-scope.test.mjs` fails
+otherwise). Dependabot opens one `ci:` pull request a week moving the pins; read the actions'
+release notes before merging it.
 
 **Integration Postgres.** The integration jobs raise the service container's `max_connections`
 to 300 (`ALTER SYSTEM`, then a restart) before anything connects, as the dev compose file does:

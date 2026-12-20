@@ -1,0 +1,73 @@
+/* The tenant page's Dialling tab. Sections, fields, errors and notes come from
+   SATenantDetailPage.module.css; only what is particular to this tab is here. */
+
+.form {
+  max-width: 680px;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  padding: 12px 14px;
+  margin: 0 0 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.summary dt {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.summary dd {
+  margin: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.group legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.row label,
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.row input {
+  width: 90px;
+}
+
+.inline input {
+  width: 100px;
+}
+
+.textarea {
+  width: 100%;
+  resize: vertical;
+}
