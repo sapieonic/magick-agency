@@ -189,7 +189,7 @@ Every expression selects `${local.agency}` and nothing else.
 | `agy-analysis-vendor-refusing` | `dialer_analysis_rate_limit_consecutive_pauses` above 7.5 (the worker's `PERSISTENT_RATE_LIMIT_PAUSES`, pinned by the validator), filtered to deployments whose `dialer_analysis_rate_limit_pauses_total` rose in 25m (each analysis process holds its own gauge until a job of its own completes): ~45 minutes of every analysis probe refused by the AI vendor, a quota or billing stop; warns |
 | `agy-help-unanswered` | `agency_help_requests_cleared_total{reason="expired"}`, any in 30m, with the new-series guard: an agent's Need help (raised from any state, BE-9) went 15 minutes with no supervisor answering; supervisors see it on every console page (`GET /proxy/agency/floor/alerts`, AS16) |
 | `agy-station-drops-burst` | `agency_station_disconnects_total{outcome="lost"}` by `tenant_id`, 5+ in 5m, with the new-series guard: many working agents of one tenant lost their station at once and were not back 20 s later (a network, ingress or deploy problem; BE-11). A drop is counted 20 s after it; one back sooner is `outcome="returned"`, a blip, and never fires it. By tenant, the dialer's label convention: the account is in the floor's `disconnected` alerts |
-| `agy-tenant-dials-unusual` | `tenant_usage_dials_total` by `tenant_id`: the last 24 hours' increase above three times the tenant's daily mean over the seven days before, floored at 1,000 a day (so it fires from 3,000), for 15m; the firing arm carries the new-series guard. Warns (SEC130, `docs/security.md` §7) |
+| `agy-tenant-dials-unusual` | `tenant_usage_dials_total` by `tenant_id`: the last 24 hours' increase above three times the tenant's daily mean over the seven days before, floored at 1,000 a day (so it fires from 3,000), for 15m. The last 24 hours are one total with the new-series guard, and that total itself is compared (and is the stand-in, at 0, for a tenant with no week before), so a new tenant's first sample counts. Warns (SEC130, `docs/security.md` §7) |
 | `agy-tenant-talk-unusual` | `tenant_usage_talk_seconds_total`, the same comparison, floor 36,000 s (10 hours) |
 | `agy-tenant-ai-tokens-unusual` | `tenant_usage_ai_tokens_total` (both kinds), the same comparison, floor 2,000,000 tokens |
 | `agy-tenant-transcription-unusual` | `tenant_usage_transcription_seconds_total`, the same comparison, floor 36,000 s |
@@ -335,6 +335,8 @@ an OTel instrument created outside the facades.
 - groupings keep `service_name` and drop `instance`;
 - pending periods are sound, and every firing `increase()` carries the
   new-series guard (a counter's first sample is invisible to `increase()`);
+- a series read with the guard is never read again over the same window without
+  it (a comparison that drops the first sample the firing side counted);
 - an `lt` (heartbeat) rule reads an absent series as no data, never as 0;
 - uids are unique and `agy-`;
 - agency's selector only;

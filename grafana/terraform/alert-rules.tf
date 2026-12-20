@@ -718,10 +718,14 @@ locals {
     # Unusual spend: a tenant whose last 24 hours are more than three times its usual day (the
     # mean of the seven days before), and at least three times the rule's floor, so a quiet tenant
     # waking up or a brand-new one does not fire on a handful. A stolen login dialling abroad, a
-    # runaway campaign or a vendor loop shows here a day before the invoice. The first arm is the
-    # new-series guard (header) for a tenant's first day; the `and` filter is the comparison. The
-    # counters are labelled by tenant only (bounded by the tenant count). Warnings only: a planned
-    # ramp-up fires once, the day it happens.
+    # runaway campaign or a vendor loop shows here a day before the invoice. The last 24 hours are
+    # one guarded total (the new-series guard, header), and that same total is what is compared,
+    # and what stands in for a tenant with no week before (`* 0`, so the floor decides): a new
+    # tenant's first sample counts on both sides. (A bare increase() on the compared side read a new
+    # tenant first scraped at 301 emails and then flat as 0, and never fired; the validators now
+    # refuse a guarded series read again without its guard.) The counters are labelled by tenant
+    # only (bounded by the tenant count). Warnings only: a planned ramp-up fires once, the day it
+    # happens.
     #
     # No rule yet for calls to international or premium destinations: no metric counts them
     # (a destination-prefix counter, agency_destination_refused_total or
@@ -730,7 +734,7 @@ locals {
       {
         uid           = "agy-tenant-dials-unusual"
         name          = "A tenant dialled far more than its usual day"
-        expr          = "sum by (service_name, tenant_id) (((tenant_usage_dials_total{${local.agency}} unless tenant_usage_dials_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_dials_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(tenant_usage_dials_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_dials_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (increase(tenant_usage_dials_total{${local.agency}}[1d])) * 0), 1000))"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_dials_total{${local.agency}} unless tenant_usage_dials_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_dials_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_dials_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_dials_total{${local.agency}} unless tenant_usage_dials_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_dials_total{${local.agency}}[1d])) * 0), 1000)"
         op            = "gt"
         threshold     = 0
         for           = "15m"
@@ -742,7 +746,7 @@ locals {
       {
         uid           = "agy-tenant-talk-unusual"
         name          = "A tenant talked far more than its usual day"
-        expr          = "sum by (service_name, tenant_id) (((tenant_usage_talk_seconds_total{${local.agency}} unless tenant_usage_talk_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_talk_seconds_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) * 0), 36000))"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_talk_seconds_total{${local.agency}} unless tenant_usage_talk_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_talk_seconds_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_talk_seconds_total{${local.agency}} unless tenant_usage_talk_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_talk_seconds_total{${local.agency}}[1d])) * 0), 36000)"
         op            = "gt"
         threshold     = 0
         for           = "15m"
@@ -754,7 +758,7 @@ locals {
       {
         uid           = "agy-tenant-ai-tokens-unusual"
         name          = "A tenant used far more AI tokens than its usual day"
-        expr          = "sum by (service_name, tenant_id) (((tenant_usage_ai_tokens_total{${local.agency}} unless tenant_usage_ai_tokens_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_ai_tokens_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) * 0), 2000000))"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_ai_tokens_total{${local.agency}} unless tenant_usage_ai_tokens_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_ai_tokens_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_ai_tokens_total{${local.agency}} unless tenant_usage_ai_tokens_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_ai_tokens_total{${local.agency}}[1d])) * 0), 2000000)"
         op            = "gt"
         threshold     = 0
         for           = "15m"
@@ -766,7 +770,7 @@ locals {
       {
         uid           = "agy-tenant-transcription-unusual"
         name          = "A tenant transcribed far more audio than its usual day"
-        expr          = "sum by (service_name, tenant_id) (((tenant_usage_transcription_seconds_total{${local.agency}} unless tenant_usage_transcription_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_transcription_seconds_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) * 0), 36000))"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_transcription_seconds_total{${local.agency}} unless tenant_usage_transcription_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_transcription_seconds_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_transcription_seconds_total{${local.agency}} unless tenant_usage_transcription_seconds_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_transcription_seconds_total{${local.agency}}[1d])) * 0), 36000)"
         op            = "gt"
         threshold     = 0
         for           = "15m"
@@ -778,7 +782,7 @@ locals {
       {
         uid           = "agy-tenant-emails-unusual"
         name          = "A tenant sent far more email than its usual day"
-        expr          = "sum by (service_name, tenant_id) (((tenant_usage_emails_total{${local.agency}} unless tenant_usage_emails_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_emails_total{${local.agency}}[1d])) and on (service_name, tenant_id) (sum by (service_name, tenant_id) (increase(tenant_usage_emails_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_emails_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (increase(tenant_usage_emails_total{${local.agency}}[1d])) * 0), 100))"
+        expr          = "sum by (service_name, tenant_id) (((tenant_usage_emails_total{${local.agency}} unless tenant_usage_emails_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_emails_total{${local.agency}}[1d])) > 3 * clamp_min((sum by (service_name, tenant_id) (increase(tenant_usage_emails_total{${local.agency}}[7d] offset 1d)) / 7) or (sum by (service_name, tenant_id) (((tenant_usage_emails_total{${local.agency}} unless tenant_usage_emails_total{${local.agency}} offset 1d) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1d)) or increase(tenant_usage_emails_total{${local.agency}}[1d])) * 0), 100)"
         op            = "gt"
         threshold     = 0
         for           = "15m"
