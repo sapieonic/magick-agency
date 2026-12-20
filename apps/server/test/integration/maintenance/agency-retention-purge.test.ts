@@ -25,7 +25,12 @@ const cfg = vi.hoisted(() => ({
 }));
 vi.mock('../../../src/config/index.js', () => cfg);
 const bucket = vi.hoisted(() => ({ deleted: [] as string[] }));
-vi.mock('../../../src/storage/s3.js', () => ({ deleteFile: async (key: string) => { bucket.deleted.push(key); }, isStorageConfigured: () => true }));
+vi.mock('../../../src/storage/s3.js', () => ({
+  deleteFile: async (key: string) => { bucket.deleted.push(key); },
+  isStorageConfigured: () => true,
+  // The bucket holds no roster file no import names (SEC103a: customer-data-retention.test.ts).
+  listObjectPages: async function* () { /* nothing listed */ },
+}));
 const { runRetentionPurge, DELETE_OLD_CALL_STYLES_SQL, CALL_STYLE_COUNT_SQL } = await import('../../../src/maintenance/retention-purge.js');
 
 const analysis = () => JSON.stringify({ common: { overall_sentiment: { label: 'positive' }, summary: 'keep this summary' } });

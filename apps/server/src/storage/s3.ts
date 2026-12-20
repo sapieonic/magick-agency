@@ -170,6 +170,30 @@ export async function deleteByPrefix(prefix: string): Promise<number> {
   });
 }
 
+/** One object a listing returned: its key and when it was last written. */
+export interface ListedObject {
+  key: string;
+  lastModified: Date;
+}
+
+/**
+ * The current objects under a key prefix, one page (at most 1,000) at a time, in key order. Lists
+ * current versions only (`ListObjectsV2`). Needs `s3:ListBucket` (aws/terraform/iam.tf).
+ */
+export async function* listObjectPages(prefix: string): AsyncGenerator<ListedObject[]> {
+  const client = getClient();
+  let continuationToken: string | undefined;
+  do {
+    const listed = await client.send(
+      new ListObjectsV2Command({ Bucket: audioBucket, Prefix: prefix, ContinuationToken: continuationToken }),
+    );
+    yield (listed.Contents ?? [])
+      .filter((o): o is typeof o & { Key: string; LastModified: Date } => !!o.Key && o.LastModified instanceof Date)
+      .map((o) => ({ key: o.Key, lastModified: o.LastModified }));
+    continuationToken = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+  } while (continuationToken);
+}
+
 export async function getFile(key: string): Promise<Buffer> {
   return withSpan('s3.get', {
     'storage.key': key,

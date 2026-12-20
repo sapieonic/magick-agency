@@ -48,7 +48,12 @@ vi.mock('@magick-agency/db', () => ({
   getPool: () => ({ query: mocks.query }),
 }));
 
-vi.mock('../../../src/storage/s3.js', () => ({ deleteFile: mocks.deleteFile, isStorageConfigured: () => mocks.storageConfigured }));
+vi.mock('../../../src/storage/s3.js', () => ({
+  deleteFile: mocks.deleteFile,
+  isStorageConfigured: () => mocks.storageConfigured,
+  // Nothing under the roster prefix: the abandoned-uploads step (SEC103a) has nothing to read.
+  listObjectPages: async function* () { /* nothing listed */ },
+}));
 
 vi.mock('@magick-agency/db/repositories/tenant-data-retention.repository', () => ({
   tenantDataRetentionRepository: { listAll: async () => mocks.overrides },

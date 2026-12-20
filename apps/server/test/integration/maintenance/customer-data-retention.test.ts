@@ -22,13 +22,27 @@ const cfg = vi.hoisted(() => ({
   },
 }));
 vi.mock('../../../src/config/index.js', () => cfg);
-const bucket = vi.hoisted(() => ({ deleted: [] as string[], failOn: null as string | null }));
+const bucket = vi.hoisted(() => ({
+  deleted: [] as string[],
+  failOn: null as string | null,
+  /** The objects the bucket lists, by key: what the abandoned-uploads step reads (SEC103a). */
+  objects: new Map<string, Date>(),
+  listedPrefixes: [] as string[],
+}));
 vi.mock('../../../src/storage/s3.js', () => ({
   deleteFile: async (key: string) => {
     if (key === bucket.failOn) throw new Error('AccessDenied');
     bucket.deleted.push(key);
+    bucket.objects.delete(key);
   },
   isStorageConfigured: () => true,
+  // Pages of two, so the step reads more than one page.
+  listObjectPages: async function* (prefix: string) {
+    bucket.listedPrefixes.push(prefix);
+    const all = [...bucket.objects].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, lastModified]) => ({ key, lastModified }));
+    for (let i = 0; i < all.length; i += 2) yield all.slice(i, i + 2);
+  },
 }));
 const { runRetentionPurge } = await import('../../../src/maintenance/retention-purge.js');
 const { CONTACT_BATCH_SIZE } = await import('../../../src/maintenance/retention-tenant-rows.js');
@@ -98,6 +112,8 @@ beforeEach(async () => {
   cfg.config.retention.minDays = 30;
   bucket.deleted = [];
   bucket.failOn = null;
+  bucket.objects = new Map();
+  bucket.listedPrefixes = [];
 });
 afterAll(async () => { await closePool(); await closeTestPool(); });
 
@@ -328,6 +344,78 @@ describe('customer data past the retention period (SEC103)', () => {
     bucket.failOn = null;
     await runRetentionPurge();
     expect(await count('SELECT count(*)::int AS n FROM agency_ingest_jobs')).toBe(0);
+  });
+
+  it('deletes a roster file no import names once past its grace, and keeps every file an import names (SEC103a)', async () => {
+    const w = await world();
+    const other = await world();
+    const key = (tenant: string, name: string) => `agency-ingest/${tenant}/${randomUUID()}/${name}`;
+    // Uploaded, then the wizard was closed on the mapping screen: no import was ever started.
+    const abandoned = key(w.tenant, 'customers.csv');
+    const abandonedWorkbook = key(other.tenant, 'customers.xlsx.csv');
+    // Uploaded a day ago: the wizard may still be open.
+    const fresh = key(w.tenant, 'today.csv');
+    // Checked (a dry run names it), never imported: the check's row keeps it until its period.
+    const checked = key(w.tenant, 'checked.csv');
+    // Imported: the upload and its rejected and skipped rows are the import's.
+    const imported = key(w.tenant, 'imported.csv');
+    const jobFolder = `agency-ingest/${w.tenant}/${randomUUID()}`;
+    const rejected = `${jobFolder}/rejected-rows.csv`;
+    const skipped = `${jobFolder}/skipped-rows.csv`;
+    // A job's export it never named (it stopped part way): no row names it.
+    const strayExport = `agency-ingest/${w.tenant}/${randomUUID()}/rejected-rows.csv`;
+    // Another tenant's row naming the same key does not claim it for this tenant.
+    const claimedElsewhere = key(w.tenant, 'elsewhere.csv');
+    // Not in the shape the upload route mints: never touched.
+    const foreign = 'agency-ingest/legacy/customers.csv';
+    for (const k of [abandoned, abandonedWorkbook, checked, imported, rejected, skipped, strayExport, claimedElsewhere, foreign]) {
+      bucket.objects.set(k, ago(8));
+    }
+    bucket.objects.set(fresh, ago(1));
+    await insertRow('agency_ingest_jobs', { tenant_id: w.tenant, account_id: w.account, campaign_id: null, file_name: 'checked.csv',
+      phone_column: 'phone', s3_key: checked, status: 'completed', created_at: ago(8), finished_at: ago(8) });
+    await insertRow('agency_ingest_jobs', { tenant_id: w.tenant, account_id: w.account, campaign_id: w.running, file_name: 'imported.csv',
+      phone_column: 'phone', s3_key: imported, rejected_s3_key: rejected, skipped_s3_key: skipped, status: 'completed',
+      created_at: ago(8), finished_at: ago(8) });
+    await insertRow('agency_ingest_jobs', { tenant_id: other.tenant, account_id: other.account, campaign_id: other.running,
+      file_name: 'elsewhere.csv', phone_column: 'phone', s3_key: claimedElsewhere, status: 'completed', created_at: ago(8), finished_at: ago(8) });
+
+    const dry = await runRetentionPurge({ dryRun: true });
+    expect(dry.abandoned_uploads_deleted).toBe(4);
+    expect(bucket.deleted).toEqual([]);
+
+    const report = await runRetentionPurge();
+
+    expect(report.abandoned_uploads_error).toBeUndefined();
+    expect(report.abandoned_uploads_deleted).toBe(4);
+    expect(report.abandoned_uploads_failed).toBe(0);
+    expect(bucket.listedPrefixes.at(-1)).toBe('agency-ingest/');
+    expect([...bucket.deleted].sort()).toEqual([abandoned, abandonedWorkbook, strayExport, claimedElsewhere].sort());
+    expect(await count('SELECT count(*)::int AS n FROM agency_ingest_jobs')).toBe(3);
+  });
+
+  it('a tenant period shorter than the grace wins for its files; a file the bucket refuses is retried next run (SEC103a)', async () => {
+    cfg.config.retention.minDays = 1;
+    const w = await world();
+    await insertRow('tenant_data_retention', { tenant_id: w.tenant, retention_days: 2 });
+    const old = `agency-ingest/${w.tenant}/${randomUUID()}/customers.csv`;
+    const refused = `agency-ingest/${w.tenant}/${randomUUID()}/refused.csv`;
+    const inside = `agency-ingest/${w.tenant}/${randomUUID()}/inside.csv`;
+    bucket.objects.set(old, ago(3));
+    bucket.objects.set(refused, ago(3));
+    bucket.objects.set(inside, ago(1));
+    bucket.failOn = refused;
+
+    const report = await runRetentionPurge();
+
+    expect(report.abandoned_uploads_deleted).toBe(1);
+    expect(report.abandoned_uploads_failed).toBe(1);
+    expect(bucket.deleted).toEqual([old]);
+    expect([...bucket.objects.keys()].sort()).toEqual([inside, refused].sort());
+
+    bucket.failOn = null;
+    expect((await runRetentionPurge()).abandoned_uploads_deleted).toBe(1);
+    expect([...bucket.objects.keys()]).toEqual([inside]);
   });
 
   it('a dry run counts what a run would delete and changes nothing', async () => {

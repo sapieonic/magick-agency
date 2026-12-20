@@ -1676,6 +1676,10 @@ period. Before that release:
 3. Set `RETENTION_PURGE_DRY_RUN=false` and restart. The next run deletes, many short transactions;
    `retention_rows_deleted_total{source="purge"}` shows the progress.
 
+Roster files no import names (a wizard closed after the upload) go a week after they were
+uploaded, or after the tenant's period when shorter (SEC103a); the run lists `agency-ingest/` for
+them, with `s3:ListBucket`.
+
 The bucket needs `s3:DeleteObject` for the roster uploads and voicemails, and an erasure's
 voicemails also `s3:DeleteObjectVersion` and `s3:ListBucketVersions`: the erasure deletes every
 version the bucket keeps, so no copy waits out the 30-day noncurrent expiry (docs/security.md

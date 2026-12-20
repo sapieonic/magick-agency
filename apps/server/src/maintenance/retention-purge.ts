@@ -18,6 +18,7 @@ import {
   type RetentionPeriods,
 } from './retention-periods.js';
 import { purgeTenantRows } from './retention-tenant-rows.js';
+import { ABANDONED_UPLOAD_GRACE_DAYS, purgeAbandonedRosterUploads } from './retention-abandoned-uploads.js';
 
 /*
  * Retention purge for call data:
@@ -36,7 +37,9 @@ import { purgeTenantRows } from './retention-tenant-rows.js';
  *    (`voicemail_key`, `voicemail_seconds`); the spine row goes on the next run;
  *  - on the same periods, roster uploads: an import finished before the cutoff has its files
  *    (the upload, its rejected and skipped rows) deleted from the bucket, then its row (which
- *    holds a sample of rejected rows);
+ *    holds a sample of rejected rows); and a roster file no import names (a wizard closed after
+ *    the upload, an export a job never named) once it is older than a week, or the tenant's period
+ *    when shorter (`retention-abandoned-uploads.ts`, SEC103a);
  *  - audit partitions are NOT purged here: `audit/audit-partition-maintenance.ts`
  *    owns creating and dropping them, so two jobs never drop the same partitions;
  *  - the transcript step nulls `conversation_log` AND `transcript_meta` (the
@@ -161,6 +164,15 @@ export interface RetentionPurgeReport {
   /** Roster upload files that could not be deleted this run: their import rows stay for the next. */
   roster_files_failed: number;
   /**
+   * Roster files no import names, past their grace (SEC103a: an upload whose wizard was closed
+   * before an import was started, an export a job never named), deleted (that would be, in dry-run mode).
+   */
+  abandoned_uploads_deleted: number;
+  /** Such files the bucket refused this run: the next run retries them. */
+  abandoned_uploads_failed: number;
+  /** Why the abandoned-uploads step failed this run (the listing, the database), when it did. */
+  abandoned_uploads_error?: string;
+  /**
    * Agency transcripts nulled by the transcript-window step: `conversation_log` and
    * `transcript_meta` cleared on agency_calls older than
    * AGENCY_TRANSCRIPT_RETENTION_DAYS while the row (and `call_analysis`) survives
@@ -260,6 +272,8 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
     tables: {},
     roster_files_deleted: 0,
     roster_files_failed: 0,
+    abandoned_uploads_deleted: 0,
+    abandoned_uploads_failed: 0,
     agency_transcripts_nulled: 0,
     unrequested_recordings_cleared: 0,
     inbound_voicemails_deleted: 0,
@@ -399,6 +413,24 @@ export async function runRetentionPurge(opts: RetentionPurgeOptions = {}): Promi
         'Deleting roster uploads past the retention period failed — the next run carries on');
     }
     if (report.roster_files_failed > 0) stepFailed('roster_files');
+
+    // After the imports' own files: roster files no import names, past their grace (SEC103a).
+    // Its failure is its own, counted on the roster files' step.
+    if (!dryRun && !isStorageConfigured()) {
+      log.warn('No bucket is configured — roster files no import names are left for a run that can delete them');
+    } else {
+      try {
+        const swept = await purgeAbandonedRosterUploads(periods, dryRun);
+        report.abandoned_uploads_deleted = swept.deleted;
+        report.abandoned_uploads_failed = swept.failed;
+        if (swept.failed > 0) stepFailed('roster_files');
+      } catch (err: any) {
+        report.abandoned_uploads_error = err?.message ?? String(err);
+        stepFailed('roster_files');
+        log.error({ err },
+          'Deleting roster files no import names failed — the other retention steps still ran; the next run carries on');
+      }
+    }
   } catch (err: any) {
     report.error = err?.message ?? String(err);
     stepFailed('run');
@@ -831,6 +863,7 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     : report.unrequested_recordings_error || report.supervisor_messages_error || report.action_runs_error || report.integration_events_error
       || report.call_styles_error || report.coaching_plans_error || report.tenants_failed > 0
       || report.inbound_voicemails_failed > 0 || report.roster_files_failed > 0
+      || report.abandoned_uploads_failed > 0 || report.abandoned_uploads_error
       ? ':warning: Retention purge complete, one step failed'
       : report.dry_run
         ? ':mag: Retention purge — dry run'
@@ -876,6 +909,13 @@ async function postSlackSummary(report: RetentionPurgeReport, requestedBy?: stri
     `roster upload files ${report.dry_run ? 'matched' : 'deleted'}: ${report.roster_files_deleted.toLocaleString()}`,
     report.roster_files_failed > 0
       ? `roster uploads not deleted (retried next run): ${report.roster_files_failed.toLocaleString()}`
+      : null,
+    `roster files no import names, past ${ABANDONED_UPLOAD_GRACE_DAYS} days, ${report.dry_run ? 'matched' : 'deleted'}: ${report.abandoned_uploads_deleted.toLocaleString()}`,
+    report.abandoned_uploads_failed > 0
+      ? `roster files no import names not deleted (retried next run): ${report.abandoned_uploads_failed.toLocaleString()}`
+      : null,
+    report.abandoned_uploads_error
+      ? `roster files no import names step FAILED (the other steps ran; the next run carries on): ${report.abandoned_uploads_error}`
       : null,
     `talking style readings ${report.dry_run ? 'matched' : 'deleted'}: ${report.call_styles_deleted.toLocaleString()}`,
     report.call_styles_error
