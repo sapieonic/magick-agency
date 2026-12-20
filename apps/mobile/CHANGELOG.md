@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.27.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.26.0...mobile-v0.27.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** a deployment that never set AGENCY_RETENTION_DAYS now deletes customer data older than 180 days on its first purge.
+
+### Features
+
+* **console,mobile:** ringback while the agent's own power dial rings (AS25) ([#183](https://github.com/sapieonic/magick-agency/issues/183)) ([7653022](https://github.com/sapieonic/magick-agency/commit/7653022526db410fc420ab1a569b0fb8156b0018))
+* **web-ui,console,super-admin,mobile,server:** Newsprint palettes, generated app colours and Call coming on Live floor (B29, LF42) ([#181](https://github.com/sapieonic/magick-agency/issues/181)) ([b921c15](https://github.com/sapieonic/magick-agency/commit/b921c159c8001c3bc85c8f91fbcbc2eb8acf49f0))
+
+
+### Bug Fixes
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** close the 35 findings of the 2026-12-19 security audit ([#185](https://github.com/sapieonic/magick-agency/issues/185)) ([56bc8c3](https://github.com/sapieonic/magick-agency/commit/56bc8c3f3725701822932ff0bbdd92b4ab41171b))
+
 ## [0.26.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.25.0...mobile-v0.26.0) (2026-12-18)
 
 

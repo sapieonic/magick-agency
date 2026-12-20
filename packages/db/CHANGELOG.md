@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.39.0](https://github.com/sapieonic/magick-agency/compare/db-v0.38.0...db-v0.39.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** a deployment that never set AGENCY_RETENTION_DAYS now deletes customer data older than 180 days on its first purge.
+
+### Bug Fixes
+
+* **server,console,super-admin,mobile,db,contracts,aws,docker:** close the 35 findings of the 2026-12-19 security audit ([#185](https://github.com/sapieonic/magick-agency/issues/185)) ([56bc8c3](https://github.com/sapieonic/magick-agency/commit/56bc8c3f3725701822932ff0bbdd92b4ab41171b))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.43.0
+    * @magick-agency/domain bumped to 0.25.0
+    * @magick-agency/observability bumped to 0.27.0
+
 ## [0.38.0](https://github.com/sapieonic/magick-agency/compare/db-v0.37.0...db-v0.38.0) (2026-12-18)
 
 
