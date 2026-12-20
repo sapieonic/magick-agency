@@ -946,4 +946,23 @@ describe('the organisation\'s highest pause limit holds a template as it holds a
     expect(created.statusCode, created.body).toBe(201);
     expect(created.json().abandonment_ceiling_pct).toBe(10);
   });
+
+  it('a fill-in whose policy read fails with nothing cached starts at the lowest limit, never the platform\'s 10% (SEC18)', async () => {
+    // Held to 3% by a super admin, a template saved at 4% before that; then the policy cannot be read.
+    const tpl = await accountTemplate({ sections: { outcomes: OUTCOMES, safety: { abandonment_ceiling_pct: 4 } } });
+    await maxPauseLimit(3);
+    setDiallingPolicyReader({
+      forTenant: () => Promise.reject(new Error('connection reset')),
+      noteDialledCode: () => Promise.resolve(false),
+    });
+    try {
+      const res = await call(w.supA, w.a, 'GET', `/campaign-templates/effective?template_id=${tpl.id}`);
+      expect(res.statusCode, res.body).toBe(200);
+      const effective = res.json() as AgencyCampaignTemplateEffective;
+      expect(effective.config.abandonment_ceiling_pct).toBe(0.5);
+      expect(effective.notes).toContainEqual({ code: 'pause_limit_lowered', section: 'safety' });
+    } finally {
+      setDiallingPolicyReader(getDiallingPolicyService());
+    }
+  });
 });

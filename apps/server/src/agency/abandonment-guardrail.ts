@@ -6,8 +6,7 @@ import {
   type AgencyAbandonmentWindowRow,
 } from '@magick-agency/domain/abandonment-predicate';
 import { auditLogger } from '../audit/audit-logger.js';
-import { AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT } from '@magick-agency/contracts/agency';
-import { getDiallingPolicyReader } from '../seams/dialling-policy.js';
+import { maxAbandonmentPctFailClosed } from '../seams/dialling-policy.js';
 import { effectiveAbandonmentLimits } from '../dialling-policy/abandonment.js';
 
 const log = createChildLogger({ component: 'agency-abandonment-guardrail' });
@@ -212,24 +211,20 @@ export function resetAbandonmentClipLog(): void {
 }
 
 /**
- * SEC18: each row's ceiling at most its tenant's maximum (10% unless a super admin raised it), so
+ * SEC18: each row's ceiling at most its tenant's maximum (10% unless a super admin set another), so
  * a campaign set wider before SEC17, or a maximum lowered since, pauses at the maximum. The
- * maximum is read through the dialling-policy seam once per tenant in the rows; a read that
- * fails is the platform's maximum, the safe direction. Logged once per campaign and value.
+ * maximum is read through the dialling-policy seam once per tenant in the rows, failing closed
+ * (`maxAbandonmentPctFailClosed`): the last one read for the tenant, else the lowest limit, 0.5%,
+ * never the platform's 10%, which may be above the tenant's. Logged once per campaign and value.
  * Never throws (the guardrail's own rule).
  */
 export async function clipToTenantMaximum(
   rows: readonly AgencyAbandonmentWindowRow[],
 ): Promise<AgencyAbandonmentWindowRow[]> {
   const tenants = [...new Set(rows.filter((r) => r.ceiling_pct !== null).map((r) => r.tenant_id))];
-  const maxima = new Map<string, number>(await Promise.all(tenants.map(async (tenantId): Promise<[string, number]> => {
-    try {
-      return [tenantId, (await getDiallingPolicyReader().forTenant(tenantId)).maxAbandonmentCeilingPct];
-    } catch (err) {
-      log.warn({ err, tenantId }, 'Could not read the tenant\'s maximum pause limit — holding its campaigns to the platform\'s');
-      return [tenantId, AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT];
-    }
-  })));
+  const maxima = new Map<string, number>(await Promise.all(tenants.map(
+    async (tenantId): Promise<[string, number]> => [tenantId, await maxAbandonmentPctFailClosed(tenantId, 'guardrail')],
+  )));
   return rows.map((row) => {
     const max = maxima.get(row.tenant_id);
     if (row.ceiling_pct === null || max === undefined) return row;

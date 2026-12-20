@@ -12,6 +12,10 @@ import {
   DIALLING_POLICY_MAX_CALLING_CODES,
   DIALLING_POLICY_REASON_MAX,
 } from '@magick-agency/contracts/api/platform/super-admin';
+import {
+  AGENCY_ABANDONMENT_MAXIMUM_RULE,
+  isSupportedAbandonmentMaximumPct,
+} from '@magick-agency/contracts/agency';
 import { isValidCallingCeiling } from '../../agency/calling-hours.js';
 import { isListableCallingCode } from '../../dialling-policy/destinations.js';
 import {
@@ -262,8 +266,11 @@ export const updateTenantDiallingPolicySchema = z
         z.null(),
       ])
       .optional(),
+    // The range and precision the campaign controls can honour (SEC19): one rule with the form.
     max_abandonment_ceiling_pct: z
-      .union([z.number().finite().gt(0).max(100), z.null()])
+      .number({ invalid_type_error: AGENCY_ABANDONMENT_MAXIMUM_RULE })
+      .refine(isSupportedAbandonmentMaximumPct, { message: AGENCY_ABANDONMENT_MAXIMUM_RULE })
+      .nullable()
       .optional(),
     reason: z.string().trim().min(1).max(DIALLING_POLICY_REASON_MAX),
   })

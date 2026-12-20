@@ -69,8 +69,7 @@ import { getFeatureFlagService, FLAGS } from '../../feature-flags/index.js';
 import { resolveBehavioralSettings } from '../campaign-behavioral-settings.js';
 import { preflightAnalysisProfile } from '../../analysis/profile-preflight.js';
 import { UUID_RE } from '../../utils/uuid.js';
-import { getDiallingPolicyReader } from '../../seams/dialling-policy.js';
-import { platformDiallingPolicy } from '../../dialling-policy/policy.js';
+import { maxAbandonmentPctFailClosed } from '../../seams/dialling-policy.js';
 
 const log = createChildLogger({ component: 'campaign-templates' });
 
@@ -245,16 +244,13 @@ async function numbersUnavailable(
 }
 
 /**
- * SEC19d: the organisation's highest pause limit (SEC17), through the dialling-policy reader. A
- * read that fails answers the platform's, the narrower side: a fill-in is not refused for it.
+ * SEC19d: the organisation's highest pause limit (SEC17), through the dialling-policy reader,
+ * failing closed as the runtime does (SEC18, `maxAbandonmentPctFailClosed`): the last one read for
+ * the tenant, else the lowest limit, 0.5%, never the platform's 10%, which may be above the
+ * tenant's. A fill-in is not refused for it: the template's limit is lowered and noted.
  */
-async function organisationMaxPauseLimit(tenantId: string): Promise<number> {
-  try {
-    return (await getDiallingPolicyReader().forTenant(tenantId)).maxAbandonmentCeilingPct;
-  } catch (err) {
-    log.warn({ err, tenantId }, 'dialling policy read failed in a template fill-in: the platform pause limit maximum applies');
-    return platformDiallingPolicy().maxAbandonmentCeilingPct;
-  }
+function organisationMaxPauseLimit(tenantId: string): Promise<number> {
+  return maxAbandonmentPctFailClosed(tenantId, 'template_fill_in');
 }
 
 /** The server's notes (module note), applied in place to a copy of the domain's answer. */

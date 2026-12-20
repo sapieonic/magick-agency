@@ -1,5 +1,6 @@
 import {
   AGENCY_ABANDONMENT_CEILING_ADMIN_MAX_PCT,
+  AGENCY_ABANDONMENT_CEILING_MIN_PCT,
   AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT,
 } from '@magick-agency/contracts/agency';
 import { clampPercent, pct } from '../format/number';
@@ -36,7 +37,10 @@ import { clampPercent, pct } from '../format/number';
  * platform's {@link ABANDONMENT_CEILING_MAX_PCT} (10%), or what a super admin raised the tenant's
  * to (docs/security.md SEC19b; read from `GET /proxy/agency/dialling-limits` by
  * `useDiallingLimits`, and passed in as `maxPct`). Below 0.5% one abandoned call in 200 answered
- * pauses the campaign; above the maximum the server refuses the value. Above {@link ABANDONMENT_CEILING_REFERENCE_PCT} the field warns but
+ * pauses the campaign; above the maximum the server refuses the value. The maximum itself is held
+ * to the same 0.5% floor and the same 0.1 grid (`isSupportedAbandonmentMaximumPct` in the
+ * contract, which the policy `PUT` and the super-admin form judge by; SEC19), so the offered range
+ * is never empty and its top is always a value the slider, the keys and the box can land on. Above {@link ABANDONMENT_CEILING_REFERENCE_PCT} the field warns but
  * does not refuse: 3% is the limit most dropped-call rules set, and whether a
  * campaign falls under one is the account's call, not the form's.
  *
@@ -52,7 +56,8 @@ import { clampPercent, pct } from '../format/number';
 export const DEFAULT_ABANDONMENT_CEILING_PCT = AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT;
 /** The common regulatory dropped-call limit. Above it the field warns. */
 export const ABANDONMENT_CEILING_REFERENCE_PCT = 3;
-export const ABANDONMENT_CEILING_MIN_PCT = 0.5;
+/** The contract's floor: the lowest a campaign's limit is offered, and a tenant's maximum may be (SEC19). */
+export const ABANDONMENT_CEILING_MIN_PCT = AGENCY_ABANDONMENT_CEILING_MIN_PCT;
 /**
  * SEC17: the platform's maximum an account admin may set, from the contract. The default of every
  * `maxPct` below: a tenant a super admin raised passes its own (SEC19b).
@@ -231,10 +236,12 @@ export function ceilingAfterKey(valuePct: number, key: string, maxPct: number = 
  * `maxPct`: the organisation's maximum (SEC19b), the platform's 10% unless a super admin raised it.
  */
 export function abandonmentCeilingError(valuePct: number, maxPct: number = ABANDONMENT_CEILING_MAX_PCT): string | null {
+  // An organisation held to the floor itself (0.5%, the lowest maximum SEC19 allows) has one value.
+  const only = maxPct === ABANDONMENT_CEILING_MIN_PCT;
   const range = `${pct(ABANDONMENT_CEILING_MIN_PCT)} and ${ceilingPctText(maxPct)}`;
-  if (!Number.isFinite(valuePct)) return `Enter a limit between ${range}.`;
+  if (!Number.isFinite(valuePct)) return only ? `Enter ${ceilingPctText(maxPct)}.` : `Enter a limit between ${range}.`;
   if (valuePct < ABANDONMENT_CEILING_MIN_PCT || valuePct > maxPct) {
-    return `Set the limit between ${range}.`;
+    return only ? `Set the limit to ${ceilingPctText(maxPct)}, your organisation’s highest.` : `Set the limit between ${range}.`;
   }
   // Compared on the 0.1 grid with a tolerance: 2.3 is not exactly representable.
   if (Math.abs(round1(valuePct) - valuePct) > 1e-9) return 'Use at most one decimal place, like 3.5.';

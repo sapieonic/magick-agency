@@ -5,6 +5,10 @@ import {
   type SuperAdminTenantDiallingPolicy,
   type UpdateTenantDiallingPolicyBody,
 } from '@magick-agency/contracts/api/platform/super-admin';
+import {
+  AGENCY_ABANDONMENT_MAXIMUM_RULE,
+  isSupportedAbandonmentMaximumPct,
+} from '@magick-agency/contracts/agency';
 
 /**
  * The Dialling tab's form (docs/security.md SEC19), pure so its rules are tested without a page.
@@ -114,9 +118,10 @@ export function bodyFromForm(
   if (!form.maxOwn) {
     if (overrides.max_abandonment_ceiling_pct !== null) change.max_abandonment_ceiling_pct = null;
   } else {
+    // The server's own rule (SEC19): the range and precision the campaign controls can honour.
     const pct = Number(form.maxPct.trim());
-    if (form.maxPct.trim() === '' || !Number.isFinite(pct) || pct <= 0 || pct > 100) {
-      return { problem: 'The highest pause limit must be a number above 0 and at most 100.' };
+    if (form.maxPct.trim() === '' || !isSupportedAbandonmentMaximumPct(pct)) {
+      return { problem: AGENCY_ABANDONMENT_MAXIMUM_RULE };
     }
     if (overrides.max_abandonment_ceiling_pct !== pct) change.max_abandonment_ceiling_pct = pct;
   }

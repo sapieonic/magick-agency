@@ -1,6 +1,10 @@
 import { useCallback, useState } from 'react';
 import { PhoneOutgoing } from 'lucide-react';
 import type { SuperAdminTenantDiallingPolicy } from '@magick-agency/contracts/api/platform/super-admin';
+import {
+  AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT,
+  AGENCY_ABANDONMENT_CEILING_MIN_PCT,
+} from '@magick-agency/contracts/agency';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
@@ -159,12 +163,12 @@ function DiallingPolicyForm({ tenantId, policy, onSaved }: {
         </label>
         {form.maxOwn && (
           <label className={styles.inline}>
-            <input type="number" min={0.1} max={100} step={0.1} value={form.maxPct} onChange={(e) => set({ maxPct: e.target.value })} aria-label="Highest pause limit, percent" />
+            <input type="number" min={AGENCY_ABANDONMENT_CEILING_MIN_PCT} max={AGENCY_ABANDONMENT_CEILING_COLUMN_MAX_PCT} step={0.1} value={form.maxPct} onChange={(e) => set({ maxPct: e.target.value })} aria-label="Highest pause limit, percent" />
             %
           </label>
         )}
         <p className={pageStyles.hint}>
-          The most an account admin may set a campaign’s abandoned-call pause limit to. Campaigns set higher run at this.
+          The most an account admin may set a campaign’s abandoned-call pause limit to, from 0.5% to 100% in steps of 0.1. Campaigns set higher run at this.
         </p>
       </fieldset>
 

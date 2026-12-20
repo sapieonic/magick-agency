@@ -280,6 +280,25 @@ describe('super-admin dialling policy (integration)', () => {
     expect(await auditRows()).toEqual([]);
   });
 
+  it('holds the highest pause limit to what the campaign controls can honour: 0.5% to 100%, in tenths', async () => {
+    // A 0.4% maximum left New campaign with no value it could save (the controls start at 0.5%),
+    // and 7.25% could not be reached by a slider in tenths. Refused with the form's own sentence.
+    for (const pct of [0.4, 0.1, 7.25, 100.5, '5']) {
+      const res = await put(tenantId, { max_abandonment_ceiling_pct: pct, reason: 'r' });
+      expect(res.statusCode, String(pct)).toBe(400);
+      expect(res.json().details[0].path, String(pct)).toEqual(['max_abandonment_ceiling_pct']);
+      expect(res.json().details[0].message, String(pct)).toBe(
+        'The highest pause limit must be between 0.5% and 100%, with at most one decimal place, like 7.5.',
+      );
+    }
+    expect((await getTestPool().query(`SELECT 1 FROM tenant_dialling_policy`)).rowCount).toBe(0);
+    for (const pct of [0.5, 7.5, 100]) {
+      const res = await put(tenantId, { max_abandonment_ceiling_pct: pct, reason: 'r' });
+      expect(res.statusCode, String(pct)).toBe(200);
+      expect(res.json().effective.max_abandonment_ceiling_pct).toBe(pct);
+    }
+  });
+
   it('answers 404 for a non-uuid, unknown or deleted tenant', async () => {
     const deletedId = (await insertTenant()).id;
     await getTestPool().query(`UPDATE tenants SET status = 'deleted' WHERE id = $1`, [deletedId]);

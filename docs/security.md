@@ -262,14 +262,26 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`calling-hours.ts`, `CallingWindow.ceiling`). A wider stored window is simply clipped; no
   migration changes one. `nextWindowOpen` finds the next opening of both. The soft phone's
   `outside_calling_hours` refusal now carries `ceiling`, `limit` (`window` or `ceiling`) and
-  `overridable`. Supersedes SP2's "the campaign's window" for every caller.
+  `overridable`. Supersedes SP2's "the campaign's window" for every caller. Insights' paused
+  headline counts "callbacks due before closing" up to the earlier of the window's end and the
+  ceiling's (`computeSummary` passes the tenant's ceiling to `windowEndToday`, read with
+  `callingCeilingForDisplay`, 8 AM–7 PM when it cannot be read); before this it passed the window
+  alone and counted a 7:30 PM callback as due before an 8 PM window closed under a 7 PM ceiling.
+  _Tests:_ `test/integration/api/agency-insights.test.ts` ("paused: callbacks due before closing
+  stop at the tenant's calling ceiling …").
 - **SEC12. Where it is enforced.** At each dial path's pre-dial gate (`pre-dial-gates.ts`, the
   soft phone's `manual-predial.ts`), and again at the one chokepoint every outbound leg passes,
   `placeOutboundLeg` in the bridge (`admitOutboundLeg`, seam `seams/dialling-policy.ts`), which
   refuses a leg outside the ceiling (`outside_calling_ceiling`, 409) or to a refused destination
   (`destination_not_allowed`, 403) whatever path reached it. The tenant's policy is read through
   the seam, cached 30 s (`DiallingPolicyService`); a read that fails with nothing cached places no
-  call (pacing records `dialling_policy_unavailable`, the soft phone answers `dial_failed`).
+  call (pacing records `dialling_policy_unavailable`, the soft phone answers `dial_failed`). A
+  super admin's save drops the cached entry, and nothing in flight puts the replaced policy back:
+  a read that started before the drop answers its caller but is not cached, and a first-country
+  write (SEC16) that returns after it adds its code to the entry cached then, never restoring the
+  one it read before (a per-tenant generation the drop bumps). Before this a late write could
+  reinstate the old policy for up to 30 s, refusing a country just allowed. _Tests:_
+  `test/unit/dialling-policy/dialling-policy-service.test.ts`.
 - **SEC13. Untagged calls and the override.** An untagged soft-phone call is judged by the
   account's own calling window (`agency_call_settings.calling_window_*`, `calling_days`,
   `default_timezone`; `0108_account_calling_window.sql` defaults it to all day, every day, so the ceiling alone
@@ -307,16 +319,37 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   database CHECK is added, so existing rows are untouched.
 - **SEC18. The pause limit a campaign runs at.** At run time a campaign's pause limit is the lower
   of its own and its tenant's maximum: the abandonment guardrail pauses at it (logged once per
-  campaign when it clips; a maximum that cannot be read is the platform's), and the predictive
-  brake keeps its target under it (a target no longer below the clipped limit runs at two thirds
-  of it). Campaign screens still show the stored value.
+  campaign when it clips), and the predictive brake keeps its target under it (a target no longer
+  below the clipped limit runs at two thirds of it). Campaign screens still show the stored value.
+  A maximum that cannot be read fails closed, one rule for the guardrail, the brake and New
+  campaign's fill-in (SEC19d) (`maxAbandonmentPctFailClosed`, `seams/dialling-policy.ts`): the last
+  one read for the tenant (the reader keeps it however old), else the lowest limit, 0.5%
+  (`AGENCY_ABANDONMENT_CEILING_MIN_PCT`), counted on
+  `dialling_abandonment_max_unread_total{site}` (`guardrail`, `pacing_brake`, `template_fill_in`)
+  and logged once a minute per tenant and site. Never the platform's 10%: a super admin may have
+  held the tenant lower, and a database blip would have let its campaigns abandon up to twice what
+  it was allowed. While nothing is cached the guardrail may pause a campaign over 0.5% (its audit
+  row names `ceiling_pct: 0.5`), and pacing dials nothing anyway (SEC12); a supervisor resumes it
+  once the read recovers. _Tests:_ `test/unit/agency/abandonment-tenant-maximum.test.ts`,
+  `test/unit/agency/pacing-engine-predictive.test.ts` ("a tenant maximum that cannot be read …"),
+  `test/integration/api/campaign-templates-routes.test.ts` ("a fill-in whose policy read fails …").
 - **SEC19. The super admin's controls.** `GET` and `PUT /super-admin/tenants/:id/dialling-policy`
   and the tenant page's Dialling tab read and change a tenant's ceiling, countries and maximum
   pause limit. Each value is the platform's or the tenant's own (`null` puts it back). A change
   needs a reason and is audited (`update_dialling_policy`, the values before and after). The
   routes are not tenant-scoped requests, so the tenant-access request gate does not apply, as for
   the Access tab. The policy is stored in `tenant_dialling_policy` (`0107_tenant_dialling_policy.sql`); the cache in
-  the serving process is dropped at once, any other within 30 s.
+  the serving process is dropped at once, any other within 30 s. A maximum pause limit is held to
+  what the campaign controls can honour: 0.5% to 100%, at most one decimal place
+  (`isSupportedAbandonmentMaximumPct` and its sentence `AGENCY_ABANDONMENT_MAXIMUM_RULE` in the
+  contract; the console's floor is the same `AGENCY_ABANDONMENT_CEILING_MIN_PCT`). The `PUT` refuses
+  anything else 400 on `max_abandonment_ceiling_pct` with that sentence, and the Dialling tab's form
+  says the same before sending. Before this the `PUT` took any value above 0: a tenant given 0.4%
+  had no value New campaign could save (its controls start at 0.5%), and one given 7.25% could not
+  be reached in tenths. _Tests:_ `test/integration/api/super-admin-dialling-policy.test.ts` ("holds
+  the highest pause limit …"), contracts `test/abandonment-maximum.test.ts`, super-admin
+  `SATenantDiallingTab.test.tsx`, console `abandonmentCeiling.test.ts` and
+  `CampaignBuilderPage.config.test.tsx` (an organisation held to 0.5% saves a campaign).
 
 - **SEC19a. A tenant's ceiling may be wider than the platform's, up to an absolute bound.**
   Ruling SEC-B as Manas gave it: 8 AM–7 PM is the default; a super admin may set a different
@@ -406,7 +439,8 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   it after the template was saved) to that highest and notes `pause_limit_lowered` ("The
   template's pause limit is higher than your organisation now allows, so this campaign starts at
   your organisation's highest."), so the campaign it fills in saves. A fill-in whose policy read
-  fails uses the platform's highest, the narrower side. _Where:_
+  fails is held as the runtime is (SEC18): the last maximum read, else 0.5%, never the platform's
+  10%. _Where:_
   `proxy-agency-campaign-templates/validate.ts` (`sectionConfigIssues`' `limits`), `write.ts`,
   `agency/campaign-templates/resolve-effective.ts` (`withServerNotes`), the note code in
   `packages/contracts/src/agency/campaign-template-sections.ts`, console `templateCopy.ts`

@@ -665,7 +665,11 @@ engine ask only through `DiallingPolicyReader`:
 one is registered the default reads the platform's defaults alone. `callingCeilingForDisplay`
 answers a ceiling for a read that must not fail (the queue, the stats, a callback's time, My
 contacts' queue fallback), falling back to `AGENCY_PLATFORM_CALLING_CEILING` only when the
-tenant's cannot be read (a tenant's own may be wider, up to 8 AM–9 PM, SEC19a). The seam also re-exports `admitOutboundLeg`,
+tenant's cannot be read (a tenant's own may be wider, up to 8 AM–9 PM, SEC19a).
+`maxAbandonmentPctFailClosed(tenantId, site)` answers the tenant's highest pause limit for the
+guardrail, the predictive brake and New campaign's fill-in, failing closed to 0.5% when it cannot
+be read and nothing is cached (SEC18; counted on `dialling_abandonment_max_unread_total{site}`).
+The seam also re-exports `admitOutboundLeg`,
 the bridge's check: the first statement after the tenant-access guard in
 `core/webrtc-bridge-manager.ts` `placeOutboundLeg` (SEC12).
 

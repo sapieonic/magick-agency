@@ -30,6 +30,8 @@ const mocks = vi.hoisted(() => ({
   trackConfigSaved: vi.fn(),
   useCallAnalysisProfiles: vi.fn(),
   applyStaffing: vi.fn(),
+  // The organisation's limits (SEC19b): the platform's unless a test sets its own.
+  maxAbandonmentCeilingPct: null as number | null,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -37,6 +39,15 @@ vi.mock('../../analytics/events', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../analytics/events')>()),
   trackAgencyCampaignConfigSaved: mocks.trackConfigSaved,
 }));
+vi.mock('../../contexts/DiallingLimitsContext', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../contexts/DiallingLimitsContext')>();
+  return {
+    ...actual,
+    useDiallingLimits: () => (mocks.maxAbandonmentCeilingPct === null
+      ? actual.PLATFORM_DIALLING_LIMITS
+      : { ...actual.PLATFORM_DIALLING_LIMITS, maxAbandonmentCeilingPct: mocks.maxAbandonmentCeilingPct, loaded: true }),
+  };
+});
 vi.mock('../../contexts/GovernanceContext', () => ({
   useGovernance: () => ({ isEnabled: mocks.isCapabilityEnabled, map: {}, loading: false, refresh: vi.fn() }),
 }));
@@ -120,6 +131,7 @@ beforeEach(() => {
   mocks.createAgencyCampaign.mockResolvedValue({ id: 'camp-1', name: 'Collections', status: 'draft' });
   mocks.updateAgencyCampaign.mockResolvedValue({ id: 'camp-1', name: 'Collections', status: 'draft' });
   mocks.applyStaffing.mockResolvedValue(applied());
+  mocks.maxAbandonmentCeilingPct = null;
 });
 
 afterEach(() => {
@@ -373,6 +385,25 @@ describe('the abandonment limit (Agents & timing › Advanced)', () => {
     expect(screen.getByTestId('config-block')).toBeTruthy();
     expect(saveDraftButton().disabled).toBe(true);
     expect(mocks.updateAgencyCampaign).not.toHaveBeenCalled();
+  });
+
+  it('an organisation held to the lowest maximum a super admin may set (0.5%) can still save a campaign', async () => {
+    // The policy PUT once took 0.4%, below the 0.5% the controls start at: no value passed the
+    // field's check and Save never enabled. The contract's rule (SEC19) now starts the maximum at
+    // the controls' own floor, so the lowest an organisation can be given is one they can reach.
+    mocks.maxAbandonmentCeilingPct = 0.5;
+    await openAgents({ advanced: true });
+    // The 3% default is over the organisation's highest: a finding, saying the one value it takes.
+    expect(screen.getByText('Set the limit to 0.5%, your organisation’s highest.')).toBeTruthy();
+    expect(saveDraftButton().disabled).toBe(true);
+
+    fireEvent.keyDown(slider(), { key: 'Home' });
+    expect(slider().getAttribute('aria-valuenow')).toBe('0.5');
+    expect(screen.queryByText('Set the limit to 0.5%, your organisation’s highest.')).toBeNull();
+    expect(saveDraftButton().disabled).toBe(false);
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sent().abandonment_ceiling_pct).toBe(0.5);
   });
 
   it('lands a server refusal on the field, on Agents & timing with Advanced open', async () => {

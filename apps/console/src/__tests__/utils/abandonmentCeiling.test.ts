@@ -25,7 +25,7 @@ import {
   rateAboveCeiling,
   rateOverCeilingText,
 } from '../../utils/agency/abandonmentCeiling';
-import { AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT } from '@magick-agency/contracts/agency';
+import { AGENCY_DEFAULT_ABANDONMENT_CEILING_PCT, isSupportedAbandonmentMaximumPct } from '@magick-agency/contracts/agency';
 
 /**
  * The abandonment ceiling's rules, pure. The drag, the slider's keys and the
@@ -361,6 +361,26 @@ describe('a raised organisation maximum (docs/security.md SEC19b)', () => {
     expect(ceilingAfterKey(3, 'End', 20)).toBe(20);
     expect(ceilingAfterKey(25, 'ArrowDown', 20)).toBe(20);
     expect(ceilingSliderBounds(3, 20)).toEqual({ min: ABANDONMENT_CEILING_MIN_PCT, max: 20 });
+  });
+
+  it('every maximum a tenant may be given (the contract\'s rule, SEC19) leaves both ends of the range savable', () => {
+    // A 0.4% maximum once passed the policy PUT and left no value New campaign could save.
+    const maxima = [0.5, 0.6, 1, 2.3, 7.5, 10, 12.4, 15, 99.9, 100];
+    for (const max of maxima) {
+      expect(isSupportedAbandonmentMaximumPct(max), String(max)).toBe(true);
+      for (const key of ['Home', 'End']) {
+        const landed = ceilingAfterKey(clampCeiling(DEFAULT_ABANDONMENT_CEILING_PCT, max), key, max)!;
+        expect(abandonmentCeilingError(landed, max), `${key} at ${max}`).toBeNull();
+      }
+      expect(abandonmentCeilingError(clampCeiling(DEFAULT_ABANDONMENT_CEILING_PCT, max), max), String(max)).toBeNull();
+      expect(abandonmentCeilingError(ceilingFromTrackFraction(1, max), max), String(max)).toBeNull();
+    }
+    // At the floor the range is one value, and the finding says so.
+    expect(abandonmentCeilingError(3, 0.5)).toBe('Set the limit to 0.5%, your organisation’s highest.');
+    expect(abandonmentCeilingError(Number.NaN, 0.5)).toBe('Enter 0.5%.');
+    expect(abandonmentCeilingError(0.5, 0.5)).toBeNull();
+    expect(isSupportedAbandonmentMaximumPct(0.4)).toBe(false);
+    expect(isSupportedAbandonmentMaximumPct(7.25)).toBe(false);
   });
 
   it('checks a new value against the maximum, and still takes the stored one as loaded', () => {
