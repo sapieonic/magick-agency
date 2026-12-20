@@ -34,7 +34,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: magick-agency-redis
     ports:
       # Loopback only (SEC127): the dev Redis has no password.

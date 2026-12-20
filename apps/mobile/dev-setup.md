@@ -13,7 +13,7 @@ and [`docs/mobile.md`](../../docs/mobile.md).
 | Android SDK | platform-tools, platform 37, and an emulator image or a phone | The app compiles against API 37; minSdk is 28 (Android 9) |
 | Xcode (macOS only) | Xcode 16.3 or newer, with an iOS 16+ simulator | The iOS app; deployment target 16.0 |
 | CocoaPods (macOS only) | any recent | Usually not needed: the plugins resolve through Swift Package Manager. Flutter asks for CocoaPods if a plugin needs it |
-| Node 22, pnpm 10, Docker | as in the root [`README.md`](../../README.md) | The local server the app talks to |
+| Node 24, pnpm 10, Docker | as in the root [`README.md`](../../README.md) | The local server the app talks to |
 
 Disk and memory: about 15 GB for the SDKs and caches. Gradle is given an 8 GB heap
 (`android/gradle.properties`); on a machine with less than 16 GB RAM, lower `-Xmx8G` locally

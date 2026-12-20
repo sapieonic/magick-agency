@@ -58,7 +58,7 @@ jobs:
           fetch-depth: 0 # the diff is against the merge base with the target branch
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
       - name: Pick the scope
         id: scope
         env:
@@ -92,7 +92,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       # Real decoders for apps/server/test/unit/audio/decode.test.ts, which fails
       # (rather than skips) under CI when they are missing.
@@ -220,7 +220,7 @@ jobs:
           --health-cmd "pg_isready -U magick_agency -d magick_agency_test"
           --health-interval 2s --health-timeout 5s --health-retries 20
       redis:
-        image: redis:7-alpine
+        image: redis:8-alpine
         ports: ['6383:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 10
@@ -241,7 +241,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       # Real decoders for the server's recording uploads
       # (test/integration/api/inbound-clips-routes.test.ts decodes a real WAV).

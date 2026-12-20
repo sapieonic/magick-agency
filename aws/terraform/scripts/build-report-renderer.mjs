@@ -23,7 +23,7 @@ function fail(message) {
 
 function run(cwd, args) {
   const result = spawnSync('pnpm', args, { cwd, stdio: ['ignore', 2, 2], shell: process.platform === 'win32' });
-  if (result.error) fail(`could not run pnpm (${result.error.message}): install Node 22 and pnpm 10 (corepack enable)`);
+  if (result.error) fail(`could not run pnpm (${result.error.message}): install Node 24 and pnpm 10 (corepack enable)`);
   if (result.status !== 0) fail(`pnpm ${args.join(' ')} exited ${result.status}`);
 }
 

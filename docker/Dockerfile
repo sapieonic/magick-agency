@@ -8,7 +8,7 @@
 # audio decoders, the bundle, those node_modules and the migrations. No metrics
 # port is exposed (no metrics endpoint; docs/status.md "Not built").
 #
-# Node: `node:22-slim`, pinned by digest (SEC127, docs/security.md §7) so a rebuild gets
+# Node: `node:24-slim` (the LTS line; .nvmrc and CI run the same major), pinned by digest (SEC127, docs/security.md §7) so a rebuild gets
 # the same base until the pin is moved on purpose: Dependabot (.github/dependabot.yml) proposes
 # the new digest weekly. dist/migrate.js loads node-pg-migrate (ESM-only) from a CJS bundle
 # through require(esm), on by default from 22.12.
@@ -30,7 +30,7 @@
 #      Docker's default grace is 10s.
 
 # ── Stage 1: Build backend ───────────────────────────────────────────
-FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS api-builder
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS api-builder
 WORKDIR /repo
 RUN corepack enable
 # Manifests first, so the dependency layer is cached until a lockfile or
@@ -62,7 +62,7 @@ RUN pnpm --filter @magick-agency/server build
 RUN pnpm --filter @magick-agency/server deploy --prod --legacy /out
 
 # ── Stage 2: Production runtime ──────────────────────────────────────
-FROM node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 WORKDIR /app
 # mpg123 + sndfile-programs are the CLI packages, and that is load-bearing: the
 # library-only packages (libmpg123-0 / libsndfile1) ship no binaries and are

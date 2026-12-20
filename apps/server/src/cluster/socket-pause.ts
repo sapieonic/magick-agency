@@ -21,7 +21,7 @@
  * Without it the primary does not fork media workers at all and serves every socket
  * itself, as a single process does; per-socket handoff is never attempted without it.
  * `test/unit/cluster/socket-pause.test.ts` pins the internal against the running Node,
- * so an upgrade that changes it fails loudly there. Known good: Node 22 (`.nvmrc`).
+ * so an upgrade that changes it fails loudly there. Known good: Node 22 and 24 (`.nvmrc`).
  */
 import net from 'node:net';
 

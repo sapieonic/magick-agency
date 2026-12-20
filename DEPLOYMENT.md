@@ -64,7 +64,7 @@ Collect these first. Some of them take days to arrive.
 | Optional: Grafana Cloud OTLP endpoint and token | Metrics, traces, alerts | `OTEL_*`, [`grafana/README.md`](grafana/README.md) |
 
 Tools on your laptop: `git`, `ssh`, the AWS CLI or console access, and Terraform 1.10+ (for the S3
-bucket and, optionally, the VM and the reports renderer; with reports, also Node 22 and pnpm 10,
+bucket and, optionally, the VM and the reports renderer; with reports, also Node 24 and pnpm 10,
 because the plan builds the renderer). You do not need Node or pnpm on the server; Docker builds
 everything.
 
@@ -1350,6 +1350,10 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   server's own role (6.1), which can only read the tables granted to it.
 - Redis holds leases and call tokens, not business data. Its volume (`redisdata`) matters across
   restarts during live calls; it does not need backups.
+- A release that moves Redis up a major (7 to 8) carries the volume across: the new Redis loads the
+  old one's AOF on its first start. It does not go back: Redis 7 refuses the files Redis 8 writes
+  ("Can't handle RDB format version"). To roll back across that move, stop Redis between calls,
+  remove the `redisdata` volume, and start the older image empty.
 - Disk: after each deploy, clear old images and build cache, which otherwise fill a 20 GB disk in a
   few releases:
 
