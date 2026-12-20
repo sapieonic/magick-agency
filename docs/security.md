@@ -449,7 +449,7 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
 - **SEC22. Sign out of all devices.** `POST /auth/sign-out-everywhere`: anyone signed in, for
   themselves (not tenant-scoped). `POST /users/:id/sign-out-everywhere`: an admin, for a person
   they manage, with Remove's permission (`user.remove`) and reach (a seat of theirs in the caller's
-  reach, every one of them below the caller; not oneself). Both answer `{ signed_out_at }`, or 503
+  reach, every one of them below the caller; not oneself), and no seat outside it (SEC22a). Both answer `{ signed_out_at }`, or 503
   `cache_invalidation_failed` when the cached user row could not be dropped (re-sending records a
   later instant). The admin's is audited (`user.signed_out_everywhere`) and is on the tenant-access
   write allow-list: it takes access away and writes no organisation data, and a departing
@@ -458,6 +458,27 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   seats and signs in again. Where: `auth.routes.ts`, `user.routes.ts`,
   `tenant-access/write-allow-list.ts`, `apps/console/src/components/layout/ProfileMenu.tsx`,
   `apps/console/src/pages/team/TeamPage.tsx`.
+- **SEC22a. An admin signs out only a person whose every seat they manage.** A sign-out sets the
+  person's `users.sessions_revoked_at`, which ends their sign-ins in every organisation, so Remove's
+  reach was not enough: an admin who outranked a person's seat in one organisation could keep that
+  person signed out of another where they are the owner, again and again. `POST
+  /users/:id/sign-out-everywhere` now also refuses, 403 `seats_outside_reach`
+  (`SIGN_OUT_SEATS_OUTSIDE_REACH`), when the person holds an active seat in another organisation
+  or, for an account-scoped caller, in this organisation outside the caller's account (an
+  organisation-wide seat included): "This person also works in an organisation or account that
+  you do not manage, so you cannot sign them out of all devices. They can sign themselves out of
+  all devices from their profile menu." The check runs in the revocation's transaction
+  (`membershipRepository.hasActiveSeatOutside`); a removed seat does not count. The Team page says
+  the same with the member's name, and its confirmation no longer says "in every organisation".
+  Unchanged: the self-service route, and Remove, a super-admin's removal and an access save, which
+  already end sign-ins only when the person is left with no active seat anywhere
+  (`revokeSignInsIfSeatless`, SEC21, SEC33); deactivating the user row (`userRepository.update`) is
+  called by no route with a status. The agent app does not offer signing another person out. There
+  is no super-admin route to sign a person out of all devices. Where: `user.routes.ts`,
+  `packages/db/src/repositories/membership.repository.ts`,
+  `packages/contracts/src/api/platform/auth.ts`, `apps/console/src/pages/team/TeamPage.tsx`. Tests:
+  `test/unit/api/routes/user.routes.test.ts`, `test/integration/api/user.routes.test.ts`,
+  `apps/console/src/__tests__/pages/TeamPage.removeAndSignOut.test.tsx`.
 - **SEC23. The revocation rule.** A sign-in is refused when its token's `auth_time` (whole seconds,
   unmoved by token refreshes) is at or before `sessions_revoked_at` floored to the second, or when
   the token has no `auth_time` and a revocation is recorded. Refused 401
@@ -625,13 +646,9 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
     `platformAuditLogger.logInTransaction` in the revocation's own transaction (a critical action,
     SEC104): a row that cannot be written answers 500 and nothing is revoked or ended. It is filed
     in the caller's organisation and names it again in `details` with the caller's account
-    (`actor_tenant_id`, `actor_account_id`, null for an organisation-wide seat), since the sign-out
-    reaches the person's other organisations too.
-  - _Known limits._ Who may sign whom out is unchanged (SEC22): an admin of one organisation signs
-    a person out of every organisation they work in, stations and listens included, and the other
-    organisations' admins see no row of their own (the person sees the sign-in page). A nuisance,
-    not a breach: the person signs in again and keeps every seat. Whether that reach should be
-    narrowed is for Manas. A failed notification is caught by the presence renewal (about every
+    (`actor_tenant_id`, `actor_account_id`, null for an organisation-wide seat).
+  - _Known limits._ An admin may sign out only a person whose every seat they manage (SEC22a), so
+    the sign-out no longer reaches another organisation. A failed notification is caught by the presence renewal (about every
     10 s) and the listens' periodic re-check.
 
   Where: `apps/server/src/rbac/membership-changed.ts` (`signInsRevoked`),

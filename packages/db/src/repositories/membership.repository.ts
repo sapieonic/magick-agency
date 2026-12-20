@@ -510,6 +510,26 @@ export class MembershipRepository {
     return result.rows;
   }
 
+  /**
+   * Whether the person holds an active seat outside a caller's reach (SEC22a): in another
+   * organisation, or, when `accountId` is set (an account-scoped caller), in this organisation
+   * outside that account (an organisation-wide seat included). `client` joins the caller's
+   * transaction.
+   */
+  async hasActiveSeatOutside(
+    userId: string, tenantId: string, accountId: string | null, client?: Pick<PoolClient, 'query'>,
+  ): Promise<boolean> {
+    const result = await (client ?? getPool()).query<{ outside: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM memberships
+          WHERE user_id = $1 AND status = 'active'
+            AND (tenant_id <> $2::uuid OR ($3::uuid IS NOT NULL AND account_id IS DISTINCT FROM $3::uuid))
+       ) AS outside`,
+      [userId, tenantId, accountId],
+    );
+    return result.rows[0]?.outside ?? false;
+  }
+
   async findAllByUserId(userId: string): Promise<MembershipRecord[]> {
     const pool = getPool();
     const result = await pool.query<MembershipRecord>(

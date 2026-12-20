@@ -32,6 +32,7 @@ vi.mock('../../api/users', () => ({
 vi.mock('../../analytics/events', () => ({ trackSetupEvent: vi.fn() }));
 
 import TeamPage, { removalConsequence } from '../../pages/team/TeamPage';
+import { ApiError } from '../../api/client';
 
 function member(): TenantMember {
   return {
@@ -153,6 +154,24 @@ describe('TeamPage — Sign out of all devices (SEC22)', () => {
     expect(alert.textContent).toContain('Could not sign Priya out');
     expect(mocks.signOutMemberEverywhere).toHaveBeenCalledWith('tenant-1', 'user-1', 'acc-north');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('says plainly why when the member also works somewhere the admin does not manage (SEC22a)', async () => {
+    mocks.signOutMemberEverywhere.mockRejectedValue(new ApiError(403, {
+      error: 'Forbidden',
+      code: 'seats_outside_reach',
+      message: 'This person also works in an organisation or account that you do not manage, so you cannot sign them out of all devices.',
+    }));
+    renderAs({ role: 'tenant_admin', organisationRole: 'tenant_admin' });
+    openItem(/Sign out of all devices/i);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign out' }));
+
+    const alert = await screen.findByTestId('team-action-error');
+    expect(alert.textContent).toBe(
+      'You cannot sign Priya out of all devices: they also work in an organisation or account that you do not manage. '
+        + 'They can sign themselves out of all devices from their profile menu.',
+    );
+    expect(screen.queryByTestId('team-notice')).toBeNull();
   });
 
   it('is not offered without the permission to remove', () => {

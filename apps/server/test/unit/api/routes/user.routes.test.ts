@@ -43,6 +43,8 @@ const mocks = vi.hoisted(() => ({
     revokeSeatsGuardingLastOwner: vi.fn(),
     // SEC34: the organisations a signed-out person holds a seat in, for the subscribers.
     findAllByUserId: vi.fn(async (_userId: string): Promise<unknown[]> => []),
+    // SEC22a: whether the person holds a seat the caller does not manage.
+    hasActiveSeatOutside: vi.fn(async (_userId: string, _tenantId: string, _accountId: string | null, _client?: unknown) => false),
   },
   userRepository: {
     findByProvenEmail: vi.fn(),
@@ -1251,7 +1253,6 @@ describe('user.routes — DELETE /:id/membership removes every seat in reach (SE
 /** SEC22: an admin signs a person they manage out of every device. */
 describe('user.routes — POST /:id/sign-out-everywhere (SEC22)', () => {
   const REVOKED_AT = new Date('2026-12-01T10:00:00.000Z');
-  const OTHER_TENANT_FOR_SIGN_OUT = '99999999-9999-4999-8999-999999999999';
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -1259,6 +1260,7 @@ describe('user.routes — POST /:id/sign-out-everywhere (SEC22)', () => {
     mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([targetMembership('agent')]);
     mocks.userRepository.revokeSessions.mockResolvedValue({ id: TARGET_USER, firebase_uid: 'fb-target', sessions_revoked_at: REVOKED_AT });
     mocks.membershipRepository.findAllByUserId.mockResolvedValue([]);
+    mocks.membershipRepository.hasActiveSeatOutside.mockResolvedValue(false);
     mocks.auditLogInTx.mockResolvedValue(undefined);
     mocks.revokeListens.mockImplementation(async () => {});
   });
@@ -1295,16 +1297,43 @@ describe('user.routes — POST /:id/sign-out-everywhere (SEC22)', () => {
     mocks.membershipRepository.findAllByUserId.mockResolvedValue([
       { ...targetMembership('agent'), tenant_id: TENANT },
       { ...targetMembership('agent'), tenant_id: TENANT, account_id: ACCOUNT_OWN_TENANT },
-      { ...targetMembership('agent'), tenant_id: OTHER_TENANT_FOR_SIGN_OUT },
     ]);
     const app = await buildApp('tenant_admin');
     expect((await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` })).statusCode).toBe(200);
     await membershipNotificationsSettled();
 
-    expect((mocks.revokeListens.mock.calls as unknown as unknown[][]).map((c) => [c[0], c[1], c[2]]).sort()).toEqual([
-      [OTHER_TENANT_FOR_SIGN_OUT, TARGET_USER, 'revoked'],
+    expect((mocks.revokeListens.mock.calls as unknown as unknown[][]).map((c) => [c[0], c[1], c[2]])).toEqual([
       [TENANT, TARGET_USER, 'revoked'],
-    ].sort());
+    ]);
+  });
+
+  it('refuses 403 seats_outside_reach a person who also holds a seat the caller does not manage, revoking nothing (SEC22a)', async () => {
+    mocks.membershipRepository.hasActiveSeatOutside.mockResolvedValue(true);
+    const app = await buildApp('tenant_admin');
+    const res = await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` });
+
+    expect(res.statusCode).toBe(403);
+    expect(res.json()).toEqual({
+      error: 'Forbidden',
+      code: 'seats_outside_reach',
+      message: 'This person also works in an organisation or account that you do not manage, so you cannot sign them out of all devices. They can sign themselves out of all devices from their profile menu.',
+    });
+    // Asked on the revocation's own transaction, for the caller's organisation (organisation-wide).
+    expect(mocks.membershipRepository.hasActiveSeatOutside).toHaveBeenCalledWith(TARGET_USER, TENANT, null, mocks.tx.client);
+    expect(mocks.userRepository.revokeSessions).not.toHaveBeenCalled();
+    expect(mocks.auditLogInTx).not.toHaveBeenCalled();
+    expect(mocks.invalidateUserCache).not.toHaveBeenCalled();
+    await membershipNotificationsSettled();
+    expect(mocks.revokeListens).not.toHaveBeenCalled();
+  });
+
+  it('an account-scoped caller\u2019s reach is their account: the check is asked for it (SEC22a)', async () => {
+    mocks.membershipRepository.findByUserAndTenant.mockResolvedValue([
+      { ...targetMembership('agent'), account_id: ACCOUNT_OWN_TENANT },
+    ]);
+    const app = await buildApp('tenant_admin', ACCOUNT_OWN_TENANT);
+    expect((await app.inject({ method: 'POST', url: `/users/${TARGET_USER}/sign-out-everywhere` })).statusCode).toBe(200);
+    expect(mocks.membershipRepository.hasActiveSeatOutside).toHaveBeenCalledWith(TARGET_USER, TENANT, ACCOUNT_OWN_TENANT, mocks.tx.client);
   });
 
   it('refuses a person at or above the caller (403), revoking nothing', async () => {
