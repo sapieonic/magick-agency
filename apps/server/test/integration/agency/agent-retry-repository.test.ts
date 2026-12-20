@@ -234,6 +234,23 @@ describe('AgencyAgentRetryRepository.claimForAgentDial / releaseAgentDialClaim',
     expect(await row(c.id)).toMatchObject({ state: 'pending', next_attempt_at: later, override_retry_delay: true, agent_retry_rounds_used: 0 });
   });
 
+  it('a release with notBefore (SEC9b) gives the spends back and keeps the contact not due until then, never earlier than it was', async () => {
+    const campaign = await insertAgencyCampaign({ status: 'running' });
+    const c = await owned(campaign.id, { state: 'pending', override_calling_hours: true });
+    const got = await claim(campaign.id, c.id, 'due', { spendCallingHours: true });
+    expect(got?.spent.callingHours).toBe(true);
+    const notBefore = new Date(Date.now() + 60_000);
+    expect(await agencyAgentRetryRepository.releaseAgentDialClaim(c.id, got!, { notBefore })).toBe(true);
+    expect(await row(c.id)).toMatchObject({ state: 'pending', next_attempt_at: notBefore, override_calling_hours: true });
+
+    // A contact due later than notBefore keeps its own time.
+    const later = new Date(Date.now() + 86_400_000);
+    const d = await owned(campaign.id, { state: 'pending', attempt_count: 1, last_outcome: 'connected', last_disposition: 'callback', next_attempt_at: later, override_retry_delay: true });
+    const held = await claim(campaign.id, d.id, 'retry_delay');
+    expect(await agencyAgentRetryRepository.releaseAgentDialClaim(d.id, held!, { notBefore })).toBe(true);
+    expect(await row(d.id)).toMatchObject({ state: 'pending', next_attempt_at: later, override_retry_delay: true });
+  });
+
   it('retry_round: an exhausted contact spends a round; the undo gives it back to exhausted', async () => {
     const campaign = await insertAgencyCampaign({ status: 'running' });
     const c = await owned(campaign.id, notReached);
