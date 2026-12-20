@@ -349,7 +349,10 @@ Answers F2, F4 and F14, under rulings SEC-B and SEC-D.
   (`calling_ceiling`). The console's Settings › Calls has the section "Calling hours for calls with
   no campaign": "Any time within your organisation's calling hours" (00:00–24:00) or "Only between
   these hours" (starting from the ceiling), the day pills and the time zone, with the ceiling named
-  above, the clipped note, and the wholly-outside finding before anything is sent. _Where:_
+  above, the clipped note, and the wholly-outside finding before anything is sent. Hours typed
+  and not yet saved are kept when the switch above is saved (review, 2026-12-20): the section
+  starts again from the saved window only when the saved window's values or the account change,
+  not whenever the page hands it a fresh copy of the same window. _Where:_
   `proxy-agency-call-settings.routes.ts` (`windowMeetsCeiling`),
   `AgencyCallSettingsRepository.setCallingWindowAudited`, console
   `pages/settings/CallingWindowSection.tsx`, `utils/callSettings/accountCallingWindow.ts`.
