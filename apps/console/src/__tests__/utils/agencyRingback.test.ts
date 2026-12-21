@@ -426,11 +426,18 @@ describe('StationRingback — a gate opened again while the dial still rings', (
     r.set({ volume: 50 });
     r.ringback.recheck();
     expect(r.calls).toEqual([FULL, 'stop', HALF]);
+    // One diagnostics line per call, not one per resume.
+    r.set({ volume: 0 });
+    r.ringback.recheck();
+    r.set({ volume: 50 });
+    r.ringback.recheck();
+    expect(r.logs).toEqual(['ringback:start attempt=att-1']);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop', HALF]);
     r.ringback.onBridged();
-    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop']);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop', HALF, 'stop']);
     r.ringback.recheck();
     r.timer.advance(RINGBACK_CYCLE_MS * 2);
-    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop']);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop', HALF, 'stop']);
   });
 
   it('early binding: muted through the knocks, the ring sounds once the volume is raised', () => {
@@ -560,12 +567,40 @@ describe('StationRingback — a gate opened again while the dial still rings', (
       const r = rig();
       r.set({ volume: 0 });
       r.ringback.onReserved('att-1');
+      r.timer.advance(RINGBACK_AFTER_RESERVED_MS - 50);
+      r.ringback.onBridged();
+      r.timer.advance(100);
+      r.set({ volume: 100 });
+      r.ringback.recheck();
+      r.timer.advance(RINGBACK_CYCLE_MS);
+      expect(r.calls).toEqual([]);
+      expect(r.timer.pending).toBe(0);
+    });
+
+    it('early binding: muted through the knocks, then the ring silenced by its end', () => {
+      const r = rig();
+      r.set({ volume: 0 });
+      r.ringback.onReserved('att-1');
       r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
       r.ringback.onBridged();
       r.set({ volume: 100 });
       r.ringback.recheck();
       expect(r.calls).toEqual([]);
     });
+  });
+
+  it('a ready that states predictive ends a ring the agent had: switched back to power, nothing rings', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReady({ ...READY, dialActivity: true, dialRinging: true, predictive: true });
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.ringback.recheck();
+    r.ringback.setPredictive(false);
+    r.set({ volume: 50 });
+    r.ringback.recheck();
+    r.timer.advance(RINGBACK_CYCLE_MS * 2);
+    expect(r.calls).toEqual([FULL, 'stop']);
+    expect(r.ringback.ringing).toBe(false);
   });
 
   it('a dial that began ringing during another call does not ring when that call ends', () => {

@@ -191,7 +191,8 @@ export class StationRingback {
 
   /**
    * `ready`. A rehydrate onto an attempt never rings, early-bound and ringing or not: a reconnect
-   * is not a dial, and an attempt already bridged must not ring at all. Otherwise a hidden dial
+   * is not a dial, and an attempt already bridged must not ring at all. Nor does a predictive
+   * campaign, whose dials are the team's: both end a ring the agent had. Otherwise a hidden dial
    * the server says is ringing now may ring (it carries on if it already was); anything else
    * stops.
    */
@@ -199,7 +200,7 @@ export class StationRingback {
     this.predictive = state.predictive;
     if (state.dialActivity) this.lateBound = true;
     this.cancelPending();
-    if (state.activeAttempt) {
+    if (state.activeAttempt || state.predictive) {
       this.stop();
       return;
     }
@@ -277,7 +278,8 @@ export class StationRingback {
    */
   recheck(): void {
     if (this.want === null) return;
-    if (!this.allowed()) this.silence();
+    if (this.blocked()) this.stop();
+    else if (!this.allowed()) this.silence();
     else if (!this.playing) this.tick();
   }
 
@@ -291,12 +293,17 @@ export class StationRingback {
     this.stop();
   }
 
-  /** Not ends, so never in {@link allowed}'s gates: a ring may not even be wanted while these hold. */
+  /**
+   * Predictive or another call: ENDS, not gates. Their setters stop the ring; a ring is never
+   * started while one holds; and should one come to hold by another way (a `ready` that states
+   * predictive), {@link recheck} and {@link tick} forget the ring rather than silence it, so it
+   * cannot come back when the mode or the call changes again.
+   */
   private blocked(): boolean {
     return this.predictive || this.otherCall;
   }
 
-  /** The gates: what silences a ring without forgetting it. */
+  /** Whether a ring may sound now: no end holds, and every gate (tones, volume, context) is open. */
   private allowed(): boolean {
     return (
       !this.blocked()
@@ -322,7 +329,11 @@ export class StationRingback {
   private tick(): void {
     this.cycle = null;
     const want = this.want;
-    if (want === null || !this.allowed()) {
+    if (want === null || this.blocked()) {
+      this.stop();
+      return;
+    }
+    if (!this.allowed()) {
       this.silence();
       return;
     }
