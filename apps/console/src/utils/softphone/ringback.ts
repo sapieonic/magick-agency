@@ -65,8 +65,6 @@ export class RingbackTone {
   private timer: ReturnType<typeof setInterval> | null = null;
   private volume = 0.7;
   private muted = false;
-  /** The level last put on `master`, where a change ramps from. */
-  private masterLevel = 0;
 
   constructor(
     private readonly createContext: () => RingbackAudioContext | null = defaultContextFactory,
@@ -110,8 +108,7 @@ export class RingbackTone {
     if (ctx.state !== 'running') void ctx.resume().catch(() => {});
 
     const master = ctx.createGain();
-    this.masterLevel = this.level();
-    master.gain.setValueAtTime(this.masterLevel, ctx.currentTime);
+    master.gain.setValueAtTime(this.level(), ctx.currentTime);
     master.connect(ctx.destination);
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(0, ctx.currentTime);
@@ -171,12 +168,11 @@ export class RingbackTone {
     const ctx = this.ctx;
     const gain = this.master?.gain;
     if (!ctx || !gain) return;
-    const target = this.level();
     const now = ctx.currentTime;
-    gain.cancelScheduledValues(now);
-    gain.setValueAtTime(this.masterLevel, now);
-    gain.linearRampToValueAtTime(target, now + LEVEL_RAMP_S);
-    this.masterLevel = target;
+    // From where the gain is now, mid-ramp included: a change landing inside the last one's ramp
+    // must not jump back to that ramp's start or end first, which clicks.
+    holdAt(gain, now);
+    gain.linearRampToValueAtTime(this.level(), now + LEVEL_RAMP_S);
   }
 
   /**
@@ -217,4 +213,19 @@ export function scheduleRingbackCycle(
     gain.linearRampToValueAtTime(0, t + on);
     t += on + off;
   }
+}
+
+/**
+ * Cancel what is scheduled on `param` from `at` and hold its value there: `cancelAndHoldAtTime`
+ * where the browser has it (not Firefox), else the value read now, set at `at`.
+ */
+export function holdAt(param: AudioParam, at: number): void {
+  const hold = (param as Partial<Pick<AudioParam, 'cancelAndHoldAtTime'>>).cancelAndHoldAtTime;
+  if (typeof hold === 'function') {
+    hold.call(param, at);
+    return;
+  }
+  const value = param.value;
+  param.cancelScheduledValues(at);
+  param.setValueAtTime(value, at);
 }

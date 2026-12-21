@@ -12,6 +12,7 @@ import {
   RINGBACK_FREQUENCIES_HZ,
   RINGBACK_LEAD_S,
   RINGBACK_PEAK,
+  holdAt,
   scheduleRingbackCycle,
 } from './softphone/ringback';
 
@@ -442,21 +443,6 @@ export class WebAudioRingbackSink implements RingbackSink {
       // A context closed under us: it makes no sound either way.
     }
   }
-}
-
-/**
- * Cancel what is scheduled on `param` from `at` and hold its value there: `cancelAndHoldAtTime`
- * where the browser has it (not Firefox), else the value read now, set at `at`.
- */
-function holdAt(param: AudioParam, at: number): void {
-  const hold = (param as Partial<Pick<AudioParam, 'cancelAndHoldAtTime'>>).cancelAndHoldAtTime;
-  if (typeof hold === 'function') {
-    hold.call(param, at);
-    return;
-  }
-  const value = param.value;
-  param.cancelScheduledValues(at);
-  param.setValueAtTime(value, at);
 }
 
 /**

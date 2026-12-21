@@ -23,6 +23,8 @@ export function useStoredCueVolume(): number {
       if (e.key === null || e.key === CUE_PREFS_STORAGE_KEY) setVolume(readStoredVolume());
     };
     window.addEventListener('storage', onStorage);
+    // A change between the first render's read and this listener would otherwise be missed.
+    setVolume(readStoredVolume());
     return () => window.removeEventListener('storage', onStorage);
   }, []);
   return volume;
