@@ -16,8 +16,16 @@ enum _Stage { idle, loading, ready, unavailable }
 /// A call's **Play recording** on its card (CL62): fetched on the press
 /// (the route judges again and logs the play), then played at once, with
 /// pause, a position bar and the time. Loading, and why it cannot play, are
-/// said in place. One recording plays at a time across the list
-/// ([playingRecordingProvider]). The bytes and the player go with the card.
+/// said in place.
+///
+/// * One recording plays at a time, across every list on screen
+///   ([playingRecordingProvider]): starting one pauses any other, the same
+///   call's player in another list too.
+/// * The card is kept alive while it holds a recording, so scrolling past it
+///   neither stops it nor fetches it again (each fetch is an audited play).
+/// * It pauses when its list leaves the screen (another tab; a tab under the
+///   station's sheet) and when the app goes to the background.
+/// * The bytes and the player go with the card.
 class RecordingPlayer extends ConsumerStatefulWidget {
   const RecordingPlayer({super.key, required this.row});
 
@@ -27,7 +35,8 @@ class RecordingPlayer extends ConsumerStatefulWidget {
   ConsumerState<RecordingPlayer> createState() => _RecordingPlayerState();
 }
 
-class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
+class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   _Stage _stage = _Stage.idle;
   String? _error;
   RecordingEngine? _engine;
@@ -37,18 +46,36 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
 
-  String get _key => recordingKey(widget.row);
+  /// While the thumb is dragged: where it is (the seek is sent on release).
+  double? _dragging;
+
   String get _id => widget.row.id;
+
+  @override
+  bool get wantKeepAlive => _stage == _Stage.ready;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // Read while the widget is alive: dispose uses it.
     _mark = ref.read(playingRecordingProvider.notifier);
-    // Another recording started: this one pauses.
-    ref.listenManual<String?>(playingRecordingProvider, (_, playing) {
-      if (playing != _key && _playing) unawaited(_engine?.pause());
+    // Another player started (this call's in another list, too): this one pauses.
+    ref.listenManual<Object?>(playingRecordingProvider, (_, owner) {
+      if (!identical(owner, this) && _playing) unawaited(_pause());
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Its list left the screen: an inactive tab of the shell, kept mounted with its tickers off.
+    if (!TickerMode.valuesOf(context).enabled && _playing) unawaited(_pause());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _playing) unawaited(_pause());
   }
 
   Future<void> _load() async {
@@ -57,8 +84,8 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
       _stage = _Stage.loading;
       _error = null;
     });
-    // The press claims the list's mark at once, so any other recording pauses.
-    _mark.claim(_key);
+    // The press claims the mark at once, so any other recording pauses.
+    _mark.claim(this);
     final ApiBytes recording;
     try {
       recording = await ref.read(myRecordingsApiProvider).fetch(widget.row.type, _id);
@@ -72,42 +99,50 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
     if (!mounted) return;
     final engine = ref.read(recordingEngineFactoryProvider)();
     _engine = engine;
+    // The player's own errors (a recording it cannot decode, mid-play too) end it with words.
+    void failed(Object _) => unawaited(_cannotPlay());
     _subs
       ..add(engine.playing.listen((p) {
         if (!mounted) return;
         setState(() => _playing = p);
-        if (p) _mark.claim(_key);
-      }))
+        if (p) _mark.claim(this);
+      }, onError: failed))
       ..add(engine.position.listen((d) {
         if (mounted) setState(() => _position = d);
-      }))
+      }, onError: failed))
       ..add(engine.duration.listen((d) {
         if (mounted) setState(() => _duration = d);
-      }))
+      }, onError: failed))
       ..add(engine.completed.listen((_) {
         if (!mounted) return;
         setState(() {
           _playing = false;
           _position = Duration.zero;
         });
-        _mark.release(_key);
-      }));
+        _mark.release(this);
+      }, onError: failed));
     setState(() => _stage = _Stage.ready);
+    updateKeepAlive();
     try {
       await engine.start(recording.bytes, mimeType: _mimeType(recording.contentType));
     } on Object {
-      if (!mounted) return;
-      await _drop();
-      _fail(RecordingCopy.cannotPlay);
+      await _cannotPlay();
     }
   }
 
+  Future<void> _cannotPlay() async {
+    if (_engine == null) return;
+    await _drop();
+    if (mounted) _fail(RecordingCopy.cannotPlay);
+  }
+
   void _fail(String message) {
-    _mark.release(_key);
+    _mark.release(this);
     setState(() {
       _stage = _Stage.unavailable;
       _error = message;
     });
+    updateKeepAlive();
   }
 
   /// `audio/mpeg; charset=…` → `audio/mpeg`; anything not audio is no hint.
@@ -116,16 +151,20 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
     return type != null && type.startsWith('audio/') ? type : null;
   }
 
+  Future<void> _pause() async {
+    final engine = _engine;
+    if (engine == null) return;
+    if (mounted) setState(() => _playing = false);
+    _mark.release(this);
+    await engine.pause();
+  }
+
   Future<void> _toggle() async {
     final engine = _engine;
     if (engine == null) return;
-    if (_playing) {
-      await engine.pause();
-      _mark.release(_key);
-    } else {
-      _mark.claim(_key);
-      await engine.resume();
-    }
+    if (_playing) return _pause();
+    _mark.claim(this);
+    await engine.resume();
   }
 
   Future<void> _drop() async {
@@ -141,21 +180,24 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_drop());
     // Not while the tree is being torn down: on the next microtask.
     final mark = _mark;
-    final key = _key;
-    Future.microtask(() => mark.release(key));
+    Future.microtask(() => mark.release(this));
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final t = context.tokens;
     final text = Theme.of(context).textTheme;
     if (_stage == _Stage.ready) {
       final total = _duration > Duration.zero ? _duration : null;
-      final at = total != null && _position > total ? total : _position;
+      final dragged = _dragging == null ? null : Duration(milliseconds: _dragging!.round());
+      final played = dragged ?? _position;
+      final at = total != null && played > total ? total : played;
       return Row(
         key: Key('my-call-player-$_id'),
         children: [
@@ -172,9 +214,17 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer> {
                   '${total == null ? '…' : formatClock(total, padMinutes: false)}',
               value: total == null ? 0 : at.inMilliseconds.toDouble(),
               max: total == null ? 1 : total.inMilliseconds.toDouble(),
-              onChanged: total == null
+              onChanged: total == null ? null : (v) => setState(() => _dragging = v),
+              // One seek, where the thumb is let go: not one per frame of the drag.
+              onChangeEnd: total == null
                   ? null
-                  : (v) => unawaited(_engine?.seek(Duration(milliseconds: v.round()))),
+                  : (v) {
+                      setState(() {
+                        _dragging = null;
+                        _position = Duration(milliseconds: v.round());
+                      });
+                      unawaited(_engine?.seek(Duration(milliseconds: v.round())).catchError((Object _) {}));
+                    },
             ),
           ),
           Text(

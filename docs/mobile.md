@@ -863,18 +863,26 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
   recording** (`widgets/recording_player.dart`, `recordings.dart`). The press fetches the bytes
   through `GET /proxy/agency/my-recordings/:callType/:callId` (`ApiClient.getBytes`, 60 s
   timeout; the route judges every play again and writes the audit row) and plays them at once,
-  with pause and play, a position slider and "0:42 / 3:34". One recording at a time across the
-  list (`playingRecordingProvider`). A refusal is said in the console's words (`RecordingCopy`,
+  with pause and play, a position slider (it seeks when let go) and "0:42 / 3:34". One recording
+  at a time in the whole app (`playingRecordingProvider` holds the player that is playing, so the
+  same call in the tab and in a sheet are two players and starting one pauses the other). A loaded
+  player stays alive while its card is scrolled off. It pauses, and waits for the agent to press
+  play, when the app leaves the foreground or its list is hidden (a tab under a sheet, another
+  tab). A refusal is said in the console's words (`RecordingCopy`,
   which mirrors the console's `MY_RECORDING_COPY`: not allowed, not ready or not recorded, a
   codeless 404 included, recording switched off, the call removed or not found, never placed,
   cannot be played here), the connection's words when offline, else "The recording could not be
   loaded. Try again."; bytes the phone cannot play: "This recording could not be played on this
-  phone." The player is `audioplayers` (from bytes in memory on Android; on iOS the plugin writes a
+  phone.", also when the player reports an error mid-play. The player is `audioplayers` (from bytes in memory on Android; on iOS the plugin writes a
   temporary file). It is never given an audio context: one would set Android's audio mode and
   speakerphone for the whole phone, which belong to the station's call audio (`agent_audio`). It
-  takes media audio focus while it plays (the station session's focus listener sees another
-  app's interruption, which shows only during a call, and gets focus back when playback stops);
-  a call reaching the agent closes the sheet it is in, which disposes the player.
+  takes media audio focus while it plays: on duty the station's prepared session is told of a
+  lasting loss and holds "another app" as its interruption (shown only on a call) until its engine
+  starts for the next call and asks for focus again. The plugin pauses natively when it loses
+  focus and tells Dart nothing, so `AudioplayersRecordingEngine` reads a position that has not
+  moved for 1.5 s as paused and the card shows play, not pause. A call reaching the agent closes
+  the sheet it is in, which disposes the player. Not checked on a phone, nor whether a phone in
+  communication mode plays it on the earpiece ("Not verified yet").
 - **On duty (M4 as amended 2026-12-21, default, pending Manas).** On duty on a campaign and not on
   a break, the My calls tab opens the whole of My calls (every chip, the cards, To follow up) in a
   bottom sheet over the station (`my_calls_sheets.dart`, `showMyCallsOnDuty`,
@@ -902,7 +910,9 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
   with this customer yet" / "Your calls with them show here, newest first." A 404
   `contact_not_found`, or a 400 naming `contact_id`: "This customer is not in your list any more,
   so their calls cannot be shown here.", with no chips and no retry; Close is the way out (the
-  console's "Show all my calls" is not offered). "Back to My customers" is closing the sheet. It
+  console's "Show all my calls" is not offered). "Back to My customers" is closing the sheet. To
+  follow up has no **Missed calls list** link there: that list is every missed call of the
+  agent's, not this customer's. It
   closes when a call reaches the agent, as the on-duty sheet does.
 - **Numbers are as the campaign allows.** The server masks a number its campaign hides from
   agents; the card shows what arrived (`phone_masked`) and never regroups it.
@@ -2080,7 +2090,8 @@ from the browser or file manager it was opened from.
 - **No real device or carrier.** Nothing has run on a real phone, a real carrier call, or a real Firebase or Google sign-in. Without a carrier a soft-phone dial ends `failed` and unplaced, which tests only that path; ringing, the answer and A-law media need the VoiceLink sandbox.
 - **My calls' Play recording, the on-duty sheet and See calls (2026-12-21) are tested against
   fakes and the contract's fixtures only** (the `my_calls_customer` sample included). No recording has been played on a phone: the `audioplayers` playback, its
-  media audio focus beside the station's call audio, and the Android build with the new plugin
+  media audio focus beside the station's call audio (whether the plugin's silent pause on losing
+  focus is read as paused, and whether communication mode puts it on the earpiece), and the Android build with the new plugin
   were not run here (no Android SDK; the Mobile workflow's Android build is the first compile).
   Nothing of it has run against a running server.
 - **The get-ready tone (2026-12-17, AS23) has run only against the fakes.** `flutter test` drives the

@@ -104,14 +104,60 @@ abstract interface class RecordingEngine {
 /// The app's [RecordingEngine]: `audioplayers`, with its default audio
 /// context. It is never given one of ours: setting a context sets Android's
 /// audio mode and speakerphone for the whole phone, which belong to the
-/// station's call audio (`agent_audio`). It takes media audio focus only while
-/// it plays (the station's session gets it back when it stops), and a call
-/// reaching the agent closes the list it is on, which disposes it.
+/// station's call audio (`agent_audio`).
+///
+/// So it asks for media audio focus (`AUDIOFOCUS_GAIN`) when it plays. On
+/// duty, the station's prepared session holds focus: it is told of a lasting
+/// loss and holds "another app" as its interruption (shown only on a call)
+/// until its engine starts for the next call and asks for focus again. A call
+/// reaching the agent closes the list the player is on, which disposes it. Not
+/// yet checked on a phone, nor whether a phone in communication mode plays it
+/// on the earpiece (`docs/mobile.md` "Not verified yet").
+///
+/// The plugin pauses natively when it loses focus (the station's session
+/// asking for it back) and tells Dart nothing; its state still says playing.
+/// [playing] therefore also reads a position that has stopped moving for
+/// [stalledAfter] as paused, so the card never shows Pause over silence.
 class AudioplayersRecordingEngine implements RecordingEngine {
+  AudioplayersRecordingEngine() {
+    _subs
+      ..add(_player.onPlayerStateChanged.listen((s) {
+        _reported = s == PlayerState.playing;
+        _lastMove = DateTime.now();
+        _emit(_reported);
+      }, onError: _playing.addError))
+      ..add(_player.onPositionChanged.listen((d) {
+        if (d != _lastPosition) {
+          _lastPosition = d;
+          _lastMove = DateTime.now();
+          if (_reported) _emit(true);
+        }
+      }, onError: (Object _) {}));
+    _watch = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (_reported && DateTime.now().difference(_lastMove) > stalledAfter) _emit(false);
+    });
+  }
+
+  /// How long a playing position may stand still before it reads as paused.
+  static const stalledAfter = Duration(milliseconds: 1500);
+
   final AudioPlayer _player = AudioPlayer();
+  final _playing = StreamController<bool>.broadcast();
+  final List<StreamSubscription<Object?>> _subs = [];
+  late final Timer _watch;
+  bool _reported = false;
+  bool? _said;
+  Duration? _lastPosition;
+  DateTime _lastMove = DateTime.now();
+
+  void _emit(bool playing) {
+    if (_said == playing) return;
+    _said = playing;
+    _playing.add(playing);
+  }
 
   @override
-  Stream<bool> get playing => _player.onPlayerStateChanged.map((s) => s == PlayerState.playing);
+  Stream<bool> get playing => _playing.stream;
 
   @override
   Stream<Duration> get position => _player.onPositionChanged;
@@ -130,7 +176,11 @@ class AudioplayersRecordingEngine implements RecordingEngine {
   }
 
   @override
-  Future<void> resume() => _player.resume();
+  Future<void> resume() {
+    _lastMove = DateTime.now();
+    _said = null; // a resume after a silent native pause is news even if the state never moved
+    return _player.resume();
+  }
 
   @override
   Future<void> pause() => _player.pause();
@@ -139,26 +189,32 @@ class AudioplayersRecordingEngine implements RecordingEngine {
   Future<void> seek(Duration to) => _player.seek(to);
 
   @override
-  Future<void> dispose() => _player.dispose();
+  Future<void> dispose() async {
+    _watch.cancel();
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    await _playing.close();
+    await _player.dispose();
+  }
 }
 
 /// Makes a [RecordingEngine] for each player. Overridden in tests.
 final recordingEngineFactoryProvider = Provider<RecordingEngine Function()>((ref) => AudioplayersRecordingEngine.new);
 
-/// The one recording playing now, by its call's key (`type:id`), so a list
-/// plays one at a time: starting another pauses this one. Null: none.
-class PlayingRecording extends Notifier<String?> {
+/// The player playing now, so recordings play one at a time across every
+/// list on screen: starting another pauses this one. By the player itself,
+/// not the call: the same call can have a player in the tab and in a sheet.
+/// Null: none.
+class PlayingRecording extends Notifier<Object?> {
   @override
-  String? build() => null;
+  Object? build() => null;
 
-  void claim(String key) => state = key;
+  void claim(Object owner) => state = owner;
 
-  void release(String key) {
-    if (state == key) state = null;
+  void release(Object owner) {
+    if (identical(state, owner)) state = null;
   }
 }
 
-final playingRecordingProvider = NotifierProvider<PlayingRecording, String?>(PlayingRecording.new);
-
-/// A recording's key in [playingRecordingProvider].
-String recordingKey(MyCallRow row) => '${row.typeRaw}:${row.id}';
+final playingRecordingProvider = NotifierProvider<PlayingRecording, Object?>(PlayingRecording.new);

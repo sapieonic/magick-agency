@@ -177,6 +177,13 @@ void main() {
       expect(find.byKey(const Key('calls-follow-up-badge')), findsNothing);
     });
 
+    testWidgets('To follow up offers no Missed calls list: that list is every missed call, not theirs', (tester) async {
+      await pumpOver(tester, openAsha);
+      await tester.tap(find.byKey(const Key('calls-chip-to_follow_up')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('calls-open-missed-list')), findsNothing);
+    });
+
     testWidgets('a masked customer with no name is titled by the number as it arrived', (tester) async {
       api.auto = (q) => MyCallsPage(
             rows: const [],
@@ -310,6 +317,48 @@ void main() {
           RecordingCopy.failed);
     });
 
+    Future<FakeRecordingEngine> playD1(WidgetTester tester) async {
+      await pumpOver(tester, openAsha);
+      await tester.tap(find.byKey(const Key('my-call-play-d1')));
+      await tester.pumpAndSettle();
+      final engine = engines.single;
+      engine.emit(playing: true);
+      await tester.pump();
+      await tester.pump();
+      return engine;
+    }
+
+    testWidgets('the app going to the background pauses it', (tester) async {
+      final engine = await playD1(tester);
+      expect(engine.log, isNot(contains('pause')));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(engine.log, contains('pause'));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(engine.log.where((l) => l == 'resume'), isEmpty, reason: 'the agent resumes it, not the app');
+    });
+
+    testWidgets('the player stopping by itself (another app took the sound) shows Resume', (tester) async {
+      final engine = await playD1(tester);
+      engine.emit(playing: false);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byTooltip(RecordingCopy.resume), findsOneWidget);
+      await tester.tap(find.byKey(const Key('my-call-play-toggle-d1')));
+      await tester.pump();
+      expect(engine.log, contains('resume'));
+    });
+
+    testWidgets('an error from the player mid-play says it cannot play, and Play comes back', (tester) async {
+      final engine = await playD1(tester);
+      engine.fail();
+      await tester.pumpAndSettle();
+      expect(find.text(RecordingCopy.cannotPlay), findsOneWidget);
+      expect(engine.disposed, isTrue);
+      expect(find.byKey(const Key('my-call-play-d1')), findsOneWidget);
+    });
+
     testWidgets('a recording the phone cannot play says so', (tester) async {
       await pumpOver(tester, openAsha);
       FakeRecordingEngine.failNext = true;
@@ -347,6 +396,8 @@ class FakeRecordingEngine implements RecordingEngine {
   bool disposed = false;
   String? mimeType;
 
+  void fail() => _position.addError(Exception('decoder'));
+
   void emit({bool? playing, Duration? duration, Duration? position}) {
     if (playing != null) _playing.add(playing);
     if (duration != null) _duration.add(duration);
@@ -383,5 +434,11 @@ class FakeRecordingEngine implements RecordingEngine {
   Future<void> seek(Duration to) async => log.add('seek $to');
 
   @override
-  Future<void> dispose() async => disposed = true;
+  Future<void> dispose() async {
+    disposed = true;
+    await _playing.close();
+    await _position.close();
+    await _duration.close();
+    await _completed.close();
+  }
 }

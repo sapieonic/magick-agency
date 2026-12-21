@@ -311,7 +311,9 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
     final text = Theme.of(context).textTheme;
     final rows = state.rows;
     final toFollowUp = state.type == MyCallsTypeFilter.toFollowUp;
-    final missedLink = toFollowUp && missed.visible
+    // The Missed list is every one of the agent's missed calls: not offered on one customer's list.
+    final missedListOffered = toFollowUp && missed.visible && !widget.forCustomer;
+    final missedLink = missedListOffered
         ? SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
@@ -380,7 +382,7 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
                     Text(copy.title, textAlign: TextAlign.center, style: text.titleMedium),
                     const SizedBox(height: Space.xs),
                     Text(copy.body, textAlign: TextAlign.center, style: text.bodySmall),
-                    if (toFollowUp && missed.visible) ...[
+                    if (missedListOffered) ...[
                       const SizedBox(height: Space.md),
                       TextButton(
                         key: const Key('calls-open-missed-list'),
