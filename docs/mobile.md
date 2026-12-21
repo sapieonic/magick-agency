@@ -27,7 +27,10 @@ locally: `apps/mobile/README.md`. As of 2026-11-10.
   the APK**, and against an older or rolled-back server the tab says "My calls needs a newer
   version of the server. Ask your admin to update it." while the rest of the app works,
   `DEPLOYMENT.md` 12; "My calls"
-  below and [`call-log.md`](call-log.md) §7);
+  below and [`call-log.md`](call-log.md) §7). Since 2026-12-21 a card the agent may play has
+  **Play recording** (CL62), each My customers row has **See calls** (that customer's calls in a
+  sheet, CL64, CL65), and on duty the tab opens My calls in a sheet over the station (M4 as
+  amended);
 - customer history: search one full number (the search icon on My calls) and see its contacts,
   DNC status, open items and timeline across the accounts the agent belongs to, with the console's
   number rule (country picker, helper text, preview, refusals). See [`customer-history.md`](customer-history.md) §5.
@@ -56,9 +59,11 @@ not a tab: it is My calls' To follow up chip, and the My calls tab carries its b
 
 **The tab rule** (decision M4):
 
-- On duty on a campaign and not on a break, the agent stays on the station: the other tabs are
-  disabled (a long press says why), and every route, an invite link included, leads back to the
-  station.
+- On duty on a campaign and not on a break, the agent stays on the station: Phone, Performance
+  and Me are disabled (a long press says why), and every route, an invite link included, leads back to
+  the station. The My calls tab stays open: it opens the whole of My calls in a sheet over the
+  station, which keeps its place in the queue ("My calls" below; amended 2026-12-21, default,
+  pending Manas: until then the tab was disabled on duty, or opened only the Missed list, IQ48).
 - A call takes the screen from wherever the agent is and hides the bar: a campaign call, or a
   soft-phone call on the line (dialing, ringing, on the call).
 - A soft-phone call that ended and owes its outcome holds the agent on its screen too (the Phone
@@ -75,7 +80,8 @@ not a tab: it is My calls' To follow up chip, and the My calls tab carries its b
 - campaign set-up and rosters;
 - transcripts, and recordings beyond the agent's own route: a supervisor's reads; an agent plays a
   call's recording only through `GET /proxy/agency/my-recordings/:callType/:callId` where the
-  campaign allows it (`decisions.md` AV6), which the app does not call yet (AV13);
+  campaign allows it (`decisions.md` AV6), which the app calls from My calls' cards since
+  2026-12-21 (CL62; not yet from the station's Last calls or customer history, AV13);
 - the soft phone's supervisor side: the account's soft-phone calls and Settings → Soft phone;
 - team and invite management.
 
@@ -501,7 +507,9 @@ None of this has been checked on a real phone yet.
   label); an older server sends none, and the number shows in full. On a campaign that hides
   numbers, My customers' phone-typed hero values arrive masked from the server (AS19 S3(d)), and
   since AV2 and AV3 so does the row's own number and every phone-like hero value; "Only the name"
-  and "Only the facts on the card" cut the hero list on the server (`decisions.md` AV).
+  and "Only the facts on the card" cut the hero list on the server (`decisions.md` AV). Since
+  2026-12-21 each row's **See calls** opens that customer's calls in a sheet ("My calls" below);
+  its spoken label names the customer by the same masked name or number.
   **My calls** goes further (CL32, [`call-log.md`](call-log.md) §7): a number its campaign hides is
   masked by the server and never reaches the app on that route; the card shows it as it arrived.
 - **Light by default (AS14).** The app opens light whatever the phone's setting until the agent
@@ -850,7 +858,77 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
 - **A card per call:** the type in its colour ("Dialler · Try 1", "Soft phone · Call back",
   "Inbound · missed") and the time ("3:42 PM"; the day too on another day), who the call was with
   (the customer's name over the number, or the number), then "campaign · outcome · day · talk
-  time", and the agent's notes. No recording and no call page.
+  time", and the agent's notes. Play recording where the row allows it (below); no call page.
+- **Play recording (CL62, 2026-12-21).** A card whose row has `can_play: true` shows **Play
+  recording** (`widgets/recording_player.dart`, `recordings.dart`). The press fetches the bytes
+  through `GET /proxy/agency/my-recordings/:callType/:callId` (`ApiClient.getBytes`, 60 s
+  timeout; the route judges every play again and writes the audit row) and plays them at once,
+  with pause and play, a position slider (it seeks when let go) and "0:42 / 3:34". One recording
+  at a time in the whole app (`playingRecordingProvider` holds the player that is playing, so the
+  same call in the tab and in a sheet are two players and starting one pauses the other).
+  - **Kept, paused, never started out of sight.** A playing card is kept alive while it is
+    scrolled off; a paused one scrolled away goes with its card, and Play then fetches it again
+    (one player at most is kept off screen). The player pauses, and does not start or resume, while
+    its list is off the screen (another tab of the shell, or a page pushed over it; a sheet over
+    it is not, and it plays on under the sheet) or the app is not in the foreground: a press whose
+    recording lands then is loaded and waits for the agent to press play.
+  - **Refusals** are said in the console's words (`RecordingCopy`, which mirrors the console's
+    `MY_RECORDING_COPY`: not allowed, not ready or not recorded, a codeless 404 included,
+    recording switched off, the call removed or not found, never placed, cannot be played here),
+    the connection's words when offline, else "The recording could not be loaded. Try again." (a
+    403 with no code too, as the console: that is a membership check, not the recording's rule);
+    bytes the phone cannot play: "This recording could not be played on this phone.", also when
+    the player reports an error mid-play or cannot be created.
+  - **The player** is `audioplayers`: from bytes in memory on Android; on iOS from a file of its
+    own in the app's temporary folder, deleted with the player (the plugin's own file for bytes is
+    never deleted and is named by a short hash two recordings can share). It is never given an
+    audio context: one would set Android's audio mode and speakerphone for the whole phone, which
+    belong to the station's call audio (`agent_audio`). It asks for media audio focus when it
+    plays and holds that request until it is released (a pause keeps it): on duty the station's
+    prepared session is told of a lasting loss and holds "another app" as its interruption (shown
+    only on a call) until its engine starts for the next call and asks for focus again. The plugin
+    pauses natively when it loses focus and tells Dart nothing, so a position that has not moved
+    for 1.5 s while the plugin says playing reads as paused (`StallWatch`, its ticks only while
+    playing) and the card shows play; after a brief loss the plugin starts again by itself and the
+    moving position reads as playing. Play after such a loss pauses the plugin for real first, or
+    it would skip the resume. A call reaching the agent closes the sheet it is in, which disposes
+    the player; the tab's own list is not closed, and its player pauses as the tab is left. Not
+    checked on a phone, nor whether a phone in communication mode plays it on the earpiece ("Not
+    verified yet").
+- **On duty (M4 as amended 2026-12-21, default, pending Manas).** On duty on a campaign and not on
+  a break, the My calls tab opens the whole of My calls (every chip, the cards, To follow up) in a
+  bottom sheet over the station (`my_calls_sheets.dart`, `showMyCallsOnDuty`,
+  `myCallsOnDutyOpenerProvider`), the app's counterpart of the console opening My calls in a new
+  tab from the station (CL65). The station stays underneath and nothing is paused; the agent keeps
+  their place in the queue, and the sheet closes itself when another call reaches the agent
+  (`CloseWhenAnotherCall`, `missed_on_duty.dart`). The tab's tooltip on duty: "My calls. Opens
+  over your station, which keeps your place in the queue." In the sheet, **Missed calls list**
+  closes it and opens the Missed list's own sheet (IQ48), and Call back from To follow up closes
+  it before going to the soft phone. It has no customer search icon: customer history stays off
+  duty only. Before this, an agent without Missed calls (inbound off, the common case) had the tab
+  greyed out for the whole shift (QA, Reshma, 21 Dec 2026).
+- **See calls on My customers (CL64, CL65, 2026-12-21).** Each My customers row has a **See
+  calls** text button under Call (in words, as the console's: a tooltip never shows on touch;
+  read out once, as "See calls with <name or number>": the
+  name by the card's rule, `customerNameFrom` over the row's hero fields, else the number as the
+  row shows it, masked where the campaign masks), on every row, not only where Call shows. It
+  opens "Calls with <name>" in a sheet over My customers (`showCustomerCalls`,
+  `customerCallsOpenerProvider`) from `GET /proxy/agency/my-calls?contact_id=<id>`, with no
+  campaign: the app has no campaign filter, so the agent's calls tied to that customer on every
+  campaign show. Its own provider (`customerCallsControllerProvider`, an autoDispose family keyed
+  by `MyCallsCustomer`), so it never moves the tab's chip, rows or cursor; every chip and page
+  keeps the `contact_id`. The title is the page's `contact` (the name, else the number as it
+  arrived) once the first page lands, the row's label until then. To follow up always shows, with
+  no badge (the counts are everything the agent owes, not this customer's). Empty All: "No calls
+  with this customer yet" / "Your calls with them show here, newest first." A 404
+  `contact_not_found`, or a 400 naming `contact_id`: "This customer is not in your list any more,
+  so their calls cannot be shown here.", with no chips and no retry; Close is the way out (the
+  console's "Show all my calls" is not offered). "Back to My customers" is closing the sheet. To
+  follow up has no **Missed calls list** link there: that list is every missed call of the
+  agent's, not this customer's. Opened on duty (a station under it), it closes when a call reaches
+  the agent, as the on-duty sheet does; off duty there is no station call to give way to. The
+  customer leaving the agent's list between pages is the same refusal, and the rows shown go too.
+  It asks for no counts (`include_counts`): the server does not narrow them to the customer.
 - **Numbers are as the campaign allows.** The server masks a number its campaign hides from
   agents; the card shows what arrived (`phone_masked`) and never regroups it.
 - **To follow up:** the agent's open missed calls as warning cards with **Call back** and **Mark
@@ -873,6 +951,10 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
   and detail sheet, and the soft-phone calls list's filters and detail sheet. So the app has no
   read-only page for one soft-phone call: its call fields, its override note and who saved its
   outcome are not shown in the app.
+- **Not in the app yet:** My calls' outcome filter (CL61) and its campaign filter (the wire's
+  `MyCallsPage.outcomeFilter` is decoded and unused); Play in the station's Last calls and in
+  customer history (`PriorAttempt.canPlay` is decoded, AV13); customer history from the on-duty
+  sheet.
 
 ## Missed calls
 
@@ -887,11 +969,13 @@ Code: `lib/features/missed/`.
   server's cap, `InboundMissedCountResponse.badge`); the chip's own badge adds the callbacks due.
   It was a third segment of My calls until 2026-11-22 (CL9). Not a sixth tab: five already leave
   about 72 dp each on a 360 dp phone, and Material's bar holds three to five. On duty on a
-  campaign the tab opens only the Missed list (IQ48; the rest of My calls stays off duty only, M4), in a sheet over the
-  station (`missed_on_duty.dart`) that changes nothing on it (no pause, no switch) and closes when
+  campaign the tab opens the whole of My calls in a sheet over the station (M4 as amended
+  2026-12-21; until then it opened only the Missed list, IQ48), and the Missed list is two taps from
+  it (To follow up, then **Missed calls list**, shown while the list is): that link closes that sheet and opens the Missed list in its own sheet over the
+  station (`missed_on_duty.dart`), which changes nothing on it (no pause, no switch) and closes when
   another call reaches the agent. The station's waiting, campaign wrap-up and inbound outcome
   screens show "N customers to call back" (the agent's own open rows; hidden at 0, unknown or
-  forbidden), a 48 dp row that opens the same sheet.
+  forbidden), a 48 dp row that opens the Missed list's sheet directly.
 - **When it shows** (the console's `useMissedCallsAccess`, with the server's answer in place of a
   role check, as for the Phone tab): `GET /inbound/missed/count` answered 200 (the agent holds
   `agency.inbound.read`), and `agency_inbound_enabled` is on or the agent has rows (`has_rows`).
@@ -1861,6 +1945,7 @@ packages/
   - The same script writes `labels.json`, the contract's label maps the app shows word for word (`ATTEMPT_STATE_LABELS`, `ATTEMPT_OUTCOME_LABELS`); `attempt_copy_test.dart` holds the call list's labels to it, so the app cannot say "Dialing" while the console says "Dialling".
   - Every Dart enum has an `unknown` member, and the raw wire string is kept beside it, so a newer server never crashes an older app.
   - Customer history's types are `customer_history.dart` (the number rule's port is `customer_search_number.dart`); the review round of 2026-11-06 added three shapes, each decoded from the shared fixture: `CustomerHistoryOpenOverride.followUpAt` (`follow_up_at`, nullable), `CustomerHistorySummary.contactsTruncated` (`contacts_truncated`, false when absent) and `CustomerSearchOptionsResponse` (`default_country_code`, the options read). Not yet run ("Not verified yet"). Call log P6 (2026-11-22) added `CustomerTimelineInboundCall` with `CustomerTimelineFollowUp` (`kind: inbound_call`; its `call_page` is not decoded, the app opens none), `CustomerHistoryInboundTotals` (`totals.inbound`, null from an older server), and `inbound` in `CustomerTimelineChannel`; `dart test` and `flutter test` ran on them.
+  - My calls' types are `my_calls.dart`; 2026-12-21 added `MyCallRow.canPlay` (`can_play`, false when absent), `MyCallsPage.contact` (`MyCallsContact`), `MyCallsPage.outcomeFilter` (`MyCallsOutcomeFilter`, decoded but not used: the app has no outcome filter) and `MyCallsQuery.contactId`, each decoded from the shared fixture (`my_calls_customer` in `fixtures/agent/reads.json`).
 
 ## Performance and UX rules the code keeps
 
@@ -2018,6 +2103,15 @@ from the browser or file manager it was opened from.
   palette (`tooling/palette-dart.test.mjs`) but not built here (no Android SDK; iOS does not
   build); the Mobile workflow's debug Android build is where the Android ones are first compiled ([`theming.md`](theming.md) §7).
 - **No real device or carrier.** Nothing has run on a real phone, a real carrier call, or a real Firebase or Google sign-in. Without a carrier a soft-phone dial ends `failed` and unplaced, which tests only that path; ringing, the answer and A-law media need the VoiceLink sandbox.
+- **My calls' Play recording, the on-duty sheet and See calls (2026-12-21) are tested against
+  fakes and the contract's fixtures only** (the `my_calls_customer` sample included). No recording has been played on a phone: the `audioplayers` playback, its
+  media audio focus beside the station's call audio (whether the plugin's silent pause on losing
+  focus is read as paused, and whether communication mode puts it on the earpiece), and the Android build with the new plugin
+  were not run here (no Android SDK; the Mobile workflow's Android build is the first compile).
+  Nothing of it has run against a running server. On iOS (which does not build yet),
+  `audioplayers_darwin` sets the audio session's category to playback when it registers at launch;
+  `agent_audio` sets play-and-record again when the station prepares, which should win, but that
+  order has not been seen on an iPhone.
 - **The get-ready tone (2026-12-17, AS23) has run only against the fakes.** `flutter test` drives the
   controller and a fake engine; the tone has not been heard on a phone, and it inherits the
   chime's own caveats (the Swift copy never compiled, `ChimeTest.kt` not run in CI).

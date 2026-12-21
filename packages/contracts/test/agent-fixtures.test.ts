@@ -410,6 +410,8 @@ const READS = {
   my_calls: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls),
   my_calls_to_follow_up: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls_to_follow_up),
   my_calls_last_page: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls_last_page),
+  // CL62, CL64 (docs/call-log.md §12): one customer's calls, with Play hints and the outcome filter.
+  my_calls_customer: fits<AgencyApi.AgencyMyCallsPage>()(reads.my_calls_customer),
 };
 
 const PLATFORM = {

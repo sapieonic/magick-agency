@@ -11,18 +11,18 @@ import 'missed_calls_list.dart';
 
 /// The Missed list on duty on a campaign (IQ48).
 ///
-/// My calls stays closed while the agent is held on the station (on duty, not
-/// on a break), except for this: the station's waiting and wrap-up screens say
-/// how many customers are waiting to be called back ([MissedToCallBackLine]),
-/// and that line and the My calls tab open the Missed list in a sheet over the
-/// station. A sheet, not a route: the router's rules (a call takes the screen,
+/// While the agent is held on the station (on duty, not on a break), the
+/// station's waiting and wrap-up screens say how many customers are waiting to
+/// be called back ([MissedToCallBackLine]); that line, and Missed calls list in
+/// My calls over the station (`my_calls_sheets.dart`), open the Missed list in
+/// a sheet over the station. A sheet, not a route: the router's rules (a call takes the screen,
 /// the station holds the agent) are untouched, the station stays underneath
 /// with nothing paused or changed, and the sheet closes itself when another
-/// call reaches the agent ([_CloseWhenAnotherCall]). Call back from it switches
+/// call reaches the agent ([CloseWhenAnotherCall]). Call back from it switches
 /// the campaign to the soft phone in the same step (`startCallBack`).
 
-/// Opens the Missed list over the station. A provider, so the shell's tests
-/// see the tab open it without building the list.
+/// Opens the Missed list over the station. A provider, so a test can see it
+/// opened without building the list.
 final missedOnDutyOpenerProvider = Provider<void Function(BuildContext context)>(
   (ref) => (context) => unawaited(showMissedCallsOnDuty(context)),
 );
@@ -39,7 +39,7 @@ Future<void> showMissedCallsOnDuty(BuildContext context) {
     useSafeArea: true,
     // Over the tab bar too, from the station's body or the tab bar alike.
     useRootNavigator: true,
-    builder: (sheet) => _CloseWhenAnotherCall(
+    builder: (sheet) => CloseWhenAnotherCall(
       callId: callId,
       child: FractionallySizedBox(
         heightFactor: 0.94,
@@ -77,17 +77,20 @@ Future<void> showMissedCallsOnDuty(BuildContext context) {
 /// waiting; the wrapped-up call in a wrap-up, and none once it is saved).
 /// Another call reaching the agent, or the station closing, closes the sheet:
 /// a call takes the screen.
-class _CloseWhenAnotherCall extends ConsumerStatefulWidget {
-  const _CloseWhenAnotherCall({required this.callId, required this.child});
+///
+/// My calls over the station and one customer's calls (`my_calls_sheets.dart`)
+/// use it too.
+class CloseWhenAnotherCall extends ConsumerStatefulWidget {
+  const CloseWhenAnotherCall({super.key, required this.callId, required this.child});
 
   final String? callId;
   final Widget child;
 
   @override
-  ConsumerState<_CloseWhenAnotherCall> createState() => _CloseWhenAnotherCallState();
+  ConsumerState<CloseWhenAnotherCall> createState() => _CloseWhenAnotherCallState();
 }
 
-class _CloseWhenAnotherCallState extends ConsumerState<_CloseWhenAnotherCall> {
+class _CloseWhenAnotherCallState extends ConsumerState<CloseWhenAnotherCall> {
   bool _closing = false;
 
   @override

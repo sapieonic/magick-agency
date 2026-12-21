@@ -141,7 +141,11 @@ abstract final class MyCallsCopy {
   static const nothingToFollowUpBody =
       'A missed call that is yours to ring back, and a callback you booked that is due today or late, show here.';
 
-  static ({String title, String body}) empty(MyCallsTypeFilter type) => switch (type) {
+  static ({String title, String body}) empty(MyCallsTypeFilter type, {bool forCustomer = false}) => switch (type) {
+        MyCallsTypeFilter.all when forCustomer => (
+            title: 'No calls with this customer yet',
+            body: 'Your calls with them show here, newest first.',
+          ),
         MyCallsTypeFilter.toFollowUp => (title: nothingToFollowUp, body: nothingToFollowUpBody),
         MyCallsTypeFilter.dialler => (title: 'No dialler calls yet', body: 'Calls the dialler places for you show here.'),
         MyCallsTypeFilter.softPhone => (
@@ -173,6 +177,28 @@ abstract final class MyCallsCopy {
   /// "Showing 12 calls — there are more".
   static String countLine(int count, {required bool more}) =>
       'Showing $count call${count == 1 ? '' : 's'}${more ? ' — there are more' : ''}';
+
+  // ── Over the station, and one customer's calls (CL64, CL65) ──
+
+  /// The My calls tab's tooltip while held on the station: it opens over it.
+  static const onDutyTab = 'My calls. Opens over your station, which keeps your place in the queue.';
+
+  static const close = 'Close';
+
+  /// See calls, on a row of My customers.
+  static const seeCalls = 'See calls';
+  static String seeCallsWith(String who) => 'See calls with $who';
+
+  /// The title of one customer's calls: "Calls with Asha Rao".
+  static String callsWith(String who) => 'Calls with $who';
+
+  /// Who a customer's calls are with, as the server names them: the name,
+  /// else the number as their campaign lets this agent see it.
+  static String contactLabel(MyCallsContact contact) =>
+      contact.name ?? (contact.phoneMasked ? contact.phone : formatPhone(contact.phone));
+
+  /// The server would not read this customer's calls (404 `contact_not_found`, or an id it refused).
+  static const customerNotYours = 'This customer is not in your list any more, so their calls cannot be shown here.';
 
   static const endNote = 'Numbers are shown as each campaign allows. There is no export from this view.';
 }

@@ -246,4 +246,55 @@ void main() {
     expect(const ApiDecodeError('/invites/secret-tok', FormatException('x')).toString(), isNot(contains('secret-tok')));
     expect(loggableApiPath('/proxy/agency/my-assignments'), '/proxy/agency/my-assignments');
   });
+
+  group('getBytes: a recording (CL62)', () {
+    final audio = Uint8List.fromList([0x49, 0x44, 0x33, 0, 0xff]);
+
+    test('asks for any type and gives the bytes back with their content-type', () async {
+      late http.Request seen;
+      final api = client((req) async {
+        seen = req;
+        return http.Response.bytes(audio, 200, headers: {'content-type': 'audio/mpeg'});
+      });
+      final got = await api.getBytes('/proxy/agency/my-recordings/dialler/d1');
+      expect(seen.headers['accept'], '*/*');
+      expect(seen.headers['authorization'], 'Bearer t1');
+      expect(seen.headers['x-tenant-id'], 'ten-1');
+      expect(got.bytes, audio);
+      expect(got.contentType, 'audio/mpeg');
+    });
+
+    test('a 401 is retried once with a forced refresh, never handed back as bytes', () async {
+      final api = client((req) async => req.headers['authorization'] == 'Bearer t2'
+          ? http.Response.bytes(audio, 200, headers: {'content-type': 'audio/wav'})
+          : _json(401, {'error': 'Unauthorized'}));
+      expect((await api.getBytes('/proxy/agency/my-recordings/dialler/d1')).bytes, audio);
+      expect(tokens.forced, 1);
+      final refused = client((req) async => _json(401, {'error': 'Unauthorized'}));
+      await expectLater(refused.getBytes('/proxy/agency/my-recordings/dialler/d1'), throwsA(isA<ApiUnauthorized>()));
+    });
+
+    test('a refusal is the JSON ApiHttpError any route gives, with its code', () async {
+      final api = client((req) async => _json(404, {'code': 'no_recording', 'message': 'No recording'}));
+      await expectLater(
+        api.getBytes('/proxy/agency/my-recordings/dialler/d1'),
+        throwsA(isA<ApiHttpError>().having((e) => e.status, 'status', 404).having((e) => e.code, 'code', 'no_recording')),
+      );
+    });
+
+    test('the tenant access header on the bytes is still reported', () async {
+      final seen = <TenantAccessSeen>[];
+      final api = ApiClient(
+        http: MockClient((req) async => http.Response.bytes(audio, 200,
+            headers: {'content-type': 'audio/mpeg', tenantAccessHeader: 'read_only'})),
+        env: _env,
+        tokens: tokens,
+        identity: ClientIdentity.test,
+        scope: scope,
+        onTenantAccess: seen.add,
+      );
+      await api.getBytes('/proxy/agency/my-recordings/dialler/d1');
+      expect(seen, [const TenantAccessSeen(tenantId: 'ten-1', header: 'read_only')]);
+    });
+  });
 }

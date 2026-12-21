@@ -109,7 +109,10 @@ final class MyCalledBack {
 }
 
 /// One call on My calls. One shape for the three types; what only one type
-/// has is null on the others. It carries no media.
+/// has is null on the others. It carries no media: [canPlay] says whether the
+/// agent may play its recording, which is fetched through the agent's own
+/// route (`GET /proxy/agency/my-recordings/:type/:id`, CL62), judged again
+/// on every play.
 ///
 /// [phone] is the customer's number as this agent may see it: E.164 in full,
 /// or the masked text when the call's campaign hides numbers from agents
@@ -149,6 +152,7 @@ final class MyCallRow {
     this.voicemailSeconds,
     this.followUp,
     this.calledBack,
+    this.canPlay = false,
   }) : typeRaw = typeRaw ?? type.wire;
 
   factory MyCallRow.fromJson(Map<String, Object?> j) {
@@ -187,6 +191,7 @@ final class MyCallRow {
       voicemailSeconds: j.integerOrNull('voicemail_seconds'),
       followUp: followUp == null ? null : MyCallFollowUp.fromJson(followUp),
       calledBack: calledBack == null ? null : MyCalledBack.fromJson(calledBack),
+      canPlay: j.boolOrNull('can_play') ?? false,
     );
   }
 
@@ -252,6 +257,10 @@ final class MyCallRow {
   final MyCallFollowUp? followUp;
   final MyCalledBack? calledBack;
 
+  /// The agent may play this call's recording (CL62, AV6): a hint, the route
+  /// judges each play. Absent (an older server): false, no Play.
+  final bool canPlay;
+
   /// An inbound call that reached nobody.
   bool get isMissed => type == CallLogType.inbound && (followUp != null || outcomeRaw != 'answered');
 
@@ -292,7 +301,8 @@ final class MyCallRow {
       other.queued == queued &&
       other.voicemailSeconds == voicemailSeconds &&
       other.followUp == followUp &&
-      other.calledBack == calledBack;
+      other.calledBack == calledBack &&
+      other.canPlay == canPlay;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -325,6 +335,7 @@ final class MyCallRow {
     voicemailSeconds,
     followUp,
     calledBack,
+    canPlay,
   ]);
 }
 
@@ -403,6 +414,96 @@ final class MyCallsCounts {
   int get hashCode => Object.hash(toFollowUp, missedOpen, callbacksDue);
 }
 
+/// The customer My calls is narrowed to (`contact_id`, CL64), as the agent may
+/// see them: the name by the station card's rule, the number masked where the
+/// customer's campaign hides numbers.
+///
+/// Contract: `AgencyMyCallsContact`.
+@immutable
+final class MyCallsContact {
+  const MyCallsContact({
+    required this.contactId,
+    required this.campaignId,
+    this.campaignName,
+    this.name,
+    required this.phone,
+    this.phoneMasked = false,
+  });
+
+  factory MyCallsContact.fromJson(Map<String, Object?> j) => MyCallsContact(
+    contactId: j.str('contact_id'),
+    campaignId: j.str('campaign_id'),
+    campaignName: j.strOrNull('campaign_name'),
+    name: j.strOrNull('name'),
+    phone: j.str('phone'),
+    phoneMasked: j.boolean('phone_masked'),
+  );
+
+  final String contactId;
+  final String campaignId;
+  final String? campaignName;
+
+  /// Null: the roster has no name for them.
+  final String? name;
+  final String phone;
+  final bool phoneMasked;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MyCallsContact &&
+      other.contactId == contactId &&
+      other.campaignId == campaignId &&
+      other.campaignName == campaignName &&
+      other.name == name &&
+      other.phone == phone &&
+      other.phoneMasked == phoneMasked;
+
+  @override
+  int get hashCode => Object.hash(contactId, campaignId, campaignName, name, phone, phoneMasked);
+}
+
+/// One outcome My calls may be filtered by on a campaign (CL61).
+@immutable
+final class MyCallsOutcomeOption {
+  const MyCallsOutcomeOption({required this.code, required this.label});
+
+  factory MyCallsOutcomeOption.fromJson(Map<String, Object?> j) =>
+      MyCallsOutcomeOption(code: j.str('code'), label: j.str('label'));
+
+  final String code;
+  final String label;
+
+  @override
+  bool operator ==(Object other) => other is MyCallsOutcomeOption && other.code == code && other.label == label;
+
+  @override
+  int get hashCode => Object.hash(code, label);
+}
+
+/// The outcomes `disposition_code` takes on the chosen campaign (CL61).
+///
+/// Contract: `AgencyMyCallsOutcomeFilter`.
+@immutable
+final class MyCallsOutcomeFilter {
+  MyCallsOutcomeFilter({required this.campaignId, required List<MyCallsOutcomeOption> outcomes})
+    : outcomes = List.unmodifiable(outcomes);
+
+  factory MyCallsOutcomeFilter.fromJson(Map<String, Object?> j) => MyCallsOutcomeFilter(
+    campaignId: j.str('campaign_id'),
+    outcomes: j.list('outcomes', MyCallsOutcomeOption.fromJson),
+  );
+
+  final String campaignId;
+  final List<MyCallsOutcomeOption> outcomes;
+
+  @override
+  bool operator ==(Object other) =>
+      other is MyCallsOutcomeFilter && other.campaignId == campaignId && listEquals(other.outcomes, outcomes);
+
+  @override
+  int get hashCode => Object.hash(campaignId, listHash(outcomes));
+}
+
 /// `GET /proxy/agency/my-calls`.
 ///
 /// Contract: `AgencyMyCallsPage`.
@@ -414,17 +515,23 @@ final class MyCallsPage {
     required this.limit,
     this.counts,
     List<MyCallbackDue>? callbacksDue,
+    this.outcomeFilter,
+    this.contact,
   }) : rows = List.unmodifiable(rows),
        callbacksDue = callbacksDue == null ? null : List.unmodifiable(callbacksDue);
 
   factory MyCallsPage.fromJson(Map<String, Object?> j) {
     final counts = j.objOrNull('counts');
+    final filter = j.objOrNull('outcome_filter');
+    final contact = j.objOrNull('contact');
     return MyCallsPage(
       rows: j.list('rows', MyCallRow.fromJson),
       nextCursor: j.strOrNull('next_cursor'),
       limit: j.integer('limit'),
       counts: counts == null ? null : MyCallsCounts.fromJson(counts),
       callbacksDue: j.listOrNull('callbacks_due', MyCallbackDue.fromJson),
+      outcomeFilter: filter == null ? null : MyCallsOutcomeFilter.fromJson(filter),
+      contact: contact == null ? null : MyCallsContact.fromJson(contact),
     );
   }
 
@@ -440,6 +547,13 @@ final class MyCallsPage {
   /// On the first page of To follow up only: soonest due first.
   final List<MyCallbackDue>? callbacksDue;
 
+  /// With one campaign named: the outcomes the list may be filtered by on it;
+  /// null where it offers none, or without a campaign (CL61).
+  final MyCallsOutcomeFilter? outcomeFilter;
+
+  /// With [MyCallsQuery.contactId]: who the list is narrowed to (CL64).
+  final MyCallsContact? contact;
+
   bool get hasMore => nextCursor != null;
 
   @override
@@ -449,12 +563,21 @@ final class MyCallsPage {
       other.nextCursor == nextCursor &&
       other.limit == limit &&
       other.counts == counts &&
+      other.outcomeFilter == outcomeFilter &&
+      other.contact == contact &&
       ((other.callbacksDue == null && callbacksDue == null) ||
           (other.callbacksDue != null && callbacksDue != null && listEquals(other.callbacksDue!, callbacksDue!)));
 
   @override
-  int get hashCode =>
-      Object.hash(listHash(rows), nextCursor, limit, counts, callbacksDue == null ? null : listHash(callbacksDue!));
+  int get hashCode => Object.hash(
+    listHash(rows),
+    nextCursor,
+    limit,
+    counts,
+    callbacksDue == null ? null : listHash(callbacksDue!),
+    outcomeFilter,
+    contact,
+  );
 }
 
 /// The query of `GET /proxy/agency/my-calls`. The subject is the signed-in
@@ -464,6 +587,7 @@ final class MyCallsQuery {
   const MyCallsQuery({
     this.type = MyCallsTypeFilter.all,
     this.campaignId,
+    this.contactId,
     this.cursor,
     this.limit,
     this.includeCounts = false,
@@ -473,6 +597,10 @@ final class MyCallsQuery {
 
   /// A campaign's id, or [callsNoCampaign].
   final String? campaignId;
+
+  /// One of the agent's own customers in My customers (CL64): only the calls
+  /// tied to them. Never a number (AV14).
+  final String? contactId;
   final String? cursor;
   final int? limit;
   final bool includeCounts;
@@ -480,6 +608,7 @@ final class MyCallsQuery {
   Map<String, String> toQuery() => <String, String>{
     if (type != MyCallsTypeFilter.all) 'type': type.wire,
     'campaign_id': ?campaignId,
+    'contact_id': ?contactId,
     'cursor': ?cursor,
     if (limit != null) 'limit': '$limit',
     if (includeCounts) 'include_counts': '1',

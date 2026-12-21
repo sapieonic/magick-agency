@@ -25,6 +25,11 @@ import 'my_calls_copy.dart';
 /// of the new one. [MyCallsController.choose] is the only way to change it and
 /// always restarts from the first page. A generation counter drops any page
 /// that belongs to a list no longer on screen.
+///
+/// The same controller reads one customer's calls (CL64, [MyCallsCustomer]):
+/// "See calls" on a row of My customers. That list is its own provider
+/// ([customerCallsControllerProvider]), so opening it never moves the chip,
+/// the rows or the cursor of the agent's whole My calls.
 
 class MyCallsApi {
   MyCallsApi(this._api);
@@ -52,6 +57,35 @@ String myCallsLoadError(Object error) =>
         ? MyCallsCopy.serverTooOld
         : errorMessage(error, MyCallsCopy.loadFailed);
 
+/// The server would not read this customer's calls: they are not (or no
+/// longer) one of the agent's own customers (404 `contact_not_found`), or the
+/// id did not read (a 400 naming `contact_id`). No retry cures either.
+bool customerRefused(Object error) {
+  if (error is! ApiHttpError) return false;
+  if (error.status == 404) return error.code == 'contact_not_found';
+  if (error.status != 400) return false;
+  final details = error.body['details'];
+  return details is List && details.any((d) => d is Map && d['param'] == 'contact_id');
+}
+
+/// One of the agent's own customers in My customers (CL64), whose calls
+/// "See calls" opens. Keyed by the contact alone; [label] (the name, else the
+/// number as My customers shows it) titles the list until the server names
+/// them ([MyCallsState.contact]).
+@immutable
+class MyCallsCustomer {
+  const MyCallsCustomer({required this.contactId, required this.label});
+
+  final String contactId;
+  final String label;
+
+  @override
+  bool operator ==(Object other) => other is MyCallsCustomer && other.contactId == contactId;
+
+  @override
+  int get hashCode => contactId.hashCode;
+}
+
 /// One page, the console's size.
 const myCallsPageSize = 50;
 
@@ -72,6 +106,8 @@ class MyCallsState {
     this.refreshing = false,
     this.marking,
     this.rowError,
+    this.contact,
+    this.refused = false,
   })  : rows = List.unmodifiable(rows),
         callbacks = List.unmodifiable(callbacks);
 
@@ -96,6 +132,12 @@ class MyCallsState {
 
   /// A row's last refusal.
   final ({String id, String message})? rowError;
+
+  /// One customer's calls: who they are, as the server names them (CL64).
+  final MyCallsContact? contact;
+
+  /// One customer's calls: the server would not read them ([customerRefused]).
+  final bool refused;
 
   bool get hasMore => nextCursor != null;
   bool get isEmpty => rows.isEmpty && callbacks.isEmpty;
@@ -131,6 +173,8 @@ class MyCallsState {
         refreshing: refreshing ?? this.refreshing,
         marking: clearMarking ? null : (marking ?? this.marking),
         rowError: clearRowError ? null : (rowError ?? this.rowError),
+        contact: contact,
+        refused: refused,
       );
 }
 
@@ -139,6 +183,11 @@ class MyCallsState {
 int _missedBadgeOpen(String badge) => badge.isEmpty ? 0 : int.tryParse(badge.replaceAll('+', '')) ?? 0;
 
 class MyCallsController extends Notifier<MyCallsState> {
+  MyCallsController({this.customer});
+
+  /// Null: every call of the agent's. Else that customer's alone (CL64).
+  final MyCallsCustomer? customer;
+
   int _generation = 0;
   String? _workspace;
   bool _requested = false;
@@ -179,6 +228,9 @@ class MyCallsController extends Notifier<MyCallsState> {
   Future<void> missedCountChanged() async {
     if (_workspace == null || !_requested) return;
     final s = state;
+    // One customer's list shows no counts (they are not that customer's): only its To follow up
+    // rows can change.
+    if (customer != null && s.type != MyCallsTypeFilter.toFollowUp) return;
     if (s.status == MyCallsStatus.loading || s.refreshing) {
       _countsStale = true;
       return;
@@ -190,7 +242,9 @@ class MyCallsController extends Notifier<MyCallsState> {
     if (s.type == MyCallsTypeFilter.toFollowUp) return reload(keepRows: true);
     final mine = _generation;
     try {
-      final page = await ref.read(myCallsApiProvider).myCalls(MyCallsQuery(type: s.type, limit: 1, includeCounts: true));
+      final page = await ref
+          .read(myCallsApiProvider)
+          .myCalls(MyCallsQuery(type: s.type, contactId: customer?.contactId, limit: 1, includeCounts: true));
       if (!ref.mounted || mine != _generation) return;
       if (page.counts != null) state = state.copyWith(counts: page.counts);
     } on Exception catch (e) {
@@ -228,13 +282,18 @@ class MyCallsController extends Notifier<MyCallsState> {
     _requested = true;
     final mine = ++_generation;
     final counts = state.counts;
+    final contact = state.contact;
     state = keepRows
         ? state.copyWith(refreshing: true, loadingMore: false, clearMoreError: true)
-        : MyCallsState(type: type, counts: counts);
+        : MyCallsState(type: type, counts: counts, contact: contact);
     try {
-      final page = await ref
-          .read(myCallsApiProvider)
-          .myCalls(MyCallsQuery(type: type, limit: myCallsPageSize, includeCounts: recount || counts == null));
+      final page = await ref.read(myCallsApiProvider).myCalls(MyCallsQuery(
+            type: type,
+            contactId: customer?.contactId,
+            limit: myCallsPageSize,
+            // Not for one customer: the server does not narrow the counts, and their list shows none.
+            includeCounts: customer == null && (recount || counts == null),
+          ));
       if (!ref.mounted || mine != _generation) return;
       state = MyCallsState(
         type: type,
@@ -243,15 +302,20 @@ class MyCallsController extends Notifier<MyCallsState> {
         callbacks: page.callbacksDue ?? const [],
         counts: page.counts ?? counts,
         nextCursor: page.nextCursor,
+        contact: page.contact ?? contact,
       );
     } on Exception catch (e) {
       if (!ref.mounted || mine != _generation) return;
       reportToGate(ref, e); // a 401 here is the end of the sign-in, as anywhere
-      final message = myCallsLoadError(e);
-      state = keepRows
-          // The rows on screen are still good: keep them, say the refresh failed.
-          ? state.copyWith(refreshing: false, error: message)
-          : MyCallsState(type: type, status: MyCallsStatus.error, error: message, counts: counts);
+      if (customer != null && customerRefused(e)) {
+        state = _refused(type);
+      } else {
+        final message = myCallsLoadError(e);
+        state = keepRows
+            // The rows on screen are still good: keep them, say the refresh failed.
+            ? state.copyWith(refreshing: false, error: message)
+            : MyCallsState(type: type, status: MyCallsStatus.error, error: message, counts: counts, contact: contact);
+      }
     }
     if (_countsStale && ref.mounted && mine == _generation) {
       _countsStale = false;
@@ -273,7 +337,7 @@ class MyCallsController extends Notifier<MyCallsState> {
     try {
       final page = await ref
           .read(myCallsApiProvider)
-          .myCalls(MyCallsQuery(type: s.type, limit: myCallsPageSize, cursor: s.nextCursor));
+          .myCalls(MyCallsQuery(type: s.type, contactId: customer?.contactId, limit: myCallsPageSize, cursor: s.nextCursor));
       if (!ref.mounted || mine != _generation) return;
       state = state.copyWith(
         rows: [...state.rows, ...page.rows],
@@ -284,9 +348,16 @@ class MyCallsController extends Notifier<MyCallsState> {
     } on Exception catch (e) {
       if (!ref.mounted || mine != _generation) return;
       reportToGate(ref, e);
-      state = state.copyWith(loadingMore: false, moreError: errorMessage(e, MyCallsCopy.moreFailed));
+      // The customer left the agent's list between pages: the rows already shown go too.
+      state = customer != null && customerRefused(e)
+          ? _refused(s.type)
+          : state.copyWith(loadingMore: false, moreError: errorMessage(e, MyCallsCopy.moreFailed));
     }
   }
+
+  /// One customer's calls refused: not theirs (any more), so the rows are not theirs to see either.
+  MyCallsState _refused(MyCallsTypeFilter type) =>
+      MyCallsState(type: type, status: MyCallsStatus.error, error: MyCallsCopy.customerNotYours, refused: true);
 
   /// Clear a failed "more" and try it again.
   Future<void> retryMore() {
@@ -344,3 +415,9 @@ class MyCallsController extends Notifier<MyCallsState> {
 }
 
 final myCallsControllerProvider = NotifierProvider<MyCallsController, MyCallsState>(MyCallsController.new);
+
+/// One customer's calls (CL64), for as long as a screen shows them.
+final customerCallsControllerProvider =
+    NotifierProvider.autoDispose.family<MyCallsController, MyCallsState, MyCallsCustomer>(
+  (customer) => MyCallsController(customer: customer),
+);

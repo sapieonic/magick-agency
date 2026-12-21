@@ -279,6 +279,7 @@ final Map<String, Map<String, Decoder>> decoders = {
     'my_calls': MyCallsPage.fromJson,
     'my_calls_to_follow_up': MyCallsPage.fromJson,
     'my_calls_last_page': MyCallsPage.fromJson,
+    'my_calls_customer': MyCallsPage.fromJson,
   },
   'platform.json': {
     'session_request': (j) => SessionRequest(idToken: j['id_token']! as String),

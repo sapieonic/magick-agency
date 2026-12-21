@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
+import 'package:magick_agency_agent/features/calls/my_calls_controller.dart';
+import 'package:magick_agency_agent/features/calls/my_calls_sheets.dart';
 import 'package:magick_agency_agent/features/contacts/my_contacts_copy.dart';
 import 'package:magick_agency_agent/features/contacts/my_contacts_screen.dart';
 
@@ -85,6 +87,56 @@ void main() {
     expect(find.byKey(const Key('call-k3')), findsNothing, reason: 'reached');
     expect(find.byKey(const Key('call-k4')), findsOneWidget, reason: 'due now');
     expect(find.byKey(const Key('call-gate')), findsNothing);
+  });
+
+  testWidgets('See calls on every row opens that customer\'s calls by their id, named for screen readers (CL64, CL65)',
+      (tester) async {
+    final opened = <MyCallsCustomer>[];
+    api.autoPage = contactsPage([
+      contact(1),
+      contact(2, hero: const [HeroField(name: 'Loan', value: 'LN-2202')], display: PhoneDisplay.masked),
+      contact(
+        3,
+        bucket: MyContactBucket.reached,
+        state: ContactState.completed,
+        blocked: AgentRetryBlock.notRetryable,
+        hero: const [HeroField(name: 'Name', value: 'Ravi Kumar')],
+      ),
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    tester.view.physicalSize = const Size(390, 1800) * 3;
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(harness(const MyContactsScreen(campaignId: 'c1'), [
+      ...contactsOverrides(api),
+      customerCallsOpenerProvider.overrideWithValue((_, customer) => opened.add(customer)),
+    ]));
+    await tester.pumpAndSettle();
+    // Not only where Call is: a reached customer's calls are theirs to see too.
+    for (final id in ['k1', 'k2', 'k3']) {
+      expect(find.byKey(Key('see-calls-$id')), findsOneWidget, reason: id);
+    }
+    // In words on the row, not an icon with a tooltip that never shows on touch.
+    expect(find.text('See calls'), findsNWidgets(3));
+    expect(find.byTooltip('See calls'), findsNothing);
+    final semantics = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('See calls with Asha Rao'), findsOneWidget);
+    expect(find.bySemanticsLabel('See calls with 98••• ••002'), findsOneWidget, reason: 'no name: the number as the row shows it');
+    semantics.dispose();
+    expect(tester.getSize(find.byKey(const Key('see-calls-k1'))).height, greaterThanOrEqualTo(48));
+    await tester.tap(find.byKey(const Key('see-calls-k2')));
+    await tester.pumpAndSettle();
+    expect(opened.single.contactId, 'k2');
+    expect(opened.single.label, '98••• ••002');
+  });
+
+  testWidgets('Call and See calls fit a narrow phone at large text', (tester) async {
+    await pump(tester, size: const Size(320, 1800), textScale: 1.3);
+    expect(tester.takeException(), isNull, reason: 'no overflow');
+    await pump(tester, size: const Size(360, 2400), textScale: 2);
+    expect(tester.takeException(), isNull, reason: 'no overflow at 200% either, with the rows built');
+    expect(find.byKey(const Key('call-k1')), findsOneWidget);
+    expect(find.byKey(const Key('see-calls-k1')), findsOneWidget);
   });
 
   testWidgets('a paused campaign: no Call, and the screen says why', (tester) async {

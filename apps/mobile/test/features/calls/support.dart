@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:agency_wire/agency_wire.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:magick_agency_agent/core/api/api_client.dart' show ApiBytes;
 import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/features/calls/my_calls_controller.dart';
+import 'package:magick_agency_agent/features/calls/recordings.dart';
 
 import '../missed/support.dart';
 
@@ -123,3 +126,89 @@ List<Override> myCallsOverrides(FakeMyCallsApi api, FakeMissedCallsApi missed, {
 /// own counts do not hold (`MyCallsController.missedCountChanged`); a test
 /// that is not about that starts with the two in step, so it sees no extra read.
 FakeMissedCallsApi missedInStep() => FakeMissedCallsApi()..countAnswer = countOf(0, hasRows: true);
+
+/// `GET /proxy/agency/my-recordings/...`: three bytes of audio, or [refusal].
+class FakeRecordingsApi implements MyRecordingsApi {
+  final List<(CallLogType, String)> fetched = [];
+  ApiError? refusal;
+
+  /// When set, a fetch waits for it.
+  Completer<void>? gate;
+
+  @override
+  Future<ApiBytes> fetch(CallLogType type, String callId) async {
+    fetched.add((type, callId));
+    await gate?.future;
+    final r = refusal;
+    if (r != null) throw r;
+    return ApiBytes(Uint8List.fromList([1, 2, 3]), contentType: 'audio/mpeg; charset=binary');
+  }
+}
+
+class FakeRecordingEngine implements RecordingEngine {
+  static bool failNext = false;
+
+  final _playing = StreamController<bool>.broadcast();
+  final _position = StreamController<Duration>.broadcast();
+  final _duration = StreamController<Duration>.broadcast();
+  final _completed = StreamController<void>.broadcast();
+  final List<String> log = [];
+  bool started = false;
+  bool disposed = false;
+  String? mimeType;
+
+  /// Whether start was asked to play, not only to load.
+  bool? startedPlaying;
+
+  /// The plugin cannot release a player that never came up.
+  bool disposeThrows = false;
+
+  /// A native error: the plugin's event stream, surfacing on duration and completion.
+  void fail() => _duration.addError(Exception('decoder'));
+
+  void emit({bool? playing, Duration? duration, Duration? position}) {
+    if (playing != null) _playing.add(playing);
+    if (duration != null) _duration.add(duration);
+    if (position != null) _position.add(position);
+  }
+
+  @override
+  Stream<bool> get playing => _playing.stream;
+
+  @override
+  Stream<Duration> get position => _position.stream;
+
+  @override
+  Stream<Duration> get duration => _duration.stream;
+
+  @override
+  Stream<void> get completed => _completed.stream;
+
+  @override
+  Future<void> start(Uint8List bytes, {String? mimeType, bool play = true}) async {
+    if (failNext) throw Exception('unsupported');
+    started = true;
+    startedPlaying = play;
+    this.mimeType = mimeType;
+    log.add(play ? 'start' : 'load');
+  }
+
+  @override
+  Future<void> resume() async => log.add('resume');
+
+  @override
+  Future<void> pause() async => log.add('pause');
+
+  @override
+  Future<void> seek(Duration to) async => log.add('seek $to');
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    await _playing.close();
+    await _position.close();
+    await _duration.close();
+    await _completed.close();
+    if (disposeThrows) throw StateError('never created');
+  }
+}

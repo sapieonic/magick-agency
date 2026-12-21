@@ -14,6 +14,9 @@ import '../../core/flags/feature_flags.dart';
 import '../../core/station/station_view.dart';
 import '../../ui/primitives.dart';
 import '../calls/logic/debouncer.dart';
+import '../calls/my_calls_controller.dart' show MyCallsCustomer;
+import '../calls/my_calls_copy.dart' show MyCallsCopy;
+import '../calls/my_calls_sheets.dart' show customerCallsOpenerProvider;
 import '../campaigns/assignment_entry.dart' show campaignDisplayName;
 import '../campaigns/campaigns_providers.dart';
 import '../performance/logic/en_in_format.dart';
@@ -256,6 +259,7 @@ class _BodyState extends ConsumerState<_Body> {
               selected: false,
               callable: true,
               calling: false,
+              onSeeCalls: () {},
             ),
             delegate: SliverChildBuilderDelegate(
               (context, i) {
@@ -272,6 +276,11 @@ class _BodyState extends ConsumerState<_Body> {
                   calling: state.callingId == c.id,
                   onToggle: selectable ? () => _controller.toggleSelected(c) : null,
                   onCall: state.callingId == null ? () => unawaited(_call(c)) : null,
+                  // Their calls, over this list (CL64, CL65): the station stays as it is.
+                  onSeeCalls: () => ref.read(customerCallsOpenerProvider)(
+                    context,
+                    MyCallsCustomer(contactId: c.id, label: _ContactTile.who(c)),
+                  ),
                 );
               },
               childCount: rows.length,
@@ -602,6 +611,7 @@ class _ContactTile extends StatelessWidget {
     required this.calling,
     this.onToggle,
     this.onCall,
+    this.onSeeCalls,
   });
 
   final MyContact contact;
@@ -612,6 +622,18 @@ class _ContactTile extends StatelessWidget {
   final bool calling;
   final VoidCallback? onToggle;
   final VoidCallback? onCall;
+
+  /// See calls: this customer's calls, with their details and recordings.
+  final VoidCallback? onSeeCalls;
+
+  /// The widest Call and See calls may be: under half of a 360 phone's row.
+  static const double _actionsWidth = 160;
+
+  /// Who a row is, in words: the name among its facts by the card's rule
+  /// (AS19 S1), else the number as the row shows it.
+  static String who(MyContact c) =>
+      customerNameFrom({for (final h in c.hero) h.name: h.value}, null) ??
+      stationPhone(c.phoneE164, masked: c.phoneDisplay == PhoneDisplay.masked);
 
   @override
   Widget build(BuildContext context) {
@@ -665,14 +687,39 @@ class _ContactTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (callable)
-              OutlinedButton(
-                key: Key('call-${c.id}'),
-                onPressed: calling ? null : onCall,
-                child: Semantics(
-                  label: '${MyContactsCopy.call} ${stationPhone(c.phoneE164, masked: c.phoneDisplay == PhoneDisplay.masked)}',
-                  excludeSemantics: true,
-                  child: Text(calling ? MyContactsCopy.calling : MyContactsCopy.call),
+            // Call above See calls: one button's width, at most [_actionsWidth], so the number and
+            // facts keep their room on a narrow phone at large text ("See calls" wraps there; the
+            // prototype row has both buttons, so every row is as tall as that).
+            if (callable || onSeeCalls != null)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: _actionsWidth),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (callable)
+                      OutlinedButton(
+                        key: Key('call-${c.id}'),
+                        onPressed: calling ? null : onCall,
+                        child: Semantics(
+                          label: '${MyContactsCopy.call} ${stationPhone(c.phoneE164, masked: c.phoneDisplay == PhoneDisplay.masked)}',
+                          excludeSemantics: true,
+                          child: Text(calling ? MyContactsCopy.calling : MyContactsCopy.call),
+                        ),
+                      ),
+                    // Words, not an icon: a tooltip never shows on touch, and agents could not find a
+                    // customer's earlier calls (QA, 21 Dec 2026). Read out once, with whose calls.
+                    if (onSeeCalls != null)
+                      TextButton(
+                        key: Key('see-calls-${c.id}'),
+                        onPressed: onSeeCalls,
+                        child: Semantics(
+                          label: MyCallsCopy.seeCallsWith(who(c)),
+                          excludeSemantics: true,
+                          child: const Text(MyCallsCopy.seeCalls, textAlign: TextAlign.end, maxLines: 2),
+                        ),
+                      ),
+                  ],
                 ),
               ),
           ],

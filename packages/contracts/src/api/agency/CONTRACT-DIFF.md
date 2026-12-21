@@ -223,10 +223,13 @@ account's `rule`) and the agent's own My calls (`AgencyMyCallRow`, `AgencyMyCall
 shape for the three types, with the number as the agent may see it (`phone`, `phone_masked`) and
 no media, only the optional play hint `can_play` (CL62); it has no dialer-contract twin. The page
 may carry `outcome_filter` (`AgencyMyCallsOutcomeFilter`, CL61) and `contact`
-(`AgencyMyCallsContact`, CL64), both optional and console-side for now; the query keys are
+(`AgencyMyCallsContact`, CL64), both optional; the query keys are
 `AGENCY_MY_CALLS_QUERY_PARAMS` and the two filters' refusal words `AGENCY_MY_CALLS_FILTER_MESSAGES`.
 The mobile app decodes the page (`agency_wire`'s `my_calls.dart`, fixtures `reads.json`
-`my_calls*`) and ignores the new optional keys.
+`my_calls*`, `my_calls_customer` among them): since 2026-12-21 it reads `can_play` (Play on a
+card), sends `contact_id` and reads `contact` (See calls on My customers), and decodes
+`outcome_filter` without using it yet (docs/mobile.md "My calls"). Renaming or dropping
+`can_play`, `contact` or `contact_id` now breaks the app.
 
 The account's call settings (`call-settings.ts`, docs/call-log.md §5) are console-side only:
 `AgencyCallSettings` (`require_campaign`, the setting "Every call must belong to a campaign"),

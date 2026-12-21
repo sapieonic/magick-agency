@@ -123,9 +123,6 @@ abstract final class MissedCopy {
   /// The line's screen-reader label: what it says, and what a tap does.
   static String toCallBackLabel(String badge) => '${toCallBack(badge)}. Opens your missed calls.';
 
-  /// My calls' tooltip on duty on a campaign: only the Missed list opens there.
-  static const onDutyTab = 'Missed calls. The rest of My calls opens when you take a break or leave the station.';
-
   static const close = 'Close';
 
   /// IQ50, IQ51: back from a pause, the agent's own Missed rows that arrived meanwhile.

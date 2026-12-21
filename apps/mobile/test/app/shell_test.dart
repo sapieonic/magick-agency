@@ -10,9 +10,9 @@ import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
 import 'package:magick_agency_agent/core/station/station_view_mapper.dart';
+import 'package:magick_agency_agent/features/calls/my_calls_copy.dart';
+import 'package:magick_agency_agent/features/calls/my_calls_sheets.dart';
 import 'package:magick_agency_agent/features/missed/missed_access.dart';
-import 'package:magick_agency_agent/features/missed/missed_calls_copy.dart';
-import 'package:magick_agency_agent/features/missed/missed_on_duty.dart';
 
 import '../core/auth/support/harness.dart';
 import '../features/softphone/softphone_harness.dart' show setPhoneInsets;
@@ -34,7 +34,9 @@ void main() {
       await pumpShell(tester, c, initial: Routes.station('c1'));
 
       expect(tabEnabled(tester, 'Station'), isTrue);
-      for (final label in ['Performance', 'My calls', 'Me']) {
+      // My calls opens over the station instead ("My calls on duty" below).
+      expect(tabEnabled(tester, 'My calls'), isTrue);
+      for (final label in ['Performance', 'Me']) {
         expect(tabEnabled(tester, label), isFalse, reason: label);
       }
       await tester.tap(find.text('Me'), warnIfMissed: false);
@@ -159,7 +161,8 @@ void main() {
     testWidgets('the disabled tabs say why', (tester) async {
       c.read(testSignalsProvider.notifier).set(available);
       await pumpShell(tester, c, initial: Routes.station('c1'));
-      expect(find.byTooltip(AppShell.heldReason), findsNWidgets(3));
+      // Performance and Me; My calls opens over the station.
+      expect(find.byTooltip(AppShell.heldReason), findsNWidgets(2));
       c.read(testSignalsProvider.notifier).set(onBreak);
       await tester.pumpAndSettle();
       expect(find.byTooltip(AppShell.heldReason), findsNothing);
@@ -305,18 +308,17 @@ void main() {
     });
   });
 
-  group('the Missed list on duty (IQ48)', () {
+  group('My calls on duty (M4 amended 2026-12-21; IQ48 before it)', () {
     late List<BuildContext> opened;
     ProviderContainer withMissed(MissedCallsAccess access) {
       opened = [];
       return shellContainer(extra: [
         missedCallsAccessProvider.overrideWithValue(access),
-        missedOnDutyOpenerProvider.overrideWithValue(opened.add),
+        myCallsOnDutyOpenerProvider.overrideWithValue(opened.add),
       ]);
     }
 
-    testWidgets('held on the station: My calls opens the Missed list over it, and moves the agent nowhere',
-        (tester) async {
+    testWidgets('held on the station: My calls opens over it, says so, and moves the agent nowhere', (tester) async {
       c = withMissed(const MissedCallsAccess(visible: true, inboundOn: true, badge: '3'));
       c.read(testSignalsProvider.notifier).set(available);
       await pumpShell(tester, c, initial: Routes.station('c1'));
@@ -324,21 +326,23 @@ void main() {
       for (final label in ['Performance', 'Me']) {
         expect(tabEnabled(tester, label), isFalse, reason: label);
       }
-      expect(find.byTooltip(MissedCopy.onDutyTab), findsOneWidget);
+      expect(find.byTooltip(MyCallsCopy.onDutyTab), findsOneWidget);
       await tester.tap(find.text('My calls'));
       await tester.pumpAndSettle();
       expect(opened, hasLength(1));
       expect(find.text('at /home/station/c1'), findsOneWidget);
     });
 
-    testWidgets('the list hidden for this agent: My calls stays closed on duty', (tester) async {
+    testWidgets('without Missed calls too: My calls is never closed on duty (the report of 21 Dec 2026)',
+        (tester) async {
       c = withMissed(MissedCallsAccess.hidden);
       c.read(testSignalsProvider.notifier).set(available);
       await pumpShell(tester, c, initial: Routes.station('c1'));
-      expect(tabEnabled(tester, 'My calls'), isFalse);
-      await tester.tap(find.text('My calls'), warnIfMissed: false);
+      expect(tabEnabled(tester, 'My calls'), isTrue);
+      await tester.tap(find.text('My calls'));
       await tester.pumpAndSettle();
-      expect(opened, isEmpty);
+      expect(opened, hasLength(1));
+      expect(find.text('at /home/station/c1'), findsOneWidget);
     });
 
     testWidgets('on a break: My calls is the tab itself, every segment', (tester) async {

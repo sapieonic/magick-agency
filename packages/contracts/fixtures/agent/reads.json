@@ -957,5 +957,91 @@
     ],
     "next_cursor": null,
     "limit": 50
+  },
+  "my_calls_customer": {
+    "rows": [
+      {
+        "type": "dialler",
+        "id": "8273e495-a0b1-4223-94c5-e6f708192a3b",
+        "created_at": "2026-12-18T06:10:00.000Z",
+        "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+        "campaign_name": "Diwali EMI Collections",
+        "contact_id": "7c6d5e4f-3a2b-4c1d-8e0f-9a8b7c6d5e4f",
+        "customer_name": "Asha Rao",
+        "phone": "97••• ••004",
+        "phone_masked": true,
+        "state": "ended",
+        "outcome": "connected",
+        "disposition_code": "will_pay",
+        "disposition_label": "Will pay",
+        "auto_disposition_code": null,
+        "callback_at": null,
+        "promise_date": "2026-12-24",
+        "promise_amount": "2500.00",
+        "talk_seconds": 214,
+        "notes": "Pays after the 23rd",
+        "attempt_number": 3,
+        "redial": false,
+        "dialed_at": "2026-12-18T06:10:02.000Z",
+        "requires_disposition": false,
+        "callback_of": null,
+        "wait_seconds": null,
+        "queued": false,
+        "voicemail_seconds": null,
+        "follow_up": null,
+        "called_back": null,
+        "can_play": true
+      },
+      {
+        "type": "dialler",
+        "id": "7162d384-9fa0-4112-83c4-d5e6f708192a",
+        "created_at": "2026-12-17T07:20:00.000Z",
+        "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+        "campaign_name": "Diwali EMI Collections",
+        "contact_id": "7c6d5e4f-3a2b-4c1d-8e0f-9a8b7c6d5e4f",
+        "customer_name": "Asha Rao",
+        "phone": "97••• ••004",
+        "phone_masked": true,
+        "state": "ended",
+        "outcome": "no_answer",
+        "disposition_code": null,
+        "disposition_label": null,
+        "auto_disposition_code": "no_answer",
+        "callback_at": null,
+        "promise_date": null,
+        "promise_amount": null,
+        "talk_seconds": null,
+        "notes": null,
+        "attempt_number": 2,
+        "redial": false,
+        "dialed_at": "2026-12-17T07:20:02.000Z",
+        "requires_disposition": false,
+        "callback_of": null,
+        "wait_seconds": null,
+        "queued": false,
+        "voicemail_seconds": null,
+        "follow_up": null,
+        "called_back": null,
+        "can_play": false
+      }
+    ],
+    "next_cursor": null,
+    "limit": 50,
+    "counts": { "to_follow_up": 2, "missed_open": 1, "callbacks_due": 1 },
+    "outcome_filter": {
+      "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+      "outcomes": [
+        { "code": "will_pay", "label": "Will pay" },
+        { "code": "call_later", "label": "Call later" }
+      ]
+    },
+    "contact": {
+      "contact_id": "7c6d5e4f-3a2b-4c1d-8e0f-9a8b7c6d5e4f",
+      "campaign_id": "c0ffee00-1111-4222-8333-444455556666",
+      "campaign_name": "Diwali EMI Collections",
+      "name": "Asha Rao",
+      "phone": "97••• ••004",
+      "phone_masked": true
+    }
   }
 }
