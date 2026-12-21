@@ -534,6 +534,33 @@ describe('get-ready is held, so a bridge right behind it is heard as connect alo
   });
 });
 
+describe('the volume is read when each cue fires (QA, 21 Dec: volume 0 then raised)', () => {
+  it('a cue after the volume is raised from 0 sounds at the new level, inbound chime included', () => {
+    const played: string[] = [];
+    let volume = 70;
+    const held: Array<() => void> = [];
+    const dispatcher = new CueDispatcher({
+      sink: { play: (cue, scale) => played.push(`${cue}@${scale}`), audible: () => true },
+      volume: () => volume,
+      escalated: () => false,
+      now: () => 0,
+      log: () => {},
+      timer: { set: (fn) => held.push(fn), clear: () => {} },
+    });
+    volume = 0;
+    dispatcher.onReserved('att-1');
+    dispatcher.onBridged('att-1', 0);
+    dispatcher.onInboundCall({ id: 'in-1', state: 'offered', offered_at: '2026-12-21T10:00:00.000Z', bridged_at: null }, 0);
+    expect(played).toEqual([]);
+    volume = 40;
+    dispatcher.onReleased('att-1');
+    dispatcher.onReserved('att-2');
+    held.splice(0).forEach((fn) => fn());
+    dispatcher.onInboundCall({ id: 'in-2', state: 'offered', offered_at: '2026-12-21T10:01:00.000Z', bridged_at: null }, 0);
+    expect(played).toEqual(['disconnect@0.4', 'get_ready@0.4', 'inbound_ring@0.4']);
+  });
+});
+
 describe('a campaign with its call tones off (AS24)', () => {
   const RELEASED = {
     event: 'released',

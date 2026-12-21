@@ -41,6 +41,16 @@ import {
  * a dial), an inbound or soft-phone call (the soft phone has its own ringback), a campaign whose
  * call tones are off (AS24), a cue volume of 0, or a context that is not `running`.
  *
+ * ── A ring the agent has, and a ring that sounds: two things ────────────────
+ * `want` is the controller's intent: a dial is ringing for this agent now (a hidden dial's ring,
+ * or an early-bound attempt's ring after the knocks). `playing` is whether sound is being made.
+ * The first three of the list above are ENDS: they forget the dial, and nothing short of that
+ * dial's own next frame brings it back. The last three are GATES (the agent's volume, the
+ * campaign's tones, the context's state): they silence the ring and keep `want`, so when one opens
+ * again ({@link StationRingback.recheck}) while that dial still rings, the ring resumes at once at
+ * the new volume. Before AS25's fix the two were one flag, and a volume set to 0 and raised again
+ * mid-ring left the agent in silence until the next dial (QA, 21 Dec 2026).
+ *
  * ── Why this is a class with an injected sink and timer ─────────────────────
  * The cue rule again (`CueDispatcher`): every decision here (start, stop, never two tones at
  * once, the early-binding delay) is made synchronously in the frame handler, so it is tested here
@@ -136,9 +146,14 @@ export class StationRingback {
   private readonly timer: CueTimer;
   /** The next cycle's timer while ringing; `null` when silent. */
   private cycle: unknown = null;
+  /** Sound is being made now. Only ever true while {@link want} is set and every gate is open. */
   private playing = false;
-  /** The attempt the sounding ring is for (early binding); `null` for a hidden dial's ring. */
-  private ringAttempt: string | null = null;
+  /**
+   * The ring this agent has now, sounding or silenced by a gate; `null` when none. `attemptId` is
+   * the early-bound attempt it rings for, `null` for a hidden dial's ring. `logged`: its one
+   * diagnostics line has been written (at its first sound, not at each resume).
+   */
+  private want: { attemptId: string | null; what: string; logged: boolean } | null = null;
   /** Early binding's ring, held until the knocks are over. */
   private pending: { attemptId: string; handle: unknown } | null = null;
   /**
@@ -162,6 +177,7 @@ export class StationRingback {
     this.timer = options.timer ?? DEFAULT_TIMER;
   }
 
+  /** Sound is being made now (a ring silenced by a gate is not ringing). */
   get ringing(): boolean {
     return this.playing;
   }
@@ -221,7 +237,7 @@ export class StationRingback {
    */
   onReleased(attemptId: string): void {
     if (this.pending?.attemptId === attemptId) this.cancelPending();
-    if (this.playing && this.ringAttempt === attemptId) this.stop();
+    if (this.want !== null && this.want.attemptId === attemptId) this.stop();
   }
 
   /**
@@ -232,7 +248,7 @@ export class StationRingback {
    * and that attempt's own `bridged` or `released` ends it.
    */
   onLeftPool(): void {
-    if (this.ringAttempt === null && this.pending === null) this.stop();
+    if ((this.want === null || this.want.attemptId === null) && this.pending === null) this.stop();
   }
 
   /** The campaign's dialling mode, from `campaign_state` or a `team_dial_activity`. */
@@ -247,20 +263,22 @@ export class StationRingback {
     if (live) this.stop();
   }
 
-  /** Silence, and drop a ring held for the knocks. */
+  /** An end: forget the ring (sounding or silenced), and drop a ring held for the knocks. */
   stop(): void {
     this.cancelPending();
-    if (this.cycle !== null) this.timer.clear(this.cycle);
-    this.cycle = null;
-    this.ringAttempt = null;
-    if (!this.playing) return;
-    this.playing = false;
-    this.opts.sink.stop();
+    this.want = null;
+    this.silence();
   }
 
-  /** A preference or the campaign's tones changed: a ring they no longer allow stops now. */
+  /**
+   * A gate may have moved (the volume, the campaign's tones, the context's state): a ring it no
+   * longer allows is silenced now, and a ring this agent still has that it allows again sounds
+   * now, at the volume read now. Cheap and idempotent: call it on any such change.
+   */
   recheck(): void {
-    if (this.playing && !this.allowed()) this.stop();
+    if (this.want === null) return;
+    if (!this.allowed()) this.silence();
+    else if (!this.playing) this.tick();
   }
 
   /**
@@ -273,38 +291,60 @@ export class StationRingback {
     this.stop();
   }
 
+  /** Not ends, so never in {@link allowed}'s gates: a ring may not even be wanted while these hold. */
+  private blocked(): boolean {
+    return this.predictive || this.otherCall;
+  }
+
+  /** The gates: what silences a ring without forgetting it. */
   private allowed(): boolean {
     return (
-      !this.predictive
-      && !this.otherCall
+      !this.blocked()
       && this.opts.campaignTones() !== false
       && this.opts.volume() > 0
       && this.opts.sink.audible()
     );
   }
 
-  /** Idempotent: while ringing, a second start is nothing (never two tones at once). */
+  /**
+   * A dial rings for this agent now. Idempotent: while the agent has a ring, sounding or silenced,
+   * a second start is nothing (never two tones at once). Behind a gate it is remembered silent,
+   * for {@link recheck}; on predictive or during another call it is not a ring of theirs at all.
+   */
   private start(what: string, attemptId: string | null): void {
-    if (this.playing) return;
-    if (!this.allowed()) return;
-    this.playing = true;
-    this.ringAttempt = attemptId;
-    // One line per early-bound call, beside its connect line. A hidden dial's ring is not logged:
-    // one per dial would push everything else out of the diagnostics ring within a shift, as
-    // the `dial_activity` frame itself is not logged.
-    if (attemptId !== null) this.opts.log?.('ringback:start', what);
-    this.tick();
+    if (this.want !== null) return;
+    if (this.blocked()) return;
+    this.want = { attemptId, what, logged: false };
+    if (this.allowed()) this.tick();
   }
 
-  /** One cycle, after the gates are read again: a pref turned off mid-ring rings no further. */
+  /** One cycle, after the gates are read again: a gate shut mid-ring silences it (and keeps it). */
   private tick(): void {
     this.cycle = null;
-    if (!this.allowed()) {
-      this.stop();
+    const want = this.want;
+    if (want === null || !this.allowed()) {
+      this.silence();
       return;
+    }
+    this.playing = true;
+    // One line per early-bound call, beside its connect line, at its first sound. A hidden dial's
+    // ring is not logged: one per dial would push everything else out of the diagnostics ring
+    // within a shift, as the `dial_activity` frame itself is not logged.
+    if (want.attemptId !== null && !want.logged) {
+      want.logged = true;
+      this.opts.log?.('ringback:start', want.what);
     }
     this.opts.sink.ring((STATION_RINGBACK_PEAK * this.opts.volume()) / 100);
     this.cycle = this.timer.set(() => this.tick(), RINGBACK_CYCLE_MS);
+  }
+
+  /** A gate: no sound and no cycle, the ring itself kept in {@link want}. */
+  private silence(): void {
+    if (this.cycle !== null) this.timer.clear(this.cycle);
+    this.cycle = null;
+    if (!this.playing) return;
+    this.playing = false;
+    this.opts.sink.stop();
   }
 
   private cancelPending(): void {
