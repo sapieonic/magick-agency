@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.47.1](https://github.com/sapieonic/magick-agency/compare/console-v0.47.0...console-v0.47.1) (2026-12-20)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/domain bumped to 0.25.1
+
 ## [0.47.0](https://github.com/sapieonic/magick-agency/compare/console-v0.46.0...console-v0.47.0) (2026-12-20)
 
 

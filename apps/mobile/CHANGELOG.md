@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/sapieonic/magick-agency/compare/mobile-v0.27.0...mobile-v0.27.1) (2026-12-20)
+
+
+### Dependencies
+
+* **server,docker,ci:** Node 24 LTS and Redis 8 for the images, CI and dev stack ([#188](https://github.com/sapieonic/magick-agency/issues/188)) ([0e801c6](https://github.com/sapieonic/magick-agency/commit/0e801c685be0d43f182de26de678637463f319f7))
+
 ## [0.27.0](https://github.com/sapieonic/magick-agency/compare/mobile-v0.26.0...mobile-v0.27.0) (2026-12-20)
 
 

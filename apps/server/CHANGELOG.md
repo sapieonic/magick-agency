@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.48.1](https://github.com/sapieonic/magick-agency/compare/server-v0.48.0...server-v0.48.1) (2026-12-20)
+
+
+### Dependencies
+
+* **server,docker,ci:** Node 24 LTS and Redis 8 for the images, CI and dev stack ([#188](https://github.com/sapieonic/magick-agency/issues/188)) ([0e801c6](https://github.com/sapieonic/magick-agency/commit/0e801c685be0d43f182de26de678637463f319f7))
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/db bumped to 0.39.1
+    * @magick-agency/domain bumped to 0.25.1
+    * @magick-agency/observability bumped to 0.27.1
+  * devDependencies
+    * @magick-agency/report-renderer bumped to 0.9.1
+
 ## [0.48.0](https://github.com/sapieonic/magick-agency/compare/server-v0.47.0...server-v0.48.0) (2026-12-20)
 
 
