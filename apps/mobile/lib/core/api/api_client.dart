@@ -72,6 +72,17 @@ const tenantAccessHeader = 'x-tenant-access';
 /// retried once with a forced token refresh before it becomes
 /// [ApiUnauthorized]. Responses are decoded to `Object?` JSON here; callers
 /// map them to `agency_wire` types.
+/// [ApiClient.getBytes]'s answer.
+@immutable
+class ApiBytes {
+  const ApiBytes(this.bytes, {this.contentType});
+
+  final Uint8List bytes;
+
+  /// The `content-type` header as sent; null when there was none.
+  final String? contentType;
+}
+
 class ApiClient {
   ApiClient({
     required this._http,
@@ -112,6 +123,13 @@ class ApiClient {
 
   Future<Object?> delete(String path, {Duration? timeout}) => _send('DELETE', path, timeout: timeout);
 
+  /// A GET whose answer is not JSON (a call's recording): its bytes and their
+  /// `content-type`. A refusal is the same [ApiHttpError] as any route's.
+  Future<ApiBytes> getBytes(String path, {Duration? timeout}) async {
+    final answer = await _send('GET', path, timeout: timeout, raw: true);
+    return answer! as ApiBytes;
+  }
+
   /// A public route: no bearer, no tenant scope (`/client-config`, invite lookup).
   Future<Object?> getPublic(String path, {Duration? timeout}) =>
       _send('GET', path, timeout: timeout, scoped: false, authenticated: false);
@@ -124,6 +142,7 @@ class ApiClient {
     Duration? timeout,
     bool scoped = true,
     bool authenticated = true,
+    bool raw = false,
   }) async {
     final uri = _env.apiBase.replace(path: path, queryParameters: (query == null || query.isEmpty) ? null : query);
     final requestId = _newRequestId();
@@ -136,7 +155,7 @@ class ApiClient {
 
     Future<http.Response> attempt({required bool forceRefresh}) async {
       final headers = <String, String>{
-        'accept': 'application/json',
+        'accept': raw ? '*/*' : 'application/json',
         'x-client': _identity.header,
         'x-request-id': requestId,
         if (encodedBody != null) 'content-type': 'application/json',
@@ -199,6 +218,9 @@ class ApiClient {
     if (scopedTenant != null && header != null && status != 423) _tellAccess(TenantAccessSeen(tenantId: scopedTenant, header: header));
 
     if (status == 401) throw ApiUnauthorized(code: _sessionEndedCode(response));
+    if (raw && status >= 200 && status < 300) {
+      return ApiBytes(response.bodyBytes, contentType: response.headers['content-type']);
+    }
     final decoded = _decode(response, path);
     if (status >= 200 && status < 300) return decoded;
 

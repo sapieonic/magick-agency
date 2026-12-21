@@ -36,7 +36,11 @@ import 'widgets/my_call_card.dart';
 /// The Soft phone chip shows where the Phone tab shows, and the Inbound and
 /// To follow up chips where Missed calls show ([missedCallsAccessProvider]),
 /// or whenever the agent owes somebody a call.
-class CallsScreen extends ConsumerStatefulWidget {
+///
+/// This is the tab. The list itself is [MyCallsView], which also shows over
+/// the station (on duty, `my_calls_sheets.dart`) and for one customer of My
+/// customers (See calls, CL64).
+class CallsScreen extends ConsumerWidget {
   const CallsScreen({super.key});
 
   /// Start fetching the next page when the list builds a card this close to
@@ -44,39 +48,7 @@ class CallsScreen extends ConsumerStatefulWidget {
   static const prefetchRows = 20;
 
   @override
-  ConsumerState<CallsScreen> createState() => _CallsScreenState();
-}
-
-class _CallsScreenState extends ConsumerState<CallsScreen> {
-  @override
-  void initState() {
-    super.initState();
-    Future.microtask(() {
-      if (mounted) unawaited(ref.read(myCallsControllerProvider.notifier).ensureLoaded());
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // The shell keeps this tab mounted across an account switch or a new
-    // sign-in: the controller drops the old rows itself, this asks for the
-    // new agent's first page.
-    ref.listen<String?>(agentWorkspaceProvider, (prev, next) {
-      if (next == null || next == prev) return;
-      Future.microtask(() {
-        if (mounted) unawaited(ref.read(myCallsControllerProvider.notifier).ensureLoaded());
-      });
-    });
-    final softphone = ref.watch(softphoneAvailabilityProvider.select((a) => a.visible));
-    final missed = ref.watch(missedCallsAccessProvider);
-    final (type, owed) = ref.watch(myCallsControllerProvider.select((s) => (s.type, s.counts?.toFollowUp ?? 0)));
-    final chips = [
-      if (missed.visible || owed > 0 || type == MyCallsTypeFilter.toFollowUp) MyCallsTypeFilter.toFollowUp,
-      MyCallsTypeFilter.all,
-      MyCallsTypeFilter.dialler,
-      if (softphone || type == MyCallsTypeFilter.softPhone) MyCallsTypeFilter.softPhone,
-      if (missed.visible || type == MyCallsTypeFilter.inbound) MyCallsTypeFilter.inbound,
-    ];
+  Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(
         toolbarHeight: 64,
@@ -85,7 +57,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Semantics(header: true, child: const Text(MyCallsCopy.title)),
-            const _CountLine(),
+            MyCallsCountLine(provider: myCallsControllerProvider),
           ],
         ),
         actions: [
@@ -100,12 +72,80 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           ),
         ],
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // The organisation's account on hold, above the chips (docs/tenant-access.md).
-          const TenantAccessBanner(padding: EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm)),
-          // Wrapped, not scrolled: every chip is on screen, on a second line at large text.
+      body: MyCallsView(provider: myCallsControllerProvider),
+    );
+  }
+}
+
+/// The list of My calls under its chips, over [provider]: the agent's whole
+/// My calls ([myCallsControllerProvider]) or one customer's calls
+/// ([customerCallsControllerProvider], [forCustomer]).
+///
+/// [onLeave] runs before a Call back moves the app to the soft phone (a sheet
+/// closes itself with it). [onOpenMissedList], when given, opens the Missed
+/// list in place of the page this view pushes (over the station, the Missed
+/// list's own sheet).
+class MyCallsView extends ConsumerStatefulWidget {
+  const MyCallsView({
+    super.key,
+    required this.provider,
+    this.forCustomer = false,
+    this.onLeave,
+    this.onOpenMissedList,
+  });
+
+  final NotifierProvider<MyCallsController, MyCallsState> provider;
+  final bool forCustomer;
+  final VoidCallback? onLeave;
+  final VoidCallback? onOpenMissedList;
+
+  @override
+  ConsumerState<MyCallsView> createState() => _MyCallsViewState();
+}
+
+class _MyCallsViewState extends ConsumerState<MyCallsView> {
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) unawaited(ref.read(widget.provider.notifier).ensureLoaded());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = widget.provider;
+    // The shell keeps this tab mounted across an account switch or a new
+    // sign-in: the controller drops the old rows itself, this asks for the
+    // new agent's first page.
+    ref.listen<String?>(agentWorkspaceProvider, (prev, next) {
+      if (next == null || next == prev) return;
+      Future.microtask(() {
+        if (mounted) unawaited(ref.read(provider.notifier).ensureLoaded());
+      });
+    });
+    final softphone = ref.watch(softphoneAvailabilityProvider.select((a) => a.visible));
+    final missed = ref.watch(missedCallsAccessProvider);
+    final (type, counted, refused) =
+        ref.watch(provider.select((s) => (s.type, s.counts?.toFollowUp ?? 0, s.refused)));
+    // The counts are the agent's whole debt, never one customer's: no badge on their list.
+    final owed = widget.forCustomer ? 0 : counted;
+    final chips = [
+      if (missed.visible || owed > 0 || widget.forCustomer || type == MyCallsTypeFilter.toFollowUp)
+        MyCallsTypeFilter.toFollowUp,
+      MyCallsTypeFilter.all,
+      MyCallsTypeFilter.dialler,
+      if (softphone || type == MyCallsTypeFilter.softPhone) MyCallsTypeFilter.softPhone,
+      if (missed.visible || type == MyCallsTypeFilter.inbound) MyCallsTypeFilter.inbound,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // The organisation's account on hold, above the chips (docs/tenant-access.md).
+        const TenantAccessBanner(padding: EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm)),
+        // Wrapped, not scrolled: every chip is on screen, on a second line at large text.
+        // A customer who is not the agent's has no calls to choose among.
+        if (!refused)
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm),
             child: Wrap(
@@ -118,14 +158,20 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                     type: chip,
                     selected: chip == type,
                     owed: chip == MyCallsTypeFilter.toFollowUp ? owed : 0,
-                    onSelected: () => unawaited(ref.read(myCallsControllerProvider.notifier).choose(chip)),
+                    onSelected: () => unawaited(ref.read(provider.notifier).choose(chip)),
                   ),
               ],
             ),
           ),
-          const Expanded(child: _MyCallsList()),
-        ],
-      ),
+        Expanded(
+          child: _MyCallsList(
+            provider: provider,
+            forCustomer: widget.forCustomer,
+            onLeave: widget.onLeave,
+            onOpenMissedList: widget.onOpenMissedList,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -181,13 +227,15 @@ class _TypeChip extends StatelessWidget {
 }
 
 /// "Showing 50 calls — there are more", announced when it changes.
-class _CountLine extends ConsumerWidget {
-  const _CountLine();
+class MyCallsCountLine extends ConsumerWidget {
+  const MyCallsCountLine({super.key, required this.provider});
+
+  final NotifierProvider<MyCallsController, MyCallsState> provider;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final (count, more, ready) = ref.watch(
-      myCallsControllerProvider.select((s) => (s.rows.length, s.hasMore, s.status == MyCallsStatus.ready)),
+      provider.select((s) => (s.rows.length, s.hasMore, s.status == MyCallsStatus.ready)),
     );
     return Semantics(
       liveRegion: true,
@@ -201,7 +249,12 @@ class _CountLine extends ConsumerWidget {
 }
 
 class _MyCallsList extends ConsumerStatefulWidget {
-  const _MyCallsList();
+  const _MyCallsList({required this.provider, required this.forCustomer, this.onLeave, this.onOpenMissedList});
+
+  final NotifierProvider<MyCallsController, MyCallsState> provider;
+  final bool forCustomer;
+  final VoidCallback? onLeave;
+  final VoidCallback? onOpenMissedList;
 
   @override
   ConsumerState<_MyCallsList> createState() => _MyCallsListState();
@@ -220,7 +273,7 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
     _prefetchScheduled = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _prefetchScheduled = false;
-      if (mounted) unawaited(ref.read(myCallsControllerProvider.notifier).loadMore());
+      if (mounted) unawaited(ref.read(widget.provider.notifier).loadMore());
     });
   }
 
@@ -230,13 +283,15 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
   Future<void> _callBack(MyCallRow row) async {
     if (_opening != null) return;
     setState(() => _opening = row.id);
-    final call = await ref.read(myCallsControllerProvider.notifier).missedCallFor(row);
+    final call = await ref.read(widget.provider.notifier).missedCallFor(row);
     if (!mounted) return;
     setState(() => _opening = null);
-    if (call != null) await startCallBack(context, call);
+    if (call != null) await startCallBack(context, call, onLeave: widget.onLeave);
   }
 
   void _openMissedList() {
+    final instead = widget.onOpenMissedList;
+    if (instead != null) return instead();
     unawaited(Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => Scaffold(
         appBar: AppBar(title: const Text(MissedCopy.title)),
@@ -247,8 +302,8 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(myCallsControllerProvider);
-    final controller = ref.read(myCallsControllerProvider.notifier);
+    final state = ref.watch(widget.provider);
+    final controller = ref.read(widget.provider.notifier);
     final canCallBack = callBackOffered(ref.watch(softphoneAvailabilityProvider));
     final onHold = ref.watch(tenantOnHoldProvider);
     final missed = ref.watch(missedCallsAccessProvider);
@@ -276,6 +331,27 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
     switch (state.status) {
       case MyCallsStatus.loading:
         slivers = const [SliverToBoxAdapter(child: _SkeletonCards())];
+      case MyCallsStatus.error when state.refused:
+        // Not (or no longer) one of the agent's customers: no retry cures it.
+        slivers = [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    state.error ?? MyCallsCopy.customerNotYours,
+                    key: const Key('calls-customer-refused'),
+                    textAlign: TextAlign.center,
+                    style: text.bodyMedium,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ];
       case MyCallsStatus.error:
         slivers = [
           SliverFillRemaining(
@@ -288,7 +364,7 @@ class _MyCallsListState extends ConsumerState<_MyCallsList> {
           ),
         ];
       case MyCallsStatus.ready when state.isEmpty:
-        final copy = MyCallsCopy.empty(state.type);
+        final copy = MyCallsCopy.empty(state.type, forCustomer: widget.forCustomer);
         slivers = [
           SliverFillRemaining(
             hasScrollBody: false,

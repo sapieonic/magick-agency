@@ -1427,7 +1427,7 @@ otherwise. In full in [`decisions.md`](decisions.md):
 | CL6 | Do Not Call from a filing-only campaign is written for the whole account | **P3, built**; its campaign case superseded by SEC5 (every agent mark is the account's) |
 | CL7 | "All calls connect rate" becomes "Outbound connect rate"; inbound is never blended into a rate | **P4, built** |
 | CL8 | A catch-all campaign is an ordinary campaign. An empty campaign does complete itself, so a campaign a live route files unknown callers under may start with nothing to dial and is not completed when its list runs out; drained, it is quiescent in pacing | **P3, built** |
-| CL9 | The agent's My calls tabs merge into one list with chips; since 2026-12-19 with an outcome filter, Play and one customer's calls (§12, CL61–CL65) | **P5, built**; §12 built |
+| CL9 | The agent's My calls tabs merge into one list with chips; since 2026-12-19 with an outcome filter, Play and one customer's calls (§12, CL61–CL65) | **P5, built**; §12 built (in the app since 2026-12-21: Play and See calls, not the outcome filter) |
 | CL10 | No backfill of old calls with no campaign; they show as "No campaign" | **P3 and P5, built** |
 | CL11 | The campaign Call log's JSON view is one combined source (amends SR6 and IN14) | **P1, built** |
 | CL12 | An inbound route's own outcome catalog stays for calls with no campaign | **P3, built** |
@@ -2012,10 +2012,37 @@ review's fixes (2026-12-19): the callbacks' name mask, Play only on a call put t
 route's `no_recording` for a leg with no recording, the contact's campaign in a row's mask, an
 unfiled Missed row judged by its matched campaign, the 400 on an empty outcome filter.
 
+### In the app (2026-12-21)
+
+QA (Reshma, 21 Dec 2026) on the agent's Android app: My calls could not be reached on duty, and My
+customers showed no earlier calls or recordings. The app ([`mobile.md`](mobile.md) "My calls") now
+has:
+
+- **Play (CL62)** on a My calls card whose row has `can_play`: the bytes through
+  `GET /proxy/agency/my-recordings/:callType/:callId` (which judges every play again and writes
+  the audit row), played at once with pause, a position slider and the time; one at a time across
+  the list; the refusals in the console's words (`RecordingCopy` mirrors `MY_RECORDING_COPY`).
+- **See calls (CL64, CL65)** on every My customers row: "Calls with <name>" in a sheet over My
+  customers, from `?contact_id=<id>` alone (the app has no campaign filter, so every campaign's
+  calls tied to that customer show), on its own provider so the tab's list is untouched. A
+  customer no longer the agent's (404 `contact_not_found`, or a 400 naming `contact_id`) gets the
+  console's words with Close, not "Show all my calls"; closing the sheet is the way back.
+- **My calls on duty:** the tab opens the whole of My calls in a sheet over the station, the
+  app's counterpart of the console's new tab (CL65): the station keeps its place in the queue and
+  the sheet closes when another call reaches the agent. This amends the app's tab rule (M4) and
+  IQ48, under which the tab opened only the Missed list on duty, or nothing without Missed calls
+  (default, pending Manas).
+- **Wire:** `agency_wire` decodes `can_play`, `contact` and `outcome_filter` (the last unused),
+  and sends `contact_id`; the contract's new sample is `my_calls_customer`.
+
+Not in the app yet: the outcome filter (CL61) and a campaign filter; Play in the station's Last
+calls and in customer history (AV13); customer history from the on-duty sheet. Playback has not
+run on a phone (`mobile.md` "Not verified yet").
+
 ### What §12 left as it was
 
-- **The agent app** has none of this yet: no outcome filter, no Play and no "See calls" in its
-  My calls and My customers (AV13). Its decoder ignores the new optional keys.
+- **The agent app** has no outcome filter (CL61); Play and "See calls" came to it on 2026-12-21
+  (above, AV13).
 - **The Missed list and the station** still carry numbers in full where §7 says so.
 - **The outcome filter has no counts** on My calls (My customers' has).
 - **No index on `agency_inbound_calls.matched_contact_id`** (performance, follow-up). The

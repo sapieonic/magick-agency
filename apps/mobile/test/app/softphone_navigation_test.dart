@@ -294,7 +294,8 @@ void main() {
       c.read(testSignalsProvider.notifier).set(campAvailable);
       await pumpShell(tester, c, initial: Routes.station('c1'));
       expect(tabEnabled(tester, 'Phone'), isFalse);
-      expect(find.byTooltip(AppShell.heldReason), findsNWidgets(4));
+      // Phone, Performance and Me; My calls opens over the station.
+      expect(find.byTooltip(AppShell.heldReason), findsNWidgets(3));
       await tester.tap(find.text('Phone'), warnIfMissed: false);
       await tester.pumpAndSettle();
       expect(find.text('at /home/station/c1'), findsOneWidget);

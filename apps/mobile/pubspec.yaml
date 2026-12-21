@@ -47,6 +47,9 @@ dependencies:
   meta: ^1.19.0
   posthog_flutter: ^5.58.3
   flutter_tts: ^4.2.5
+  # Plays an agent's own call recordings on My calls (CL62), from bytes the app fetched through
+  # the agent's recording route; never given an audio context (lib/features/calls/recordings.dart).
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:

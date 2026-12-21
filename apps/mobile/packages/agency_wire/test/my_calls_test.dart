@@ -107,6 +107,40 @@ void main() {
     });
   });
 
+  group('one customer\'s calls, Play and the outcome filter (CL61, CL62, CL64)', () {
+    test('a row says whether the agent may play its recording', () {
+      final rows = MyCallsPage.fromJson(fixture('reads.json', 'my_calls_customer')).rows;
+      expect(rows.map((r) => r.canPlay), [true, false]);
+    });
+
+    test('a row from a server before Play offers none', () {
+      final r = MyCallsPage.fromJson(fixture('reads.json', 'my_calls_last_page')).rows.single;
+      expect(r.canPlay, isFalse);
+    });
+
+    test('the page names the customer as the agent may see them, and the outcomes on offer', () {
+      final p = MyCallsPage.fromJson(fixture('reads.json', 'my_calls_customer'));
+      expect(
+        p.contact,
+        const MyCallsContact(
+          contactId: '7c6d5e4f-3a2b-4c1d-8e0f-9a8b7c6d5e4f',
+          campaignId: 'c0ffee00-1111-4222-8333-444455556666',
+          campaignName: 'Diwali EMI Collections',
+          name: 'Asha Rao',
+          phone: '97••• ••004',
+          phoneMasked: true,
+        ),
+      );
+      expect(p.outcomeFilter!.outcomes.map((o) => (o.code, o.label)), [('will_pay', 'Will pay'), ('call_later', 'Call later')]);
+    });
+
+    test('a page without them decodes them as none', () {
+      final p = MyCallsPage.fromJson(fixture('reads.json', 'my_calls'));
+      expect(p.contact, isNull);
+      expect(p.outcomeFilter, isNull);
+    });
+  });
+
   group('the query', () {
     test('All is no type; the chips, the campaign, the cursor and the counts are sent', () {
       expect(const MyCallsQuery().toQuery(), isEmpty);
@@ -120,6 +154,10 @@ void main() {
         ).toQuery(),
         {'type': 'to_follow_up', 'campaign_id': 'none', 'cursor': 'c', 'limit': '30', 'include_counts': '1'},
       );
+    });
+
+    test('one customer is named by their contact id, never a number', () {
+      expect(const MyCallsQuery(contactId: 'k-1').toQuery(), {'contact_id': 'k-1'});
     });
 
     test('the chips are in their order: To follow up first', () {

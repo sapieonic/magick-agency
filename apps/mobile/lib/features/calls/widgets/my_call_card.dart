@@ -6,6 +6,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../ui/primitives.dart';
 import '../../station/parts/banners.dart' show OnHoldNote;
 import '../my_calls_copy.dart';
+import 'recording_player.dart';
 
 /// The colour a call type carries, as the console's Type column does: the
 /// dialler the accent, the soft phone info, inbound success.
@@ -20,6 +21,8 @@ Color callTypeColor(AppTokens t, CallLogType type) => switch (type) {
 /// in its colour and when on the right, who the call was with, then the
 /// campaign, what happened and the talk time. A missed call still to follow
 /// up carries Call back and Mark handled (off while the account is on hold, [onHold]).
+/// A call whose campaign lets the agent play its recording carries Play
+/// recording (`can_play`, CL62; [RecordingPlayer]).
 ///
 /// The number is shown as it arrived: where the call's campaign hides
 /// numbers from agents the server has already masked it.
@@ -142,6 +145,10 @@ class MyCallCard extends StatelessWidget {
                 ],
               ),
             ),
+            if (row.canPlay) ...[
+              const SizedBox(height: Space.xs),
+              RecordingPlayer(row: row),
+            ],
             if (toFollowUp) ...[
               const SizedBox(height: Space.sm),
               Wrap(

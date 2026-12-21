@@ -14,6 +14,9 @@ import '../../core/flags/feature_flags.dart';
 import '../../core/station/station_view.dart';
 import '../../ui/primitives.dart';
 import '../calls/logic/debouncer.dart';
+import '../calls/my_calls_controller.dart' show MyCallsCustomer;
+import '../calls/my_calls_copy.dart' show MyCallsCopy;
+import '../calls/my_calls_sheets.dart' show customerCallsOpenerProvider;
 import '../campaigns/assignment_entry.dart' show campaignDisplayName;
 import '../campaigns/campaigns_providers.dart';
 import '../performance/logic/en_in_format.dart';
@@ -256,6 +259,7 @@ class _BodyState extends ConsumerState<_Body> {
               selected: false,
               callable: true,
               calling: false,
+              onSeeCalls: () {},
             ),
             delegate: SliverChildBuilderDelegate(
               (context, i) {
@@ -272,6 +276,11 @@ class _BodyState extends ConsumerState<_Body> {
                   calling: state.callingId == c.id,
                   onToggle: selectable ? () => _controller.toggleSelected(c) : null,
                   onCall: state.callingId == null ? () => unawaited(_call(c)) : null,
+                  // Their calls, over this list (CL64, CL65): the station stays as it is.
+                  onSeeCalls: () => ref.read(customerCallsOpenerProvider)(
+                    context,
+                    MyCallsCustomer(contactId: c.id, label: _ContactTile.who(c)),
+                  ),
                 );
               },
               childCount: rows.length,
@@ -602,6 +611,7 @@ class _ContactTile extends StatelessWidget {
     required this.calling,
     this.onToggle,
     this.onCall,
+    this.onSeeCalls,
   });
 
   final MyContact contact;
@@ -612,6 +622,15 @@ class _ContactTile extends StatelessWidget {
   final bool calling;
   final VoidCallback? onToggle;
   final VoidCallback? onCall;
+
+  /// See calls: this customer's calls, with their details and recordings.
+  final VoidCallback? onSeeCalls;
+
+  /// Who a row is, in words: the name among its facts by the card's rule
+  /// (AS19 S1), else the number as the row shows it.
+  static String who(MyContact c) =>
+      customerNameFrom({for (final h in c.hero) h.name: h.value}, null) ??
+      stationPhone(c.phoneE164, masked: c.phoneDisplay == PhoneDisplay.masked);
 
   @override
   Widget build(BuildContext context) {
@@ -673,6 +692,17 @@ class _ContactTile extends StatelessWidget {
                   label: '${MyContactsCopy.call} ${stationPhone(c.phoneE164, masked: c.phoneDisplay == PhoneDisplay.masked)}',
                   excludeSemantics: true,
                   child: Text(calling ? MyContactsCopy.calling : MyContactsCopy.call),
+                ),
+              ),
+            if (onSeeCalls != null)
+              IconButton(
+                key: Key('see-calls-${c.id}'),
+                tooltip: MyCallsCopy.seeCalls,
+                onPressed: onSeeCalls,
+                icon: Semantics(
+                  label: MyCallsCopy.seeCallsWith(who(c)),
+                  excludeSemantics: true,
+                  child: const Icon(Icons.history),
                 ),
               ),
           ],
