@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.47.2](https://github.com/sapieonic/magick-agency/compare/console-v0.47.1...console-v0.47.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **console:** bring the station ring back when the cue volume is raised mid-ring ([#193](https://github.com/sapieonic/magick-agency/issues/193)) ([3a1e220](https://github.com/sapieonic/magick-agency/commit/3a1e2208af7b5c737606ddedc8763dafd4e1a268))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.44.0
+    * @magick-agency/domain bumped to 0.25.2
+
 ## [0.47.1](https://github.com/sapieonic/magick-agency/compare/console-v0.47.0...console-v0.47.1) (2026-12-20)
 
 

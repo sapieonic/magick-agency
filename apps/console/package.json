@@ -1,6 +1,6 @@
 {
   "name": "@magick-agency/console",
-  "version": "0.47.1",
+  "version": "0.47.2",
   "private": true,
   "description": "Agent, supervisor, team, invites and settings.",
   "type": "module",

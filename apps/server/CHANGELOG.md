@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.48.2](https://github.com/sapieonic/magick-agency/compare/server-v0.48.1...server-v0.48.2) (2026-12-21)
+
+
+### Dependencies
+
+* **docker,ci,report-renderer:** Postgres 19 for the dev stack, CI and e2e ([#191](https://github.com/sapieonic/magick-agency/issues/191)) ([b25cacb](https://github.com/sapieonic/magick-agency/commit/b25cacba3d9478e4e6dab659a2b0566cd1c503f8))
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.44.0
+    * @magick-agency/db bumped to 0.39.2
+    * @magick-agency/domain bumped to 0.25.2
+  * devDependencies
+    * @magick-agency/report-renderer bumped to 0.9.2
+
 ## [0.48.1](https://github.com/sapieonic/magick-agency/compare/server-v0.48.0...server-v0.48.1) (2026-12-20)
 
 
