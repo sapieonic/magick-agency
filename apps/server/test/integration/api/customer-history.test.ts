@@ -1271,7 +1271,7 @@ describe('every read uses its index (CH9)', () => {
         ['pageContacts', CUSTOMER_HISTORY_SQL.pageContacts, page],
       ] as const) {
         const { rows } = await client.query<{ 'QUERY PLAN': string }>(
-          `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) ${sql}`, [...params]);
+          `EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF) ${sql}`, [...params]);
         plans.push([name, rows.map((r) => r['QUERY PLAN']).join('\n')]);
       }
     } finally {
@@ -1288,13 +1288,16 @@ describe('every read uses its index (CH9)', () => {
       expect(plan, why).not.toMatch(/Seq Scan on agency_contacts\b/);
       // Every read of the roster table stops at the cap (+1: the summary's look-ahead): the walk, one loop
       // for the one visible account, and any read of covered rows by primary key.
-      const walks = [...plan.matchAll(/Index (?:Only )?Scan using idx_agency_contacts_customer_history[^\n]*\(actual rows=(\d+) loops=(\d+)\)/g)];
+      // From Postgres 18 ANALYZE prints rows with two decimals (`rows=2001.00`): the patterns take
+      // either, or the loops below would match nothing there and check nothing. BUFFERS OFF above
+      // keeps 18's default buffer lines out of CONTACT_WALK's Limit-then-scan.
+      const walks = [...plan.matchAll(/Index (?:Only )?Scan using idx_agency_contacts_customer_history[^\n]*\(actual rows=(\d+)(?:\.\d+)? loops=(\d+)\)/g)];
       expect(walks.length, why).toBeGreaterThan(0);
-      for (const [, rows, loops] of plan.matchAll(/ on agency_contacts \w+ \(actual rows=(\d+) loops=(\d+)\)/g)) {
+      for (const [, rows, loops] of plan.matchAll(/ on agency_contacts \w+ \(actual rows=(\d+)(?:\.\d+)? loops=(\d+)\)/g)) {
         expect(Number(rows) * Number(loops), why).toBeLessThanOrEqual(CUSTOMER_HISTORY_MAX_CONTACT_ROWS + 1);
       }
       // No sort of every match, nor of every match's attempt: what is sorted is the covered rows and their calls.
-      for (const [, rows, loops] of plan.matchAll(/Sort \(actual rows=(\d+) loops=(\d+)\)/g)) {
+      for (const [, rows, loops] of plan.matchAll(/Sort \(actual rows=(\d+)(?:\.\d+)? loops=(\d+)\)/g)) {
         expect(Number(rows) * Number(loops), why).toBeLessThan(5000);
       }
       // How the covered rows' attempts are joined is the planner's call at this size (23,000 attempts:

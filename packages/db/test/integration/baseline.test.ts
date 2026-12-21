@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR } from '../../src/migrations-dir.js';
 import { closeTestPool, getTestPool, truncateAll } from '../helpers/test-db.js';
+import { RESTRICT_DELETE_REFUSED } from '../helpers/pg-errors.js';
 import {
   ACCOUNT,
   TENANT,
@@ -828,7 +829,7 @@ describe('checks, cascades and foreign keys', () => {
     await expect(insertRow('account_provider_concurrency_allocations', {
       tenant_id: tenant, account_id: ACCOUNT, telephony_provider: 'VoiceLink', max_concurrent_calls: 3,
     })).rejects.toMatchObject({ code: '23514', constraint: 'chk_account_provider_concurrency_provider' });
-    await expect(pool().query('DELETE FROM account_settings WHERE tenant_id = $1', [tenant])).rejects.toMatchObject({ code: '23503' });
+    await expect(pool().query('DELETE FROM account_settings WHERE tenant_id = $1', [tenant])).rejects.toMatchObject(RESTRICT_DELETE_REFUSED);
   });
 
   it('clips: audio-only announcements; deleting a file un-links inactive announcements', async () => {
