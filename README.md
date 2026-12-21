@@ -133,6 +133,25 @@ pnpm infra:down     # stop the containers, keep the data
 pnpm infra:reset    # stop and drop the volume; run infra:up and migrate:up again after this
 ```
 
+### Moving to a new Postgres major
+
+The dev Postgres keeps each major in its own volume (`pg19data` for 19), because a major cannot
+read an older one's files. After a pull that moves it, `pnpm infra:up` starts the new major on an
+empty volume: run `pnpm migrate:up` again, as after `infra:reset`. The old volume
+(`magick-agency_pgdata` for 16) is not touched. To keep your dev data, dump it with the old major
+before you pull, and restore it after:
+
+```bash
+docker exec magick-agency-postgres pg_dump -U magick_agency -Fc magick_agency > ~/agency-dev.dump
+```
+
+```bash
+docker exec -i magick-agency-postgres pg_restore -U magick_agency -d magick_agency --no-owner < ~/agency-dev.dump
+```
+
+Once you no longer need it, remove the old volume with `docker volume rm magick-agency_pgdata`.
+`infra:reset` drops only the current major's volume.
+
 ### Working in more than one git worktree
 
 All worktrees share the same Postgres and Redis. If two of them run the integration suites

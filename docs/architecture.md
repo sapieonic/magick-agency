@@ -1449,7 +1449,7 @@ a pull request labelled `full-ci` it picks everything. Job 1 installs `mpg123` a
 `test` and `build` filtered to the packages in scope; `pnpm test:grafana` and `pnpm test:release`
 when their inputs change; and the server's repository guards on their own when the server's
 suite is not in scope. The integration job runs as three parallel jobs, each against its own
-Postgres 16 and Redis 8 service containers mapped to 5436 and 6383: `packages/db`, the server
+Postgres 19 and Redis 8 service containers mapped to 5436 and 6383: `packages/db`, the server
 suite, and the server's wall-clock lane (the files that wait on real timers, listed in
 `apps/server/vitest.config.integration.ts` and selected by `INTEGRATION_LANE`); a lane whose
 package is not in scope skips its steps.

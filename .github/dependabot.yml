@@ -55,6 +55,13 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    # A Postgres or Redis major moves CI's and e2e.yml's service images with the compose files,
+    # by hand (docs/operations.md "Pinned images"); this ecosystem would move the compose files alone.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: deps
     open-pull-requests-limit: 5

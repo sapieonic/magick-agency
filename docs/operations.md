@@ -52,7 +52,10 @@ Two tag moves are left to a person, and Dependabot is told to ignore them. A Nod
 (`node:24-slim`) moves only to an even, LTS release, with `.nvmrc`, `engines` in `package.json`
 and every workflow's `node-version` in the same pull request, so CI tests the Node the image runs.
 nginx stays on the stable branch (SEC73, an even minor); its next minor is the mainline branch.
-A Redis major (`redis:8-alpine`) also moves CI's and `e2e.yml`'s Redis service and the dev
+A Postgres major (`postgres:19-alpine`, dev and tests only: production's is Supabase's) moves
+CI's and `e2e.yml`'s Postgres service with the dev compose, and the dev compose's data volume
+gets a new name for the new major (README "Moving to a new Postgres major"). A Redis major
+(`redis:8-alpine`) also moves CI's and `e2e.yml`'s Redis service and the dev
 compose, and is one-way for the production volume: Redis reads an older major's AOF and RDB, not
 a newer one's, so going back means emptying `redisdata` (it holds leases and call tokens, not
 business data: do it between calls).
@@ -197,10 +200,10 @@ openssl req -x509 -new -nodes -newkey rsa:2048 -keyout ca.key -out ca.crt -days 
 openssl req -new -nodes -newkey rsa:2048 -keyout server.key -out server.csr -subj /CN=pg
 printf 'subjectAltName=DNS:pg\n' > ext.cnf
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 2 -extfile ext.cnf
-chmod 600 server.key && sudo chown 70:70 server.key server.crt    # postgres:16-alpine's uid
+chmod 600 server.key && sudo chown 70:70 server.key server.crt    # postgres:19-alpine's uid
 ```
 
-Next, add a `pg` service to a compose override: `postgres:16-alpine` with
+Next, add a `pg` service to a compose override: `postgres:19-alpine` with
 `-c ssl=on -c ssl_cert_file=… -c ssl_key_file=…` and the two files mounted. Make `server` depend
 on it. Then set `DATABASE_URL=postgresql://…@pg:5432/…`, `DB_SSL_CA` to `ca.crt`'s text with `\n`
 escapes, and placeholder Firebase and VoiceLink values, all in `docker/.env`. Run `up` with both

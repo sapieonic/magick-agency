@@ -209,7 +209,7 @@ jobs:
       INTEGRATION_LANE: ''
     services: &integration-services
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_DB: magick_agency_test
           POSTGRES_USER: magick_agency

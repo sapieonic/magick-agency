@@ -131,7 +131,7 @@ The database is a Supabase project. Only its Postgres is used: the app has its o
   plan for production: free projects pause when idle and come without backups. Keep
   the database password it asks for; it goes into `DATABASE_URL`.
 - **Postgres version:** Supabase picks the major version (shown under *Settings → Infrastructure*).
-  CI runs 16; when a project is on another major, run a release's migrations on a staging project
+  CI and the dev stack run 19; when a project is on another major, run a release's migrations on a staging project
   before production.
 - **Database:** `postgres`, the one the project comes with. The server's tables go in `public`.
 - **Extensions:** the schema needs `uuid-ossp`. Supabase has it on in every project, in the
