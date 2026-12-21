@@ -159,7 +159,8 @@ export function useAgencyCues(
     // obeys the new setting. A `bridged` frame in that window is not hypothetical:
     // an agent turns the flash on *because* they are missing connects.
     prefsRef.current = normalized;
-    // A ring the new setting no longer allows (volume 0) stops now, not at its next cycle (AS25).
+    // A ring the new setting no longer allows (volume 0) is silenced now, not at its next cycle,
+    // and one it allows again (the volume raised while that dial still rings) sounds now (AS25).
     ringbackRef.current?.recheck();
     setPrefsState(normalized);
     writeCuePrefs(typeof window === 'undefined' ? undefined : window.localStorage, normalized);
@@ -202,7 +203,8 @@ export function useAgencyCues(
 
   /**
    * The campaign's tones are read from the session bootstrap, which no station frame moves: a
-   * change reaches a ring already sounding here (AS24), the one place it can.
+   * change reaches a ring the agent has here (AS24), the one place it can: off silences it, on
+   * again while that dial still rings sounds it.
    */
   useEffect(() => {
     ringbackRef.current?.recheck();
@@ -276,7 +278,20 @@ export function useAgencyCues(
      * never recover, and a closed context is not holding a slot.
      */
     if (existing === null || existing.state === 'closed') {
-      ctxRef.current = createUnlockedAudioContext();
+      const ctx = createUnlockedAudioContext();
+      /**
+       * The context's state is one of the ringback's gates (AS25): `audible()`. A ring the agent
+       * has while it is not `running` is held silent, and it must sound the moment the context
+       * runs again: the resume this click asked for lands a tick later (so a recheck here would
+       * read `suspended`), and an OS device change or a background tab can suspend and resume it
+       * mid-shift with no click at all. `statechange` covers every one of those, once per change,
+       * and a recheck with no ring is a no-op. Not removed: the listener goes with the context,
+       * which unmount closes.
+       */
+      if (ctx && typeof ctx.addEventListener === 'function') {
+        ctx.addEventListener('statechange', () => ringbackRef.current?.recheck());
+      }
+      ctxRef.current = ctx;
       return;
     }
     // `running` already ⇒ nothing to do; a redundant warm-up would schedule a

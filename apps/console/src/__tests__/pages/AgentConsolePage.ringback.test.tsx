@@ -100,6 +100,15 @@ class FakeAudioContext {
   close(): Promise<void> {
     return Promise.resolve();
   }
+  private readonly listeners: Array<() => void> = [];
+  addEventListener(type: string, fn: () => void): void {
+    if (type === 'statechange') this.listeners.push(fn);
+  }
+  /** What a browser does when the context is suspended or resumed under the page. */
+  changeState(state: AudioContextState): void {
+    this.state = state;
+    for (const fn of this.listeners) fn();
+  }
 }
 
 const ATTEMPT: AgencyReservedAttempt = {
@@ -267,6 +276,69 @@ describe('AgentConsolePage — the ringback (AS25)', () => {
       fireEvent.change(screen.getByLabelText('Cue volume'), { target: { value: '0' } });
     });
     expect(log).toEqual(['start 400', 'start 450', 'stop 400', 'stop 450']);
+  });
+
+  it('the cue volume set to 0 and raised again while the dial still rings: the ring comes back at once (QA, 21 Dec)', async () => {
+    await mounted();
+    await goAvailable();
+    emit(dial(true));
+    openSound();
+    const slider = screen.getByLabelText('Cue volume');
+    act(() => {
+      fireEvent.change(slider, { target: { value: '0' } });
+    });
+    act(() => {
+      fireEvent.change(slider, { target: { value: '60' } });
+    });
+    expect(log).toEqual(['start 400', 'start 450', 'stop 400', 'stop 450', 'start 400', 'start 450']);
+    // The dial's own end still ends it, and the next dial rings afresh.
+    emit(dial(false, 1));
+    expect(log.slice(-2)).toEqual(['stop 400', 'stop 450']);
+    act(() => {
+      fireEvent.change(slider, { target: { value: '0' } });
+    });
+    act(() => {
+      fireEvent.change(slider, { target: { value: '80' } });
+    });
+    expect(ringStarts()).toBe(4);
+    emit(dial(true));
+    expect(ringStarts()).toBe(6);
+  });
+
+  it('early binding: muted through the knocks, raised mid-ring, the ring sounds until bridged', async () => {
+    await mounted();
+    await goAvailable();
+    openSound();
+    act(() => {
+      fireEvent.change(screen.getByLabelText('Cue volume'), { target: { value: '0' } });
+    });
+    emit({ event: 'reserved', attempt: ATTEMPT });
+    advance(RINGBACK_AFTER_RESERVED_MS + 500);
+    expect(ringStarts()).toBe(0);
+    // The call's screen replaced the station's: the agent opens the sheet again on it.
+    openSound();
+    act(() => {
+      fireEvent.change(screen.getByLabelText('Cue volume'), { target: { value: '50' } });
+    });
+    expect(ringStarts()).toBe(2);
+    log.length = 0;
+    emit({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-12-19T10:00:05.000Z' });
+    expect(log.slice(0, 3)).toEqual(['stop 400', 'stop 450', 'start 660']);
+  });
+
+  it('a cue context suspended mid-ring silences it, and running again resumes it while the dial rings', async () => {
+    await mounted();
+    await goAvailable();
+    emit(dial(true));
+    const [ctx] = FakeAudioContext.cueContexts();
+    act(() => ctx!.changeState('suspended'));
+    expect(log).toEqual(['start 400', 'start 450', 'stop 400', 'stop 450']);
+    act(() => ctx!.changeState('running'));
+    expect(ringStarts()).toBe(4);
+    emit(dial(false, 1));
+    act(() => ctx!.changeState('suspended'));
+    act(() => ctx!.changeState('running'));
+    expect(ringStarts()).toBe(4);
   });
 
   it('call tones off on the campaign (AS24): no ring', async () => {

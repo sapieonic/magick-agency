@@ -365,6 +365,254 @@ describe('StationRingback — a setting changed mid-ring', () => {
   });
 });
 
+/**
+ * QA, 21 Dec 2026: "when the call volume is set to 0, the sound stops. Even after increasing the
+ * volume again, the sound is not coming back." A gate (volume, the campaign's tones, a context not
+ * running) silences the ring and keeps the dial it rings for; the gate opening while that dial
+ * still rings resumes it at once. An end (the dial's own, or the agent's) still forgets it.
+ */
+describe('StationRingback — a gate opened again while the dial still rings', () => {
+  const HALF = `ring@${(STATION_RINGBACK_PEAK / 2).toFixed(3)}`;
+
+  it('late binding: volume 0 then raised mid-ring rings again at once, at the new volume', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.set({ volume: 0 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop']);
+    expect(r.ringback.ringing).toBe(false);
+    r.set({ volume: 50 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', HALF]);
+    expect(r.ringback.ringing).toBe(true);
+    // And keeps its cadence from there.
+    r.timer.advance(RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, HALF]);
+    // The dial's own end still ends it.
+    r.ringback.onDialActivity(false, true);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, HALF, 'stop']);
+    expect(r.timer.pending).toBe(0);
+  });
+
+  it('late binding: a dial that began ringing at volume 0 rings once the volume is raised', () => {
+    const r = rig();
+    r.set({ volume: 0 });
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([]);
+    r.set({ volume: 100 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL]);
+  });
+
+  it('a cycle that found the gate shut keeps the dial too', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.set({ volume: 0 });
+    r.timer.advance(RINGBACK_CYCLE_MS);
+    expect(r.calls).toEqual([FULL, 'stop']);
+    expect(r.timer.pending).toBe(0);
+    r.set({ volume: 100 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', FULL]);
+  });
+
+  it('early binding: volume 0 then raised mid-ring rings again for that attempt, until its bridged', () => {
+    const r = rig();
+    r.ringback.onReady(READY);
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    r.set({ volume: 0 });
+    r.ringback.recheck();
+    r.set({ volume: 50 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', HALF]);
+    // One diagnostics line per call, not one per resume.
+    r.set({ volume: 0 });
+    r.ringback.recheck();
+    r.set({ volume: 50 });
+    r.ringback.recheck();
+    expect(r.logs).toEqual(['ringback:start attempt=att-1']);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop', HALF]);
+    r.ringback.onBridged();
+    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop', HALF, 'stop']);
+    r.ringback.recheck();
+    r.timer.advance(RINGBACK_CYCLE_MS * 2);
+    expect(r.calls).toEqual([FULL, 'stop', HALF, 'stop', HALF, 'stop']);
+  });
+
+  it('early binding: muted through the knocks, the ring sounds once the volume is raised', () => {
+    const r = rig();
+    r.set({ volume: 0 });
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 500);
+    expect(r.calls).toEqual([]);
+    r.set({ volume: 100 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL]);
+    expect(r.logs).toEqual(['ringback:start attempt=att-1']);
+    r.ringback.onReleased('att-1');
+    expect(r.calls).toEqual([FULL, 'stop']);
+  });
+
+  it('the campaign’s call tones off then on mid-ring', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.set({ tones: false });
+    r.ringback.recheck();
+    r.set({ tones: true });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', FULL]);
+  });
+
+  it('a context suspended then running again mid-ring', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.set({ audible: false });
+    r.ringback.recheck();
+    r.set({ audible: true });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', FULL]);
+  });
+
+  it('a recheck with the gate open while ringing is nothing: never two tones at once', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.ringback.recheck();
+    r.ringback.recheck();
+    r.ringback.onDialActivity(true, true);
+    expect(r.calls).toEqual([FULL]);
+    expect(r.timer.pending).toBe(1);
+  });
+
+  it('a stale released for another attempt does not forget a silenced attempt’s ring', () => {
+    const r = rig();
+    r.ringback.onReserved('att-2');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    r.set({ volume: 0 });
+    r.ringback.recheck();
+    r.ringback.onReleased('att-1');
+    r.set({ volume: 100 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', FULL]);
+  });
+
+  it('a wrap-up redial’s silenced ring survives onLeftPool, as a sounding one does', () => {
+    const r = rig();
+    r.ringback.onReserved('att-1');
+    r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+    r.set({ volume: 0 });
+    r.ringback.recheck();
+    r.ringback.onLeftPool();
+    r.set({ volume: 100 });
+    r.ringback.recheck();
+    expect(r.calls).toEqual([FULL, 'stop', FULL]);
+  });
+
+  describe('every end still ends it for good: silenced, then the end, then the gate opens', () => {
+    const lateEnds: Array<[string, (rb: StationRingback) => void]> = [
+      ['dial_activity ringing:false', (rb) => rb.onDialActivity(false, true)],
+      ['dial_activity while not available', (rb) => rb.onDialActivity(true, false)],
+      ['reserved on a late-bound station', (rb) => rb.onReserved('att-9')],
+      ['bridged', (rb) => rb.onBridged()],
+      ['leaving the pool', (rb) => rb.onLeftPool()],
+      ['an inbound or soft-phone call', (rb) => rb.setOtherCall(true)],
+      ['predictive', (rb) => rb.setPredictive(true)],
+      ['ready with an active attempt', (rb) => rb.onReady({ ...READY, activeAttempt: true, dialActivity: true })],
+      ['ready stating no ringing dial', (rb) => rb.onReady({ ...READY, dialActivity: true })],
+      ['stop (socket closed, off duty)', (rb) => rb.stop()],
+      ['dispose', (rb) => rb.dispose()],
+    ];
+    for (const [name, end] of lateEnds) {
+      it(`late binding: ${name}`, () => {
+        const r = rig();
+        r.ringback.onDialActivity(true, true);
+        r.set({ volume: 0 });
+        r.ringback.recheck();
+        end(r.ringback);
+        r.set({ volume: 100 });
+        r.ringback.recheck();
+        r.ringback.setOtherCall(false);
+        r.ringback.recheck();
+        r.timer.advance(RINGBACK_CYCLE_MS * 2);
+        expect(r.calls).toEqual([FULL, 'stop']);
+        expect(r.ringback.ringing).toBe(false);
+      });
+    }
+
+    const earlyEnds: Array<[string, (rb: StationRingback) => void]> = [
+      ['bridged', (rb) => rb.onBridged()],
+      ['released for that attempt', (rb) => rb.onReleased('att-1')],
+      ['an inbound or soft-phone call', (rb) => rb.setOtherCall(true)],
+      ['predictive', (rb) => rb.setPredictive(true)],
+      ['ready with an active attempt', (rb) => rb.onReady({ ...READY, activeAttempt: true })],
+      ['stop', (rb) => rb.stop()],
+      ['dispose', (rb) => rb.dispose()],
+    ];
+    for (const [name, end] of earlyEnds) {
+      it(`early binding: ${name}`, () => {
+        const r = rig();
+        r.ringback.onReserved('att-1');
+        r.timer.advance(RINGBACK_AFTER_RESERVED_MS);
+        r.set({ volume: 0 });
+        r.ringback.recheck();
+        end(r.ringback);
+        r.set({ volume: 100 });
+        r.ringback.recheck();
+        r.timer.advance(RINGBACK_CYCLE_MS * 2);
+        expect(r.calls).toEqual([FULL, 'stop']);
+      });
+    }
+
+    it('early binding: an end inside the knocks while muted', () => {
+      const r = rig();
+      r.set({ volume: 0 });
+      r.ringback.onReserved('att-1');
+      r.timer.advance(RINGBACK_AFTER_RESERVED_MS - 50);
+      r.ringback.onBridged();
+      r.timer.advance(100);
+      r.set({ volume: 100 });
+      r.ringback.recheck();
+      r.timer.advance(RINGBACK_CYCLE_MS);
+      expect(r.calls).toEqual([]);
+      expect(r.timer.pending).toBe(0);
+    });
+
+    it('early binding: muted through the knocks, then the ring silenced by its end', () => {
+      const r = rig();
+      r.set({ volume: 0 });
+      r.ringback.onReserved('att-1');
+      r.timer.advance(RINGBACK_AFTER_RESERVED_MS + 10);
+      r.ringback.onBridged();
+      r.set({ volume: 100 });
+      r.ringback.recheck();
+      expect(r.calls).toEqual([]);
+    });
+  });
+
+  it('a ready that states predictive ends a ring the agent had: switched back to power, nothing rings', () => {
+    const r = rig();
+    r.ringback.onDialActivity(true, true);
+    r.ringback.onReady({ ...READY, dialActivity: true, dialRinging: true, predictive: true });
+    expect(r.calls).toEqual([FULL, 'stop']);
+    r.ringback.recheck();
+    r.ringback.setPredictive(false);
+    r.set({ volume: 50 });
+    r.ringback.recheck();
+    r.timer.advance(RINGBACK_CYCLE_MS * 2);
+    expect(r.calls).toEqual([FULL, 'stop']);
+    expect(r.ringback.ringing).toBe(false);
+  });
+
+  it('a dial that began ringing during another call does not ring when that call ends', () => {
+    const r = rig();
+    r.ringback.setOtherCall(true);
+    r.ringback.onDialActivity(true, true);
+    r.ringback.setOtherCall(false);
+    r.ringback.recheck();
+    expect(r.calls).toEqual([]);
+  });
+});
+
 describe('StationRingback — early binding (reserved seconds before bridged)', () => {
   it('rings after the knocks, until bridged', () => {
     const r = rig();

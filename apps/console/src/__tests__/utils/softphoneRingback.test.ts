@@ -1,8 +1,14 @@
 import { describe, it, expect, vi } from 'vitest';
-import { RingbackTone, RINGBACK_CYCLE_MS, RINGBACK_FREQUENCIES_HZ, type RingbackAudioContext } from '../../utils/softphone/ringback';
+import {
+  RingbackTone,
+  RINGBACK_CYCLE_MS,
+  RINGBACK_FREQUENCIES_HZ,
+  RINGBACK_PEAK,
+  type RingbackAudioContext,
+} from '../../utils/softphone/ringback';
 
 /** A Web Audio stand-in that records what was scheduled. */
-function fakeContext() {
+function fakeContext({ hold = false }: { hold?: boolean } = {}) {
   const oscillators: Array<{ hz: number; started: boolean; stopped: boolean }> = [];
   const gains: Array<{ calls: Array<[string, number, number]> }> = [];
   const ctx = {
@@ -26,10 +32,18 @@ function fakeContext() {
     createGain: () => {
       const rec = { calls: [] as Array<[string, number, number]> };
       gains.push(rec);
-      const param = {
+      const param: Record<string, unknown> = {
         setValueAtTime: (v: number, t: number) => rec.calls.push(['set', v, t]),
         linearRampToValueAtTime: (v: number, t: number) => rec.calls.push(['ramp', v, t]),
+        cancelScheduledValues: (t: number) => rec.calls.push(['cancel', 0, t]),
+        // The value now: the double has no clock, so the last value scheduled (every change in
+        // these tests lands after the one before it has played).
+        get value() {
+          const last = rec.calls.filter((c) => c[0] !== 'cancel' && c[0] !== 'hold').at(-1);
+          return last ? last[1] : 1;
+        },
       };
+      if (hold) param.cancelAndHoldAtTime = (t: number) => rec.calls.push(['hold', 0, t]);
       return { gain: param, connect: vi.fn(), disconnect: vi.fn() } as unknown as GainNode;
     },
   };
@@ -75,7 +89,7 @@ describe('RingbackTone', () => {
     const master = gains[0]!;
     expect(master.calls[0]).toEqual(['set', 0, 10]);
     tone.setMuted(false);
-    expect(master.calls[master.calls.length - 1]).toEqual(['set', 1, 10]);
+    expect(level(master)).toBeCloseTo(0.7);
     tone.stop();
     expect(tone.playing).toBe(false);
     expect(oscillators.every((o) => o.stopped)).toBe(true);
@@ -99,14 +113,93 @@ describe('RingbackTone', () => {
     expect(second.oscillators).toHaveLength(2);
   });
 
-  it('scales with the agent’s cue volume and does nothing without Web Audio', () => {
-    const { ctx, gains } = fakeContext();
-    const tone = new RingbackTone(() => ctx, timers().impl);
-    tone.setVolume(0);
-    tone.start();
-    expect(gains[1]!.calls.filter(([kind, v]) => kind === 'ramp' && v > 0)).toHaveLength(0);
+  it('does nothing without Web Audio', () => {
     const silent = new RingbackTone(() => null, timers().impl);
     silent.start();
     expect(silent.playing).toBe(false);
+  });
+});
+
+/** The level a gain param is left at: its last scheduled value. */
+function level(rec: { calls: Array<[string, number, number]> }): number {
+  const last = [...rec.calls].reverse().find(([kind]) => kind !== 'cancel');
+  return last ? last[1] : NaN;
+}
+
+/** The envelope's highest scheduled value. */
+function envelopePeak(rec: { calls: Array<[string, number, number]> }): number {
+  return Math.max(...rec.calls.map(([, v]) => v));
+}
+
+describe('RingbackTone volume', () => {
+  it('a volume set before the ring applies when it starts, on the master gain', () => {
+    const { ctx, gains } = fakeContext();
+    const tone = new RingbackTone(() => ctx, timers().impl);
+    tone.setVolume(40);
+    tone.start();
+    expect(level(gains[0]!)).toBeCloseTo(0.4);
+    // The cadence keeps its full shape whatever the volume.
+    expect(envelopePeak(gains[1]!)).toBeCloseTo(RINGBACK_PEAK);
+  });
+
+  it('volume 0 is silent, and raising it mid-ring is heard at once at the new level', () => {
+    const { ctx, gains } = fakeContext();
+    const t = timers();
+    const tone = new RingbackTone(() => ctx, t.impl);
+    tone.setVolume(0);
+    tone.start();
+    const master = gains[0]!;
+    expect(level(master)).toBe(0);
+    // Mid-cycle: no new cycle has been scheduled.
+    tone.setVolume(80);
+    expect(level(master)).toBeCloseTo(0.8);
+    // Held where it is (0), then ramped, not stepped, so the change makes no click; and soon
+    // (≤ 20 ms), not at the next cycle.
+    expect(master.calls.slice(-3)).toEqual([
+      ['cancel', 0, 10],
+      ['set', 0, 10],
+      ['ramp', 0.8, expect.any(Number)],
+    ]);
+    const last = master.calls[master.calls.length - 1]!;
+    expect(last[2]).toBeGreaterThan(10);
+    expect(last[2]).toBeLessThanOrEqual(10.02);
+    expect(t.fns).toHaveLength(1);
+  });
+
+  it('a change holds the gain where it is with cancelAndHoldAtTime where the browser has it', () => {
+    const { ctx, gains } = fakeContext({ hold: true });
+    const tone = new RingbackTone(() => ctx, timers().impl);
+    tone.setVolume(50);
+    tone.start();
+    tone.setVolume(20);
+    expect(gains[0]!.calls.slice(-2)).toEqual([
+      ['hold', 0, 10],
+      ['ramp', 0.2, expect.any(Number)],
+    ]);
+  });
+
+  it('lowering to 0 mid-ring is silent at once', () => {
+    const { ctx, gains } = fakeContext();
+    const tone = new RingbackTone(() => ctx, timers().impl);
+    tone.start();
+    expect(level(gains[0]!)).toBeCloseTo(0.7);
+    tone.setVolume(0);
+    expect(level(gains[0]!)).toBe(0);
+    const last = gains[0]!.calls[gains[0]!.calls.length - 1]!;
+    expect(last[2]).toBeLessThanOrEqual(10.02);
+  });
+
+  it('mute and volume combine: muted stays silent whatever the volume, unmuting restores it', () => {
+    const { ctx, gains } = fakeContext();
+    const tone = new RingbackTone(() => ctx, timers().impl);
+    tone.setVolume(50);
+    tone.start();
+    const master = gains[0]!;
+    tone.setMuted(true);
+    expect(level(master)).toBe(0);
+    tone.setVolume(90);
+    expect(level(master)).toBe(0);
+    tone.setMuted(false);
+    expect(level(master)).toBeCloseTo(0.9);
   });
 });

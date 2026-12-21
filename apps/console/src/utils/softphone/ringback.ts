@@ -36,6 +36,8 @@ export const RINGBACK_CYCLE_MS = RINGBACK_CADENCE_S.reduce((a, b) => a + b, 0) *
 /** Peak gain at volume 100. Kept well below the cues so a ring is never startling. */
 export const RINGBACK_PEAK = 0.12;
 const EDGE_S = 0.012;
+/** How long a volume or mute change takes to land: short enough to be at once, long enough not to click. */
+const LEVEL_RAMP_S = 0.01;
 
 export interface RingbackTimers {
   setInterval: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
@@ -82,15 +84,20 @@ export class RingbackTone {
     return this.timer !== null;
   }
 
-  /** 0–100, the agent's cue volume. */
+  /**
+   * 0–100, the agent's cue volume. It lives on the master gain with Mute, not in the cadence,
+   * so a change mid-ring is heard at once — down to 0 or back up from it — instead of at the
+   * next ring-ring, up to 3 s later.
+   */
   setVolume(volume: number): void {
     this.volume = Math.max(0, Math.min(100, volume)) / 100;
+    this.applyLevel();
   }
 
   /** Mute silences the ring immediately and keeps the cadence, so unmuting rejoins it mid-ring. */
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.master && this.ctx) this.master.gain.setValueAtTime(muted ? 0 : 1, this.ctx.currentTime);
+    this.applyLevel();
   }
 
   start(): void {
@@ -101,7 +108,7 @@ export class RingbackTone {
     if (ctx.state !== 'running') void ctx.resume().catch(() => {});
 
     const master = ctx.createGain();
-    master.gain.setValueAtTime(this.muted ? 0 : 1, ctx.currentTime);
+    master.gain.setValueAtTime(this.level(), ctx.currentTime);
     master.connect(ctx.destination);
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(0, ctx.currentTime);
@@ -152,12 +159,31 @@ export class RingbackTone {
     if (ctx?.close) void ctx.close().catch(() => {});
   }
 
-  /** One ring-ring, scheduled on the audio clock so a busy main thread cannot stretch it. */
+  private level(): number {
+    return this.muted ? 0 : this.volume;
+  }
+
+  /** Ramp the master gain to the current volume and mute over a few ms: at once, and with no click. */
+  private applyLevel(): void {
+    const ctx = this.ctx;
+    const gain = this.master?.gain;
+    if (!ctx || !gain) return;
+    const now = ctx.currentTime;
+    // From where the gain is now, mid-ramp included: a change landing inside the last one's ramp
+    // must not jump back to that ramp's start or end first, which clicks.
+    holdAt(gain, now);
+    gain.linearRampToValueAtTime(this.level(), now + LEVEL_RAMP_S);
+  }
+
+  /**
+   * One ring-ring, scheduled on the audio clock so a busy main thread cannot stretch it. Always
+   * at full {@link RINGBACK_PEAK}: the volume is on the master gain ({@link applyLevel}).
+   */
   private scheduleCycle(): void {
     const ctx = this.ctx;
     const gain = this.envelope?.gain;
     if (!ctx || !gain) return;
-    scheduleRingbackCycle(gain, ctx.currentTime + RINGBACK_LEAD_S, RINGBACK_PEAK * this.volume);
+    scheduleRingbackCycle(gain, ctx.currentTime + RINGBACK_LEAD_S, RINGBACK_PEAK);
   }
 }
 
@@ -187,4 +213,19 @@ export function scheduleRingbackCycle(
     gain.linearRampToValueAtTime(0, t + on);
     t += on + off;
   }
+}
+
+/**
+ * Cancel what is scheduled on `param` from `at` and hold its value there: `cancelAndHoldAtTime`
+ * where the browser has it (not Firefox), else the value read now, set at `at`.
+ */
+export function holdAt(param: AudioParam, at: number): void {
+  const hold = (param as Partial<Pick<AudioParam, 'cancelAndHoldAtTime'>>).cancelAndHoldAtTime;
+  if (typeof hold === 'function') {
+    hold.call(param, at);
+    return;
+  }
+  const value = param.value;
+  param.cancelScheduledValues(at);
+  param.setValueAtTime(value, at);
 }
