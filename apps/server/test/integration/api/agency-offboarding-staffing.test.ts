@@ -56,7 +56,7 @@ import {
  * exist in that environment, so `npm run test:integration` cannot bring the test
  * stack up) and its header used to say it had never run. It has now been run
  * against a real Postgres 19 and Redis 8 — the same URLs and ports
- * `docker/test-docker-compose.yml` publishes, served by a hand-started cluster
+ * `docker/docker-compose.dev.yml` publishes, served by a hand-started cluster
  * instead of a container — and passes in full. What backed it before, and still
  * does when the stack is unavailable:
  *

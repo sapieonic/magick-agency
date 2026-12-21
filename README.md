@@ -138,15 +138,30 @@ pnpm infra:reset    # stop and drop the volume; run infra:up and migrate:up agai
 The dev Postgres keeps each major in its own volume (`pg19data` for 19), because a major cannot
 read an older one's files. After a pull that moves it, `pnpm infra:up` starts the new major on an
 empty volume: run `pnpm migrate:up` again, as after `infra:reset`. The old volume
-(`magick-agency_pgdata` for 16) is not touched. To keep your dev data, dump it with the old major
-before you pull, and restore it after:
+(`magick-agency_pgdata` for 16) is not touched.
+
+To keep your dev data, dump it with the old major before you pull:
 
 ```bash
 docker exec magick-agency-postgres pg_dump -U magick_agency -Fc magick_agency > ~/agency-dev.dump
 ```
 
+If you pulled and ran `infra:up` first, dump from the old volume instead:
+
+```bash
+docker run --rm -v magick-agency_pgdata:/var/lib/postgresql/data postgres:16-alpine sh -c 'docker-entrypoint.sh postgres >/dev/null 2>&1 & until pg_isready -q -U magick_agency; do sleep 1; done; pg_dump -U magick_agency -Fc magick_agency' > ~/agency-dev.dump
+```
+
+Then, after `pnpm infra:up` on the new major, restore it into the empty database first and run the
+migrations after (the dump brings its own migration history, so `migrate:up` applies only what is
+newer):
+
 ```bash
 docker exec -i magick-agency-postgres pg_restore -U magick_agency -d magick_agency --no-owner < ~/agency-dev.dump
+```
+
+```bash
+pnpm migrate:up
 ```
 
 Once you no longer need it, remove the old volume with `docker volume rm magick-agency_pgdata`.

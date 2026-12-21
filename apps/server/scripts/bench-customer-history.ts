@@ -369,7 +369,8 @@ async function measurePlaceholder(
       const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN (ANALYZE, BUFFERS) ${sql}`, params);
       const plan = rows.map((r) => r['QUERY PLAN']).join('\n');
       const exec = /Execution Time: ([\d.]+) ms/.exec(plan)?.[1] ?? '?';
-      const walked = [...plan.matchAll(/Scan using idx_agency_contacts_customer_history[^\n]*actual time=[^ ]+ rows=(\d+) loops=(\d+)/g)]
+      // Rows are a per-loop average with two decimals from Postgres 18 (`rows=1.99`).
+      const walked = [...plan.matchAll(/Scan using idx_agency_contacts_customer_history[^\n]*actual time=[^ ]+ rows=(\d+(?:\.\d+)?) loops=(\d+)/g)]
         .reduce((n, m) => n + Number(m[1]) * Number(m[2]), 0);
       const scan = /Seq Scan on (agency_contacts|agency_call_attempts)\b/.exec(plan)?.[0];
       console.log(`  ${name.padEnd(18)} ${exec.padStart(8)} ms  roster rows walked ${walked}${scan ? `  FULL SCAN: ${scan}` : ''}`);

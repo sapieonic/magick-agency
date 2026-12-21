@@ -38,6 +38,12 @@ describe('truncateAll (lead harness)', () => {
     expect(wipes(c)).toHaveLength(2);
   });
 
+  it('retries a wipe that a straggling insert failed on an ON DELETE RESTRICT key (23001, Postgres 18 and later)', async () => {
+    const c = fakeClient(['23001']);
+    await truncateAll(c);
+    expect(wipes(c)).toHaveLength(2);
+  });
+
   it('gives up after three failures and surfaces the error', async () => {
     const c = fakeClient(['40P01', '23503', '40P01']);
     await expect(truncateAll(c)).rejects.toMatchObject({ code: '40P01' });

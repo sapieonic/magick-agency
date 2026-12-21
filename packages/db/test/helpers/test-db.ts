@@ -67,8 +67,9 @@ export async function truncateAll(client: pg.Pool | pg.PoolClient = getTestPool(
   const sql = `WITH ${rows.map((r, i) => `d${i} AS (DELETE FROM ${r.t})`).join(', ')} SELECT 1`;
   // A previous test's fire-and-forget write (e.g. the server's un-awaited super-admin
   // audit INSERT) can still be in flight. If it commits after our snapshot, its row
-  // survives our DELETE and fails the FK check at the end (23503); the two can also
-  // deadlock on row locks (40P01). Either way, retry ours: the retry sees the row.
+  // survives our DELETE and fails the FK check at the end (23503, or 23001 from Postgres 18
+  // when the key is ON DELETE RESTRICT); the two can also deadlock on row locks (40P01).
+  // Either way, retry ours: the retry sees the row.
   for (let attempt = 1; ; attempt++) {
     try {
       await client.query(sql);
@@ -78,9 +79,10 @@ export async function truncateAll(client: pg.Pool | pg.PoolClient = getTestPool(
       return;
     } catch (err) {
       const code = (err as { code?: string }).code;
-      if ((code !== '40P01' && code !== '23503') || attempt >= TRUNCATE_RETRIES) throw err;
+      if (!RETRIED.has(code ?? '') || attempt >= TRUNCATE_RETRIES) throw err;
     }
   }
 }
 
 const TRUNCATE_RETRIES = 3;
+const RETRIED = new Set(['40P01', '23503', '23001']);

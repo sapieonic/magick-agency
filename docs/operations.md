@@ -2514,7 +2514,7 @@ everything twice per merge (once for the change, once for release-please's relea
 | Files of a workspace package (prose `*.md` aside) | `lint`, `test` and `build` of that package and of every workspace package that depends on it |
 | A `package.json` or `pubspec.yaml` whose diff is its top-level version line alone (release-please's release PR and release commit) | `pnpm test:release` only, not the package |
 | A file outside a package that its suites read (`READ_BY`: `tooling/test-env.ts` and `tooling/vitest-decorator-transform.ts` for db and server, `tooling/contracts-literals.*` for contracts, `apps/server/test/fixtures/` for the console, `apps/server/src/api/routes/` and `apps/console/brands/` for the super-admin console) | as a change to that package |
-| `packages/db` in scope (itself or a dependency changed) | the `db` integration lane |
+| `packages/db` in scope (itself or a dependency changed) | the `db` integration lane, on the dev stack's Postgres and again on production's major |
 | `apps/server` in scope (itself or any dependency, contracts and domain included) | the `server` and `server wall-clock` lanes |
 | Anything, while the server's suite is not in scope | the server's repository guards on their own (`SERVER_REPO_GUARDS`: branding over the whole tree, the route tables and CORS over the web UIs, the docker/ packaging; about 7 s) |
 | `grafana/`, `apps/server/src/`, any `packages/<name>/src/` (the stray-instrument scan) | `pnpm test:grafana` |
@@ -2575,9 +2575,9 @@ passing over an earlier failure. "Re-run jobs" replays the original event, so it
 the run started with. The run's summary page shows the scope it picked and why.
 
 A job out of scope is skipped and starts no runner: a docs-only pull request runs the scope job
-and the guards, nothing else in CI, and no Mobile run. The integration lanes are three named jobs
-(`Integration (db)`, `Integration (server)`, `Integration (server wall-clock)`, sharing their
-steps through YAML anchors) rather than a matrix, because a skipped matrix reports one check under
+and the guards, nothing else in CI, and no Mobile run. The integration lanes are four named jobs
+(`Integration (db)`, `Integration (db, production's Postgres)`, `Integration (server)`,
+`Integration (server wall-clock)`, sharing their steps through YAML anchors) rather than a matrix, because a skipped matrix reports one check under
 its unexpanded name and a required lane check would wait for ever. The jobs after the scope job
 run and fail when it fails (a skipped job counts as passing for a required check), so a broken
 scope cannot skip its way to green.
