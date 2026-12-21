@@ -2020,9 +2020,11 @@ has:
 
 - **Play (CL62)** on a My calls card whose row has `can_play`: the bytes through
   `GET /proxy/agency/my-recordings/:callType/:callId` (which judges every play again and writes
-  the audit row), played at once with pause, a position slider and the time; one at a time across
-  the list; the refusals in the console's words (`RecordingCopy` mirrors `MY_RECORDING_COPY`).
-- **See calls (CL64, CL65)** on every My customers row: "Calls with <name>" in a sheet over My
+  the audit row), played at once with pause, a position slider and the time; one at a time in
+  the whole app; never started while its list is off the screen or the app in the background;
+  the refusals in the console's words (`RecordingCopy` mirrors `MY_RECORDING_COPY`; a 403 with no
+  code is "could not be loaded", as the console says it).
+- **See calls (CL64, CL65)**, a text button on every My customers row: "Calls with <name>" in a sheet over My
   customers, from `?contact_id=<id>` alone (the app has no campaign filter, so every campaign's
   calls tied to that customer show), on its own provider so the tab's list is untouched. A
   customer no longer the agent's (404 `contact_not_found`, or a 400 naming `contact_id`) gets the

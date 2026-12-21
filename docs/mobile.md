@@ -59,8 +59,8 @@ not a tab: it is My calls' To follow up chip, and the My calls tab carries its b
 
 **The tab rule** (decision M4):
 
-- On duty on a campaign and not on a break, the agent stays on the station: Performance and Me
-  are disabled (a long press says why), and every route, an invite link included, leads back to
+- On duty on a campaign and not on a break, the agent stays on the station: Phone, Performance
+  and Me are disabled (a long press says why), and every route, an invite link included, leads back to
   the station. The My calls tab stays open: it opens the whole of My calls in a sheet over the
   station, which keeps its place in the queue ("My calls" below; amended 2026-12-21, default,
   pending Manas: until then the tab was disabled on duty, or opened only the Missed list, IQ48).
@@ -865,24 +865,36 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
   timeout; the route judges every play again and writes the audit row) and plays them at once,
   with pause and play, a position slider (it seeks when let go) and "0:42 / 3:34". One recording
   at a time in the whole app (`playingRecordingProvider` holds the player that is playing, so the
-  same call in the tab and in a sheet are two players and starting one pauses the other). A loaded
-  player stays alive while its card is scrolled off. It pauses, and waits for the agent to press
-  play, when the app leaves the foreground or its list is hidden (a tab under a sheet, another
-  tab). A refusal is said in the console's words (`RecordingCopy`,
-  which mirrors the console's `MY_RECORDING_COPY`: not allowed, not ready or not recorded, a
-  codeless 404 included, recording switched off, the call removed or not found, never placed,
-  cannot be played here), the connection's words when offline, else "The recording could not be
-  loaded. Try again."; bytes the phone cannot play: "This recording could not be played on this
-  phone.", also when the player reports an error mid-play. The player is `audioplayers` (from bytes in memory on Android; on iOS the plugin writes a
-  temporary file). It is never given an audio context: one would set Android's audio mode and
-  speakerphone for the whole phone, which belong to the station's call audio (`agent_audio`). It
-  takes media audio focus while it plays: on duty the station's prepared session is told of a
-  lasting loss and holds "another app" as its interruption (shown only on a call) until its engine
-  starts for the next call and asks for focus again. The plugin pauses natively when it loses
-  focus and tells Dart nothing, so `AudioplayersRecordingEngine` reads a position that has not
-  moved for 1.5 s as paused and the card shows play, not pause. A call reaching the agent closes
-  the sheet it is in, which disposes the player. Not checked on a phone, nor whether a phone in
-  communication mode plays it on the earpiece ("Not verified yet").
+  same call in the tab and in a sheet are two players and starting one pauses the other).
+  - **Kept, paused, never started out of sight.** A playing card is kept alive while it is
+    scrolled off; a paused one scrolled away goes with its card, and Play then fetches it again
+    (one player at most is kept off screen). The player pauses, and does not start or resume, while
+    its list is off the screen (another tab of the shell, or a page pushed over it; a sheet over
+    it is not, and it plays on under the sheet) or the app is not in the foreground: a press whose
+    recording lands then is loaded and waits for the agent to press play.
+  - **Refusals** are said in the console's words (`RecordingCopy`, which mirrors the console's
+    `MY_RECORDING_COPY`: not allowed, not ready or not recorded, a codeless 404 included,
+    recording switched off, the call removed or not found, never placed, cannot be played here),
+    the connection's words when offline, else "The recording could not be loaded. Try again." (a
+    403 with no code too, as the console: that is a membership check, not the recording's rule);
+    bytes the phone cannot play: "This recording could not be played on this phone.", also when
+    the player reports an error mid-play or cannot be created.
+  - **The player** is `audioplayers`: from bytes in memory on Android; on iOS from a file of its
+    own in the app's temporary folder, deleted with the player (the plugin's own file for bytes is
+    never deleted and is named by a short hash two recordings can share). It is never given an
+    audio context: one would set Android's audio mode and speakerphone for the whole phone, which
+    belong to the station's call audio (`agent_audio`). It asks for media audio focus when it
+    plays and holds that request until it is released (a pause keeps it): on duty the station's
+    prepared session is told of a lasting loss and holds "another app" as its interruption (shown
+    only on a call) until its engine starts for the next call and asks for focus again. The plugin
+    pauses natively when it loses focus and tells Dart nothing, so a position that has not moved
+    for 1.5 s while the plugin says playing reads as paused (`StallWatch`, its ticks only while
+    playing) and the card shows play; after a brief loss the plugin starts again by itself and the
+    moving position reads as playing. Play after such a loss pauses the plugin for real first, or
+    it would skip the resume. A call reaching the agent closes the sheet it is in, which disposes
+    the player; the tab's own list is not closed, and its player pauses as the tab is left. Not
+    checked on a phone, nor whether a phone in communication mode plays it on the earpiece ("Not
+    verified yet").
 - **On duty (M4 as amended 2026-12-21, default, pending Manas).** On duty on a campaign and not on
   a break, the My calls tab opens the whole of My calls (every chip, the cards, To follow up) in a
   bottom sheet over the station (`my_calls_sheets.dart`, `showMyCallsOnDuty`,
@@ -896,7 +908,8 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
   duty only. Before this, an agent without Missed calls (inbound off, the common case) had the tab
   greyed out for the whole shift (QA, Reshma, 21 Dec 2026).
 - **See calls on My customers (CL64, CL65, 2026-12-21).** Each My customers row has a **See
-  calls** icon button (tooltip "See calls"; read out as "See calls with <name or number>": the
+  calls** text button under Call (in words, as the console's: a tooltip never shows on touch;
+  read out once, as "See calls with <name or number>": the
   name by the card's rule, `customerNameFrom` over the row's hero fields, else the number as the
   row shows it, masked where the campaign masks), on every row, not only where Call shows. It
   opens "Calls with <name>" in a sheet over My customers (`showCustomerCalls`,
@@ -912,8 +925,10 @@ One list of the agent's own calls of every type (CL9, [`call-log.md`](call-log.m
   so their calls cannot be shown here.", with no chips and no retry; Close is the way out (the
   console's "Show all my calls" is not offered). "Back to My customers" is closing the sheet. To
   follow up has no **Missed calls list** link there: that list is every missed call of the
-  agent's, not this customer's. It
-  closes when a call reaches the agent, as the on-duty sheet does.
+  agent's, not this customer's. Opened on duty (a station under it), it closes when a call reaches
+  the agent, as the on-duty sheet does; off duty there is no station call to give way to. The
+  customer leaving the agent's list between pages is the same refusal, and the rows shown go too.
+  It asks for no counts (`include_counts`): the server does not narrow them to the customer.
 - **Numbers are as the campaign allows.** The server masks a number its campaign hides from
   agents; the card shows what arrived (`phone_masked`) and never regroups it.
 - **To follow up:** the agent's open missed calls as warning cards with **Call back** and **Mark
@@ -955,8 +970,8 @@ Code: `lib/features/missed/`.
   It was a third segment of My calls until 2026-11-22 (CL9). Not a sixth tab: five already leave
   about 72 dp each on a 360 dp phone, and Material's bar holds three to five. On duty on a
   campaign the tab opens the whole of My calls in a sheet over the station (M4 as amended
-  2026-12-21; until then it opened only the Missed list, IQ48), and the Missed list is one tap from
-  it: **Missed calls list** closes that sheet and opens the Missed list in its own sheet over the
+  2026-12-21; until then it opened only the Missed list, IQ48), and the Missed list is two taps from
+  it (To follow up, then **Missed calls list**, shown while the list is): that link closes that sheet and opens the Missed list in its own sheet over the
   station (`missed_on_duty.dart`), which changes nothing on it (no pause, no switch) and closes when
   another call reaches the agent. The station's waiting, campaign wrap-up and inbound outcome
   screens show "N customers to call back" (the agent's own open rows; hidden at 0, unknown or
@@ -2093,7 +2108,10 @@ from the browser or file manager it was opened from.
   media audio focus beside the station's call audio (whether the plugin's silent pause on losing
   focus is read as paused, and whether communication mode puts it on the earpiece), and the Android build with the new plugin
   were not run here (no Android SDK; the Mobile workflow's Android build is the first compile).
-  Nothing of it has run against a running server.
+  Nothing of it has run against a running server. On iOS (which does not build yet),
+  `audioplayers_darwin` sets the audio session's category to playback when it registers at launch;
+  `agent_audio` sets play-and-record again when the station prepares, which should win, but that
+  order has not been seen on an iPhone.
 - **The get-ready tone (2026-12-17, AS23) has run only against the fakes.** `flutter test` drives the
   controller and a fake engine; the tone has not been heard on a phone, and it inherits the
   chime's own caveats (the Swift copy never compiled, `ChimeTest.kt` not run in CI).

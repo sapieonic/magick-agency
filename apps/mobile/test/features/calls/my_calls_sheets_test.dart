@@ -257,6 +257,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.queries.map((q) => q.contactId).toSet(), {'k-asha'});
       expect(api.queries.any((q) => q.cursor != null), isTrue, reason: 'the next page was read too');
+      expect(api.queries.where((q) => q.includeCounts), isEmpty,
+          reason: 'the counts are every call the agent owes, not this customer\'s, and the sheet shows none');
+    });
+
+    testWidgets('the customer leaving the agent\'s list between pages: the rows shown go too', (tester) async {
+      api.auto = (q) {
+        if (q.cursor != null) {
+          throw const ApiHttpError(
+              status: 404, code: 'contact_not_found', message: 'This customer is not in your list.', body: {}, requestId: null);
+        }
+        return MyCallsPage(rows: [played], nextCursor: 'next', limit: myCallsPageSize, contact: ashaContact);
+      };
+      await pumpOver(tester, openAsha);
+      await tester.pumpAndSettle();
+      expect(api.queries.any((q) => q.cursor != null), isTrue);
+      expect(find.byKey(const Key('calls-customer-refused')), findsOneWidget);
+      expect(find.byKey(const Key('my-call-type-d1')), findsNothing);
     });
 
     for (final (what, refusal) in [

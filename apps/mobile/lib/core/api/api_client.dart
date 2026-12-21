@@ -65,13 +65,6 @@ typedef TenantAccessSink = void Function(TenantAccessSeen seen);
 /// The answer's header for the organisation's account access.
 const tenantAccessHeader = 'x-tenant-access';
 
-/// The one HTTP client for the agency API.
-///
-/// Every request carries a fresh Firebase bearer, the tenant/account scope,
-/// `X-Client` and an `X-Request-Id` (so a masked 5xx can be traced). A 401 is
-/// retried once with a forced token refresh before it becomes
-/// [ApiUnauthorized]. Responses are decoded to `Object?` JSON here; callers
-/// map them to `agency_wire` types.
 /// [ApiClient.getBytes]'s answer.
 @immutable
 class ApiBytes {
@@ -83,6 +76,13 @@ class ApiBytes {
   final String? contentType;
 }
 
+/// The one HTTP client for the agency API.
+///
+/// Every request carries a fresh Firebase bearer, the tenant/account scope,
+/// `X-Client` and an `X-Request-Id` (so a masked 5xx can be traced). A 401 is
+/// retried once with a forced token refresh before it becomes
+/// [ApiUnauthorized]. Responses are decoded to `Object?` JSON here; callers
+/// map them to `agency_wire` types.
 class ApiClient {
   ApiClient({
     required this._http,

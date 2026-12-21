@@ -228,6 +228,9 @@ class MyCallsController extends Notifier<MyCallsState> {
   Future<void> missedCountChanged() async {
     if (_workspace == null || !_requested) return;
     final s = state;
+    // One customer's list shows no counts (they are not that customer's): only its To follow up
+    // rows can change.
+    if (customer != null && s.type != MyCallsTypeFilter.toFollowUp) return;
     if (s.status == MyCallsStatus.loading || s.refreshing) {
       _countsStale = true;
       return;
@@ -288,7 +291,8 @@ class MyCallsController extends Notifier<MyCallsState> {
             type: type,
             contactId: customer?.contactId,
             limit: myCallsPageSize,
-            includeCounts: recount || counts == null,
+            // Not for one customer: the server does not narrow the counts, and their list shows none.
+            includeCounts: customer == null && (recount || counts == null),
           ));
       if (!ref.mounted || mine != _generation) return;
       state = MyCallsState(
@@ -304,13 +308,7 @@ class MyCallsController extends Notifier<MyCallsState> {
       if (!ref.mounted || mine != _generation) return;
       reportToGate(ref, e); // a 401 here is the end of the sign-in, as anywhere
       if (customer != null && customerRefused(e)) {
-        // Not theirs (any more): the rows are not theirs to see either.
-        state = MyCallsState(
-          type: type,
-          status: MyCallsStatus.error,
-          error: MyCallsCopy.customerNotYours,
-          refused: true,
-        );
+        state = _refused(type);
       } else {
         final message = myCallsLoadError(e);
         state = keepRows
@@ -350,9 +348,16 @@ class MyCallsController extends Notifier<MyCallsState> {
     } on Exception catch (e) {
       if (!ref.mounted || mine != _generation) return;
       reportToGate(ref, e);
-      state = state.copyWith(loadingMore: false, moreError: errorMessage(e, MyCallsCopy.moreFailed));
+      // The customer left the agent's list between pages: the rows already shown go too.
+      state = customer != null && customerRefused(e)
+          ? _refused(s.type)
+          : state.copyWith(loadingMore: false, moreError: errorMessage(e, MyCallsCopy.moreFailed));
     }
   }
+
+  /// One customer's calls refused: not theirs (any more), so the rows are not theirs to see either.
+  MyCallsState _refused(MyCallsTypeFilter type) =>
+      MyCallsState(type: type, status: MyCallsStatus.error, error: MyCallsCopy.customerNotYours, refused: true);
 
   /// Clear a failed "more" and try it again.
   Future<void> retryMore() {

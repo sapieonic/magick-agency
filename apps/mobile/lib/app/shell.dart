@@ -69,7 +69,8 @@ bool tabLabelFits(String label, {required double width, required TextStyle? styl
 /// * while a soft-phone call owes its outcome the bar stays, and every tab but
 ///   the session's own is disabled, with the reason;
 /// * on duty on a campaign and not on a break, the other tabs (Phone too) are
-///   disabled, with the reason;
+///   disabled, with the reason, except My calls, which opens over the station
+///   (`my_calls_sheets.dart`);
 /// * while on a campaign, the Station tab opens the station, not the campaign
 ///   list; on the soft phone, so does the Phone tab (the soft phone is in the
 ///   station then). With a soft-phone session the Station tab is the campaign
