@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.43.0...contracts-v0.44.0) (2026-12-21)
+
+
+### Features
+
+* **mobile:** My calls on duty, See calls on My customers, and Play on My calls ([#194](https://github.com/sapieonic/magick-agency/issues/194)) ([c1bfbbd](https://github.com/sapieonic/magick-agency/commit/c1bfbbd715e7e19818dcc526f36ab904890c3f96))
+
 ## [0.43.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.42.0...contracts-v0.43.0) (2026-12-20)
 
 
