@@ -78,7 +78,15 @@ Future<void> _showListSheet(
   // Under the sheet: where the Missed list's own sheet opens from.
   final below = context;
   Widget sheet(BuildContext sheet) {
-    void close() => Navigator.of(sheet).maybePop();
+    // Now, by this sheet's own route: `maybePop` would wait a frame, and a sheet pushed meanwhile
+    // (the Missed list's) would make it drop the pop and leave this one under it.
+    void close() {
+      final route = ModalRoute.of(sheet);
+      if (route == null || !route.isActive) return;
+      final navigator = Navigator.of(sheet);
+      route.isCurrent ? navigator.pop() : navigator.removeRoute(route);
+    }
+
     final body = FractionallySizedBox(
       heightFactor: 0.94,
       child: Column(

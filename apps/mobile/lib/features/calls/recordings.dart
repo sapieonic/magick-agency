@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:agency_wire/agency_wire.dart';
@@ -17,9 +18,11 @@ import '../../core/api/api_error.dart';
 /// which judges every play again (the campaign's "Playing recordings", the
 /// call was recorded, the account allows recording), writes one audit row and
 /// streams the bytes through the authenticated proxy: no link to the
-/// carrier's file ever reaches the app. The bytes are held in memory while the
-/// card shows its player (on Android they are played from memory; the
-/// plugin writes iOS's copy to the app's temporary folder) and dropped with it.
+/// carrier's file ever reaches the app. The bytes are held while the card
+/// holds its player and dropped with it: on Android they are played from
+/// memory; on iOS from a file of their own in the app's temporary folder,
+/// deleted with the player (the plugin's own copy for bytes is never deleted,
+/// and is named by a short hash that two recordings can share).
 
 /// The route's refusals, in the console's words (`api/myRecordings.ts`).
 abstract final class RecordingCopy {
@@ -50,14 +53,14 @@ abstract final class RecordingCopy {
 
   /// Why a recording cannot be had: the route's code in its own words; a 404
   /// with no code of ours (an older server's proxy: no recording for this
-  /// call) as not recorded; offline, a timeout or anything else, as the
-  /// connection's or [failed].
+  /// call) as not recorded; offline, a timeout or anything else (a 403 with no
+  /// code too: the membership checks, not the recording's rule), as the
+  /// connection's or [failed], as the console says them.
   static String refusal(Object error) {
     if (error is ApiHttpError) {
       final byCode = error.code == null ? null : _byCode[error.code];
       if (byCode != null) return byCode;
       if (error.status == 404) return notRecorded;
-      if (error.status == 403) return notAllowed;
       return failed;
     }
     if (error is ApiNetworkError) return error.userMessage;
@@ -93,8 +96,8 @@ abstract interface class RecordingEngine {
   /// Played to its end.
   Stream<void> get completed;
 
-  /// Loads [bytes] and plays them from the start.
-  Future<void> start(Uint8List bytes, {String? mimeType});
+  /// Loads [bytes] and, with [play], plays them from the start.
+  Future<void> start(Uint8List bytes, {String? mimeType, bool play = true});
   Future<void> resume();
   Future<void> pause();
   Future<void> seek(Duration to);
@@ -106,58 +109,35 @@ abstract interface class RecordingEngine {
 /// audio mode and speakerphone for the whole phone, which belong to the
 /// station's call audio (`agent_audio`).
 ///
-/// So it asks for media audio focus (`AUDIOFOCUS_GAIN`) when it plays. On
+/// So it asks for media audio focus (`AUDIOFOCUS_GAIN`) when it plays, and
+/// holds that request until it is stopped or released (a pause keeps it). On
 /// duty, the station's prepared session holds focus: it is told of a lasting
 /// loss and holds "another app" as its interruption (shown only on a call)
-/// until its engine starts for the next call and asks for focus again. A call
-/// reaching the agent closes the list the player is on, which disposes it. Not
-/// yet checked on a phone, nor whether a phone in communication mode plays it
-/// on the earpiece (`docs/mobile.md` "Not verified yet").
+/// until its engine starts for the next call and asks for focus again. Not yet
+/// checked on a phone, nor whether a phone in communication mode plays it on
+/// the earpiece (`docs/mobile.md` "Not verified yet").
 ///
-/// The plugin pauses natively when it loses focus (the station's session
-/// asking for it back) and tells Dart nothing; its state still says playing.
-/// [playing] therefore also reads a position that has stopped moving for
-/// [stalledAfter] as paused, so the card never shows Pause over silence.
+/// The plugin pauses natively when it loses focus and tells Dart nothing; its
+/// state still says playing. [playing] therefore also reads a position that
+/// has stopped moving as paused ([StallWatch]), so the card never shows Pause
+/// over silence. After a brief loss the plugin starts again by itself when
+/// focus comes back; the moving position reads as playing again.
 class AudioplayersRecordingEngine implements RecordingEngine {
   AudioplayersRecordingEngine() {
     _subs
-      ..add(_player.onPlayerStateChanged.listen((s) {
-        _reported = s == PlayerState.playing;
-        _lastMove = DateTime.now();
-        _emit(_reported);
-      }, onError: _playing.addError))
-      ..add(_player.onPositionChanged.listen((d) {
-        if (d != _lastPosition) {
-          _lastPosition = d;
-          _lastMove = DateTime.now();
-          if (_reported) _emit(true);
-        }
-      }, onError: (Object _) {}));
-    _watch = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (_reported && DateTime.now().difference(_lastMove) > stalledAfter) _emit(false);
-    });
+      ..add(_player.onPlayerStateChanged.listen((s) => _watch.reported(s == PlayerState.playing), onError: _watch.addError))
+      ..add(_player.onPositionChanged.listen(_watch.moved, onError: (Object _) {}));
   }
-
-  /// How long a playing position may stand still before it reads as paused.
-  static const stalledAfter = Duration(milliseconds: 1500);
 
   final AudioPlayer _player = AudioPlayer();
-  final _playing = StreamController<bool>.broadcast();
+  final StallWatch _watch = StallWatch();
   final List<StreamSubscription<Object?>> _subs = [];
-  late final Timer _watch;
-  bool _reported = false;
-  bool? _said;
-  Duration? _lastPosition;
-  DateTime _lastMove = DateTime.now();
 
-  void _emit(bool playing) {
-    if (_said == playing) return;
-    _said = playing;
-    _playing.add(playing);
-  }
+  /// iOS's copy of the bytes, deleted with the player.
+  Directory? _file;
 
   @override
-  Stream<bool> get playing => _playing.stream;
+  Stream<bool> get playing => _watch.playing;
 
   @override
   Stream<Duration> get position => _player.onPositionChanged;
@@ -169,17 +149,27 @@ class AudioplayersRecordingEngine implements RecordingEngine {
   Stream<void> get completed => _player.onPlayerComplete;
 
   @override
-  Future<void> start(Uint8List bytes, {String? mimeType}) async {
+  Future<void> start(Uint8List bytes, {String? mimeType, bool play = true}) async {
     // Kept after the end, so Play plays it again without another fetch.
     await _player.setReleaseMode(ReleaseMode.stop);
-    await _player.play(BytesSource(bytes, mimeType: mimeType));
+    if (Platform.isIOS) {
+      final dir = _file = await Directory.systemTemp.createTemp('recording-');
+      final file = File('${dir.path}/recording');
+      await file.writeAsBytes(bytes, flush: true);
+      await _player.setSource(DeviceFileSource(file.path, mimeType: mimeType));
+    } else {
+      await _player.setSource(BytesSource(bytes, mimeType: mimeType));
+    }
+    if (play) await _player.resume();
   }
 
   @override
-  Future<void> resume() {
-    _lastMove = DateTime.now();
-    _said = null; // a resume after a silent native pause is news even if the state never moved
-    return _player.resume();
+  Future<void> resume() async {
+    // Paused silently by a focus loss, the plugin still thinks it plays and
+    // would skip a plain resume: pause it first, for real.
+    if (_watch.stalled) await _player.pause();
+    _watch.resumed();
+    await _player.resume();
   }
 
   @override
@@ -190,12 +180,91 @@ class AudioplayersRecordingEngine implements RecordingEngine {
 
   @override
   Future<void> dispose() async {
-    _watch.cancel();
     for (final s in _subs) {
       await s.cancel();
     }
-    await _playing.close();
-    await _player.dispose();
+    _watch.dispose();
+    try {
+      await _player.dispose();
+    } on Object {
+      // A player that never came up has nothing to release.
+    }
+    final file = _file;
+    if (file != null) {
+      try {
+        await file.delete(recursive: true);
+      } on FileSystemException {
+        // Gone already: the system empties its temporary folder too.
+      }
+    }
+  }
+}
+
+/// Playing, as the plugin says it and as its position shows it: a position
+/// that has not moved for [stalledAfter] ticks of [tick] while the plugin
+/// says playing reads as paused, and moving again as playing. The ticks run
+/// only while the plugin says playing. No clock: a count of ticks, so a test
+/// drives it with fake time.
+class StallWatch {
+  StallWatch({this.tick = const Duration(milliseconds: 500), this.stalledAfter = 3});
+
+  final Duration tick;
+
+  /// Ticks without a move before playing reads as paused (1.5 s by default).
+  final int stalledAfter;
+
+  final _out = StreamController<bool>.broadcast();
+  Timer? _timer;
+  bool _reported = false;
+  bool? _said;
+  int _still = 0;
+  Duration? _last;
+
+  Stream<bool> get playing => _out.stream;
+
+  /// The plugin says playing, but the position has stood still.
+  bool get stalled => _reported && _said == false;
+
+  /// The plugin's state: playing or not.
+  void reported(bool playing) {
+    _reported = playing;
+    _still = 0;
+    _timer?.cancel();
+    _timer = playing ? Timer.periodic(tick, (_) => _onTick()) : null;
+    _emit(playing);
+  }
+
+  /// A position from the plugin; the same one again (it repeats it while
+  /// stalled) is not a move.
+  void moved(Duration at) {
+    if (at == _last) return;
+    _last = at;
+    _still = 0;
+    if (_reported) _emit(true);
+  }
+
+  /// The agent pressed play: news even if the plugin's state never moved.
+  void resumed() {
+    _still = 0;
+    _said = null;
+  }
+
+  void addError(Object error) => _out.addError(error);
+
+  void _onTick() {
+    if (++_still >= stalledAfter) _emit(false);
+  }
+
+  void _emit(bool playing) {
+    if (_said == playing) return;
+    _said = playing;
+    _out.add(playing);
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    unawaited(_out.close());
   }
 }
 
@@ -213,6 +282,8 @@ class PlayingRecording extends Notifier<Object?> {
   void claim(Object owner) => state = owner;
 
   void release(Object owner) {
+    // A player's last release comes a microtask after it is gone, by then maybe after this.
+    if (!ref.mounted) return;
     if (identical(state, owner)) state = null;
   }
 }

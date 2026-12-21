@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:agency_wire/agency_wire.dart';
 import 'package:flutter/material.dart';
@@ -9,8 +8,8 @@ import 'package:go_router/go_router.dart';
 import 'package:magick_agency_agent/app/routes.dart';
 import 'package:magick_agency_agent/app/theme/app_theme.dart';
 import 'package:magick_agency_agent/app/theme/tokens.dart';
-import 'package:magick_agency_agent/core/api/api_client.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
+import 'package:magick_agency_agent/core/softphone/softphone_host.dart';
 import 'package:magick_agency_agent/core/softphone/softphone_view.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
 import 'package:magick_agency_agent/core/station/station_view.dart';
@@ -21,6 +20,7 @@ import 'package:magick_agency_agent/features/calls/recordings.dart';
 import 'package:magick_agency_agent/features/missed/missed_on_duty.dart';
 
 import '../../core/auth/support/harness.dart' show testSignalsProvider;
+import '../../core/softphone/fake_softphone_host.dart' show FakeSoftphoneHost;
 import '../softphone/softphone_harness.dart' show FakeSoftphoneActions;
 import '../station/station_harness.dart' as st;
 import 'support.dart';
@@ -46,6 +46,8 @@ void main() {
   late ProviderContainer container;
   late NotifierProvider<st.ViewHolder, StationView?> holder;
   late List<BuildContext> missedOpened;
+  late FakeSoftphoneActions actions;
+  late FakeSoftphoneHost host;
 
   final played = myCall('d1', {'can_play': true, 'customer_name': 'Asha Rao', 'contact_id': 'k-asha'});
   final second = myCall('d2', {'can_play': true, 'customer_name': 'Asha Rao', 'contact_id': 'k-asha'});
@@ -60,10 +62,13 @@ void main() {
     recordings = FakeRecordingsApi();
     engines = [];
     missedOpened = [];
+    actions = FakeSoftphoneActions();
+    host = FakeSoftphoneHost();
   });
 
-  /// A station screen with a button that opens [open] over it, on duty on camp-1.
-  Future<void> pumpOver(WidgetTester tester, void Function(BuildContext) open, {StationView? view}) async {
+  /// A station screen with a button that opens [open] over it, on duty on camp-1. With
+  /// [realMissed], the Missed list's own sheet opens for real.
+  Future<void> pumpOver(WidgetTester tester, void Function(BuildContext) open, {StationView? view, bool realMissed = false}) async {
     await setPhoneSize(tester);
     tester.view.physicalSize = const Size(1080, 4000);
     holder = NotifierProvider<st.ViewHolder, StationView?>(() => st.ViewHolder(view ?? st.station()));
@@ -72,15 +77,17 @@ void main() {
       stationViewProvider.overrideWith((ref) => ref.watch(holder)),
       stationSignalsProvider.overrideWith((ref) => ref.watch(testSignalsProvider)),
       softphoneAvailabilityProvider.overrideWithValue(st.softphoneOn),
-      softphoneActionsProvider.overrideWithValue(FakeSoftphoneActions()),
+      softphoneActionsProvider.overrideWithValue(actions),
+      softphoneHostActionsProvider.overrideWithValue(host),
       softphoneViewProvider.overrideWithValue(const SoftphoneView()),
       myRecordingsApiProvider.overrideWithValue(recordings),
       recordingEngineFactoryProvider.overrideWithValue(() {
         final e = FakeRecordingEngine();
+        recordingsEngineHook?.call(e);
         engines.add(e);
         return e;
       }),
-      missedOnDutyOpenerProvider.overrideWithValue(missedOpened.add),
+      if (!realMissed) missedOnDutyOpenerProvider.overrideWithValue(missedOpened.add),
     ]);
     container.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, campaignId: 'camp-1'));
     final router = GoRouter(
@@ -160,6 +167,42 @@ void main() {
       expect(sheet, findsNothing);
       expect(missedOpened, hasLength(1));
     });
+
+    testWidgets('with the real Missed sheet: My calls is gone from under it, not stacked', (tester) async {
+      missed.autoPage = missedPage([missed_('m1')]);
+      await pumpOver(tester, showMyCallsOnDuty, realMissed: true);
+      await tester.tap(find.byKey(const Key('calls-chip-to_follow_up')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('calls-open-missed-list')).first);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byKey(const Key('missed-on-duty-sheet')), findsOneWidget);
+      expect(sheet, findsNothing);
+      await tester.tap(find.byKey(const Key('missed-on-duty-close')));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.byKey(const Key('missed-on-duty-sheet')), findsNothing);
+      expect(sheet, findsNothing, reason: 'back on the station, not on My calls');
+      expect(find.text('at /home/station/camp-1'), findsOneWidget);
+    });
+
+    testWidgets('Call back from To follow up closes it, switches to the soft phone, and stays on the station', (tester) async {
+      api.auto = (q) => q.type == MyCallsTypeFilter.toFollowUp
+          ? myCallsPage([missedRow('m1', {'phone': '+918765432109', 'phone_masked': false})])
+          : myCallsPage([played]);
+      missed.oneAnswer = missed_('m1');
+      await pumpOver(tester, showMyCallsOnDuty);
+      await tester.tap(find.byKey(const Key('calls-chip-to_follow_up')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('my-call-back-m1')));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(actions.calls, ['callBack']);
+      expect(host.log, ['switch']);
+      expect(find.text('at /home/station/camp-1'), findsOneWidget);
+    });
   });
 
   group('one customer\'s calls (See calls, CL64)', () {
@@ -182,6 +225,13 @@ void main() {
       await tester.tap(find.byKey(const Key('calls-chip-to_follow_up')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('calls-open-missed-list')), findsNothing);
+    });
+
+    testWidgets('a call reaching the agent closes it, as the on-duty sheet does', (tester) async {
+      await pumpOver(tester, openAsha);
+      expect(sheet, findsOneWidget);
+      await setView(tester, st.station(phase: AgentPhase.reserved, call: st.call()));
+      expect(sheet, findsNothing);
     });
 
     testWidgets('a masked customer with no name is titled by the number as it arrived', (tester) async {
@@ -299,8 +349,10 @@ void main() {
       ('call_purged', 404, RecordingCopy.gone),
       ('recording_unavailable', 404, RecordingCopy.cannotPlayHere),
       (null, 404, RecordingCopy.notRecorded),
+      // No membership any more: the console's "could not be loaded", not "not allowed".
+      (null, 403, RecordingCopy.failed),
     ]) {
-      testWidgets('refused ${code ?? 'with no code'}: says why in place, and Play stays', (tester) async {
+      testWidgets('refused $status ${code ?? 'with no code'}: says why in place, and Play stays', (tester) async {
         recordings.refusal = ApiHttpError(status: status, code: code, message: 'x', body: const {}, requestId: null);
         await pumpOver(tester, openAsha);
         await tester.tap(find.byKey(const Key('my-call-play-d1')));
@@ -329,6 +381,7 @@ void main() {
     }
 
     testWidgets('the app going to the background pauses it', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
       final engine = await playD1(tester);
       expect(engine.log, isNot(contains('pause')));
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -359,6 +412,46 @@ void main() {
       expect(find.byKey(const Key('my-call-play-d1')), findsOneWidget);
     });
 
+    testWidgets('pressed, then the app went to the background before it landed: loaded, not played', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      recordings.gate = Completer<void>();
+      await pumpOver(tester, openAsha);
+      await tester.tap(find.byKey(const Key('my-call-play-d1')));
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      recordings.gate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(engines.single.log, ['load'], reason: 'nothing sounds in the background');
+      expect(container.read(playingRecordingProvider), isNull);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(engines.single.log, ['load'], reason: 'the agent presses play; the app does not');
+      expect(find.byTooltip(RecordingCopy.resume), findsOneWidget);
+    });
+
+    testWidgets('a player that read as paused (a brief focus loss) is paused for real when the app goes', (tester) async {
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+      final engine = await playD1(tester);
+      engine.emit(playing: false);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(engine.log, contains('pause'), reason: 'the plugin would start again by itself when focus comes back');
+    });
+
+    testWidgets('a player that could not be released still says it cannot play', (tester) async {
+      await pumpOver(tester, openAsha);
+      FakeRecordingEngine.failNext = true;
+      addTearDown(() => FakeRecordingEngine.failNext = false);
+      recordingsEngineHook = (e) => e.disposeThrows = true;
+      addTearDown(() => recordingsEngineHook = null);
+      await tester.tap(find.byKey(const Key('my-call-play-d1')));
+      await tester.pumpAndSettle();
+      expect(find.text(RecordingCopy.cannotPlay), findsOneWidget);
+      expect(find.byKey(const Key('my-call-play-d1')), findsOneWidget);
+    });
+
     testWidgets('a recording the phone cannot play says so', (tester) async {
       await pumpOver(tester, openAsha);
       FakeRecordingEngine.failNext = true;
@@ -371,74 +464,7 @@ void main() {
   });
 }
 
-class FakeRecordingsApi implements MyRecordingsApi {
-  final List<(CallLogType, String)> fetched = [];
-  ApiError? refusal;
+InboundMissedCall missed_(String id) => InboundMissedCall.fromJson(missedJson(id));
 
-  @override
-  Future<ApiBytes> fetch(CallLogType type, String callId) async {
-    fetched.add((type, callId));
-    final r = refusal;
-    if (r != null) throw r;
-    return ApiBytes(Uint8List.fromList([1, 2, 3]), contentType: 'audio/mpeg; charset=binary');
-  }
-}
-
-class FakeRecordingEngine implements RecordingEngine {
-  static bool failNext = false;
-
-  final _playing = StreamController<bool>.broadcast();
-  final _position = StreamController<Duration>.broadcast();
-  final _duration = StreamController<Duration>.broadcast();
-  final _completed = StreamController<void>.broadcast();
-  final List<String> log = [];
-  bool started = false;
-  bool disposed = false;
-  String? mimeType;
-
-  void fail() => _position.addError(Exception('decoder'));
-
-  void emit({bool? playing, Duration? duration, Duration? position}) {
-    if (playing != null) _playing.add(playing);
-    if (duration != null) _duration.add(duration);
-    if (position != null) _position.add(position);
-  }
-
-  @override
-  Stream<bool> get playing => _playing.stream;
-
-  @override
-  Stream<Duration> get position => _position.stream;
-
-  @override
-  Stream<Duration> get duration => _duration.stream;
-
-  @override
-  Stream<void> get completed => _completed.stream;
-
-  @override
-  Future<void> start(Uint8List bytes, {String? mimeType}) async {
-    if (failNext) throw Exception('unsupported');
-    started = true;
-    this.mimeType = mimeType;
-    log.add('start');
-  }
-
-  @override
-  Future<void> resume() async => log.add('resume');
-
-  @override
-  Future<void> pause() async => log.add('pause');
-
-  @override
-  Future<void> seek(Duration to) async => log.add('seek $to');
-
-  @override
-  Future<void> dispose() async {
-    disposed = true;
-    await _playing.close();
-    await _position.close();
-    await _duration.close();
-    await _completed.close();
-  }
-}
+/// Changes each fake engine as it is made.
+void Function(FakeRecordingEngine engine)? recordingsEngineHook;

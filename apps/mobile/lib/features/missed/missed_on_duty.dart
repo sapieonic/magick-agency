@@ -11,18 +11,18 @@ import 'missed_calls_list.dart';
 
 /// The Missed list on duty on a campaign (IQ48).
 ///
-/// My calls stays closed while the agent is held on the station (on duty, not
-/// on a break), except for this: the station's waiting and wrap-up screens say
-/// how many customers are waiting to be called back ([MissedToCallBackLine]),
-/// and that line and the My calls tab open the Missed list in a sheet over the
-/// station. A sheet, not a route: the router's rules (a call takes the screen,
+/// While the agent is held on the station (on duty, not on a break), the
+/// station's waiting and wrap-up screens say how many customers are waiting to
+/// be called back ([MissedToCallBackLine]); that line, and Missed calls list in
+/// My calls over the station (`my_calls_sheets.dart`), open the Missed list in
+/// a sheet over the station. A sheet, not a route: the router's rules (a call takes the screen,
 /// the station holds the agent) are untouched, the station stays underneath
 /// with nothing paused or changed, and the sheet closes itself when another
 /// call reaches the agent ([CloseWhenAnotherCall]). Call back from it switches
 /// the campaign to the soft phone in the same step (`startCallBack`).
 
-/// Opens the Missed list over the station. A provider, so the shell's tests
-/// see the tab open it without building the list.
+/// Opens the Missed list over the station. A provider, so a test can see it
+/// opened without building the list.
 final missedOnDutyOpenerProvider = Provider<void Function(BuildContext context)>(
   (ref) => (context) => unawaited(showMissedCallsOnDuty(context)),
 );

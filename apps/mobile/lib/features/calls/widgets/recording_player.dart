@@ -21,10 +21,13 @@ enum _Stage { idle, loading, ready, unavailable }
 /// * One recording plays at a time, across every list on screen
 ///   ([playingRecordingProvider]): starting one pauses any other, the same
 ///   call's player in another list too.
-/// * The card is kept alive while it holds a recording, so scrolling past it
-///   neither stops it nor fetches it again (each fetch is an audited play).
-/// * It pauses when its list leaves the screen (another tab; a tab under the
-///   station's sheet) and when the app goes to the background.
+/// * The card is kept alive while its recording plays, so scrolling past it
+///   does not stop it. A paused one scrolled away goes with its card (one
+///   player at most is kept off screen); Play then fetches it again.
+/// * It pauses, and does not start, while its list is off the screen (another
+///   tab of the shell, or a page pushed over it; a sheet over it is not) or
+///   the app is in the background. A press whose recording lands then waits,
+///   loaded, for the agent to press play.
 /// * The bytes and the player go with the card.
 class RecordingPlayer extends ConsumerStatefulWidget {
   const RecordingPlayer({super.key, required this.row});
@@ -52,7 +55,30 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
   String get _id => widget.row.id;
 
   @override
-  bool get wantKeepAlive => _stage == _Stage.ready;
+  bool get wantKeepAlive => _engine != null && _playing;
+
+  void _setPlaying(bool playing) {
+    if (_playing == playing) return;
+    if (!mounted || _disposing) {
+      _playing = playing;
+      return;
+    }
+    setState(() => _playing = playing);
+    updateKeepAlive();
+  }
+
+  bool _disposing = false;
+
+  /// Its tickers on, as of the last dependency change.
+  bool _onScreen = true;
+
+  /// On screen with its tickers on (not an inactive tab, not under a pushed
+  /// page), and the app in the foreground.
+  bool get _canPlayHere {
+    if (!mounted || !_onScreen) return false;
+    final app = WidgetsBinding.instance.lifecycleState;
+    return app == null || app == AppLifecycleState.resumed;
+  }
 
   @override
   void initState() {
@@ -62,7 +88,7 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
     _mark = ref.read(playingRecordingProvider.notifier);
     // Another player started (this call's in another list, too): this one pauses.
     ref.listenManual<Object?>(playingRecordingProvider, (_, owner) {
-      if (!identical(owner, this) && _playing) unawaited(_pause());
+      if (owner != null && !identical(owner, this) && _engine != null) unawaited(_pause());
     });
   }
 
@@ -70,12 +96,20 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Its list left the screen: an inactive tab of the shell, kept mounted with its tickers off.
-    if (!TickerMode.valuesOf(context).enabled && _playing) unawaited(_pause());
+    // Not only when it says playing: a brief focus loss may have it read as paused while the
+    // plugin is about to start again by itself.
+    _onScreen = TickerMode.valuesOf(context).enabled;
+    // After this build: a pause sets state, which cannot happen inside one.
+    if (!_onScreen && _engine != null) {
+      Future.microtask(() {
+        if (mounted && !_onScreen) return _pause();
+      });
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _playing) unawaited(_pause());
+    if (state != AppLifecycleState.resumed && _engine != null) unawaited(_pause());
   }
 
   Future<void> _load() async {
@@ -104,7 +138,7 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
     _subs
       ..add(engine.playing.listen((p) {
         if (!mounted) return;
-        setState(() => _playing = p);
+        _setPlaying(p);
         if (p) _mark.claim(this);
       }, onError: failed))
       ..add(engine.position.listen((d) {
@@ -115,19 +149,22 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
       }, onError: failed))
       ..add(engine.completed.listen((_) {
         if (!mounted) return;
-        setState(() {
-          _playing = false;
-          _position = Duration.zero;
-        });
+        setState(() => _position = Duration.zero);
+        _setPlaying(false);
         _mark.release(this);
       }, onError: failed));
     setState(() => _stage = _Stage.ready);
-    updateKeepAlive();
+    // Pressed, then the app went to the background or the list off the screen: loaded, not played.
+    final play = _canPlayHere;
+    if (!play) _mark.release(this);
     try {
-      await engine.start(recording.bytes, mimeType: _mimeType(recording.contentType));
+      await engine.start(recording.bytes, mimeType: _mimeType(recording.contentType), play: play);
     } on Object {
       await _cannotPlay();
+      return;
     }
+    // And if that happened while it was starting.
+    if (play && mounted && identical(_engine, engine) && !_canPlayHere) await _pause();
   }
 
   Future<void> _cannotPlay() async {
@@ -142,7 +179,6 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
       _stage = _Stage.unavailable;
       _error = message;
     });
-    updateKeepAlive();
   }
 
   /// `audio/mpeg; charset=…` → `audio/mpeg`; anything not audio is no hint.
@@ -154,7 +190,7 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
   Future<void> _pause() async {
     final engine = _engine;
     if (engine == null) return;
-    if (mounted) setState(() => _playing = false);
+    _setPlaying(false);
     _mark.release(this);
     await engine.pause();
   }
@@ -163,6 +199,7 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
     final engine = _engine;
     if (engine == null) return;
     if (_playing) return _pause();
+    if (!_canPlayHere) return;
     _mark.claim(this);
     await engine.resume();
   }
@@ -174,12 +211,18 @@ class _RecordingPlayerState extends ConsumerState<RecordingPlayer>
     _subs.clear();
     final engine = _engine;
     _engine = null;
-    _playing = false;
-    if (engine != null) await engine.dispose();
+    _setPlaying(false);
+    if (engine == null) return;
+    try {
+      await engine.dispose();
+    } on Object {
+      // Nothing more to let go of: the card says why it cannot play either way.
+    }
   }
 
   @override
   void dispose() {
+    _disposing = true;
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_drop());
     // Not while the tree is being torn down: on the next microtask.
