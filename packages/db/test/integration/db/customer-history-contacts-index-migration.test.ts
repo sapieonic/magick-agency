@@ -79,7 +79,7 @@ describe('0017 — customer history contacts index', () => {
           [TENANT, ACCOUNT, campaign.id, PLACEHOLDER]);
         await client.query('ANALYZE agency_contacts');
         const { rows } = await client.query<{ 'QUERY PLAN': string }>(
-          `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) ${CONTACT_WALK}`, [TENANT, PLACEHOLDER, [ACCOUNT]]);
+          `EXPLAIN (ANALYZE, BUFFERS OFF, COSTS OFF, TIMING OFF, SUMMARY OFF) ${CONTACT_WALK}`, [TENANT, PLACEHOLDER, [ACCOUNT]]);
         return rows.map((r) => r['QUERY PLAN']).join('\n');
       });
     } finally {
@@ -90,8 +90,9 @@ describe('0017 — customer history contacts index', () => {
     expect(plan, plan).toMatch(new RegExp(`Limit[^\\n]*\\n\\s+->\\s+Index (Only )?Scan using ${INDEX}`));
     expect(plan, plan).toMatch(/Index Cond: .*account_id = acc\.id.*phone_e164/);
     expect(plan, plan).not.toMatch(/Seq Scan on agency_contacts/);
-    // The walk stopped at the cap: 2,000 of the 5,000 entries read.
-    expect(plan, plan).toMatch(new RegExp(`Scan using ${INDEX} on agency_contacts c \\(actual rows=2000 loops=1\\)`));
+    // The walk stopped at the cap: 2,000 of the 5,000 entries read. From Postgres 18 ANALYZE
+    // prints rows with two decimals (`rows=2000.00`) and buffers unless told not to (BUFFERS OFF).
+    expect(plan, plan).toMatch(new RegExp(`Scan using ${INDEX} on agency_contacts c \\(actual rows=2000(\\.00)? loops=1\\)`));
   }, 60_000);
 
   it('down drops the index; up re-applies it', async () => {

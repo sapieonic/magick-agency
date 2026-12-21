@@ -25,6 +25,7 @@ import {
 import { MIGRATIONS_DIR } from '../../../src/migrations-dir.js';
 import { TEST_DB_URL } from '../../helpers/test-db.js';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
+import { restrictDeleteRefused } from '../../helpers/pg-errors.js';
 import {
   ACCOUNT, TENANT, insertAudioFile, insertCall, insertCampaign, insertContact, insertRow, insertTenant,
 } from '../fixtures.js';
@@ -266,7 +267,8 @@ describe('0024 — agency_inbound_route_numbers', () => {
     const n = await number();
     const r = await route();
     await insertRow('agency_inbound_route_numbers', { route_id: r.id, phone_number_id: n.id });
-    await expect(pool().query('DELETE FROM phone_numbers WHERE id = $1', [n.id])).rejects.toMatchObject({ code: '23503' });
+    const refused = await restrictDeleteRefused(pool());
+    await expect(pool().query('DELETE FROM phone_numbers WHERE id = $1', [n.id])).rejects.toMatchObject(refused);
     await pool().query('DELETE FROM agency_inbound_routes WHERE id = $1', [r.id]);
     expect((await pool().query('SELECT 1 FROM agency_inbound_route_numbers')).rowCount).toBe(0);
   });
@@ -411,7 +413,8 @@ describe('0024 — agency_inbound_calls (the spine)', () => {
     await call({ tenant_id: tenant.id, telephony_credential_id: mine.id });
     await expect(call({ tenant_id: tenant.id, telephony_credential_id: theirs.id }))
       .rejects.toMatchObject({ code: '23503', constraint: 'fk_agency_inbound_calls_telephony_credential' });
-    await expect(pool().query('DELETE FROM telephony_credentials WHERE id = $1', [mine.id])).rejects.toMatchObject({ code: '23503' });
+    const refused = await restrictDeleteRefused(pool());
+    await expect(pool().query('DELETE FROM telephony_credentials WHERE id = $1', [mine.id])).rejects.toMatchObject(refused);
   });
 
   it('the indexes the reads need, as defined, and the planner uses them', async () => {

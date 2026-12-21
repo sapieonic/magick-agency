@@ -99,7 +99,9 @@ describe('0003 — agency attempt and contact indexes', () => {
          JOIN agency_contacts ct ON ct.id = a.contact_id
         WHERE a.state = 'ended' AND a.outcome = 'connected' AND a.bridged_at IS NOT NULL
           AND a.disposition_code IS NULL AND ct.state = 'connected'`,
-      [],
+      // From Postgres 18 a skip scan over the insights index's leading campaign_id serves
+      // `state = 'connected'` too, and the planner may pick it: equally usable, so dropped here.
+      ['idx_agency_contacts_insights'],
       { roster: true },
     )).toContain('idx_agency_contacts_connected');
   }, PLAN_ROSTER_TIMEOUT_MS);

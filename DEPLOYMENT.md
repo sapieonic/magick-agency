@@ -131,8 +131,10 @@ The database is a Supabase project. Only its Postgres is used: the app has its o
   plan for production: free projects pause when idle and come without backups. Keep
   the database password it asks for; it goes into `DATABASE_URL`.
 - **Postgres version:** Supabase picks the major version (shown under *Settings → Infrastructure*).
-  CI runs 16; when a project is on another major, run a release's migrations on a staging project
-  before production.
+  The dev stack and CI run 19, and CI also runs the db suite (every migration) on 17, taken as
+  production's major (`ci.yml`, "Integration (db, production's Postgres)"): when the project's
+  major moves, move that job's image with it. When a project is on yet another major, run a
+  release's migrations on a staging project before production.
 - **Database:** `postgres`, the one the project comes with. The server's tables go in `public`.
 - **Extensions:** the schema needs `uuid-ossp`. Supabase has it on in every project, in the
   `extensions` schema, so the first migration's `CREATE EXTENSION IF NOT EXISTS "uuid-ossp"`
@@ -1041,6 +1043,25 @@ cd ~/magick-agency && git fetch && git checkout <new tag or commit>
 docker compose -f docker/docker-compose.prod.yml up -d --build
 ```
 
+**A release that changes the Redis image** (its tag or digest in `docker-compose.prod.yml`) needs
+the server stopped first. When both images change, `up` stops Redis before the server, so the
+server's shutdown (hanging up live calls, giving up campaign leases, clearing call tokens) would
+run with Redis already gone. Build, stop the server and the web container, then start everything:
+
+```bash
+docker compose -f docker/docker-compose.prod.yml build
+```
+
+```bash
+docker compose -f docker/docker-compose.prod.yml stop server web
+```
+
+```bash
+docker compose -f docker/docker-compose.prod.yml up -d
+```
+
+The outage is as long as an ordinary deploy's.
+
 With reports on (step 3.5), apply `aws/terraform` at the same release first (its plan builds
 the renderer from the checkout), then deploy the server: the live renderer must read the datasets both the old and the new server write
 ([`aws/README.md`](aws/README.md), "Deploy order").
@@ -1352,8 +1373,31 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   restarts during live calls; it does not need backups.
 - A release that moves Redis up a major (7 to 8) carries the volume across: the new Redis loads the
   old one's AOF on its first start. It does not go back: Redis 7 refuses the files Redis 8 writes
-  ("Can't handle RDB format version"). To roll back across that move, stop Redis between calls,
-  remove the `redisdata` volume, and start the older image empty.
+  ("Can't handle RDB format version") and restarts over and over, and the server, which waits for
+  a healthy Redis, does not start. So to roll back a release past that move, keep Redis 8 and roll
+  back the server and the web image only. After `git checkout <older tag>`, name them and pass
+  `--no-deps`, which leaves the running Redis as it is:
+
+  ```bash
+  docker compose -f docker/docker-compose.prod.yml up -d --build --no-deps server web
+  ```
+
+  An older server runs on Redis 8 (the commands it uses did not change). Until you move forward
+  again, do not run a plain `up -d` on that checkout: it would recreate Redis as 7. If you must run
+  the older Redis, stop between calls and start it empty (the volume holds leases and call tokens
+  only):
+
+  ```bash
+  docker compose -f docker/docker-compose.prod.yml stop server web
+  ```
+
+  ```bash
+  docker compose -f docker/docker-compose.prod.yml rm -sf redis && docker volume rm magick-agency-prod_redisdata
+  ```
+
+  ```bash
+  docker compose -f docker/docker-compose.prod.yml up -d
+  ```
 - Disk: after each deploy, clear old images and build cache, which otherwise fill a 20 GB disk in a
   few releases:
 

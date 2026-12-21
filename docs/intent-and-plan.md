@@ -29,7 +29,7 @@ Approved by Manas on 2026-10-08 and not reopened. The table is [`decisions.md`](
 (S1–S8). In short: a self-contained application with its own server, database, Redis, storage and
 VoiceLink account (S1, S2); it owns analysis, transcripts and its identity data (S3); sign-in with
 Firebase Authentication, verified against agency's own Firebase project id with no service account (S4); super-admins onboard tenants
-and users (S5); no credits or billing in v1 (S6); no AI calling (S7); Node 22, Fastify,
+and users (S5); no credits or billing in v1 (S6); no AI calling (S7); Node 24 (Node 22 until 2026-12-20), Fastify,
 TypeScript, raw `pg`, Vite + React (S8).
 
 Two consequences: calls are not charged until metering ships, though every fact metering would need

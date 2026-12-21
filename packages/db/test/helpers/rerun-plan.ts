@@ -57,7 +57,8 @@ export async function assertReRunningPlan(
   const semi = lines.findIndex((l) => l.includes('Nested Loop Semi Join'));
   const outer = lines.findIndex((l, i) => i > semi && new RegExp(`Scan (using \\S+ )?on ${table}( |$)`).test(l)
     && !l.includes('Subquery Scan'));
-  const inner = lines.findIndex((l, i) => i > semi && l.includes('Subquery Scan on "ANY_subquery"'));
+  // The subquery's label: `"ANY_subquery"` up to Postgres 17, `unnamed_subquery` from 18.
+  const inner = lines.findIndex((l, i) => i > semi && /Subquery Scan on ("ANY_subquery"|unnamed_subquery)/.test(l));
   const locks = lines.findIndex((l, i) => i > inner && l.includes('LockRows'));
   if (semi < 0 || outer < 0 || inner < 0 || locks < 0 || outer > inner) {
     throw new Error(`expected a nested-loop semi join, ${table} outer and the locking subquery inner, got:\n${lines.join('\n')}`);

@@ -725,6 +725,10 @@ describe('the plans', () => {
       await client.query('BEGIN');
       // Usable, whatever the tiny seed's statistics say: the planner must be able to take the index.
       await client.query('SET LOCAL enable_seqscan = off');
+      // An equally usable index the tests do not ask about, dropped inside the rolled-back
+      // transaction: from Postgres 18 the agents' `= ANY` list makes the manual calls' agent index
+      // a match for the promises' filter, and on the tiny seed the planner may pick it.
+      await client.query('DROP INDEX idx_agency_manual_calls_agent');
       const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${text}`, values);
       return rows.map((r) => r['QUERY PLAN']).join('\n');
     } finally {

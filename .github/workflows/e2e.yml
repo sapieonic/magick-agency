@@ -35,7 +35,7 @@ jobs:
       # The project's own ports (root CLAUDE.md); the run makes and drops its own database
       # (magick_agency_e2e) and uses Redis db 15.
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_DB: magick_agency
           POSTGRES_USER: magick_agency

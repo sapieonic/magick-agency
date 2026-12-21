@@ -52,7 +52,10 @@ Two tag moves are left to a person, and Dependabot is told to ignore them. A Nod
 (`node:24-slim`) moves only to an even, LTS release, with `.nvmrc`, `engines` in `package.json`
 and every workflow's `node-version` in the same pull request, so CI tests the Node the image runs.
 nginx stays on the stable branch (SEC73, an even minor); its next minor is the mainline branch.
-A Redis major (`redis:8-alpine`) also moves CI's and `e2e.yml`'s Redis service and the dev
+A Postgres major (`postgres:19-alpine`, dev and tests only: production's is Supabase's) moves
+CI's and `e2e.yml`'s Postgres service with the dev compose, and the dev compose's data volume
+gets a new name for the new major (README "Moving to a new Postgres major"). A Redis major
+(`redis:8-alpine`) also moves CI's and `e2e.yml`'s Redis service and the dev
 compose, and is one-way for the production volume: Redis reads an older major's AOF and RDB, not
 a newer one's, so going back means emptying `redisdata` (it holds leases and call tokens, not
 business data: do it between calls).
@@ -197,10 +200,10 @@ openssl req -x509 -new -nodes -newkey rsa:2048 -keyout ca.key -out ca.crt -days 
 openssl req -new -nodes -newkey rsa:2048 -keyout server.key -out server.csr -subj /CN=pg
 printf 'subjectAltName=DNS:pg\n' > ext.cnf
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out server.crt -days 2 -extfile ext.cnf
-chmod 600 server.key && sudo chown 70:70 server.key server.crt    # postgres:16-alpine's uid
+chmod 600 server.key && sudo chown 70:70 server.key server.crt    # postgres:19-alpine's uid
 ```
 
-Next, add a `pg` service to a compose override: `postgres:16-alpine` with
+Next, add a `pg` service to a compose override: `postgres:19-alpine` with
 `-c ssl=on -c ssl_cert_file=… -c ssl_key_file=…` and the two files mounted. Make `server` depend
 on it. Then set `DATABASE_URL=postgresql://…@pg:5432/…`, `DB_SSL_CA` to `ca.crt`'s text with `\n`
 escapes, and placeholder Firebase and VoiceLink values, all in `docker/.env`. Run `up` with both
@@ -2511,7 +2514,7 @@ everything twice per merge (once for the change, once for release-please's relea
 | Files of a workspace package (prose `*.md` aside) | `lint`, `test` and `build` of that package and of every workspace package that depends on it |
 | A `package.json` or `pubspec.yaml` whose diff is its top-level version line alone (release-please's release PR and release commit) | `pnpm test:release` only, not the package |
 | A file outside a package that its suites read (`READ_BY`: `tooling/test-env.ts` and `tooling/vitest-decorator-transform.ts` for db and server, `tooling/contracts-literals.*` for contracts, `apps/server/test/fixtures/` for the console, `apps/server/src/api/routes/` and `apps/console/brands/` for the super-admin console) | as a change to that package |
-| `packages/db` in scope (itself or a dependency changed) | the `db` integration lane |
+| `packages/db` in scope (itself or a dependency changed) | the `db` integration lane, on the dev stack's Postgres and again on production's major |
 | `apps/server` in scope (itself or any dependency, contracts and domain included) | the `server` and `server wall-clock` lanes |
 | Anything, while the server's suite is not in scope | the server's repository guards on their own (`SERVER_REPO_GUARDS`: branding over the whole tree, the route tables and CORS over the web UIs, the docker/ packaging; about 7 s) |
 | `grafana/`, `apps/server/src/`, any `packages/<name>/src/` (the stray-instrument scan) | `pnpm test:grafana` |
@@ -2572,9 +2575,9 @@ passing over an earlier failure. "Re-run jobs" replays the original event, so it
 the run started with. The run's summary page shows the scope it picked and why.
 
 A job out of scope is skipped and starts no runner: a docs-only pull request runs the scope job
-and the guards, nothing else in CI, and no Mobile run. The integration lanes are three named jobs
-(`Integration (db)`, `Integration (server)`, `Integration (server wall-clock)`, sharing their
-steps through YAML anchors) rather than a matrix, because a skipped matrix reports one check under
+and the guards, nothing else in CI, and no Mobile run. The integration lanes are four named jobs
+(`Integration (db)`, `Integration (db, production's Postgres)`, `Integration (server)`,
+`Integration (server wall-clock)`, sharing their steps through YAML anchors) rather than a matrix, because a skipped matrix reports one check under
 its unexpanded name and a required lane check would wait for ever. The jobs after the scope job
 run and fail when it fails (a skipped job counts as passing for a required check), so a broken
 scope cannot skip its way to green.

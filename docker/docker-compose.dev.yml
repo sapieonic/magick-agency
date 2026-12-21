@@ -12,7 +12,9 @@ name: magick-agency
 
 services:
   postgres:
-    image: postgres:16-alpine
+    # The same major as CI's and e2e.yml's Postgres service. Supabase picks production's major
+    # (DEPLOYMENT.md 3.3); nothing here reaches production or staging data.
+    image: postgres:19-alpine
     container_name: magick-agency-postgres
     # Integration files run four at a time, each with its own pools and some with servers of
     # their own: they peaked at 96 of the default 100 connections.
@@ -25,7 +27,10 @@ services:
       # Loopback only (SEC127): the dev database has a well-known password.
       - "127.0.0.1:5436:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # From 18 the image keeps its data under /var/lib/postgresql/<major>/docker and refuses a
+      # mount at /var/lib/postgresql/data. A new volume per major: a major cannot read an older
+      # one's files, and the old volume is left as it was (README "Moving to a new Postgres major").
+      - pg19data:/var/lib/postgresql
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U magick_agency -d magick_agency_test"]
@@ -46,4 +51,4 @@ services:
       retries: 10
 
 volumes:
-  pgdata:
+  pg19data:

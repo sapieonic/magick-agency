@@ -171,7 +171,7 @@ variable "enable_reports" {
 
 variable "report_renderer_zip" {
   type        = string
-  description = "A prebuilt renderer Lambda zip to deploy instead of building one. Null (the default) builds it from this checkout at every plan (scripts/build-report-renderer.mjs, which needs Node 22 and pnpm 10); the build is reproducible, so an unchanged checkout publishes no new version. Relative paths resolve from aws/terraform."
+  description = "A prebuilt renderer Lambda zip to deploy instead of building one. Null (the default) builds it from this checkout at every plan (scripts/build-report-renderer.mjs, which needs Node 24 and pnpm 10; the Lambda itself runs Node.js 22); the build is reproducible, so an unchanged checkout publishes no new version. Relative paths resolve from aws/terraform."
   default     = null
 }
 

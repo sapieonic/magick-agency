@@ -193,7 +193,7 @@ jobs:
   # cores up to 4 (tooling/test-env.ts); the wall-clock lane then runs its load check alone
   # (apps/server/scripts/test-integration.mjs).
   #
-  # Three named jobs, not a matrix: a lane out of scope is skipped and starts no runner, and a
+  # Named jobs, not a matrix: a lane out of scope is skipped and starts no runner, and a
   # skipped matrix would report one check under its unexpanded name, leaving a required
   # "Integration (db)" check waiting. The first job holds the services and steps (YAML anchors);
   # the other two reuse them with their own PACKAGE_DIR and INTEGRATION_LANE. When the scope job
@@ -209,7 +209,7 @@ jobs:
       INTEGRATION_LANE: ''
     services: &integration-services
       postgres:
-        image: postgres:16-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_DB: magick_agency_test
           POSTGRES_USER: magick_agency
@@ -306,4 +306,36 @@ jobs:
       PACKAGE_DIR: apps/server
       INTEGRATION_LANE: wall-clock
     services: *integration-services
+    steps: *integration-steps
+
+  # The db lane again, on production's Postgres major. Supabase picks that major (DEPLOYMENT.md
+  # 3.3) and the lanes above run a newer one, so a migration that needs a feature only the newer
+  # major has would pass them and then fail at production's entrypoint, which runs the migrations
+  # before the server starts. Move this image when the Supabase project's major moves. Its own
+  # job name, beside "Integration (db)", so no required check changes.
+  integration-db-production-postgres:
+    name: Integration (db, production's Postgres)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || fromJSON(needs.changes.outputs.integration || '{}').db) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      PACKAGE_DIR: packages/db
+      INTEGRATION_LANE: ''
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: magick_agency_test
+          POSTGRES_USER: magick_agency
+          POSTGRES_PASSWORD: magick_agency_password
+        ports: ['5436:5432']
+        options: >-
+          --health-cmd "pg_isready -U magick_agency -d magick_agency_test"
+          --health-interval 2s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8-alpine
+        ports: ['6383:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 5s --health-retries 10
     steps: *integration-steps

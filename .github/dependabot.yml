@@ -1,7 +1,7 @@
 # Dependabot (SEC122, SEC127, docs/security.md §7). Every action in .github/workflows is pinned
-# to a full commit SHA with its version in a comment, and the server image's base and the
-# production Redis to a digest (docker/); Dependabot proposes the moves weekly, one pull request
-# per group. npm dependencies are not here: their
+# to a full commit SHA with its version in a comment, and the server and web images' bases and
+# the production Redis to a digest (docker/); Dependabot proposes the moves weekly, one pull
+# request per group. npm dependencies are not here: their
 # advisories are caught by CI's `pnpm audit --prod --audit-level=high` (ci.yml) and upgraded by
 # hand, lockfile and patches/ together (docs/security.md §7, SEC120–SEC121).
 version: 2
@@ -20,8 +20,8 @@ updates:
       # Conventional Commits, as pr-title.yml requires: the PR title becomes the squash commit.
       prefix: ci
     open-pull-requests-limit: 5
-  # The server image's base (docker/Dockerfile) and the production Redis (docker-compose.prod.yml),
-  # both pinned by digest (SEC127). `deps` is a released type: a new base is a new server image.
+  # The server and web images' bases (docker/Dockerfile, docker/web.Dockerfile), pinned by digest
+  # (SEC127). `deps` is a released type: a new base is a new server image.
   - package-ecosystem: docker
     directory: /docker
     schedule:
@@ -45,6 +45,8 @@ updates:
     commit-message:
       prefix: deps
     open-pull-requests-limit: 5
+  # The production Redis (docker-compose.prod.yml, pinned by digest, SEC127) and the dev stack's
+  # Postgres and Redis (docker-compose.dev.yml).
   - package-ecosystem: docker-compose
     directory: /docker
     schedule:
@@ -55,6 +57,13 @@ updates:
     groups:
       compose-images:
         patterns: ["*"]
+    # A Postgres or Redis major moves CI's and e2e.yml's service images with the compose files,
+    # by hand (docs/operations.md "Pinned images"); this ecosystem would move the compose files alone.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: redis
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: deps
     open-pull-requests-limit: 5

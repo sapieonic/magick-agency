@@ -10,6 +10,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { MIGRATIONS_DIR } from '../../../src/migrations-dir.js';
 import { TEST_DB_URL } from '../../helpers/test-db.js';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
+import { restrictDeleteRefused } from '../../helpers/pg-errors.js';
 import { insertCampaign, insertTenant } from '../fixtures.js';
 
 const pool = () => getTestPool();
@@ -72,8 +73,9 @@ describe('0019 — plivo numbers and the carrier_auth pause', () => {
       `INSERT INTO phone_numbers (phone_number, provider_id, telephony_credential_id) VALUES ('+14155550003', $1, $2)`, [plivo, randomUUID()]))
       .rejects.toMatchObject({ code: '23503', constraint: 'fk_phone_numbers_telephony_credential' });
     // RESTRICT: a credential a number is synced from cannot be deleted (they never are; revoked only).
+    const refused = await restrictDeleteRefused(pool());
     await expect(pool().query('DELETE FROM telephony_credentials WHERE id = $1', [cred]))
-      .rejects.toMatchObject({ code: '23503' });
+      .rejects.toMatchObject(refused);
     const idx = await pool().query<{ indexdef: string }>(
       `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_phone_numbers_telephony_credential'`);
     expect(idx.rows[0]!.indexdef).toBe(

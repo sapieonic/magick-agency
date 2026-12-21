@@ -18,10 +18,13 @@ afterAll(closeTestPool);
  * run the sweep was served from idx_agency_contacts_insights (rebuilt small by a down → up) with
  * `state` as a condition on its second column, over this index bloated by dead rows.
  */
-async function planOf(sql: string): Promise<string> {
+async function planOf(sql: string, without: string[] = []): Promise<string> {
   return inPlanTransaction(async (client) => {
     await insertPlanRoster(client);
     await client.query('SET LOCAL enable_seqscan = off');
+    // An equally usable index the test does not ask about, dropped inside the rolled-back
+    // transaction (as attempt-indexes-migration.test.ts does).
+    for (const index of without) await client.query(`DROP INDEX ${index}`);
     const { rows } = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN (COSTS OFF) ${sql}`);
     return rows.map((r) => r['QUERY PLAN']).join('\n');
   });
@@ -47,6 +50,9 @@ describe('0004 — in_flight contacts index', () => {
                    AND (a.state <> 'ended' OR a.updated_at >= now()))
         ORDER BY ct.updated_at
         LIMIT 500`,
+      // From Postgres 18 a skip scan over the insights index's leading campaign_id serves
+      // `state = 'in_flight'` too, and the planner may pick it: equally usable, so dropped here.
+      ['idx_agency_contacts_insights'],
     );
     expect(plan).toContain('idx_agency_contacts_in_flight');
     expect(plan).toContain('uq_agency_attempt_number');
