@@ -44,6 +44,8 @@ vi.mock('../../contexts/FeatureFlagsContext', () => ({
 import SoftphonePage from '../../pages/agency/SoftphonePage';
 import { FakeSocket, latestSocket } from '../helpers/fakeSocket';
 import { BOOTSTRAP, manualCall } from '../helpers/softphone';
+import { RingbackTone } from '../../utils/softphone/ringback';
+import { CUE_PREFS_STORAGE_KEY, writeCuePrefs } from '../../utils/agencyCuePrefs';
 
 /**
  * `/dialer/phone`'s audio preflight. The station warms its playback context and
@@ -146,5 +148,28 @@ describe('/dialer/phone call audio format (manual calls ride the same station so
     await mount();
     expect(latestSocket().url).toContain('media=pcm16');
     expect(mocks.audio.sync).toHaveBeenLastCalledWith(expect.objectContaining({ format: 'pcm16' }));
+  });
+});
+
+describe('/dialer/phone ringback volume', () => {
+  it('follows a cue volume change made on the station in another tab, without a reload', async () => {
+    const setVolume = vi.spyOn(RingbackTone.prototype, 'setVolume');
+    try {
+      writeCuePrefs(window.localStorage, { volume: 60, connectFlash: 'auto' });
+      await mount();
+      expect(setVolume).toHaveBeenLastCalledWith(60);
+      for (const volume of [0, 85]) {
+        writeCuePrefs(window.localStorage, { volume, connectFlash: 'auto' });
+        act(() => {
+          window.dispatchEvent(
+            new StorageEvent('storage', { key: CUE_PREFS_STORAGE_KEY, newValue: window.localStorage.getItem(CUE_PREFS_STORAGE_KEY) }),
+          );
+        });
+        expect(setVolume).toHaveBeenLastCalledWith(volume);
+      }
+    } finally {
+      setVolume.mockRestore();
+      window.localStorage.clear();
+    }
   });
 });

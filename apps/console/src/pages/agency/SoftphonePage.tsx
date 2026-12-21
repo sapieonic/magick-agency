@@ -25,7 +25,7 @@ import { refusalCopy } from '../../utils/softphone/refusalCopy';
 import { readSoftphonePrefill } from '../../utils/softphone/prefill';
 import { closeSoftphoneSession } from './softphone/closeSoftphoneSession';
 import { agencyAudioNotice } from '../../utils/agencyAudioCopy';
-import { readCuePrefs } from '../../utils/agencyCuePrefs';
+import { useStoredCueVolume } from '../../hooks/useStoredCueVolume';
 import { agentLandingPath } from '../../utils/agencyStationExit';
 import { SOFTPHONE_SURFACE } from '../../utils/agencyAgentSurfaces';
 import { SoftphoneScreen } from '../../components/softphone/StationSoftphone';
@@ -213,13 +213,8 @@ function SoftphoneConsole({
     });
   }, [audio.sync, target.id, target.bridged, stationState.sendMedia, stationState.mediaFormat]);
 
-  const cueVolume = useMemo(() => {
-    try {
-      return readCuePrefs(window.localStorage).volume;
-    } catch {
-      return readCuePrefs(undefined).volume;
-    }
-  }, []);
+  // No volume control on this page: the station's slider sets it, often in another tab.
+  const cueVolume = useStoredCueVolume();
 
   /**
    * Warm the playback context and probe the microphone on the agent's FIRST
