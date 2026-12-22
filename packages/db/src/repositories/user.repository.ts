@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { getPool } from '../connection.js';
 import type { UserRecord, CreateUserInput } from '../models/user.model.js';
-import { personLabelSql } from '../utils/person-label.js';
 
 /**
  * What an address resolves to for a caller about to attach authority to it.
@@ -286,8 +286,8 @@ export class UserRepository {
     if (candidates.length === 0 || !isUuid(tenantId)) return resolved;
 
     const pool = getPool();
-    const result = await pool.query<{ id: string; label: string | null }>(
-      `SELECT DISTINCT u.id, ${personLabelSql('u')} AS label
+    const result = await pool.query<{ id: string; display_name: string | null; email: string | null; phone_e164: string | null }>(
+      `SELECT DISTINCT u.id, u.display_name, u.email, u.phone_e164
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])
@@ -303,7 +303,7 @@ export class UserRepository {
       // `Mobile ending 4821` (docs/mobile-number-sign-in.md MN7), keeps those two
       // apart; collapsing them would make a missing profile field read as a
       // cross-tenant miss.
-      resolved.set(row.id, row.label);
+      resolved.set(row.id, personLabel(row));
     }
 
     return resolved;
