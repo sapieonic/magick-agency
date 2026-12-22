@@ -24,13 +24,20 @@ function isUuid(value: unknown): value is string {
 }
 
 export class UserRepository {
-  async create(input: CreateUserInput): Promise<UserRecord> {
-    const pool = getPool();
-    const result = await pool.query<UserRecord>(
-      `INSERT INTO users (firebase_uid, email, phone_number, display_name, avatar_url)
-       VALUES ($1, $2, $3, $4, $5)
+  /** `client` joins a caller's transaction. A number already on another row is a 23505 (MN1). */
+  async create(input: CreateUserInput, client?: Pick<PoolClient, 'query'>): Promise<UserRecord> {
+    const result = await (client ?? getPool()).query<UserRecord>(
+      `INSERT INTO users (firebase_uid, email, phone_number, display_name, avatar_url, phone_e164)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [input.firebase_uid, input.email, input.phone_number || '0000000000', input.display_name || null, input.avatar_url || null],
+      [
+        input.firebase_uid,
+        input.email ?? null,
+        input.phone_number || '0000000000',
+        input.display_name || null,
+        input.avatar_url || null,
+        input.phone_e164 ?? null,
+      ],
     );
     return result.rows[0]!;
   }
