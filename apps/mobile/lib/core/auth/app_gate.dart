@@ -60,31 +60,23 @@ final class GateUpdateRequired extends AppGate {
 
 @immutable
 final class GateSignedOut extends AppGate {
-  const GateSignedOut({this.notice, this.codeWaiting = false, this.byPhone = false});
+  const GateSignedOut({this.notice, this.opensPhoneSignIn = false});
 
   /// Why the agent was signed out when it was not their choice
   /// ("Your sign-in has expired…"); the sign-in screen shows it.
   final String? notice;
 
-  /// At start-up: the app was stopped while a sign-in code was on its way, so it opens where the
-  /// code is typed ([SessionStore.readPhoneCode]).
-  final bool codeWaiting;
-
-  /// Signed out without asking for it, by somebody who signs in with a mobile number: a new code
-  /// is their only way back.
-  final bool byPhone;
-
-  /// Whether the way in is the mobile number screen, not the sign-in screen.
-  bool get opensPhoneSignIn => codeWaiting || byPhone;
+  /// Whether the way in is the mobile number screen, not the sign-in screen. At start-up, when the
+  /// app was stopped while a sign-in code was on its way ([SessionStore.readPhoneCode]); and for
+  /// somebody who signs in with a mobile number and was signed out without asking for it, since a
+  /// new code is their only way back.
+  final bool opensPhoneSignIn;
 
   @override
   bool operator ==(Object other) =>
-      other is GateSignedOut &&
-      other.notice == notice &&
-      other.codeWaiting == codeWaiting &&
-      other.byPhone == byPhone;
+      other is GateSignedOut && other.notice == notice && other.opensPhoneSignIn == opensPhoneSignIn;
   @override
-  int get hashCode => Object.hash(GateSignedOut, notice, codeWaiting, byPhone);
+  int get hashCode => Object.hash(GateSignedOut, notice, opensPhoneSignIn);
 }
 
 /// Signed in to Firebase with an address that is not verified yet.
@@ -383,9 +375,9 @@ class AppGateNotifier extends Notifier<AppGate> {
 
   /// Nobody is signed in. Every way here forgets the numbers searched (as [_signOutNow] does).
   void _signedOut({String? notice, bool codeWaiting = false}) {
-    final byPhone = notice != null && _byPhone;
+    final opensPhoneSignIn = codeWaiting || (notice != null && _byPhone);
     _forget();
-    state = GateSignedOut(notice: notice, codeWaiting: codeWaiting, byPhone: byPhone);
+    state = GateSignedOut(notice: notice, opensPhoneSignIn: opensPhoneSignIn);
     unawaited(_store.clearRecentSearches());
   }
 
@@ -814,9 +806,9 @@ class AppGateNotifier extends Notifier<AppGate> {
       if (!replaced) _holdingInvite = false;
       // Where the server named the way in to use (MN18), that way is what opens.
       final usePhone = notice == ApiUnauthorized.usePhoneMessage;
-      final newCode = _byPhone && _isForcedNotice(notice) && !usePhone && notice != ApiUnauthorized.useEmailMessage;
+      final newCode = _byPhone && (notice == sessionExpiredNotice || notice == sessionSignedOutNotice);
       _forget();
-      state = GateSignedOut(notice: newCode ? newCodeNotice : notice, byPhone: newCode || usePhone);
+      state = GateSignedOut(notice: newCode ? newCodeNotice : notice, opensPhoneSignIn: newCode || usePhone);
       // The next person on this phone sees neither the account nor the numbers searched.
       await Future.wait([store.clearLastAccount(), store.clearRecentSearches(), store.clearPhoneCode()]);
       if (replaced) return true;

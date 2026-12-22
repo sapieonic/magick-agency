@@ -113,25 +113,27 @@ function InviteStateBadge({ member }: { member: TenantMember }) {
   );
 }
 
-/** What to do about a number that was given up (MN14): there is no way back. */
-function ReleasedNote() {
-  return <span className={styles.pausedNote}>This mobile number is no longer theirs. Remove them and invite them again.</span>;
-}
-
 /**
- * The Invite cell of a paused person (docs/mobile-number-sign-in.md MN12, MN13): the word, and the
- * way back beside it, since this is why somebody opens the page for them.
+ * The Invite cell. For a paused person (docs/mobile-number-sign-in.md MN12, MN13): the word, and the
+ * way back beside it, since this is why somebody opens the page for them. There is no way back for a
+ * number that was given up (MN14).
  */
-function PausedCell({ member, released, onResume }: {
+function InviteCell({ member, released, onResume }: {
   member: TenantMember;
   /** See `numberReleased`. */
   released: boolean;
   onResume: (() => void) | null;
 }) {
+  const paused = isPaused(member);
+  if (!paused && !released) return <InviteStateBadge member={member} />;
   return (
     <div className={styles.pausedCell}>
-      <span className={`${styles.roleBadge} ${styles.pausedBadge}`}>Paused</span>
-      {released ? <ReleasedNote /> : onResume && (
+      {paused
+        ? <span className={`${styles.roleBadge} ${styles.pausedBadge}`}>Paused</span>
+        : <InviteStateBadge member={member} />}
+      {released ? (
+        <span className={styles.pausedNote}>This mobile number is no longer theirs. Remove them and invite them again.</span>
+      ) : onResume && (
         <button type="button" className={styles.linkButton} onClick={onResume}>
           Turn access back on<span className="sr-only"> for {memberName(member)}</span>
         </button>
@@ -451,20 +453,13 @@ export default function TeamPage() {
                       </span>
                     </td>
                     <td>
-                      {isPaused(m) ? (
-                        <PausedCell
-                          member={m}
-                          released={numberReleased(m)}
-                          onResume={canInvite && role && canManageRole(role, m.membership.role)
-                            ? () => { setNotice(null); setConfirmResume(m); }
-                            : null}
-                        />
-                      ) : numberReleased(m) ? (
-                        <div className={styles.pausedCell}>
-                          <InviteStateBadge member={m} />
-                          <ReleasedNote />
-                        </div>
-                      ) : <InviteStateBadge member={m} />}
+                      <InviteCell
+                        member={m}
+                        released={numberReleased(m)}
+                        onResume={canInvite && role && canManageRole(role, m.membership.role)
+                          ? () => { setNotice(null); setConfirmResume(m); }
+                          : null}
+                      />
                     </td>
                     <td>
                       <span className={styles.account}>

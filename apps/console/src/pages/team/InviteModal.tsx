@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { INVITE_NAME_MAX_LENGTH } from '@magick-agency/contracts/api/platform/team';
+import { searchCountryLabel } from '@magick-agency/domain/customer-search-number';
 import { parseSignInNumber, signInCountries } from '@magick-agency/domain/sign-in-number';
+import { looksLikeNumber } from '@magick-agency/web-ui/personSearch';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
@@ -15,7 +17,6 @@ import {
   type Invitee,
   type InviteRole,
 } from './inviteForm';
-import { looksLikeNumber } from './phoneInvite';
 import { AccountSeatsPicker } from './AccountSeatsPicker';
 import type { AccessRole } from '../../types/team';
 import {
@@ -235,7 +236,7 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
               onChange={(e) => { setPickedCountry(e.target.value); setContactError(null); }}
             >
               {signInCountries(callingCodes).map((c) => (
-                <option key={c.callingCode} value={c.callingCode}>{`${c.name} (+${c.callingCode})`}</option>
+                <option key={c.callingCode} value={c.callingCode}>{searchCountryLabel(c)}</option>
               ))}
             </select>
           </div>

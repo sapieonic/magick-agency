@@ -12,11 +12,10 @@ import { adoptFirebaseIdentity, PENDING_UID_PREFIX } from '../../auth/firebase-i
 import { provenPhoneNumber } from '../../auth/session-phone.js';
 import { afterPhoneBind, refreshPhoneSignIn, signInByNumber } from '../../auth/phone-sign-in.js';
 import {
-  accessPaused,
   buildAccessMap,
   buildSessionPayload,
   resolveSettingsSafe,
-  sessionUser,
+  sessionPerson,
 } from '../../auth/session-payload.js';
 import { getPool } from '@magick-agency/db';
 import { signInsRevoked } from '../../rbac/membership-changed.js';
@@ -166,8 +165,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
      * above is the only arm that may sign an unverified token in.
      */
     const link = sessionLinkEmail(decoded);
-    const provenNumber = provenPhoneNumber(decoded);
-    if (link.status === 'unverified' && provenNumber === null) {
+    if (link.status === 'unverified') {
       log.warn({ uid: decoded.uid }, 'Refused session: Firebase email is not verified');
       return reply.code(403).send({
         error: 'Forbidden',
@@ -177,9 +175,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // ── Path 2 & 3: User found by verified email ────────────
-    // Not for a sign-in with a number: a verified address linked to that Firebase account may be a
-    // former holder's, and would sign the number's new one in as them (MN18).
-    const emailUser = link.status === 'verified' && provenNumber === null
+    const emailUser = link.status === 'verified'
       ? await userRepository.findByEmail(link.email)
       : null;
 
@@ -257,6 +253,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // ── Path 5: the person invited by the number this sign-in proved ──
+    const provenNumber = provenPhoneNumber(decoded);
     if (provenNumber !== null) {
       const result = await signInByNumber(decoded, provenNumber, accept_invitations === true);
       switch (result.status) {
@@ -353,16 +350,13 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     // (contract `MeResponse`).
     const settings = await resolveSettingsSafe(memberships);
 
-    const paused = await accessPaused(request.user, request.user.id, memberships);
     return reply.send({
-      // Without the server-only columns (SEC33), as the session body sends it.
-      user: sessionUser(request.user, paused),
+      ...await sessionPerson(request.user, request.user.id, memberships),
       tenants,
       memberships,
       settings,
       // The tenants on hold (docs/tenant-access.md TA14), as the session body carries them.
       access: buildAccessMap(memberships),
-      ...paused,
     });
   });
 }

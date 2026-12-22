@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { DecodedFirebaseToken } from './firebase.js';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
 import { allowedAvatarUrl } from '@magick-agency/domain/avatar-url';
@@ -25,6 +26,11 @@ export interface Queryable {
  * real Firebase account behind it and nobody can currently sign in as it.
  */
 export const PENDING_UID_PREFIX = 'pending_';
+
+/** A `users.firebase_uid` for a stub nobody has signed in as yet. */
+export function pendingStubUid(): string {
+  return `${PENDING_UID_PREFIX}${randomUUID()}`;
+}
 
 /**
  * Which kind of adoption the caller is performing.

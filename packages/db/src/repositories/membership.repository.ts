@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
+import { pausedSql, seatStatusSql, type SeatLookupOptions } from '../utils/seat-status.js';
 import { withTransaction } from '../utils/transaction.js';
 import { roleAllowsPhoneOnly } from '@magick-agency/contracts/rbac';
 import type { MembershipRecord, CreateMembershipInput, MembershipRole } from '../models/membership.model.js';
@@ -76,17 +77,6 @@ export type ReplaceAccessResult =
     sessionsRevoked: SignInsRevoked | null;
   }
   | { ok: false; reason: 'not_member' | 'access_changed' | 'owner' | 'email_required' };
-
-/** Which seats a lookup answers with: the paused ones too (docs/mobile-number-sign-in.md MN12), or active only. */
-export interface SeatLookupOptions { includePaused?: boolean }
-
-/** A paused seat: `inactive` alone is also what deleting a tenant leaves. */
-const PAUSED = (alias = ''): string => `(${alias}status = 'inactive' AND ${alias}paused_at IS NOT NULL)`;
-
-/** Seats that count for a lookup with {@link SeatLookupOptions}. */
-function seatStatusSql(options: SeatLookupOptions, alias = ''): string {
-  return options.includePaused ? `(${alias}status = 'active' OR ${PAUSED(alias)})` : `${alias}status = 'active'`;
-}
 
 /** What {@link MembershipRepository.resumeSeats} did. */
 export type ResumeSeatsResult =
@@ -933,7 +923,7 @@ export class MembershipRepository {
       );
       const found = await client.query<MembershipRecord>(
         `SELECT * FROM memberships
-          WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND user_id = $3 AND ${PAUSED()}
+          WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND user_id = $3 AND ${pausedSql()}
           ORDER BY id
           FOR UPDATE`,
         [expected.map((e) => e.id), tenantId, userId],
@@ -964,7 +954,7 @@ export class MembershipRepository {
   /** Whether any seat of this person, in any organisation, is paused (MN12). */
   async hasPausedSeat(userId: string): Promise<boolean> {
     const result = await getPool().query<{ paused: boolean }>(
-      `SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND ${PAUSED()}) AS paused`,
+      `SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND ${pausedSql()}) AS paused`,
       [userId],
     );
     return result.rows[0]?.paused ?? false;
@@ -1053,26 +1043,25 @@ export class MembershipRepository {
         await tx.rollback();
         return { ok: false, reason: 'access_changed' };
       }
+      const phoneOnly = person.rows[0]?.has_email === false;
       // MN3: without an email address, agent seats only.
-      if (person.rows[0]?.has_email === false && seats.some((s) => !roleAllowsPhoneOnly(s.role))) {
+      if (phoneOnly && seats.some((s) => !roleAllowsPhoneOnly(s.role))) {
         await tx.rollback();
         return { ok: false, reason: 'email_required' };
       }
 
-      // A seat given to a person with only a number starts its own pause clock (MN12): given after
-      // a long gap, it would otherwise be paused within the hour.
-      const startsClock = person.rows[0]?.has_email === false;
-
       const wanted = new Map<string | null, MembershipRole>();
       for (const seat of seats) wanted.set(seat.account_id, seat.role);
 
+      // A seat given to a person with only a number starts its own pause clock (`resumed_at`, MN12):
+      // given after a long gap, it would otherwise be paused within the hour.
       for (const [accountId, role] of wanted) {
         const row = locked.rows.find((m) => m.account_id === accountId);
         if (!row) {
           await client.query(
             `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by, resumed_at)
              VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END)`,
-            [userId, tenantId, accountId, role, invitedBy ?? null, startsClock],
+            [userId, tenantId, accountId, role, invitedBy ?? null, phoneOnly],
           );
         } else if (row.status !== 'active' || row.role !== role) {
           await client.query(
@@ -1080,7 +1069,7 @@ export class MembershipRepository {
                 SET status = 'active', role = $1, paused_at = NULL,
                     resumed_at = CASE WHEN $3::boolean AND status <> 'active' THEN now() ELSE resumed_at END
               WHERE id = $2`,
-            [role, row.id, startsClock],
+            [role, row.id, phoneOnly],
           );
           // A revived row's leftover unclaimed invitation must not come back to life with it,
           // as `reactivateWithRole` revokes it in the same statement as the revive.

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type FormEvent } from 'react';
+import { searchCountryLabel } from '@magick-agency/domain/customer-search-number';
 import { signInCountries } from '@magick-agency/domain/sign-in-number';
 import { usePhoneCode, type PhoneCodeOptions } from './usePhoneCode';
 import styles from './PhoneSignInForm.module.css';
@@ -51,7 +52,7 @@ export function PhoneSignInForm({
                 onChange={(e) => phone.pickCallingCode(e.target.value)}
               >
                 {signInCountries(callingCodes).map((c) => (
-                  <option key={c.callingCode} value={c.callingCode}>{`${c.name} (+${c.callingCode})`}</option>
+                  <option key={c.callingCode} value={c.callingCode}>{searchCountryLabel(c)}</option>
                 ))}
               </select>
             </div>

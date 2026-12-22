@@ -232,6 +232,20 @@ const SIGNED_OUT: AuthState = {
   newCodeNeeded: false,
 };
 
+/** The state of being signed in on a session answer. */
+function signedIn(firebaseUser: FirebaseUser, session: SessionResponse): AuthState {
+  return {
+    ...SIGNED_OUT,
+    firebaseUser,
+    user: session.user,
+    tenants: session.tenants,
+    memberships: session.memberships,
+    settings: session.settings ?? {},
+    access: session.access ?? {},
+    accessPaused: session.access_paused === true,
+  };
+}
+
 /**
  * What a session request refused 401 leaves, or null for any other failure. `apiFetch` has already
  * signed Firebase out, so to keep the person here would offer them actions that can no longer work.
@@ -292,21 +306,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     claimNoteKeysFor(browserStorage(), session.user.id);
     // Stamp the session start (idempotent — reloads keep the original clock).
     markSessionStart();
-    setState({
-      firebaseUser: fbUser,
-      user: session.user,
-      tenants: session.tenants,
-      memberships: session.memberships,
-      loading: false,
-      error: null,
-      pendingEmailVerification: false,
-      settings: session.settings ?? {},
-      access: session.access ?? {},
-      sessionRefusal: null,
-      pendingInvitations: [],
-      accessPaused: session.access_paused === true,
-      newCodeNeeded: false,
-    });
+    setState(signedIn(fbUser, session));
   }, [endJoin]);
 
   const syncSession = useCallback(async (fbUser: FirebaseUser, phoneNumber?: string): Promise<SessionResponse> => {
@@ -560,21 +560,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // The one session-adoption block that does not go through `adoptSession`, so
     // it repeats its invariant: a real session means no join is in progress.
     endJoin();
-    setState({
-      firebaseUser: refreshed,
-      user: session.user,
-      tenants: session.tenants,
-      memberships: session.memberships,
-      loading: false,
-      error: null,
-      pendingEmailVerification: false,
-      settings: session.settings ?? {},
-      access: session.access ?? {},
-      sessionRefusal: null,
-      pendingInvitations: [],
-      accessPaused: session.access_paused === true,
-      newCodeNeeded: false,
-    });
+    setState(signedIn(refreshed, session));
     return session;
   }, [endJoin]);
 

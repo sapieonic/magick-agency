@@ -468,6 +468,9 @@ export default function AgencyLoginPage() {
 
   const displayError = localError || error || sessionNotice;
 
+  /** A number was proved and there is no session: `PhoneSessionScreen` says why (MN6). */
+  const provedNumber = !user && (sessionRefusal || error) ? firebaseUser?.phoneNumber ?? null : null;
+
   /**
    * The refusal can also arrive WITHOUT a button
    * press — a reload, or a Firebase credential restored on a cold open, is synced
@@ -475,9 +478,6 @@ export default function AgencyLoginPage() {
    * `sessionRefusal`. That is the reload hole the
    * `sessionStorage` seed below closes, so it renders the same screen.
    */
-  /** A number was proved and there is no session: `PhoneSessionScreen` says why (MN6). */
-  const provedNumber = !user && (sessionRefusal || error) ? firebaseUser?.phoneNumber ?? null : null;
-
   const refusedOnSync = unrecognised === null && sessionRefusal === 'no_membership' && !user;
   const shownUnrecognised = refusedOnSync ? { email: firebaseUser?.email ?? null } : unrecognised;
 

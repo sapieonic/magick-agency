@@ -882,7 +882,7 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-staffing.routes.test.ts` | ~51 |
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
-| `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 42 |
+| `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 43 |
 | `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, the member list; MN1, MN3, MN7–MN14, MN16) | 56 |
 | `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
 | `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
@@ -2111,7 +2111,7 @@ Also `cancel-backend.ts` (`cancelBackend`: `pg_cancel_backend` on a fresh unpool
 
 `person-label.ts` is what a query calls a person (docs/mobile-number-sign-in.md MN7): `personLabelSql` (the name, else the email address, else `Mobile ending 4821`) for colleagues, `personOutsideNameSql` (never the number's ending) for a message to a customer. Import-free too.
 
-Files: `cancel-backend.ts`, `cancellable-read.ts`, `person-label.ts`, `recording-request.ts`, `single-flight.ts`, `sql-update.ts`, `transaction.ts`, `ttl-cache.ts`
+Files: `cancel-backend.ts`, `cancellable-read.ts`, `person-label.ts`, `recording-request.ts`, `seat-status.ts` (active or paused seats, MN12), `single-flight.ts`, `sql-update.ts`, `transaction.ts`, `ttl-cache.ts`
 
 | Test file | Cases |
 |---|---|
@@ -3494,7 +3494,7 @@ available), the splash, the theme (its colours generated from the web palettes i
 among them; `palette.dart` picks the palette; light until the agent picks dark, AS14; B29,
 `docs/theming.md` §7), and shared widgets.
 
-Files: `main.dart`, `app/app.dart`, `app/providers.dart`, `app/router.dart`, `app/routes.dart`, `app/shell.dart` (`ShellContent`: a supervisor's message over the tab, one row while the keyboard is up, the test harnesses' shell using it too; `ShellBody`: each tab built with the `MediaQuery` the shell's `Scaffold` gives its body, so the keyboard is made room for once), `app/splash_screen.dart`, `app/theme/app_theme.dart`, `app/theme/palette.dart`, `app/theme/palettes.g.dart` (generated), `app/theme/tokens.dart`, `ui/primitives.dart`, `ui/keyboard.dart` (whether the on-screen keyboard is up, read from the window, over 100 dp; `RevealWhileTyping`, a note brought into view with its label and save status while typing (the line being typed alone when they cannot all fit), and `KeepTypingInView`, again when its scrolling column gets shorter)
+Files: `main.dart`, `app/app.dart`, `app/providers.dart`, `app/router.dart`, `app/routes.dart`, `app/shell.dart` (`ShellContent`: a supervisor's message over the tab, one row while the keyboard is up, the test harnesses' shell using it too; `ShellBody`: each tab built with the `MediaQuery` the shell's `Scaffold` gives its body, so the keyboard is made room for once), `app/splash_screen.dart`, `app/theme/app_theme.dart`, `app/theme/palette.dart`, `app/theme/palettes.g.dart` (generated), `app/theme/tokens.dart`, `ui/primitives.dart`, `ui/country_sheet.dart` (the country picker of customer search and mobile number sign-in), `ui/keyboard.dart` (whether the on-screen keyboard is up, read from the window, over 100 dp; `RevealWhileTyping`, a note brought into view with its label and save status while typing (the line being typed alone when they cannot all fit), and `KeepTypingInView`, again when its scrolling column gets shorter)
 
 | Test file | Cases |
 |---|---|

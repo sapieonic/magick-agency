@@ -7,11 +7,12 @@ import {
   type UserCredential,
 } from 'firebase/auth';
 import { parseSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
+import { useMountedRef } from '../../../hooks/useMountedRef';
 import { phoneAuthCode, phoneAuthMessage, SEND_TIMED_OUT } from './phoneAuthErrors';
 
 /** How long "Send again" waits after a code is sent. */
-export const RESEND_AFTER_SECONDS = 30;
-export const CODE_LENGTH = 6;
+const RESEND_AFTER_SECONDS = 30;
+const CODE_LENGTH = 6;
 /**
  * When a send is given up. Firebase waits for reCAPTCHA for ever, and somebody who closes its picture
  * test never answers it.
@@ -62,7 +63,7 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
   const recaptchaRef = useRef<HTMLDivElement>(null);
   // Refs, not `busy`: two presses in one tick both read the state of the render before.
   const working = useRef(false);
-  const mounted = useRef(true);
+  const mounted = useMountedRef();
 
   const dropVerifier = useCallback(() => {
     try {
@@ -71,13 +72,7 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
     verifier.current = null;
   }, []);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      dropVerifier();
-    };
-  }, [dropVerifier]);
+  useEffect(() => dropVerifier, [dropVerifier]);
 
   // Counts from the clock, so a phone that slept or a background tab catches up.
   useEffect(() => {

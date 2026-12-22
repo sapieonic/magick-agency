@@ -434,6 +434,19 @@ describe('the proof (MN17)', () => {
     expect((await userById(person.id)).phone_verified_at!.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
   });
 
+  it('writes nothing when the sign-in is already on record, as on every reload', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 5 });
+    await insertPhoneSeat(person, tenant.id, { invite: false });
+    const token = phoneToken(person.phone_e164);
+    const version = async () => (await getPool().query<{ xmin: string }>('SELECT xmin::text FROM users WHERE id = $1', [person.id])).rows[0]!.xmin;
+    const before = await version();
+    await signIn(token);
+    const recorded = await version();
+    expect(recorded).not.toBe(before);
+    expect((await signIn(token)).statusCode).toBe(200);
+    expect(await version()).toBe(recorded);
+  });
+
   it('is not recorded, nor the person signed in, when the number was released while they signed in (MN14)', async () => {
     const person = await insertPhonePerson({ provedDaysAgo: 5 });
     await insertPhoneSeat(person, tenant.id, { invite: false });

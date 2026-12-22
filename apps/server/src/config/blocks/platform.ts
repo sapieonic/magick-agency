@@ -75,6 +75,12 @@ export const FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE =
   + 'unsigned sign-in tokens, so anyone could sign in as anyone. It is for tests and the e2e stack '
   + 'only; unset it in production (SEC20)';
 
+/** A country calling code, as the lists of them in the environment hold one. */
+const CALLING_CODE = /^[1-9]\d{0,2}$/;
+/** `91, +971` as `['91', '971']`, each once. Not checked: each list words its own refusal. */
+const splitCallingCodes = (raw: string): string[] =>
+  [...new Set(raw.split(',').map((c) => c.trim().replace(/^\+/, '')))];
+
 /**
  * `phoneSignIn`: agents invited by, and signing in with, a mobile number
  * (docs/mobile-number-sign-in.md MN9, MN10, MN12). Firebase sends and checks the codes; this server
@@ -95,8 +101,8 @@ export const FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE =
 const phoneSignInSchema = z.object({
   enabled: envBoolean.default(false),
   callingCodes: z.preprocess(
-    (v) => (typeof v === 'string' ? v.split(',').map((c) => c.trim().replace(/^\+/, '')).filter(Boolean) : v),
-    z.array(z.string().regex(/^[1-9]\d{0,2}$/, 'PHONE_SIGN_IN_CALLING_CODES must be calling codes such as 91,971'))
+    (v) => (typeof v === 'string' ? splitCallingCodes(v).filter(Boolean) : v),
+    z.array(z.string().regex(CALLING_CODE, 'PHONE_SIGN_IN_CALLING_CODES must be calling codes such as 91,971'))
       .min(1)
       .default(['91']),
   ),
@@ -336,12 +342,12 @@ const diallingSchema = z.object({
     }
     callingCodes = '*';
   } else {
-    const codes = raw.split(',').map((c) => c.trim().replace(/^\+/, ''));
-    if (codes.length === 0 || codes.some((c) => !/^[1-9]\d{0,2}$/.test(c))) {
+    const codes = splitCallingCodes(raw);
+    if (codes.length === 0 || codes.some((c) => !CALLING_CODE.test(c))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['callingCodes'], message: 'DIALLING_DEFAULT_CALLING_CODES must be country calling codes, comma separated (e.g. 91 or 91,44), or *' });
       return z.NEVER;
     }
-    callingCodes = [...new Set(codes)];
+    callingCodes = codes;
   }
   return { ceiling: { start: parts[1]!, end: parts[2]! }, callingCodes };
 });

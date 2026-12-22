@@ -19,41 +19,32 @@ import { invalidateUserCacheForRevocation } from './session.middleware.js';
 
 const log = createChildLogger({ component: 'seat-pause' });
 
-/** One `user.access_paused` row per seat, by the system, in the pause's transaction. */
-export async function auditPausedSeats(
+/** One row per seat, by the system, in the transaction of the change it records. */
+async function auditSeats(
   client: Pick<PoolClient, 'query'>,
   seats: readonly PausedSeat[],
-  cause: SeatPauseCause,
+  action: 'user.access_paused' | 'user.phone_released',
+  detail: Record<string, unknown>,
 ): Promise<void> {
   if (seats.length === 0) return;
   await auditRepository.insertBatch(seats.map((seat) => ({
     tenant_id: seat.tenant_id,
     ...(seat.account_id ? { account_id: seat.account_id } : {}),
     ...SYSTEM_AUDIT_ACTOR,
-    action: 'user.access_paused',
+    action,
     resource_type: 'membership',
     resource_id: seat.user_id,
-    details: { user_id: seat.user_id, membership_id: seat.id, account_id: seat.account_id, cause },
+    details: { user_id: seat.user_id, membership_id: seat.id, account_id: seat.account_id, ...detail },
   } satisfies PlatformCreateAuditLogInput)), client);
 }
 
-/** One `user.phone_released` row per seat the person still has (MN14), in the release's transaction. */
-export async function auditReleasedNumber(
-  client: Pick<PoolClient, 'query'>,
-  seats: readonly PausedSeat[],
-  phoneLast4: string,
-): Promise<void> {
-  if (seats.length === 0) return;
-  await auditRepository.insertBatch(seats.map((seat) => ({
-    tenant_id: seat.tenant_id,
-    ...(seat.account_id ? { account_id: seat.account_id } : {}),
-    ...SYSTEM_AUDIT_ACTOR,
-    action: 'user.phone_released',
-    resource_type: 'membership',
-    resource_id: seat.user_id,
-    details: { user_id: seat.user_id, membership_id: seat.id, account_id: seat.account_id, phone_last4: phoneLast4 },
-  } satisfies PlatformCreateAuditLogInput)), client);
-}
+/** The pause of each seat. */
+export const auditPausedSeats = (client: Pick<PoolClient, 'query'>, seats: readonly PausedSeat[], cause: SeatPauseCause) =>
+  auditSeats(client, seats, 'user.access_paused', { cause });
+
+/** The release of a number (MN14), for each seat the person still has. */
+export const auditReleasedNumber = (client: Pick<PoolClient, 'query'>, seats: readonly PausedSeat[], phoneLast4: string) =>
+  auditSeats(client, seats, 'user.phone_released', { phone_last4: phoneLast4 });
 
 /**
  * After the commit: drop what still grants the paused people access, as Remove does (the cached

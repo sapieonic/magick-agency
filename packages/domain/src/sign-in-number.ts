@@ -49,13 +49,6 @@ function refuse(code: SignInNumberError): SignInNumberResult {
   return { ok: false, code, message: MESSAGES[code] };
 }
 
-/** The calling code of an E.164 number among `callingCodes`, the longest that matches; else null. */
-function allowedCallingCode(e164: string, callingCodes: readonly string[]): string | null {
-  return callingCodes
-    .filter((code) => code !== '' && e164.startsWith(`+${code}`))
-    .sort((a, b) => b.length - a.length)[0] ?? null;
-}
-
 /** The countries a picker offers, in the server's order: `phone_sign_in.calling_codes` (MN9). */
 export function signInCountries(callingCodes: readonly string[]): SearchCountry[] {
   return callingCodes.map(platformDefaultSearchCountry);
@@ -77,7 +70,7 @@ export function parseSignInNumber(
     return refuse(parsed.code === 'empty' || parsed.code === 'too_short' ? parsed.code : 'invalid');
   }
   if (!E164.test(parsed.e164)) return refuse('invalid');
-  if (!allowedCallingCode(parsed.e164, callingCodes)) return refuse('country_not_allowed');
+  if (!callingCodes.some((code) => code !== '' && parsed.e164.startsWith(`+${code}`))) return refuse('country_not_allowed');
   if (parsed.e164.startsWith('+91') && indianMobileDigits(parsed.e164.slice(1)) === null) return refuse('not_mobile');
   return { ok: true, e164: parsed.e164, formatted: parsed.formatted };
 }
@@ -101,7 +94,7 @@ export interface NamedPerson {
 
 /**
  * What to call a person: their name, else their email address, else `Mobile ending 4821` (MN7), else
- * `null`. The SQL the server's lists use (`PERSON_LABEL_SQL`, `packages/db`) writes the same words.
+ * `null`. The SQL the server's lists use (`personLabelSql`, `packages/db`) writes the same words.
  */
 export function personLabel(person: NamedPerson | null | undefined): string | null {
   const name = person?.display_name?.trim();

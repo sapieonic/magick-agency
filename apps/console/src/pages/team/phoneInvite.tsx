@@ -13,11 +13,6 @@ import styles from './TeamPage.module.css';
  * link and turning a paused person's access back on share.
  */
 
-/** Digits and the marks people write between them: a number, not the start of an email address. */
-export function looksLikeNumber(value: string): boolean {
-  return /\d/.test(value) && /^[\d\s()+.-]+$/.test(value);
-}
-
 /**
  * What to do about each refusal, in words (`PHONE_INVITE_ERROR_CODES`). Not `phone_already_member`:
  * the server's own message is shown, because it says who has the number.

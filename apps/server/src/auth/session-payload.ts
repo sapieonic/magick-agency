@@ -84,7 +84,7 @@ export async function resolveSettingsSafe(
  * in any organisation". Only a person without an email address can have a paused seat, so nobody else
  * costs a query.
  */
-export async function accessPaused(
+async function accessPaused(
   user: object | null,
   userId: string,
   memberships: readonly MembershipRecord[],
@@ -132,8 +132,21 @@ export async function buildSessionPayload(
   const memberships = await membershipRepository.findAllByUserId(userId);
   const tenants = await tenantRepository.listByUserId(userId);
   const settings = await resolveSettingsSafe(memberships);
+  const person = await sessionPerson(user, userId, memberships);
+  return { ...person, tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false };
+}
+
+/**
+ * The person as every session body carries them (`POST /auth/session`, the invite claim,
+ * `GET /auth/me`): the row as {@link sessionUser} sends it, and whether every seat is paused.
+ */
+export async function sessionPerson(
+  user: object | null,
+  userId: string,
+  memberships: readonly MembershipRecord[],
+): Promise<{ user: object | null; access_paused?: true }> {
   const paused = await accessPaused(user, userId, memberships);
-  return { user: user === null ? null : sessionUser(user, paused), tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false, ...paused };
+  return { user: user === null ? null : sessionUser(user, paused), ...paused };
 }
 
 /**
@@ -148,8 +161,7 @@ export async function buildSessionPayload(
 const SERVER_ONLY_USER_COLUMNS = ['sessions_revoked_at', 'phone_verified_at', 'phone_released_at'] as const;
 
 /**
- * The user row as the session bodies send it (`POST /auth/session`, the invite claim,
- * `GET /auth/me`): the row without {@link SERVER_ONLY_USER_COLUMNS}. A copy; the row passed in
+ * The user row as {@link sessionPerson} sends it: without {@link SERVER_ONLY_USER_COLUMNS}. A copy; the row passed in
  * is not changed (the middleware's `request.user` is read again later in the request).
  *
  * With every seat paused, the name and picture stay here too: whoever signed in may be the number's

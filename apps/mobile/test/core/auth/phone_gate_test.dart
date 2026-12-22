@@ -156,7 +156,7 @@ void main() {
   });
 
   group('a sign-in the server or Firebase ended sends them for a new code, not to the email page', () {
-    const ended = GateSignedOut(notice: newCodeNotice, byPhone: true);
+    const ended = GateSignedOut(notice: newCodeNotice, opensPhoneSignIn: true);
 
     void over([String? code]) =>
         h.server.json('POST', '/auth/session', {'code': ?code, 'message': 'x'}, status: 401);
@@ -179,7 +179,7 @@ void main() {
       over('phone_sign_in_required');
       expect(
         await startGate(h.container()),
-        const GateSignedOut(notice: ApiUnauthorized.usePhoneMessage, byPhone: true),
+        const GateSignedOut(notice: ApiUnauthorized.usePhoneMessage, opensPhoneSignIn: true),
       );
     });
 
@@ -233,7 +233,7 @@ void main() {
     test('any other refusal at start-up: the same screen, in the server\'s words', () async {
       h.auth.externalSignIn(h.auth.phoneUser);
       h.server.json('POST', '/auth/session', {'error': 'Bad Request', 'message': 'Not today.'}, status: 400);
-      expect(await startGate(h.container()), const GateSignedOut(notice: 'Not today.', byPhone: true));
+      expect(await startGate(h.container()), const GateSignedOut(notice: 'Not today.', opensPhoneSignIn: true));
     });
 
     test('their own sign-out, and a person with an email address, go where they went', () async {
@@ -395,7 +395,7 @@ void main() {
     test('start-up says so, for ten minutes', () async {
       await SessionStore(h.store).writePhoneCode(code);
       await withClock(Clock.fixed(at.add(const Duration(minutes: 9))), () async {
-        expect(await startGate(h.container()), const GateSignedOut(codeWaiting: true));
+        expect(await startGate(h.container()), const GateSignedOut(opensPhoneSignIn: true));
       });
       await withClock(Clock.fixed(at.add(const Duration(minutes: 11))), () async {
         expect(await startGate(h.container()), const GateSignedOut());

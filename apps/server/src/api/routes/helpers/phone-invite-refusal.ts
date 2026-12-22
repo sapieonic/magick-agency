@@ -1,5 +1,5 @@
 import type { FastifyReply } from 'fastify';
-import type { PhoneInviteErrorCode } from '@magick-agency/contracts/api/platform/team';
+import { ROLE_NEEDS_EMAIL, type PhoneInviteErrorCode } from '@magick-agency/contracts/api/platform/team';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
 import { PENDING_UID_PREFIX } from '../../../auth/firebase-identity.js';
 import { sendRefusal } from './refusal.js';
@@ -10,6 +10,11 @@ import { sendRefusal } from './refusal.js';
  */
 export const ROLE_NEEDS_EMAIL_MESSAGE =
   'This person signs in with a mobile number, so they can only be an agent. For any other role, invite them by email address.';
+
+/** The same, as the 409 of the two role routes. */
+export function sendRoleNeedsEmail(reply: FastifyReply): FastifyReply {
+  return sendRefusal(reply, 409, ROLE_NEEDS_EMAIL, ROLE_NEEDS_EMAIL_MESSAGE);
+}
 
 /** Every refusal of an invitation to a mobile number (docs/mobile-number-sign-in.md), in one place. */
 const REFUSALS: Record<Exclude<PhoneInviteErrorCode, 'phone_already_member'>, { status: number; message: string }> = {

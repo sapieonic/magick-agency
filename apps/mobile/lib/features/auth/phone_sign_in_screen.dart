@@ -24,7 +24,7 @@ class _PhoneSignInScreenState extends ConsumerState<PhoneSignInScreen> {
   /// Why they were signed out and brought here. Read once: what goes wrong from here on is said
   /// beside its field.
   late String? _notice = switch (ref.read(appGateProvider)) {
-    GateSignedOut(:final notice, byPhone: true) => notice,
+    GateSignedOut(:final notice, opensPhoneSignIn: true) => notice,
     _ => null,
   };
 

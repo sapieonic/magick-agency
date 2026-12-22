@@ -29,8 +29,7 @@ import { parseOr400 } from './helpers/parse-or-400.js';
 import { closeAgencyStaffing } from './helpers/close-agency-staffing.js';
 import { registerUserAccessRoutes } from './user/access.js';
 import { inviteToNumber, registerUserResumeRoute } from './user/phone.js';
-import { ROLE_NEEDS_EMAIL } from '@magick-agency/contracts/api/platform/team';
-import { ROLE_NEEDS_EMAIL_MESSAGE } from './helpers/phone-invite-refusal.js';
+import { sendRoleNeedsEmail } from './helpers/phone-invite-refusal.js';
 import { canManageExistingRole } from '../../rbac/account-access.js';
 import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import type { PlatformCreateAuditLogInput } from '../../audit/platform/audit-logger.js';
@@ -582,7 +581,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         });
       }
       if (result.reason === 'email_required') {
-        return reply.code(409).send({ error: 'Conflict', code: ROLE_NEEDS_EMAIL, message: ROLE_NEEDS_EMAIL_MESSAGE });
+        return sendRoleNeedsEmail(reply);
       }
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }

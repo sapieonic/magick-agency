@@ -12,6 +12,7 @@ import '../../core/auth/auth_copy.dart';
 import '../../core/auth/auth_providers.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/session/session_store.dart';
+import '../../ui/country_sheet.dart';
 import 'auth_widgets.dart';
 import 'phone_copy.dart';
 
@@ -265,32 +266,16 @@ class _PhoneStepsState extends ConsumerState<PhoneSteps> {
       };
 
   Future<void> _pickCountry() async {
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm),
-              child: Text(PhoneCopy.pickCountry, style: Theme.of(context).textTheme.titleMedium),
-            ),
-            for (final c in signInCountries(widget.callingCodes))
-              ListTile(
-                key: Key('phone-country-${c.callingCode}'),
-                title: Text(c.name),
-                trailing: c.unlisted ? null : Text('+${c.callingCode}'),
-                selected: c.callingCode == _callingCode,
-                onTap: () => Navigator.of(context).pop(c.callingCode),
-              ),
-          ],
-        ),
-      ),
+    final picked = await showCountrySheet(
+      context,
+      title: PhoneCopy.pickCountry,
+      countries: signInCountries(widget.callingCodes),
+      selected: platformDefaultSearchCountry(_callingCode),
+      keyFor: (c) => 'phone-country-${c.callingCode}',
     );
     if (picked == null || !mounted) return;
     setState(() {
-      _callingCode = picked;
+      _callingCode = picked.callingCode;
       _error = null;
     });
     _focusNext(_numberFocus);

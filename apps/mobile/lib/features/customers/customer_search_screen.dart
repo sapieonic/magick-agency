@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
+import '../../ui/country_sheet.dart';
 import '../../ui/primitives.dart';
 import '../station/parts/banners.dart' show TenantAccessBanner;
 import 'customer_history_controller.dart';
@@ -63,31 +64,12 @@ class _CustomerSearchScreenState extends ConsumerState<CustomerSearchScreen> {
   }
 
   Future<void> _pickCountry(SearchCountry current) async {
-    final options = _controller.countryOptions;
-    final picked = await showModalBottomSheet<SearchCountry>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: ListView(
-          key: const Key('customer-countries'),
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.lg, 0, Space.lg, Space.sm),
-              child: Text(CustomerHistoryCopy.pickCountry, style: Theme.of(context).textTheme.titleMedium),
-            ),
-            for (final c in options)
-              ListTile(
-                key: Key('customer-country-${c.unlisted ? 'default' : c.iso}'),
-                title: Text(c.name),
-                // The platform default the picker does not list is named by its code already.
-                trailing: c.unlisted ? null : Text('+${c.callingCode}'),
-                selected: c == current,
-                onTap: () => Navigator.of(context).pop(c),
-              ),
-          ],
-        ),
-      ),
+    final picked = await showCountrySheet(
+      context,
+      title: CustomerHistoryCopy.pickCountry,
+      countries: _controller.countryOptions,
+      selected: current,
+      keyFor: (c) => 'customer-country-${c.unlisted ? 'default' : c.iso}',
     );
     if (picked != null && mounted) {
       _controller.pickCountry(picked);

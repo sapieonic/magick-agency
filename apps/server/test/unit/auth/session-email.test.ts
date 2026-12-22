@@ -37,6 +37,12 @@ describe('sessionLinkEmail', () => {
     }
   });
 
+  it('is none for a sign-in made with a mobile number, whatever address its account carries (MN18)', () => {
+    expect(sessionLinkEmail({
+      uid: 'fb-1', email: 'old-owner@example.com', email_verified: true, phone_number: '+919876543210', sign_in_provider: 'phone',
+    })).toEqual({ status: 'none' });
+  });
+
   it('is none when there is no email, including whitespace-only', () => {
     expect(sessionLinkEmail({ uid: 'fb-1' })).toEqual({ status: 'none' });
     expect(sessionLinkEmail({ uid: 'fb-1', email: '', email_verified: true }))

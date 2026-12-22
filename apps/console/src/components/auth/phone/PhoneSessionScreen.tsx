@@ -49,7 +49,7 @@ export function PhoneSessionScreen({
   const open = (accept: boolean, refusedAgain?: string) => void act('open', () => onOpen({ accept }), refusedAgain);
 
   const screen = ((): {
-    title: string; body: ReactNode; primary?: { label: string; busy: string; run: () => void }; out: string;
+    title: string; body: ReactNode; primary: { label: string; busy: string; run: () => void }; out: string;
   } => {
     switch (refusal) {
       case 'invite_pending':
@@ -115,14 +115,12 @@ export function PhoneSessionScreen({
       <div className={styles.body}>{screen.body}</div>
       {error?.on === refusal && <div className={styles.error} role="alert">{error.text}</div>}
       <div className={styles.actions}>
-        {screen.primary && (
-          <button type="button" className="btn-primary" onClick={screen.primary.run} disabled={busy !== null}>
-            {busy === 'open' ? screen.primary.busy : screen.primary.label}
-          </button>
-        )}
+        <button type="button" className="btn-primary" onClick={screen.primary.run} disabled={busy !== null}>
+          {busy === 'open' ? screen.primary.busy : screen.primary.label}
+        </button>
         <button
           type="button"
-          className={screen.primary ? 'btn-secondary' : 'btn-primary'}
+          className="btn-secondary"
           onClick={() => void act('sign_out', onSignOut)}
           disabled={busy !== null}
         >

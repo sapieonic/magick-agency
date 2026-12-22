@@ -13,6 +13,7 @@ import type { Column } from '@magick-agency/web-ui/components/DataTable';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import { isPausedSeat, saStatusColor, saStatusLabel, roleLabel } from '../../../utils/saStatus';
+import { refusalCopy } from '../../../utils/operatorCopy';
 import { inviteEmailNotice } from '../../../utils/inviteEmailNotice';
 import styles from '../SATenantDetailPage.module.css';
 
@@ -118,10 +119,7 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
       setMemberNote(`${memberName(target)} is now ${roleLabel(roleForm.role)}.`);
       await reload({ silent: true });
     } catch (err) {
-      const code = (err as { details?: { code?: unknown } } | null)?.details?.code;
-      setRoleError(code === ROLE_NEEDS_EMAIL
-        ? PHONE_ONLY_ROLE
-        : err instanceof Error ? err.message : 'Failed to change role');
+      setRoleError(refusalCopy(err, { [ROLE_NEEDS_EMAIL]: PHONE_ONLY_ROLE }, 'Failed to change role'));
     } finally {
       setChangingRole(false);
     }

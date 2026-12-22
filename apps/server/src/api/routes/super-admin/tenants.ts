@@ -7,6 +7,7 @@ import { PENDING_UID_PREFIX } from '../../../auth/firebase-identity.js';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
 import { sendRevocationCacheUnavailable } from '../../../cache/revocation-unavailable.js';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
+import { seatStatusSql } from '@magick-agency/db/utils/seat-status';
 import { getPool } from '@magick-agency/db';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { tenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
@@ -34,8 +35,7 @@ import { createAccountSchema } from '../../validators/account.validator.js';
 import type { CreateAccountErrorCode } from '@magick-agency/contracts/api/platform/auth';
 import { returnContactsOnUnstaff } from '../../../agency/assignment/unstaff.js';
 import { SYSTEM_AUDIT_ACTOR } from '../../../audit/platform/audit-actor.js';
-import { ROLE_NEEDS_EMAIL } from '@magick-agency/contracts/api/platform/team';
-import { ROLE_NEEDS_EMAIL_MESSAGE } from '../helpers/phone-invite-refusal.js';
+import { sendRoleNeedsEmail } from '../helpers/phone-invite-refusal.js';
 import { membershipAdded, membershipRevoked } from '../../../rbac/membership-changed.js';
 import { invalidateUserCacheForRevocation } from '../../../auth/session.middleware.js';
 
@@ -245,7 +245,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
         `SELECT m.*, u.email, u.phone_e164, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
          FROM memberships m
          JOIN users u ON u.id = m.user_id
-         WHERE m.tenant_id = $1 AND (m.status = 'active' OR (m.status = 'inactive' AND m.paused_at IS NOT NULL))
+         WHERE m.tenant_id = $1 AND ${seatStatusSql({ includePaused: true }, 'm.')}
          ORDER BY m.created_at ASC`,
         [id],
       ),
@@ -466,7 +466,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
         });
       }
       if (result.reason === 'email_required') {
-        return reply.code(409).send({ error: 'Conflict', code: ROLE_NEEDS_EMAIL, message: ROLE_NEEDS_EMAIL_MESSAGE });
+        return sendRoleNeedsEmail(reply);
       }
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
@@ -614,7 +614,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
         ) AS memberships
       FROM users u
       LEFT JOIN memberships m ON m.user_id = u.id
-        AND (m.status = 'active' OR (m.status = 'inactive' AND m.paused_at IS NOT NULL))
+        AND ${seatStatusSql({ includePaused: true }, 'm.')}
       LEFT JOIN tenants t ON t.id = m.tenant_id
       WHERE u.status != 'deleted'
       GROUP BY u.id

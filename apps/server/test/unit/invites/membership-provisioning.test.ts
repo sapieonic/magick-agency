@@ -12,10 +12,9 @@ import {
   inviteMember,
   isDemotionFromAgent,
   issueInviteReportingFailure,
-  pendingStubUid,
   unverifiedAddressHolderBody,
 } from '../../../src/invites/membership-provisioning.js';
-import { PENDING_UID_PREFIX, UNVERIFIED_ADDRESS_HOLDER } from '../../../src/auth/firebase-identity.js';
+import { PENDING_UID_PREFIX, pendingStubUid, UNVERIFIED_ADDRESS_HOLDER } from '../../../src/auth/firebase-identity.js';
 
 /**
  * The pure halves of the membership-provisioning service. Its three writes are exercised

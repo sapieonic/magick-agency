@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/membership.model';
+import { endOldSignInsIfSeatless } from '@magick-agency/db/repositories/membership.repository';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
-import { PENDING_UID_PREFIX, type Queryable } from '../../auth/firebase-identity.js';
+import { PENDING_UID_PREFIX, pendingStubUid, type Queryable } from '../../auth/firebase-identity.js';
 
 /** A seat the pause just turned off, with the uid its person's cached row is keyed by. */
 export interface PausedSeat {
@@ -151,7 +152,8 @@ export class PhoneIdentityRepository {
 
   /**
    * Record that the person proved their number (MN12), as of `signedInAt` seconds (the token's
-   * `auth_time`): a refreshed token still says how it was signed in, weeks later. It never moves back.
+   * `auth_time`): a refreshed token still says how it was signed in, weeks later. It never moves back,
+   * and a sign-in already on record, which every reload is, writes nothing.
    *
    * Only while a seat of theirs is active. Somebody whose every seat is paused may be the number's
    * new owner, and their sign-in must not vouch for the old one: the number would read as in use for
@@ -160,8 +162,9 @@ export class PhoneIdentityRepository {
   async recordProof(db: Queryable, userId: string, signedInAt: number | undefined): Promise<void> {
     await db.query(
       `UPDATE users u
-          SET phone_verified_at = GREATEST(u.phone_verified_at, LEAST(now(), to_timestamp($2::double precision)))
+          SET phone_verified_at = LEAST(now(), to_timestamp($2::double precision))
         WHERE u.id = $1
+          AND (u.phone_verified_at IS NULL OR u.phone_verified_at < LEAST(now(), to_timestamp($2::double precision)))
           AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id AND m.status = 'active')`,
       [userId, signedInAt ?? null],
     );
@@ -236,7 +239,7 @@ export class PhoneIdentityRepository {
       : [];
     await db.query(
       `UPDATE users SET phone_e164 = NULL, phone_released_at = now(), firebase_uid = $2 WHERE id = $1`,
-      [user.id, `${PENDING_UID_PREFIX}${randomUUID()}`],
+      [user.id, pendingStubUid()],
     );
     return { paused, held };
   }
@@ -276,12 +279,14 @@ export class PhoneIdentityRepository {
   /**
    * Give the person an agent seat in one account (null: organisation-wide): a new row, or the removed
    * or paused one turned back on, its leftover invitation withdrawn as every revival does.
-   * `resumed_at` is set either way, so the seat has a full pause period of its own (MN12, MN13).
+   * `resumed_at` is set either way, so the seat has a full pause period of its own (MN12, MN13), and
+   * a person who held no seat has their old sign-ins ended first (MN18).
    */
   async giveAgentSeat(
-    db: Queryable,
+    db: Pick<PoolClient, 'query'>,
     seat: { userId: string; tenantId: string; accountId: string | null; invitedBy: string | null; existingId?: string },
   ): Promise<MembershipRecord> {
+    await endOldSignInsIfSeatless(db, seat.userId);
     if (seat.existingId === undefined) {
       const { rows } = await db.query<MembershipRecord>(
         `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by, resumed_at)
