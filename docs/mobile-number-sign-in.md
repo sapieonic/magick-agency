@@ -84,7 +84,7 @@ person another role.
 
 ## 5. Set-up
 
-`operations.md` lists the variables; `DEPLOYMENT.md` the Firebase steps. Turn `PHONE_SIGN_IN_ENABLED`
+`operations.md` lists the variables; `DEPLOYMENT.md` 8.10 the Firebase steps. Turn `PHONE_SIGN_IN_ENABLED`
 on last. In the Firebase project: the Phone provider, billing (SMS are charged), the SMS region policy
 with the same countries as `PHONE_SIGN_IN_CALLING_CODES`, the console's domains, the Android app's
 SHA-256 fingerprints, the APNs key for iOS, and App Check. App Check may be enforced for Authentication
