@@ -33,8 +33,9 @@ vi.mock('../../analytics/events', () => ({
   trackAgencyInviteAddressMismatch: mocks.events,
 }));
 
+import { ApiError } from '../../api/client';
 import { AuthProvider } from '../../contexts/AuthContext';
-import { InvitePhoneRequiredError, InviteUnavailableError } from '../../api/invites';
+import { InvitePhoneRequiredError, InviteSignInEndedError, InviteUnavailableError } from '../../api/invites';
 import AgencyJoinPage from '../../pages/agency/AgencyJoinPage';
 import type { AgencyInvite } from '../../types/invite';
 import { authError, enterCode, fb, NUMBER, phoneUser, resetPhoneAuth, sendCodeTo } from '../helpers/phoneAuth';
@@ -168,5 +169,45 @@ describe('somebody is already signed in', () => {
     expect(fb.signInWithPhoneNumber).not.toHaveBeenCalled();
     expect(mocks.claimInvite).toHaveBeenCalledWith('tok_1', 'phone-token');
     expect(screen.getByText('At /dialer')).toBeTruthy();
+  });
+});
+
+describe('a sign-in too old to join with (401 session_too_old)', () => {
+  const asksForANewCode = () => {
+    expect(fb.signOut).toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Your sign-in has ended. Please sign in again with a new code.');
+    expect(document.activeElement).toBe(screen.getByLabelText('Mobile number'));
+  };
+
+  it('as the number already signed in: the same invitation asks for a new code, and takes it', async () => {
+    mocks.claimInvite.mockRejectedValueOnce(new InviteSignInEndedError());
+    await renderJoin(phoneUser());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' })); });
+    asksForANewCode();
+    await sendCodeTo('9876544821');
+    await enterCode('123456');
+    expect(mocks.claimInvite).toHaveBeenLastCalledWith('tok_1', 'phone-token');
+    expect(screen.getByText('At /dialer')).toBeTruthy();
+  });
+
+  it('on "Try again" after a lost connection', async () => {
+    mocks.claimInvite.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new InviteSignInEndedError());
+    await renderJoin();
+    await sendCodeTo('9876544821');
+    await enterCode('123456');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
+    asksForANewCode();
+  });
+
+  it('found while the page opens: the invitation stays, with the number’s form', async () => {
+    mocks.createSession.mockImplementationOnce(async () => {
+      fb.auth.currentUser = null;
+      await fb.listener?.(null);
+      throw new ApiError(401, { error: 'Unauthorized', code: 'session_too_old', message: 'x' });
+    });
+    await renderJoin(phoneUser());
+    expect(screen.getByText('Mobile number ending 4821')).toBeTruthy();
+    expect(screen.queryByText(/You are signed in with/)).toBeNull();
+    expect(screen.getByLabelText('Mobile number')).toBeTruthy();
   });
 });

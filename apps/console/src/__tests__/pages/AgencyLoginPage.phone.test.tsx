@@ -192,8 +192,21 @@ describe('the other answers', () => {
     expect(screen.getByRole('heading', { name: 'This number is not invited' })).toBeTruthy();
     expect(mocks.trackAuthFailed).toHaveBeenCalledWith(expect.objectContaining({ provider: 'phone', reason: 'unrecognised_account' }));
     expect(JSON.stringify(sessionStorage)).not.toContain('4821');
+
+    mocks.createSession.mockRejectedValueOnce(refusal('no_membership'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check again' })); });
+    expect(screen.getByRole('alert').textContent).toMatch(/still not invited/i);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use a different number' })); });
     expect(screen.getByLabelText('Mobile number')).toBeTruthy();
+  });
+
+  it('a number invited meanwhile is found by "Check again", with no new code', async () => {
+    mocks.createSession.mockRejectedValueOnce(refusal('no_membership')).mockRejectedValueOnce(pending(ACME));
+    await renderLogin();
+    await signInByNumber();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check again' })); });
+    expect(screen.getByRole('heading', { name: 'Accept invitation from Acme?' })).toBeTruthy();
+    expect(fb.confirm).toHaveBeenCalledTimes(1);
   });
 
   it('a failure after a right code can be tried again without a new code', async () => {
@@ -204,5 +217,53 @@ describe('the other answers', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
     await waitFor(() => expect(screen.getByText('Signed in')).toBeTruthy());
     expect(fb.confirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** A code typed too long ago to join with: `apiFetch` signs Firebase out, then the request fails. */
+describe('401 session_too_old', () => {
+  const tooOld = async () => {
+    fb.auth.currentUser = null;
+    await fb.listener?.(null);
+    throw new ApiError(401, { error: 'Unauthorized', code: 'session_too_old', message: 'x' });
+  };
+  const asksForANewCode = () => {
+    expect(screen.getByRole('alert').textContent).toBe('Your sign-in has ended. Please sign in again with a new code.');
+    expect((screen.getByLabelText('Mobile number') as HTMLInputElement).value).toBe('');
+    expect(document.activeElement).toBe(screen.getByLabelText('Mobile number'));
+  };
+
+  it.each([
+    ['Accept', () => pending(ACME)],
+    ['Check again', () => refusal('invite_expired')],
+    ['Check again', () => refusal('no_membership')],
+  ])('on "%s": back at the number, told to ask for a new code, which then works', async (button, first) => {
+    mocks.createSession.mockRejectedValueOnce(first()).mockImplementationOnce(tooOld);
+    await renderLogin();
+    await signInByNumber();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: button })); });
+    asksForANewCode();
+    await sendCodeTo('9876544821');
+    await enterCode('654321');
+    expect(screen.getByText('Signed in')).toBeTruthy();
+  });
+
+  it('straight after the code: the form starts again from the number', async () => {
+    mocks.createSession.mockImplementationOnce(tooOld);
+    await renderLogin();
+    await signInByNumber();
+    asksForANewCode();
+  });
+
+  it('on a reload: the number’s form, and a wrong code keeps it', async () => {
+    mocks.createSession.mockImplementationOnce(tooOld);
+    await renderLogin(phoneUser());
+    asksForANewCode();
+    fb.confirm.mockRejectedValueOnce(authError('auth/invalid-verification-code'));
+    await sendCodeTo('9876544821');
+    await enterCode('000000');
+    expect(screen.getByRole('alert').textContent).toMatch(/code is not right/i);
+    await enterCode('123456');
+    expect(screen.getByText('Signed in')).toBeTruthy();
   });
 });

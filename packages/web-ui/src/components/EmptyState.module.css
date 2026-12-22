@@ -29,6 +29,10 @@
   margin-bottom: 8px;
 }
 
+.title:focus {
+  outline: none;
+}
+
 .description {
   font-size: 13px;
   color: var(--text-muted);

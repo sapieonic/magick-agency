@@ -43,6 +43,7 @@ import {
   InviteAddressRequiredError,
   InviteIdentityInUseError,
   InvitePhoneRequiredError,
+  InviteSignInEndedError,
   InviteUnavailableError,
 } from '../../api/invites';
 
@@ -203,6 +204,14 @@ describe('claimInvite', () => {
     const err = await claimInvite(TOKEN, 'id-token').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(InvitePhoneRequiredError);
     expect(mocks.trackApiErrorEvent).not.toHaveBeenCalled();
+  });
+
+  it('raises a 401 with an ended sign-in as its own thing, and any other 401 as a failure', async () => {
+    respondWith(401, { error: 'Unauthorized', code: 'session_too_old', message: 'x' });
+    await expect(claimInvite(TOKEN, 'id-token')).rejects.toBeInstanceOf(InviteSignInEndedError);
+    expect(mocks.trackApiErrorEvent).not.toHaveBeenCalled();
+    respondWith(401, { error: 'Unauthorized', message: 'Invalid token' });
+    await expect(claimInvite(TOKEN, 'id-token')).rejects.not.toBeInstanceOf(InviteSignInEndedError);
   });
 
   it('raises address_required as its own thing, carrying the advice and the invited address', async () => {

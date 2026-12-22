@@ -8,6 +8,7 @@ import {
   InviteAddressRequiredError,
   InviteIdentityInUseError,
   InvitePhoneRequiredError,
+  InviteSignInEndedError,
   InviteUnavailableError,
 } from '../../../api/invites';
 import type { AgencyInvite, InviteUnavailableStatus } from '../../../types/invite';
@@ -21,6 +22,7 @@ import {
   sameAddress,
 } from '../../../utils/agencyInviteJoinCopy';
 import { invitedTenantId } from '../../../utils/invitedTenant';
+import { NEW_CODE_NEEDED_MESSAGE } from '../../../utils/session';
 import { joinDoorFor, joinPathFor, type JoinDoor } from './joinDoor';
 import type { JoinPending } from './joinPending';
 
@@ -698,8 +700,11 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
     }
   };
 
-  /** Back to an empty number form: sign out whoever is signed in, then ask for the number. */
-  const useAnotherNumber = async () => {
+  /**
+   * Back to an empty number form: sign out whoever is signed in, then ask for the number. False when
+   * they could not be signed out, which the page then says.
+   */
+  const useAnotherNumber = async (): Promise<boolean> => {
     clearError();
     setPending('decline');
     try {
@@ -709,12 +714,13 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
         setPending(null);
         setError('We could not sign you out. Check your internet and try again.');
       }
-      return;
+      return false;
     }
     liveCredential.current = false;
-    if (!mounted.current) return;
+    if (!mounted.current) return true;
     setPhoneProved(false);
     setPending(null);
+    return true;
   };
 
   /**
@@ -748,6 +754,12 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
         events.claimFailed({ method: 'phone', reason: 'address_required' });
         await useAnotherNumber();
         if (mounted.current) setWrongNumbers((n) => n + 1);
+        return;
+      }
+      if (err instanceof InviteSignInEndedError) {
+        // Claiming again with this sign-in can only fail, so the form asks for a new code.
+        events.claimFailed({ method: 'phone', reason: 'claim_error' });
+        if (await useAnotherNumber() && mounted.current) setError(NEW_CODE_NEEDED_MESSAGE);
         return;
       }
       if (confirm) setPhoneProved(true);

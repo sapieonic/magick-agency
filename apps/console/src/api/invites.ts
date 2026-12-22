@@ -1,4 +1,5 @@
 import { CLIENT_HEADERS, ENDPOINTS } from '../config';
+import { SESSION_ENDED_CODES } from '@magick-agency/contracts/api/platform/auth';
 import { toFetchError } from '@magick-agency/web-ui/errors';
 import { captureApiError } from './error-analytics';
 import { redactInviteToken } from '../analytics/redact';
@@ -132,6 +133,17 @@ export class InvitePhoneRequiredError extends Error {
   constructor() {
     super('This invitation must be accepted with the mobile number it was sent to.');
     this.name = 'InvitePhoneRequiredError';
+  }
+}
+
+/**
+ * The claim was refused 401 because the sign-in it was made with has ended (`SESSION_ENDED_CODES`):
+ * mostly a code typed too long ago to join with. The invitation is still open to a new sign-in.
+ */
+export class InviteSignInEndedError extends Error {
+  constructor() {
+    super('Your sign-in has ended. Please sign in again to accept this invitation.');
+    this.name = 'InviteSignInEndedError';
   }
 }
 
@@ -343,6 +355,9 @@ export async function claimInvite(token: string, idToken: string): Promise<Sessi
     }
 
     if (isRefusal(body, 'phone_required')) throw new InvitePhoneRequiredError();
+
+    const code = (body as { code?: unknown } | null)?.code;
+    if (res.status === 401 && (SESSION_ENDED_CODES as readonly unknown[]).includes(code)) throw new InviteSignInEndedError();
 
     captureApiError(redactInviteToken(url), res);
     throw toFetchError(res, body, `Could not accept that invitation (${res.status})`);

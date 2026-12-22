@@ -83,9 +83,14 @@ export function PhoneSessionScreen({
           body: (
             <p>
               Nobody has invited <strong>{number}</strong> yet. If your supervisor invited another
-              number, use that one. If not, ask them to invite this number.
+              number, use that one. If not, ask them to invite this number. Then press “Check again”.
             </p>
           ),
+          primary: {
+            label: 'Check again',
+            busy: 'Checking…',
+            run: () => open(false, 'This number is still not invited. Ask your supervisor to invite it.'),
+          },
           out: 'Use a different number',
         };
       default:

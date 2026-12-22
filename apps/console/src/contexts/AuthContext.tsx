@@ -15,8 +15,13 @@ import {
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { FIREBASE_APPCHECK_SITE_KEY, FIREBASE_CONFIG } from '../config';
 import { createSession, getMe } from '../api/auth';
+import { sessionEndReason } from '../api/client';
 import { resetAnalytics } from '../analytics/posthog';
-import { markSessionStart, clearSessionStart, isSessionExpired, SESSION_EXPIRED_MESSAGE } from '../utils/session';
+import {
+  markSessionStart, clearSessionStart, isSessionExpired,
+  NEW_CODE_NEEDED_MESSAGE, SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE,
+} from '../utils/session';
+import { errorStatus } from '../utils/agencyErrors';
 import { isLoginPath, sessionExpiredLoginUrl } from '../utils/returnPath';
 import { clearAllLiveSessions } from '../utils/agencyLiveSession';
 import { clearRecentCustomerSearches } from '../utils/customerSearchRecent';
@@ -150,6 +155,11 @@ interface AuthState {
   pendingInvitations: PendingPhoneInvitation[];
   /** Signed in, but every seat this person has is paused (MN12): there is no workspace to open. */
   accessPaused: boolean;
+  /**
+   * The server ended the sign-in of a proved number: only a new code opens a session. True until one
+   * does, so the form that asks for it stays while the code is checked.
+   */
+  newCodeNeeded: boolean;
 }
 
 interface AuthContextValue extends AuthState {
@@ -218,7 +228,20 @@ const SIGNED_OUT: AuthState = {
   sessionRefusal: null,
   pendingInvitations: [],
   accessPaused: false,
+  newCodeNeeded: false,
 };
+
+/**
+ * What a session request refused 401 leaves, or null for any other failure. `apiFetch` has already
+ * signed Firebase out, so to keep the person here would offer them actions that can no longer work.
+ */
+function endedSignIn(err: unknown, byPhone: boolean): AuthState | null {
+  if (errorStatus(err) !== 401) return null;
+  const error = byPhone
+    ? NEW_CODE_NEEDED_MESSAGE
+    : sessionEndReason((err as { details?: unknown }).details) === 'too_old' ? SESSION_TOO_OLD_MESSAGE : SESSION_SIGNED_OUT_MESSAGE;
+  return { ...SIGNED_OUT, error, newCodeNeeded: byPhone };
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ ...SIGNED_OUT, loading: true });
@@ -277,6 +300,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionRefusal: null,
       pendingInvitations: [],
       accessPaused: session.access_paused === true,
+      newCodeNeeded: false,
     });
   }, [endJoin]);
 
@@ -403,7 +427,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
           await syncSession(fbUser);
         } catch (err) {
-          setState(prev => ({
+          const ended = endedSignIn(err, Boolean(fbUser.phoneNumber));
+          setState(prev => ended ?? ({
             ...prev,
             firebaseUser: fbUser,
             loading: false,
@@ -482,7 +507,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return session;
     } catch (err) {
       const refusal = sessionRefusalCode(err);
-      setState(prev => ({
+      const ended = endedSignIn(err, true);
+      setState(prev => ended ?? ({
         ...prev,
         firebaseUser: fbUser,
         error: err instanceof Error ? err.message : 'Sign in failed',
@@ -542,6 +568,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionRefusal: null,
       pendingInvitations: [],
       accessPaused: session.access_paused === true,
+      newCodeNeeded: false,
     });
     return session;
   }, [endJoin]);

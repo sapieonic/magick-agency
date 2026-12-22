@@ -278,7 +278,7 @@ describe('reading the invitation', () => {
 describe('each terminal status gets its own screen', () => {
   const cases = [
     { status: 'expired' as const, matches: /this invitation has expired/i, advice: /send a new one/i },
-    { status: 'claimed' as const, matches: /already been used/i, advice: /the account you created/i },
+    { status: 'claimed' as const, matches: /already been used/i, advice: /Sign in the same way you joined\./ },
     { status: 'revoked' as const, matches: /no longer valid/i, advice: /withdrawn/i },
     { status: 'not_found' as const, matches: /cannot find that invitation/i, advice: /copy the whole link/i },
     {

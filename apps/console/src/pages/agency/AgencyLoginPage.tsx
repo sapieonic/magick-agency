@@ -5,6 +5,7 @@ import { Headset, ClipboardList, Smartphone } from 'lucide-react';
 import { formatSignInNumber } from '@magick-agency/domain/sign-in-number';
 import { useAuth } from '../../contexts/AuthContext';
 import { sessionRefusalCode } from '../../utils/sessionRefusal';
+import { errorStatus } from '../../utils/agencyErrors';
 import type { SessionResponse } from '../../types/auth';
 import { phoneAuthCode } from '../../components/auth/phone/phoneAuthErrors';
 import {
@@ -226,10 +227,14 @@ function UnrecognisedAccount({
 export default function AgencyLoginPage() {
   const {
     signInEmail, signInGoogle, signInPhone, openPhoneSession, resetPassword, logout,
-    loading, error, user, pendingEmailVerification, sessionRefusal, pendingInvitations, firebaseUser,
+    loading, error, user, pendingEmailVerification, sessionRefusal, pendingInvitations, firebaseUser, newCodeNeeded,
   } = useAuth();
   const phoneSignIn = usePhoneSignInConfig();
-  const [byPhone, setByPhone] = useState(false);
+  /** Null until they choose: then the number's form, when it is a new code they need. */
+  const [pickedPhone, setPickedPhone] = useState<boolean | null>(null);
+  const byPhone = pickedPhone ?? newCodeNeeded;
+  /** Counts the codes whose sign-in the server ended, so the form starts again from the number. */
+  const [endedCodes, setEndedCodes] = useState(0);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const sessionParam = searchParams.get('session');
@@ -424,6 +429,7 @@ export default function AgencyLoginPage() {
         reason: refusal === 'no_membership' ? 'unrecognised_account' : phoneAuthCode(err) ? 'auth_error' : 'session_error',
         door: 'agency',
       });
+      if (errorStatus(err) === 401) setEndedCodes((n) => n + 1);
       throw err;
     }
   };
@@ -665,14 +671,16 @@ export default function AgencyLoginPage() {
 
           {byPhone && phoneSignIn ? (
             <>
+              {newCodeNeeded && error && <div className={styles.error} role="alert">{error}</div>}
               <PhoneSignInForm
+                key={endedCodes}
                 autoFocus
                 callingCodes={phoneSignIn.calling_codes}
                 submitLabel="Sign in"
                 onCode={(confirm) => openByPhone(() => signInPhone(confirm))}
               />
               <div className={styles.divider}><span>or</span></div>
-              <button type="button" className={styles.googleBtn} onClick={() => setByPhone(false)}>
+              <button type="button" className={styles.googleBtn} onClick={() => setPickedPhone(false)}>
                 Use email or Google
               </button>
             </>
@@ -724,7 +732,7 @@ export default function AgencyLoginPage() {
                 Continue with Google
               </button>
               {phoneSignIn && (
-                <button type="button" className={`${styles.googleBtn} ${styles.phoneBtn}`} onClick={() => setByPhone(true)} disabled={loading}>
+                <button type="button" className={`${styles.googleBtn} ${styles.phoneBtn}`} onClick={() => setPickedPhone(true)} disabled={loading}>
                   <Smartphone size={18} aria-hidden="true" />
                   Sign in with mobile number
                 </button>

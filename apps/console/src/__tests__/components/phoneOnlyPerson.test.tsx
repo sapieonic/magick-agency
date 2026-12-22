@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { TenantMember } from '../../types/team';
 
@@ -35,6 +35,19 @@ describe('to themselves', () => {
     render(<MemoryRouter><ProfileMenu /></MemoryRouter>);
     fireEvent.click(screen.getByTestId('profile-menu-trigger'));
     expect(screen.getByTestId('profile-menu').textContent).toContain(`Ravi Kumar${NUMBER}`);
+  });
+
+  it('the profile menu shows the ending when there is no name, and an email address once', () => {
+    mocks.user = { ...mocks.user, display_name: null };
+    const { unmount } = render(<MemoryRouter><ProfileMenu /></MemoryRouter>);
+    fireEvent.click(screen.getByTestId('profile-menu-trigger'));
+    expect(screen.getByTestId('profile-menu').textContent).toContain(`Mobile ending 4821${NUMBER}`);
+    unmount();
+
+    mocks.user = { ...mocks.user, email: 'ravi@acme.test' };
+    render(<MemoryRouter><ProfileMenu /></MemoryRouter>);
+    fireEvent.click(screen.getByTestId('profile-menu-trigger'));
+    expect(within(screen.getByTestId('profile-menu')).getAllByText('ravi@acme.test')).toHaveLength(1);
   });
 
   it('the station’s account menu shows the name and the number, and the ending when there is no name', () => {

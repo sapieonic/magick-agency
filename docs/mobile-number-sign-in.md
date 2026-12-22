@@ -69,18 +69,21 @@ the schema `packages/db/migrations/0128_mobile_number_sign_in.sql`; the SQL name
 Agent and asks for a name. The hand-off says nothing was sent and offers Copy link and WhatsApp; when the
 number was already somebody's, it says whose, and whether their paused access is on again. The
 list shows the name with the number under it, "Paused" on a paused person with "Turn access back on",
-and explains why a phone-only person cannot be given another role. With the switch off, the form is
-the email form it was.
+a note to remove and invite again somebody whose number went to a new person (MN14), and explains
+why a phone-only person cannot be given another role. With the switch off, the form is the email form
+it was.
 
 **The agent.** "Sign in with mobile number" on the app and the console: country (when there is more
 than one), number, code. The code step shows the number with "Change", counts down to "Send again",
 and fills the code in from the SMS where the phone allows. Every failure says what to do next. From a
 link the invited number's ending is shown, and a different number is caught before a code is sent.
 Without a link, the agent is asked to accept by the organisation's name. A paused agent reads that
-their access is paused and that their supervisor can turn it back on.
+their access is paused and that their supervisor can turn it back on. When the server no longer takes
+the sign-in a code gave (401 `session_too_old`), the console signs them out and asks for the number
+again, on the invitation's own page if that is where they were.
 
 **The super admin** sees the number where the email address would be, and cannot give a phone-only
-person another role.
+person another role. A paused seat is labelled Paused; it can be revoked, not given another role.
 
 **Anybody reading a report, a call list or the activity log** sees the name, or `Mobile ending 4821`.
 

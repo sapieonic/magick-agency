@@ -209,6 +209,11 @@
   line-height: 1.45;
 }
 
+/* Above the number's form, which has no notice of its own. */
+.error + form {
+  margin-top: 16px;
+}
+
 .forgotLink {
   background: none;
   border: none;

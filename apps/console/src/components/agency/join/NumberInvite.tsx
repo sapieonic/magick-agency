@@ -32,7 +32,7 @@ export function NumberInvite({
   pending: JoinPending;
   /** Claim with a code (`confirm`), or with whoever is signed in. */
   onClaim: (confirm?: () => Promise<UserCredential>) => Promise<void>;
-  onUseAnother: () => Promise<void>;
+  onUseAnother: () => Promise<unknown>;
 }) {
   const { loading, firebaseUser } = useAuth();
   const callingCodes = usePhoneSignInConfig()?.calling_codes ?? FALLBACK_CALLING_CODES;
@@ -45,6 +45,11 @@ export function NumberInvite({
   const useAnother = () => {
     asked.current = true;
     void onUseAnother();
+  };
+  /** Accept as whoever is signed in; the form comes back when that sign-in has ended. */
+  const accept = () => {
+    asked.current = true;
+    void onClaim();
   };
 
   if (!settled) return <LoadingSpinner size="sm" />;
@@ -60,7 +65,7 @@ export function NumberInvite({
             You are signed in with <strong className={styles.strong}>{signedInAs}</strong>.
           </p>
         )}
-        <button type="button" className="btn-primary" onClick={() => void onClaim()} disabled={pending !== null}>
+        <button type="button" className="btn-primary" onClick={accept} disabled={pending !== null}>
           {pending === 'phone' ? 'Accepting…' : proved ? 'Try again' : 'Accept invitation'}
         </button>
         <button type="button" className="btn-secondary" onClick={useAnother} disabled={pending !== null}>

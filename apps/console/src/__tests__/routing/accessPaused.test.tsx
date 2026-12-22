@@ -36,8 +36,8 @@ beforeEach(() => {
 describe('ScopeGate with every seat paused', () => {
   it('says so, whose number it is and what to do, and shows no page', () => {
     renderGate();
-    expect(screen.getByText('Your access is paused')).toBeTruthy();
-    expect(screen.getByText(/\+91 98765 44821.*Ask your supervisor to turn it back on/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Your access is paused' }));
+    expect(screen.getByText(/\+91 98765 44821\. Your access is paused\. Ask your supervisor to turn it back on\./)).toBeTruthy();
     expect(screen.queryByText('The page')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(auth.logout).toHaveBeenCalledTimes(1);

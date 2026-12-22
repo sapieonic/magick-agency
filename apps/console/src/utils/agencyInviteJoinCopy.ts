@@ -197,7 +197,7 @@ export const UNAVAILABLE_COPY: Record<
   },
   claimed: {
     title: 'This invitation has already been used',
-    body: 'The organisation is set up and waiting for you. Sign in with the account you created and your station will open.',
+    body: 'The organisation is set up and waiting for you. Sign in the same way you joined. Your station will then open.',
     action: 'sign_in',
   },
   revoked: {
@@ -207,7 +207,7 @@ export const UNAVAILABLE_COPY: Record<
   },
   not_found: {
     title: 'We cannot find that invitation',
-    body: 'Links like this are long, and email programs often break them across two lines. Go back to the message and copy the whole link, or ask your supervisor to send it again.',
+    body: 'Links can get cut when they are copied. Go back to the message and copy the whole link, or ask your supervisor to send it again.',
     action: 'none',
   },
   identity_already_bound: {

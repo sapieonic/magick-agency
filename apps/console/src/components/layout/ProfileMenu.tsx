@@ -135,8 +135,8 @@ export function ProfileMenu() {
       {open && (
         <div className={styles.dropdown} id={panelId} data-testid="profile-menu">
           <div className={styles.dropdownHeader}>
-            <div className={styles.dropdownName}>{user?.display_name || 'User'}</div>
-            <div className={styles.dropdownEmail}>{personSignIn(user)}</div>
+            <div className={styles.dropdownName}>{displayName}</div>
+            {personSignIn(user) !== displayName && <div className={styles.dropdownEmail}>{personSignIn(user)}</div>}
           </div>
 
           {(tenantId || accountId) && (
