@@ -54,6 +54,8 @@ export function sendAlreadyOnTeam(reply: FastifyReply, user: UserRecord): Fastif
     409,
     'phone_already_member',
     `This number is already on your team${name ? `, as ${name}` : ''}.`
-      + (pending ? ' To send a new link, open their menu on the Team page and choose New invitation link.' : ''),
+      + (pending
+        ? ' To send a new link, open their menu on the Team page and choose New invitation link.'
+        : ' They can sign in with it.'),
   );
 }

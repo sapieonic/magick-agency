@@ -205,7 +205,7 @@ describe('POST /users/invite with a mobile number', () => {
       message: 'This number is already on your team, as Ravi Kumar. To send a new link, open their menu on the Team page and choose New invitation link.',
     });
     await accept(phoneToken('+919876543210'));
-    expect((await invite({ phone: '9876543210' })).json().message).toBe('This number is already on your team, as Ravi Kumar.');
+    expect((await invite({ phone: '9876543210' })).json().message).toBe('This number is already on your team, as Ravi Kumar. They can sign in with it.');
     expect(await count('membership_invites')).toBe(1);
   });
 

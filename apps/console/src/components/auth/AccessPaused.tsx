@@ -37,7 +37,7 @@ export function AccessPaused() {
         titleAs="h1"
         titleRef={heading}
         description={
-          `${signIn ? `You are signed in with ${signIn}. ` : ''}Your access is paused. Ask your supervisor to turn it back on. `
+          `${signIn ? `You are signed in with ${signIn}. ` : ''}Ask your supervisor to turn it back on. `
           + 'Then press “Check again”. Your campaigns and customers are kept.'
         }
         action={
