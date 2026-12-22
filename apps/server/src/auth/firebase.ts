@@ -20,6 +20,14 @@ export interface DecodedFirebaseToken {
    * read it (SEC23, SEC24). Absent only on a token that does not carry it.
    */
   auth_time?: number;
+  /**
+   * The number on the Firebase account, E.164. On its own it proves nothing: it may merely be linked
+   * to an email or Google account. Read it through `provenPhoneNumber` (`session-phone.ts`), never
+   * directly (docs/mobile-number-sign-in.md MN4).
+   */
+  phone_number?: string;
+  /** How this sign-in was made (`firebase.sign_in_provider`: `phone`, `password`, `google.com`, ...). */
+  sign_in_provider?: string;
 }
 
 /**
@@ -84,5 +92,9 @@ export async function verifyIdToken(idToken: string): Promise<DecodedFirebaseTok
     picture: decoded.picture,
     email_verified: decoded.email_verified,
     ...(typeof decoded.auth_time === 'number' ? { auth_time: decoded.auth_time } : {}),
+    ...(typeof decoded.phone_number === 'string' ? { phone_number: decoded.phone_number } : {}),
+    ...(typeof decoded.firebase?.sign_in_provider === 'string'
+      ? { sign_in_provider: decoded.firebase.sign_in_provider }
+      : {}),
   };
 }

@@ -14,6 +14,10 @@ import { setTenantAccessGate } from '../seams/tenant-access-gate.js';
 import { superAdminBootProblems } from '../auth/super-admin-session.js';
 import { setDiallingPolicyReader } from '../seams/dialling-policy.js';
 import { getDiallingPolicyService } from '../dialling-policy/dialling-policy.service.js';
+import { pauseUnusedSeats } from '../auth/seat-pause.js';
+
+/** How often the seats of unused mobile numbers are paused (docs/mobile-number-sign-in.md MN12). */
+export const SEAT_PAUSE_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * The platform's background work:
@@ -52,6 +56,11 @@ import { getDiallingPolicyService } from '../dialling-policy/dialling-policy.ser
  *
  *  7. The tenants' dialling policies (docs/security.md SEC12): the process's
  *     `DiallingPolicyService` is registered on `seams/dialling-policy.ts` right after the holds.
+ *
+ *  8. The pause of seats whose person has not proved their mobile number for
+ *     `PHONE_SIGN_IN_PAUSE_AFTER_DAYS` (docs/mobile-number-sign-in.md MN12, `auth/seat-pause.ts`):
+ *     once at boot, then every hour, with the switch off too. A run that fails is logged and the next
+ *     one does its work; a sign-in checks the same rule itself, so nobody slips in between two.
  *
  * Returns a stop function the process awaits on shutdown.
  */
@@ -125,10 +134,23 @@ export async function startPlatform(ctx: AppContext): Promise<() => Promise<void
     timer.unref();
   }
 
+  let pausing: Promise<unknown> | null = null;
+  const pauseSeats = (): void => {
+    if (pausing) return;
+    pausing = pauseUnusedSeats(config.phoneSignIn.pauseAfterDays)
+      .catch((err) => logger.error({ err }, 'Pausing the seats of unused mobile numbers failed'))
+      .finally(() => { pausing = null; });
+  };
+  pauseSeats();
+  const pauseTimer = setInterval(pauseSeats, SEAT_PAUSE_INTERVAL_MS);
+  pauseTimer.unref();
+
   return async () => {
     tenantAccess.stop();
     if (timer) clearInterval(timer);
+    clearInterval(pauseTimer);
     await running?.catch(() => {});
+    await pausing;
     // Flush both audit buffers (HTTP is already closed; see the header).
     await platformAuditLogger.shutdown().catch((err) => logger.error({ err }, 'platform audit flush failed'));
     await auditLogger.shutdown().catch((err) => logger.error({ err }, 'audit flush failed'));

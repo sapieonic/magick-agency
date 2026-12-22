@@ -13,6 +13,8 @@ vi.mock('../../../src/audit/audit-partition-maintenance.js', () => ({
 vi.mock('../../../src/cache/redis-cache.js', () => ({
   redisCache: { attachInvalidationSubscriber: mocks.attach, clearLocal: vi.fn() },
 }));
+const seatPause = vi.hoisted(() => ({ run: vi.fn() }));
+vi.mock('../../../src/auth/seat-pause.js', () => ({ pauseUnusedSeats: seatPause.run }));
 const tenantAccess = vi.hoisted(() => ({
   load: vi.fn(async () => {}),
   start: vi.fn(),
@@ -24,7 +26,7 @@ const tenantAccess = vi.hoisted(() => ({
 vi.mock('../../../src/tenant-access/index.js', () => ({ initTenantAccessService: vi.fn(() => tenantAccess) }));
 
 import { logger } from '@magick-agency/observability';
-import { startPlatform } from '../../../src/bootstrap/platform.js';
+import { SEAT_PAUSE_INTERVAL_MS, startPlatform } from '../../../src/bootstrap/platform.js';
 import type { AppContext } from '../../../src/app-context.js';
 import { getPushSender, resetPushSender, setPushSender, type PushSender } from '../../../src/seams/push-sender.js';
 import type { PushConfig } from '../../../src/notifications/push/push-sender.js';
@@ -44,6 +46,7 @@ function ctx(overrides: {
       auditPartitions: { enabled: overrides.enabled ?? true, retentionDays: 85, monthsAhead: 3, intervalMs: 60_000 },
       localCache: { enabled: overrides.localCache ?? false, ttlMs: 5000, maxEntries: 10 },
       push: overrides.push ?? {},
+      phoneSignIn: { pauseAfterDays: 45 },
       superAdmin: 'superAdmin' in overrides ? overrides.superAdmin : GOOD_SUPER_ADMIN,
       telephonyCredentials: {
         ...GOOD_KEYRING,
@@ -61,6 +64,7 @@ describe('startPlatform', () => {
     vi.useFakeTimers();
     mocks.run.mockReset().mockResolvedValue({ created: {}, dropped: {}, defaultRowsDeleted: {}, errors: {} });
     mocks.attach.mockReset();
+    seatPause.run.mockReset().mockResolvedValue(0);
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -77,6 +81,23 @@ describe('startPlatform', () => {
     await stop();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(mocks.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('pauses unused seats at boot and every hour, one run at a time; a failed run does not end it (MN12)', async () => {
+    let release!: (n: number) => void;
+    seatPause.run.mockImplementationOnce(() => new Promise<number>((r) => { release = r; }));
+    seatPause.run.mockRejectedValueOnce(new Error('db away'));
+    const stop = await startPlatform(ctx());
+    expect(seatPause.run).toHaveBeenCalledExactlyOnceWith(45);
+    await vi.advanceTimersByTimeAsync(SEAT_PAUSE_INTERVAL_MS);
+    expect(seatPause.run).toHaveBeenCalledTimes(1);
+    release(0);
+    await vi.advanceTimersByTimeAsync(SEAT_PAUSE_INTERVAL_MS * 2);
+    expect(seatPause.run).toHaveBeenCalledTimes(3);
+
+    await stop();
+    await vi.advanceTimersByTimeAsync(SEAT_PAUSE_INTERVAL_MS * 2);
+    expect(seatPause.run).toHaveBeenCalledTimes(3);
   });
 
   it('never stacks a slow pass behind itself', async () => {

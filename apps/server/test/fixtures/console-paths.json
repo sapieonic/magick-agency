@@ -625,6 +625,13 @@
       "reason": "platform route (platform.plugin.ts)"
     },
     {
+      "method": "POST",
+      "path": "/users/:id/resume",
+      "source": "apps/console/src/api/users.ts",
+      "status": "served",
+      "reason": "platform route (platform.plugin.ts): turn a member's paused access back on (docs/mobile-number-sign-in.md MN13)"
+    },
+    {
       "method": "GET",
       "path": "/users/:id/access",
       "source": "apps/console/src/api/users.ts",

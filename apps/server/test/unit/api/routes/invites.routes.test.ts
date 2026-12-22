@@ -934,7 +934,7 @@ describe('the claim flow is the same for EVERY role', () => {
     // Exactly the keys an agent's answer carries — the disclosure surface does
     // not widen for a more privileged role.
     expect(Object.keys(res.json().invite).sort()).toEqual(
-      ['email', 'expires_at', 'inviter_name', 'product_name', 'requires_matching_address', 'role', 'tenant_name'],
+      ['email', 'expires_at', 'inviter_name', 'phone_last4', 'product_name', 'requires_matching_address', 'role', 'tenant_name'],
     );
     expect(res.json()).toMatchObject({
       status: 'pending',
@@ -1449,7 +1449,7 @@ describe('POST /invites/resend', () => {
 
     expect(res.statusCode).toBe(404);
     expect(mocks.membershipRepository.findByIdInTenant)
-      .toHaveBeenCalledWith(MEMBERSHIP, OTHER_TENANT);
+      .toHaveBeenCalledWith(MEMBERSHIP, OTHER_TENANT, { includePaused: true });
     expect(mocks.issueInvite).not.toHaveBeenCalled();
     await app.close();
   });

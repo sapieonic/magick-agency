@@ -28,6 +28,9 @@ import { ADDRESS_REBOUND_DURING_INVITE } from '../../auth/firebase-identity.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { closeAgencyStaffing } from './helpers/close-agency-staffing.js';
 import { registerUserAccessRoutes } from './user/access.js';
+import { inviteToNumber, registerUserResumeRoute } from './user/phone.js';
+import { ROLE_NEEDS_EMAIL } from '@magick-agency/contracts/api/platform/team';
+import { ROLE_NEEDS_EMAIL_MESSAGE } from './helpers/phone-invite-refusal.js';
 import { canManageExistingRole } from '../../rbac/account-access.js';
 import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import type { PlatformCreateAuditLogInput } from '../../audit/platform/audit-logger.js';
@@ -94,9 +97,12 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
 
   // A member's account access: GET and PUT /users/:id/access (AX4–AX9).
   registerUserAccessRoutes(app);
+  // Turning paused access back on: POST /users/:id/resume (docs/mobile-number-sign-in.md MN13).
+  registerUserResumeRoute(app);
 
   /**
-   * POST /users/invite — invite user by email (account_admin+)
+   * POST /users/invite — invite user by email (account_admin+), or an agent by mobile number
+   * (`inviteToNumber`, docs/mobile-number-sign-in.md).
    * Creates a placeholder membership. User activates on first Firebase login.
    */
   app.post('/invite', {
@@ -142,6 +148,11 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         error: 'Forbidden',
         message: 'account_id must match your account-scoped membership',
       });
+    }
+
+    // The schema holds a body to exactly one of the two, and a number to a name.
+    if (email === undefined) {
+      return inviteToNumber(request, reply, { phone: parsed.data.phone!, name: parsed.data.name! }, seats);
     }
 
     /**
@@ -458,6 +469,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
        * read.
        */
       sign_in_url: signInUrl,
+      channel: 'email',
     });
   });
 
@@ -568,6 +580,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
           error: 'Conflict',
           message: 'This member\u2019s role changed while the request was in flight. Reload and try again.',
         });
+      }
+      if (result.reason === 'email_required') {
+        return reply.code(409).send({ error: 'Conflict', code: ROLE_NEEDS_EMAIL, message: ROLE_NEEDS_EMAIL_MESSAGE });
       }
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
@@ -682,7 +697,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const callerAccountId = caller.account_id ?? null;
     const inReach = (m: MembershipRecord): boolean => callerAccountId === null || m.account_id === callerAccountId;
 
-    const targets = (await membershipRepository.findByUserAndTenant(targetUserId, request.tenantId!)).filter(inReach);
+    // Paused seats too (docs/mobile-number-sign-in.md MN12): they could be turned back on.
+    const targets = (await membershipRepository.findByUserAndTenant(targetUserId, request.tenantId!, { includePaused: true }))
+      .filter(inReach);
     if (targets.length === 0) return removeAgain(request, reply, targetUserId, inReach);
 
     // The caller must outrank EVERY seat removed (co-owners allowed; last owner refused below).

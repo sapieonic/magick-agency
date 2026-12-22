@@ -45,6 +45,9 @@ import {
 } from '../../../../src/api/routes/client-config.routes.js';
 import { registerRateLimit } from '../../../../src/api/middleware/rate-limit.middleware.js';
 
+/** Mobile number sign-in is off unless switched on (docs/mobile-number-sign-in.md MN9). */
+const PHONE_DEFAULTS = { enabled: false, calling_codes: ['91'] };
+
 const base = {
   DATABASE_URL: 'postgresql://u:p@localhost:5436/magick_agency',
   REDIS_URL: 'redis://localhost:6383/0',
@@ -65,7 +68,8 @@ async function serve(env: Record<string, string>) {
   const app = Fastify({ logger: false });
   // The probe's per-user cap is built on the limiter, as in `app.ts`.
   await registerRateLimit(app, null);
-  await app.register(clientConfigRoutes, { prefix: '/client-config', mobile: parse(env).mobile });
+  const { mobile, phoneSignIn } = parse(env);
+  await app.register(clientConfigRoutes, { prefix: '/client-config', mobile, phoneSignIn });
   await app.ready();
   return app;
 }
@@ -76,7 +80,7 @@ describe('GET /client-config', () => {
     try {
       const res = await app.inject({ method: 'GET', url: '/client-config' });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ mobile: { min_supported: '0.1.0', latest: '0.1.0' } });
+      expect(res.json()).toEqual({ mobile: { min_supported: '0.1.0', latest: '0.1.0' }, phone_sign_in: PHONE_DEFAULTS });
       // The plain `ip` bucket's default (`RATE_LIMIT_MAX`): a whole floor's phones read this
       // at start-up and in each pre-flight from one NAT (`rate-limit-defaults.ts`).
       expect(res.headers['x-ratelimit-limit']).toBe('2000');
@@ -102,7 +106,15 @@ describe('GET /client-config', () => {
           android: 'https://play.google.com/store/apps/details?id=com.magickagency.agent',
         },
       },
+      phone_sign_in: PHONE_DEFAULTS,
     });
+    await app.close();
+  });
+
+  it('says whether to offer mobile number sign-in, and nothing else of its settings (MN9)', async () => {
+    const app = await serve({ PHONE_SIGN_IN_ENABLED: 'true', PHONE_SIGN_IN_CALLING_CODES: '91,971' });
+    expect((await app.inject({ method: 'GET', url: '/client-config' })).json().phone_sign_in)
+      .toEqual({ enabled: true, calling_codes: ['91', '971'] });
     await app.close();
   });
 

@@ -7,6 +7,8 @@ import { createUserRateLimit } from '../middleware/rate-limit.middleware.js';
 
 export interface ClientConfigRouteOptions {
   mobile: AppConfig['mobile'];
+  /** Whether a mobile number may be used to sign in, and from which countries (MN9). */
+  phoneSignIn: Pick<AppConfig['phoneSignIn'], 'enabled' | 'callingCodes'>;
   /** The rate-limit window (`RATE_LIMIT_WINDOW`) the uplink probe's per-user cap counts in. */
   timeWindow?: string | number;
 }
@@ -18,8 +20,9 @@ export const UPLINK_PROBE_BODY_LIMIT = 65_536;
 export const UPLINK_PROBE_MAX_PER_WINDOW = 6;
 
 /**
- * `GET /client-config`: what a client must know before it can sign in, today the mobile
- * app's version gate (`ClientConfigResponse`).
+ * `GET /client-config`: what a client must know before it can sign in: the mobile app's version
+ * gate, and whether to offer mobile number sign-in (docs/mobile-number-sign-in.md MN9)
+ * (`ClientConfigResponse`).
  *
  * PUBLIC, deliberately: an app too old to sign in must still learn that it has to update.
  * No session hook, no tenant context, nothing per user or tenant in the answer, and
@@ -35,7 +38,7 @@ export const UPLINK_PROBE_MAX_PER_WINDOW = 6;
  * restart.
  */
 export async function clientConfigRoutes(app: FastifyInstance, opts: ClientConfigRouteOptions): Promise<void> {
-  const { mobile } = opts;
+  const { mobile, phoneSignIn } = opts;
   const storeUrls = {
     ...(mobile.iosStoreUrl ? { ios: mobile.iosStoreUrl } : {}),
     ...(mobile.androidStoreUrl ? { android: mobile.androidStoreUrl } : {}),
@@ -46,6 +49,7 @@ export async function clientConfigRoutes(app: FastifyInstance, opts: ClientConfi
       latest: mobile.latestVersion,
       ...(Object.keys(storeUrls).length > 0 ? { store_urls: storeUrls } : {}),
     },
+    phone_sign_in: { enabled: phoneSignIn.enabled, calling_codes: [...phoneSignIn.callingCodes] },
   };
 
   app.get('/', async (_request, reply) => reply.send(body));

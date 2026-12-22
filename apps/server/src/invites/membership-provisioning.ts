@@ -428,7 +428,7 @@ export async function addTenantMember(input: {
     const leftover = existingMemberships.rows.find((m) => m.account_id === contextAccountId);
     const membershipResult = leftover
       ? await client.query(
-        `UPDATE memberships SET status = 'active', role = $1 WHERE id = $2 RETURNING *`,
+        `UPDATE memberships SET status = 'active', role = $1, paused_at = NULL WHERE id = $2 RETURNING *`,
         [role, leftover.id],
       )
       : contextAccountId === null

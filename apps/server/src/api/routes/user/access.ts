@@ -18,6 +18,7 @@ import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { updateAccessSchema } from '../../validators/user.validator.js';
 import { parseOr400 } from '../helpers/parse-or-400.js';
 import { sendRefusal } from '../helpers/refusal.js';
+import { ROLE_NEEDS_EMAIL_MESSAGE } from '../helpers/phone-invite-refusal.js';
 import { closeAgencyStaffing } from '../helpers/close-agency-staffing.js';
 import { isUuid } from '../../../utils/uuid.js';
 import { selectMembership } from '../../../rbac/select-membership.js';
@@ -49,6 +50,7 @@ const MESSAGES: Record<MemberAccessErrorCode, string> = {
   outside_your_account: 'You can only change access to your own account.',
   account_not_found: 'One of these accounts is not in this organisation.',
   no_accounts: 'Pick at least one account. To take someone out of the organisation, use Remove.',
+  email_required: ROLE_NEEDS_EMAIL_MESSAGE,
   access_changed: "This person's access changed while you were editing it. Reload and try again.",
 };
 
@@ -237,6 +239,8 @@ export function registerUserAccessRoutes(app: FastifyInstance): void {
     if (!result.ok) {
       if (result.reason === 'owner') return refuse(reply, 403, 'owner_access_fixed');
       if (result.reason === 'not_member') return memberNotFound(reply);
+      // Judged under the write's lock, not by `judgeAccessChange`: it is about the person, not their seats.
+      if (result.reason === 'email_required') return refuse(reply, 409, 'email_required');
       return refuse(reply, 409, 'access_changed');
     }
 

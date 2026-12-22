@@ -116,6 +116,9 @@ const phoneSignInSchema = z.object({
   }
 });
 
+/** The block's defaults, for a process that never configures it (route tests). */
+export const PHONE_SIGN_IN_DEFAULTS = phoneSignInSchema.parse({});
+
 const superAdminSchema = z.object({
   jwtSecret: z.string().min(16, 'SUPER_ADMIN_JWT_SECRET must be at least 16 characters'),
 }).optional();

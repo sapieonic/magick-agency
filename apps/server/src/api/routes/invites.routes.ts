@@ -1,6 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { config } from '../../config/index.js';
-import { verifyIdToken } from '../../auth/firebase.js';
+import { verifyIdToken, type DecodedFirebaseToken } from '../../auth/firebase.js';
+import { provenPhoneNumber } from '../../auth/session-phone.js';
+import { afterPhoneBind, claimByNumber } from '../../auth/phone-sign-in.js';
+import { signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
@@ -18,6 +21,7 @@ import { membershipAdded } from '../../rbac/membership-changed.js';
 import { hashInviteToken, isInviteExpired } from '../../notifications/invite-token.js';
 import { inviteProductName } from '../../notifications/templates/invite-email.js';
 import { issueInvite } from '../../invites/invite-issuer.js';
+import { resendToNumber } from './user/phone.js';
 import { notifyInviterOfOtherAddressClaim } from '../../notifications/invite-claimed-other-address.js';
 import { claimInviteSchema, resendInviteSchema } from '../validators/invite.validator.js';
 import { platformAuditLogger } from '../../audit/platform/audit-logger.js';
@@ -80,6 +84,11 @@ const log = createChildLogger({ component: 'invite-routes' });
  * the claim accepts. For every role but `agent`, the identity claiming must carry
  * the invited address (`inviteRequiresMatchingAddress`, decision B25, SEC31); see the
  * claim route for why the line is there and why it is read off the membership.
+ *
+ * ── An invitation to a MOBILE NUMBER is the other way round ────────────────
+ * (docs/mobile-number-sign-in.md MN4, MN5.) Its link is passed on by hand, so the link is only a
+ * shortcut and the number is the key: the claim needs a sign-in that just proved the invited number
+ * ({@link claimNumberInvitation}), and the lookup shows no more of it than its last four digits.
  *
  * ── Why a claim can never provision anything ───────────────────────────────
  * `POST /auth/session` path 4 refuses an identity it does not recognise rather
@@ -262,6 +271,91 @@ async function claimNeedsInvitedAddress(
   return seatsRequireInvitedAddress([membership, ...seats].map((seat) => seat.role));
 }
 
+/** The 409 for an invitation that is no longer open, or whose seat is gone. */
+function refuseSpentInvite(
+  reply: FastifyReply,
+  invite: MembershipInviteRecord,
+  status: Exclude<InviteStatus, 'pending'>,
+): FastifyReply {
+  countClaim(status === 'claimed' ? 'already_claimed' : status);
+  return reply.code(409).send({
+    error: 'Conflict',
+    // Nothing was ever sent to a number, so there is no inbox to look in.
+    message: invite.email === null && status === 'revoked'
+      ? 'This invitation is no longer valid. Ask your supervisor for a new one.'
+      : INVITE_CONFLICT_MESSAGES[status],
+    status,
+  });
+}
+
+/** The 409 for a Firebase account that already belongs to somebody else here. */
+function refuseIdentityInUse(reply: FastifyReply, invite: MembershipInviteRecord): FastifyReply {
+  log.warn(
+    { inviteId: invite.id, tenantId: invite.tenant_id },
+    'Invite claim refused: that Firebase identity is already bound to another user',
+  );
+  countClaim('identity_in_use');
+  return reply.code(409).send({
+    error: 'Conflict',
+    message: invite.email === null
+      ? 'That sign-in already belongs to a different account here. Ask your supervisor for help.'
+      : 'That sign-in already belongs to a different account here. Sign in with it directly, '
+        + 'or ask for an invitation to be sent to that address.',
+    status: 'identity_in_use' satisfies InviteClaimRefusalStatus,
+  });
+}
+
+/**
+ * The claim of an invitation to a mobile number (docs/mobile-number-sign-in.md MN4, MN5).
+ *
+ * The sign-in must have just proved the invited number. Anything else (another number, or an email or
+ * Google sign-in, even one with this number linked to it) is 409 `phone_required`, writes nothing
+ * and leaves the invitation open for the right person. Then it is the same bind as accepting at
+ * `POST /auth/session` ({@link claimByNumber}): every open invitation to the number is taken. The
+ * sender is not told of "another address" (SEC32): no other number can get this far.
+ */
+async function claimNumberInvitation(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  invite: MembershipInviteRecord,
+  userId: string,
+  decoded: DecodedFirebaseToken,
+): Promise<FastifyReply> {
+  const invited = invite.phone_e164!;
+  if (provenPhoneNumber(decoded) !== invited) {
+    log.warn(
+      { tenantId: invite.tenant_id, inviteId: invite.id },
+      'Invite claim refused: the sign-in did not prove the invited mobile number',
+    );
+    countClaim('phone_required');
+    const last4 = signInNumberLast4(invited);
+    return reply.code(409).send({
+      error: 'Conflict',
+      message: `This invitation is for the mobile number ending ${last4}. Sign in with that number to accept it.`,
+      status: 'phone_required' satisfies InviteClaimRefusalStatus,
+      phone_last4: last4,
+    });
+  }
+
+  const result = await claimByNumber(decoded, invited, userId);
+  switch (result.status) {
+    case 'bound':
+      await afterPhoneBind(request, result);
+      return reply.send(await buildSessionPayload(result.user, result.user.id));
+    case 'ended':
+      countClaim('unauthorized');
+      return reply.code(401).send({ error: 'Unauthorized', code: result.refusal.code, message: result.refusal.message });
+    case 'identity_in_use':
+      return refuseIdentityInUse(reply, invite);
+    default: {
+      // It closed between the lookup and the bind (a new link, a removal, its time ran out).
+      const now = await membershipInviteRepository.findByTokenHash(invite.token_hash);
+      const status = now ? inviteStatus(now) : 'revoked';
+      return refuseSpentInvite(reply, invite, status === 'pending' ? 'revoked' : status);
+    }
+  }
+}
+
 export async function inviteRoutes(app: FastifyInstance): Promise<void> {
   /**
    * GET /invites/:token — what is this invitation? (PUBLIC)
@@ -373,6 +467,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       status: 'pending',
       invite: {
         email: invite.email,
+        phone_last4: invite.phone_e164 ? signInNumberLast4(invite.phone_e164) : null,
         role: invite.role,
         tenant_name: tenant?.name ?? null,
         // `display_name` only, never the address: naming a supervisor's email to
@@ -500,12 +595,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
 
     const status = inviteStatus(invite);
     if (status !== 'pending') {
-      countClaim(status === 'claimed' ? 'already_claimed' : status);
-      return reply.code(409).send({
-        error: 'Conflict',
-        message: INVITE_CONFLICT_MESSAGES[status],
-        status,
-      });
+      return refuseSpentInvite(reply, invite, status);
     }
 
     /**
@@ -553,14 +643,10 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
       invite.membership_id,
       invite.tenant_id,
     );
-    if (!membership) {
-      countClaim('revoked');
-      return reply.code(409).send({
-        error: 'Conflict',
-        message: INVITE_CONFLICT_MESSAGES.revoked,
-        status: 'revoked' satisfies InviteStatus,
-      });
-    }
+    if (!membership) return refuseSpentInvite(reply, invite, 'revoked');
+
+    // An invitation to a mobile number is claimed with the number, by its own rules.
+    if (invite.email === null) return claimNumberInvitation(request, reply, invite, membership.user_id, decoded);
 
     /**
      * The address rule for every role but `agent` (decision B25, SEC31), and it has
@@ -857,18 +943,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
        * its generic conflict message, which is a strictly better outcome than
        * the mask.
        */
-      log.warn(
-        { inviteId: invite.id, tenantId: invite.tenant_id },
-        'Invite claim refused: that Firebase identity is already bound to another user',
-      );
-      countClaim('identity_in_use');
-      return reply.code(409).send({
-        error: 'Conflict',
-        message:
-          'That sign-in already belongs to a different account here. Sign in with it directly, '
-          + 'or ask for an invitation to be sent to that address.',
-        status: 'identity_in_use' satisfies InviteClaimRefusalStatus,
-      });
+      return refuseIdentityInUse(reply, invite);
     }
 
     const user = claimed.user;
@@ -1007,9 +1082,11 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     const parsed = parseOr400(resendInviteSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
 
+    // A paused seat too: a new link to its person turns it back on (docs/mobile-number-sign-in.md MN13).
     const membership = await membershipRepository.findByIdInTenant(
       parsed.data.membership_id,
       request.tenantId!,
+      { includePaused: true },
     );
     if (!membership) {
       return reply.code(404).send({ error: 'Not Found', message: 'Membership not found' });
@@ -1077,6 +1154,9 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     if (!user) {
       return reply.code(404).send({ error: 'Not Found', message: 'Membership not found' });
     }
+
+    // Known by a mobile number (or by one since taken off them, MN14): a new link, nothing sent.
+    if (user.email === null) return resendToNumber(request, reply, membership);
 
     /**
      * The revoke rides inside `issueInvite`'s row write (see the route
@@ -1194,7 +1274,7 @@ function normaliseEmail(email: string | null | undefined): string {
  * empty address — which nothing should write, and which this must not trust to
  * stay true — would be claimable by any phone-auth identity.
  */
-function addressMatches(claimed: string | null | undefined, invited: string): boolean {
+function addressMatches(claimed: string | null | undefined, invited: string | null): boolean {
   const presented = normaliseEmail(claimed);
   return presented !== '' && presented === normaliseEmail(invited);
 }

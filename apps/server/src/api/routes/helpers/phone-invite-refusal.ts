@@ -1,0 +1,44 @@
+import type { FastifyReply } from 'fastify';
+import type { PhoneInviteErrorCode } from '@magick-agency/contracts/api/platform/team';
+import { sendRefusal } from './refusal.js';
+
+/**
+ * A role change refused for a person without an email address (MN3): the tenant's, a super admin's
+ * and an access save.
+ */
+export const ROLE_NEEDS_EMAIL_MESSAGE =
+  'This person signs in with a mobile number, so they can only be an agent. For any other role, invite them by email address.';
+
+/** Every refusal of an invitation to a mobile number (docs/mobile-number-sign-in.md), in one place. */
+const REFUSALS: Record<PhoneInviteErrorCode, { status: number; message: string }> = {
+  phone_sign_in_off: {
+    status: 409,
+    message: 'Inviting by mobile number is not switched on. Invite the person by email address.',
+  },
+  phone_agents_only: {
+    status: 400,
+    message: 'Only agents can be invited by mobile number. For any other role, invite the person by email address.',
+  },
+  phone_country_not_allowed: {
+    status: 400,
+    message: 'We cannot send a code to this country. Use a number from a listed country.',
+  },
+  phone_invite_limit: {
+    status: 429,
+    message: 'Your organisation has reached its limit of invitations to mobile numbers for one day. Try again tomorrow.',
+  },
+  phone_released: {
+    status: 409,
+    message: 'This mobile number is no longer linked to this person. Remove them and invite them again.',
+  },
+};
+
+/** `retryAfterSeconds`: on `phone_invite_limit`, when the next invitation may go out. */
+export function sendPhoneInviteRefusal(
+  reply: FastifyReply,
+  code: PhoneInviteErrorCode,
+  opts: { retryAfterSeconds?: number } = {},
+): FastifyReply {
+  const { status, message } = REFUSALS[code];
+  return sendRefusal<PhoneInviteErrorCode>(reply, status, code, message, opts);
+}

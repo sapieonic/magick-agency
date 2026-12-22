@@ -34,6 +34,8 @@ import { createAccountSchema } from '../../validators/account.validator.js';
 import type { CreateAccountErrorCode } from '@magick-agency/contracts/api/platform/auth';
 import { returnContactsOnUnstaff } from '../../../agency/assignment/unstaff.js';
 import { SYSTEM_AUDIT_ACTOR } from '../../../audit/platform/audit-actor.js';
+import { ROLE_NEEDS_EMAIL } from '@magick-agency/contracts/api/platform/team';
+import { ROLE_NEEDS_EMAIL_MESSAGE } from '../helpers/phone-invite-refusal.js';
 import { membershipAdded, membershipRevoked } from '../../../rbac/membership-changed.js';
 import { invalidateUserCacheForRevocation } from '../../../auth/session.middleware.js';
 
@@ -463,6 +465,9 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
           message: 'This member’s role changed while the request was in flight. Reload and try again.',
         });
       }
+      if (result.reason === 'email_required') {
+        return reply.code(409).send({ error: 'Conflict', code: ROLE_NEEDS_EMAIL, message: ROLE_NEEDS_EMAIL_MESSAGE });
+      }
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
 
@@ -525,7 +530,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     if (!tenant) {
       return reply.code(404).send({ error: 'Not Found', message: 'Tenant not found' });
     }
-    const target = await membershipRepository.findByIdInTenant(membershipId, tenantId);
+    const target = await membershipRepository.findByIdInTenant(membershipId, tenantId, { includePaused: true });
     if (!target) {
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
