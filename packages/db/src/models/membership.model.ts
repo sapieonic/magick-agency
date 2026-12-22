@@ -19,7 +19,7 @@ export interface MembershipRecord {
   status: 'active' | 'inactive' | 'revoked';
   /**
    * With `status = 'inactive'`: when the seat was paused because the person's mobile number went
-   * unused (docs/mobile-number-sign-in.md MN12, migration 0128). Means nothing on any other status.
+   * unused (docs/mobile-number-sign-in.md MN12). Means nothing on any other status.
    * Optional on the type because rows built by hand may not carry it.
    */
   paused_at?: Date | null;
