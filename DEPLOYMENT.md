@@ -970,7 +970,10 @@ switch last. Do it all on a staging Firebase project before production's.
 6. **iOS.** *Project settings → Cloud Messaging*: upload the team's APNs authentication key (`.p8`)
    with its key id and team id. Firebase proves the app with a silent push and falls back to a
    reCAPTCHA page when it cannot send one. This is Firebase's own copy: `PUSH_APNS_*` (8.7) does not
-   cover it.
+   cover it. Build the app with `GOOGLE_IOS_CLIENT_ID` set to this project's iOS OAuth client id, and
+   put its reversed form in `ios/Runner/Info.plist` (`CFBundleURLTypes`). With no client id the app
+   does not offer mobile number sign-in; with one whose scheme is not in `Info.plist`, or is another
+   project's, Firebase stops the app at "Send code".
 7. **App Check.** *App Check → Apps*: register the console, the Android app and the iOS app. Leave
    Authentication **unenforced**. The console sends a token only when it is built with
    `VITE_FIREBASE_APPCHECK_SITE_KEY` (6.3); sign in by SMS on staging with that key set before you

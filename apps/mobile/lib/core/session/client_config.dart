@@ -4,6 +4,7 @@ import 'package:agency_wire/agency_wire.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/providers.dart';
 import '../api/api_error.dart';
 import '../telemetry/log.dart';
 import 'session_api.dart';
@@ -48,7 +49,8 @@ class PhoneSignInOffer {
   int get hashCode => Object.hash(config, unreachable);
 }
 
-/// Watched by the screens that offer it. Start-up goes on without the config when the network is
+/// Watched by the screens that offer it; never offered by a build that cannot do it
+/// ([Env.canPhoneSignIn]). Start-up goes on without the config when the network is
 /// slow; an agent whose only sign-in is their number would then see no way in, so while a screen
 /// watches this it asks again until it is answered.
 class PhoneSignInOfferNotifier extends Notifier<PhoneSignInOffer> {
@@ -60,6 +62,7 @@ class PhoneSignInOfferNotifier extends Notifier<PhoneSignInOffer> {
   @override
   PhoneSignInOffer build() {
     ref.onDispose(() => _timer?.cancel());
+    if (!ref.watch(envProvider).canPhoneSignIn) return const PhoneSignInOffer(config: PhoneSignInConfig.off);
     final config = ref.watch(clientConfigProvider);
     if (config != null) return PhoneSignInOffer(config: config.phoneSignIn);
     unawaited(Future.microtask(_ask));

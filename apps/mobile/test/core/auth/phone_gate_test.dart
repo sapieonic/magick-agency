@@ -1,6 +1,7 @@
 import 'package:agency_wire/agency_wire.dart';
 import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
@@ -171,6 +172,24 @@ void main() {
   });
 
   group('whether it is offered (MN9)', () {
+    test('never on iOS with no client id: Firebase would stop the app', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      h.server.json('GET', '/client-config', clientConfigJson(phone: phoneOn()));
+      final c = h.container();
+      await startGate(c);
+      c.listen(phoneSignInOfferProvider, (_, _) {});
+      await settle();
+      expect(c.read(phoneSignInOfferProvider), const PhoneSignInOffer(config: PhoneSignInConfig.off));
+
+      h.env = testEnvIosClient;
+      final withId = h.container();
+      await startGate(withId);
+      withId.listen(phoneSignInOfferProvider, (_, _) {});
+      await settle();
+      expect(withId.read(phoneSignInOfferProvider).offered, isTrue);
+    });
+
     test('off when the server says off, and when it is too old to say', () async {
       for (final phone in [{'enabled': false, 'calling_codes': ['91']}, null]) {
         h.server.json('GET', '/client-config', clientConfigJson(phone: phone));

@@ -1991,8 +1991,13 @@ the wire are [`mobile-number-sign-in.md`](mobile-number-sign-in.md); this is the
    Xcode (it writes the `aps-environment` entitlement, which is left out of the repo: signing fails
    for a team without it), and upload the **APNs auth key** under Project settings › Cloud Messaging.
    Firebase proves the app with a silent push; the `remote-notification` background mode is in
-   `Info.plist`. Without a push it falls back to a web check, which returns through the reversed
-   client id URL scheme already there for Google sign-in.
+   `Info.plist`. Without a push it falls back to a web check, which returns through a URL scheme.
+   So phone sign-in on iOS needs **`GOOGLE_IOS_CLIENT_ID`** in the env file (it is empty in the
+   committed ones) and its reversed form in `Info.plist` (`CFBundleURLTypes`), both of the **same
+   Firebase project** as the other `FIREBASE_*` keys. Firebase looks for the scheme before it sends
+   anything and stops the app when it is not there. A build with no client id therefore never asks
+   Firebase and does not offer the option (`Env.canPhoneSignIn`). The app cannot see a client id that
+   does not match `Info.plist`: that one still stops the app at "Send code", so check the pair.
 4. Test without an SMS: Authentication › Sign-in method › Phone › *Phone numbers for testing*.
 5. `PHONE_SIGN_IN_ENABLED` on the server, last.
 

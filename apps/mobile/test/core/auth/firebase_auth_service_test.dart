@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
@@ -65,7 +66,7 @@ void main() {
     late void Function(FirebaseAuthException) failed;
     late void Function(String, int?) sent;
 
-    When<Future<void>> verifyPhoneNumber() => when(() => auth.verifyPhoneNumber(
+    Future<void> verifyCall() => auth.verifyPhoneNumber(
           phoneNumber: any(named: 'phoneNumber'),
           verificationCompleted: any(named: 'verificationCompleted'),
           verificationFailed: any(named: 'verificationFailed'),
@@ -73,7 +74,8 @@ void main() {
           codeAutoRetrievalTimeout: any(named: 'codeAutoRetrievalTimeout'),
           timeout: any(named: 'timeout'),
           forceResendingToken: any(named: 'forceResendingToken'),
-        ));
+        );
+    When<Future<void>> verifyPhoneNumber() => when(verifyCall);
 
     setUp(() => verifyPhoneNumber().thenAnswer((call) async {
           completed = call.namedArguments[#verificationCompleted] as void Function(PhoneAuthCredential);
@@ -129,6 +131,20 @@ void main() {
         service.verifyPhone('+919876544821'),
         emitsInOrder([emitsError(const AuthFailure('network-request-failed')), emitsDone]),
       );
+    });
+
+    test('iOS with no client id: Firebase, which would stop the app, is never asked', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await expectLater(
+        service.verifyPhone('+919876544821'),
+        emitsInOrder([emitsError(const AuthFailure(AuthFailure.notConfigured)), emitsDone]),
+      );
+      verifyNever(verifyCall);
+
+      FirebaseAuthService(auth, _Google(), testEnvIosClient).verifyPhone('+919876544821').listen((_) {});
+      await settle();
+      verify(verifyCall).called(1);
     });
 
     test('a country not switched on, and a project with no billing, are told apart from the provider being off', () {

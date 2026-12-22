@@ -37,6 +37,21 @@ const testEnv = Env(
   posthogHost: '',
 );
 
+/// [testEnv] with an iOS client id: what mobile number sign-in needs on iOS.
+const testEnvIosClient = Env(
+  flavor: 'test',
+  apiOrigin: 'https://agency.test',
+  firebaseApiKey: '',
+  firebaseProjectId: '',
+  firebaseAppIdAndroid: '',
+  firebaseAppIdIos: '',
+  firebaseMessagingSenderId: '',
+  googleIosClientId: '1-x.apps.googleusercontent.com',
+  googleServerClientId: '',
+  posthogKey: '',
+  posthogHost: '',
+);
+
 const testIdentity = ClientIdentity(version: '1.4.0', build: '42', platform: 'android', osVersion: '14', model: 'Pixel 8');
 
 http.Response jsonResponse(Object? body, {int status = 200}) =>
@@ -203,8 +218,10 @@ class Harness {
   /// The app's identity (a test may make its version unreadable).
   ClientIdentity identity = testIdentity;
 
+  Env env = testEnv;
+
   List<Override> get overrides => [
-        envProvider.overrideWithValue(testEnv),
+        envProvider.overrideWithValue(env),
         clientIdentityProvider.overrideWithValue(identity),
         idTokenSourceProvider.overrideWithValue(auth),
         httpClientProvider.overrideWithValue(server.client),

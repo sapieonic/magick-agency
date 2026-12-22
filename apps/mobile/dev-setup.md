@@ -212,7 +212,7 @@ cp env/dev.json env/dev.local.json
 | `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_MESSAGING_SENDER_ID` | The **same Firebase project** as the server's `FIREBASE_PROJECT_ID` and the console's `VITE_FIREBASE_*` |
 | `FIREBASE_APP_ID_ANDROID`, `FIREBASE_APP_ID_IOS` | Register an Android app (`com.magickagency.agent.dev`) and an iOS app (`com.magickagency.agent`) in that project, then copy each App ID |
 | `GOOGLE_SERVER_CLIENT_ID` | The project's **Web** OAuth client id (Firebase › Authentication › Google › Web SDK configuration). Google sign-in on Android needs it |
-| `GOOGLE_IOS_CLIENT_ID` | The iOS OAuth client id. Google sign-in on iOS also needs its reversed form as a URL scheme in `ios/Runner/Info.plist` (`CFBundleURLTypes`). The committed scheme is this repo's Firebase project's; with another project, replace it with yours |
+| `GOOGLE_IOS_CLIENT_ID` | The iOS OAuth client id. Google sign-in and mobile number sign-in on iOS need it (without it the app does not offer the mobile number), and also its reversed form as a URL scheme in `ios/Runner/Info.plist` (`CFBundleURLTypes`). The committed scheme is this repo's Firebase project's; with another project, replace it with yours: Firebase stops the app at "Send code" when the two do not match |
 | `POSTHOG_KEY`, `POSTHOG_HOST` | Optional. A PostHog project key turns telemetry on (failures and call events, `docs/mobile.md` "Logs and telemetry"); empty means none. The host defaults to PostHog's US cloud |
 | `APP_CHECK` | Leave `false` in development (`docs/mobile.md` "Mobile number sign-in") |
 

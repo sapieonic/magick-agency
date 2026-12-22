@@ -69,6 +69,11 @@ class Env {
   /// out instead (`UnconfiguredAuthService`).
   bool get hasFirebase => firebaseApiKey.isNotEmpty && firebaseProjectId.isNotEmpty && firebaseAppId.isNotEmpty;
 
+  /// Whether this build can sign in with a mobile number. On iOS Firebase returns from its web check
+  /// through the reversed client id's URL scheme; with no client id it looks for one `Info.plist`
+  /// does not have and stops the app (`fatalError`), so it must never be asked.
+  bool get canPhoneSignIn => defaultTargetPlatform != TargetPlatform.iOS || googleIosClientId.isNotEmpty;
+
   /// This config with Firebase taken out: what the app runs on when
   /// initialising Firebase failed at start-up.
   Env withoutFirebase() => Env(

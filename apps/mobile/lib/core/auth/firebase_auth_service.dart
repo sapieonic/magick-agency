@@ -143,6 +143,10 @@ class FirebaseAuthService implements AuthService {
 
   @override
   Stream<PhoneAuthEvent> verifyPhone(String e164, {int? resendToken}) {
+    if (!_env.canPhoneSignIn) {
+      _log.warn('Sending a code refused: this iOS build has no GOOGLE_IOS_CLIENT_ID');
+      return Stream.error(const AuthFailure(AuthFailure.notConfigured));
+    }
     late final StreamController<PhoneAuthEvent> events;
     void add(PhoneAuthEvent event) {
       if (!events.isClosed) events.add(event);
