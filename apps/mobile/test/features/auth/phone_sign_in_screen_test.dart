@@ -79,6 +79,11 @@ void main() {
         await askForCode(tester, typed);
         expect(find.descendant(of: numberField, matching: find.text(said)), findsOneWidget, reason: typed);
         expect(tester.getTopLeft(find.text('Send code')), button, reason: 'the button does not move');
+        expect(
+          tester.getBottomLeft(find.text(said)).dy,
+          lessThanOrEqualTo(tester.getTopLeft(find.widgetWithText(FilledButton, 'Send code')).dy),
+          reason: 'both lines of it are above the button',
+        );
         expect(focused(tester, numberField), isTrue);
       }
       expect(h.auth.codeRequests, isEmpty);
