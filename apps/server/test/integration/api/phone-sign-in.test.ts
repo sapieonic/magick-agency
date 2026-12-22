@@ -201,7 +201,7 @@ describe('POST /auth/session with a number nobody has signed in with (MN6)', () 
   it('takes no name and no picture from the Firebase account: they may be a former holder\'s (MN18)', async () => {
     const person = await insertPhonePerson();
     await insertPhoneSeat(person, tenant.id);
-    const token = phoneToken(person.phone_e164, undefined, { name: 'Old Owner', picture: 'https://example.com/old.jpg' });
+    const token = phoneToken(person.phone_e164, undefined, { name: 'Old Owner', picture: 'https://lh3.googleusercontent.com/a/old' });
     expect((await accept(token)).json().user).toMatchObject({ display_name: 'Ravi Kumar', avatar_url: null });
   });
 
