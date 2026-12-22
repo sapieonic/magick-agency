@@ -651,6 +651,10 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   re-check under the user's lock (AX13), `GET /invites/:token`'s `requires_matching_address` and
   the console's invite panel ("They have to accept it signed in as this exact address"); the join
   pages already show "Use the address this invitation was sent to" whenever that flag is set.
+  An agent's invitation to a mobile number is stricter: only a sign-in that just proved that very
+  number claims it, and a person without an email address can be given no other role
+  (`docs/mobile-number-sign-in.md` MN3–MN5; the pause of unused numbers is MN12, a number that
+  changed hands MN14).
   Amends B25. Where: `packages/contracts/src/rbac.ts` (`inviteRequiresMatchingAddress`),
   `apps/server/src/api/routes/invites.routes.ts`, `apps/console/src/pages/team/inviteForm.tsx`.
 - **SEC32. The sender of an agent's invitation is told when it is accepted on another address.**

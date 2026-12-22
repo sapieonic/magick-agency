@@ -1096,6 +1096,8 @@ three apps, the tests and CI) were fixed:
   invite's pending identity (`POST /auth/session`) without the claim's check (TA17 covers the
   token claim only). Their membership was made active when they were invited, so they read like
   any member of a held organisation and can change nothing: the gate refuses every write.
+  Someone who accepts an invitation to their mobile number at the same route is the same case
+  (`docs/mobile-number-sign-in.md` MN6); the claim of its link is refused.
 - The console's read-only raw fetches (exports, recordings) do not report the header; the next
   `apiFetch` does.
 - The agent app knows of a live session from its last session read (at most five minutes old on

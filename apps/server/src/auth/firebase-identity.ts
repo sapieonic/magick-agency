@@ -188,6 +188,8 @@ export interface AdoptIdentityOptions {
    * by-address reuse paths permanently. That is the correct answer to
    * "who is this row?" and the wrong one for onboarding convenience; the
    * remedy is a support-side merge, not a weaker predicate.
+   * (An invitation to a mobile number binds without this option, `phone-sign-in.ts`: its row
+   * has no address, and none is ever written to it.)
    *
    * ── It adopts a VERIFIED address only, and the unverified case is FLAGGED ─
    * The claim accepts an unverified Firebase email on purpose (see the route),
