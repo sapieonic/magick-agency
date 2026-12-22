@@ -4,15 +4,21 @@ import 'auth_service.dart';
 
 /// Where a Firebase failure is being explained: the wording of a few codes
 /// depends on what the person was doing.
-enum AuthAction { signIn, passwordReset, invite, phone }
+///
+/// [phoneSend] and [phoneCode] are the two steps of a mobile number: asking for a code, checking it.
+enum AuthAction { signIn, passwordReset, invite, phoneSend, phoneCode }
 
 /// A Firebase failure as a sentence for the agent, in the console's words
 /// (`agencyInviteJoinCopy.credentialMessage`, the sign-in and reset pages).
 /// Firebase's own messages are written for developers, so they are never
 /// shown; an unrecognised code gets a plain retry line.
 String authErrorMessage(AuthFailure failure, {AuthAction action = AuthAction.signIn}) {
-  final phone = action == AuthAction.phone ? _phoneMessage(failure.code) : null;
-  if (phone != null) return phone;
+  if (action == AuthAction.phoneSend || action == AuthAction.phoneCode) {
+    return _phoneMessage(failure.code) ??
+        (action == AuthAction.phoneSend
+            ? 'We could not send the code. Check your internet and try again.'
+            : 'We could not check the code. Check your internet and try again.');
+  }
   switch (failure.code) {
     case 'wrong-password':
     case 'invalid-credential':
@@ -68,22 +74,35 @@ bool phoneCodeRefused(AuthFailure failure) =>
       _ => false,
     };
 
+const _notAvailable = 'We cannot send a code to this number right now. Tell your supervisor, or sign in another way.';
+
 /// Firebase's refusals of a mobile number, of sending a code and of a code, each with what to do
-/// next; null for a code that is not about these. Firebase says `region-not-enabled` as
-/// `operation-not-allowed` (firebase_auth_service.dart, `authFailureCode`).
+/// next, in the console's words (`components/auth/phone/phoneAuthErrors.ts`); null for a code that
+/// is not about these. Firebase says `region-not-enabled` as `operation-not-allowed`
+/// (firebase_auth_service.dart, `authFailureCode`).
 String? _phoneMessage(String code) => switch (code) {
-      'invalid-phone-number' || 'missing-phone-number' => SignInNumberError.invalid.message,
+      'invalid-phone-number' => SignInNumberError.invalid.message,
+      'missing-phone-number' => SignInNumberError.empty.message,
+      // The console cannot tell this one from the provider being off.
       AuthFailure.regionNotEnabled => SignInNumberError.countryNotAllowed.message,
-      'too-many-requests' => 'Too many tries. Wait for some time and try again, or ask your supervisor.',
-      'quota-exceeded' || AuthFailure.smsUnavailable => 'We cannot send codes right now. Try again later, or ask your supervisor.',
-      'invalid-verification-code' || 'missing-verification-code' || 'invalid-credential' =>
-        'That code is not right. Check the SMS and enter it again.',
+      'too-many-requests' => 'Too many tries. Wait for some time, then try again.',
+      'quota-exceeded' => 'We cannot send more codes right now. Try again later, or tell your supervisor.',
+      'operation-not-allowed' ||
+      'admin-restricted-operation' ||
+      'app-not-authorized' ||
+      AuthFailure.smsUnavailable ||
+      AuthFailure.notConfigured =>
+        _notAvailable,
+      'invalid-verification-code' ||
+      'invalid-credential' =>
+        'This code is not right. Check the SMS and enter it again.',
+      'missing-verification-code' => 'Enter the 6-digit code from the SMS.',
       'session-expired' ||
       'code-expired' ||
       'invalid-verification-id' ||
       'missing-verification-id' =>
-        'This code has expired. Tap “Send again” to get a new one.',
-      'app-not-authorized' ||
+        'This code has expired. Send a new one.',
+      // The console says "reload this page"; the app has none.
       'app-not-verified' ||
       'invalid-app-credential' ||
       'missing-app-credential' ||
@@ -96,11 +115,13 @@ String? _phoneMessage(String code) => switch (code) {
       'missing-recaptcha-token' ||
       'web-internal-error' ||
       'firebase-app-check-token-is-invalid' =>
-        'This app could not be checked, so no code was sent. Update the app, or ask your supervisor.',
+        'A security check failed, so no code was sent. Try again. If it fails again, update the app or tell your '
+            'supervisor.',
       'web-context-cancelled' || 'web-context-canceled' || 'web-context-already-presented' =>
         'The check was closed before it finished. Try again.',
-      'web-network-request-failed' => 'We could not reach the network. Check your connection and try again.',
-      'operation-not-allowed' || 'admin-restricted-operation' =>
-        'Signing in with a mobile number is not available right now. Ask your supervisor.',
+      'network-request-failed' ||
+      'web-network-request-failed' =>
+        'We could not connect. Check your internet and try again.',
+      'user-disabled' => 'This number can no longer sign in. Ask your supervisor for help.',
       _ => null,
     };

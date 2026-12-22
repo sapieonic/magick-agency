@@ -20,7 +20,7 @@ abstract final class PhoneCopy {
   static const change = 'Change';
   static const signIn = 'Sign in';
   static const signingIn = 'Signing in…';
-  static const codeMissing = 'Enter all 6 digits of the code.';
+  static const codeMissing = 'Enter the 6-digit code from the SMS.';
   static const sendAgain = 'Send again';
   static String sendAgainIn(int seconds) => 'Send again in $seconds s';
   static const newCodeSent = 'We sent a new code.';
@@ -41,6 +41,10 @@ abstract final class PhoneCopy {
 
   /// The server no longer takes the sign-in the invitation was to be accepted with.
   static const provedTooLongAgo = 'Your sign-in has expired. Enter your number again to get a new code.';
+
+  /// On an invitation, to somebody already signed in with a number of that ending.
+  static String signedInAs(String e164) => 'You are signed in with ${number(e164)}.';
+  static const acceptInvitation = 'Accept invitation';
 
   static const inviteTitle = 'You have an invitation';
   static String inviteTitleMany(int n) => 'You have $n invitations';
@@ -70,10 +74,10 @@ abstract final class PhoneCopy {
   /// No reason is given: the server does not say which one it was.
   static const pausedBody =
       'Ask your supervisor to turn it back on. Then tap “Check again”.';
-  static const unknownTitle = 'We don’t recognise that number';
-  static const unknownBody =
-      'This number is not in any organisation yet. Check that it is the number your supervisor invited. If it is, ask '
-      'your supervisor to send the invitation again. Then tap “Check again”.';
+  static const unknownTitle = 'This number is not invited';
+  static String unknownBody(String e164) =>
+      'Nobody has invited ${number(e164)} yet. If your supervisor invited another number, use that one. If not, ask '
+      'them to invite this number. Then tap “Check again”.';
 
   static const checkAgain = 'Check again';
   static const checking = 'Checking…';

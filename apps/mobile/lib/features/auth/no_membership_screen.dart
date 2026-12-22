@@ -34,7 +34,8 @@ class _NoMembershipScreenState extends ConsumerState<NoMembershipScreen> {
     final email = gate is GateNoMembership ? gate.email : null;
     final phone = gate is GateNoMembership ? gate.phone : null;
     if (phone != null) {
-      return PhoneWaitScreen(title: PhoneCopy.unknownTitle, body: PhoneCopy.unknownBody, phone: phone);
+      // The body names the number, so it is not said again under it.
+      return PhoneWaitScreen(title: PhoneCopy.unknownTitle, body: PhoneCopy.unknownBody(phone), phone: null);
     }
     final body = Theme.of(context).textTheme.bodyMedium!.copyWith(color: context.tokens.textSecondary);
     return AuthLayout(

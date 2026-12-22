@@ -43,26 +43,41 @@ void main() {
 
   group('a mobile number (docs/mobile-number-sign-in.md): what happened and what to do next', () {
     const again = 'That did not work. Try again.';
+    const notAvailable = 'We cannot send a code to this number right now. Tell your supervisor, or sign in another way.';
+    const notTheApp = 'A security check failed, so no code was sent. Try again. If it fails again, update the app or tell '
+        'your supervisor.';
+    // The console's sentences (phoneAuthErrors.ts), but for the region, the closed check, and
+    // "update the app" where it says "reload this page".
     final said = {
       'invalid-phone-number': 'This is not a valid mobile number. Check it and try again.',
-      'too-many-requests': 'Too many tries. Wait for some time and try again, or ask your supervisor.',
-      'quota-exceeded': 'We cannot send codes right now. Try again later, or ask your supervisor.',
-      AuthFailure.smsUnavailable: 'We cannot send codes right now. Try again later, or ask your supervisor.',
+      'missing-phone-number': 'Enter a mobile number.',
+      'too-many-requests': 'Too many tries. Wait for some time, then try again.',
+      'quota-exceeded': 'We cannot send more codes right now. Try again later, or tell your supervisor.',
+      AuthFailure.smsUnavailable: notAvailable,
       AuthFailure.regionNotEnabled: 'We cannot send a code to numbers in this country. Use another number.',
-      'operation-not-allowed': 'Signing in with a mobile number is not available right now. Ask your supervisor.',
-      'invalid-verification-code': 'That code is not right. Check the SMS and enter it again.',
-      'session-expired': 'This code has expired. Tap “Send again” to get a new one.',
-      'invalid-verification-id': 'This code has expired. Tap “Send again” to get a new one.',
-      'app-not-authorized': 'This app could not be checked, so no code was sent. Update the app, or ask your supervisor.',
-      'missing-client-identifier':
-          'This app could not be checked, so no code was sent. Update the app, or ask your supervisor.',
-      'captcha-check-failed': 'This app could not be checked, so no code was sent. Update the app, or ask your supervisor.',
+      AuthFailure.notConfigured: notAvailable,
+      'operation-not-allowed': notAvailable,
+      'app-not-authorized': notAvailable,
+      'invalid-verification-code': 'This code is not right. Check the SMS and enter it again.',
+      'missing-verification-code': 'Enter the 6-digit code from the SMS.',
+      'session-expired': 'This code has expired. Send a new one.',
+      'invalid-verification-id': 'This code has expired. Send a new one.',
+      'missing-client-identifier': notTheApp,
+      'captcha-check-failed': notTheApp,
       'web-context-cancelled': 'The check was closed before it finished. Try again.',
-      'network-request-failed': 'We could not reach the network. Check your connection and try again.',
-      'user-disabled': 'This account has been switched off. Ask your supervisor.',
-      'internal-error': again,
+      'network-request-failed': 'We could not connect. Check your internet and try again.',
+      'user-disabled': 'This number can no longer sign in. Ask your supervisor for help.',
     };
-    said.forEach((code, words) => test(code, () => expect(msg(code, AuthAction.phone), words)));
+    said.forEach((code, words) => test(code, () {
+          for (final step in [AuthAction.phoneSend, AuthAction.phoneCode]) {
+            expect(msg(code, step), words);
+          }
+        }));
+
+    test('anything else says which step failed', () {
+      expect(msg('internal-error', AuthAction.phoneSend), 'We could not send the code. Check your internet and try again.');
+      expect(msg('internal-error', AuthAction.phoneCode), 'We could not check the code. Check your internet and try again.');
+    });
 
     test('only a code that is no more use lets the agent send another at once', () {
       expect([for (final c in said.keys) if (phoneCodeExpired(AuthFailure(c))) c], ['session-expired', 'invalid-verification-id']);
@@ -71,7 +86,7 @@ void main() {
     test('only a code that was refused has to be typed again', () {
       expect(
         [for (final c in said.keys) if (phoneCodeRefused(AuthFailure(c))) c],
-        ['invalid-verification-code', 'session-expired', 'invalid-verification-id'],
+        ['invalid-verification-code', 'missing-verification-code', 'session-expired', 'invalid-verification-id'],
       );
     });
 

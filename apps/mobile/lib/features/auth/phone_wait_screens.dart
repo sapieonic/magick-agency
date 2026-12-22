@@ -15,7 +15,7 @@ class PhoneWaitScreen extends ConsumerStatefulWidget {
   final String title;
   final String body;
 
-  /// The number they signed in with, E.164.
+  /// The number they signed in with, E.164; null when [body] says it.
   final String? phone;
 
   @override

@@ -1966,14 +1966,15 @@ the wire are [`mobile-number-sign-in.md`](mobile-number-sign-in.md); this is the
   before a code is asked for (MN5). The code step fills itself in from the SMS where the phone can,
   sends at the sixth digit, and offers "Send again" after 30 s.
 - **Firebase** is behind `AuthService.verifyPhone` (a stream: the code was sent, or Android proved
-  the number by itself) and `signInWithPhone`. Every refusal has its own words in `auth_copy.dart`.
+  the number by itself) and `signInWithPhone`. Every refusal has its own words in `auth_copy.dart`,
+  the console's (`phoneAuthErrors.ts`) but for what only one of them can say.
   A send with no answer is given up with "This is taking too long".
 - **Leaving the app to read the SMS.** The number and Firebase's verification id are kept in the
   app's preferences for ten minutes, so an app that Android stopped in between opens on the code step again.
   They go on sign-in, on a claim and on sign-out. The code itself is never kept.
 - **After the code** the gate picks the screen: the accounts, "You have an invitation" (Accept / Not
-  now, MN6), "Your invitation has expired", "Your access is paused" (MN12), or "We don't recognise
-  that number". "Check again" uses the same sign-in and sends no new SMS. If the server cannot be
+  now, MN6), "Your invitation has expired", "Your access is paused" (MN12), or "This number is not
+  invited". "Check again" uses the same sign-in and sends no new SMS. If the server cannot be
   reached after a code was accepted, the splash keeps trying; the agent does not need a new code.
 - **No email address.** `User.email` is null for these people (MN2). Me shows the person their own
   number in full and says no emails are sent (MN15); elsewhere a person is named by `personLabel`.

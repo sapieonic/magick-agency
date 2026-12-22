@@ -95,7 +95,7 @@ void main() {
     for (final (name, title, answer) in [
       ('expired', 'Your invitation has expired', () => refuse('invite_expired')),
       ('paused', 'Your access is paused', () => letIn(paused: true)),
-      ('not known', 'We don’t recognise that number', () => refuse('no_membership')),
+      ('not known', 'This number is not invited', () => refuse('no_membership')),
     ]) {
       testWidgets('$name: Check again opens the app once it is put right, with no new code', (tester) async {
         answer();
@@ -103,7 +103,7 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text(title), findsOneWidget);
         expect(find.textContaining('supervisor'), findsOneWidget);
-        expect(find.text('You signed in with $shownNumber.'), findsOneWidget);
+        expect(find.textContaining(shownNumber), findsOneWidget);
         await tapVisible(tester, find.text('Check again'));
         await tester.pumpAndSettle();
         expect(find.text('Nothing has changed yet. Ask your supervisor, then check again.'), findsOneWidget);

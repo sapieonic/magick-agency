@@ -78,7 +78,7 @@ void main() {
     await open(tester);
     await askForCode(tester);
     await enterCode(tester, '999999');
-    expect(find.text('That code is not right. Check the SMS and enter it again.'), findsOneWidget);
+    expect(find.text('This code is not right. Check the SMS and enter it again.'), findsOneWidget);
     expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
     await enterCode(tester);
     expect(find.text('at /home'), findsOneWidget);

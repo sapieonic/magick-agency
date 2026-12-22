@@ -120,7 +120,7 @@ void main() {
       await openPhoneApp(tester, h);
       h.auth.failNext('too-many-requests');
       await askForCode(tester);
-      expect(find.text('Too many tries. Wait for some time and try again, or ask your supervisor.'), findsOneWidget);
+      expect(find.text('Too many tries. Wait for some time, then try again.'), findsOneWidget);
       expect(find.text('Send code'), findsOneWidget);
     });
 
@@ -172,11 +172,11 @@ void main() {
       await tester.enterText(codeField, '123');
       await tapVisible(tester, find.widgetWithText(FilledButton, 'Sign in'));
       await tester.pumpAndSettle();
-      expect(find.text('Enter all 6 digits of the code.'), findsOneWidget);
+      expect(find.text('Enter the 6-digit code from the SMS.'), findsOneWidget);
       await tester.enterText(codeField, '999999');
       await tester.pumpAndSettle();
       expect(
-        find.descendant(of: codeField, matching: find.text('That code is not right. Check the SMS and enter it again.')),
+        find.descendant(of: codeField, matching: find.text('This code is not right. Check the SMS and enter it again.')),
         findsOneWidget,
       );
       expect(textIn(tester, codeField), isEmpty);
@@ -191,8 +191,8 @@ void main() {
       await openPhoneApp(tester, h);
       await askForCode(tester);
       for (final (failure, said) in [
-        ('network-request-failed', 'We could not reach the network. Check your connection and try again.'),
-        ('too-many-requests', 'Too many tries. Wait for some time and try again, or ask your supervisor.'),
+        ('network-request-failed', 'We could not connect. Check your internet and try again.'),
+        ('too-many-requests', 'Too many tries. Wait for some time, then try again.'),
       ]) {
         h.auth.failNext(failure);
         if (textIn(tester, codeField).isEmpty) {
@@ -256,7 +256,7 @@ void main() {
       h.auth.failNext('session-expired');
       await tester.enterText(codeField, '123456');
       await tester.pumpAndSettle();
-      expect(find.text('This code has expired. Tap “Send again” to get a new one.'), findsOneWidget);
+      expect(find.text('This code has expired. Send a new one.'), findsOneWidget);
       expect(textIn(tester, codeField), isEmpty);
       await tapVisible(tester, find.text('Send again'));
       await tester.pumpAndSettle();

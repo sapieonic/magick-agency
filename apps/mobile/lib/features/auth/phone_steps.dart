@@ -159,7 +159,7 @@ class _PhoneStepsState extends ConsumerState<PhoneSteps> {
           },
           onError: (Object e) {
             _slow?.cancel();
-            _stop(_messageFor(e));
+            _stop(_messageFor(e, AuthAction.phoneSend));
           },
         );
   }
@@ -233,7 +233,7 @@ class _PhoneStepsState extends ConsumerState<PhoneSteps> {
       _expired = e is AuthFailure && phoneCodeExpired(e);
       // A code that still works is kept: the agent only taps the button again.
       if (e is! AuthFailure || phoneCodeRefused(e)) _code.clear();
-      _stop(_messageFor(e));
+      _stop(_messageFor(e, AuthAction.phoneCode));
       if (_sent != null) _codeFocus.requestFocus();
     }
   }
@@ -258,8 +258,8 @@ class _PhoneStepsState extends ConsumerState<PhoneSteps> {
     _focusNext(_numberFocus);
   }
 
-  static String _messageFor(Object e) => switch (e) {
-        AuthFailure() => authErrorMessage(e, action: AuthAction.phone),
+  static String _messageFor(Object e, AuthAction action) => switch (e) {
+        AuthFailure() => authErrorMessage(e, action: action),
         ApiError() => e.userMessage,
         _ => 'That did not work. Try again.',
       };
