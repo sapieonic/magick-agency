@@ -3481,33 +3481,34 @@ Files: `main.dart`, `app/app.dart`, `app/providers.dart`, `app/router.dart`, `ap
 | `apps/mobile/test/app/splash_screen_test.dart` | ~2 |
 | `apps/mobile/test/app/theme_errors_test.dart` (a field's error and counter, and the time picker's under `errorTextAsDanger`, in `danger`, every palette and theme) | 6 |
 | `apps/mobile/test/app/colour_literals_test.dart` (the matcher both ways; no colour literal in `lib/` outside the theme but the Google "G") | 3 |
-| `apps/mobile/test/core/foundation_test.dart` | ~20 |
+| `apps/mobile/test/core/foundation_test.dart` (with the gate's redirects for a number sign-in, and App Check never stopping the start) | 23 |
 
 ### `apps/mobile/lib/core/` (`api/`, `auth/`, `flags/`, `session/`, `telemetry/`, `env.dart`)
 
 The API client and its typed errors, the app gate (version check → Firebase user → session →
-accounts → ready), Firebase and Google auth behind `AuthService`, account choice and phone-only
+accounts → ready), Firebase, Google and mobile number auth behind `AuthService` (`verifyPhone`, `signInWithPhone`; `mobile.md` "Mobile number sign-in"), the read of `/client-config` and whether number sign-in is offered (`session/client_config.dart`, MN9), account choice and phone-only
 preferences, build-time config, the masked in-memory log, and telemetry: PostHog behind
 `TelemetrySink`, the log's warnings and errors forwarded masked and capped, the call events with the
 phone's own audio counts, and the gate's identity (`mobile.md`, "Telemetry"); the client-exposed feature
 flags per workspace (`flags/feature_flags.dart`), failing closed, which gate a surface, never the
 station core (a failed read is read again on return to the app).
 
-Files: `env.dart`, `api/api_client.dart`, `api/api_error.dart`, `api/client_identity.dart`, `auth/app_gate.dart`, `auth/auth_copy.dart`, `auth/auth_providers.dart`, `auth/auth_service.dart`, `auth/fake_auth_service.dart`, `auth/firebase_auth_service.dart`, `auth/firebase_token_source.dart`, `flags/feature_flags.dart`, `session/account_choice.dart`, `session/local_preferences.dart`, `session/session_api.dart`, `session/session_store.dart`, `telemetry/call_telemetry.dart`, `telemetry/floor_assist_telemetry.dart` (`FloorAssistTelemetry`: the Need help and message events, once per `raised_at`, LF39 (c)), `telemetry/gate_telemetry.dart`, `telemetry/log.dart`, `telemetry/posthog_sink.dart`, `telemetry/telemetry.dart`
+Files: `env.dart`, `api/api_client.dart`, `api/api_error.dart`, `api/client_identity.dart`, `auth/app_gate.dart`, `auth/auth_copy.dart`, `auth/auth_providers.dart`, `auth/auth_service.dart`, `auth/fake_auth_service.dart`, `auth/firebase_auth_service.dart`, `auth/firebase_token_source.dart`, `flags/feature_flags.dart`, `session/account_choice.dart`, `session/client_config.dart`, `session/local_preferences.dart`, `session/session_api.dart`, `session/session_store.dart`, `telemetry/call_telemetry.dart`, `telemetry/floor_assist_telemetry.dart` (`FloorAssistTelemetry`: the Need help and message events, once per `raised_at`, LF39 (c)), `telemetry/gate_telemetry.dart`, `telemetry/log.dart`, `telemetry/posthog_sink.dart`, `telemetry/telemetry.dart`
 
 | Test file | Cases |
 |---|---|
 | `apps/mobile/test/core/api/api_client_test.dart` | ~14 |
-| `apps/mobile/test/core/auth/app_gate_test.dart` | ~51 |
-| `apps/mobile/test/core/auth/auth_copy_test.dart` | ~5 |
-| `apps/mobile/test/core/auth/firebase_auth_service_test.dart` | ~4 |
+| `apps/mobile/test/core/auth/app_gate_test.dart` | 54 |
+| `apps/mobile/test/core/auth/phone_gate_test.dart` (a proven number at the gate: signed in, invitations accepted or not, expired, paused, unknown, an unreachable server tried again with the same proof, the code step kept and forgotten; the number never in telemetry or the log, MN11) | 12 |
+| `apps/mobile/test/core/auth/auth_copy_test.dart` (with plain words for each phone refusal) | 23 |
+| `apps/mobile/test/core/auth/firebase_auth_service_test.dart` (with the phone verification stream: code sent, resend token, Android's automatic proof, failures) | 13 |
 | `apps/mobile/test/core/auth/firebase_token_source_test.dart` | ~4 |
 | `apps/mobile/test/core/flags/feature_flags_test.dart` | ~5 |
 | `apps/mobile/test/core/session/account_choice_test.dart` | ~8 |
 | `apps/mobile/test/core/session/local_preferences_test.dart` | ~1 |
 | `apps/mobile/test/core/session/session_api_test.dart` | ~6 |
 | `apps/mobile/test/core/telemetry/call_telemetry_test.dart` (each inbound offer's own funnel, a re-offer after a requeue, a let-go copy's `retired` end) | ~15 |
-| `apps/mobile/test/core/telemetry/gate_telemetry_test.dart` | ~3 |
+| `apps/mobile/test/core/telemetry/gate_telemetry_test.dart` | 4 |
 | `apps/mobile/test/core/telemetry/posthog_sink_test.dart` | ~4 |
 | `apps/mobile/test/core/telemetry/softphone_dial_events_test.dart` (with `entry` and `surface`) | ~7 |
 | `apps/mobile/test/core/telemetry/station_call_events_test.dart` | ~3 |
@@ -3688,17 +3689,24 @@ Sign-in, email verification, no-membership and update-required screens; the invi
 controller; the account picker and switcher; the campaign list (per workspace); the Me tab and
 email preferences (per workspace).
 
-Files: `auth/auth_widgets.dart`, `auth/no_membership_screen.dart`, `auth/sign_in_screen.dart`, `auth/update_required_screen.dart`, `auth/verify_email_screen.dart`, `join/invite_controller.dart`, `join/invite_copy.dart`, `join/invite_screen.dart`, `accounts/account_picker_screen.dart`, `accounts/account_switcher.dart`, `campaigns/assignment_entry.dart`, `campaigns/campaigns_providers.dart`, `campaigns/campaigns_screen.dart`, `settings/me_screen.dart`, `settings/notification_preferences.dart`
+Mobile number sign-in (`docs/mobile-number-sign-in.md`, `docs/mobile.md`): `auth/phone_steps.dart` is the
+number and code steps, shared by the sign-in screen and an invitation to a number; the words are in
+`auth/phone_copy.dart`.
+
+Files: `auth/auth_widgets.dart`, `auth/invite_pending_screen.dart` (Accept / Not now, MN6), `auth/no_membership_screen.dart`, `auth/phone_copy.dart`, `auth/phone_sign_in_screen.dart`, `auth/phone_steps.dart`, `auth/phone_wait_screens.dart` (invitation expired, access paused), `auth/sign_in_screen.dart`, `auth/update_required_screen.dart`, `auth/verify_email_screen.dart`, `join/invite_controller.dart`, `join/invite_copy.dart`, `join/invite_screen.dart`, `accounts/account_picker_screen.dart`, `accounts/account_switcher.dart`, `campaigns/assignment_entry.dart`, `campaigns/campaigns_providers.dart`, `campaigns/campaigns_screen.dart`, `settings/me_screen.dart`, `settings/notification_preferences.dart`
 
 | Test file | Cases |
 |---|---|
 | `apps/mobile/test/features/auth/auth_screens_test.dart` | ~13 |
+| `apps/mobile/test/features/auth/phone_sign_in_screen_test.dart` (the option hidden when off, with no country and on an older server; the number's refusals by the field with the button unmoved; the country picker; the code step: auto-fill, auto-submit, Change, Send again, slow and failed sends, the app stopped in between; 200% text on a small screen, labels and 48 dp) | 20 |
+| `apps/mobile/test/features/auth/phone_wait_screens_test.dart` (invitations accepted or not, expired, paused, unknown number; Check again; 200% text) | 11 |
 | `apps/mobile/test/features/join/invite_controller_test.dart` | ~22 |
+| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code) | 13 |
 | `apps/mobile/test/features/join/invite_redirect_test.dart` | ~5 |
 | `apps/mobile/test/features/join/invite_screen_test.dart` | ~13 |
 | `apps/mobile/test/features/accounts/account_picker_test.dart` | ~8 |
 | `apps/mobile/test/features/campaigns/campaigns_screen_test.dart` (with each list's status in the console's words) | 21 |
-| `apps/mobile/test/features/settings/me_screen_test.dart` | ~18 |
+| `apps/mobile/test/features/settings/me_screen_test.dart` (with a person who has a number and no email address) | 22 |
 
 ### `apps/mobile/lib/features/` (`performance/`, `calls/`)
 
@@ -3893,7 +3901,7 @@ Floor assist (LF34): `floor_assist.dart` (`SessionHelp`, `HelpResponse`, `HelpAn
 
 The agent station redesign (docs/agent-station.md): `agent_station.dart` (`TileIcon` with `tryFromWire`, an unknown icon read as none; `PhoneDisplay`; `AttemptCallback`; `ContextRole`, `ContextFieldType` (AS19's `number`, `phone`, `yesNo` added), `FactTileRole`, `ContextRoles`, `CustomerFacts`, `FactTile` (AS19's `label`, `key`, `highlight` and `name`, `label ?? column`), `FactField` (AS19, read leniently); `AgentScript`, `ScriptPlaceholder`, `scriptFixedPlaceholders`, `ScriptPiece` (`ScriptText`, `ScriptKey`, `ScriptUnknown`) and `scriptPieces`, the domain's one reading of braces; `MyDay`, `MyDayQuery`, `MyDayTarget`, `MyCallLater`, `MyCallLaterRow`), wired into `Disposition.icon`, `BreakReason.icon`, `ContextDisplay.roles` / `.types` / `.facts` (with `configuredHeroes` and `scriptPlaceholders`, the domain's rules), `SessionBootstrap.script` / `.phoneDisplay`, `ReservedAttempt.callback` / `.facts` (AS20: `CustomerFacts.more`, null from an older server, a bad entry skipped) and `SessionHelp.stateAtRaise`, each read leniently. `fillScriptPlaceholders` and `CustomerFacts.tileForKey` were removed (AS19 S12). The card's rules, the domain's own in Dart, held to `packages/contracts/fixtures/agent/fact-rules.json` (AS19 S5): `fact_rules.dart` (the shared readings of `context-columns.ts`; the name and place guess, `customerNameFrom` and `customerPlaceFrom`, S1, S2; `heroCapFor`, `configuredHeroNames`, `heroColumnsFor`, R1, R2; `formatFactPhone`, `maskFactPhone`, R6, S3; `factTypeOf` and `chosenFactTiles`, S6) and `context_facts.dart` (the parse rule of `context-facts.ts` for all six types, for the cards the app builds from a contact's columns).
 
-Files: `lib/src/actions.dart`, `lib/src/agent_station.dart`, `lib/src/assignment.dart`, `lib/src/context_facts.dart`, `lib/src/customer_history.dart`, `lib/src/customer_search_number.dart`, `lib/src/enums.dart`, `lib/src/equality.dart`, `lib/src/errors.dart`, `lib/src/fact_rules.dart`, `lib/src/floor_assist.dart`, `lib/src/inbound.dart`, `lib/src/json.dart`, `lib/src/my_calls.dart` (My calls: `MyCallRow`, `MyCallsPage`, the query, a callback's due line), `lib/src/platform.dart`, `lib/src/reads.dart`, `lib/src/session.dart`, `lib/src/softphone.dart`, `lib/src/station.dart`, `lib/src/push_devices.dart`
+Files: `lib/src/actions.dart`, `lib/src/agent_station.dart`, `lib/src/assignment.dart`, `lib/src/context_facts.dart`, `lib/src/customer_history.dart`, `lib/src/customer_search_number.dart`, `lib/src/enums.dart`, `lib/src/equality.dart`, `lib/src/errors.dart`, `lib/src/fact_rules.dart`, `lib/src/floor_assist.dart`, `lib/src/inbound.dart`, `lib/src/json.dart`, `lib/src/my_calls.dart` (My calls: `MyCallRow`, `MyCallsPage`, the query, a callback's due line), `lib/src/platform.dart`, `lib/src/reads.dart`, `lib/src/session.dart`, `lib/src/sign_in_number.dart` (`parseSignInNumber`, `formatSignInNumber`, `personLabel`: a port of `packages/domain/src/sign-in-number.ts` held to `sign-in-numbers.json`, MN4, MN7), `lib/src/softphone.dart`, `lib/src/station.dart`, `lib/src/push_devices.dart`
 
 | Test file | Cases |
 |---|---|
@@ -3904,10 +3912,11 @@ Files: `lib/src/actions.dart`, `lib/src/agent_station.dart`, `lib/src/assignment
 | `apps/mobile/packages/agency_wire/test/customer_search_number_test.dart` | ~8 (one runs every row of the shared table) |
 | `apps/mobile/packages/agency_wire/test/decode_budget_test.dart` | ~2 |
 | `apps/mobile/packages/agency_wire/test/fact_rules_test.dart` (AS19 S5: every case of `fact-rules.json`, as the domain's `fact-rules.test.ts` runs them: the phone rule, the parse rule, `scriptPieces`, `scriptPlaceholders`, `configuredHeroes`, `heroColumnsFor`, the name and place guess, `customerNameFrom` and the place, `chosenFactTiles`; not the editor's tables or AS20's, which the domain alone runs) | 171 |
-| `apps/mobile/packages/agency_wire/test/fixtures_test.dart` | 229 |
+| `apps/mobile/packages/agency_wire/test/fixtures_test.dart` | 254 |
 | `apps/mobile/packages/agency_wire/test/inbound_test.dart` (`inbound.json` and the inbound frames of `station.json` decoded, the predicates, the refusals, the Missed shapes) | ~33 |
-| `apps/mobile/packages/agency_wire/test/literals_test.dart` (with `help_expiry_ms` pinned to `agencyHelpExpiryMs`, and the agent station's ten vocabularies, AS19's fixed placeholders included) | 187 |
-| `apps/mobile/packages/agency_wire/test/platform_test.dart` (with floor assist's flag key) | ~15 |
+| `apps/mobile/packages/agency_wire/test/literals_test.dart` (with `help_expiry_ms` pinned to `agencyHelpExpiryMs`, and the agent station's ten vocabularies, AS19's fixed placeholders included) | 210 |
+| `apps/mobile/packages/agency_wire/test/platform_test.dart` (with floor assist's flag key; a nullable email, `phone_sign_in` off when absent, the session refusals with their invitations) | 29 |
+| `apps/mobile/packages/agency_wire/test/sign_in_number_test.dart` (every row of the shared table, the formats, the names) | 24 |
 | `apps/mobile/packages/agency_wire/test/my_calls_test.dart` (My calls' page from the contract's fixtures: every type, a masked number kept as it arrived, the pair, To follow up and the callbacks, a row with no `phone_masked` refused) | 12 |
 | `apps/mobile/packages/agency_wire/test/reads_test.dart` | ~11 |
 | `apps/mobile/packages/agency_wire/test/session_test.dart` (with break limits, an infinite one dropped) | ~20 |

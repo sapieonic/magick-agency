@@ -174,7 +174,7 @@ Then start the server:
 
 ```bash
 pnpm --filter @magick-agency/server dev      # http://localhost:3021, listens on all interfaces
-curl localhost:3021/client-config            # {"mobile":{"min_supported":"0.1.0","latest":"0.1.0"}}
+curl localhost:3021/client-config            # {"mobile":{"min_supported":"0.1.0","latest":"0.1.0"},"phone_sign_in":{…}}
 ```
 
 To take a call from the app you need:
@@ -214,6 +214,7 @@ cp env/dev.json env/dev.local.json
 | `GOOGLE_SERVER_CLIENT_ID` | The project's **Web** OAuth client id (Firebase › Authentication › Google › Web SDK configuration). Google sign-in on Android needs it |
 | `GOOGLE_IOS_CLIENT_ID` | The iOS OAuth client id. Google sign-in on iOS also needs its reversed form as a URL scheme in `ios/Runner/Info.plist` (`CFBundleURLTypes`). The committed scheme is this repo's Firebase project's; with another project, replace it with yours |
 | `POSTHOG_KEY`, `POSTHOG_HOST` | Optional. A PostHog project key turns telemetry on (failures and call events, `docs/mobile.md` "Logs and telemetry"); empty means none. The host defaults to PostHog's US cloud |
+| `APP_CHECK` | Leave `false` in development (`docs/mobile.md` "Mobile number sign-in") |
 
 For **Google sign-in on Android**, add your debug keystore's SHA-1 to the Android app in Firebase.
 Print it with:
@@ -221,6 +222,11 @@ Print it with:
 ```bash
 keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android | grep SHA1
 ```
+
+For **mobile number sign-in**, turn on the Phone provider in the Firebase project, add the same
+key's **SHA-256** too (`grep SHA256`), and start the server with `PHONE_SIGN_IN_ENABLED=true`. Add
+your number under *Phone numbers for testing* there to sign in with a fixed code and no SMS. The rest
+of the set-up, and what has not been tried on a real phone: `docs/mobile.md` "Mobile number sign-in".
 
 With the Firebase keys empty, or without this platform's `FIREBASE_APP_ID_*`, the app starts
 and stays on the sign-in screen. If Firebase fails to start for another reason, the app logs it
