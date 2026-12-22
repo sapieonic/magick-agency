@@ -11,6 +11,7 @@ import 'package:http/testing.dart';
 import 'package:magick_agency_agent/app/providers.dart';
 import 'package:magick_agency_agent/app/theme/app_theme.dart';
 import 'package:magick_agency_agent/app/theme/tokens.dart';
+import 'package:magick_agency_agent/core/api/api_client.dart' show HeldIdTokens;
 import 'package:magick_agency_agent/core/api/client_identity.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_providers.dart';
@@ -223,7 +224,7 @@ class Harness {
   List<Override> get overrides => [
         envProvider.overrideWithValue(env),
         clientIdentityProvider.overrideWithValue(identity),
-        idTokenSourceProvider.overrideWithValue(auth),
+        idTokenSourceProvider.overrideWith((ref) => HeldIdTokens(auth, ref.watch(idTokenHoldProvider))),
         httpClientProvider.overrideWithValue(server.client),
         authServiceProvider.overrideWithValue(auth),
         keyValueStoreProvider.overrideWithValue(store),

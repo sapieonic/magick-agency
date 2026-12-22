@@ -1868,7 +1868,9 @@ packages/
   hold still signs out, with its notice, once nothing is live. The notice says why: "You have
   been signed out. Please sign in again." for a sign-in the server ended (`session_revoked`: Sign
   out of all devices, or a removal), else "Your sign-in has expired. Please sign in again."
-  (docs/security.md SEC145). Being offline never signs out:
+  (docs/security.md SEC145). A person who signs in with a mobile number is told "Your sign-in has
+  ended. Please sign in again with a new code." in both cases, on the screen that asks for the number,
+  not on the email page ("Mobile number sign-in" below). Being offline never signs out:
   start-up shows the splash's offline notice and retries.
 - **Leaving with no network**: Leave is always offered. When the server cannot be reached and no
   call is live, the station closes on this phone anyway and the agent is told plainly; the socket
@@ -1963,8 +1965,11 @@ the wire are [`mobile-number-sign-in.md`](mobile-number-sign-in.md); this is the
 - **The steps** (`lib/features/auth/phone_steps.dart`, one widget for the sign-in screen and the
   invitation). The number goes through `parseSignInNumber`, the domain's rule in Dart, held to
   `sign-in-numbers.json`. An invitation shows the invited number's ending and refuses another ending
-  before a code is asked for (MN5). The code step fills itself in from the SMS where the phone can,
-  sends at the sixth digit, and offers "Send again" after 30 s.
+  before a code is asked for (MN5). Somebody already signed in with a number of that ending is
+  offered "Accept invitation" at once, with no code, and "Use a different number"; when the server
+  does not take that sign-in (401 `session_too_old`, or 409 `phone_required`: another number with the
+  same ending) the number is asked for, with the reason. The code step fills itself in from the SMS
+  where the phone can, sends at the sixth digit, and offers "Send again" after 30 s.
 - **Firebase** is behind `AuthService.verifyPhone` (a stream: the code was sent, or Android proved
   the number by itself) and `signInWithPhone`. Every refusal has its own words in `auth_copy.dart`,
   the console's (`phoneAuthErrors.ts`) but for what only one of them can say.
@@ -1976,6 +1981,16 @@ the wire are [`mobile-number-sign-in.md`](mobile-number-sign-in.md); this is the
   now, MN6), "Your invitation has expired", "Your access is paused" (MN12), or "This number is not
   invited". "Check again" uses the same sign-in and sends no new SMS. If the server cannot be
   reached after a code was accepted, the splash keeps trying; the agent does not need a new code.
+- **When the sign-in is over** (a 401 from "Check again", Accept, start-up or anything else, or
+  Firebase dropping the person) the app opens the number screen with "Your sign-in has ended. Please
+  sign in again with a new code." This is the usual way back for a paused agent: turning the seat on
+  ends sign-ins older than an hour (MN18). "Back to sign in" and back still lead to email and Google.
+  A sign-out of their own opens the sign-in screen as ever.
+- **An invitation opened by somebody signed in.** The code is checked first, and their own session
+  (the station, the push device, what is kept on the phone) goes only when it was right: a mistyped
+  code costs nothing. Firebase has one person at a time, so the old session's last requests are sent
+  with its own token, held for them (`IdTokenHold`). A call that goes live in that moment keeps the
+  old session until it ends; then both are signed out and the link is opened again.
 - **No email address.** `User.email` is null for these people (MN2). Me shows the person their own
   number in full and says no emails are sent (MN15); elsewhere a person is named by `personLabel`.
 - **Telemetry** never carries the number (MN11): the person is their id, and the log masks numbers.

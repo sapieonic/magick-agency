@@ -10,6 +10,7 @@ import '../../core/auth/app_gate.dart';
 import '../../core/station/station_signals.dart';
 import '../../ui/primitives.dart';
 import '../auth/auth_widgets.dart';
+import '../auth/phone_copy.dart';
 import '../auth/phone_sign_in_screen.dart';
 import '../auth/phone_steps.dart';
 import 'invite_controller.dart';
@@ -41,9 +42,9 @@ class InviteScreen extends ConsumerWidget {
           context.go(Routes.home);
         case GateNeedsAccount():
           context.go(Routes.accounts);
-        case GateSignedOut():
+        case GateSignedOut(:final opensPhoneSignIn):
           // The claim landed, and the sign-in was refused after it.
-          context.go(Routes.signIn);
+          context.go(opensPhoneSignIn ? Routes.phoneSignIn : Routes.signIn);
         default:
           break;
       }
@@ -222,15 +223,7 @@ class _InviteCard extends ConsumerWidget {
           if (state.phoneProved)
             _PhoneProved(state: state, onRetry: controller.retryClaim)
           else
-            PhoneOfferGuard(
-              builder: (callingCodes) => PhoneSteps(
-                callingCodes: callingCodes,
-                invitedLast4: last4,
-                submitLabel: 'Sign in and join',
-                submitBusyLabel: 'Joining…',
-                onProof: controller.submitPhone,
-              ),
-            )
+            _NumberInvite(last4: last4, state: state, controller: controller)
         else if (state.addressRequired)
           _AddressRequired(
             invitedAs: invite.email ?? '',
@@ -302,6 +295,58 @@ class _InviteCard extends ConsumerWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// An invitation to a number (docs/mobile-number-sign-in.md MN5): the number and its code, or
+/// "Accept invitation" at once for somebody signed in with a number that has this ending.
+class _NumberInvite extends ConsumerWidget {
+  const _NumberInvite({required this.last4, required this.state, required this.controller});
+  final String last4;
+  final InviteState state;
+  final InviteController controller;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final gate = ref.watch(appGateProvider);
+    if (!state.askNumber) {
+      // Start-up has not said yet who is signed in; once it waits for the network, do not.
+      if (gate is GateLoading && gate.notice == null) {
+        return const Center(child: CircularProgressIndicator(semanticsLabel: PhoneCopy.checkingOffer));
+      }
+      final number = ref.read(appGateProvider.notifier).signedInNumber;
+      if (number != null && signInNumberLast4(number) == last4) {
+        final busy = state.busy != InviteBusy.none;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(PhoneCopy.signedInAs(number), style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: Space.lg),
+            BusyButton(
+              label: PhoneCopy.acceptInvitation,
+              busyLabel: PhoneCopy.accepting,
+              busy: busy,
+              onPressed: () => controller.acceptSignedIn(number),
+            ),
+            const SizedBox(height: Space.sm),
+            OutlinedButton(
+              onPressed: busy ? null : controller.useAnotherNumber,
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              child: const Text(PhoneCopy.otherNumber),
+            ),
+          ],
+        );
+      }
+    }
+    return PhoneOfferGuard(
+      builder: (callingCodes) => PhoneSteps(
+        callingCodes: callingCodes,
+        invitedLast4: last4,
+        submitLabel: 'Sign in and join',
+        submitBusyLabel: 'Joining…',
+        onProof: controller.submitPhone,
+      ),
     );
   }
 }

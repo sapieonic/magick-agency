@@ -13,19 +13,34 @@ import 'phone_steps.dart';
 
 /// Signing in with a mobile number and no link (docs/mobile-number-sign-in.md §1). What the server
 /// answers moves the gate: in, an invitation to accept, expired, paused, or not known.
-class PhoneSignInScreen extends ConsumerWidget {
+class PhoneSignInScreen extends ConsumerStatefulWidget {
   const PhoneSignInScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => AuthLayout(
+  ConsumerState<PhoneSignInScreen> createState() => _PhoneSignInScreenState();
+}
+
+class _PhoneSignInScreenState extends ConsumerState<PhoneSignInScreen> {
+  /// Why they were signed out and brought here. Read once: what goes wrong from here on is said
+  /// beside its field.
+  late String? _notice = switch (ref.read(appGateProvider)) {
+    GateSignedOut(:final notice, byPhone: true) => notice,
+    _ => null,
+  };
+
+  @override
+  Widget build(BuildContext context) => AuthLayout(
         title: PhoneCopy.title,
         children: [
+          if (_notice case final notice?) ...[FormMessage(notice, tone: Tone.warn), const SizedBox(height: Space.lg)],
           PhoneOfferGuard(
             builder: (callingCodes) => PhoneSteps(
               callingCodes: callingCodes,
               autofocus: true,
               onProof: (proof) async {
                 await ref.read(appGateProvider.notifier).signInWithPhone(proof);
+                if (!mounted) return null;
+                setState(() => _notice = null);
                 final gate = ref.read(appGateProvider);
                 return gate is GateSignedOut ? gate.notice ?? 'That did not work. Try again.' : null;
               },

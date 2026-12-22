@@ -175,6 +175,8 @@ void main() {
       expect(gateRedirect(const GateSignedOut(), Routes.splash), Routes.signIn);
       expect(gateRedirect(const GateSignedOut(codeWaiting: true), Routes.splash), Routes.phoneSignIn);
       expect(gateRedirect(const GateSignedOut(codeWaiting: true), Routes.signIn), isNull);
+      expect(gateRedirect(const GateSignedOut(byPhone: true), Routes.home), Routes.phoneSignIn);
+      expect(gateRedirect(const GateSignedOut(byPhone: true), Routes.signIn), isNull, reason: '"Back to sign in" works');
       expect(gateRedirect(ready, Routes.phoneSignIn), Routes.home);
     });
 

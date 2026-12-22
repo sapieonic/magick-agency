@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:magick_agency_agent/app/routes.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 
 import '../../core/auth/support/harness.dart';
@@ -142,12 +143,11 @@ void main() {
         await tester.pumpAndSettle();
         await tester.pump(const Duration(seconds: 2));
         expect(tester.takeException(), isNull);
-        expect(find.text('Your sign-in has expired. Please sign in again.'), findsOneWidget);
+        expect(find.text('Your sign-in has ended. Please sign in again with a new code.'), findsOneWidget);
+        expect(numberField, findsOneWidget, reason: 'where a new code is asked for, not the email page');
         expect(h.auth.currentUser, isNull);
 
         letIn();
-        await tapVisible(tester, find.text('Sign in with mobile number'));
-        await tester.pumpAndSettle();
         await askForCode(tester);
         await tester.enterText(codeField, '123456');
         await tester.pumpAndSettle();
@@ -155,6 +155,47 @@ void main() {
         expect(h.auth.codeRequests, hasLength(2));
       });
     }
+  });
+
+  testWidgets('sent for a new code: email and Google are one tap or back away, and a wrong code is said once', (tester) async {
+    final notice = find.text('Your sign-in has ended. Please sign in again with a new code.');
+    h.auth.externalSignIn(h.auth.phoneUser);
+    h.server.json('POST', '/auth/session', {'code': 'session_revoked', 'message': 'x'}, status: 401);
+    final c = await openPhoneApp(tester, h, location: Routes.splash);
+    expect(notice, findsOneWidget);
+    await tapVisible(tester, find.text('Back to sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue with Google'), findsOneWidget);
+    await tapVisible(tester, find.text('Sign in with mobile number'));
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Continue with Google'), findsOneWidget);
+
+    // The server refuses the new sign-in too: said beside the number, not above it as well.
+    await tapVisible(tester, find.text('Sign in with mobile number'));
+    await tester.pumpAndSettle();
+    await askForCode(tester);
+    await tester.enterText(codeField, '123456');
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: numberField, matching: notice), findsOneWidget);
+    expect(notice, findsOneWidget);
+
+    letIn();
+    await askForCode(tester);
+    await tester.enterText(codeField, '123456');
+    await tester.pumpAndSettle();
+    expect(c.read(appGateProvider), isA<GateReady>());
+  });
+
+  testWidgets('not known: names the number, and what to ask for', (tester) async {
+    refuse('no_membership');
+    await signIn(tester);
+    expect(
+      find.text('Nobody has invited $shownNumber yet. If your supervisor invited another number, use that one. If not, '
+          'ask them to invite this number. Then tap “Check again”.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('paused: what to do, and no reason, which the app does not know', (tester) async {

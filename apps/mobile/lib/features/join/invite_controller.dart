@@ -54,6 +54,7 @@ class InviteState {
     this.addressRequired = false,
     this.addressRequiredSignedInAs,
     this.phoneProved = false,
+    this.askNumber = false,
   });
 
   final InvitePhase phase;
@@ -86,6 +87,10 @@ class InviteState {
   /// without another code.
   final bool phoneProved;
 
+  /// A number is to be typed, though one with the invited ending is signed in: the agent chose
+  /// another, or the server refused that one.
+  final bool askNumber;
+
   InviteState copyWith({
     InvitePhase? phase,
     AgencyInvite? invite,
@@ -101,6 +106,7 @@ class InviteState {
     bool? addressRequired,
     String? Function()? addressRequiredSignedInAs,
     bool? phoneProved,
+    bool? askNumber,
   }) =>
       InviteState(
         phase: phase ?? this.phase,
@@ -118,6 +124,7 @@ class InviteState {
         addressRequiredSignedInAs:
             addressRequiredSignedInAs == null ? this.addressRequiredSignedInAs : addressRequiredSignedInAs(),
         phoneProved: phoneProved ?? this.phoneProved,
+        askNumber: askNumber ?? this.askNumber,
       );
 
   @override
@@ -136,11 +143,12 @@ class InviteState {
       other.mismatchEmail == mismatchEmail &&
       other.addressRequired == addressRequired &&
       other.addressRequiredSignedInAs == addressRequiredSignedInAs &&
-      other.phoneProved == phoneProved;
+      other.phoneProved == phoneProved &&
+      other.askNumber == askNumber;
 
   @override
   int get hashCode => Object.hash(phase, invite, status, unreachableMessage, showPassword, existingPassword, busy, error,
-      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs, phoneProved);
+      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs, phoneProved, askNumber);
 }
 
 /// The invite page's state machine, keyed by the token in the link.
@@ -262,9 +270,25 @@ class InviteController extends Notifier<InviteState> {
   Future<String?> submitPhone(PhoneProof proof) async {
     final invite = state.invite;
     if (invite == null) return null;
+    state = state.copyWith(askNumber: true, error: () => null);
     final user = await _gate.establishInviteCredential(InviteViaPhone(proof));
     if (!ref.mounted) return null;
     return _claimWithPhone(invite, provedNumber: user.phoneNumber);
+  }
+
+  /// "Use a different number". Whoever is signed in stays so until another number is proved.
+  void useAnotherNumber() => state = state.copyWith(askNumber: true, error: () => null);
+
+  /// Accepts as whoever is signed in with [number], which has the invited ending: no new code. When
+  /// the server does not take it, the number is asked for, with the reason.
+  Future<void> acceptSignedIn(String number) async {
+    final invite = state.invite;
+    if (invite == null || state.busy != InviteBusy.none) return;
+    state = state.copyWith(busy: InviteBusy.claim, error: () => null);
+    final again = await _claimWithPhone(invite, provedNumber: number, signedIn: true);
+    if (again != null && ref.mounted) {
+      state = state.copyWith(busy: InviteBusy.none, askNumber: true, error: () => again);
+    }
   }
 
   /// Sends the claim again with the number already proved.
@@ -278,7 +302,7 @@ class InviteController extends Notifier<InviteState> {
     }
   }
 
-  Future<String?> _claimWithPhone(AgencyInvite invite, {String? provedNumber}) async {
+  Future<String?> _claimWithPhone(AgencyInvite invite, {String? provedNumber, bool signedIn = false}) async {
     try {
       await _claim(invite);
     } on InviteClaimRefused catch (e) {
@@ -296,10 +320,10 @@ class InviteController extends Notifier<InviteState> {
     } on ApiUnauthorized {
       // This sign-in will never be taken, however often it is sent (a code typed over an hour ago,
       // `session_too_old`). Only a new code helps; the invitation stays open on this page.
-      await _gate.abandonInvite();
+      await (signedIn ? _gate.signOut() : _gate.abandonInvite());
       return PhoneCopy.provedTooLongAgo;
     } catch (e) {
-      if (ref.mounted) state = state.copyWith(phoneProved: true);
+      if (ref.mounted && !signedIn) state = state.copyWith(phoneProved: true);
       _fail(e);
     }
     return null;

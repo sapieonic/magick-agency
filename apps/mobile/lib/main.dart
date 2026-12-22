@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 
 import 'app/app.dart';
 import 'app/providers.dart';
-import 'core/api/api_client.dart' show IdTokenSource;
+import 'core/api/api_client.dart' show HeldIdTokens, IdTokenSource;
 import 'core/api/client_identity.dart';
 import 'core/auth/firebase_token_source.dart';
 import 'core/env.dart';
@@ -77,7 +77,7 @@ Future<void> main() async {
 List<Override> appOverrides({required Env env, required ClientIdentity identity, required IdTokenSource idTokens}) => [
       envProvider.overrideWithValue(env),
       clientIdentityProvider.overrideWithValue(identity),
-      idTokenSourceProvider.overrideWithValue(idTokens),
+      idTokenSourceProvider.overrideWith((ref) => HeldIdTokens(idTokens, ref.watch(idTokenHoldProvider))),
       // The station core behind the screens' seam (station_view.dart); it also
       // hosts the soft-phone session (softphone_host.dart).
       ...stationOverrides,

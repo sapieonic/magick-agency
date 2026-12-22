@@ -1,5 +1,6 @@
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
@@ -163,7 +164,7 @@ void main() {
       expect(find.text('at /home'), findsOneWidget);
     });
 
-    testWidgets('joined, then refused before the app opened: to the sign-in screen, not a spinner', (tester) async {
+    testWidgets('joined, then refused before the app opened: to the mobile number screen, not a spinner', (tester) async {
       claims();
       h.server.offline('GET', '/accounts/mine');
       await open(tester);
@@ -175,8 +176,9 @@ void main() {
       tooOld('/auth/session');
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
-      expect(find.text('Your sign-in has expired. Please sign in again.'), findsOneWidget);
+      expect(find.text('Your sign-in has ended. Please sign in again with a new code.'), findsOneWidget);
       expect(find.text('Sign in with mobile number'), findsOneWidget);
+      expect(numberField, findsOneWidget);
     });
   });
 
@@ -245,5 +247,127 @@ void main() {
     expect(h.auth.signOuts, 0);
     await enterCode(tester);
     expect((c.read(appGateProvider) as GateReady).phone, ravisNumber);
+  });
+
+  testWidgets('someone signed in mistypes the code: their own sign-in is untouched, and a right code still joins', (tester) async {
+    h.auth.externalSignIn(meera);
+    claims();
+    final c = await openPhoneApp(tester, h, location: '/agency/join/tok');
+    final before = c.read(appGateProvider);
+    expect(before, isA<GateReady>());
+    await askForCode(tester);
+    await enterCode(tester, '999999');
+    expect(find.text('This code is not right. Check the SMS and enter it again.'), findsOneWidget);
+    expect(c.read(appGateProvider), before);
+    expect(h.auth.currentUser, meera);
+    expect(h.auth.signOuts, 0);
+    await enterCode(tester);
+    expect(find.text('at /home'), findsOneWidget);
+    expect((c.read(appGateProvider) as GateReady).phone, ravisNumber);
+  });
+
+  group('already signed in with a number of that ending', () {
+    final accept = find.text('Accept invitation');
+    final other = find.text('Use a different number');
+
+    /// Signed in with [ravisNumber]; the server answers the session as [answer] says, in if null.
+    Future<ProviderContainer> openAsRavi(WidgetTester tester, {(int, String)? answer, double textScale = 1}) {
+      h.auth.externalSignIn(h.auth.phoneUser);
+      if (answer case (final status, final code)?) {
+        h.server.json('POST', '/auth/session', {'code': code, 'message': 'x'}, status: status);
+      } else {
+        h.server.json(
+          'POST',
+          '/auth/session',
+          sessionJson(
+            tenants: [tenantJson('t1', 'Bharat Loans')],
+            memberships: [membershipJson('t1', accountId: 'a1')],
+            user: phoneUserJson(),
+          ),
+        );
+      }
+      return openPhoneApp(tester, h, location: '/agency/join/tok', textScale: textScale);
+    }
+
+    testWidgets('accepts at once, with no number typed and no code sent', (tester) async {
+      claims();
+      await openAsRavi(tester);
+      expect(find.text('You are signed in with $shownNumber.'), findsOneWidget);
+      expect(numberField, findsNothing);
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(find.text('at /home'), findsOneWidget);
+      expect(h.auth.codeRequests, isEmpty);
+      expect(h.auth.signOuts, 0);
+    });
+
+    testWidgets('so does somebody who has no seat yet; switched off does not matter, as no code is sent', (tester) async {
+      claims();
+      h.server.json('GET', '/client-config', clientConfigJson());
+      await openAsRavi(tester, answer: (403, 'no_membership'));
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(find.text('at /home'), findsOneWidget);
+    });
+
+    testWidgets('no network: said, and Accept works again', (tester) async {
+      h.server.offline('POST', '/invites/tok/claim');
+      await openAsRavi(tester, textScale: 2);
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('connection'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      claims();
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(find.text('at /home'), findsOneWidget);
+    });
+
+    testWidgets('401 session_too_old: signed out and asked for the number, and a new code joins', (tester) async {
+      h.server.json('POST', '/invites/tok/claim', {'code': 'session_too_old', 'message': 'x'}, status: 401);
+      await openAsRavi(tester);
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(find.text('Your sign-in has expired. Enter your number again to get a new code.'), findsOneWidget);
+      expect(numberField, findsOneWidget);
+      expect(h.auth.currentUser, isNull);
+      claims();
+      await askForCode(tester);
+      await enterCode(tester);
+      expect(find.text('at /home'), findsOneWidget);
+    });
+
+    testWidgets('409 phone_required: another number with the same ending; asked for the invited one', (tester) async {
+      refuses('phone_required');
+      final c = await openAsRavi(tester);
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This number has the same ending, but it is not the invited number. Check it, or ask your supervisor.'),
+        findsOneWidget,
+      );
+      expect(numberField, findsOneWidget);
+      expect(accept, findsNothing);
+      expect(c.read(appGateProvider), isA<GateReady>(), reason: 'their own sign-in is still good');
+    });
+
+    testWidgets('Use a different number: the number step, and nobody is signed out yet', (tester) async {
+      final c = await openAsRavi(tester);
+      await tapVisible(tester, other);
+      await tester.pumpAndSettle();
+      expect(numberField, findsOneWidget);
+      expect(accept, findsNothing);
+      expect(c.read(appGateProvider), isA<GateReady>());
+    });
+
+    testWidgets('another ending, or an email address: the number is asked for', (tester) async {
+      for (final user in [const AuthUser(uid: 'fb-u3', phoneNumber: '+919876543210'), meera]) {
+        h.auth.externalSignIn(user);
+        await open(tester);
+        expect(accept, findsNothing);
+        expect(numberField, findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
   });
 }

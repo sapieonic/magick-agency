@@ -2,18 +2,33 @@ import 'package:agency_wire/agency_wire.dart';
 import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:magick_agency_agent/app/providers.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
 import 'package:magick_agency_agent/core/session/client_config.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
+import 'package:magick_agency_agent/core/station/station_signals.dart';
 import 'package:magick_agency_agent/core/telemetry/log.dart';
 import 'package:magick_agency_agent/core/telemetry/telemetry.dart';
 import 'package:magick_agency_agent/features/station/station_providers.dart';
 
 import '../telemetry/fake_telemetry_sink.dart';
 import 'support/harness.dart';
+
+/// Runs [onRemove] whenever something is forgotten.
+class _StoreClearing extends MemoryStore {
+  _StoreClearing(this.onRemove);
+  final void Function() onRemove;
+
+  @override
+  Future<void> remove(String key) {
+    onRemove();
+    return super.remove(key);
+  }
+}
 
 /// A proved mobile number through the gate (docs/mobile-number-sign-in.md).
 void main() {
@@ -137,6 +152,224 @@ void main() {
       session();
       async.elapse(const Duration(seconds: 3));
       expect(c.read(appGateProvider), isA<GateReady>());
+    });
+  });
+
+  group('a sign-in the server or Firebase ended sends them for a new code, not to the email page', () {
+    const ended = GateSignedOut(notice: newCodeNotice, byPhone: true);
+
+    void over([String? code]) =>
+        h.server.json('POST', '/auth/session', {'code': ?code, 'message': 'x'}, status: 401);
+
+    for (final code in ['session_too_old', 'session_revoked', null]) {
+      test('Check again, 401 $code', () async {
+        session(paused: true);
+        final c = h.container();
+        await startGate(c);
+        await c.read(appGateProvider.notifier).signInWithPhone(proof);
+        over(code);
+        await c.read(appGateProvider.notifier).checkAgain();
+        expect(c.read(appGateProvider), ended);
+        expect(h.auth.currentUser, isNull);
+      });
+    }
+
+    test('at start-up', () async {
+      h.auth.externalSignIn(h.auth.phoneUser);
+      over('session_too_old');
+      expect(await startGate(h.container()), ended);
+    });
+
+    test('a 401 anywhere once in, after the call it waited for', () async {
+      session();
+      final c = h.container();
+      await startGate(c);
+      await c.read(appGateProvider.notifier).signInWithPhone(proof);
+      final signals = c.read(testSignalsProvider.notifier)
+        ..set(const StationSignals(onDuty: true, callActive: true, campaignId: 'c1'));
+      c.read(appGateProvider.notifier).reportUnauthorized();
+      await settle();
+      expect(c.read(appGateProvider), isA<GateReady>());
+      signals.set(const StationSignals());
+      await settle();
+      expect(c.read(appGateProvider), ended);
+    });
+
+    test('Firebase dropping them', () async {
+      session();
+      final c = h.container();
+      await startGate(c);
+      await c.read(appGateProvider.notifier).signInWithPhone(proof);
+      h.auth.externalSignOut();
+      await settle();
+      expect(c.read(appGateProvider), ended);
+    });
+
+    test('Firebase dropping them, found by Check again before Firebase says so', () async {
+      session(paused: true);
+      final c = h.container();
+      await startGate(c);
+      await c.read(appGateProvider.notifier).signInWithPhone(proof);
+      h.auth.externalSignOut();
+      await c.read(appGateProvider.notifier).checkAgain();
+      expect(c.read(appGateProvider), ended);
+    });
+
+    test('any other refusal at start-up: the same screen, in the server\'s words', () async {
+      h.auth.externalSignIn(h.auth.phoneUser);
+      h.server.json('POST', '/auth/session', {'error': 'Bad Request', 'message': 'Not today.'}, status: 400);
+      expect(await startGate(h.container()), const GateSignedOut(notice: 'Not today.', byPhone: true));
+    });
+
+    test('their own sign-out, and a person with an email address, go where they went', () async {
+      session();
+      final c = h.container();
+      await startGate(c);
+      final gate = c.read(appGateProvider.notifier);
+      await gate.signInWithPhone(proof);
+      await gate.signOut();
+      expect(c.read(appGateProvider), const GateSignedOut());
+
+      h.auth.googleUser = meera;
+      over('session_too_old');
+      await gate.signInWithGoogle();
+      expect(c.read(appGateProvider), const GateSignedOut(notice: sessionExpiredNotice));
+    });
+  });
+
+  group('an invitation to a number, opened by somebody signed in', () {
+    const wrong = InviteViaPhone(TypedCodeProof(verificationId: 'v', smsCode: '000000'));
+    const right = InviteViaPhone(proof);
+    const old = AuthUser(uid: 'fb-old', email: 'old@acme.in', emailVerified: true);
+
+    test('a wrong code leaves everything as it was', () async {
+      h.auth.externalSignIn(old);
+      var teardowns = 0;
+      final c = h.container(extra: [
+        stationTeardownProvider.overrideWithValue(() async {
+          teardowns++;
+          return true;
+        }),
+      ]);
+      final before = await startGate(c);
+      expect(before, isA<GateReady>());
+      final kept = {...h.store.values};
+      final gate = c.read(appGateProvider.notifier);
+      await expectLater(gate.establishInviteCredential(wrong), throwsA(const AuthFailure('invalid-verification-code')));
+      await settle();
+      expect(c.read(appGateProvider), before);
+      expect(h.auth.currentUser, old);
+      expect((teardowns, h.auth.signOuts, gate.holdsInviteCredential), (0, 0, false));
+      expect(c.read(requestScopeProvider).isSet, isTrue);
+      expect(h.store.values, kept);
+      expect(c.read(idTokenHoldProvider).token, isNull);
+      // Firebase is listened to again.
+      h.auth.externalSignOut();
+      await settle();
+      expect(c.read(appGateProvider), isA<GateSignedOut>());
+    });
+
+    test('a right one: the old session is left with its own token, and the new person is not signed in yet', () async {
+      // Firebase's word of the new person may come late, while the phone forgets the old one.
+      h = Harness(store: _StoreClearing(() => h.auth.externalSignIn(h.auth.phoneUser)));
+      h.auth.externalSignIn(old);
+      final sent = <String?>[];
+      h.server.on('POST', '/bye', (req) {
+        sent.add(req.headers['authorization']);
+        return jsonResponse({});
+      });
+      late ProviderContainer c;
+      Future<bool> bye() async {
+        await c.read(apiClientProvider).post('/bye');
+        return true;
+      }
+
+      c = h.container(extra: [
+        stationTeardownProvider.overrideWithValue(bye),
+        pushDeviceTeardownProvider.overrideWithValue(bye),
+      ]);
+      await startGate(c);
+      final gate = c.read(appGateProvider.notifier);
+      await gate.establishInviteCredential(right);
+      await settle();
+      expect(sent, ['Bearer token-fb-old', 'Bearer token-fb-old']);
+      expect(c.read(appGateProvider), const GateSignedOut());
+      expect(c.read(requestScopeProvider).isSet, isFalse);
+      expect(h.store.values, isEmpty);
+      expect((h.auth.currentUser, h.auth.signOuts), (h.auth.phoneUser, 0));
+      expect(gate.holdsInviteCredential, isTrue);
+      expect(h.server.calls('POST', '/auth/session'), hasLength(1), reason: 'only the start-up one');
+      await c.read(apiClientProvider).post('/bye');
+      expect(sent.last, 'Bearer token-fb-u1');
+    });
+
+    test('claiming as the person signed in: an open soft phone is left first, and a call on it stops the claim', () async {
+      h.auth.externalSignIn(h.auth.phoneUser);
+      session();
+      h.server.json(
+        'POST',
+        '/invites/tok/claim',
+        sessionJson(
+          tenants: [tenantJson('t1', 'Acme Collections')],
+          memberships: [membershipJson('t1', accountId: 'a1')],
+          user: phoneUserJson(),
+        ),
+      );
+      final claimed = <int>[];
+      final answers = [false, true];
+      final c = h.container(extra: [
+        stationTeardownProvider.overrideWithValue(() async {
+          claimed.add(h.server.calls('POST', '/invites/tok/claim').length);
+          return answers.removeAt(0);
+        }),
+      ]);
+      await startGate(c);
+      final gate = c.read(appGateProvider.notifier);
+      expect(gate.signedInNumber, ravisNumber);
+      c.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, onBreak: true));
+      await expectLater(gate.claimInvite('tok'), throwsStateError);
+      expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
+      await gate.claimInvite('tok');
+      expect(claimed, [0, 0]);
+      expect(h.server.calls('POST', '/invites/tok/claim'), hasLength(1));
+    });
+
+    test('a start-up still retrying for the old person never signs the new one in', () {
+      fakeAsync((async) {
+        h.auth.externalSignIn(old);
+        h.server.offline('POST', '/auth/session');
+        final c = h.container(extra: [
+          stationTeardownProvider.overrideWithValue(() => Future.delayed(const Duration(seconds: 5), () => true)),
+        ]);
+        c.listen(appGateProvider, (_, _) {});
+        async.elapse(const Duration(seconds: 1));
+        expect(c.read(appGateProvider), isA<GateLoading>());
+        session();
+        c.read(appGateProvider.notifier).establishInviteCredential(right);
+        async.elapse(const Duration(minutes: 1));
+        expect(c.read(appGateProvider), const GateSignedOut());
+        expect(h.server.calls('POST', '/auth/session'), hasLength(1));
+      });
+    });
+
+    test('a call that went live first keeps the old session until it ends; then nobody is signed in', () async {
+      h.auth.externalSignIn(old);
+      final answers = [false];
+      final c = h.container(extra: [
+        stationTeardownProvider.overrideWithValue(() async => answers.isEmpty || answers.removeAt(0)),
+      ]);
+      final before = await startGate(c);
+      final signals = c.read(testSignalsProvider.notifier);
+      await expectLater(c.read(appGateProvider.notifier).establishInviteCredential(right), throwsStateError);
+      signals.set(const StationSignals(onDuty: true, callActive: true));
+      await settle();
+      expect(c.read(appGateProvider), before);
+      expect(c.read(idTokenHoldProvider).token, 'token-fb-old');
+      signals.set(const StationSignals());
+      await settle();
+      expect(c.read(appGateProvider), const GateSignedOut());
+      expect(h.auth.currentUser, isNull);
+      expect(c.read(idTokenHoldProvider).token, isNull);
     });
   });
 

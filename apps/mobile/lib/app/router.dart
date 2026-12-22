@@ -50,9 +50,9 @@ String? gateRedirect(AppGate gate, String location) {
       return location == Routes.splash || invite ? null : Routes.splash;
     case GateUpdateRequired():
       return location == Routes.updateRequired ? null : Routes.updateRequired;
-    case GateSignedOut(:final codeWaiting):
+    case GateSignedOut(:final opensPhoneSignIn):
       if (Routes.isSignedOut(location)) return null;
-      return codeWaiting ? Routes.phoneSignIn : Routes.signIn;
+      return opensPhoneSignIn ? Routes.phoneSignIn : Routes.signIn;
     case GateEmailUnverified():
       return location == Routes.verifyEmail ? null : Routes.verifyEmail;
     case GateNoMembership():
