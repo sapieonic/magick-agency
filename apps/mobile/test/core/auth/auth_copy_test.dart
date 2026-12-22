@@ -48,7 +48,7 @@ void main() {
       'too-many-requests': 'Too many tries. Wait for some time and try again, or ask your supervisor.',
       'quota-exceeded': 'We cannot send codes right now. Try again later, or ask your supervisor.',
       AuthFailure.smsUnavailable: 'We cannot send codes right now. Try again later, or ask your supervisor.',
-      AuthFailure.regionNotEnabled: 'We cannot send a code to this country. Use a number from a listed country.',
+      AuthFailure.regionNotEnabled: 'We cannot send a code to numbers in this country. Use another number.',
       'operation-not-allowed': 'Signing in with a mobile number is not available right now. Ask your supervisor.',
       'invalid-verification-code': 'That code is not right. Check the SMS and enter it again.',
       'session-expired': 'This code has expired. Tap “Send again” to get a new one.',

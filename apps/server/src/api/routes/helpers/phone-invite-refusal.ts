@@ -21,7 +21,7 @@ const REFUSALS: Record<PhoneInviteErrorCode, { status: number; message: string }
   },
   phone_country_not_allowed: {
     status: 400,
-    message: 'We cannot send a code to this country. Use a number from a listed country.',
+    message: 'We cannot send a code to numbers in this country. Use another number.',
   },
   phone_invite_limit: {
     status: 429,

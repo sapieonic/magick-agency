@@ -40,7 +40,7 @@ const MESSAGES: Record<SignInNumberError, string> = {
   too_short: 'This number is too short. Enter the full mobile number.',
   invalid: 'This is not a valid mobile number. Check it and try again.',
   not_mobile: 'This looks like a landline. Enter a mobile number that can receive an SMS.',
-  country_not_allowed: 'We cannot send a code to this country. Use a number from a listed country.',
+  country_not_allowed: 'We cannot send a code to numbers in this country. Use another number.',
 };
 
 const E164 = /^\+[1-9]\d{6,14}$/;

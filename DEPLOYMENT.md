@@ -969,7 +969,9 @@ switch last. Do it all on a staging Firebase project before production's.
    reCAPTCHA page when it cannot send one. This is Firebase's own copy: `PUSH_APNS_*` (8.7) does not
    cover it.
 7. **App Check.** *App Check → Apps*: register the console, the Android app and the iOS app. Leave
-   Authentication **unenforced**.
+   Authentication **unenforced**. The console sends a token only when it is built with
+   `VITE_FIREBASE_APPCHECK_SITE_KEY` (6.3); sign in by SMS on staging with that key set before you
+   build production with it, since both App Check and the SMS step use reCAPTCHA.
 
    > **Do not enforce App Check for Authentication until every client in use sends its token.**
    > Enforced, Firebase refuses every sign-in without one, by email address and Google as well as by

@@ -115,7 +115,7 @@ describe('the form', () => {
   it.each([
     ['98765', /too short/],
     ['2234567890', /landline/],
-    ['+1 415 555 2671', /cannot send a code to this country/],
+    ['+1 415 555 2671', /cannot send a code to numbers in this country/],
     ['asha@', /Enter an email address like/],
   ])('says what is wrong with "%s" when the field is left, and sends nothing', (typed, words) => {
     fireEvent.change(contact(), { target: { value: typed } });

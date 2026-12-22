@@ -74,7 +74,7 @@ void main() {
         ('', 'Enter a mobile number.'),
         ('98765', 'This number is too short. Enter the full mobile number.'),
         ('022 2345 6789', 'This looks like a landline. Enter a mobile number that can receive an SMS.'),
-        ('+971 50 123 4567', 'We cannot send a code to this country. Use a number from a listed country.'),
+        ('+971 50 123 4567', 'We cannot send a code to numbers in this country. Use another number.'),
       ]) {
         await askForCode(tester, typed);
         expect(find.descendant(of: numberField, matching: find.text(said)), findsOneWidget, reason: typed);

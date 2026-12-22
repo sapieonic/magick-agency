@@ -20,7 +20,7 @@ enum SignInNumberError {
   notMobile('not_mobile', 'This looks like a landline. Enter a mobile number that can receive an SMS.'),
   countryNotAllowed(
     'country_not_allowed',
-    'We cannot send a code to this country. Use a number from a listed country.',
+    'We cannot send a code to numbers in this country. Use another number.',
   );
 
   const SignInNumberError(this.code, this.message);
