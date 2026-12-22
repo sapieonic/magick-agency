@@ -161,7 +161,7 @@ void main() {
     letIn(paused: true);
     await signIn(tester);
     expect(
-      find.text('Your access is paused. Ask your supervisor to turn it back on. Then tap “Check again”.'),
+      find.text('Ask your supervisor to turn it back on. Then tap “Check again”.'),
       findsOneWidget,
     );
     expect(find.textContaining('long time'), findsNothing);

@@ -69,7 +69,7 @@ abstract final class PhoneCopy {
 
   /// No reason is given: the server does not say which one it was.
   static const pausedBody =
-      'Your access is paused. Ask your supervisor to turn it back on. Then tap “Check again”.';
+      'Ask your supervisor to turn it back on. Then tap “Check again”.';
   static const unknownTitle = 'We don’t recognise that number';
   static const unknownBody =
       'This number is not in any organisation yet. Check that it is the number your supervisor invited. If it is, ask '

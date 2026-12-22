@@ -3521,7 +3521,7 @@ Files: `env.dart`, `api/api_client.dart`, `api/api_error.dart`, `api/client_iden
 | `apps/mobile/test/core/api/api_client_test.dart` | ~14 |
 | `apps/mobile/test/core/auth/app_gate_test.dart` | 54 |
 | `apps/mobile/test/core/auth/phone_gate_test.dart` (a proven number at the gate: signed in, invitations accepted or not, expired, paused, unknown, an unreachable server tried again with the same proof, the code step kept and forgotten; the number never in telemetry or the log, MN11) | 12 |
-| `apps/mobile/test/core/auth/auth_copy_test.dart` (with plain words for each phone refusal) | 23 |
+| `apps/mobile/test/core/auth/auth_copy_test.dart` (with plain words for each phone refusal) | 24 |
 | `apps/mobile/test/core/auth/firebase_auth_service_test.dart` (with the phone verification stream: code sent, resend token, Android's automatic proof, failures) | 13 |
 | `apps/mobile/test/core/auth/firebase_token_source_test.dart` | ~4 |
 | `apps/mobile/test/core/flags/feature_flags_test.dart` | ~5 |
@@ -3719,10 +3719,10 @@ Files: `auth/auth_widgets.dart`, `auth/invite_pending_screen.dart` (Accept / Not
 | Test file | Cases |
 |---|---|
 | `apps/mobile/test/features/auth/auth_screens_test.dart` | ~13 |
-| `apps/mobile/test/features/auth/phone_sign_in_screen_test.dart` (the option hidden when off, with no country and on an older server; the number's refusals by the field with the button unmoved; the country picker; the code step: auto-fill, auto-submit, Change, Send again, slow and failed sends, the app stopped in between; 200% text on a small screen, labels and 48 dp) | 20 |
-| `apps/mobile/test/features/auth/phone_wait_screens_test.dart` (invitations accepted or not, expired, paused, unknown number; Check again; 200% text) | 11 |
+| `apps/mobile/test/features/auth/phone_sign_in_screen_test.dart` (the option hidden when off, with no country and on an older server; the number's refusals by the field with the button unmoved; the country picker; the code step: auto-fill, auto-submit, Change, Send again, slow and failed sends, the app stopped in between; 200% text on a small screen, labels and 48 dp) | 21 |
+| `apps/mobile/test/features/auth/phone_wait_screens_test.dart` (invitations accepted or not, expired, paused, unknown number; Check again; 200% text) | 16 |
 | `apps/mobile/test/features/join/invite_controller_test.dart` | ~22 |
-| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code) | 13 |
+| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code) | 17 |
 | `apps/mobile/test/features/join/invite_redirect_test.dart` | ~5 |
 | `apps/mobile/test/features/join/invite_screen_test.dart` | ~13 |
 | `apps/mobile/test/features/accounts/account_picker_test.dart` | ~8 |
