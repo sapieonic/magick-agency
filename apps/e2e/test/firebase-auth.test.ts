@@ -5,6 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Simulator } from '../src/sim/index.js';
+import { RECAPTCHA_TOKEN } from '../src/sim/recaptcha.js';
 
 const PROJECT = 'demo-e2e-selftest';
 let sim: Simulator;
@@ -58,6 +59,31 @@ describe('fake Firebase Auth', () => {
     const nobody = await rest('accounts:sendOobCode', { requestType: 'PASSWORD_RESET', email: 'nobody@e2e.test' });
     expect(nobody.status).toBe(400);
     expect(JSON.stringify(nobody.json)).toContain('EMAIL_NOT_FOUND');
+  });
+
+  it('signs a mobile number in with the code texted to it, to one account for good', async () => {
+    const { initializeApp, deleteApp } = await import('firebase-admin/app');
+    const { getAuth } = await import('firebase-admin/auth');
+    const app = initializeApp({ projectId: PROJECT }, 'selftest-phone');
+    const phoneNumber = '+919876500001';
+    const enter = async (code: (sent: string) => string) => {
+      const asked = await rest('accounts:sendVerificationCode', { phoneNumber, recaptchaToken: RECAPTCHA_TOKEN });
+      return rest('accounts:signInWithPhoneNumber', { sessionInfo: asked.json['sessionInfo'], code: code(sim.firebase.smsCode(phoneNumber)!) });
+    };
+    try {
+      expect(JSON.stringify((await rest('accounts:sendVerificationCode', { phoneNumber })).json)).toContain('CAPTCHA_CHECK_FAILED');
+      expect(JSON.stringify((await enter(() => 'nope')).json)).toContain('INVALID_CODE');
+      const first = await enter((sent) => sent);
+      const again = await enter((sent) => sent);
+      expect([first.json['isNewUser'], again.json['isNewUser']]).toEqual([true, false]);
+      expect(again.json['localId']).toBe(first.json['localId']);
+
+      const decoded = await getAuth(app).verifyIdToken(String(first.json['idToken']));
+      expect(decoded).toMatchObject({ uid: first.json['localId'], phone_number: phoneNumber, firebase: { sign_in_provider: 'phone' } });
+      expect(decoded.email).toBeUndefined();
+    } finally {
+      await deleteApp(app);
+    }
   });
 
   it("issues tokens firebase-admin's emulator mode verifies", async () => {
