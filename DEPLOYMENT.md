@@ -438,7 +438,7 @@ TRUST_PROXY_HOPS=2
 | Keys | Value |
 |---|---|
 | `FIREBASE_PROJECT_ID` | Your Firebase project id. Must match `VITE_FIREBASE_PROJECT_ID` |
-| `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design |
+| `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design. `VITE_FIREBASE_APPCHECK_SITE_KEY` is optional: the reCAPTCHA Enterprise site key of the web app in Firebase App Check. Without it the console sends no App Check token |
 | `TELEPHONY_ENABLED_PROVIDERS`, `VOICELINK_BASE_URL`, `VOICELINK_USERNAME`, `VOICELINK_PASSWORD` | From VoiceLink |
 | `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48`. A super-admin secret under 32 characters logs an error at every boot (under 16 the server does not start) |
 | `TELEPHONY_CREDENTIAL_KEYS`, `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | `v1:<openssl rand -base64 32>` and `v1`. Required unless `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set (8.6): super-admin two-step sign-in seals each admin's authenticator secret with the credential key, and without one no super-admin can sign in (docs/security.md SEC52, SEC53). The same key seals tenants' carrier accounts (8.6). Back it up apart from the database |
