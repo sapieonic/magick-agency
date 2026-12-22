@@ -41,6 +41,9 @@ class InviteScreen extends ConsumerWidget {
           context.go(Routes.home);
         case GateNeedsAccount():
           context.go(Routes.accounts);
+        case GateSignedOut():
+          // The claim landed, and the sign-in was refused after it.
+          context.go(Routes.signIn);
         default:
           break;
       }

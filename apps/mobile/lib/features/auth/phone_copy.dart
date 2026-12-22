@@ -39,6 +39,9 @@ abstract final class PhoneCopy {
   static const sameEndingOtherNumber =
       'This number has the same ending, but it is not the invited number. Check it, or ask your supervisor.';
 
+  /// The server no longer takes the sign-in the invitation was to be accepted with.
+  static const provedTooLongAgo = 'Your sign-in has expired. Enter your number again to get a new code.';
+
   static const inviteTitle = 'You have an invitation';
   static String inviteTitleMany(int n) => 'You have $n invitations';
   static const acceptAll = 'Accept all';

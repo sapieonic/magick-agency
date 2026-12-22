@@ -116,6 +116,70 @@ void main() {
     expect(h.auth.codeRequests, hasLength(1));
   });
 
+  group('the code was typed too long ago (401 session_too_old)', () {
+    void tooOld(String path) =>
+        h.server.json('POST', path, {'code': 'session_too_old', 'message': 'x'}, status: 401);
+    final askAgain = find.text('Your sign-in has expired. Enter your number again to get a new code.');
+
+    testWidgets('on Try again: signed out, back to the number on the same invitation, and a new code joins', (tester) async {
+      h.server.offline('POST', '/invites/tok/claim');
+      await open(tester);
+      await askForCode(tester);
+      await enterCode(tester);
+      tooOld('/invites/tok/claim');
+      await tapVisible(tester, find.text('Try again'));
+      await tester.pumpAndSettle();
+      expect(askAgain, findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Mobile number ending 4821'), findsOneWidget);
+      expect(numberField, findsOneWidget);
+      expect(h.auth.currentUser, isNull);
+
+      claims();
+      await askForCode(tester);
+      await enterCode(tester);
+      expect(find.text('at /home'), findsOneWidget);
+      expect(h.auth.codeRequests, hasLength(2));
+    });
+
+    testWidgets('on the first claim: the same, said beside the number', (tester) async {
+      tooOld('/invites/tok/claim');
+      await open(tester);
+      await askForCode(tester);
+      await enterCode(tester);
+      expect(find.descendant(of: numberField, matching: askAgain), findsOneWidget);
+      expect(h.auth.currentUser, isNull);
+    });
+
+    testWidgets('an old sign-in on the phone when the link is opened: signed out, and the link stays open', (tester) async {
+      h.auth.externalSignIn(h.auth.phoneUser);
+      tooOld('/auth/session');
+      claims();
+      await open(tester);
+      expect(h.auth.currentUser, isNull);
+      expect(find.text('Mobile number ending 4821'), findsOneWidget);
+      await askForCode(tester);
+      await enterCode(tester);
+      expect(find.text('at /home'), findsOneWidget);
+    });
+
+    testWidgets('joined, then refused before the app opened: to the sign-in screen, not a spinner', (tester) async {
+      claims();
+      h.server.offline('GET', '/accounts/mine');
+      await open(tester);
+      await askForCode(tester);
+      await tester.enterText(codeField, '123456');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Signing you in…'), findsOneWidget);
+      tooOld('/auth/session');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Your sign-in has expired. Please sign in again.'), findsOneWidget);
+      expect(find.text('Sign in with mobile number'), findsOneWidget);
+    });
+  });
+
   testWidgets('withdrawn meanwhile: its own screen', (tester) async {
     refuses('revoked', http: 404);
     await open(tester);

@@ -39,6 +39,8 @@ class _PhoneWaitScreenState extends ConsumerState<PhoneWaitScreen> {
     String? message;
     try {
       await _gate.checkAgain();
+      // The answer moved the gate, and the router has already left this screen.
+      if (!mounted) return;
       if (ref.read(appGateProvider) == before) message = PhoneCopy.noChange;
     } on ApiError catch (e) {
       message = e.userMessage;

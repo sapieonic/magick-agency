@@ -21,6 +21,9 @@ class FakeAuthService implements AuthService {
   /// How long [restoredUser] takes (Firebase reads its keychain/disk).
   Duration restoreDelay;
 
+  /// How long [signOut] takes (Google's session goes first).
+  Duration signOutDelay = Duration.zero;
+
   /// The code "sent" to the phone.
   String smsCode = '123456';
 
@@ -198,6 +201,7 @@ class FakeAuthService implements AuthService {
   @override
   Future<void> signOut() async {
     signOuts++;
+    if (signOutDelay > Duration.zero) await Future<void>.delayed(signOutDelay);
     _set(null);
   }
 

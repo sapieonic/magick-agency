@@ -125,6 +125,38 @@ void main() {
     }
   });
 
+  group('the code was typed too long ago (401 session_too_old): signed out, and a new code gets in', () {
+    for (final (name, button, answer) in [
+      ('Accept', 'Accept', () => refuse('invite_pending', [from('Acme Collections', 'Rahul Menon')])),
+      ('Check again, expired', 'Check again', () => refuse('invite_expired')),
+      ('Check again, paused', 'Check again', () => letIn(paused: true)),
+      ('Check again, not known', 'Check again', () => refuse('no_membership')),
+    ]) {
+      testWidgets(name, (tester) async {
+        answer();
+        await signIn(tester);
+        // The screen is gone before Firebase has signed out.
+        h.auth.signOutDelay = const Duration(seconds: 1);
+        h.server.json('POST', '/auth/session', {'code': 'session_too_old', 'message': 'x'}, status: 401);
+        await tapVisible(tester, find.text(button));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 2));
+        expect(tester.takeException(), isNull);
+        expect(find.text('Your sign-in has expired. Please sign in again.'), findsOneWidget);
+        expect(h.auth.currentUser, isNull);
+
+        letIn();
+        await tapVisible(tester, find.text('Sign in with mobile number'));
+        await tester.pumpAndSettle();
+        await askForCode(tester);
+        await tester.enterText(codeField, '123456');
+        await tester.pumpAndSettle();
+        expect(find.text('at /home'), findsOneWidget);
+        expect(h.auth.codeRequests, hasLength(2));
+      });
+    }
+  });
+
   testWidgets('paused: what to do, and no reason, which the app does not know', (tester) async {
     letIn(paused: true);
     await signIn(tester);
