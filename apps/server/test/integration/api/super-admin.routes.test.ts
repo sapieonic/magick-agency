@@ -999,6 +999,18 @@ describe('super-admin routes (integration)', () => {
 
       expect(res.statusCode).toBe(404);
     });
+
+    it('shows a person who signs in with a mobile number by that number, here and in the users list (docs/mobile-number-sign-in.md MN11)', async () => {
+      const token = await loginAndGetToken(app);
+      const tenant = await insertTenant({ slug: 'phone-only' });
+      const agent = await insertUser({ email: null, phone_e164: '+919876544821', display_name: 'Ravi' });
+      await insertMembership({ user_id: agent.id, tenant_id: tenant.id, role: 'agent' });
+      const get = async (url: string) => (await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } })).json();
+      expect((await get(`/super-admin/tenants/${tenant.id}`)).members)
+        .toEqual([expect.objectContaining({ user_id: agent.id, email: null, phone_e164: '+919876544821', display_name: 'Ravi' })]);
+      expect((await get('/super-admin/users')).users)
+        .toEqual([expect.objectContaining({ id: agent.id, email: null, phone_e164: '+919876544821', display_name: 'Ravi' })]);
+    });
   });
 
   // ── GET /admins ──────────────────────────────────────────────────────────

@@ -240,7 +240,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     // The members and the hold, if any (docs/tenant-access.md TA1: no row is active).
     const [membersResult, access] = await Promise.all([
       getPool().query(
-        `SELECT m.*, u.email, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
+        `SELECT m.*, u.email, u.phone_e164, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
          FROM memberships m
          JOIN users u ON u.id = m.user_id
          WHERE m.tenant_id = $1 AND m.status = 'active'
@@ -595,7 +595,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     const pool = getPool();
     const result = await pool.query(`
       SELECT
-        u.id, u.email, u.phone_number, u.display_name, u.avatar_url, u.status, u.firebase_uid, u.created_at, u.updated_at,
+        u.id, u.email, u.phone_e164, u.phone_number, u.display_name, u.avatar_url, u.status, u.firebase_uid, u.created_at, u.updated_at,
         COALESCE(
           json_agg(
             json_build_object(
