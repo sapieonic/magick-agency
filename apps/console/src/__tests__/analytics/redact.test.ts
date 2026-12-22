@@ -4,6 +4,7 @@ import {
   normaliseUrlScope,
   redactAnalyticsProperties,
   redactInviteToken,
+  redactWhatsAppLink,
   redactTokenQuery,
   stripJoinPageElements,
   stripUnmaskedElements,
@@ -330,5 +331,22 @@ describe('stripUnmaskedElements (SEC69)', () => {
     expect(out.$elements_chain).toBeUndefined();
     expect(out.$el_text).toBeUndefined();
     expect(out.$event_type).toBe('click');
+  });
+});
+
+describe('redactWhatsAppLink (docs/mobile-number-sign-in.md MN11)', () => {
+  const MESSAGE = encodeURIComponent('Open https://app.mv.com/agency/join/Xk8sQ2vLp7NmR4tY');
+  const LINK = `https://wa.me/919876544821?text=${MESSAGE}`;
+
+  it('takes the number, and the token inside the message, out of a share link', () => {
+    expect(redactWhatsAppLink(LINK)).toBe('https://wa.me/:number');
+    expect(redactWhatsAppLink(`a href="${LINK}" b`)).toBe('a href="https://wa.me/:number" b');
+    expect(redactWhatsAppLink('https://app.mv.com/agency')).toBe('https://app.mv.com/agency');
+  });
+
+  it('is applied at the PostHog boundary', () => {
+    const out = JSON.stringify(redactAnalyticsProperties({ $external_click_url: LINK, $elements: [{ attr__href: LINK }] }));
+    expect(out).not.toContain('9876544821');
+    expect(out).not.toContain('Xk8sQ2vLp7NmR4tY');
   });
 });

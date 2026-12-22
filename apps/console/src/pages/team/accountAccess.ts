@@ -113,5 +113,6 @@ export const ACCESS_REFUSAL_WORDS: Record<MemberAccessErrorCode, string> = {
   outside_your_account: 'You can only change access to your own account.',
   account_not_found: 'One of these accounts is no longer in this organisation. Reload and try again.',
   no_accounts: 'Pick at least one account. To take someone out of the organisation, use Remove.',
+  email_required: 'This person signs in with a mobile number, so they can only be an agent. For another role, invite them by email.',
   access_changed: 'This person’s access changed while you were editing it. Reload and try again.',
 };

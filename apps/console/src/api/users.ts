@@ -4,6 +4,7 @@ import type {
   InviteUserInput,
   InviteUserResult,
   MemberAccessResponse,
+  ResumeMemberResponse,
   UpdateMemberAccessBody,
   UpdateRoleInput,
 } from '../types/team';
@@ -42,6 +43,11 @@ export function removeUserMembership(tenantId: string, userId: string, accountId
   return apiFetch(ENDPOINTS.users.membership(userId), {
     method: 'DELETE',
   }, tenantId, accountId);
+}
+
+/** Turn a member's paused seats back on (docs/mobile-number-sign-in.md MN13). */
+export function resumeMember(tenantId: string, userId: string, accountId?: string): Promise<ResumeMemberResponse> {
+  return apiFetch(ENDPOINTS.users.resume(userId), { method: 'POST' }, tenantId, accountId);
 }
 
 /** Sign a member out on every device (SEC22); they keep their access and sign in again. */

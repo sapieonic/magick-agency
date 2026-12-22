@@ -6,8 +6,16 @@ import { apiFetch } from './client';
 // (`PUT /tenants/:id`) — the session already carries the tenants, and the
 // server serves neither route.
 
-/** Backend returns flat membership objects with nested user. Reshape to { membership, user }. */
-export async function listTenantMembers(tenantId: string): Promise<TenantMember[]> {
+/**
+ * Backend returns flat membership objects with nested user. Reshape to { membership, user }.
+ *
+ * `includePaused` is for the Team page alone (docs/mobile-number-sign-in.md MN12): every other list
+ * picks people to work with, and a paused person cannot sign in.
+ */
+export async function listTenantMembers(
+  tenantId: string,
+  { includePaused = false }: { includePaused?: boolean } = {},
+): Promise<TenantMember[]> {
   interface RawMember {
     id: string;
     user_id: string;
@@ -15,6 +23,7 @@ export async function listTenantMembers(tenantId: string): Promise<TenantMember[
     account_id: string | null;
     role: string;
     status: string;
+    paused_at?: string | null;
     invited_by: string | null;
     created_at: string;
     updated_at: string;
@@ -39,9 +48,11 @@ export async function listTenantMembers(tenantId: string): Promise<TenantMember[
      * server-side instead of handing this client the raw identity to inspect.
      */
     invite_state?: 'active' | 'pending';
-    user: { id: string; email: string; display_name: string | null; avatar_url: string | null } | null;
+    user: { id: string; email: string | null; phone_e164?: string | null; display_name: string | null; avatar_url: string | null } | null;
   }
-  const res = await apiFetch<{ members: RawMember[] }>(ENDPOINTS.tenants.members(tenantId), {}, tenantId);
+  const res = await apiFetch<{ members: RawMember[] }>(
+    `${ENDPOINTS.tenants.members(tenantId)}${includePaused ? '?include=paused' : ''}`, {}, tenantId,
+  );
   return res.members.map(m => {
     const { user, ...membership } = m;
     return {

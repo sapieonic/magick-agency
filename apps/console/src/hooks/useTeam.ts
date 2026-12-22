@@ -13,12 +13,15 @@ import type { TenantMember } from '../types/team';
  * spinner for the first load only, rather than blanking the table on every reload.
  *
  * `enabled` false: nothing is read (a reader who may not see the team).
+ * `includePaused`: the Team page alone, see `listTenantMembers`.
  */
-export function useTeam({ enabled = true }: { enabled?: boolean } = {}) {
+export function useTeam(
+  { enabled = true, includePaused = false }: { enabled?: boolean; includePaused?: boolean } = {},
+) {
   const { tenantId } = useTenant();
   const fetchMembers = useCallback(
-    (): Promise<TenantMember[] | null> => listTenantMembers(tenantId!),
-    [tenantId],
+    (): Promise<TenantMember[] | null> => listTenantMembers(tenantId!, { includePaused }),
+    [tenantId, includePaused],
   );
   // Waiting for the scope is still loading here: the page shows its spinner, never an empty list.
   const ready = tenantId !== null;

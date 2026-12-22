@@ -67,6 +67,77 @@
   color: var(--text-muted);
 }
 
+/* A mobile number stays on one line: broken in two it is hard to read out. */
+.number {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.handoffLead .number {
+  font-size: inherit;
+  color: var(--text-primary);
+}
+
+/* ── Search ──────────────────────────────────── */
+
+.search {
+  position: relative;
+  display: block;
+  max-width: 340px;
+}
+
+.search svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search input {
+  padding-left: 34px;
+}
+
+.searchEmpty {
+  margin: 16px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* ── Paused (MN12) ───────────────────────────── */
+
+.pausedCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.pausedBadge {
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+}
+
+.pausedNote {
+  max-width: 220px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.linkButton {
+  padding: 4px 0;
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
 /* ── Role Badge ──────────────────────────────── */
 
 .roleBadge {
@@ -237,6 +308,14 @@
   white-space: normal;
 }
 
+.roleNote {
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
 /* ── Modal footer (inside the shared <Modal>'s body) ── */
 
 .modalFooter {
@@ -276,6 +355,11 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+a.whatsApp {
+  width: 100%;
+  margin-top: 12px;
 }
 
 /* ── Animations ──────────────────────────────── */
