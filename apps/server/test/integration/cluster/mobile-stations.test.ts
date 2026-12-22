@@ -496,7 +496,9 @@ describe('mobile stations in multi-process mode: the real server as a primary an
       (await rig.states.get(busy.sessionId))?.state === 'break'
       && (await sessionRow(busy.sessionId)).break_reason === 'device_away',
     async () => `redis ${JSON.stringify(await rig.states.get(busy.sessionId))}, row ${JSON.stringify(await sessionRow(busy.sessionId))}`);
-    expect(busy.leg.ofEvent('agent_state').some((f) => f['state'] === 'break' && f['break_reason'] === 'device_away')).toBe(true);
+    // The worker sends the frame after both writes, so it can land a moment behind them.
+    await until('the break frame on the busy phone', 5_000, () =>
+      busy.leg.ofEvent('agent_state').some((f) => f['state'] === 'break' && f['break_reason'] === 'device_away'));
     busy.leg.stopTalking();
 
     // Neither paused phone is reserved for new work.
