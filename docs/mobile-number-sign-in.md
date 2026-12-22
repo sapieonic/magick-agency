@@ -79,7 +79,7 @@ and fills the code in from the SMS where the phone allows. Every failure says wh
 link the invited number's ending is shown, and a different number is caught before a code is sent.
 Without a link, the agent is asked to accept by the organisation's name. A paused agent reads that
 their access is paused and that their supervisor can turn it back on. When the server no longer takes
-the sign-in a code gave (401 `session_too_old`), the console signs them out and asks for the number
+the sign-in a code gave (401 `session_too_old`), both clients sign them out and ask for the number
 again, on the invitation's own page if that is where they were. An invitation opened after the option
 was switched off says that it is not available, before a code is paid for.
 

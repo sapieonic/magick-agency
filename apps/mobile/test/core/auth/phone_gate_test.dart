@@ -174,6 +174,21 @@ void main() {
       });
     }
 
+    test('a password or Google account left on the number: asked for the number (MN18)', () async {
+      h.auth.externalSignIn(meera);
+      over('phone_sign_in_required');
+      expect(
+        await startGate(h.container()),
+        const GateSignedOut(notice: ApiUnauthorized.usePhoneMessage, byPhone: true),
+      );
+    });
+
+    test('a number on the account of somebody with a proved address: asked for the address (MN18)', () async {
+      h.auth.externalSignIn(h.auth.phoneUser);
+      over('email_sign_in_required');
+      expect(await startGate(h.container()), const GateSignedOut(notice: ApiUnauthorized.useEmailMessage));
+    });
+
     test('at start-up', () async {
       h.auth.externalSignIn(h.auth.phoneUser);
       over('session_too_old');

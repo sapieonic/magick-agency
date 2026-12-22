@@ -264,7 +264,14 @@ const newCodeNotice = 'Your sign-in has ended. Please sign in again with a new c
 /// The notice for a sign-out the server forced: [error]'s, or the expired one.
 String forcedSignOutNotice(ApiUnauthorized? error) => error?.userMessage ?? sessionExpiredNotice;
 
-bool _isForcedNotice(String? notice) => notice == sessionExpiredNotice || notice == sessionSignedOutNotice;
+const _forcedNotices = {
+  sessionExpiredNotice,
+  sessionSignedOutNotice,
+  ApiUnauthorized.usePhoneMessage,
+  ApiUnauthorized.useEmailMessage,
+};
+
+bool _isForcedNotice(String? notice) => _forcedNotices.contains(notice);
 
 /// The gate's state machine.
 ///
@@ -805,9 +812,11 @@ class AppGateNotifier extends Notifier<AppGate> {
       _run++;
       _retryTimer?.cancel();
       if (!replaced) _holdingInvite = false;
-      final newCode = _byPhone && _isForcedNotice(notice);
+      // Where the server named the way in to use (MN18), that way is what opens.
+      final usePhone = notice == ApiUnauthorized.usePhoneMessage;
+      final newCode = _byPhone && _isForcedNotice(notice) && !usePhone && notice != ApiUnauthorized.useEmailMessage;
       _forget();
-      state = GateSignedOut(notice: newCode ? newCodeNotice : notice, byPhone: newCode);
+      state = GateSignedOut(notice: newCode ? newCodeNotice : notice, byPhone: newCode || usePhone);
       // The next person on this phone sees neither the account nor the numbers searched.
       await Future.wait([store.clearLastAccount(), store.clearRecentSearches(), store.clearPhoneCode()]);
       if (replaced) return true;

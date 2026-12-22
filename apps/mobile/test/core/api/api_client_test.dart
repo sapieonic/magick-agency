@@ -136,6 +136,8 @@ void main() {
     for (final (body, code) in [
       ({'error': 'Unauthorized', 'code': 'session_revoked', 'message': 'x'}, SessionEndedCode.sessionRevoked),
       ({'error': 'Unauthorized', 'code': 'session_too_old', 'message': 'x'}, SessionEndedCode.sessionTooOld),
+      ({'error': 'Unauthorized', 'code': 'phone_sign_in_required', 'message': 'x'}, SessionEndedCode.phoneSignInRequired),
+      ({'error': 'Unauthorized', 'code': 'email_sign_in_required', 'message': 'x'}, SessionEndedCode.emailSignInRequired),
       ({'error': 'Unauthorized'}, SessionEndedCode.unknown),
       ({'error': 'Unauthorized', 'code': 42}, SessionEndedCode.unknown),
     ]) {

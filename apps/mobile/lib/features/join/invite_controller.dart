@@ -317,11 +317,11 @@ class InviteController extends Notifier<InviteState> {
           signInNumberLast4(provedNumber) == invite.phoneLast4;
       if (sameEnding) return PhoneCopy.sameEndingOtherNumber;
       return e.refusal.message.isEmpty ? PhoneCopy.otherEnding(invite.phoneLast4 ?? '') : e.refusal.message;
-    } on ApiUnauthorized {
+    } on ApiUnauthorized catch (e) {
       // This sign-in will never be taken, however often it is sent (a code typed over an hour ago,
       // `session_too_old`). Only a new code helps; the invitation stays open on this page.
       await (signedIn ? _gate.signOut() : _gate.abandonInvite());
-      return PhoneCopy.provedTooLongAgo;
+      return e.code == SessionEndedCode.emailSignInRequired ? e.userMessage : PhoneCopy.provedTooLongAgo;
     } catch (e) {
       if (ref.mounted && !signedIn) state = state.copyWith(phoneProved: true);
       _fail(e);
