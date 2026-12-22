@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.48.0](https://github.com/sapieonic/magick-agency/compare/console-v0.47.2...console-v0.48.0) (2026-12-22)
+
+
+### Features
+
+* **server,console,super-admin,contracts:** choose at erase time whether to block the number ([#195](https://github.com/sapieonic/magick-agency/issues/195)) ([a169af6](https://github.com/sapieonic/magick-agency/commit/a169af65abc9bb16ecee8ba422a39982d50cd2ed))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.45.0
+    * @magick-agency/domain bumped to 0.25.3
+    * @magick-agency/web-ui bumped to 0.9.0
+
 ## [0.47.2](https://github.com/sapieonic/magick-agency/compare/console-v0.47.1...console-v0.47.2) (2026-12-21)
 
 
