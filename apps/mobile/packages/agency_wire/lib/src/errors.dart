@@ -138,6 +138,14 @@ enum SessionRefusalCode implements WireEnum {
 
   /// No user, stub or invite for this identity: there is no self sign-up.
   noMembership('no_membership'),
+
+  /// The sign-in proved an invited mobile number, but no invitation to it is still open
+  /// (docs/mobile-number-sign-in.md MN6).
+  inviteExpired('invite_expired'),
+
+  /// The sign-in proved a mobile number with an open invitation; the body's `invitations` say whose,
+  /// and the same request with `accept_invitations` takes them (MN6).
+  invitePending('invite_pending'),
   unknown('');
 
   const SessionRefusalCode(this.wire);

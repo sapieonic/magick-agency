@@ -454,6 +454,10 @@ enum InviteStatus implements WireEnum {
 
   /// A claim refusal: this role must be claimed at the invited address.
   addressRequired('address_required'),
+
+  /// A claim refusal: the invitation is to a mobile number and this sign-in did not just prove it
+  /// (docs/mobile-number-sign-in.md MN5).
+  phoneRequired('phone_required'),
   unknown('');
 
   const InviteStatus(this.wire);

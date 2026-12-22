@@ -284,13 +284,19 @@ final Map<String, Map<String, Decoder>> decoders = {
   'platform.json': {
     'session_request': (j) => SessionRequest(idToken: j['id_token']! as String),
     'session_response': SessionResponse.fromJson,
+    'session_response_phone': SessionResponse.fromJson,
     'me_response': MeResponse.fromJson,
-    'session_refusal': ErrorBody.fromJson,
+    'me_response_paused': MeResponse.fromJson,
+    'session_refusal': SessionRefusal.fromJson,
+    'session_refusal_invite_expired': SessionRefusal.fromJson,
+    'session_refusal_invite_pending': SessionRefusal.fromJson,
     'my_accounts': MyAccountsResponse.fromJson,
     'invite_lookup_pending': InviteLookup.fromJson,
+    'invite_lookup_pending_phone': InviteLookup.fromJson,
     'invite_lookup_expired': InviteLookup.fromJson,
     'invite_claim_request': (j) => ClaimInviteRequest(idToken: j['id_token']! as String),
     'invite_claim_refusal': InviteClaimRefusal.fromJson,
+    'invite_claim_refusal_phone': InviteClaimRefusal.fromJson,
     'feature_flags': FeatureFlags.fromJson,
     'notification_preferences': NotificationPreferencesResponse.fromJson,
     'notification_update': (j) => NotificationPreferenceUpdate(
@@ -337,9 +343,16 @@ final Map<String, Map<String, Decoder>> decoders = {
 
 /// The fixture files that are not wire samples: the vocabularies (their own
 /// suite, `literals_test.dart`), the contract's label maps (the app's
-/// `attempt_copy_test.dart`) and the search box's number table (its own
-/// suite, `customer_search_number_test.dart`).
-const notSamples = {'literals.json', 'labels.json', 'customer-search-numbers.json', 'fact-rules.json'};
+/// `attempt_copy_test.dart`) and the search box's and the sign-in number's
+/// tables (their own suites, `customer_search_number_test.dart` and
+/// `sign_in_number_test.dart`).
+const notSamples = {
+  'literals.json',
+  'labels.json',
+  'customer-search-numbers.json',
+  'sign-in-numbers.json',
+  'fact-rules.json',
+};
 
 /// A register body rebuilt through the Dart request type.
 PushDevicePutRequest decodePutRequest(Map<String, Object?> j) => PushDevicePutRequest(
@@ -477,9 +490,8 @@ Iterable<WireEnum?> enumsOf(Object o) => switch (o) {
   final DispositionResponse d => [d.contactState, d.agentState],
   final DncResponse d => [d.contactState],
   final DncRequest d => [d.scope],
-  // `session_refusal` is a sign-in code, not an agency one.
-  final ErrorBody e when e.codeRaw == null || SessionRefusalCode.fromWire(e.codeRaw) != SessionRefusalCode.unknown =>
-    const [],
+  final SessionRefusal r => [r.code, ...r.invitations.map((i) => i.role)],
+  final ErrorBody e when e.codeRaw == null => const [],
   // A refusal while the account is on hold is read through `tenantAccessCode`.
   final ErrorBody e when e.tenantAccessCode != TenantAccessErrorCode.unknown => [e.tenantAccessCode],
   // A floor assist refusal is read through `floorAssistCode`.

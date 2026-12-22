@@ -1,6 +1,7 @@
 /// Wire types for the Magick Agency agent app: the station socket, the
 /// session and action routes, the soft phone, the agent's own reads, My calls, customer
-/// history (with its search-box number rule), the platform shapes, and Mode B's
+/// history (with its search-box number rule), the platform shapes (with the
+/// sign-in number's rule), and Mode B's
 /// push devices and ring routes, floor assist (Need help, a supervisor's
 /// messages), and the agent station redesign's additions (tile icons, the
 /// number display, the call-later tag, typed facts, the script, My day), and
@@ -28,5 +29,6 @@ export 'src/platform.dart';
 export 'src/push_devices.dart';
 export 'src/reads.dart';
 export 'src/session.dart';
+export 'src/sign_in_number.dart';
 export 'src/softphone.dart';
 export 'src/station.dart';
