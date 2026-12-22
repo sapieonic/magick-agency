@@ -35,6 +35,7 @@ function user(
   return {
     id,
     email,
+    phone_e164: null,
     phone_number: '0000000000',
     display_name: null,
     avatar_url: null,
@@ -211,5 +212,24 @@ describe('SAUsersPage tenant filtering', () => {
     renderPage();
     await screen.findByText('alice@pacific.com');
     expect(screen.getByRole('combobox', { name: 'Filter by tenant' })).toBeTruthy();
+  });
+});
+
+describe('SAUsersPage: somebody who signs in with a mobile number', () => {
+  afterEach(() => { cleanup(); });
+
+  it('shows the number where the email would be, and finds it however it is typed', async () => {
+    mocks.listTenants.mockResolvedValue({ tenants: TENANTS });
+    mocks.listAllUsers.mockResolvedValue({
+      users: [...USERS, { ...user('u-5', '', []), email: null, phone_e164: '+919876544821', display_name: 'Ravi Kumar' }],
+    });
+    renderPage();
+    await screen.findByText('+91 98765 44821');
+
+    for (const typed of ['98765 44821', '098765-44821', '+91 98765', 'ravi']) {
+      fireEvent.change(screen.getByLabelText('Search users'), { target: { value: typed } });
+      expect(screen.getByText('+91 98765 44821')).toBeTruthy();
+      expect(screen.queryByText('alice@pacific.com')).toBeNull();
+    }
   });
 });
