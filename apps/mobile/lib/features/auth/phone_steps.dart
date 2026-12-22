@@ -231,7 +231,8 @@ class _PhoneStepsState extends ConsumerState<PhoneSteps> {
     } catch (e) {
       if (!mounted) return;
       _expired = e is AuthFailure && phoneCodeExpired(e);
-      _code.clear();
+      // A code that still works is kept: the agent only taps the button again.
+      if (e is! AuthFailure || phoneCodeRefused(e)) _code.clear();
       _stop(_messageFor(e));
       if (_sent != null) _codeFocus.requestFocus();
     }

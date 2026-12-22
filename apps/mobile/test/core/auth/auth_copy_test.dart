@@ -68,6 +68,13 @@ void main() {
       expect([for (final c in said.keys) if (phoneCodeExpired(AuthFailure(c))) c], ['session-expired', 'invalid-verification-id']);
     });
 
+    test('only a code that was refused has to be typed again', () {
+      expect(
+        [for (final c in said.keys) if (phoneCodeRefused(AuthFailure(c))) c],
+        ['invalid-verification-code', 'session-expired', 'invalid-verification-id'],
+      );
+    });
+
     test('an email sign-in keeps its own words', () {
       expect(msg('too-many-requests'), 'Too many attempts. Wait a minute and try again.');
       expect(msg('operation-not-allowed'), again);

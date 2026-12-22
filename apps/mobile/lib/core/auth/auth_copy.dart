@@ -59,6 +59,15 @@ bool phoneCodeExpired(AuthFailure failure) => switch (failure.code) {
       _ => false,
     };
 
+/// Whether the code itself was refused, wrong or no longer any use. After any other failure (no
+/// network, too many tries) the same code can be sent again.
+bool phoneCodeRefused(AuthFailure failure) =>
+    phoneCodeExpired(failure) ||
+    switch (failure.code) {
+      'invalid-verification-code' || 'missing-verification-code' || 'invalid-credential' => true,
+      _ => false,
+    };
+
 /// Firebase's refusals of a mobile number, of sending a code and of a code, each with what to do
 /// next; null for a code that is not about these. Firebase says `region-not-enabled` as
 /// `operation-not-allowed` (firebase_auth_service.dart, `authFailureCode`).

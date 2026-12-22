@@ -187,6 +187,29 @@ void main() {
       expect(find.text('at /home'), findsOneWidget);
     });
 
+    testWidgets('a failure that is not the code\'s keeps it: one tap sends it again', (tester) async {
+      await openPhoneApp(tester, h);
+      await askForCode(tester);
+      for (final (failure, said) in [
+        ('network-request-failed', 'We could not reach the network. Check your connection and try again.'),
+        ('too-many-requests', 'Too many tries. Wait for some time and try again, or ask your supervisor.'),
+      ]) {
+        h.auth.failNext(failure);
+        if (textIn(tester, codeField).isEmpty) {
+          await tester.enterText(codeField, '123456');
+        } else {
+          await tapVisible(tester, find.widgetWithText(FilledButton, 'Sign in'));
+        }
+        await tester.pumpAndSettle();
+        expect(find.descendant(of: codeField, matching: find.text(said)), findsOneWidget);
+        expect(textIn(tester, codeField), '123456', reason: failure);
+      }
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('at /home'), findsOneWidget);
+      expect(h.auth.codeRequests, hasLength(1));
+    });
+
     testWidgets('the phone reads the SMS by itself while the screen is open: the code is filled in', (tester) async {
       h.server.on('POST', '/auth/session', (_) async {
         await Future<void>.delayed(const Duration(seconds: 2));
@@ -234,6 +257,7 @@ void main() {
       await tester.enterText(codeField, '123456');
       await tester.pumpAndSettle();
       expect(find.text('This code has expired. Tap “Send again” to get a new one.'), findsOneWidget);
+      expect(textIn(tester, codeField), isEmpty);
       await tapVisible(tester, find.text('Send again'));
       await tester.pumpAndSettle();
       expect(h.auth.codeRequests, hasLength(2));
