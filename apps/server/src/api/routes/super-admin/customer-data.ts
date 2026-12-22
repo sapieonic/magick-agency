@@ -8,10 +8,11 @@
  *    change and its `super_admin_audit_log` row (`tenant_retention_set` / `tenant_retention_cleared`)
  *    are one transaction (SEC105). The next daily purge applies it.
  *  - `POST /tenants/:id/erasures`: "Erase this number" across the whole tenant (every account, the
- *    rows with no account), and block it for good unless `add_to_dnc` is false (SEC113). `super_admin_audit_log` `erase_customer_data` and the tenant's
- *    `customer_data.erased` (the SYSTEM actor) are written in the erasure's transaction, each with
- *    the choice and a keyed hash of the number (SEC102), never the number. `409 call_in_progress` while a call with
- *    the number is live.
+ *    rows with no account), and block it for good unless `add_to_dnc` is false (SEC113).
+ *    `super_admin_audit_log` `erase_customer_data` and the tenant's `customer_data.erased`
+ *    (the SYSTEM actor) are written in the erasure's transaction, each with
+ *    the choice and a keyed hash of the number (SEC102), never the number.
+ *    `409 call_in_progress` while a call with the number is live.
  *
  * Errors in the super-admin dialect, as `tenant-access.ts` answers them: a bad id or an unknown or
  * deleted tenant is `404 { error: 'Not Found', message: 'Tenant not found' }`; a bad body is

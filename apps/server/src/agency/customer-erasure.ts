@@ -28,9 +28,9 @@
  *    whose phone cell the import read as the number (`eraseFromReviewSamples`). The uploaded files
  *    are not rewritten: they go with their import at the retention period (SEC116).
  * Then, unless the caller chose not to block the number (`addToDnc: false`, SEC113: the list is not
- * touched, nothing written and nothing held), the number is put on the Do Not Call list, `source: 'erasure'` (SEC113): once, every
- * campaign, for an erasure across the organisation; else on each account erased in, unless an
- * entry an erasure keeps already blocks it there. An ordinary entry already there at that scope is
+ * touched, nothing written and nothing held), the number is put on the Do Not Call list,
+ * `source: 'erasure'` (SEC113): once, every campaign, for an erasure across the organisation; else
+ * on each account erased in, unless an entry an erasure keeps already blocks it there. An ordinary entry already there at that scope is
  * kept as it is (its source, reason and author) and held (`erasure_held_at`, 0119); a wider
  * ordinary one gets the erasure's own entry beside it. Either way nothing left blocking the number
  * can be removed (SEC9a).
@@ -179,8 +179,8 @@ async function deleted(client: PoolClient, sql: string, params: unknown[]): Prom
 }
 
 /**
- * The transaction: lock, check nothing is live, delete, block the number if asked, audit. `audit` writes the
- * erasure's audit row on `client` with what was done (SEC104); a throw rolls everything back.
+ * The transaction: lock, check nothing is live, delete, block the number if asked, audit. `audit`
+ * writes the erasure's audit row on `client` with what was done (SEC104); a throw rolls everything back.
  */
 export async function eraseCustomerRows(
   scope: ErasureScope,
