@@ -97,6 +97,7 @@ export const INVITE_NAME_MAX_LENGTH = 100;
  *  - `phone_agents_only` (400): a role other than `agent` was asked for, or the number belongs to
  *    somebody who holds another role here (MN3);
  *  - `phone_country_not_allowed` (400): codes are not sent to this number's country (MN9);
+ *  - `phone_already_member` (409): the person holds one of these seats; `message` says whose it is;
  *  - `phone_invite_limit` (429): the organisation reached its daily number of invitations to mobile
  *    numbers (MN10);
  *  - `phone_released` (409): on a new link or a resume, the number was taken off this person (MN14).
@@ -105,6 +106,7 @@ export const PHONE_INVITE_ERROR_CODES = [
   'phone_sign_in_off',
   'phone_agents_only',
   'phone_country_not_allowed',
+  'phone_already_member',
   'phone_invite_limit',
   'phone_released',
 ] as const;

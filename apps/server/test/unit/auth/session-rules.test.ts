@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { configureSessionRules, sessionMaxAgeMs, sessionRefusal } from '../../../src/auth/session-rules.js';
+import {
+  configureSessionRules, sessionMaxAgeMs, sessionRefusal, sessionRefusalBody, staleProofRefusal,
+} from '../../../src/auth/session-rules.js';
 import { SESSION_MAX_AGE_HOURS_DEFAULT } from '../../../src/config/blocks/platform.js';
 
 /**
@@ -63,5 +65,39 @@ describe('sessionRefusal — too old (SEC24)', () => {
   it('a revocation wins over age (the person was signed out, not timed out)', () => {
     expect(sessionRefusal({ auth_time: secs(NOW - 800 * HOUR) }, { sessions_revoked_at: new Date(NOW - HOUR) }, NOW)?.code)
       .toBe('session_revoked');
+  });
+});
+
+describe('sessionRefusal — how the person signed in (docs/mobile-number-sign-in.md MN18)', () => {
+  const NUMBER = '+919876543210';
+  const byCode = { auth_time: secs(NOW), phone_number: NUMBER, sign_in_provider: 'phone' };
+  const person = { email: null, phone_e164: NUMBER };
+
+  it('lets a person with only a number in by that number alone', () => {
+    expect(sessionRefusal(byCode, person, NOW)).toBeNull();
+    for (const token of [
+      { ...byCode, sign_in_provider: 'password' },
+      { ...byCode, sign_in_provider: undefined },
+      { ...byCode, phone_number: '+919876543211' },
+    ]) expect(sessionRefusal(token, person, NOW)?.code).toBe('wrong_sign_in');
+    // Their number was taken off them (MN14).
+    expect(sessionRefusal(byCode, { email: null, phone_e164: null }, NOW)?.code).toBe('wrong_sign_in');
+  });
+
+  it('keeps a code away from a person with a proved address, not from one who joined that way', () => {
+    expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: false }, NOW)?.code).toBe('wrong_sign_in');
+    expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: true }, NOW)).toBeNull();
+    expect(sessionRefusal({ ...byCode, sign_in_provider: 'password' }, { email: 'a@example.com', email_unverified: false }, NOW)).toBeNull();
+  });
+
+  it('sends no code for it, as the clients know none', () => {
+    expect(sessionRefusalBody({ code: 'wrong_sign_in', message: 'M' })).toEqual({ error: 'Unauthorized', message: 'M' });
+    expect(sessionRefusalBody({ code: 'session_revoked', message: 'M' })).toEqual({ error: 'Unauthorized', code: 'session_revoked', message: 'M' });
+  });
+
+  it('counts a proof as fresh for an hour, and one with no time never', () => {
+    expect(staleProofRefusal({ auth_time: secs(NOW - HOUR) }, NOW)).toBeNull();
+    expect(staleProofRefusal({ auth_time: secs(NOW - HOUR) - 1 }, NOW)?.code).toBe('session_too_old');
+    expect(staleProofRefusal({}, NOW)?.code).toBe('session_too_old');
   });
 });

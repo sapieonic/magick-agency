@@ -37,6 +37,24 @@ export async function auditPausedSeats(
   } satisfies PlatformCreateAuditLogInput)), client);
 }
 
+/** One `user.phone_released` row per seat the person still has (MN14), in the release's transaction. */
+export async function auditReleasedNumber(
+  client: Pick<PoolClient, 'query'>,
+  seats: readonly PausedSeat[],
+  phoneLast4: string,
+): Promise<void> {
+  if (seats.length === 0) return;
+  await auditRepository.insertBatch(seats.map((seat) => ({
+    tenant_id: seat.tenant_id,
+    ...(seat.account_id ? { account_id: seat.account_id } : {}),
+    ...SYSTEM_AUDIT_ACTOR,
+    action: 'user.phone_released',
+    resource_type: 'membership',
+    resource_id: seat.user_id,
+    details: { user_id: seat.user_id, membership_id: seat.id, account_id: seat.account_id, phone_last4: phoneLast4 },
+  } satisfies PlatformCreateAuditLogInput)), client);
+}
+
 /**
  * After the commit: drop what still grants the paused people access, as Remove does (the cached
  * membership, whose subscribers end their listens and stations, and the cached user row), and count.

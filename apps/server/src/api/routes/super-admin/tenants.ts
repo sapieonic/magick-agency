@@ -245,7 +245,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
         `SELECT m.*, u.email, u.phone_e164, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
          FROM memberships m
          JOIN users u ON u.id = m.user_id
-         WHERE m.tenant_id = $1 AND m.status = 'active'
+         WHERE m.tenant_id = $1 AND (m.status = 'active' OR (m.status = 'inactive' AND m.paused_at IS NOT NULL))
          ORDER BY m.created_at ASC`,
         [id],
       ),
@@ -594,7 +594,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
 
   /**
    * GET /super-admin/users
-   * All users across tenants with their memberships.
+   * All users across tenants with their memberships, the paused ones too (`inactive`, MN12).
    */
   authApp.get('/users', async (_request: FastifyRequest, reply: FastifyReply) => {
     const pool = getPool();
@@ -613,7 +613,8 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
           '[]'
         ) AS memberships
       FROM users u
-      LEFT JOIN memberships m ON m.user_id = u.id AND m.status = 'active'
+      LEFT JOIN memberships m ON m.user_id = u.id
+        AND (m.status = 'active' OR (m.status = 'inactive' AND m.paused_at IS NOT NULL))
       LEFT JOIN tenants t ON t.id = m.tenant_id
       WHERE u.status != 'deleted'
       GROUP BY u.id

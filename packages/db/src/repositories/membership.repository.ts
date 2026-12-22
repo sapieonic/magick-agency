@@ -90,7 +90,7 @@ function seatStatusSql(options: SeatLookupOptions, alias = ''): string {
 
 /** What {@link MembershipRepository.resumeSeats} did. */
 export type ResumeSeatsResult =
-  | { ok: true; seats: MembershipRecord[] }
+  | { ok: true; seats: MembershipRecord[]; firebaseUid: string }
   /** `phone_released`: the number was taken off this person (MN14). */
   | { ok: false; reason: 'not_found' | 'role_changed' | 'phone_released' };
 
@@ -112,6 +112,21 @@ async function revokeSignInsIfSeatless(client: Pick<PoolClient, 'query'>, userId
     [userId],
   );
   return revoked.rows[0] ?? null;
+}
+
+/**
+ * Before a person known by a mobile number only gets a seat while holding none: end their sign-ins
+ * older than an hour (docs/mobile-number-sign-in.md MN18). A removed or paused person's phone may still
+ * be signed in with a number that has since gone to a colleague; the seat is for whoever can type a
+ * code sent to it now. Inside the seat change's transaction; the caller drops the cached user row.
+ */
+export async function endOldSignInsIfSeatless(client: Pick<PoolClient, 'query'>, userId: string): Promise<void> {
+  await client.query(
+    `UPDATE users SET sessions_revoked_at = GREATEST(sessions_revoked_at, now() - interval '1 hour')
+      WHERE id = $1 AND email IS NULL
+        AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.status = 'active')`,
+    [userId],
+  );
 }
 
 /** Whether the person has an email address (MN3). Called inside a guarded write. */
@@ -903,7 +918,7 @@ export class MembershipRepository {
    * Turn a person's paused seats back on (docs/mobile-number-sign-in.md MN13): the ones the route
    * judged (`expected`), in one transaction with `afterWrite` (its audit rows). `resumed_at` starts
    * the pause clock again. The user row is locked first, as every other seat write takes it, so a
-   * number being released (MN14) and a resume queue.
+   * number being released (MN14) and a resume queue. The caller drops the cached user row after.
    */
   async resumeSeats(
     tenantId: string,
@@ -912,8 +927,8 @@ export class MembershipRepository {
     afterWrite?: InTransaction<[resumed: MembershipRecord[]]>,
   ): Promise<ResumeSeatsResult> {
     return withTransaction<ResumeSeatsResult>(async (client, tx) => {
-      const person = await client.query<{ released: boolean }>(
-        `SELECT (email IS NULL AND phone_e164 IS NULL) AS released FROM users WHERE id = $1 FOR UPDATE`,
+      const person = await client.query<{ released: boolean; firebase_uid: string }>(
+        `SELECT firebase_uid, (email IS NULL AND phone_e164 IS NULL) AS released FROM users WHERE id = $1 FOR UPDATE`,
         [userId],
       );
       const found = await client.query<MembershipRecord>(
@@ -934,6 +949,7 @@ export class MembershipRepository {
         await tx.rollback();
         return { ok: false, reason: refusal };
       }
+      await endOldSignInsIfSeatless(client, userId);
       const resumed = await client.query<MembershipRecord>(
         `UPDATE memberships SET status = 'active', paused_at = NULL, resumed_at = now()
           WHERE id = ANY($1::uuid[])
@@ -941,7 +957,7 @@ export class MembershipRepository {
         [found.rows.map((r) => r.id)],
       );
       if (afterWrite) await afterWrite(client, resumed.rows);
-      return { ok: true, seats: resumed.rows };
+      return { ok: true, seats: resumed.rows, firebaseUid: person.rows[0]!.firebase_uid };
     }, { pool: getPool() });
   }
 

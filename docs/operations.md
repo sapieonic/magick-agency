@@ -224,7 +224,7 @@ production.
 | Set this | To enable | Notes |
 |---|---|---|
 | `FIREBASE_PROJECT_ID` | Console sign-in. No service account: ID tokens are verified against Google's public keys | **Required in production** (boot refuses). `FIREBASE_AUTH_EMULATOR_HOST` also read |
-| `PHONE_SIGN_IN_ENABLED=true` | Agents invited by, and signing in with, a mobile number ([`mobile-number-sign-in.md`](mobile-number-sign-in.md)) | Off by default. Turn it on last, after the Firebase steps in `DEPLOYMENT.md` 8.10. Off again: no new invitation to a number and the apps hide the option; people who already sign in with a number still can (MN9). Its other settings are below |
+| `PHONE_SIGN_IN_ENABLED=true` | Agents invited by, and signing in with, a mobile number ([`mobile-number-sign-in.md`](mobile-number-sign-in.md)) | Off by default. Turn it on last, after the Firebase steps in `DEPLOYMENT.md` 8.10. Off again: no new invitation to a number and the apps hide the option, so agents who already use a number are locked out once their current sign-in ends (MN9). Its other settings are below |
 | `SUPER_ADMIN_JWT_SECRET` (16+ chars; 32+ recommended) | `/super-admin/*` API | Absent: routes not registered. Under 16 the server does not start; under 32 boot logs an error (docs/security.md SEC50). Super-admin sign-in also needs the keyring below (SEC52) |
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | Invite and completion mail | `MAILJET_FROM_EMAIL` default `noreply@sapionic.ai`, `MAILJET_FROM_NAME` default `Magick Agency` |
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |

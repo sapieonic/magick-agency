@@ -3,7 +3,7 @@ import Redis from 'ioredis';
 import type { FastifyInstance } from 'fastify';
 
 /**
- * Signing in with a mobile number (docs/mobile-number-sign-in.md MN4–MN6, MN12, MN14, MN17) through the
+ * Signing in with a mobile number (docs/mobile-number-sign-in.md MN4–MN6, MN12, MN14, MN17, MN18) through the
  * REAL middleware chain on real Postgres and Redis, with only the Firebase check stubbed:
  *
  *  - `POST /auth/session`: who may accept, what accepting opens and what it pauses, concurrent accepts;
@@ -11,7 +11,7 @@ import type { FastifyInstance } from 'fastify';
  *  - the pause: the job, a sign-in after a long gap, the two at once, the caches it clears.
  *
  * Mutation-checked: MN4 (accepting a linked number), MN6 (opening a seat whose invitation expired),
- * MN12 (recording the proof before the pause).
+ * MN12 (recording the proof before the pause), MN18 (the way of signing in, the hour, the older sign-ins).
  */
 
 vi.mock('../../../src/auth/firebase.js', async () => ({
@@ -404,17 +404,6 @@ describe('the proof (MN17)', () => {
     expect((await userById(person.id)).phone_verified_at!.getTime()).toBe(signedInAt * 1000);
   });
 
-  it.each([
-    ['another number', (uid: string, _n: string) => phoneToken(newNumber(), uid)],
-    ['their number, only linked', (uid: string, n: string) => encodeTestToken({ uid, phone_number: n, sign_in_provider: 'google.com' })],
-  ])('does not move for %s', async (_what, token) => {
-    const person = await insertPhonePerson({ provedDaysAgo: 20 });
-    await insertPhoneSeat(person, tenant.id, { invite: false });
-    const before = (await userById(person.id)).phone_verified_at;
-    expect((await signIn(token(person.firebase_uid, person.phone_e164))).statusCode).toBe(200);
-    expect((await userById(person.id)).phone_verified_at).toEqual(before);
-  });
-
   it('follows the number to a new Firebase account, still pausing what went unused first', async () => {
     const recent = await insertPhonePerson({ provedDaysAgo: 5 });
     await insertPhoneSeat(recent, tenant.id, { invite: false });
@@ -436,5 +425,71 @@ describe('the proof (MN17)', () => {
     expect(res.json().memberships).toHaveLength(1);
     expect(res.json()).not.toHaveProperty('access_paused');
     expect((await userById(user.id)).phone_verified_at).toBeNull();
+  });
+});
+
+describe('a former holder of the number (MN18)', () => {
+  const me = async (token: string) => (await request(token, 'GET', '/auth/me')).statusCode;
+
+  it.each([
+    ['a password linked to the same account', (uid: string, n: string) => encodeTestToken({ uid, phone_number: n, email: 'm@example.com', email_verified: true, sign_in_provider: 'password' })],
+    ['a Google account linked to it', (uid: string, n: string) => encodeTestToken({ uid, phone_number: n, sign_in_provider: 'google.com' })],
+    ['a code sent to another number', (uid: string, _n: string) => phoneToken(newNumber(), uid)],
+  ])('is not let in by %s, at sign-in or on any request', async (_what, token) => {
+    const person = await insertPhonePerson({ provedDaysAgo: 20 });
+    await insertPhoneSeat(person, tenant.id, { invite: false });
+    const before = (await userById(person.id)).phone_verified_at;
+    // Their own sign-in works and caches the row the next one is judged on.
+    expect(await me(phoneToken(person.phone_e164))).toBe(200);
+
+    const theirs = token(person.firebase_uid, person.phone_e164);
+    const res = await signIn(theirs);
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toEqual({ error: 'Unauthorized', message: 'Please sign in again with your mobile number.' });
+    expect(await me(theirs)).toBe(401);
+    expect((await userById(person.id)).phone_verified_at).toEqual(before);
+  });
+
+  it('cannot join with a code typed more than an hour ago, by either door, nor see who invited the number', async () => {
+    const person = await insertPhonePerson();
+    const { token: link } = await insertPhoneSeat(person, tenant.id);
+    const old = phoneToken(person.phone_e164, undefined, { auth_time: nowSeconds() - 3700 });
+    for (const res of [await signIn(old), await accept(old), await claim(link!, old)]) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toMatchObject({ code: 'session_too_old' });
+      expect(res.json()).not.toHaveProperty('invitations');
+    }
+    await expectUntouched(person);
+    const recent = phoneToken(person.phone_e164, undefined, { auth_time: nowSeconds() - 3000 });
+    expect((await accept(recent)).statusCode).toBe(200);
+  });
+
+  it('is signed out when the new holder joins on the same Firebase account', async () => {
+    const person = await insertPhonePerson();
+    await insertPhoneSeat(person, tenant.id);
+    const earlier = phoneToken(person.phone_e164, undefined, { auth_time: nowSeconds() - 60 });
+    const theirs = phoneToken(person.phone_e164);
+    expect((await accept(theirs)).statusCode).toBe(200);
+    expect(await me(theirs)).toBe(200);
+    expect(await me(earlier)).toBe(401);
+    expect((await signIn(earlier)).json()).toMatchObject({ code: 'session_revoked' });
+  });
+
+  it('does not lend the new holder an email account they linked to it', async () => {
+    const formerHolder = await insertUser() as { id: string; firebase_uid: string; email: string };
+    await insertMembership({ user_id: formerHolder.id, tenant_id: other.id, role: 'tenant_admin' });
+    const person = await insertPhonePerson();
+    await insertPhoneSeat(person, tenant.id);
+    const token = phoneToken(person.phone_e164, undefined, { email: formerHolder.email, email_verified: true });
+    expect((await accept(token)).json().user.id).toBe(person.id);
+  });
+
+  it('a code never opens the account of somebody with a proved address', async () => {
+    const boss = await insertUser() as { id: string; firebase_uid: string; email: string };
+    await insertMembership({ user_id: boss.id, tenant_id: tenant.id, role: 'tenant_admin' });
+    const byCode = phoneToken(newNumber(), boss.firebase_uid, { email: boss.email, email_verified: true });
+    expect((await signIn(byCode)).statusCode).toBe(401);
+    expect(await me(byCode)).toBe(401);
+    expect((await signIn(emailToken(boss))).statusCode).toBe(200);
   });
 });

@@ -9,11 +9,12 @@ import { parseSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { platformAuditLogger, type PlatformCreateAuditLogInput } from '../../../audit/platform/audit-logger.js';
 import { phoneSignInRules } from '../../../auth/phone-sign-in-rules.js';
+import { invalidateUserCache } from '../../../auth/session.middleware.js';
 import { inviteByPhone, resendPhoneInvite } from '../../../invites/phone-invite.js';
 import { membershipAdded } from '../../../rbac/membership-changed.js';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { isUuid } from '../../../utils/uuid.js';
-import { sendPhoneInviteRefusal } from '../helpers/phone-invite-refusal.js';
+import { sendAlreadyOnTeam, sendPhoneInviteRefusal } from '../helpers/phone-invite-refusal.js';
 
 /*
  * Managing people who sign in with a mobile number (docs/mobile-number-sign-in.md): the invitation to
@@ -62,12 +63,7 @@ export async function inviteToNumber(
     case 'agents_only':
       return sendPhoneInviteRefusal(reply, 'phone_agents_only');
     case 'already_member':
-      return reply.code(409).send({
-        error: 'Conflict',
-        message: seats.length > 1
-          ? 'User already has a membership in one of these accounts'
-          : 'User already has a membership in this context',
-      });
+      return sendAlreadyOnTeam(reply, result.user);
     case 'invited':
       break;
   }
@@ -195,6 +191,7 @@ export function registerUserResumeRoute(app: FastifyInstance): void {
       });
     }
     await membershipAdded(tenantId, userId);
+    await invalidateUserCache(userId, result.firebaseUid);
     const body: ResumeMemberResponse = { resumed: result.seats.length };
     return reply.send(body);
   });

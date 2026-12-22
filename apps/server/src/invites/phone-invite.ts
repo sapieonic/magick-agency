@@ -2,14 +2,16 @@ import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
 import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { endOldSignInsIfSeatless } from '@magick-agency/db/repositories/membership.repository';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
 import { createChildLogger } from '@magick-agency/observability';
 import { phoneInviteLimitRefusalsTotal } from '@magick-agency/observability/metrics/platform';
 import { phoneSignInRules } from '../auth/phone-sign-in-rules.js';
-import { afterSeatsPaused, auditPausedSeats } from '../auth/seat-pause.js';
-import { invalidateUserCacheForRevocation } from '../auth/session.middleware.js';
+import { afterSeatsPaused, auditPausedSeats, auditReleasedNumber } from '../auth/seat-pause.js';
+import { invalidateUserCache, invalidateUserCacheForRevocation } from '../auth/session.middleware.js';
 import { membershipInviteRepository } from '../db/repositories/membership-invite.repository.js';
 import { phoneIdentityRepository, type PausedSeat } from '../db/repositories/phone-identity.repository.js';
 import { inviteSignInUrl } from '../notifications/invite-mailer.js';
@@ -50,7 +52,7 @@ export type InviteByPhoneResult =
   /** The number belongs to somebody who holds another role here (MN3). */
   | { status: 'agents_only' }
   /** They already hold one of these seats. */
-  | { status: 'already_member' };
+  | { status: 'already_member'; user: UserRecord };
 
 /** A number taken off its old person by this invitation (MN14), for the caches. */
 interface Released { userId: string; firebaseUid: string; paused: PausedSeat[] }
@@ -75,6 +77,7 @@ export async function inviteByPhone(input: {
       const { result, released } = await writeInvitation(input, minted);
       if (released) await afterRelease(released);
       if (result.status !== 'invited') return result;
+      await invalidateUserCache(result.user.id, result.user.firebase_uid);
       await membershipAdded(input.tenantId, result.user.id);
       return { ...result, signInUrl: await joinUrl(minted.token) };
     } catch (err) {
@@ -108,12 +111,13 @@ async function writeInvitation(
         seats = await phoneIdentityRepository.lockSeats(client, user.id, tenantId);
         if (seats.some((s) => s.status !== 'revoked' && s.role !== 'agent')) return refuse({ status: 'agents_only' });
         if (seats.some((s) => s.status === 'active' && accountIds.includes(s.account_id))) {
-          return refuse({ status: 'already_member' });
+          return refuse({ status: 'already_member', user });
         }
       } else {
         // MN14: whoever has the number now must not appear under the old person's name and history.
-        const paused = await phoneIdentityRepository.release(client, user);
+        const { paused, held } = await phoneIdentityRepository.release(client, user);
         await auditPausedSeats(client, paused, 'released');
+        await auditReleasedNumber(client, held, signInNumberLast4(phone));
         released = { userId: user.id, firebaseUid: user.firebase_uid, paused };
         user = null;
       }
@@ -123,6 +127,7 @@ async function writeInvitation(
       client,
     );
 
+    await endOldSignInsIfSeatless(client, user.id);
     const memberships: MembershipRecord[] = [];
     for (const accountId of accountIds) {
       const existing = seats.find((s) => s.account_id === accountId);
@@ -163,18 +168,22 @@ export async function resendPhoneInvite(input: {
       .find((s) => s.id === membershipId && s.status !== 'revoked');
     if (!user || !seat) return { status: 'not_found' as const };
     if (!user.phone_e164) return { status: 'released' as const };
+    await endOldSignInsIfSeatless(client, userId);
     const given = await phoneIdentityRepository.giveAgentSeat(client, {
       userId, tenantId, accountId: seat.account_id, invitedBy, existingId: seat.id,
     });
     return {
       status: 'sent' as const,
+      firebaseUid: user.firebase_uid,
       phone: user.phone_e164,
       inviteId: await issue(client, given, user.phone_e164, minted, invitedBy),
     };
   }, { pool: getPool() });
   if (written.status !== 'sent') return written;
+  const { firebaseUid, ...sent } = written;
+  await invalidateUserCache(userId, firebaseUid);
   await membershipAdded(tenantId, userId);
-  return { ...written, signInUrl: await joinUrl(minted.token) };
+  return { ...sent, signInUrl: await joinUrl(minted.token) };
 }
 
 /** The refusal when the organisation may issue no more today, else null. Holds its invitations until the transaction ends. */

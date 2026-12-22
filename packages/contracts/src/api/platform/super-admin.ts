@@ -148,6 +148,7 @@ export interface SuperAdminTenantMember {
   user_id: string;
   tenant_id: string;
   role: string;
+  /** `active`, or `inactive` for a seat paused with its mobile number unused (MN12). */
   status: string;
   /** `null` for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2). */
   email: string | null;
@@ -352,6 +353,7 @@ export interface SuperAdminUser {
     tenant_id: string;
     tenant_name: string;
     role: string;
+    /** As {@link SuperAdminTenantMember.status}. */
     membership_status: string;
   }>;
 }

@@ -3,6 +3,7 @@ import { config } from '../../config/index.js';
 import { verifyIdToken, type DecodedFirebaseToken } from '../../auth/firebase.js';
 import { provenPhoneNumber } from '../../auth/session-phone.js';
 import { afterPhoneBind, claimByNumber } from '../../auth/phone-sign-in.js';
+import { sessionRefusalBody } from '../../auth/session-rules.js';
 import { signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
@@ -344,7 +345,7 @@ async function claimNumberInvitation(
       return reply.send(await buildSessionPayload(result.user, result.user.id));
     case 'ended':
       countClaim('unauthorized');
-      return reply.code(401).send({ error: 'Unauthorized', code: result.refusal.code, message: result.refusal.message });
+      return reply.code(401).send(sessionRefusalBody(result.refusal));
     case 'identity_in_use':
       return refuseIdentityInUse(reply, invite);
     default: {

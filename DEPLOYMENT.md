@@ -991,8 +991,9 @@ switch last. Do it all on a staging Firebase project before production's.
    are in `docs/operations.md`, "Key settings and defaults".
 
 To stop: set `PHONE_SIGN_IN_ENABLED=false` and recreate the server. Nobody new is invited by number
-and the apps hide the option; people who already sign in with a number still can. Turning off the
-Phone provider in Firebase stops them as well.
+and the apps hide the option. **This also locks out the agents who already use a number**, each when
+their current sign-in ends (within 6 hours on the console), so first invite those who must go on
+working by email address.
 
 **Trying it on staging without an SMS.** *Authentication → Sign-in method → Phone → Phone numbers for
 testing*: add a number and a six-digit code of your own (up to 10). Firebase sends no SMS to it,

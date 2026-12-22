@@ -13,7 +13,8 @@ import type { FastifyInstance } from 'fastify';
  *  - the agents-only rule on every path that gives a role (MN3);
  *  - turning paused access back on, removing a paused member, and the member list.
  *
- * Mutation-checked: MN3 (the guards in the role change and the access save), MN14 (the in-use rule).
+ * Mutation-checked: MN3 (the guards in the role change and the access save), MN14 (the in-use rule),
+ * MN18 (ending old sign-ins when a seat is given back).
  */
 
 // Before config is read: the super admin's role change is one of the paths held to MN3.
@@ -197,7 +198,14 @@ describe('POST /users/invite with a mobile number', () => {
 
   it('refuses somebody who already holds the seat', async () => {
     expect((await invite({ phone: '9876543210' })).statusCode).toBe(201);
-    expect((await invite({ phone: '+91 98765 43210' })).statusCode).toBe(409);
+    const again = await invite({ phone: '+91 98765 43210', name: 'Somebody Else' });
+    expect(again.statusCode).toBe(409);
+    expect(again.json()).toMatchObject({
+      code: 'phone_already_member',
+      message: 'This number is already on your team, as Ravi Kumar. To send a new link, open their menu on the Team page and choose New invitation link.',
+    });
+    await accept(phoneToken('+919876543210'));
+    expect((await invite({ phone: '9876543210' })).json().message).toBe('This number is already on your team, as Ravi Kumar.');
     expect(await count('membership_invites')).toBe(1);
   });
 
@@ -301,6 +309,10 @@ describe('a number that changed hands (MN14)', () => {
     expect(await auditRows('user.access_paused')).toEqual([expect.objectContaining({
       tenant_id: other.id, details: expect.objectContaining({ membership_id: unused.id, cause: 'released' }),
     })]);
+    // Both seats' trail says the number went, the one paused before included.
+    const gone = await auditRows('user.phone_released');
+    expect(gone.map((r) => (r.details as { membership_id: string }).membership_id).sort()).toEqual([paused.id, unused.id].sort());
+    expect(JSON.stringify(gone)).not.toContain(old.phone_e164.slice(0, -4));
 
     // Same number, so the same Firebase account: it now opens the new person's seat and no other.
     const session = await accept(token);
@@ -350,6 +362,12 @@ describe('a number that changed hands (MN14)', () => {
       await insertPhoneSeat(p, other.id);
       return p;
     }],
+    ['turned back on elsewhere, not signed in yet (MN13)', async () => {
+      const p = await insertPhonePerson({ provedDaysAgo: 100 });
+      await insertPhoneSeat(p, other.id, { invite: false, seat: PAUSED });
+      expect((await resume(p.id, otherAdmin, other.id)).statusCode).toBe(200);
+      return p;
+    }],
     ['a member here whose seat is paused', async () => {
       const p = await insertPhonePerson({ provedDaysAgo: 100 });
       await insertPhoneSeat(p, tenant.id, { accountId: north.id, invite: false, seat: PAUSED });
@@ -361,6 +379,14 @@ describe('a number that changed hands (MN14)', () => {
     expect(res.statusCode, res.body).toBe(201);
     expect(res.json().user.id).toBe(person.id);
     expect((await userById(person.id)).phone_released_at).toBeNull();
+  });
+
+  it('a seat elsewhere whose invitation nobody took up does not hold it', async () => {
+    const old = await insertPhonePerson({ provedDaysAgo: 100 });
+    await insertPhoneSeat(old, other.id, {
+      invite: { expires_at: daysAgo(1), created_at: daysAgo(8) }, seat: { resumed_at: daysAgo(8) },
+    });
+    expect((await invite({ phone: old.phone_e164 })).json().user.id).not.toBe(old.id);
   });
 
   it('a removed seat here does not hold it', async () => {
@@ -389,6 +415,37 @@ describe('a number that changed hands (MN14)', () => {
     expect([200, 403]).toContain(session!.statusCode);
     expect((await seatById(seat.id)).status).toBe('inactive');
     expect((await accept(token)).json().user.id).toBe(invited!.json().user.id);
+  });
+});
+
+describe('a seat given back to somebody who held none (MN18)', () => {
+  const HOURS = (n: number) => ({ auth_time: Math.floor(Date.now() / 1000) - n * 3600 });
+
+  it.each([
+    ['a new invitation after a removal', { status: 'revoked' }, (p: { phone_e164: string }) => invite({ phone: p.phone_e164 })],
+    ['a new link for a paused person', PAUSED, (_p: unknown, seatId: string) => resend(seatId)],
+    ['turning paused access back on', PAUSED, (p: { id: string }) => resume(p.id)],
+  ])('%s is not opened by a phone signed in hours ago, only by a new code', async (_what, state, giveBack) => {
+    const person = await insertPhonePerson({ provedDaysAgo: 2 });
+    const seat = await insertPhoneSeat(person, tenant.id, { invite: false, seat: state });
+    const old = phoneToken(person.phone_e164, undefined, HOURS(2));
+    // Signed in with no seat: the row is cached, and must not outlive the change.
+    expect((await request(old, 'GET', '/auth/me')).statusCode).toBe(200);
+
+    const res = await giveBack(person, seat.id);
+    expect([200, 201], res.body).toContain(res.statusCode);
+    expect((await seatById(seat.id)).status).toBe('active');
+    expect((await request(old, 'GET', '/auth/me')).json()).toMatchObject({ code: 'session_revoked' });
+    // Somebody who signed in just now and was waiting for the supervisor simply goes on.
+    const waiting = await request(phoneToken(person.phone_e164, undefined, { auth_time: HOURS(0).auth_time - 600 }), 'GET', '/auth/me');
+    expect(waiting.statusCode, waiting.body).toBe(200);
+  });
+
+  it('leaves the sign-ins of somebody working elsewhere alone', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 2 });
+    await insertPhoneSeat(person, other.id, { invite: false });
+    expect((await invite({ phone: person.phone_e164 })).statusCode).toBe(201);
+    expect((await request(phoneToken(person.phone_e164, undefined, HOURS(2)), 'GET', '/auth/me')).statusCode).toBe(200);
   });
 });
 
@@ -559,5 +616,18 @@ describe('GET /tenants/:id/members', () => {
     const all = await members('?include=paused');
     expect(all).toHaveLength(3);
     expect(all.find((m) => m.user.id === paused.id)).toMatchObject({ status: 'inactive', paused_at: expect.any(String) });
+  });
+
+  it('gives somebody who does not manage the team no number, only what to call the person (MN11)', async () => {
+    const viewer = await staff(tenant.id, 'viewer');
+    const named = await insertPhonePerson({ provedDaysAgo: 1 });
+    const nameless = await insertPhonePerson({ provedDaysAgo: 1, name: '' });
+    for (const p of [named, nameless]) await insertPhoneSeat(p, tenant.id, { invite: false });
+    const res = await request(emailToken(viewer), 'GET', `/tenants/${tenant.id}/members`, { tenantId: tenant.id });
+    const users = (res.json().members as Array<{ user: { id: string } }>).map((m) => m.user);
+    expect(users.find((u) => u.id === named.id)).toMatchObject({ phone_e164: null, display_name: 'Ravi Kumar' });
+    expect(users.find((u) => u.id === nameless.id))
+      .toMatchObject({ phone_e164: null, display_name: `Mobile ending ${nameless.phone_e164.slice(-4)}` });
+    for (const p of [named, nameless]) expect(res.body).not.toContain(p.phone_e164);
   });
 });

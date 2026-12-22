@@ -19,7 +19,7 @@ import { adoptFirebaseIdentity, isFirebaseUidCollision, PENDING_UID_PREFIX } fro
 import { phoneSignInRules } from './phone-sign-in-rules.js';
 import { afterSeatsPaused, auditPausedSeats } from './seat-pause.js';
 import { provenPhoneNumber } from './session-phone.js';
-import { sessionRefusal, type SessionRefusal } from './session-rules.js';
+import { sessionRefusal, staleProofRefusal, type SessionRefusal } from './session-rules.js';
 import { invalidateUserCache } from './session.middleware.js';
 
 /*
@@ -107,6 +107,9 @@ async function bindInTransaction(
  * is of the number itself, as a verified address is on `POST /auth/session`, not of a link that one
  * organisation's supervisor could have opened. The token's email is never written to the row: an
  * address linked in Firebase would lift the agents-only rule (MN3) and the pause (MN12).
+ *
+ * A Firebase account new to the person must have proved the number within the hour, and every older
+ * sign-in on it ends: they may be a former holder's (MN18).
  */
 async function bindProvenNumber(
   client: PoolClient,
@@ -120,6 +123,9 @@ async function bindProvenNumber(
   const firstSignIn = user.firebase_uid.startsWith(PENDING_UID_PREFIX);
   const open = await phoneIdentityRepository.openInvitations(client, user.id);
   if (firstSignIn && open.length === 0) return { status: 'invite_expired' };
+  const newAccount = user.firebase_uid !== decoded.uid;
+  const stale = newAccount ? staleProofRefusal(decoded) : null;
+  if (stale) return { status: 'ended', refusal: stale };
   if (firstSignIn && !accept) return { status: 'invite_pending', invitations: open };
 
   const accepted = accept ? open : [];
@@ -134,6 +140,7 @@ async function bindProvenNumber(
   await auditPausedSeats(client, paused, pauseCause);
 
   const bound = await adoptFirebaseIdentity(client, user.id, decoded);
+  if (newAccount) await phoneIdentityRepository.endSignInsBefore(client, user.id, decoded.auth_time!);
   await phoneIdentityRepository.recordProof(client, user.id, decoded.auth_time);
   return { status: 'bound', user: bound!, previousUid: user.firebase_uid, accepted, paused, pauseCause };
 }

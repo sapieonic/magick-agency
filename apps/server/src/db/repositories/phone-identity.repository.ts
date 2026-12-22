@@ -148,7 +148,25 @@ export class PhoneIdentityRepository {
     );
   }
 
-  /** Whether the number still belongs to this person as far as an invitation by `tenantId` goes (MN14). */
+  /**
+   * End every sign-in of the person's that began before `signedInAt` seconds, the token's `auth_time`
+   * (SEC23 refuses one at or before the recorded second). For a Firebase account just bound (MN18).
+   */
+  async endSignInsBefore(db: Queryable, userId: string, signedInAt: number): Promise<void> {
+    await db.query(
+      `UPDATE users
+          SET sessions_revoked_at = GREATEST(sessions_revoked_at, to_timestamp($2::double precision - 1))
+        WHERE id = $1`,
+      [userId, signedInAt],
+    );
+  }
+
+  /**
+   * Whether the number still belongs to this person as far as an invitation by `tenantId` goes (MN14).
+   *
+   * A seat another organisation turned back on, or gave, holds the number for its whole period (MN13),
+   * unless it came with an invitation nobody took up, which holds it only while it is open.
+   */
   async isInUse(db: Queryable, userId: string, tenantId: string, pauseAfterDays: number): Promise<boolean> {
     const { rows } = await db.query<{ in_use: boolean }>(
       `SELECT (
@@ -157,6 +175,13 @@ export class PhoneIdentityRepository {
            OR EXISTS (
                 SELECT 1 FROM memberships m JOIN membership_invites i ON i.membership_id = m.id
                  WHERE m.user_id = u.id AND m.status = 'active' AND i.phone_e164 = u.phone_e164 AND ${OPEN})
+           OR (u.phone_verified_at IS NOT NULL AND EXISTS (
+                SELECT 1 FROM memberships m
+                 WHERE m.user_id = u.id AND m.status = 'active'
+                   AND m.resumed_at >= now() - make_interval(days => $3::int)
+                   AND NOT EXISTS (
+                         SELECT 1 FROM membership_invites i
+                          WHERE i.membership_id = m.id AND i.claimed_at IS NULL AND i.revoked_at IS NULL)))
            OR EXISTS (
                 SELECT 1 FROM memberships m
                  WHERE m.user_id = u.id AND m.tenant_id = $2 AND m.status <> 'revoked')
@@ -172,8 +197,16 @@ export class PhoneIdentityRepository {
    * account for as long as it exists, so the account must go with the number or the new owner would
    * sign in as the old person. Any seat they could still open is paused, so Team does not show them
    * as somebody who can work; one never signed in to is left as it is, an invitation nobody took up.
+   *
+   * `held`: every seat they still have, paused ones too, so each organisation's trail says the number
+   * went.
    */
-  async release(db: Queryable, user: UserRecord): Promise<PausedSeat[]> {
+  async release(db: Queryable, user: UserRecord): Promise<{ paused: PausedSeat[]; held: PausedSeat[] }> {
+    const { rows: held } = await db.query<PausedSeat>(
+      `SELECT id, user_id, tenant_id, account_id, $2::text AS firebase_uid
+         FROM memberships WHERE user_id = $1 AND status <> 'revoked' ORDER BY id`,
+      [user.id, user.firebase_uid],
+    );
     const paused = user.phone_verified_at
       ? (await db.query<PausedSeat>(
         `UPDATE memberships SET status = 'inactive', paused_at = now()
@@ -186,7 +219,7 @@ export class PhoneIdentityRepository {
       `UPDATE users SET phone_e164 = NULL, phone_released_at = now(), firebase_uid = $2 WHERE id = $1`,
       [user.id, `${PENDING_UID_PREFIX}${randomUUID()}`],
     );
-    return paused;
+    return { paused, held };
   }
 
   /**

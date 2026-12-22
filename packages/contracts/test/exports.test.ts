@@ -201,6 +201,7 @@ describe('package surface', () => {
       'phone_sign_in_off',
       'phone_agents_only',
       'phone_country_not_allowed',
+      'phone_already_member',
       'phone_invite_limit',
       'phone_released',
     ]);

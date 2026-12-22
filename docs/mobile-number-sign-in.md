@@ -2,7 +2,7 @@
 
 Many agents have no email address. A supervisor can therefore invite an agent by mobile number, and
 the agent signs in to the app or the console with that number and a code sent to it by SMS. Designed
-2026-12-21, approved by Manas 2026-12-22. This doc holds the rulings MN1–MN17, the wire, what each
+2026-12-21, approved by Manas 2026-12-22. This doc holds the rulings MN1–MN18, the wire, what each
 person sees, the set-up, the tests and what is not built.
 
 Firebase sends and checks the codes. This server never sees a code and never sends an SMS. It trusts
@@ -19,7 +19,7 @@ The link is a shortcut. The key is the code: a forwarded link gives nobody a sea
 
 ## 2. Rulings
 
-MN1–MN13 follow the design Manas approved. MN14–MN17 are the build's own, **pending Manas**.
+MN1–MN13 follow the design Manas approved. MN14–MN18 are the build's own, **pending Manas**.
 
 | ID | Topic | Rule |
 |---|---|---|
@@ -31,15 +31,16 @@ MN1–MN13 follow the design Manas approved. MN14–MN17 are the build's own, **
 | MN6 | Signing in without the link | `POST /auth/session` with a proven number that belongs to nobody signed in yet: at least one open invitation → 403 `invite_pending`, naming who invited them; the client asks, and Accept sends the request again with `accept_invitations: true`. None open but the number was invited → `invite_expired`. Never invited → `no_membership`. Accepting takes every open invitation to the number. A seat whose own invitation is no longer open is paused at that moment (MN12), not opened: it was offered to whoever had the number then |
 | MN7 | Names | An invitation to a number needs a name, because an SMS sign-in brings none. Everywhere a list, report or audit row names a person: the name, else the email address, else `Mobile ending 4821` (`personLabel`, `personLabelSql`) |
 | MN8 | Who passes on the invitation | The supervisor does. We send nothing. The answer to the invite carries the link and `channel: 'phone'`; the console offers Copy and WhatsApp, and says the agent can also just sign in with the number |
-| MN9 | The switch | `PHONE_SIGN_IN_ENABLED` (default off) and `PHONE_SIGN_IN_CALLING_CODES` (default `91`), told to clients in `GET /client-config` as `phone_sign_in`. An environment setting, not a tenant flag: it is needed before anybody is signed in, and it depends on the Firebase project. Off: no new invitation to a number, and clients hide the option; people who already sign in with a number still can |
+| MN9 | The switch | `PHONE_SIGN_IN_ENABLED` (default off) and `PHONE_SIGN_IN_CALLING_CODES` (default `91`), told to clients in `GET /client-config` as `phone_sign_in`. An environment setting, not a tenant flag: it is needed before anybody is signed in, and it depends on the Firebase project. Off: no new invitation to a number, and clients hide the option. A person already signed in with a number stays signed in, but has no way back in once that sign-in ends (6 hours on the console), so it is a stop for everybody, not only for new people |
 | MN10 | Daily limit | One organisation may send `PHONE_SIGN_IN_INVITES_PER_DAY` (default 200) invitations to numbers in any 24 hours, new links for old invitations included; past it, 429 `phone_invite_limit` with `Retry-After`. Counted under a lock, so invitations sent at once cannot pass it together |
-| MN11 | Who sees the number | In full: the person, those who manage them (Team) and super admins. Logs, audit rows, analytics and join links carry the last four digits at most |
+| MN11 | Who sees the number | In full: the person, those who manage them (`user.invite`) and super admins. The member list gives anybody else what to call the person and no number. Logs, audit rows, analytics and join links carry the last four digits at most |
 | MN12 | The pause | A seat of a phone-only person is paused (`status = 'inactive'`, `paused_at`) once the number has gone unproved for `PHONE_SIGN_IN_PAUSE_AFTER_DAYS` (default 60, at most 85: an operator may give a disconnected number away after 90). The clock runs from the later of `users.phone_verified_at` and `memberships.resumed_at`, which every seat given to a phone-only person sets, so a seat given after a long gap has its full period. The proof is the moment of the sign-in (`auth_time`), not of the request, and is recorded only while a seat is active: somebody whose every seat is paused may be the number's new owner, and must not vouch for the old one (MN14). A background job does it, and `POST /auth/session` checks the same rule **before** it records the new proof, so the first sign-in after a long gap never slips in between two runs. A sign-in lasts at most `AUTH_SESSION_MAX_AGE_HOURS`, which boot requires to be shorter, so nobody at work is paused. Campaign staffing and assigned contacts are kept. Not applied to a person who has an email address, nor to one who has never signed in (their invitation expires instead) |
 | MN13 | Turning a seat back on | `POST /users/:id/resume`, for whoever may invite the person: sets the seat active and `resumed_at` to now, so the agent has the full period to sign in. Sending a paused person a new invitation does the same, and answers the name they go by and `access_resumed: true`, since the supervisor may have typed another name. The console asks the supervisor to check that the person still has the number |
-| MN14 | A number given up | On an invitation to a number that is on record but **not in use**, the number and its Firebase account are taken off the old person (`phone_released_at`) and a new person is made. In use means: proved within the pause period, or an invitation to it is open, or the inviting organisation itself has a seat for that person that is not removed. Otherwise the new owner of a recycled number would appear under the old owner's name and history. A seat the old person could still open is paused with it. A released person cannot be resumed or re-sent (409 `phone_released`): remove them and invite them again |
+| MN14 | A number given up | On an invitation to a number that is on record but **not in use**, the number and its Firebase account are taken off the old person (`phone_released_at`) and a new person is made. In use means: proved within the pause period, or an invitation to it is open, or another organisation turned a seat of theirs back on (or gave one) within the pause period and it has no invitation left unanswered, or the inviting organisation itself has a seat for that person that is not removed. Otherwise the new owner of a recycled number would appear under the old owner's name and history. A seat the old person could still open is paused with it, and each organisation where they still have a seat gets a `user.phone_released` audit row, which does not say who invited the number. A released person cannot be resumed or re-sent (409 `phone_released`): remove them and invite them again |
 | MN15 | Mail | A phone-only person is sent no mail. Every sender skips a person without an address, and lists that pick mail recipients leave them out. Their notification settings say so |
 | MN16 | A wrong number | There is no "change number". Remove the person and invite the right number; a number nobody proved is free again as soon as its invitation closes (MN14) |
 | MN17 | The proof is refreshed only for the same number | A sign-in moves `phone_verified_at` forward only when the token's number is the person's own `phone_e164` |
+| MN18 | A former holder of the number | Firebase keeps one account per number for ever, and a refreshed token says the number was proved for as long as the session lives. So: (a) a person without an email address is let in only by a sign-in made with their own number, on every request, never by a password or a Google account linked to the same Firebase account; and an SMS sign-in never opens the account of a person with a proved address (401 without a `code`). (b) A Firebase account new to the person joins only with a code typed within the hour (401 `session_too_old`), and every older sign-in on it ends. (c) A seat given to, or turned back on for, a person who holds no other ends their sign-ins older than an hour |
 
 ## 3. The wire
 
@@ -52,13 +53,13 @@ the schema `packages/db/migrations/0128_mobile_number_sign_in.sql`; the SQL name
 | Route | With a number |
 |---|---|
 | `GET /client-config` | `phone_sign_in: { enabled, calling_codes }` |
-| `POST /users/invite` | `{ phone, name, role: 'agent', … }` in place of `email`; `channel: 'phone'`, `sign_in_url`, no `invite_email` |
+| `POST /users/invite` | `{ phone, name, role: 'agent', … }` in place of `email`; 409 `phone_already_member`; `channel: 'phone'`, `sign_in_url`, no `invite_email` |
 | `POST /invites/resend` | a new link, nothing sent; `channel: 'phone'`; a paused seat is turned back on |
 | `GET /invites/:token` | `email: null`, `phone_last4` |
 | `POST /invites/:token/claim` | 409 `phone_required` with `phone_last4` |
 | `POST /auth/session` | 403 `invite_pending` with `invitations`, 403 `invite_expired`; `access_paused: true` on a 200 with no active seat |
 | `GET /auth/me` | `access_paused` as above |
-| `GET /tenants/:id/members` | `user.phone_e164`; `?include=paused` adds paused seats with `paused_at` |
+| `GET /tenants/:id/members` | `user.phone_e164`, null without `user.invite`; `?include=paused` adds paused seats with `paused_at` |
 | `POST /users/:id/resume` | new |
 | `PUT /users/:id/role`, `PUT /users/:id/access`, super-admin role change | 409 `email_required` |
 

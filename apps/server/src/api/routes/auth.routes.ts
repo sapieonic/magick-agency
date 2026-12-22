@@ -6,7 +6,7 @@ import { userRepository } from '@magick-agency/db/repositories/user.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { sessionMiddleware, invalidateUserCache, invalidateUserCacheForRevocation } from '../../auth/session.middleware.js';
-import { sessionRefusal } from '../../auth/session-rules.js';
+import { sessionRefusal, sessionRefusalBody, type SessionRefusal as EndedSignIn } from '../../auth/session-rules.js';
 import { sendRevocationCacheUnavailable } from '../../cache/revocation-unavailable.js';
 import { adoptFirebaseIdentity, PENDING_UID_PREFIX } from '../../auth/firebase-identity.js';
 import { provenPhoneNumber } from '../../auth/session-phone.js';
@@ -21,7 +21,7 @@ import {
 import { getPool } from '@magick-agency/db';
 import { signInsRevoked } from '../../rbac/membership-changed.js';
 import { createChildLogger } from '@magick-agency/observability';
-import type { SessionEnded, SessionRefusal, SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
+import type { SessionRefusal, SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
 import { parseOr400 } from './helpers/parse-or-400.js';
 
 const log = createChildLogger({ component: 'auth-routes' });
@@ -39,9 +39,8 @@ const INVITE_PENDING_MESSAGE = 'You have been invited to join. Accept the invita
 const INVITE_EXPIRED_MESSAGE =
   'Your invitation has expired. Ask your supervisor to send you a new one, then sign in again.';
 
-function sessionEnded(reply: FastifyReply, ended: { code: SessionEnded['code']; message: string }): FastifyReply {
-  const body: SessionEnded = { error: 'Unauthorized', code: ended.code, message: ended.message };
-  return reply.code(401).send(body);
+function sessionEnded(reply: FastifyReply, ended: EndedSignIn): FastifyReply {
+  return reply.code(401).send(sessionRefusalBody(ended));
 }
 
 /**
@@ -178,7 +177,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // ── Path 2 & 3: User found by verified email ────────────
-    const emailUser = link.status === 'verified'
+    // Not for a sign-in with a number: a verified address linked to that Firebase account may be a
+    // former holder's, and would sign the number's new one in as them (MN18).
+    const emailUser = link.status === 'verified' && provenNumber === null
       ? await userRepository.findByEmail(link.email)
       : null;
 

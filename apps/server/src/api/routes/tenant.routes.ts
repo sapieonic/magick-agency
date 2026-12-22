@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
+import { hasPermission } from '@magick-agency/contracts/rbac';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { deriveMembershipInviteState } from '../../invites/membership-invite-state.js';
 
@@ -69,6 +71,9 @@ export async function tenantRoutes(app: FastifyInstance): Promise<void> {
       { includePaused: request.query.include === 'paused' },
     );
 
+    // MN11: the whole number is for those who manage the team. Others get what to call the person.
+    const managesPeople = hasPermission(request.membership!.role, 'user.invite');
+
     // `resumed_at` is the pause's own bookkeeping (MN13) and stays here; `paused_at` is a paused seat's.
     const members = rows.map(({ membership: { resumed_at: _resumedAt, paused_at, ...membership }, user }) => ({
       ...membership,
@@ -86,8 +91,8 @@ export async function tenantRoutes(app: FastifyInstance): Promise<void> {
         ? {
           id: user.id,
           email: user.email,
-          phone_e164: user.phone_e164,
-          display_name: user.display_name,
+          phone_e164: managesPeople ? user.phone_e164 : null,
+          display_name: managesPeople || user.email !== null ? user.display_name : personLabel(user),
           avatar_url: user.avatar_url,
         }
         : null,
