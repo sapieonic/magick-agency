@@ -95,7 +95,7 @@ class UnavailableCopy {
 
 /// Each reason gets its own words and its own way out: an expired invite
 /// needs a resend, a claimed one means they already did this, a revoked one
-/// was a decision, a not-found one is usually a link broken across two lines.
+/// was a decision, a not-found one is usually a link cut short when it was copied.
 UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
       InviteStatus.expired => const UnavailableCopy(
           title: 'This invitation has expired',
@@ -105,8 +105,7 @@ UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
         ),
       InviteStatus.claimed => const UnavailableCopy(
           title: 'This invitation has already been used',
-          body: 'The organisation is set up and waiting for you. Sign in with the account you created and your station '
-              'will open.',
+          body: 'The organisation is set up and waiting for you. Sign in the same way you joined.',
           offersSignIn: true,
         ),
       InviteStatus.revoked => const UnavailableCopy(
@@ -124,8 +123,8 @@ UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
       // not_found, and anything this build does not know.
       _ => const UnavailableCopy(
           title: 'We cannot find that invitation',
-          body: 'Links like this are long, and email programs often break them across two lines. Go back to the '
-              'message and copy the whole link, or ask your supervisor to send it again.',
+          body: 'Links like this are long, and can get cut when they are copied. Go back to the message and copy the '
+              'whole link, or ask your supervisor to send it again.',
           offersSignIn: false,
         ),
     };

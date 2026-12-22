@@ -251,6 +251,18 @@ void main() {
       expect(unavailableCopy(InviteStatus.unknown).title, 'We cannot find that invitation');
     });
 
+    test('a used or cut link reads right for an email address and for a mobile number', () {
+      expect(
+        unavailableCopy(InviteStatus.claimed).body,
+        'The organisation is set up and waiting for you. Sign in the same way you joined.',
+      );
+      expect(
+        unavailableCopy(InviteStatus.notFound).body,
+        'Links like this are long, and can get cut when they are copied. Go back to the message and copy the whole '
+        'link, or ask your supervisor to send it again.',
+      );
+    });
+
     test('articles', () {
       expect(withArticle('Agent'), 'an Agent');
       expect(withArticle('Viewer'), 'a Viewer');
