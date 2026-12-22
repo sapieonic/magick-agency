@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -48,7 +49,7 @@ Future<void> main() async {
     if (sink != null) Telemetry.install(sink);
   }));
   final identityFuture = loadIdentity(ClientIdentity.load);
-  final firebaseReady = env.hasFirebase ? startFirebase(() => _initFirebase(env)) : Future.value(false);
+  final firebaseReady = env.hasFirebase ? startFirebase(() => _initFirebase(env), appCheck: env.appCheck ? _startAppCheck : null) : Future.value(false);
   final identity = await identityFuture;
   if (env.hasFirebase && !await firebaseReady) env = env.withoutFirebase();
 
@@ -108,17 +109,26 @@ Future<ClientIdentity> loadIdentity(Future<ClientIdentity> Function() load) asyn
 }
 
 /// Initialises Firebase; false (logged) when it cannot, so the app starts
-/// signed out rather than hanging on the launch screen.
+/// signed out rather than hanging on the launch screen. [appCheck], when the
+/// build has it, starts next; the app goes on without it when it cannot.
 @visibleForTesting
-Future<bool> startFirebase(Future<void> Function() init) async {
+Future<bool> startFirebase(Future<void> Function() init, {Future<void> Function()? appCheck}) async {
   try {
     await init();
-    return true;
   } catch (e, st) {
     _log.error('Firebase did not start; running without sign-in', const {}, e, st);
     return false;
   }
+  try {
+    await appCheck?.call();
+  } catch (e, st) {
+    _log.error('App Check did not start; going on without it', const {}, e, st);
+  }
+  return true;
 }
+
+/// Play Integrity on Android, DeviceCheck on iOS.
+Future<void> _startAppCheck() => FirebaseAppCheck.instance.activate();
 
 Future<void> _initFirebase(Env env) => Firebase.initializeApp(
       options: FirebaseOptions(

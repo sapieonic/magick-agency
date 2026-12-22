@@ -30,6 +30,8 @@ dependencies:
   # >=10.1 (docs/mobile.md, "Builds and releases", "iOS dependency pin").
   firebase_core: ^4.15.2
   firebase_auth: ^6.7.1
+  # On the same SDK 12 line. Off unless the build sets APP_CHECK (docs/mobile.md).
+  firebase_app_check: ^0.4.9
   google_sign_in: ^7.2.0
   shared_preferences: ^2.5.6
   flutter_secure_storage: ^11.2.0

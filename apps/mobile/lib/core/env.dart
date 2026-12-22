@@ -19,6 +19,7 @@ class Env {
     required this.googleServerClientId,
     required this.posthogKey,
     required this.posthogHost,
+    this.appCheck = false,
   });
 
   factory Env.fromDefines() => const Env(
@@ -33,6 +34,7 @@ class Env {
         googleServerClientId: String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID'),
         posthogKey: String.fromEnvironment('POSTHOG_KEY'),
         posthogHost: String.fromEnvironment('POSTHOG_HOST'),
+        appCheck: bool.fromEnvironment('APP_CHECK'),
       );
 
   final String flavor;
@@ -53,6 +55,11 @@ class Env {
   /// host is PostHog's US cloud.
   final String posthogKey;
   final String posthogHost;
+
+  /// Whether Firebase App Check proves this app to Firebase (`APP_CHECK`). Off unless the build
+  /// says so: it needs its own set-up in the Firebase project (docs/mobile.md, "Mobile number
+  /// sign-in").
+  final bool appCheck;
 
   /// This platform's Firebase app id (iOS and Android each register their own).
   String get firebaseAppId => defaultTargetPlatform == TargetPlatform.iOS ? firebaseAppIdIos : firebaseAppIdAndroid;
