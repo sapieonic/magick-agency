@@ -50,7 +50,7 @@ export async function searchCustomers(
 
 /**
  * "Erase this number" (docs/security.md SEC111): the search's number erased in the accounts where
- * the caller manages the Do Not Call list, and put on it. A call in progress is a `409
+ * the caller manages the Do Not Call list, and put on it unless `add_to_dnc` is false. A call in progress is a `409
  * call_in_progress` (`ApiError`). Named by the search id, never the number (CH6).
  */
 export async function eraseCustomerNumber(

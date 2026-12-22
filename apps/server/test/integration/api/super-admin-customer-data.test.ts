@@ -199,11 +199,28 @@ describe('super-admin customer data (integration)', () => {
 
       const sa = await saAudits('erase_customer_data');
       expect(sa).toHaveLength(1);
-      expect(sa[0]).toMatchObject({ admin_id: adminId, resource_type: 'tenant', resource_id: tenantId, details: { number_hash: auditNumberHash(NUMBER), dnc: 'added' } });
+      expect(sa[0]).toMatchObject({ admin_id: adminId, resource_type: 'tenant', resource_id: tenantId, details: { number_hash: auditNumberHash(NUMBER), add_to_dnc: true, dnc: 'added' } });
       const platform = (await q(`SELECT tenant_id, actor_type, details FROM platform_audit_log WHERE action = 'customer_data.erased'`)).rows;
       expect(platform).toHaveLength(1);
-      expect(platform[0]).toMatchObject({ tenant_id: tenantId, actor_type: 'system', details: { number_hash: auditNumberHash(NUMBER), scope: 'tenant', via: 'super_admin' } });
+      expect(platform[0]).toMatchObject({ tenant_id: tenantId, actor_type: 'system', details: { number_hash: auditNumberHash(NUMBER), scope: 'tenant', add_to_dnc: true, via: 'super_admin' } });
       for (const row of [...sa, ...platform]) expect(JSON.stringify(row)).not.toContain('9876522222');
+    });
+
+    it('`add_to_dnc: false`: the data goes, nothing is listed, and both audit rows say so (SEC113)', async () => {
+      await rosterRow(await account());
+
+      const res = await erase(tenantId, { phone_e164: NUMBER, add_to_dnc: false });
+
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.json()).toMatchObject({ erased: { contacts: 1, attempts: 1 }, dnc: 'not_added' });
+      expect((await q('SELECT count(*)::int AS n FROM dnc_entries')).rows[0].n).toBe(0);
+      const sa = await saAudits('erase_customer_data');
+      const platform = (await q(`SELECT details FROM platform_audit_log WHERE action = 'customer_data.erased'`)).rows;
+      expect([sa.length, platform.length]).toEqual([1, 1]);
+      for (const row of [...sa, ...platform]) {
+        expect(row.details).toMatchObject({ number_hash: auditNumberHash(NUMBER), add_to_dnc: false, dnc: 'not_added' });
+        expect(JSON.stringify(row)).not.toContain('9876522222');
+      }
     });
 
     it('a live call: 409 call_in_progress, nothing erased or audited', async () => {
@@ -221,6 +238,7 @@ describe('super-admin customer data (integration)', () => {
       ['no plus', { phone_e164: '919876522222' }],
       ['too short', { phone_e164: '+91987' }],
       ['missing', {}],
+      ['a choice that is not true or false', { phone_e164: NUMBER, add_to_dnc: 'false' }],
     ])('%s: 400, nothing erased', async (_name, body) => {
       await rosterRow(await account());
       const res = await erase(tenantId, body);

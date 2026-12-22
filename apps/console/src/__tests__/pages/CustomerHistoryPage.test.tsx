@@ -862,15 +862,43 @@ describe('Erase this number (docs/security.md SEC111)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('+91 98765 43210');
     expect(mocks.eraseCustomerNumber).not.toHaveBeenCalled();
+    // Blocking the number is ticked by default, and says it is for good (SEC113).
+    expect((within(dialog).getByRole('checkbox', { name: 'Also add this number to Do Not Call' }) as HTMLInputElement).checked).toBe(true);
+    expect(dialog.textContent).toContain('This block cannot be removed later.');
     mocks.eraseCustomerNumber.mockResolvedValue(ERASED);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Erase' }));
-    await waitFor(() => expect(mocks.eraseCustomerNumber).toHaveBeenCalledWith({ search_id: answer.search_id }, 'tenant-1', ACCOUNT));
-    // The number never travels in the request: only the search id (CH6).
-    expect(Object.keys(mocks.eraseCustomerNumber.mock.calls[0]![0] as object)).toEqual(['search_id']);
+    await waitFor(() => expect(mocks.eraseCustomerNumber).toHaveBeenCalledWith({ search_id: answer.search_id, add_to_dnc: true }, 'tenant-1', ACCOUNT));
+    // The number never travels in the request: only the search id (CH6) and the choice.
+    expect(Object.keys(mocks.eraseCustomerNumber.mock.calls[0]![0] as object)).toEqual(['search_id', 'add_to_dnc']);
     expect(JSON.stringify(mocks.eraseCustomerNumber.mock.calls[0]![0])).not.toContain('9876543210');
     const note = await screen.findByTestId('customer-erase-note');
     expect(note.textContent).toContain('Deleted 2 roster rows, 3 call attempts, 1 inbound call, 4 call records, 1 voicemail.');
     expect(note.textContent).toContain('now on the Do Not Call list');
+  });
+
+  it('unticked, erases the data only and says the number was not blocked (SEC113)', async () => {
+    const answer = customerHistoryFixture().search_response;
+    renderPage(answer);
+    fireEvent.click(within(screen.getByTestId('customer-erase')).getByRole('button', { name: 'Erase this number' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    expect(dialog.textContent).toContain('can be called again if it is uploaded in a future list');
+    expect(dialog.textContent).not.toContain('will not be called again');
+    mocks.eraseCustomerNumber.mockResolvedValue({ ...ERASED, dnc: 'not_added' as const });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Erase' }));
+    await waitFor(() => expect(mocks.eraseCustomerNumber).toHaveBeenCalledWith(
+      { search_id: answer.search_id, add_to_dnc: false }, 'tenant-1', ACCOUNT));
+    expect((await screen.findByTestId('customer-erase-note')).textContent).toContain('was not added to the Do Not Call list');
+  });
+
+  it('opens ticked again after a cancelled confirm was unticked', async () => {
+    renderPage(customerHistoryFixture().search_response);
+    const open = within(screen.getByTestId('customer-erase')).getByRole('button', { name: 'Erase this number' });
+    fireEvent.click(open);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('checkbox'));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(open);
+    expect((within(await screen.findByRole('dialog')).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
   });
 
   it('Cancel erases nothing', async () => {

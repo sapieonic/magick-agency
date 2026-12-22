@@ -5,8 +5,9 @@
  * (`POST /super-admin/tenants/:id/erasures`); the wire is `packages/contracts/src/api/agency/customer-erasure.ts`.
  *
  * ── One transaction ────────────────────────────────────────────────────────────
- * Every row goes in one transaction, with its audit row (the caller's `audit`, SEC104) and the Do
- * Not Call entry that keeps the number from being called again: an erasure is whole or not at all.
+ * Every row goes in one transaction, with its audit row (the caller's `audit`, SEC104) and, when
+ * asked for, the Do Not Call entry that keeps the number from being called again: an erasure is
+ * whole or not at all.
  * The Insights rollup keeps the counts of the attempts it deletes (SEC107): they are carried into
  * `agency_insights_carried_*` first (0120), which every rebuild of their buckets adds, and the
  * transaction sets `magick.retention_purge`, so the deletes mark no bucket (0114). What it deletes:
@@ -26,7 +27,8 @@
  *  - the rows holding the number in a roster import's review sample (`rejected_sample`): those
  *    whose phone cell the import read as the number (`eraseFromReviewSamples`). The uploaded files
  *    are not rewritten: they go with their import at the retention period (SEC116).
- * Then the number is put on the Do Not Call list, `source: 'erasure'` (SEC113): once, every
+ * Then, unless the caller chose not to block the number (`addToDnc: false`, SEC113: the list is not
+ * touched, nothing written and nothing held), the number is put on the Do Not Call list, `source: 'erasure'` (SEC113): once, every
  * campaign, for an erasure across the organisation; else on each account erased in, unless an
  * entry an erasure keeps already blocks it there. An ordinary entry already there at that scope is
  * kept as it is (its source, reason and author) and held (`erasure_held_at`, 0119); a wider
@@ -87,9 +89,12 @@ export async function tenantErasureScope(tenantId: string): Promise<ErasureScope
   return { tenantId, accountIds: rows.map((r) => r.id), tenantWide: true };
 }
 
-/** Who asked: a console user, or a super-admin (no user of the tenant). */
-export interface ErasureActor {
+/** Who asked, and what they chose. */
+export interface ErasureRequest {
+  /** A console user, or null for a super-admin (no user of the tenant). */
   userId: string | null;
+  /** Also block the number for good (SEC113). Left out means yes: only an explicit `false` leaves it callable. */
+  addToDnc?: boolean;
 }
 
 /** A call with the number is live: nothing was erased. */
@@ -174,13 +179,13 @@ async function deleted(client: PoolClient, sql: string, params: unknown[]): Prom
 }
 
 /**
- * The transaction: lock, check nothing is live, delete, block the number, audit. `audit` writes the
+ * The transaction: lock, check nothing is live, delete, block the number if asked, audit. `audit` writes the
  * erasure's audit row on `client` with what was done (SEC104); a throw rolls everything back.
  */
 export async function eraseCustomerRows(
   scope: ErasureScope,
   phone: string,
-  actor: ErasureActor,
+  request: ErasureRequest,
   audit: (client: PoolClient, outcome: ErasureOutcome) => Promise<void>,
 ): Promise<ErasureOutcome & { voicemailKeys: string[] }> {
   return withTransaction(async (client) => {
@@ -255,7 +260,7 @@ export async function eraseCustomerRows(
 
     counts.import_samples = await eraseFromReviewSamples(client, base, phone);
 
-    const dnc = await blockNumber(client, scope, phone, actor);
+    const dnc = request.addToDnc === false ? 'not_added' : await blockNumber(client, scope, phone, request.userId);
     const outcome: ErasureOutcome = { counts, dnc };
     await audit(client, outcome);
     return { ...outcome, voicemailKeys };
@@ -303,9 +308,9 @@ async function eraseFromReviewSamples(client: PoolClient, base: unknown[], phone
  * Where an entry is already there, it is kept as it is and held so it cannot be removed (SEC9a,
  * `dncRepository.blockForErasure`).
  */
-async function blockNumber(client: PoolClient, scope: ErasureScope, phone: string, actor: ErasureActor): Promise<CustomerErasureResponse['dnc']> {
+async function blockNumber(client: PoolClient, scope: ErasureScope, phone: string, addedBy: string | null): Promise<'added' | 'already_listed'> {
   const block = (accountId: string | null) => dncRepository.blockForErasure(
-    { tenantId: scope.tenantId, accountId, phone, reason: ERASURE_DNC_REASON, addedBy: actor.userId }, client);
+    { tenantId: scope.tenantId, accountId, phone, reason: ERASURE_DNC_REASON, addedBy }, client);
   if (scope.tenantWide) return block(null);
   let added = false;
   for (const accountId of scope.accountIds) {
@@ -351,10 +356,10 @@ async function deleteVoicemails(keys: readonly string[], tenantId: string): Prom
 export async function eraseCustomerNumber(
   scope: ErasureScope,
   phone: string,
-  actor: ErasureActor,
+  request: ErasureRequest,
   audit: (client: PoolClient, outcome: ErasureOutcome) => Promise<void>,
 ): Promise<CustomerErasureResponse> {
-  const { counts, dnc, voicemailKeys } = await eraseCustomerRows(scope, phone, actor, audit);
+  const { counts, dnc, voicemailKeys } = await eraseCustomerRows(scope, phone, request, audit);
   const files = await deleteVoicemails(voicemailKeys, scope.tenantId);
   counts.voicemails = files.deleted;
   for (const [field, table] of COUNT_TABLES) {

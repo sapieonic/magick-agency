@@ -1714,8 +1714,10 @@ a restart) retries everything else.
 A customer's request to erase their data is answered from the console (customer history: search
 the number, **Erase this number**; account admins in their accounts, organisation admins and
 owners across the organisation) or by a super-admin (the tenant page's **Data** tab, the number in
-E.164). Both delete every row with the number in one go, keep the number on the Do Not Call list,
-and write an audit row with a keyed hash of it (docs/security.md SEC111–SEC117). A call with the
+E.164). Both delete every row with the number in one go and write an audit row with a keyed hash of
+it (docs/security.md SEC111–SEC117). The confirm asks whether to **also add this number to Do Not
+Call**, ticked by default: ticked, the number is blocked and that block cannot be removed later;
+unticked, only the data goes and the number can be called again if a later list has it (SEC113). A call with the
 number in progress or in wrap-up refuses it: try again once it has ended. What it does not reach
 (SEC116): recordings at the carrier, report files already rendered, and data at MagickVoice, which
 is erased there.

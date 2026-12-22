@@ -400,7 +400,7 @@ export async function setTenantRetention(tenantId: string, body: SetTenantRetent
   });
 }
 
-/** Erase one number's data across the tenant, and keep it off every campaign. */
+/** Erase one number's data across the tenant, and keep it off every campaign unless `add_to_dnc` is false. */
 export async function eraseTenantNumber(tenantId: string, body: SuperAdminCustomerErasureRequest): Promise<CustomerErasureResponse> {
   return saFetch(`${SA_BASE}/tenants/${tenantId}/erasures`, {
     method: 'POST',

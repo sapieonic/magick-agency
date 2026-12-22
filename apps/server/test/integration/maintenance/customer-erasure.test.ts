@@ -12,7 +12,8 @@ import { insertRow, insertTenant } from '../../../../../packages/db/test/integra
  * of those calls and every record to the number nothing names, their analysis jobs, talking style
  * readings and coaching-plan evidence (0093's trigger), the automation runs, the settled DNC
  * messages, the removed DNC entries, the rows of a roster import's review sample, the stored
- * voicemails (after the commit). The number then stays on the Do Not Call list (`source: 'erasure'`).
+ * voicemails (after the commit). The number then stays on the Do Not Call list (`source: 'erasure'`),
+ * unless the caller chose not to block it: then the list is not touched (SEC113, mutation-checked).
  *
  * Pinned besides: another number's rows, another account's (an account-scoped erasure) and another
  * tenant's are untouched; a live call refuses the whole erasure with nothing changed; the audit row
@@ -444,6 +445,66 @@ describe('erasing a number in the caller\'s accounts (SEC111)', () => {
     expect((await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null }, audit(w.a.tenant, NUMBER))).dnc).toBe('added');
 
     expect(await dncRepository.deleteById(theirs, w.a.tenant, w.b.account)).not.toBeNull();
+  });
+});
+
+describe('erasing without blocking the number (SEC113, `addToDnc: false`)', () => {
+  const unblocked = { userId: null, addToDnc: false };
+  const entries = async () => (await pool().query('SELECT * FROM dnc_entries ORDER BY id')).rows;
+  const suppressed = async (p: Place) => (await dncRepository.findSuppressed(
+    { tenantId: p.tenant, accountId: p.account, campaignId: p.campaign }, [NUMBER])).has(NUMBER);
+
+  it.each([
+    ['across the organisation', async (w: World) => tenantErasureScope(w.a.tenant)],
+    ['in one account', async (w: World) => accountScope(w.a)],
+  ])('%s: the data goes, no entry is written, and the number can be called again', async (_name, scopeOf) => {
+    const w = await world();
+    const s = await seed(w.a, NUMBER);
+    const outbox = () => count(`SELECT count(*)::int AS n FROM agency_dnc_outbox WHERE status NOT IN ('landed', 'abandoned')`);
+    const pendingBefore = await outbox();
+
+    const answer = await eraseCustomerNumber(await scopeOf(w), NUMBER, unblocked, audit(w.a.tenant, NUMBER));
+
+    expect(answer).toMatchObject({ erased: { contacts: 1, attempts: 1, softphone_calls: 1, inbound_calls: 1 }, dnc: 'not_added' });
+    expect(await present(s)).toEqual(ALL_GONE);
+    expect(await entries()).toEqual([]);
+    expect(await suppressed(w.a)).toBe(false);
+    // No Do Not Call message to MagickVoice is queued.
+    expect(await outbox()).toBe(pendingBefore);
+  });
+
+  it.each([
+    ['across the organisation', async (w: World) => tenantErasureScope(w.a.tenant), (_w: World) => null],
+    ['in one account', async (w: World) => accountScope(w.a), (w: World) => w.a.account],
+  ])('%s: an ordinary entry at that scope is not held; it still blocks, and can be removed as before', async (_name, scopeOf, accountOf) => {
+    const w = await world();
+    await seed(w.a, NUMBER);
+    const listed = (await insertRow('dnc_entries', {
+      tenant_id: w.a.tenant, account_id: accountOf(w), phone_e164: NUMBER, source: 'agent', reason: 'Asked not to be called', added_by: 'agent-1',
+    })).id as string;
+    const before = await entries();
+
+    expect((await eraseCustomerNumber(await scopeOf(w), NUMBER, unblocked, audit(w.a.tenant, NUMBER))).dnc).toBe('not_added');
+
+    expect(await entries()).toEqual(before);
+    expect(before[0]!['erasure_held_at']).toBeNull();
+    expect((await dncRepository.findById(listed, w.a.tenant))!.erasure_locked).toBe(false);
+    expect(await suppressed(w.a)).toBe(true);
+    expect(await dncRepository.deleteById(listed, w.a.tenant)).not.toBeNull();
+    expect(await suppressed(w.a)).toBe(false);
+  });
+
+  it('an entry an earlier erasure wrote stays locked (SEC9a)', async () => {
+    const w = await world();
+    await seed(w.a, NUMBER);
+    await eraseCustomerNumber(accountScope(w.a), NUMBER, { userId: null, addToDnc: true }, audit(w.a.tenant, NUMBER));
+    const before = await entries();
+    expect(before).toHaveLength(1);
+
+    expect((await eraseCustomerNumber(accountScope(w.a), NUMBER, unblocked, audit(w.a.tenant, NUMBER))).dnc).toBe('not_added');
+
+    expect(await entries()).toEqual(before);
+    await expect(dncRepository.deleteById(before[0]!['id'] as string, w.a.tenant)).rejects.toBeInstanceOf(DncEntryLockedError);
   });
 });
 

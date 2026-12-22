@@ -27,6 +27,11 @@ describe('erasureSummary (docs/security.md SEC111)', () => {
       'No calls or roster rows were stored for this number. The number was already on the Do Not Call list. 2 stored files could not be deleted; the operators have been alerted.');
   });
 
+  it('says the number was not blocked when the caller chose so, and claims nothing about an entry already there', () => {
+    expect(erasureSummary({ ...ERASED, dnc: 'not_added' })).toContain(
+      '6 call records. The number was not added to the Do Not Call list. If it was already on the list, it stays there.');
+  });
+
   it('writes large counts the Indian way', () => {
     expect(erasureSummary({ ...ERASED, erased: { ...ERASED.erased, attempts: 125000 } })).toContain('1,25,000 call attempts');
   });
