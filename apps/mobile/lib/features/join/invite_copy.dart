@@ -99,8 +99,8 @@ class UnavailableCopy {
 UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
       InviteStatus.expired => const UnavailableCopy(
           title: 'This invitation has expired',
-          body: 'Invitations are only good for a few days. Ask your supervisor to send a new one — it will arrive at '
-              'the same address and work the same way.',
+          body: 'Invitations are only good for a few days. Ask your supervisor for a new one. It will work '
+              'the same way.',
           offersSignIn: false,
         ),
       InviteStatus.claimed => const UnavailableCopy(
@@ -117,7 +117,7 @@ UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
         ),
       InviteStatus.identityAlreadyBound => const UnavailableCopy(
           title: 'You are already set up',
-          body: 'This address already has an account, so there is nothing left to accept. Sign in and your station '
+          body: 'You already have an account here, so there is nothing left to accept. Sign in and your station '
               'will open. If signing in does not work, ask your supervisor to send a new invitation.',
           offersSignIn: true,
         ),
