@@ -184,6 +184,35 @@ describe('the hand-off', () => {
     expect(screen.queryByTestId('agent-dialer-gated-note')).toBeNull();
   });
 
+  it('says nothing about the name when the number is new', async () => {
+    mocks.inviteUser.mockResolvedValue({ channel: 'phone', sign_in_url: LINK, user: { id: 'u-1', email: null, display_name: 'Ravi Kumar' } });
+    fill();
+    fireEvent.click(create());
+    await screen.findByTestId('phone-handoff');
+    expect(screen.queryByTestId('number-already-known')).toBeNull();
+  });
+
+  it('says whose number it was when that is another name, and greets them by it', async () => {
+    mocks.inviteUser.mockResolvedValue({ channel: 'phone', sign_in_url: LINK, user: { id: 'u-1', email: null, display_name: 'R. K. Rao' } });
+    fill();
+    fireEvent.click(create());
+    expect((await screen.findByTestId('number-already-known')).textContent)
+      .toBe('This number already has an account in the name of R. K. Rao, so your team sees that name.');
+    const share = screen.getByRole('link', { name: 'Share on WhatsApp' }) as HTMLAnchorElement;
+    expect(new URL(share.href).searchParams.get('text')).toContain('Hello R. K. Rao,');
+  });
+
+  it('says that paused access is on again, and what to do if the number has a new owner (MN13)', async () => {
+    mocks.inviteUser.mockResolvedValue({
+      channel: 'phone', sign_in_url: LINK, access_resumed: true, user: { id: 'u-1', email: null, display_name: 'Ravi Kumar' },
+    });
+    fill();
+    fireEvent.click(create());
+    const note = (await screen.findByTestId('number-already-known')).textContent;
+    expect(note).toContain('already on your team as Ravi Kumar. Their access was paused, and it is on again now.');
+    expect(note).toContain('remove Ravi Kumar from the team and invite the number again');
+  });
+
   it('offers the sign-in page when the server has no link to give', async () => {
     mocks.inviteUser.mockResolvedValue({ channel: 'phone', sign_in_url: null });
     fill();

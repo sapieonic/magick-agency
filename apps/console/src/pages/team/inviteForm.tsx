@@ -246,14 +246,38 @@ export function inviteHandoffTitle(created: CreatedInvite): string {
 export function InviteHandoff({ created }: { created: CreatedInvite }) {
   const { to } = created;
   if ('phone' in to) {
+    const knownAs = created.result.user?.display_name ?? to.name;
     return (
       <>
-        <PhoneHandoff name={to.name} phone={to.phone} link={created.result.sign_in_url} />
+        <NumberAlreadyKnown typed={to.name} knownAs={knownAs} resumed={created.result.access_resumed === true} />
+        <PhoneHandoff name={knownAs} phone={to.phone} link={created.result.sign_in_url} />
         <AgentLinkNote onlyWhenGated />
       </>
     );
   }
   return <EmailHandoff created={created} email={to.email} />;
+}
+
+/**
+ * A number belongs to one person (MN1), so one already in use keeps its person and their name. Said
+ * here, because the list will not show the name just typed, and because a number whose access was
+ * paused may have a new owner by now (MN13, MN14).
+ */
+function NumberAlreadyKnown({ typed, knownAs, resumed }: { typed: string; knownAs: string; resumed: boolean }) {
+  if (!resumed && knownAs === typed) return null;
+  return (
+    <p className={styles.accessWarning} role="status" data-testid="number-already-known">
+      {resumed ? (
+        <>
+          This number is already on your team as <strong>{knownAs}</strong>. Their access was paused, and it
+          is on again now. If the number belongs to somebody else today, remove {knownAs} from the team and
+          invite the number again.
+        </>
+      ) : (
+        <>This number already has an account in the name of <strong>{knownAs}</strong>, so your team sees that name.</>
+      )}
+    </p>
+  );
 }
 
 function EmailHandoff({ created, email }: { created: CreatedInvite; email: string }) {

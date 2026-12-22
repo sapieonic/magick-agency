@@ -65,7 +65,8 @@ the schema `packages/db/migrations/0128_mobile_number_sign_in.sql`; the SQL name
 ## 4. What each person sees
 
 **The supervisor** (Team). Invite has one field, "Email or mobile number"; a number turns the role to
-Agent and asks for a name. The hand-off says nothing was sent and offers Copy link and WhatsApp. The
+Agent and asks for a name. The hand-off says nothing was sent and offers Copy link and WhatsApp; when the
+number was already somebody's, it says whose, and whether their paused access is on again. The
 list shows the name with the number under it, "Paused" on a paused person with "Turn access back on",
 and explains why a phone-only person cannot be given another role. With the switch off, the form is
 the email form it was.
