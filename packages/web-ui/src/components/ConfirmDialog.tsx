@@ -98,6 +98,9 @@ export function ConfirmDialog({
           With three focusable buttons and focus opening on Cancel, SOME action
           is one keystroke away in each direction; there is no arrangement that
           avoids it. This picks which one, and the wrap-around is the reflex.
+
+          With `children`, the caller's control sits before Cancel, so Shift+Tab
+          from the default focus reaches that control instead of the confirm.
         */}
         <div className={styles.footer}>
           <button

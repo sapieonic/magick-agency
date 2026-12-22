@@ -25,8 +25,8 @@ function errorText(err: unknown, fallback: string): string {
 /**
  * The tenant page's Data tab (docs/security.md §6): how long the tenant's customer data is kept
  * (its own period, or the deployment's; SEC100, SEC111), and erasing one number's data across the
- * tenant on the customer's request (SEC111–SEC116), behind a confirm
- * that asks whether to block it for good too (SEC113).
+ * tenant on the customer's request (SEC111–SEC116), behind a confirm that asks whether to block it
+ * for good too (SEC113).
  */
 export function SATenantDataTab({ tenantId, tenantName }: { tenantId: string; tenantName: string }) {
   const fetchRetention = useCallback(() => getTenantRetention(tenantId), [tenantId]);

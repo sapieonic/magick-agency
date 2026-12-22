@@ -1717,10 +1717,10 @@ owners across the organisation) or by a super-admin (the tenant page's **Data** 
 E.164). Both delete every row with the number in one go and write an audit row with a keyed hash of
 it (docs/security.md SEC111–SEC117). The confirm asks whether to **also add this number to Do Not
 Call**, ticked by default: ticked, the number is blocked and that block cannot be removed later;
-unticked, only the data goes and the number can be called again if a later list has it (SEC113). A call with the
-number in progress or in wrap-up refuses it: try again once it has ended. What it does not reach
-(SEC116): recordings at the carrier, report files already rendered, and data at MagickVoice, which
-is erased there.
+unticked, only the data goes and the number can be called again if a later list has it (SEC113).
+Unticking does not unblock a number already on the list. A call with the number in progress or in
+wrap-up refuses it: try again once it has ended. What it does not reach (SEC116): recordings at the
+carrier, report files already rendered, and data at MagickVoice, which is erased there.
 
 ### Audit events kept in the log
 

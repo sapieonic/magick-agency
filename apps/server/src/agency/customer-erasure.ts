@@ -30,10 +30,10 @@
  * Then, unless the caller chose not to block the number (`addToDnc: false`, SEC113: the list is not
  * touched, nothing written and nothing held), the number is put on the Do Not Call list,
  * `source: 'erasure'` (SEC113): once, every campaign, for an erasure across the organisation; else
- * on each account erased in, unless an entry an erasure keeps already blocks it there. An ordinary entry already there at that scope is
- * kept as it is (its source, reason and author) and held (`erasure_held_at`, 0119); a wider
- * ordinary one gets the erasure's own entry beside it. Either way nothing left blocking the number
- * can be removed (SEC9a).
+ * on each account erased in, unless an entry an erasure keeps already blocks it there. An ordinary
+ * entry already there at that scope is kept as it is (its source, reason and author) and held
+ * (`erasure_held_at`, 0119); a wider ordinary one gets the erasure's own entry beside it. Either way
+ * nothing left blocking the number can be removed (SEC9a).
  *
  * ── Live calls block it ────────────────────────────────────────────────────────
  * The rows are read `FOR UPDATE` first. A roster row in flight or connected, an attempt not ended or

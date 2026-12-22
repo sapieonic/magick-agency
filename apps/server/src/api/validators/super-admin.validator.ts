@@ -289,7 +289,10 @@ export const setTenantRetentionSchema = z.object({
   retention_days: z.union([z.number().int().min(1).max(DATA_RETENTION_MAX_DAYS), z.null()]),
 }).strict();
 
-/** `POST /super-admin/tenants/:id/erasures` (`SuperAdminCustomerErasureRequest`): an E.164 number, and whether to block it for good (left out means yes, SEC113). */
+/**
+ * `POST /super-admin/tenants/:id/erasures` (`SuperAdminCustomerErasureRequest`): an E.164 number,
+ * and whether to block it for good (left out means yes, SEC113).
+ */
 export const superAdminErasureSchema = z.object({
   phone_e164: z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'phone_e164 must be an E.164 number: + and 8 to 15 digits'),
   add_to_dnc: z.boolean().default(true),

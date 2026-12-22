@@ -22,7 +22,7 @@ export function ErasureDncChoice({ checked, onChange }: { checked: boolean; onCh
       <p id={HINT_ID} className={styles.hint} aria-live="polite">
         {checked
           ? 'The number will not be called again. This block cannot be removed later.'
-          : 'Only the data is deleted. The number can be called again if it is uploaded in a future list.'}
+          : 'Only the data is deleted. The number can be called again if it is uploaded in a future list, unless it is already on the Do Not Call list.'}
       </p>
     </div>
   );
