@@ -1998,7 +1998,9 @@ the wire are [`mobile-number-sign-in.md`](mobile-number-sign-in.md); this is the
 
 **App Check** (`firebase_app_check` 0.4.9, on the pinned Firebase line; no other version moved) is in
 the app and **off**: a build turns it on with `"APP_CHECK": "true"` in its env file. Before that,
-register the apps under App Check (Play Integrity for Android, DeviceCheck for iOS). A build that
+register the apps under App Check (Play Integrity for Android; DeviceCheck for iOS, with its own key).
+Play Integrity by default vouches only for an app installed from the Play Store, so the staging APK
+gets no token: do not enforce App Check on the project it uses. A build that
 cannot start it logs that and goes on. A debug build gets no Play Integrity token, so keep it off in
 development. Enforce it for Authentication only when **every** client in use sends a token, the web
 console and older APKs included: enforcement stops email and Google sign-in on the others too.
@@ -2084,8 +2086,8 @@ from the browser or file manager it was opened from.
   ```
 
 - **Fingerprints:** the job's summary prints the signing certificate's SHA-1 and SHA-256. Mobile
-  number sign-in needs the **SHA-256** ("Mobile number sign-in" above) and Google
-  sign-in the **SHA-1** added to the `com.magickagency.agent.staging` Android app in Firebase
+  number sign-in needs **both** ("Mobile number sign-in" above; an APK from outside the Play Store
+  goes through the check that uses the SHA-1) and Google sign-in the **SHA-1** added to the `com.magickagency.agent.staging` Android app in Firebase
   (as `dev-setup.md` says for the debug key). App Links need the **SHA-256** on the staging console
   host (`MOBILE_ANDROID_PACKAGE=com.magickagency.agent.staging`, `MOBILE_ANDROID_CERT_SHA256`,
   `docker/mobile-app-links.sh`) and the staging flavour's `appLinkHost`, which is still

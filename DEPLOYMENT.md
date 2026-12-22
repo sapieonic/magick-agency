@@ -961,8 +961,11 @@ switch last. Do it all on a staging Firebase project before production's.
 4. **The console's domain.** Already done in 8.1. Firebase does not accept `localhost` for phone
    sign-in, so try it on a deployed console.
 5. **Android.** *Project settings → General → Your apps*: add the **SHA-256** fingerprint of the
-   certificate that signs each build people install, and its SHA-1 too (Firebase's fallback check
-   uses it). For an app from the Play Store that is the *app signing key* (8.5), not the upload key;
+   certificate that signs each build people install, and its **SHA-1** too: a phone that Play
+   Integrity does not vouch for, which is every phone with an APK installed outside the Play Store,
+   goes through Firebase's reCAPTCHA page instead, and that needs the SHA-1. It also needs the app's
+   API key (*Google Cloud → Credentials*) to be unrestricted by website, or to allow
+   `<project id>.firebaseapp.com`. For an app from the Play Store that is the *app signing key* (8.5), not the upload key;
    a staging APK has its own package and key (`docs/mobile.md`, "The release APK").
 6. **iOS.** *Project settings → Cloud Messaging*: upload the team's APNs authentication key (`.p8`)
    with its key id and team id. Firebase proves the app with a silent push and falls back to a
@@ -971,7 +974,10 @@ switch last. Do it all on a staging Firebase project before production's.
 7. **App Check.** *App Check → Apps*: register the console, the Android app and the iOS app. Leave
    Authentication **unenforced**. The console sends a token only when it is built with
    `VITE_FIREBASE_APPCHECK_SITE_KEY` (6.3); sign in by SMS on staging with that key set before you
-   build production with it, since both App Check and the SMS step use reCAPTCHA.
+   build production with it, since both App Check and the SMS step use reCAPTCHA. The app sends one
+   only when it is built with `"APP_CHECK": "true"` (`docs/mobile.md`, "Mobile number sign-in").
+   Android uses Play Integrity, which by default gives no token to an APK installed outside the Play
+   Store; iOS uses DeviceCheck, which needs its own key uploaded on the same page.
 
    > **Do not enforce App Check for Authentication until every client in use sends its token.**
    > Enforced, Firebase refuses every sign-in without one, by email address and Google as well as by
@@ -979,7 +985,12 @@ switch last. Do it all on a staging Firebase project before production's.
    > only when nearly all requests are verified and `MOBILE_MIN_SUPPORTED_VERSION` (8.5) is a version
    > that sends the token. The change can take up to 15 minutes to apply.
 
-8. **The switch, last.** In `docker/.env`, then recreate the server:
+8. **The new version, before the switch.** Deploy the server and the web apps of this release, give
+   agents the new app, then set `MOBILE_MIN_SUPPORTED_VERSION` (8.5) to the first version that signs
+   in by number: an older app opens an invitation link and says only that it cannot be read. Ask
+   supervisors to reload the console: a tab left open on the older one cannot show a team member who
+   has no email address.
+9. **The switch, last.** In `docker/.env`, then recreate the server:
 
    ```ini
    PHONE_SIGN_IN_ENABLED=true
@@ -995,13 +1006,29 @@ and the apps hide the option. **This also locks out the agents who already use a
 their current sign-in ends (within 6 hours on the console), so first invite those who must go on
 working by email address.
 
+**Going back to a release from before this one** (`0121_mobile_number_sign_in.sql`) needs no
+`migrate:down`, and none should be run. But the older server knows nothing of invitations to a
+number: it lets **any** sign-in accept an agent's invitation, so whoever holds a forwarded link could
+take the seat. Before you start the older image, close the open ones:
+
+```sql
+UPDATE membership_invites SET revoked_at = now()
+WHERE phone_e164 IS NOT NULL AND claimed_at IS NULL AND revoked_at IS NULL;
+```
+
+It also neither pauses a number that has gone unproved (MN12) nor keeps a former holder out (MN18),
+and its pages expect an email address on everybody. So treat it as a short stop: agents who have only
+a number should not work on it. After rolling forward again, use *New invitation link* on Team for the
+invitations you closed.
+
 **Trying it on staging without an SMS.** *Authentication → Sign-in method → Phone → Phone numbers for
 testing*: add a number and a six-digit code of your own (up to 10). Firebase sends no SMS to it,
 charges nothing and accepts that code. The server still checks the number, so it must be a valid
 mobile number of an allowed calling code: use one your team owns. Then invite that number from
 *Team*, open the link and enter the code. Keep test numbers out of the production project: whoever
-knows the number and the code can sign in as that person. They prove nothing about SMS delivery,
-the fingerprints or the APNs key, so also try one real phone on each platform.
+knows the number and the code can sign in as that person. This proves steps 2, 8
+and 9. It proves nothing about the region policy, SMS delivery, the fingerprints or the APNs key, so
+also try one real number on the console and on a phone of each platform.
 
 ## 9. Verify the deployment
 
