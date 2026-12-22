@@ -252,7 +252,8 @@
     "source": "packages/contracts/src/api/platform/invite.ts#InviteClaimRefusalStatus",
     "values": [
       "identity_in_use",
-      "address_required"
+      "address_required",
+      "phone_required"
     ]
   },
   "client_kinds": {
@@ -433,7 +434,9 @@
     "source": "packages/contracts/src/api/platform/auth.ts#SESSION_REFUSAL_CODES",
     "values": [
       "email_unverified",
-      "no_membership"
+      "no_membership",
+      "invite_expired",
+      "invite_pending"
     ]
   },
   "session_ended_codes": {

@@ -1,13 +1,30 @@
 /**
  * `GET /client-config` — public, unauthenticated, rate-limited per IP like any other
- * unauthenticated request. What a client must know BEFORE it can sign in: today only the
- * mobile app's version gate.
+ * unauthenticated request. What a client must know BEFORE it can sign in: the mobile app's
+ * version gate, and whether a mobile number can be used to sign in.
  *
  * Read at app start and on resume. Served from server config (`MOBILE_*`, the platform
  * config block), so changing it is an env change and a restart, not a release.
  */
 export interface ClientConfigResponse {
   mobile: MobileClientConfig;
+  /** Absent on a server older than mobile number sign-in: read it as off. */
+  phone_sign_in?: PhoneSignInConfig;
+}
+
+/** Mobile number sign-in (docs/mobile-number-sign-in.md MN9). */
+export interface PhoneSignInConfig {
+  /**
+   * `PHONE_SIGN_IN_ENABLED`. Off: a client offers neither the mobile number sign-in nor an
+   * invitation to a mobile number.
+   */
+  enabled: boolean;
+  /**
+   * The calling codes (digits, no `+`) a code may be sent to (`PHONE_SIGN_IN_CALLING_CODES`), in the
+   * order a picker shows them; the first is the default. The same list as Firebase's SMS region
+   * policy, which is what enforces it.
+   */
+  calling_codes: string[];
 }
 
 export interface MobileClientConfig {

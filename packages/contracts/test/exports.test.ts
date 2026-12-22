@@ -73,7 +73,13 @@ import {
   type AgencyStationServerFrame,
 } from '../src/agency';
 import { ACCOUNT_NAME_MAX_LENGTH, CREATE_ACCOUNT_ERROR_CODES, SESSION_ENDED_CODES, SESSION_REFUSAL_CODES } from '../src/api/platform/auth';
-import { MEMBER_ACCESS_ERROR_CODES, type MemberAccessErrorCode } from '../src/api/platform/team';
+import {
+  INVITE_NAME_MAX_LENGTH,
+  MEMBER_ACCESS_ERROR_CODES,
+  PHONE_INVITE_ERROR_CODES,
+  ROLE_NEEDS_EMAIL,
+  type MemberAccessErrorCode,
+} from '../src/api/platform/team';
 import {
   TELEPHONY_CREDENTIAL_ERROR_CODES,
   TELEPHONY_CREDENTIAL_MAX_CONCURRENT_CALLS,
@@ -155,7 +161,7 @@ describe('package surface', () => {
   });
 
   it('declares the session refusals agency answers with', () => {
-    expect([...SESSION_REFUSAL_CODES]).toEqual(['email_unverified', 'no_membership']);
+    expect([...SESSION_REFUSAL_CODES]).toEqual(['email_unverified', 'no_membership', 'invite_expired', 'invite_pending']);
   });
 
   it('declares the codes of a sign-in the server ended (SEC21–SEC24; SNAPSHOT, written out by hand)', () => {
@@ -179,12 +185,27 @@ describe('package surface', () => {
       'account_not_found',
       'no_accounts',
       'access_changed',
+      'email_required',
     ]);
     expect(new Set(MEMBER_ACCESS_ERROR_CODES).size).toBe(MEMBER_ACCESS_ERROR_CODES.length);
     // Two-sided: every listed code is in the union, and every union member is listed.
     const listed: readonly MemberAccessErrorCode[] = MEMBER_ACCESS_ERROR_CODES;
     const all: Record<MemberAccessErrorCode, true> = Object.fromEntries(listed.map((c) => [c, true])) as Record<MemberAccessErrorCode, true>;
-    expect(Object.keys(all)).toHaveLength(8);
+    expect(Object.keys(all)).toHaveLength(9);
+    // One word on both role routes, so a client has one message for it (MN3).
+    expect(MEMBER_ACCESS_ERROR_CODES).toContain(ROLE_NEEDS_EMAIL);
+  });
+
+  it('declares the refusals of an invitation to a mobile number, distinct (SNAPSHOT, written out by hand; MN3, MN9, MN10)', () => {
+    expect([...PHONE_INVITE_ERROR_CODES]).toEqual([
+      'phone_sign_in_off',
+      'phone_agents_only',
+      'phone_country_not_allowed',
+      'phone_invite_limit',
+      'phone_released',
+    ]);
+    expect(new Set(PHONE_INVITE_ERROR_CODES).size).toBe(PHONE_INVITE_ERROR_CODES.length);
+    expect(INVITE_NAME_MAX_LENGTH).toBe(100);
   });
 
   it('declares the telephony credential refusals, distinct (SNAPSHOT, written out by hand)', () => {

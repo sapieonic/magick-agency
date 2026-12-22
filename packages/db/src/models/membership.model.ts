@@ -17,6 +17,14 @@ export interface MembershipRecord {
   account_id: string | null;
   role: MembershipRole;
   status: 'active' | 'inactive' | 'revoked';
+  /**
+   * With `status = 'inactive'`: when the seat was paused because the person's mobile number went
+   * unused (docs/mobile-number-sign-in.md MN12, migration 0128). Means nothing on any other status.
+   * Optional on the type because rows built by hand may not carry it.
+   */
+  paused_at?: Date | null;
+  /** When a supervisor turned a paused seat back on (MN13). */
+  resumed_at?: Date | null;
   invited_by: string | null;
   created_at: Date;
   updated_at: Date;

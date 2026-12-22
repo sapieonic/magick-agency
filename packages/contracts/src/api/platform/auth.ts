@@ -14,7 +14,18 @@ export type { Role } from '../../rbac';
 export interface User {
   id: string;
   firebase_uid: string;
-  email: string;
+  /**
+   * `null` for a person who signs in with a mobile number only
+   * (docs/mobile-number-sign-in.md MN2). Never a made-up address. Name a person on screen with
+   * `personLabel` (`@magick-agency/domain/sign-in-number`), which falls back to the number's ending.
+   */
+  email: string | null;
+  /**
+   * The mobile number this person signs in with, E.164, or `null` for a person who signs in with an
+   * email address. Not the older `phone_number` column, which nobody ever proved. A server older
+   * than the field sends none: read absent as `null`.
+   */
+  phone_e164?: string | null;
   display_name: string | null;
   avatar_url: string | null;
   status: 'active' | 'inactive' | 'deleted';
@@ -155,6 +166,12 @@ export interface Membership {
   account_id: string | null;
   role: Role;
   status: 'active' | 'inactive' | 'revoked';
+  /**
+   * When the seat was paused because the person had not signed in with their mobile number for a
+   * long time (docs/mobile-number-sign-in.md MN12); `status` is then `inactive`. `null` or absent
+   * otherwise.
+   */
+  paused_at?: string | null;
   invited_by: string | null;
   created_at: string;
   updated_at: string;
@@ -183,6 +200,13 @@ export interface SessionResponse {
   is_new: false;
   settings: AgencyAccountSettingsMap;
   access: Record<string, TenantAccessView>;
+  /**
+   * `true` when the person holds no active seat and at least one of theirs is paused because their
+   * mobile number was not used to sign in for a long time (docs/mobile-number-sign-in.md MN12).
+   * Says nothing about which organisation: the number may belong to somebody else by now. Absent
+   * otherwise.
+   */
+  access_paused?: true;
 }
 
 /**
@@ -194,6 +218,8 @@ export interface MeResponse {
   memberships: Membership[];
   settings: AgencyAccountSettingsMap;
   access: Record<string, TenantAccessView>;
+  /** As on {@link SessionResponse}. */
+  access_paused?: true;
 }
 
 /** `POST /auth/session` request — the public API layer `auth.validator.ts` (`sessionRequestSchema`). */
@@ -205,6 +231,12 @@ export interface SessionRequest {
    * agency drops `users.phone_number`.
    */
   phone_number?: string;
+  /**
+   * The person accepted the invitations a `invite_pending` refusal named
+   * (docs/mobile-number-sign-in.md MN6). Read only on a mobile number sign-in that is not bound to
+   * anybody yet; ignored everywhere else.
+   */
+  accept_invitations?: true;
 }
 
 /**
@@ -215,12 +247,20 @@ export interface SessionRequest {
  *   is already bound) deliberately admits an unverified user; nothing else does.
  * - `no_membership` — NEW: path 4, a verified identity agency has no
  *   user, stub or invite for. Agency has no self-serve sign-up.
+ * - `invite_expired` (docs/mobile-number-sign-in.md MN6): the sign-in proved a mobile number that
+ *   was invited, but no invitation to it is still open. The remedy is a new invitation. Sent only
+ *   to somebody who proved the number, so it tells nobody else that the number was invited.
+ * - `invite_pending` (MN6): the sign-in proved an invited mobile number and at least one invitation
+ *   is open. Nothing is bound yet: the body names who invited them ({@link SessionRefusal.invitations}),
+ *   the client asks, and on Accept sends the same request again with `accept_invitations: true`.
  */
-export type SessionRefusalCode = 'email_unverified' | 'no_membership';
+export type SessionRefusalCode = 'email_unverified' | 'no_membership' | 'invite_expired' | 'invite_pending';
 
 export const SESSION_REFUSAL_CODES = [
   'email_unverified',
   'no_membership',
+  'invite_expired',
+  'invite_pending',
 ] as const satisfies readonly SessionRefusalCode[];
 
 const _allSessionRefusalCodesListed: AllListed<
@@ -234,6 +274,16 @@ export interface SessionRefusal {
   error: 'Forbidden';
   code: SessionRefusalCode;
   message: string;
+  /** On `invite_pending` only: the open invitations to the proved number, newest first. */
+  invitations?: PendingPhoneInvitation[];
+}
+
+/** One open invitation to the mobile number a sign-in just proved (MN6). */
+export interface PendingPhoneInvitation {
+  /** Null when the organisation cannot be named; the client then drops the clause. */
+  tenant_name: string | null;
+  inviter_name: string | null;
+  role: Role;
 }
 
 /**
