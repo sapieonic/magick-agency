@@ -4,6 +4,9 @@ export function phoneAuthCode(err: unknown): string | null {
   return typeof code === 'string' && code.startsWith('auth/') ? code : null;
 }
 
+/** Our own: the send never answered (`SEND_TIMEOUT_MS`). */
+export const SEND_TIMED_OUT = 'auth/x-send-timed-out';
+
 const NO_NETWORK = 'We could not connect. Check your internet and try again.';
 const NOT_A_PERSON = 'A security check failed, so no code was sent. Try again. If it fails again, reload this page.';
 const NOT_AVAILABLE = 'We cannot send a code to this number right now. Tell your supervisor, or sign in another way.';
@@ -29,6 +32,7 @@ const MESSAGES: Record<string, string> = {
   'auth/unauthorized-domain': NOT_AVAILABLE,
   // Firebase's unnamed refusal, in practice a country or an operator it will not text.
   'auth/error-code:-39': NOT_AVAILABLE,
+  [SEND_TIMED_OUT]: 'This is taking too long, so we stopped. If you saw a picture test, finish it this time. Try again.',
   'auth/network-request-failed': NO_NETWORK,
   'auth/timeout': NO_NETWORK,
   'auth/invalid-verification-code': 'This code is not right. Check the SMS and enter it again.',

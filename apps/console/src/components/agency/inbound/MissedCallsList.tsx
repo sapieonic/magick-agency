@@ -142,7 +142,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
 
   useEffect(() => {
     if (!supervise || !tenantId) return;
-    listTenantMembers(tenantId)
+    // A paused agent may still hold follow-ups: found here, never offered as somebody to give one to.
+    listTenantMembers(tenantId, { includePaused: true })
       .then((list) => {
         // One entry per person: a member at tenant level and in this account is one choice.
         const byId = new Map<string, { id: string; name: string; assignable: boolean }>();

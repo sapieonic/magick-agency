@@ -91,8 +91,10 @@ describe('listTenantMembers', () => {
     const files = import.meta.glob('../../{components,hooks,pages,utils,contexts}/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
     const askers = Object.entries(files).filter(([, source]) => /includePaused: true/.test(source as string)).map(([path]) => path);
     expect(askers.sort()).toEqual([
+      '../../components/agency/inbound/MissedCallsList.tsx',
       '../../hooks/useCampaignStaffing.ts',
       '../../pages/agency/DncPage.tsx',
+      '../../pages/agency/live/ListenHistoryPage.tsx',
       '../../pages/team/TeamPage.tsx',
     ]);
   });

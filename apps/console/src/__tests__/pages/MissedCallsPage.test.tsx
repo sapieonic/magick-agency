@@ -149,6 +149,8 @@ describe('who sees what', () => {
     expect(within(screen.getByTestId('missed-row-m-1')).getByText('You')).toBeTruthy();
     expect(within(screen.getByTestId('missed-row-m-2')).getByText('The account')).toBeTruthy();
     expect(within(screen.getByTestId('missed-row-m-3')).getByText('Ravi')).toBeTruthy();
+    // A paused agent (MN12) may still hold follow-ups.
+    expect(mocks.listTenantMembers).toHaveBeenCalledWith('tenant-1', { includePaused: true });
     const assignee = screen.getByTestId('missed-filter-assignee') as HTMLSelectElement;
     expect([...assignee.options].map((o) => o.textContent)).toEqual(['Anyone', 'Me', 'The account (no one in particular)', 'Omar', 'Ravi', 'Zoe']);
     fireEvent.change(assignee, { target: { value: 'unassigned' } });

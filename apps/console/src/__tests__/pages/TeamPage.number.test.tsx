@@ -180,6 +180,19 @@ describe('what a number changes in the menu', () => {
     expect((await screen.findByTestId('team-action-error')).textContent).toMatch(/so they can only be an agent/);
   });
 
+  it('cannot be closed while the new link is being made: the old one is dead already', async () => {
+    let answer!: (result: unknown) => void;
+    mocks.resendInvite.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    show([member('ravi', { display_name: 'Ravi Kumar', phone_e164: '+919876544821' }, { invite_state: 'pending' })]);
+    openMenu('Ravi Kumar');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New invitation link' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make new link' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    answer({ channel: 'phone', sign_in_url: 'https://app.example.com/agency/join/tok-9' });
+    expect((await screen.findByTestId('phone-handoff')).textContent).toContain('/agency/join/tok-9');
+  });
+
   it('makes a new link for somebody who has not joined, and hands it over', async () => {
     mocks.resendInvite.mockResolvedValue({ channel: 'phone', sign_in_url: 'https://app.example.com/agency/join/tok-9' });
     show([member('ravi', { display_name: 'Ravi Kumar', phone_e164: '+919876544821' }, { invite_state: 'pending' })]);

@@ -12,13 +12,13 @@ const mocks = vi.hoisted(() => ({
   getInvite: vi.fn(),
   claimInvite: vi.fn(),
   events: vi.fn(),
+  getClientConfig: vi.fn(),
 }));
 
 vi.mock('firebase/app', () => ({ initializeApp: () => ({}) }));
 vi.mock('firebase/auth', async () => (await import('../helpers/phoneAuth')).firebaseAuthMock);
 vi.mock('../../api/auth', () => ({ createSession: mocks.createSession, getMe: vi.fn() }));
-// Off or unreadable: an invitation to a number still has to work.
-vi.mock('../../api/clientConfig', () => ({ getClientConfig: vi.fn().mockRejectedValue(new Error('down')) }));
+vi.mock('../../api/clientConfig', () => ({ getClientConfig: mocks.getClientConfig }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: () => ({ setActiveTenantId: vi.fn() }) }));
 vi.mock('../../api/invites', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/invites')>()),
@@ -77,6 +77,8 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   resetPhoneAuth();
+  // Unreadable: an invitation to a number still has to work.
+  mocks.getClientConfig.mockRejectedValue(new Error('down'));
   mocks.getInvite.mockResolvedValue({ status: 'pending', invite: INVITE });
   mocks.claimInvite.mockResolvedValue(SESSION);
   mocks.createSession.mockResolvedValue({ ...SESSION, user: { ...SESSION.user, id: 'u2' } });
@@ -146,6 +148,13 @@ it('an invitation withdrawn meanwhile gets its own screen', async () => {
   await sendCodeTo('9876544821');
   await enterCode('123456');
   expect(screen.getByRole('heading', { name: 'This invitation is no longer valid' })).toBeTruthy();
+});
+
+it('says so, and asks for no number, when the option was switched off after the invitation (MN9)', async () => {
+  mocks.getClientConfig.mockResolvedValue({ phone_sign_in: { enabled: false, calling_codes: [] } });
+  await renderJoin();
+  expect((await screen.findByText(/not available right now/i)).textContent).toMatch(/ask your supervisor/i);
+  expect(screen.queryByLabelText('Mobile number')).toBeNull();
 });
 
 describe('somebody is already signed in', () => {

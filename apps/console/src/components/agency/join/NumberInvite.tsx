@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { UserCredential } from 'firebase/auth';
 import { personSignIn } from '@magick-agency/domain/sign-in-number';
 import { useAuth } from '../../../contexts/AuthContext';
-import { usePhoneSignInConfig } from '../../../hooks/usePhoneSignInConfig';
+import { usePhoneSignInAnswer } from '../../../hooks/usePhoneSignInConfig';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { PhoneSignInForm } from '../../auth/phone/PhoneSignInForm';
 import type { JoinPending } from './joinPending';
@@ -35,7 +35,7 @@ export function NumberInvite({
   onUseAnother: () => Promise<unknown>;
 }) {
   const { loading, firebaseUser } = useAuth();
-  const callingCodes = usePhoneSignInConfig()?.calling_codes ?? FALLBACK_CALLING_CODES;
+  const offer = usePhoneSignInAnswer();
   // Until Firebase has said who is signed in; a claim raises `loading` again later.
   const [settled, setSettled] = useState(!loading);
   useEffect(() => { if (!loading) setSettled(true); }, [loading]);
@@ -92,6 +92,15 @@ export function NumberInvite({
     );
   }
 
+  // Switched off since the invitation went out: they could join, but not sign in again later (MN9).
+  if (offer?.enabled === false) {
+    return (
+      <p className={styles.mismatchBody} role="status">
+        Signing in with a mobile number is not available right now. Ask your supervisor.
+      </p>
+    );
+  }
+
   return (
     // Keyed, so a refused number starts again from an empty number field.
     <Fragment key={wrongNumbers}>
@@ -105,7 +114,7 @@ export function NumberInvite({
       )}
       <PhoneSignInForm
         autoFocus={asked.current || wrongNumbers > 0}
-        callingCodes={callingCodes}
+        callingCodes={offer?.calling_codes ?? FALLBACK_CALLING_CODES}
         expectedLast4={last4}
         submitLabel="Accept invitation"
         onCode={onClaim}

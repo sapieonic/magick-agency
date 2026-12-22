@@ -2,6 +2,7 @@ import { MessageCircle } from 'lucide-react';
 import type { PhoneInviteErrorCode } from '@magick-agency/contracts/api/platform/team';
 import { formatSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { CopyableField } from '../../components/common/CopyableField';
+import { brand } from '../../brand';
 import { useTenant } from '../../contexts/TenantContext';
 import { errorCode } from '../../utils/agencyErrors';
 import { inviteSignInUrl, isInvitationLink } from './teamInvites';
@@ -25,7 +26,7 @@ const PHONE_REFUSAL_WORDS: Record<Exclude<PhoneInviteErrorCode, 'phone_already_m
   phone_sign_in_off: 'Signing in with a mobile number is switched off now. Invite this person by email.',
   phone_agents_only: 'This number belongs to somebody who has another role here. A mobile number can be used by agents only, so invite them by email.',
   phone_country_not_allowed: 'We cannot send a code to numbers in this country. Use another number, or invite this person by email.',
-  phone_invite_limit: 'Your organisation has reached the limit for invitations to mobile numbers in 24 hours. Try again tomorrow, or invite this person by email.',
+  phone_invite_limit: 'Your organisation has reached the limit for invitations to mobile numbers in 24 hours. Try again later, or invite this person by email.',
   phone_released: 'This mobile number is no longer linked to this person. Remove them from the team, then invite them again.',
 };
 
@@ -56,7 +57,7 @@ export function PhoneHandoff({ name, phone, link }: {
   const url = link ?? inviteSignInUrl('agent', window.location.origin);
   const oneTime = isInvitationLink(url);
   const message = [
-    `Hello${name ? ` ${name}` : ''}, you are invited to join ${activeTenant?.name ?? 'our team'} on Magick Agency as an agent.`,
+    `Hello${name ? ` ${name}` : ''}, you are invited to join ${activeTenant?.name ?? 'our team'} on ${brand.name} as an agent.`,
     `Open this link and sign in with your mobile number ending ${signInNumberLast4(phone)}:`,
     url,
     ...(oneTime ? ['The link works once. Please do not share it.'] : []),

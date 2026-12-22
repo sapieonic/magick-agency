@@ -132,6 +132,8 @@ describe('/agency/listening-history', () => {
     await renderPage();
     expect(screen.getByRole('heading', { level: 1, name: 'Listening history' })).toBeTruthy();
     expect(mocks.listListenHistory).toHaveBeenCalledWith({ limit: 50 }, 't-1', 'a-1');
+    // A paused agent (MN12) was listened to as well.
+    expect(mocks.listTenantMembers).toHaveBeenCalledWith('t-1', { includePaused: true });
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
     expect(headers).toEqual(['Supervisor', 'Agent', 'Call type', 'Customer', 'Started', 'Time listened', 'How it ended', 'Call']);
 

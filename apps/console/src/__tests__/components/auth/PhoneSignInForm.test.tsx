@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 vi.mock('firebase/auth', async () => (await import('../../helpers/phoneAuth')).firebaseAuthMock);
 
 import { PhoneSignInForm } from '../../../components/auth/phone/PhoneSignInForm';
+import { SEND_TIMEOUT_MS } from '../../../components/auth/phone/usePhoneCode';
 import { authError, enterCode, fb, NUMBER, resetPhoneAuth, sendCodeTo } from '../../helpers/phoneAuth';
 
 const onCode = vi.fn();
@@ -64,6 +65,26 @@ describe('the number step', () => {
     const send = screen.getByRole('button', { name: 'Send code' });
     await act(async () => { fireEvent.click(send); fireEvent.click(send); });
     expect(fb.signInWithPhoneNumber).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives up a send that never answers (its picture test was closed), and can send again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let late!: (sent: unknown) => void;
+    fb.signInWithPhoneNumber.mockReturnValueOnce(new Promise((resolve) => { late = resolve; }));
+    form();
+    await sendCodeTo('9876544821');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS); });
+    expect(screen.getByRole('alert').textContent).toMatch(/taking too long/i);
+    expect(fb.verifiers[0]!.cleared).toBe(true);
+    // An answer after that changes nothing.
+    await act(async () => { late({ confirm: fb.confirm }); });
+    expect(screen.queryByLabelText('Code from the SMS')).toBeNull();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send code' })); });
+    expect(code()).toBeTruthy();
+    expect(fb.verifiers).toHaveLength(2);
   });
 
   it.each([

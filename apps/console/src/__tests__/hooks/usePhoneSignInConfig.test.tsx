@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { usePhoneSignInConfig } from '../../hooks/usePhoneSignInConfig';
+import { usePhoneSignInAnswer, usePhoneSignInConfig } from '../../hooks/usePhoneSignInConfig';
 
 const answer = (body: unknown, status = 200) =>
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })));
@@ -27,6 +27,13 @@ describe('usePhoneSignInConfig (MN9)', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(result.current).toBeNull();
+  });
+
+  it('a page can tell "off" from "not known yet"', async () => {
+    answer({ phone_sign_in: { enabled: false, calling_codes: [] } });
+    const { result } = renderHook(() => usePhoneSignInAnswer());
+    expect(result.current).toBeNull();
+    await waitFor(() => expect(result.current?.enabled).toBe(false));
   });
 
   describe('a read that failed', () => {

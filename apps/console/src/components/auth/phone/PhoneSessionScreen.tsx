@@ -4,7 +4,8 @@ import { roleLabel } from '../../../utils/agencyInviteJoinCopy';
 import { sessionRefusalCode } from '../../../utils/sessionRefusal';
 import styles from './PhoneSessionScreen.module.css';
 
-const OFFLINE = 'That did not work. Check your internet and try again.';
+/** The request failed, by the network or by us: true for either. */
+const FAILED = 'That did not work. Check your internet, wait for a minute and try again.';
 
 /**
  * Somebody proved their mobile number and still has no session: what happened, and what to do
@@ -34,13 +35,13 @@ export function PhoneSessionScreen({
   // This replaces the form under somebody's hands, so focus goes to what it says.
   useEffect(() => { heading.current?.focus(); }, [refusal]);
 
-  const act = async (kind: 'open' | 'sign_out', run: () => Promise<unknown>, refusedAgain = OFFLINE) => {
+  const act = async (kind: 'open' | 'sign_out', run: () => Promise<unknown>, refusedAgain = FAILED) => {
     setBusy(kind);
     setError(null);
     try {
       await run();
     } catch (err) {
-      setError({ on: refusal, text: sessionRefusalCode(err) ? refusedAgain : OFFLINE });
+      setError({ on: refusal, text: sessionRefusalCode(err) ? refusedAgain : FAILED });
     } finally {
       setBusy(null);
     }
@@ -98,7 +99,7 @@ export function PhoneSessionScreen({
           title: 'We could not sign you in',
           body: (
             <p>
-              Your code was right, but we could not open your account. Check your internet and try
+              We could not open your account just now. Check your internet, wait for a minute and try
               again. You do not need a new code.
             </p>
           ),

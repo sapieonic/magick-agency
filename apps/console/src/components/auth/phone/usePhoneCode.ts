@@ -7,11 +7,16 @@ import {
   type UserCredential,
 } from 'firebase/auth';
 import { parseSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
-import { phoneAuthCode, phoneAuthMessage } from './phoneAuthErrors';
+import { phoneAuthCode, phoneAuthMessage, SEND_TIMED_OUT } from './phoneAuthErrors';
 
 /** How long "Send again" waits after a code is sent. */
 export const RESEND_AFTER_SECONDS = 30;
 export const CODE_LENGTH = 6;
+/**
+ * When a send is given up. Firebase waits for reCAPTCHA for ever, and somebody who closes its picture
+ * test never answers it.
+ */
+export const SEND_TIMEOUT_MS = 60_000;
 
 export interface PhoneCodeOptions {
   /** `phone_sign_in.calling_codes`; the first is the default country (MN9). */
@@ -24,6 +29,15 @@ export interface PhoneCodeOptions {
    * own request said.
    */
   onCode: (confirm: () => Promise<UserCredential>) => Promise<void>;
+}
+
+/** `sending`, or a refusal once it has taken too long; what it answers after that is dropped. */
+function inTime<T>(sending: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('The send did not answer'), { code: SEND_TIMED_OUT })), SEND_TIMEOUT_MS);
+  });
+  return Promise.race([sending, timeout]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -90,7 +104,7 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
         recaptchaRef.current!.replaceChildren(slot);
         verifier.current = new RecaptchaVerifier(getAuth(), slot, { size: 'invisible' });
       }
-      const sent = await signInWithPhoneNumber(getAuth(), to.e164, verifier.current);
+      const sent = await inTime(signInWithPhoneNumber(getAuth(), to.e164, verifier.current));
       if (!mounted.current) return;
       confirmation.current = sent;
       setSentTo(to);

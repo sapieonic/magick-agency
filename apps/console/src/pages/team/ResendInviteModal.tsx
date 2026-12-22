@@ -57,6 +57,11 @@ export function ResendInviteModal({
     }
   };
 
+  // Not while it is being made: the old link is dead already, and the new one is shown here only.
+  const close = () => {
+    if (!submitting) onClose();
+  };
+
   const emailed = result?.invite_email?.sent === true;
   /** Their email address, or the number of somebody who has none: then nothing is sent (MN8). */
   const signIn = personSignIn(member.user) ?? '';
@@ -66,7 +71,7 @@ export function ResendInviteModal({
     <Modal
       open
       size="sm"
-      onClose={onClose}
+      onClose={close}
       title={result ? (emailed ? 'Invitation sent' : 'Now send them the link') : phone ? 'New invitation link' : 'Resend invitation'}
     >
       {result && phone ? (
@@ -139,7 +144,7 @@ export function ResendInviteModal({
           </button>
         ) : (
           <>
-            <button type="button" className="btn-secondary" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={close} disabled={submitting}>
               Cancel
             </button>
             <button
