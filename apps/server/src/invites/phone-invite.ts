@@ -39,7 +39,13 @@ export interface IssuedPhoneInvite {
 }
 
 export type InviteByPhoneResult =
-  | ({ status: 'invited'; user: UserRecord; memberships: MembershipRecord[] } & IssuedPhoneInvite)
+  | ({
+    status: 'invited';
+    user: UserRecord;
+    memberships: MembershipRecord[];
+    /** One of the seats was paused and is on again (MN13). */
+    resumed: boolean;
+  } & IssuedPhoneInvite)
   | LimitReached
   /** The number belongs to somebody who holds another role here (MN3). */
   | { status: 'agents_only' }
@@ -78,7 +84,7 @@ export async function inviteByPhone(input: {
 }
 
 type Written = Exclude<InviteByPhoneResult, { status: 'invited' }>
-  | { status: 'invited'; user: UserRecord; memberships: MembershipRecord[]; inviteId: string };
+  | { status: 'invited'; user: UserRecord; memberships: MembershipRecord[]; resumed: boolean; inviteId: string };
 
 async function writeInvitation(
   input: Parameters<typeof inviteByPhone>[0],
@@ -125,7 +131,8 @@ async function writeInvitation(
       }));
     }
     const inviteId = await issue(client, memberships[0]!, phone, minted, invitedBy);
-    return { result: { status: 'invited', user, memberships, inviteId }, released };
+    const resumed = seats.some((s) => s.status === 'inactive' && accountIds.includes(s.account_id));
+    return { result: { status: 'invited', user, memberships, resumed, inviteId }, released };
   }, { pool: getPool() });
 }
 

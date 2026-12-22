@@ -127,6 +127,7 @@ describe('POST /users/invite with a mobile number', () => {
       sign_in_url: expect.stringMatching(/^https:\/\/console\.test\/agency\/join\/.+/),
     });
     expect(body).not.toHaveProperty('invite_email');
+    expect(body).not.toHaveProperty('access_resumed');
     expect(await userById(body.user.id)).toMatchObject({
       display_name: 'Ravi Kumar', email: null, phone_e164: '+919876543210', phone_verified_at: null,
       firebase_uid: expect.stringMatching(/^pending_/),
@@ -264,7 +265,10 @@ describe('one number, one person (MN1)', () => {
     const res = await invite({ phone: person.phone_e164, name: 'Somebody Else' });
 
     expect(res.statusCode, res.body).toBe(201);
-    expect(res.json()).toMatchObject({ user: { id: person.id }, membership: { id: seat.id, status: 'active' } });
+    // Both told to the supervisor, who typed another name and may not know the person was here.
+    expect(res.json()).toMatchObject({
+      user: { id: person.id, display_name: 'Ravi Kumar' }, access_resumed: true, membership: { id: seat.id, status: 'active' },
+    });
     expect(await seatById(seat.id)).toMatchObject({ status: 'active', paused_at: null, resumed_at: expect.any(Date) });
     expect((await userById(person.id)).display_name).toBe('Ravi Kumar');
     // A full period to sign in: the old proof does not pause it again.

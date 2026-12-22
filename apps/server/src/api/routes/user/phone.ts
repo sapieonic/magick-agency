@@ -82,7 +82,9 @@ export async function inviteToNumber(
   return reply.code(201).send({
     membership: memberships[0],
     memberships,
-    user: { id: user.id, email: user.email, phone_e164: user.phone_e164 },
+    // The name they go by, which is not the one typed when the number was already somebody's (MN1).
+    user: { id: user.id, email: user.email, phone_e164: user.phone_e164, display_name: user.display_name },
+    ...(result.resumed ? { access_resumed: true as const } : {}),
     channel: 'phone',
     sign_in_url: result.signInUrl,
   });

@@ -161,7 +161,18 @@ export type InviteEmailResult =
  * in: it shows a hand-off nobody needed rather than hiding one somebody did.
  */
 export interface InviteUserResult {
-  user?: { id: string; email: string | null; phone_e164?: string | null };
+  user?: {
+    id: string;
+    email: string | null;
+    phone_e164?: string | null;
+    /**
+     * On an invitation to a number: the name the person goes by. A number already in use keeps its
+     * person and their name (docs/mobile-number-sign-in.md MN1), so it can differ from the name typed.
+     */
+    display_name?: string | null;
+  };
+  /** The invitation to a number turned a paused seat of theirs back on (MN13). Absent otherwise. */
+  access_resumed?: true;
   /**
    * How the person was invited. `phone`: nothing was sent to them (there is no `invite_email`), and
    * the caller passes on `sign_in_url` or simply tells them to sign in with their number
