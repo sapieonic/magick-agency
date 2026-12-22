@@ -256,7 +256,7 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
           </div>
         )}
         {byNumber ? (
-          <div className="form-group">
+          <div className={`form-group ${styles.formFixed}`}>
             <label htmlFor="invite-role">Role</label>
             <input id="invite-role" value="Agent" readOnly aria-describedby="invite-role-reason" />
             <p id="invite-role-reason" className={styles.fieldHint}>

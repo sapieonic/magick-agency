@@ -127,6 +127,9 @@ export function PhoneSessionScreen({
   );
 }
 
+/** A mobile number is an agent's (MN3); the label alone for any role added later. */
+const asRole = (role: PendingPhoneInvitation['role']) => (role === 'agent' ? 'an agent' : roleLabel(role));
+
 /** "Accept invitation from Acme?", or the list when several organisations invited the number. */
 function pendingCopy(number: string, invitations: readonly PendingPhoneInvitation[]): { title: string; body: ReactNode } {
   const [first] = invitations;
@@ -148,13 +151,13 @@ function pendingCopy(number: string, invitations: readonly PendingPhoneInvitatio
     body: (
       <p>
         {first?.inviter_name ? <><strong>{first.inviter_name}</strong> invited</> : 'You are invited with'}{' '}
-        <strong>{number}</strong>{first ? <> to work as {roleLabel(first.role)}</> : null}.
+        <strong>{number}</strong>{first ? <> to join as {asRole(first.role)}</> : null}.
       </p>
     ),
   };
 }
 
 function invitationLine({ tenant_name: organisation, inviter_name: inviter, role }: PendingPhoneInvitation): string {
-  const what = organisation ? `${organisation}, as ${roleLabel(role)}` : roleLabel(role);
+  const what = `${organisation ?? 'An organisation'}, as ${asRole(role)}`;
   return inviter ? `${what} (invited by ${inviter})` : what;
 }

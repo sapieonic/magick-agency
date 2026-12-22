@@ -116,8 +116,8 @@
 }
 
 .pausedBadge {
-  color: var(--text-secondary);
-  background: var(--bg-tertiary);
+  color: var(--warning);
+  background: var(--warning-subtle);
 }
 
 .pausedNote {
@@ -355,6 +355,19 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+.phoneHandoff {
+  margin-bottom: 18px;
+}
+
+.handoffNote + .modalFooter {
+  margin-top: 18px;
+}
+
+/* Shown, not chosen: a number's role (MN3). */
+.formFixed input {
+  background: var(--bg-tertiary);
 }
 
 a.whatsApp {

@@ -60,7 +60,7 @@ export function PhoneHandoff({ name, phone, link }: {
   ].join('\n');
 
   return (
-    <div className="ph-no-capture" data-testid="phone-handoff">
+    <div className={`${styles.phoneHandoff} ph-no-capture`} data-testid="phone-handoff">
       <p className={styles.handoffLead}>
         We have not sent anything to <strong>{name ?? 'this person'}</strong>{' '}
         (<span className={styles.number}>{formatSignInNumber(phone)}</span>). Send them the link yourself.

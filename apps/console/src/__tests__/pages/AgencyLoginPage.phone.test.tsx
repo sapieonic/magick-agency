@@ -149,7 +149,7 @@ describe('an open invitation (MN6)', () => {
     await renderLogin();
     await signInByNumber();
     expect(screen.getByRole('heading', { name: 'Accept 2 invitations?' })).toBeTruthy();
-    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Acme, as Agent (invited by Ravi)', 'Agent']);
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Acme, as an agent (invited by Ravi)', 'An organisation, as an agent']);
   });
 
   it('a lost connection keeps the question on screen, with what to do', async () => {
