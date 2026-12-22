@@ -255,6 +255,20 @@ describe('401 session_too_old', () => {
     asksForANewCode();
   });
 
+  it.each([
+    ['email_sign_in_required', 'Please sign in with your email address.', 'Email'],
+    ['phone_sign_in_required', 'Please sign in with your mobile number.', 'Mobile number'],
+  ])('%s: names the way in that works, and shows it', async (code, words, field) => {
+    mocks.createSession.mockImplementationOnce(async () => {
+      fb.auth.currentUser = null;
+      await fb.listener?.(null);
+      throw new ApiError(401, { error: 'Unauthorized', code, message: 'x' });
+    });
+    await renderLogin(phoneUser());
+    expect(screen.getByRole('alert').textContent).toBe(words);
+    expect(screen.getByLabelText(field)).toBeTruthy();
+  });
+
   it('on a reload: the number’s form, and a wrong code keeps it', async () => {
     mocks.createSession.mockImplementationOnce(tooOld);
     await renderLogin(phoneUser());

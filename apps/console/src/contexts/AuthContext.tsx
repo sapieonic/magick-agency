@@ -20,6 +20,7 @@ import { resetAnalytics } from '../analytics/posthog';
 import {
   markSessionStart, clearSessionStart, isSessionExpired,
   NEW_CODE_NEEDED_MESSAGE, SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE,
+  USE_EMAIL_MESSAGE, USE_PHONE_MESSAGE,
 } from '../utils/session';
 import { errorStatus } from '../utils/agencyErrors';
 import { isLoginPath, sessionExpiredLoginUrl } from '../utils/returnPath';
@@ -237,9 +238,13 @@ const SIGNED_OUT: AuthState = {
  */
 function endedSignIn(err: unknown, byPhone: boolean): AuthState | null {
   if (errorStatus(err) !== 401) return null;
+  const reason = sessionEndReason((err as { details?: unknown }).details);
+  // The way they used is refused for good, so the page must not offer it again.
+  if (reason === 'use_phone') return { ...SIGNED_OUT, error: USE_PHONE_MESSAGE, newCodeNeeded: true };
+  if (reason === 'use_email') return { ...SIGNED_OUT, error: USE_EMAIL_MESSAGE };
   const error = byPhone
     ? NEW_CODE_NEEDED_MESSAGE
-    : sessionEndReason((err as { details?: unknown }).details) === 'too_old' ? SESSION_TOO_OLD_MESSAGE : SESSION_SIGNED_OUT_MESSAGE;
+    : reason === 'too_old' ? SESSION_TOO_OLD_MESSAGE : SESSION_SIGNED_OUT_MESSAGE;
   return { ...SIGNED_OUT, error, newCodeNeeded: byPhone };
 }
 

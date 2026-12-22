@@ -81,8 +81,8 @@ export const FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE =
  * sends no SMS.
  *
  *  - `enabled` (`PHONE_SIGN_IN_ENABLED`, default off): turn it on only after the Firebase project is
- *    set up (docs/operations.md). Off, no new invitation goes to a number and clients hide the
- *    option; people already signed in with a number are not locked out.
+ *    set up (DEPLOYMENT.md 8.10). Off, no new invitation goes to a number and clients hide the
+ *    option, so people who have only a number are locked out once their current sign-in ends.
  *  - `callingCodes` (`PHONE_SIGN_IN_CALLING_CODES`, comma separated, default `91`): the countries a
  *    number may belong to. Keep it the same as Firebase's SMS region policy.
  *  - `invitesPerDay` (`PHONE_SIGN_IN_INVITES_PER_DAY`, default 200): one organisation's invitations

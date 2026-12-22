@@ -443,7 +443,9 @@
     "source": "packages/contracts/src/api/platform/auth.ts#SESSION_ENDED_CODES",
     "values": [
       "session_revoked",
-      "session_too_old"
+      "session_too_old",
+      "phone_sign_in_required",
+      "email_sign_in_required"
     ]
   },
   "user_statuses": {

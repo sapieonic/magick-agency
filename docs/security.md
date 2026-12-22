@@ -529,7 +529,9 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   removal's transaction, SEC25; a super-admin's removal and an access save too, SEC33) and by
   deactivating the user row (`userRepository.update`). The
   cached user row is dropped with retries (`invalidateUserCacheForRevocation`); the cache carries
-  the column, so a cached row is judged too. Where: `packages/db/src/repositories/user.repository.ts`,
+  the column, so a cached row is judged too. Joining with a mobile number sets it as well, to end
+  sign-ins a former holder of the number may still have (`mobile-number-sign-in.md` MN18). Where:
+  `packages/db/src/repositories/user.repository.ts`,
   `membership.repository.ts`, `apps/server/src/auth/session.middleware.ts`.
 - **SEC22. Sign out of all devices.** `POST /auth/sign-out-everywhere`: anyone signed in, for
   themselves (not tenant-scoped). `POST /users/:id/sign-out-everywhere`: an admin, for a person
@@ -576,7 +578,10 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `AUTH_SESSION_MAX_AGE_HOURS` ago (default 720, 30 days; 1–8760) is refused 401
   `{ code: 'session_too_old' }`. 30 days because the agent app has no cap of its own: an agent
   signs in again about once a month, never mid-shift by surprise more than that, and the console's
-  six-hour cap (browser-side, `utils/session.ts`) still comes first there. Where: `session-rules.ts`,
+  six-hour cap (browser-side, `utils/session.ts`) still comes first there. The same code refuses a
+  mobile number's code that is over an hour old where it is used to join. A third rule reads how the
+  person signed in: `phone_sign_in_required` and `email_sign_in_required` (`mobile-number-sign-in.md`
+  MN18). Where: `session-rules.ts`,
   `config/blocks/platform.ts` (`sessions.maxAgeHours`).
 
 ### Remove, and what it takes away (F5, F32)

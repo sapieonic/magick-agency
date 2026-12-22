@@ -27,19 +27,19 @@ import { provenPhoneNumber } from './session-phone.js';
  * A third rule reads HOW the person signed in (docs/mobile-number-sign-in.md MN18): somebody known by
  * a mobile number only must have signed in with that number. Firebase keeps one account per number
  * for ever, so whoever had the number before may have left a password or a Google account on it. Its
- * 401 has no wire `code`: a client reads it as any other "sign in again", with the message.
+ * codes say which way in to use, or the person would try the refused one again.
  */
 
-export type SessionRefusalCode = SessionEnded['code'] | 'wrong_sign_in';
-
 export interface SessionRefusal {
-  code: SessionRefusalCode;
+  code: SessionEnded['code'];
   message: string;
 }
 
 const MESSAGES: Record<SessionEnded['code'], string> = {
   session_revoked: 'You have been signed out. Please sign in again.',
   session_too_old: 'Your sign-in has expired. Please sign in again.',
+  phone_sign_in_required: 'Please sign in again with your mobile number.',
+  email_sign_in_required: 'Please sign in again with your email address.',
 };
 
 let maxAgeMs = SESSION_MAX_AGE_HOURS_DEFAULT * 60 * 60 * 1000;
@@ -68,12 +68,14 @@ export function staleProofRefusal(
 ): SessionRefusal | null {
   return typeof token.auth_time === 'number' && now - token.auth_time * 1000 <= FRESH_PROOF_MS
     ? null
-    : { code: 'session_too_old', message: MESSAGES.session_too_old };
+    : refusal('session_too_old');
 }
 
-/** The 401 body of a refusal. `wrong_sign_in` is ours alone and goes out without a code. */
-export function sessionRefusalBody({ code, message }: SessionRefusal): { error: 'Unauthorized'; code?: SessionEnded['code']; message: string } {
-  return { error: 'Unauthorized', ...(code === 'wrong_sign_in' ? {} : { code }), message };
+const refusal = (code: SessionEnded['code']): SessionRefusal => ({ code, message: MESSAGES[code] });
+
+/** The 401 body of a refusal. */
+export function sessionRefusalBody({ code, message }: SessionRefusal): SessionEnded {
+  return { error: 'Unauthorized', code, message };
 }
 
 /**
@@ -84,12 +86,10 @@ export function sessionRefusalBody({ code, message }: SessionRefusal): { error: 
 function wrongSignIn(token: TokenFacts, user: PersonFacts): SessionRefusal | null {
   const number = provenPhoneNumber(token);
   if (user.email === null) {
-    return number !== null && number === user.phone_e164
-      ? null
-      : { code: 'wrong_sign_in', message: 'Please sign in again with your mobile number.' };
+    return number !== null && number === user.phone_e164 ? null : refusal('phone_sign_in_required');
   }
   return number !== null && user.email !== undefined && user.email_unverified === false
-    ? { code: 'wrong_sign_in', message: 'Please sign in again with your email address.' }
+    ? refusal('email_sign_in_required')
     : null;
 }
 
@@ -118,11 +118,11 @@ export function sessionRefusal(
   const revoked = revokedAtMs(user.sessions_revoked_at);
   // SEC23: at or before the revocation (auth_time is floored to the second, so compare in seconds).
   if (revoked !== null && (signedInMs === null || signedInMs <= Math.floor(revoked / 1000) * 1000)) {
-    return { code: 'session_revoked', message: MESSAGES.session_revoked };
+    return refusal('session_revoked');
   }
   // SEC24.
   if (signedInMs !== null && now - signedInMs > maxAgeMs) {
-    return { code: 'session_too_old', message: MESSAGES.session_too_old };
+    return refusal('session_too_old');
   }
   return null;
 }

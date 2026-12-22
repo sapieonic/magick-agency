@@ -445,7 +445,9 @@ describe('a former holder of the number (MN18)', () => {
     const theirs = token(person.firebase_uid, person.phone_e164);
     const res = await signIn(theirs);
     expect(res.statusCode).toBe(401);
-    expect(res.json()).toEqual({ error: 'Unauthorized', message: 'Please sign in again with your mobile number.' });
+    expect(res.json()).toEqual({
+      error: 'Unauthorized', code: 'phone_sign_in_required', message: 'Please sign in again with your mobile number.',
+    });
     expect(await me(theirs)).toBe(401);
     expect((await userById(person.id)).phone_verified_at).toEqual(before);
   });

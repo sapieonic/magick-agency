@@ -3,7 +3,7 @@
 Many agents have no email address. A supervisor can therefore invite an agent by mobile number, and
 the agent signs in to the app or the console with that number and a code sent to it by SMS. Designed
 2026-12-21, approved by Manas 2026-12-22. This doc holds the rulings MN1–MN18, the wire, what each
-person sees, the set-up, the tests and what is not built.
+person sees, the set-up and what is not built. The tests are listed in `modules.md`, by area.
 
 Firebase sends and checks the codes. This server never sees a code and never sends an SMS. It trusts
 one thing: a Firebase ID token that says "this sign-in just proved this number".
@@ -40,7 +40,7 @@ MN1–MN13 follow the design Manas approved. MN14–MN18 are the build's own, **
 | MN15 | Mail | A phone-only person is sent no mail. Every sender skips a person without an address, and lists that pick mail recipients leave them out. Their notification settings say so |
 | MN16 | A wrong number | There is no "change number". Remove the person and invite the right number; a number nobody proved is free again as soon as its invitation closes (MN14) |
 | MN17 | The proof is refreshed only for the same number | A sign-in moves `phone_verified_at` forward only when the token's number is the person's own `phone_e164` |
-| MN18 | A former holder of the number | Firebase keeps one account per number for ever, and a refreshed token says the number was proved for as long as the session lives. So: (a) a person without an email address is let in only by a sign-in made with their own number, on every request, never by a password or a Google account linked to the same Firebase account; and an SMS sign-in never opens the account of a person with a proved address (401 without a `code`). (b) A Firebase account new to the person joins only with a code typed within the hour (401 `session_too_old`), and every older sign-in on it ends. (c) A seat given to, or turned back on for, a person who holds no other ends their sign-ins older than an hour |
+| MN18 | A former holder of the number | Firebase keeps one account per number for ever, and a refreshed token says the number was proved for as long as the session lives. So: (a) a person without an email address is let in only by a sign-in made with their own number, on every request, never by a password or a Google account linked to the same Firebase account; and an SMS sign-in never opens the account of a person with a proved address (401 `phone_sign_in_required`, `email_sign_in_required`: the clients name the way in that works). (b) A Firebase account new to the person joins only with a code typed within the hour (401 `session_too_old`), and every older sign-in on it ends. (c) A seat given to, or turned back on for, a person who holds no other ends their sign-ins older than an hour |
 
 ## 3. The wire
 
@@ -80,7 +80,8 @@ link the invited number's ending is shown, and a different number is caught befo
 Without a link, the agent is asked to accept by the organisation's name. A paused agent reads that
 their access is paused and that their supervisor can turn it back on. When the server no longer takes
 the sign-in a code gave (401 `session_too_old`), the console signs them out and asks for the number
-again, on the invitation's own page if that is where they were.
+again, on the invitation's own page if that is where they were. An invitation opened after the option
+was switched off says that it is not available, before a code is paid for.
 
 **The super admin** sees the number where the email address would be, and cannot give a phone-only
 person another role. A paused seat is labelled Paused; it can be revoked, not given another role.

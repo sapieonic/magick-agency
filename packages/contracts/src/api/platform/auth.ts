@@ -291,15 +291,26 @@ export interface PendingPhoneInvitation {
  * SEC21–SEC24), on the body's `code`:
  * - `session_revoked`: the person was signed out everywhere (by themselves or an admin), removed
  *   from their last seat or deactivated after this sign-in began;
- * - `session_too_old`: the sign-in began longer ago than the server's maximum session age.
+ * - `session_too_old`: the sign-in began longer ago than the server's maximum session age, or its
+ *   code is too old to join with (docs/mobile-number-sign-in.md MN18);
+ * - `phone_sign_in_required`: the person signs in with their mobile number only, and this sign-in
+ *   was made in another way (MN18);
+ * - `email_sign_in_required`: the person has a proved email address, and this sign-in was made with
+ *   a mobile number (MN18).
  * Every other 401 has no `code`. A client treats all of them as "sign in again"; the code only
  * chooses the words.
  */
-export type SessionEndedCode = 'session_revoked' | 'session_too_old';
+export type SessionEndedCode =
+  | 'session_revoked'
+  | 'session_too_old'
+  | 'phone_sign_in_required'
+  | 'email_sign_in_required';
 
 export const SESSION_ENDED_CODES = [
   'session_revoked',
   'session_too_old',
+  'phone_sign_in_required',
+  'email_sign_in_required',
 ] as const satisfies readonly SessionEndedCode[];
 
 const _allSessionEndedCodesListed: AllListed<

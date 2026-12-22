@@ -79,20 +79,21 @@ describe('sessionRefusal — how the person signed in (docs/mobile-number-sign-i
       { ...byCode, sign_in_provider: 'password' },
       { ...byCode, sign_in_provider: undefined },
       { ...byCode, phone_number: '+919876543211' },
-    ]) expect(sessionRefusal(token, person, NOW)?.code).toBe('wrong_sign_in');
+    ]) expect(sessionRefusal(token, person, NOW)?.code).toBe('phone_sign_in_required');
     // Their number was taken off them (MN14).
-    expect(sessionRefusal(byCode, { email: null, phone_e164: null }, NOW)?.code).toBe('wrong_sign_in');
+    expect(sessionRefusal(byCode, { email: null, phone_e164: null }, NOW)?.code).toBe('phone_sign_in_required');
   });
 
   it('keeps a code away from a person with a proved address, not from one who joined that way', () => {
-    expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: false }, NOW)?.code).toBe('wrong_sign_in');
+    expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: false }, NOW)?.code).toBe('email_sign_in_required');
     expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: true }, NOW)).toBeNull();
     expect(sessionRefusal({ ...byCode, sign_in_provider: 'password' }, { email: 'a@example.com', email_unverified: false }, NOW)).toBeNull();
   });
 
-  it('sends no code for it, as the clients know none', () => {
-    expect(sessionRefusalBody({ code: 'wrong_sign_in', message: 'M' })).toEqual({ error: 'Unauthorized', message: 'M' });
-    expect(sessionRefusalBody({ code: 'session_revoked', message: 'M' })).toEqual({ error: 'Unauthorized', code: 'session_revoked', message: 'M' });
+  it('says on the wire which way in to use', () => {
+    expect(sessionRefusalBody(sessionRefusal({ ...byCode, sign_in_provider: 'password' }, person, NOW)!)).toEqual({
+      error: 'Unauthorized', code: 'phone_sign_in_required', message: 'Please sign in again with your mobile number.',
+    });
   });
 
   it('counts a proof as fresh for an hour, and one with no time never', () => {

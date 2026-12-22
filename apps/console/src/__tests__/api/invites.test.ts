@@ -210,6 +210,8 @@ describe('claimInvite', () => {
     respondWith(401, { error: 'Unauthorized', code: 'session_too_old', message: 'x' });
     await expect(claimInvite(TOKEN, 'id-token')).rejects.toBeInstanceOf(InviteSignInEndedError);
     expect(mocks.trackApiErrorEvent).not.toHaveBeenCalled();
+    respondWith(401, { error: 'Unauthorized', code: 'email_sign_in_required', message: 'x' });
+    await expect(claimInvite(TOKEN, 'id-token')).rejects.not.toBeInstanceOf(InviteSignInEndedError);
     respondWith(401, { error: 'Unauthorized', message: 'Invalid token' });
     await expect(claimInvite(TOKEN, 'id-token')).rejects.not.toBeInstanceOf(InviteSignInEndedError);
   });

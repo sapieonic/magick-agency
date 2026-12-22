@@ -357,7 +357,10 @@ export async function claimInvite(token: string, idToken: string): Promise<Sessi
     if (isRefusal(body, 'phone_required')) throw new InvitePhoneRequiredError();
 
     const code = (body as { code?: unknown } | null)?.code;
-    if (res.status === 401 && (SESSION_ENDED_CODES as readonly unknown[]).includes(code)) throw new InviteSignInEndedError();
+    // Not `email_sign_in_required`: a new code would be refused as well, so the server's words are shown.
+    if (res.status === 401 && code !== 'email_sign_in_required' && (SESSION_ENDED_CODES as readonly unknown[]).includes(code)) {
+      throw new InviteSignInEndedError();
+    }
 
     captureApiError(redactInviteToken(url), res);
     throw toFetchError(res, body, `Could not accept that invitation (${res.status})`);

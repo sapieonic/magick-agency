@@ -165,7 +165,9 @@ describe('package surface', () => {
   });
 
   it('declares the codes of a sign-in the server ended (SEC21–SEC24; SNAPSHOT, written out by hand)', () => {
-    expect([...SESSION_ENDED_CODES]).toEqual(['session_revoked', 'session_too_old']);
+    expect([...SESSION_ENDED_CODES]).toEqual([
+      'session_revoked', 'session_too_old', 'phone_sign_in_required', 'email_sign_in_required',
+    ]);
   });
 
   it('declares the account-create refusals, distinct (SNAPSHOT, written out by hand)', () => {

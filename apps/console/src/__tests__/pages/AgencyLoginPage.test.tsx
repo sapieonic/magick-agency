@@ -375,6 +375,14 @@ describe('the session-expiry notice', () => {
     expect(SESSION_TOO_OLD_MESSAGE).not.toMatch(/6 hours/);
   });
 
+  it.each([
+    ['use_phone', 'Please sign in with your mobile number.'],
+    ['use_email', 'Please sign in with your email address.'],
+  ])('says which way in to use after %s (MN18)', (reason, words) => {
+    renderAt(`/agency/login?session=${reason}`);
+    expect(screen.getByRole('alert').textContent).toBe(words);
+  });
+
   it('shows no alert on an ordinary cold open', () => {
     // Guards the case above against being vacuous.
     renderAt();

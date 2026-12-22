@@ -43,6 +43,10 @@ export const SESSION_TOO_OLD_MESSAGE =
 export const NEW_CODE_NEEDED_MESSAGE =
   'Your sign-in has ended. Please sign in again with a new code.';
 
+/** Shown when the person signs in one way only and used the other (docs/mobile-number-sign-in.md MN18). */
+export const USE_PHONE_MESSAGE = 'Please sign in with your mobile number.';
+export const USE_EMAIL_MESSAGE = 'Please sign in with your email address.';
+
 /**
  * Record the start of an authenticated session.
  *

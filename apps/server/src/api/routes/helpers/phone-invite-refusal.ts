@@ -27,7 +27,7 @@ const REFUSALS: Record<Exclude<PhoneInviteErrorCode, 'phone_already_member'>, { 
   },
   phone_invite_limit: {
     status: 429,
-    message: 'Your organisation has reached its limit of invitations to mobile numbers for one day. Try again tomorrow.',
+    message: 'Your organisation has reached its limit of invitations to mobile numbers in 24 hours. Try again later.',
   },
   phone_released: {
     status: 409,

@@ -166,8 +166,17 @@ enum SessionEndedCode implements WireEnum {
   /// their last seat or deactivated after this sign-in began.
   sessionRevoked('session_revoked'),
 
-  /// The sign-in began longer ago than the server's maximum session age.
+  /// The sign-in began longer ago than the server's maximum session age, or its
+  /// code is too old to join with (docs/mobile-number-sign-in.md MN18).
   sessionTooOld('session_too_old'),
+
+  /// The person signs in with their mobile number only, and this sign-in was
+  /// made in another way (MN18).
+  phoneSignInRequired('phone_sign_in_required'),
+
+  /// The person has a proved email address, and this sign-in was made with a
+  /// mobile number (MN18).
+  emailSignInRequired('email_sign_in_required'),
   unknown('');
 
   const SessionEndedCode(this.wire);
