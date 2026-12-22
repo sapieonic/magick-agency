@@ -12,7 +12,7 @@ import { DataTable } from '@magick-agency/web-ui/components/DataTable';
 import type { Column } from '@magick-agency/web-ui/components/DataTable';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
-import { saStatusColor, saStatusLabel, roleLabel } from '../../../utils/saStatus';
+import { isPausedSeat, saStatusColor, saStatusLabel, roleLabel } from '../../../utils/saStatus';
 import { inviteEmailNotice } from '../../../utils/inviteEmailNotice';
 import styles from '../SATenantDetailPage.module.css';
 
@@ -164,26 +164,34 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
     {
       key: 'user_status',
       label: 'Status',
-      render: m => (
-        <StatusBadge
-          label={saStatusLabel(m.user_status)}
-          color={saStatusColor(m.user_status)}
-          status={m.user_status}
-        />
-      ),
+      // The seat's pause before the person's own status: they may be active in another tenant.
+      render: m => {
+        const paused = isPausedSeat(m.status);
+        const status = paused ? 'paused' : m.user_status;
+        return (
+          <StatusBadge
+            label={saStatusLabel(status)}
+            color={saStatusColor(status)}
+            status={status}
+            tooltip={paused ? 'Their access to this tenant is paused' : undefined}
+          />
+        );
+      },
     },
     {
       key: 'actions',
       label: '',
       render: m => (
         <div className={styles.concurrencyActions}>
-          <button
-            className="btn-secondary"
-            onClick={() => openChangeRole(m)}
-            aria-label={`Change role for ${memberName(m)}`}
-          >
-            <UserCog size={12} /> Change role
-          </button>
+          {!isPausedSeat(m.status) && (
+            <button
+              className="btn-secondary"
+              onClick={() => openChangeRole(m)}
+              aria-label={`Change role for ${memberName(m)}`}
+            >
+              <UserCog size={12} /> Change role
+            </button>
+          )}
           <button
             className={styles.iconBtn}
             onClick={() => setRevokeTarget(m)}

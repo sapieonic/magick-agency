@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { SuperAdminTenant, SuperAdminUser } from '@magick-agency/contracts/api/platform/super-admin';
 
@@ -217,6 +217,22 @@ describe('SAUsersPage tenant filtering', () => {
 
 describe('SAUsersPage: somebody who signs in with a mobile number', () => {
   afterEach(() => { cleanup(); });
+
+  it('labels a paused seat, and the tenant filter finds it', async () => {
+    const seat = { tenant_id: 't-2', tenant_name: 'Acme Corporation', role: 'agent' };
+    mocks.listTenants.mockResolvedValue({ tenants: TENANTS });
+    mocks.listAllUsers.mockResolvedValue({
+      users: [...USERS, {
+        ...user('u-5', '', [{ ...seat, membership_status: 'inactive' }, { ...seat, tenant_id: 't-3', tenant_name: 'Globex', membership_status: 'active' }]),
+        email: null, phone_e164: '+919876544821',
+      }],
+    });
+    renderPage('/super-admin/users?tenant=t-2');
+    const row = (await screen.findByText('+91 98765 44821')).closest('tr')!;
+    expect(row.textContent).toContain('Acme Corporation (Agent) Paused');
+    expect(within(row).getAllByText('Paused')).toHaveLength(1);
+    expect(screen.queryByText('alice@pacific.com')).toBeNull();
+  });
 
   it('shows the number where the email would be, and finds it however it is typed', async () => {
     mocks.listTenants.mockResolvedValue({ tenants: TENANTS });

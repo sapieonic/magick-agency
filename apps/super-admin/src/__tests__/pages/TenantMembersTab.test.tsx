@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, within, cleanup } from '@testing-library/react';
 
 /**
  * The Members tab's add-user flow: what the super admin is told about the
@@ -114,6 +114,24 @@ describe('somebody who signs in with a mobile number (MN3)', () => {
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Agent']);
     expect(screen.getByText(/signs in with a mobile number, so they can only be an agent/)).toBeTruthy();
     expect(save().disabled).toBe(true);
+  });
+
+  it('is labelled Paused, with Revoke but no role change, while their seat is paused (MN12)', () => {
+    render(
+      <TenantMembersTab
+        tenantId="t-1" tenantName="Acme" accounts={[]} refreshError={null} reload={mocks.reload}
+        members={[{ ...RAVI, status: 'inactive' }, { ...RAVI, id: 'm-3', email: 'asha@acme.test' }]}
+      />,
+    );
+    const paused = within(screen.getByText('+91 98765 44821').closest('tr')!);
+    expect(paused.getByText('Paused')).toBeTruthy();
+    expect(paused.queryByText('Active')).toBeNull();
+    expect(paused.queryByRole('button', { name: /^Change role/ })).toBeNull();
+    expect(paused.getByRole('button', { name: 'Revoke +91 98765 44821' })).toBeTruthy();
+
+    const active = within(screen.getByText('asha@acme.test').closest('tr')!);
+    expect(active.getByText('Active')).toBeTruthy();
+    expect(active.getByRole('button', { name: 'Change role for asha@acme.test' })).toBeTruthy();
   });
 
   it('says the same when the server refuses a role with email_required', async () => {

@@ -13,7 +13,7 @@ import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import type { Column } from '@magick-agency/web-ui/components/DataTable';
 import { TenantPicker } from '../../components/super-admin/TenantPicker';
-import { saStatusColor, saStatusLabel, roleLabel } from '../../utils/saStatus';
+import { isPausedSeat, saStatusColor, saStatusLabel, roleLabel } from '../../utils/saStatus';
 import styles from './SAUsersPage.module.css';
 
 export default function SAUsersPage() {
@@ -73,6 +73,7 @@ export default function SAUsersPage() {
           {u.memberships.map((m, i) => (
             <span key={i} className={styles.tenantChip}>
               {m.tenant_name} <span className={styles.roleLabel}>({roleLabel(m.role)})</span>
+              {isPausedSeat(m.membership_status) && <span className={styles.pausedLabel}> Paused</span>}
             </span>
           ))}
           {u.memberships.length === 0 && <span className={styles.noTenant}>No tenants</span>}
