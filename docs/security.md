@@ -657,7 +657,8 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   the console's invite panel ("They have to accept it signed in as this exact address"); the join
   pages already show "Use the address this invitation was sent to" whenever that flag is set.
   An agent's invitation to a mobile number is stricter: only a sign-in that just proved that very
-  number claims it, and a person without an email address can be given no other role
+  number claims it, and a person without an email address can be given no other role; and an
+  emailed invitation is never accepted by a sign-in made with a mobile number (MN18)
   (`docs/mobile-number-sign-in.md` MN3–MN5; the pause of unused numbers is MN12, a number that
   changed hands MN14).
   Amends B25. Where: `packages/contracts/src/rbac.ts` (`inviteRequiresMatchingAddress`),

@@ -105,6 +105,7 @@ const phoneSignInSchema = z.object({
   /** `AUTH_SESSION_MAX_AGE_HOURS` again, only for the check below. */
   sessionMaxAgeHours: z.coerce.number().default(SESSION_MAX_AGE_HOURS_DEFAULT),
 }).superRefine((data, ctx) => {
+  // Only while it is on: a server that has never used it must not be stopped by a long session age.
   if (data.enabled && data.pauseAfterDays * 24 <= data.sessionMaxAgeHours) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
