@@ -882,8 +882,11 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-staffing.routes.test.ts` | ~51 |
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
-| `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 36 |
-| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, the member list; MN1, MN3, MN7–MN14, MN16) | 51 |
+| `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 42 |
+| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, the member list; MN1, MN3, MN7–MN14, MN16) | 56 |
+| `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
+| `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
+| `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0121: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
 | `apps/server/test/integration/api/invite-every-role.test.ts` | 12 |
 | `apps/server/test/integration/api/invite-security-audit.test.ts` (with the claim judging the strongest seat, and again under its lock, AX13) | 56 |
 | `apps/server/test/integration/api/notification.routes.test.ts` | 7 |
@@ -993,11 +996,11 @@ Files: `account.routes.ts`, `agency-agents.routes.ts`, `agency-campaigns.routes.
 | `apps/server/test/unit/api/routes/helpers/parse-or-400.test.ts` | 4 |
 | `apps/server/test/unit/api/routes/helpers/path-params.test.ts` | 3 |
 | `apps/server/test/unit/api/routes/helpers/refusal.test.ts` (with `retryAfterSeconds`, `Retry-After` and `retry_after_seconds` after the message; mutation-checked) | 4 |
-| `apps/server/test/unit/api/routes/invites.routes.test.ts` (with the claim re-checking the claimant's listens, LS22 l, without waiting for it, LS22 w) | 142 |
+| `apps/server/test/unit/api/routes/invites.routes.test.ts` (with the claim re-checking the claimant's listens, LS22 l, without waiting for it, LS22 w) | 160 |
 | `apps/server/test/unit/api/routes/membership-fail-closed.test.ts` | 7 |
 | `apps/server/test/unit/api/routes/notification.routes.test.ts` | 14 |
 | `apps/server/test/unit/api/routes/phone-numbers-byoc-merge.test.ts` | 6 |
-| `apps/server/test/unit/api/routes/client-config.routes.test.ts` | 28 |
+| `apps/server/test/unit/api/routes/client-config.routes.test.ts` | 29 |
 | `apps/server/test/unit/api/routes/plivo-webhooks.test.ts` (a call or credential that could not be read is a 503, one with no account a 403) | 37 |
 | `apps/server/test/unit/api/routes/twilio-webhooks.test.ts` (each refusal of docs/twilio.md §2.7: bad call id, token, no adapter, signature; a replayed status or recording refused, a failed one giving its key back; a repeated answer answered with the same plan; the URL rebuilt from env, never the Host; a call or credential that could not be read, or a recording URL not written, is a 503 with the key given back, never a 403) | — |
 | `apps/server/test/unit/api/routes/twilio-inbound-webhooks.test.ts` (the inbound answer, status and fallback routes: verified over the stored URL, token, another account's `AccountSid`, the status replay key failing open when Redis cannot answer, a repeated token refused, a credential that could not be read a 503 (the fallback message on the answer), each decision as TwiML, the budget) | — |
@@ -1920,7 +1923,7 @@ Files: `agency.ts`, `errors.ts`, `flags.ts`, `index.ts`, `primitives.ts`, `rbac.
 
 | Test file | Cases |
 |---|---|
-| `packages/contracts/test/agent-fixtures.test.ts` (the agent app's fixtures against the contract, `softphone.json`, `customer-history.json`, `inbound.json` and `floor-assist.json` included, and the inbound and floor assist vocabularies of `literals.json`, the Need help expiry extracted as the contract computes it; the agent station's samples: the bootstrap with icons, roles, types, script and masked number, the booked call-later with typed facts, AS19's chosen facts on the bootstrap and the panel with a script using their keys, AS20's More details typed from the same vocabulary, Need help raised while Ready and on a break, My day) | 438 |
+| `packages/contracts/test/agent-fixtures.test.ts` (the agent app's fixtures against the contract, `softphone.json`, `customer-history.json`, `inbound.json` and `floor-assist.json` included, and the inbound and floor assist vocabularies of `literals.json`, the Need help expiry extracted as the contract computes it; the agent station's samples: the bootstrap with icons, roles, types, script and masked number, the booked call-later with typed facts, AS19's chosen facts on the bootstrap and the panel with a script using their keys, AS20's More details typed from the same vocabulary, Need help raised while Ready and on a break, My day) | 466 |
 | `packages/contracts/test/agent-station.test.ts` (the agent station redesign: the tile icons and their none-for-unknown reader, the call-later sources, fact roles and types, number display, script bounds and placeholders, the daily target's bounds, My day's and the alerts' vocabularies, AS19's fact bounds, key pattern, fixed placeholders and optional fields, the console re-exports; snapshots and type-level pins) | 11 |
 | `packages/contracts/test/agent-caller-id.test.ts` | 2 |
 | `packages/contracts/test/assignment.test.ts` | 9 |
@@ -1933,10 +1936,10 @@ Files: `agency.ts`, `errors.ts`, `flags.ts`, `index.ts`, `primitives.ts`, `rbac.
 | `packages/contracts/test/console-wire-derived.test.ts` (the bootstrap's `script` and `phone_display`, an outcome's `icon`, added deliberately) | 1 (plus 24 type-level pins) |
 | `packages/contracts/test/console-wire-diff.test.ts` | 2 |
 | `packages/contracts/test/errors.test.ts` (the customer-history, report, inbound and listen code lists: a hand-written snapshot and a two-way type guard; a live row's not-listenable reasons a subset of the listen codes; the number reveal's own code and `customer_phone_withheld`; the floor assist codes (LF4, LF5); the compare codes: snapshot, statuses, the one list the console layer re-exports, no overlap with the other unions) | 36 |
-| `packages/contracts/test/exports.test.ts` (live listening's vocabularies, wire sizes, close codes (`access_unverified`'s 4503 among them) and their re-exports among the rest) | 15 |
+| `packages/contracts/test/exports.test.ts` (live listening's vocabularies, wire sizes, close codes (`access_unverified`'s 4503 among them) and their re-exports among the rest) | 21 |
 | `packages/contracts/test/listen-history.test.ts` (the listening history: words for exactly the end reasons, the merge gap twice the reconnect window, the page ceiling; words for exactly the call origins) | 4 |
 | `packages/contracts/test/flags.test.ts` (with `agency_live_listen_unrecorded` client-exposed, LS20; a handling policy on the consent gate alone; `agency_floor_assist_enabled`; `agency_compare_enabled`; `agency_predictive_enabled` pinned: no global scope, no envVar, never bulk) | 47 |
-| `packages/contracts/test/rbac.test.ts` | 74 |
+| `packages/contracts/test/rbac.test.ts` | 91 |
 | `packages/contracts/test/reports.test.ts` (report vocabularies, constants, the RP2 window rule, `reportFileName`, the subpath export, and type-level pins that each dataset block is the screen's wire type) | 13 |
 | `packages/contracts/test/inbound-route-warnings.test.ts` (`inboundRouteWarnings`: no opening hours, a deployment that cannot connect, a call recorded unannounced; the actions offered; the standard recordings' words and slots, only call-back and voicemail promising a call back; the `connect_unavailable` words naming the call-back message) | 10 |
 | `packages/contracts/test/stall.test.ts` | 4 |
@@ -2453,7 +2456,7 @@ Files: `abandonClips.ts` (the account's abandon clips, docs/predictive.md PR16: 
 | `apps/console/src/__tests__/api/call-analysis-profiles.api.test.ts` | 5 |
 | `apps/console/src/__tests__/api/error-analytics.test.ts` | 5 |
 | `apps/console/src/__tests__/api/exportCsv.test.ts` | 3 |
-| `apps/console/src/__tests__/api/invites.test.ts` | 22 |
+| `apps/console/src/__tests__/api/invites.test.ts` | 23 |
 | `apps/console/src/__tests__/api/originator-header.test.ts` | 7 |
 | `apps/console/src/__tests__/api/reports.test.ts` | 13 |
 | `apps/console/src/__tests__/api/softphone.test.ts` | 15 |
@@ -2489,8 +2492,8 @@ Campaign setup's presentation pieces (CS, `docs/campaign-setup.md` §2), with no
 |---|---|
 | `apps/console/src/__tests__/components/AccountSwitcher.test.tsx` | 7 |
 | `apps/console/src/__tests__/components/AgencyArea.test.tsx` | 6 |
-| `apps/console/src/__tests__/components/auth/PhoneSignInForm.test.tsx` (the number and code steps: the country, the errors, paste, Send again, the reCAPTCHA cleared) | 25 |
-| `apps/console/src/__tests__/components/phoneOnlyPerson.test.tsx` (people with no email named in the menus and pickers, MN7) | 4 |
+| `apps/console/src/__tests__/components/auth/PhoneSignInForm.test.tsx` (the number and code steps: the country, the errors, paste, Send again, the reCAPTCHA cleared) | 26 |
+| `apps/console/src/__tests__/components/phoneOnlyPerson.test.tsx` (people with no email named in the menus and pickers, MN7) | 5 |
 | `apps/console/src/__tests__/components/AgencyRetryDialog.keepAssignments.test.tsx` | 3 |
 | `apps/console/src/__tests__/components/AgencyRetryDialog.test.tsx` | 31 |
 | `apps/console/src/__tests__/components/AgentAccountMenu.test.tsx` | 8 |
@@ -2771,7 +2774,7 @@ Files: `CustomerWaitingPill.tsx` (+ `.module.css`), `Inbound.module.css`, `Inbou
 
 | Test file | Cases |
 |---|---|
-| `apps/console/src/__tests__/pages/MissedCallsPage.test.tsx` (with the queue tiles and the voicemail player; the flag off with and without rows and what its notice says; reassign, a departed assignee, reached rows, Reopen, a closed row's cause, the guide's words, the badge re-read) | 29 |
+| `apps/console/src/__tests__/pages/MissedCallsPage.test.tsx` (with the queue tiles and the voicemail player; the flag off with and without rows and what its notice says; reassign, a departed assignee, reached rows, Reopen, a closed row's cause, the guide's words, the badge re-read) | 42 |
 | `apps/console/src/__tests__/pages/InboundSummaryPage.test.tsx` (the ranges, the tiles and agents, nobody free and lines busy apart, switched off and no route apart, no calls, a dash for no rate, the gates) | 10 |
 | `apps/console/src/__tests__/hooks/useMissedCallsCount.test.tsx` (one shared read, the poll only with inbound on, one poll a minute for the tab, a mount reusing a poller's answer, the re-read, a failed read, another account, the badge text) | 8 |
 | `apps/console/src/__tests__/components/missedNavBadge.test.tsx` (the badge in the agent's nav, the entry with the flag off; the console sidebar's in `ConsoleSidebar.test.tsx`) | 2 |
@@ -2868,7 +2871,7 @@ Agent station redesign, supervisor side: `useFloorAlerts.ts` (AS16: `GET /proxy/
 | `apps/console/src/__tests__/hooks/agencyStationWsUrl.test.ts` | 7 |
 | `apps/console/src/__tests__/hooks/agentSurfacesStrictMode.test.tsx` | 9 |
 | `apps/console/src/__tests__/hooks/tenantListHooks.test.tsx` | 6 |
-| `apps/console/src/__tests__/hooks/usePhoneSignInConfig.test.tsx` (off and absent are not offered, a failed read is tried again, MN9) | 5 |
+| `apps/console/src/__tests__/hooks/usePhoneSignInConfig.test.tsx` (off and absent are not offered, a failed read is tried again, MN9) | 7 |
 | `apps/console/src/__tests__/hooks/usePostHogIdentify.test.tsx` (the number never reaches analytics, MN11) | 2 |
 | `apps/console/src/__tests__/hooks/useAgencyStation.alaw8.test.ts` | 19 |
 | `apps/console/src/__tests__/hooks/useAgencyStation.manualCall.test.ts` | 5 |
@@ -2928,7 +2931,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AccountsPage.test.tsx` | 29 |
 | `apps/console/src/__tests__/pages/AccountsPage.rename.test.tsx` (rename in place, AX1) | 13 |
 | `apps/console/src/__tests__/pages/InviteModal.account.test.tsx` (with "Several accounts…", AX10, and the hand-off read from the seat the invitation was issued on) | 19 |
-| `apps/console/src/__tests__/pages/InviteModal.number.test.tsx` (the one field, the role fixed to Agent, each refusal, the hand-off, MN3, MN8) | 19 |
+| `apps/console/src/__tests__/pages/InviteModal.number.test.tsx` (the one field, the role fixed to Agent, each refusal, the hand-off, MN3, MN8) | 22 |
 | `apps/console/src/__tests__/pages/MemberAccessModal.test.tsx` (Account access, AX4–AX9, AX14) | 21 |
 | `apps/console/src/__tests__/pages/AgencyAnalyticsPage.test.tsx` | 23 |
 | `apps/console/src/__tests__/pages/AgencyAttemptCallPage.test.tsx` (with Try again for supervisors only, docs/call-log.md §11) | 29 |
@@ -2950,9 +2953,9 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AgencyContactDetailPage.test.tsx` | 31 |
 | `apps/console/src/__tests__/pages/AgencyHomeRedirect.test.tsx` | 7 |
 | `apps/console/src/__tests__/pages/AgencyJoinPage.test.tsx` | 57 |
-| `apps/console/src/__tests__/pages/AgencyJoinPage.number.test.tsx` (another ending stopped before a code, 409 `phone_required`, another account signed in, a sign-in too old to join with, MN5) | 9 |
-| `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` (with the notice after `session_too_old`, SEC33) | 40 |
-| `apps/console/src/__tests__/pages/AgencyLoginPage.phone.test.tsx` (the option only when on; accept, expired, not invited, try again, a sign-in too old to join with, MN6, MN9) | 15 |
+| `apps/console/src/__tests__/pages/AgencyJoinPage.number.test.tsx` (another ending stopped before a code, 409 `phone_required`, another account signed in, a sign-in too old to join with, MN5) | 13 |
+| `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` (with the notice after `session_too_old`, SEC33) | 42 |
+| `apps/console/src/__tests__/pages/AgencyLoginPage.phone.test.tsx` (the option only when on; accept, expired, not invited, try again, a sign-in too old to join with, MN6, MN9) | 23 |
 | `apps/console/src/__tests__/pages/AgentAttemptsPage.test.tsx` (My calls as one list, docs/call-log.md §7: the chips and what each asks for, the old `?view=softphone` URL, a hidden number shown as it arrived, no call page and Play only on a row marked playable, one recording at a time, To follow up's two parts and its empty words, with a campaign chosen too, Mark handled, Call back reading a hidden number's Missed row by its id only when pressed, the To follow up badge following the live Missed count; §12: the outcome filter offered, sent, refused and cleared, a customer's chip, its removal and focus, the way back, the refusals' one way out, the empty words opened from See calls) | 56 |
 | `apps/console/src/__tests__/pages/AllCallsPage.test.tsx` (the account's All calls: the Campaign column, "No campaign" and "Before the rule", the Campaign filter, each row's own page, To follow up's words, no export, the floor, `/agency/softphone` landing on it) | 12 |
 | `apps/console/src/__tests__/pages/AgentConsolePage.assignment.test.tsx` | 10 |
@@ -2987,7 +2990,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.test.tsx` (Customers and the draft: the check that starts itself, Add N customers and the draft it creates, a failed check or import and the retry, the card’s columns saved before the import, the mapper and the summary as composed, the draft notes and the leave dialog; staffing on save, the Ready line, and Start: its order, its refusals and a staffing failure) | 51 |
 | `apps/console/src/__tests__/pages/ColumnMapper.dedupe.test.tsx` (Check duplicates on; opened from the duplicates chip, CS49) | 18 |
 | `apps/console/src/__tests__/pages/ColumnMapper.card.test.tsx` (AS19: "On the card" on New campaign only, its picks as the first facts) | 3 |
-| `apps/console/src/__tests__/pages/DncPage.test.tsx` (the add's stated scope, the scope filter, what a removal un-blocks and what still blocks it where; DS1–DS7) | 42 |
+| `apps/console/src/__tests__/pages/DncPage.test.tsx` (the add's stated scope, the scope filter, what a removal un-blocks and what still blocks it where; DS1–DS7) | 46 |
 | `apps/console/src/__tests__/pages/InsightsPanel.test.tsx` | 24 |
 | `apps/console/src/__tests__/pages/JoinPage.test.tsx` | 43 |
 | `apps/console/src/__tests__/pages/NotificationSettingsPage.test.tsx` | 25 |
@@ -3002,7 +3005,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/TeamPage.actionsMenu.test.tsx` (with Account access, AX4) | 19 |
 | `apps/console/src/__tests__/pages/TeamPage.analytics.test.tsx` | 2 |
 | `apps/console/src/__tests__/pages/TeamPage.inviteHandoff.test.tsx` | 35 |
-| `apps/console/src/__tests__/pages/TeamPage.number.test.tsx` (the number under the name, search, Paused and Turn access back on, the new link, MN8, MN13) | 11 |
+| `apps/console/src/__tests__/pages/TeamPage.number.test.tsx` (the number under the name, search, Paused and Turn access back on, the new link, MN8, MN13) | 14 |
 | `apps/console/src/__tests__/pages/TeamPage.resendInvite.test.tsx` | 46 |
 | `apps/console/src/__tests__/pages/TranscriptSection.test.tsx` | 7 |
 | `apps/console/src/__tests__/pages/VerifyEmailPage.returnPath.test.tsx` | 6 |
@@ -3301,8 +3304,8 @@ Files: `auth/SuperAdminLoginPage.module.css`, `auth/SuperAdminLoginPage.tsx`, `s
 | `apps/super-admin/src/__tests__/pages/SATenantAccessTab.test.tsx` (tenant access: the Access tab, hold, Save changes and restore, the 400 and 404; the list's On hold chip is in `SATenantsPage.test.tsx`) | — |
 | `apps/super-admin/src/__tests__/pages/tenantAccessCopy.test.ts` (the reason pre-fill, the agent message's modes, the impact sentences) | — |
 | `apps/super-admin/src/__tests__/pages/SAUsagePage.test.tsx` | 23 |
-| `apps/super-admin/src/__tests__/pages/SAUsersPage.test.tsx` | 10 |
-| `apps/super-admin/src/__tests__/pages/TenantMembersTab.test.tsx` | 6 |
+| `apps/super-admin/src/__tests__/pages/SAUsersPage.test.tsx` | 11 |
+| `apps/super-admin/src/__tests__/pages/TenantMembersTab.test.tsx` | 7 |
 
 ### `apps/super-admin/src/utils/`
 
