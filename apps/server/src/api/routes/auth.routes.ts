@@ -353,15 +353,16 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     // (contract `MeResponse`).
     const settings = await resolveSettingsSafe(memberships);
 
+    const paused = await accessPaused(request.user, request.user.id, memberships);
     return reply.send({
       // Without the server-only columns (SEC33), as the session body sends it.
-      user: sessionUser(request.user),
+      user: sessionUser(request.user, paused),
       tenants,
       memberships,
       settings,
       // The tenants on hold (docs/tenant-access.md TA14), as the session body carries them.
       access: buildAccessMap(memberships),
-      ...await accessPaused(request.user, request.user.id, memberships),
+      ...paused,
     });
   });
 }

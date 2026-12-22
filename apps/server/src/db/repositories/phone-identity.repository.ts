@@ -77,8 +77,9 @@ export class PhoneIdentityRepository {
   /**
    * At a first sign-in, pause every seat the accepted invitations do not cover (MN6): it was offered
    * to whoever had the number when its own invitation was open. A seat is covered by its own accepted
-   * invitation or, when it never had one, by one accepted in the same organisation: an invitation to
-   * several accounts is issued on one of its seats (AX10).
+   * invitation or, when it has none, by one accepted in the same organisation: an invitation to
+   * several accounts is issued on one of its seats (AX10). A withdrawn one does not count: the seat
+   * was given again since, or a new link took its place ({@link withdrawInvitationCovering}).
    */
   async pauseSeatsNotInvited(
     db: Queryable,
@@ -91,11 +92,29 @@ export class PhoneIdentityRepository {
         WHERE u.id = m.user_id AND m.user_id = $1 AND m.status = 'active'
           AND m.id <> ALL($2::uuid[])
           AND (m.tenant_id <> ALL($3::uuid[])
-               OR EXISTS (SELECT 1 FROM membership_invites own WHERE own.membership_id = m.id))
+               OR EXISTS (
+                 SELECT 1 FROM membership_invites own WHERE own.membership_id = m.id AND own.revoked_at IS NULL))
         RETURNING m.id, m.user_id, m.tenant_id, m.account_id, u.firebase_uid`,
       [userId, accepted.map((i) => i.membership_id), accepted.map((i) => i.tenant_id)],
     );
     return rows;
+  }
+
+  /**
+   * Before a new link for the seat of somebody who has never signed in: if the seat came with an
+   * invitation issued on another of the person's seats in the organisation (AX10), withdraw that one.
+   * The new link stands for it, so accepting opens every seat the old one would have.
+   */
+  async withdrawInvitationCovering(db: Queryable, membershipId: string): Promise<void> {
+    await db.query(
+      `UPDATE membership_invites i SET revoked_at = now()
+         FROM memberships seat JOIN users u ON u.id = seat.user_id AND starts_with(u.firebase_uid, '${PENDING_UID_PREFIX}')
+         JOIN memberships other ON other.user_id = seat.user_id AND other.tenant_id = seat.tenant_id
+        WHERE seat.id = $1 AND other.id <> seat.id AND i.membership_id = other.id
+          AND i.claimed_at IS NULL AND i.revoked_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM membership_invites own WHERE own.membership_id = seat.id AND own.revoked_at IS NULL)`,
+      [membershipId],
+    );
   }
 
   /**

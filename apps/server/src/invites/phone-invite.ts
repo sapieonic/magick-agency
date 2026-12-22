@@ -169,6 +169,7 @@ export async function resendPhoneInvite(input: {
     if (!user || !seat) return { status: 'not_found' as const };
     if (!user.phone_e164) return { status: 'released' as const };
     await endOldSignInsIfSeatless(client, userId);
+    await phoneIdentityRepository.withdrawInvitationCovering(client, seat.id);
     const given = await phoneIdentityRepository.giveAgentSeat(client, {
       userId, tenantId, accountId: seat.account_id, invitedBy, existingId: seat.id,
     });

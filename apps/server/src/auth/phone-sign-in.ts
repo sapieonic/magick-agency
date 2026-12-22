@@ -105,8 +105,9 @@ async function bindInTransaction(
  *
  * Unlike the claim of an emailed link it may open seats in several organisations at once: the proof
  * is of the number itself, as a verified address is on `POST /auth/session`, not of a link that one
- * organisation's supervisor could have opened. The token's email is never written to the row: an
- * address linked in Firebase would lift the agents-only rule (MN3) and the pause (MN12).
+ * organisation's supervisor could have opened. Only the token's uid is written to the row: an
+ * address linked in Firebase would lift the agents-only rule (MN3) and the pause (MN12), and the name
+ * and picture may be a former holder's (MN18).
  *
  * A Firebase account new to the person must have proved the number within the hour, and every older
  * sign-in on it ends: they may be a former holder's (MN18).
@@ -139,7 +140,7 @@ async function bindProvenNumber(
   const pauseCause = firstSignIn ? 'not_invited' : 'unused';
   await auditPausedSeats(client, paused, pauseCause);
 
-  const bound = await adoptFirebaseIdentity(client, user.id, decoded);
+  const bound = await adoptFirebaseIdentity(client, user.id, { uid: decoded.uid });
   if (newAccount) await phoneIdentityRepository.endSignInsBefore(client, user.id, decoded.auth_time!);
   await phoneIdentityRepository.recordProof(client, user.id, decoded.auth_time);
   return { status: 'bound', user: bound!, previousUid: user.firebase_uid, accepted, paused, pauseCause };

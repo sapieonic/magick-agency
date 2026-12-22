@@ -73,6 +73,9 @@ export function staleProofRefusal(
 
 const refusal = (code: SessionEnded['code']): SessionRefusal => ({ code, message: MESSAGES[code] });
 
+/** What a code sent to a number is told where an address is needed (MN18). */
+export const EMAIL_SIGN_IN_REQUIRED = refusal('email_sign_in_required');
+
 /** The 401 body of a refusal. */
 export function sessionRefusalBody({ code, message }: SessionRefusal): SessionEnded {
   return { error: 'Unauthorized', code, message };
@@ -80,21 +83,21 @@ export function sessionRefusalBody({ code, message }: SessionRefusal): SessionEn
 
 /**
  * MN18, both ways round. A person with an address may not come in by SMS either: a number linked to
- * their Firebase account would open whatever role they hold with a code (MN3). Except where an
- * invitation was accepted that way and the address was never proved: the sign-in is all they have.
+ * their Firebase account would open whatever role they hold with a code (MN3), and nothing pauses it
+ * when the number goes to somebody else (MN12). An emailed invitation is not taken that way either.
  */
 function wrongSignIn(token: TokenFacts, user: PersonFacts): SessionRefusal | null {
   const number = provenPhoneNumber(token);
   if (user.email === null) {
     return number !== null && number === user.phone_e164 ? null : refusal('phone_sign_in_required');
   }
-  return number !== null && user.email !== undefined && user.email_unverified === false
-    ? refusal('email_sign_in_required')
+  return number !== null && user.email !== undefined
+    ? EMAIL_SIGN_IN_REQUIRED
     : null;
 }
 
 type TokenFacts = Pick<DecodedFirebaseToken, 'auth_time' | 'phone_number' | 'sign_in_provider'>;
-type PersonFacts = Partial<Pick<UserRecord, 'email' | 'phone_e164' | 'email_unverified' | 'sessions_revoked_at'>>;
+type PersonFacts = Partial<Pick<UserRecord, 'email' | 'phone_e164' | 'sessions_revoked_at'>>;
 
 function revokedAtMs(value: Date | string | null | undefined): number | null {
   if (value === null || value === undefined) return null;

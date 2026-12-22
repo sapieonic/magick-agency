@@ -84,10 +84,9 @@ describe('sessionRefusal — how the person signed in (docs/mobile-number-sign-i
     expect(sessionRefusal(byCode, { email: null, phone_e164: null }, NOW)?.code).toBe('phone_sign_in_required');
   });
 
-  it('keeps a code away from a person with a proved address, not from one who joined that way', () => {
-    expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: false }, NOW)?.code).toBe('email_sign_in_required');
-    expect(sessionRefusal(byCode, { email: 'a@example.com', email_unverified: true }, NOW)).toBeNull();
-    expect(sessionRefusal({ ...byCode, sign_in_provider: 'password' }, { email: 'a@example.com', email_unverified: false }, NOW)).toBeNull();
+  it('keeps a code away from every person with an address', () => {
+    expect(sessionRefusal(byCode, { email: 'a@example.com' }, NOW)?.code).toBe('email_sign_in_required');
+    expect(sessionRefusal({ ...byCode, sign_in_provider: 'password' }, { email: 'a@example.com' }, NOW)).toBeNull();
   });
 
   it('says on the wire which way in to use', () => {

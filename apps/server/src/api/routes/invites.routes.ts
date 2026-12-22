@@ -3,7 +3,7 @@ import { config } from '../../config/index.js';
 import { verifyIdToken, type DecodedFirebaseToken } from '../../auth/firebase.js';
 import { provenPhoneNumber } from '../../auth/session-phone.js';
 import { afterPhoneBind, claimByNumber } from '../../auth/phone-sign-in.js';
-import { sessionRefusalBody } from '../../auth/session-rules.js';
+import { EMAIL_SIGN_IN_REQUIRED, sessionRefusalBody } from '../../auth/session-rules.js';
 import { signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { sessionMiddleware, invalidateUserCache } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
@@ -649,6 +649,17 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
     // An invitation to a mobile number is claimed with the number, by its own rules.
     if (invite.email === null) return claimNumberInvitation(request, reply, invite, membership.user_id, decoded);
 
+    // And one to an address never with a number (docs/mobile-number-sign-in.md MN18): the person would
+    // have an address, so neither the agents-only rule nor the pause would hold for them.
+    if (provenPhoneNumber(decoded) !== null) {
+      log.warn(
+        { tenantId: invite.tenant_id, inviteId: invite.id },
+        'Invite claim refused: an emailed invitation cannot be accepted with a mobile number',
+      );
+      countClaim('unauthorized');
+      return reply.code(401).send(sessionRefusalBody(EMAIL_SIGN_IN_REQUIRED));
+    }
+
     /**
      * The address rule for every role but `agent` (decision B25, SEC31), and it has
      * to sit exactly here: after the membership read, because that is where the
@@ -678,7 +689,7 @@ export async function inviteRoutes(app: FastifyInstance): Promise<void> {
      * adopts no address (`AdoptIdentityOptions.adoptEmail`).
      *
      * ── A missing email is a mismatch ────────────────────────────────────────
-     * A phone-auth identity carries no address at all; {@link addressMatches}
+     * An identity may carry no address at all; {@link addressMatches}
      * answers false for it rather than letting two empty strings agree.
      *
      * ── What the refusal leaves, and what it says ────────────────────────────

@@ -21,16 +21,21 @@ vi.mock('../../../src/auth/firebase.js', async () => ({
 
 import { initDbPool, closePool, getPool } from '@magick-agency/db';
 import { TEST_DB_URL, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
-import { insertAccount, insertMembership, insertTenant, insertUser } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
+import { insertAccount, insertMembership, insertMembershipInvite, insertTenant, insertUser } from '../../../../../packages/db/test/integration/setup/platform-factories.js';
 import { TEST_REDIS_URL, closeTestRedis, flushTestRedis } from '../../helpers/test-redis.js';
 import {
-  auditRows, daysAgo, emailToken, encodeTestToken, insertPhonePerson, insertPhoneSeat, newNumber, nowSeconds,
+  auditRows, daysAgo, decodeTestToken, emailToken, encodeTestToken, insertPhonePerson, insertPhoneSeat, newNumber, nowSeconds,
   phoneToken, requester, seatById, userById, whileOnHold,
 } from '../../helpers/phone-people.js';
 import { platformAuditLogger } from '../../../src/audit/platform/audit-logger.js';
 import { config } from '../../../src/config/index.js';
 import { buildApp } from '../../../src/app.js';
+import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { claimByNumber, refreshPhoneSignIn } from '../../../src/auth/phone-sign-in.js';
 import { pauseUnusedSeats } from '../../../src/auth/seat-pause.js';
+import { phoneIdentityRepository } from '../../../src/db/repositories/phone-identity.repository.js';
+import { mintInviteToken } from '../../../src/notifications/invite-token.js';
 
 let app: FastifyInstance;
 let redis: Redis;
@@ -173,6 +178,31 @@ describe('POST /auth/session with a number nobody has signed in with (MN6)', () 
 
     const res = await accept(phoneToken(person.phone_e164));
     expect(res.json().memberships).toHaveLength(2);
+  });
+
+  it('pauses a seat of the same organisation whose own invitation has expired, not one given again since (MN6)', async () => {
+    const [north, south, east] = await Promise.all([1, 2, 3].map(() => insertAccount({ tenant_id: tenant.id })));
+    const person = await insertPhonePerson();
+    const open = await insertPhoneSeat(person, tenant.id, { accountId: north!.id as string });
+    const lapsed = await insertPhoneSeat(person, tenant.id, {
+      accountId: south!.id as string, invite: { expires_at: daysAgo(1), created_at: daysAgo(8) },
+    });
+    // Taken away and given back: its old invitation was withdrawn with it.
+    const givenAgain = await insertPhoneSeat(person, tenant.id, {
+      accountId: east!.id as string, invite: { revoked_at: daysAgo(1), created_at: daysAgo(3) },
+    });
+
+    const res = await accept(phoneToken(person.phone_e164));
+
+    expect(res.json().memberships.map((m: { id: string }) => m.id).sort()).toEqual([open.id, givenAgain.id].sort());
+    expect((await seatById(lapsed.id)).status).toBe('inactive');
+  });
+
+  it('takes no name and no picture from the Firebase account: they may be a former holder\'s (MN18)', async () => {
+    const person = await insertPhonePerson();
+    await insertPhoneSeat(person, tenant.id);
+    const token = phoneToken(person.phone_e164, undefined, { name: 'Old Owner', picture: 'https://example.com/old.jpg' });
+    expect((await accept(token)).json().user).toMatchObject({ display_name: 'Ravi Kumar', avatar_url: null });
   });
 
   it('says the invitation expired when none is open, accepting or not', async () => {
@@ -319,13 +349,17 @@ describe('the pause (MN12)', () => {
     const res = await signIn(phoneToken(person.phone_e164));
 
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json()).toMatchObject({ memberships: [], access_paused: true });
+    // Not who the number belonged to: its new owner may be the one reading this.
+    const paused = {
+      memberships: [], access_paused: true, user: { phone_e164: person.phone_e164, display_name: null, avatar_url: null },
+    };
+    expect(res.json()).toMatchObject(paused);
     expect((await seatById(seat.id)).status).toBe('inactive');
     // Nor does it vouch for the number: its new owner may be the one signing in (MN14).
     expect((await userById(person.id)).phone_verified_at!.getTime()).toBeLessThan(daysAgo(60).getTime());
 
     const me = await request(phoneToken(person.phone_e164), 'GET', '/auth/me');
-    expect(me.json()).toMatchObject({ memberships: [], access_paused: true });
+    expect(me.json()).toMatchObject(paused);
   });
 
   it('a sign-in and the job at once pause the seat once, whoever is first', async () => {
@@ -362,7 +396,8 @@ describe('the pause (MN12)', () => {
     const unusedSeat = await seatOf(unused);
     const kept = [
       await seatOf(await insertPhonePerson({ provedDaysAgo: 59 })),
-      await seatOf(await insertPhonePerson()),
+      // Never signed in, the seat given long ago: their invitation expires instead.
+      (await insertPhoneSeat(await insertPhonePerson(), tenant.id, { invite: false, seat: { resumed_at: daysAgo(61) } })).id,
       (await insertMembership({
         user_id: (await insertUser({ phone_e164: newNumber(), phone_verified_at: daysAgo(300) })).id, tenant_id: tenant.id, role: 'viewer',
       })).id as string,
@@ -392,6 +427,23 @@ describe('the pause (MN12)', () => {
 });
 
 describe('the proof (MN17)', () => {
+  it('is never later than now, whatever the token says', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 5 });
+    await insertPhoneSeat(person, tenant.id, { invite: false });
+    await signIn(phoneToken(person.phone_e164, undefined, { auth_time: nowSeconds() + 86_400 }));
+    expect((await userById(person.id)).phone_verified_at!.getTime()).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
+  it('is not recorded, nor the person signed in, when the number was released while they signed in (MN14)', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 5 });
+    await insertPhoneSeat(person, tenant.id, { invite: false });
+    const read = await userRepository.findById(person.id);
+    const token = await decodeTestToken(phoneToken(person.phone_e164));
+    await phoneIdentityRepository.release(getPool(), read!);
+    expect(await refreshPhoneSignIn(read!, token)).toBe(false);
+    expect(await claimByNumber(token, person.phone_e164, person.id)).toEqual({ status: 'unknown' });
+  });
+
   it('moves forward for the person\'s own number, to when they signed in rather than now', async () => {
     const person = await insertPhonePerson({ provedDaysAgo: 20 });
     await insertPhoneSeat(person, tenant.id, { invite: false });
@@ -484,6 +536,29 @@ describe('a former holder of the number (MN18)', () => {
     await insertPhoneSeat(person, tenant.id);
     const token = phoneToken(person.phone_e164, undefined, { email: formerHolder.email, email_verified: true });
     expect((await accept(token)).json().user.id).toBe(person.id);
+  });
+
+  it('a sign-out recorded later is not moved back when a Firebase account is bound', async () => {
+    const person = await insertPhonePerson();
+    await insertPhoneSeat(person, tenant.id);
+    const signedOutAt = new Date(Date.now() - 60_000);
+    await getPool().query('UPDATE users SET sessions_revoked_at = $2 WHERE id = $1', [person.id, signedOutAt]);
+    await withTransaction((client) => phoneIdentityRepository.endSignInsBefore(client, person.id, nowSeconds() - 600), { pool: getPool() });
+    const { rows } = await getPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [person.id]);
+    expect(rows[0].sessions_revoked_at).toEqual(signedOutAt);
+  });
+
+  it('an emailed invitation is not taken by a code, which would lift the agents-only rule and the pause (MN3, MN12)', async () => {
+    const stub = await insertUser({ firebase_uid: 'pending_ag', email: 'ag@example.com' }) as { id: string };
+    const seat = await insertMembership({ user_id: stub.id, tenant_id: tenant.id, role: 'agent' }) as { id: string };
+    const { token, tokenHash } = await mintInviteToken();
+    await insertMembershipInvite({ membership_id: seat.id, tenant_id: tenant.id, email: 'ag@example.com', token_hash: tokenHash });
+
+    const res = await claim(token, phoneToken(newNumber()));
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ code: 'email_sign_in_required' });
+    expect((await userById(stub.id)).firebase_uid).toBe('pending_ag');
+    expect((await claim(token, emailToken({ firebase_uid: 'fb-ag', email: 'ag@example.com' }))).statusCode).toBe(200);
   });
 
   it('a code never opens the account of somebody with a proved address', async () => {

@@ -883,9 +883,8 @@ describe('POST /invites/:token/claim', () => {
   });
 
   it('records a mismatch when Firebase supplies NO address at all', async () => {
-    // A phone-auth identity has no email. It still binds — the token is the
-    // authority — and "no address" is a mismatch rather than a match, so the row
-    // says what actually happened.
+    // It still binds — the token is the authority — and "no address" is a mismatch
+    // rather than a match, so the row says what actually happened.
     mocks.verifyIdToken.mockResolvedValue({ uid: 'fb-real', email_verified: false });
     const app = await buildApp();
 
@@ -895,6 +894,20 @@ describe('POST /invites/:token/claim', () => {
     expect(mocks.auditLog.mock.calls[0]![0].details).toMatchObject({
       email_matched: false, claimed_email: null,
     });
+    await app.close();
+  });
+
+  it('is refused to a sign-in made with a mobile number, whatever address its account carries (MN18)', async () => {
+    mocks.verifyIdToken.mockResolvedValue({
+      uid: 'fb-real', email: INVITED_EMAIL, email_verified: true, phone_number: '+919876543210', sign_in_provider: 'phone',
+    });
+    const app = await buildApp();
+
+    const res = await claim(app);
+
+    expect(res.statusCode).toBe(401);
+    expect(res.json()).toMatchObject({ code: 'email_sign_in_required' });
+    expect(mocks.membershipInviteRepository.claimWithIdentity).not.toHaveBeenCalled();
     await app.close();
   });
 

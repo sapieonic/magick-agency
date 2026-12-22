@@ -441,6 +441,16 @@ describe('a seat given back to somebody who held none (MN18)', () => {
     expect(waiting.statusCode, waiting.body).toBe(200);
   });
 
+  it('never moves a later sign-out back', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 2 });
+    const seat = await insertPhoneSeat(person, tenant.id, { invite: false, seat: PAUSED });
+    const signedOutAt = new Date(Date.now() - 60_000);
+    await getPool().query('UPDATE users SET sessions_revoked_at = $2 WHERE id = $1', [person.id, signedOutAt]);
+    expect((await resend(seat.id)).statusCode).toBe(200);
+    const { rows } = await getPool().query('SELECT sessions_revoked_at FROM users WHERE id = $1', [person.id]);
+    expect(rows[0].sessions_revoked_at).toEqual(signedOutAt);
+  });
+
   it('leaves the sign-ins of somebody working elsewhere alone', async () => {
     const person = await insertPhonePerson({ provedDaysAgo: 2 });
     await insertPhoneSeat(person, other.id, { invite: false });
@@ -464,6 +474,53 @@ describe('POST /invites/resend for a number', () => {
     expect(await auditRows('user.invite_sent')).toEqual([expect.objectContaining({
       details: expect.objectContaining({ channel: 'phone', phone_last4: person.phone_e164.slice(-4), resend: true }),
     })]);
+  });
+
+  it('for a seat that another account\'s invitation covers, stands for that one: both seats open (AX10)', async () => {
+    const res = await invite({
+      phone: '9876500042', accounts: [{ account_id: north.id, role: 'agent' }, { account_id: south.id, role: 'agent' }],
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    const { rows } = await getPool().query<{ id: string; account_id: string }>('SELECT id, account_id FROM memberships WHERE account_id IS NOT NULL AND role = $1', ['agent']);
+    await getPool().query(`UPDATE membership_invites SET created_at = now() - interval '8 days', expires_at = now() - interval '1 day'`);
+
+    const again = await resend(rows.find((m) => m.account_id === south.id)!.id);
+    expect(again.statusCode, again.body).toBe(200);
+    expect(await lookup(linkToken(res))).toMatchObject({ status: 'revoked' });
+
+    const signedIn = await accept(phoneToken('+919876500042'));
+    expect(signedIn.json().memberships).toHaveLength(2);
+  });
+
+  it('a seat turned back on by an access save is no longer paused, and its old link stays dead', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 61 });
+    const seat = await insertPhoneSeat(person, tenant.id, { accountId: north.id, seat: PAUSED });
+    await insertPhoneSeat(person, tenant.id, { accountId: south.id, invite: false });
+    const res = await request(emailToken(admin), 'PUT', `/users/${person.id}/access`, {
+      tenantId: tenant.id,
+      payload: { scope: 'accounts', accounts: [{ account_id: north.id, role: 'agent' }, { account_id: south.id, role: 'agent' }] },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await seatById(seat.id)).toMatchObject({ status: 'active', paused_at: null, resumed_at: expect.any(Date) });
+    expect(await lookup(seat.token!)).toMatchObject({ status: 'revoked' });
+  });
+
+  it('a new invitation gives a removed seat back, its old link dead, and starts the pause clock of a new one', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 40 });
+    const removed = await insertPhoneSeat(person, tenant.id, { accountId: north.id, seat: { status: 'revoked' } });
+    const accounts = [{ account_id: south.id, role: 'agent' }, { account_id: north.id, role: 'agent' }];
+    expect((await invite({ phone: person.phone_e164, accounts })).statusCode).toBe(201);
+    expect(await lookup(removed.token!)).toMatchObject({ status: 'revoked' });
+    const { rows } = await getPool().query('SELECT resumed_at FROM memberships WHERE user_id = $1', [person.id]);
+    expect(rows).toEqual([{ resumed_at: expect.any(Date) }, { resumed_at: expect.any(Date) }]);
+  });
+
+  it('leaves alone an invitation that is another seat\'s own', async () => {
+    const person = await insertPhonePerson();
+    const first = await insertPhoneSeat(person, tenant.id, { accountId: north.id });
+    const second = await insertPhoneSeat(person, tenant.id, { accountId: south.id });
+    expect((await resend(second.id)).statusCode).toBe(200);
+    expect(await lookup(first.token!)).toMatchObject({ status: 'pending' });
   });
 
   it('is not for an account-scoped supervisor of another account', async () => {
