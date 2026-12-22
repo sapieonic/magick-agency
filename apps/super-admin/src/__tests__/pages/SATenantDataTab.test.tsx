@@ -120,10 +120,30 @@ describe('Data tab: erase a number', () => {
     const dialog = await screen.findByRole('dialog');
     expect((dialog).textContent).toContain('+919876543210');
     expect(mocks.eraseTenantNumber).not.toHaveBeenCalled();
+    // Blocking the number is ticked by default, and says it is for good (SEC113).
+    expect((within(dialog).getByRole('checkbox', { name: 'Also add this number to Do Not Call' }) as HTMLInputElement).checked).toBe(true);
+    expect(dialog.textContent).toContain('This block cannot be removed later.');
     mocks.eraseTenantNumber.mockResolvedValue(ERASED);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Erase' }));
-    await waitFor(() => expect(mocks.eraseTenantNumber).toHaveBeenCalledWith('t-1', { phone_e164: '+919876543210' }));
+    await waitFor(() => expect(mocks.eraseTenantNumber).toHaveBeenCalledWith('t-1', { phone_e164: '+919876543210', add_to_dnc: true }));
     expect((await screen.findByRole('status')).textContent).toContain('Deleted 2 roster rows, 5 call attempts, 1 soft-phone call, 6 call records.');
+  });
+
+  it('unticked, erases the data only and says the number was not blocked; the next confirm opens ticked (SEC113)', async () => {
+    await openTab();
+    fireEvent.change(screen.getByLabelText(/Number, with country code/), { target: { value: '+919876543210' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Erase this number' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    expect(dialog.textContent).toContain('can be called again if it is uploaded in a future list');
+    mocks.eraseTenantNumber.mockResolvedValue({ ...ERASED, dnc: 'not_added' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Erase' }));
+    await waitFor(() => expect(mocks.eraseTenantNumber).toHaveBeenCalledWith('t-1', { phone_e164: '+919876543210', add_to_dnc: false }));
+    expect((await screen.findByRole('status')).textContent).toContain('was not added to the Do Not Call list');
+
+    fireEvent.change(screen.getByLabelText(/Number, with country code/), { target: { value: '+919876543211' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Erase this number' }));
+    expect((within(await screen.findByRole('dialog')).getByRole('checkbox') as HTMLInputElement).checked).toBe(true);
   });
 
   it('Cancel erases nothing', async () => {

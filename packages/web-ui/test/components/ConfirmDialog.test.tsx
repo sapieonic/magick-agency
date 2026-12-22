@@ -159,6 +159,24 @@ describe('the shared ConfirmDialog — where the irreversible escalation sits', 
   });
 });
 
+describe('the shared ConfirmDialog — a choice under the message (`children`)', () => {
+  // The choice is the dialog's first control, so only an explicit initial focus keeps it on Cancel.
+  const choice = { children: <input type="checkbox" aria-label="Also block" defaultChecked /> };
+
+  it('still opens focus on Cancel, where Space cannot untick the choice', async () => {
+    renderDialog(choice);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'));
+  });
+
+  it('keeps the choice inside the Tab cycle', async () => {
+    renderDialog(choice);
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'));
+    screen.getByText('Don’t call in this campaign').focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Also block' }));
+  });
+});
+
 describe('the shared ConfirmDialog — the escalation announces its own weight', () => {
   it('points the escalation button at its hint with aria-describedby', () => {
     renderWithEscalation();

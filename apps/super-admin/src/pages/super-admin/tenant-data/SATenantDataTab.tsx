@@ -6,6 +6,7 @@ import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner'
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
+import { ErasureDncChoice } from '@magick-agency/web-ui/components/ErasureDncChoice';
 import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { SuperAdminApiError, eraseTenantNumber, getTenantRetention, setTenantRetention } from '../../../api/super-admin';
 import { formatDateTime } from '../../../utils/operatorCopy';
@@ -24,7 +25,8 @@ function errorText(err: unknown, fallback: string): string {
 /**
  * The tenant page's Data tab (docs/security.md §6): how long the tenant's customer data is kept
  * (its own period, or the deployment's; SEC100, SEC111), and erasing one number's data across the
- * tenant on the customer's request (SEC111–SEC116), behind a confirm.
+ * tenant on the customer's request (SEC111–SEC116), behind a confirm that asks whether to block it
+ * for good too (SEC113).
  */
 export function SATenantDataTab({ tenantId, tenantName }: { tenantId: string; tenantName: string }) {
   const fetchRetention = useCallback(() => getTenantRetention(tenantId), [tenantId]);
@@ -43,6 +45,7 @@ export function SATenantDataTab({ tenantId, tenantName }: { tenantId: string; te
 
   const [phone, setPhone] = useState('');
   const [confirmErase, setConfirmErase] = useState(false);
+  const [addToDnc, setAddToDnc] = useState(true);
   const [erasing, setErasing] = useState(false);
   const [eraseError, setEraseError] = useState<string | null>(null);
   const [eraseNote, setEraseNote] = useState<string | null>(null);
@@ -80,7 +83,7 @@ export function SATenantDataTab({ tenantId, tenantName }: { tenantId: string; te
     setEraseError(null);
     setEraseNote(null);
     try {
-      const answer = await eraseTenantNumber(tenantId, { phone_e164: phone.trim() });
+      const answer = await eraseTenantNumber(tenantId, { phone_e164: phone.trim(), add_to_dnc: addToDnc });
       setEraseNote(erasureSummary(answer));
       setPhone('');
     } catch (err) {
@@ -157,10 +160,10 @@ export function SATenantDataTab({ tenantId, tenantName }: { tenantId: string; te
         </div>
         <p className={pageStyles.hint}>
           When a customer asks for their data to be erased: deletes every roster row, call, recording link, transcript,
-          analysis and voicemail with this number in every account of {tenantName}, and puts the number on the Do Not
-          Call list so it is never called again.
+          analysis and voicemail with this number in every account of {tenantName}. You choose whether the number also
+          goes on the Do Not Call list.
         </p>
-        <form className={pageStyles.form} onSubmit={(e) => { e.preventDefault(); if (phoneValid) setConfirmErase(true); }} noValidate>
+        <form className={pageStyles.form} onSubmit={(e) => { e.preventDefault(); if (phoneValid) { setAddToDnc(true); setConfirmErase(true); } }} noValidate>
           <div className={pageStyles.field}>
             <label htmlFor="tenant-erase-phone">Number, with country code (for example +919876543210)</label>
             <input id="tenant-erase-phone" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="off" />
@@ -178,12 +181,14 @@ export function SATenantDataTab({ tenantId, tenantName }: { tenantId: string; te
       <ConfirmDialog
         open={confirmErase}
         title="Erase this number's data?"
-        message={`Every roster row, call, recording link, transcript, analysis and voicemail with ${phone.trim()} in ${tenantName} will be deleted, and the number will be put on the Do Not Call list. This cannot be undone.`}
+        message={`Every roster row, call, recording link, transcript, analysis and voicemail with ${phone.trim()} in ${tenantName} will be deleted. This cannot be undone.`}
         confirmLabel="Erase"
         danger
         onConfirm={() => void erase()}
         onCancel={() => setConfirmErase(false)}
-      />
+      >
+        <ErasureDncChoice checked={addToDnc} onChange={setAddToDnc} />
+      </ConfirmDialog>
     </>
   );
 }

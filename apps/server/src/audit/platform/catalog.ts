@@ -293,8 +293,9 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // request, from the console (a human actor) or by a super admin (the SYSTEM actor; who, on the
   // `super_admin_audit_log` row `erase_customer_data`). Filed under the tenant, with the caller's
   // account when there is one; `resource_type` `customer_data`, no `resource_id`. `details` carry
-  // `{ number_hash, scope: 'tenant' | 'accounts', account_ids, counts, dnc, via }`: a keyed hash of
-  // the number (SEC102), never the number. Written in the erasure's own transaction (SEC104).
+  // `{ number_hash, scope: 'tenant' | 'accounts', account_ids, counts, add_to_dnc, dnc, via }`: a
+  // keyed hash of the number (SEC102), never the number, and whether the caller chose to block it
+  // (SEC113). Written in the erasure's own transaction (SEC104).
   'customer_data.erased',
   // ── Membership invitations ─────────────────────────────────────────────────
   // Two actions rather than one with a state field, because they are written by

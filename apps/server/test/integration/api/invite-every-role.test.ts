@@ -404,10 +404,14 @@ describe('SEC32: an agent who joins on another address is told to the invitation
     expect(mail.To).toEqual([{ Email: admin.user.email }]);
     expect(mail.Subject).toBe('An agent invitation was accepted with a different email address');
     expect(mail.TextPart).toContain('you sent to new.agent@corp.test was accepted by Asha K, signed in with agent.personal@gmail.test.');
-    const { rows } = await getTestPool().query(
-      `SELECT event_key, recipient, status FROM notification_deliveries WHERE dedupe_key LIKE 'invite-claim:%'`,
-    );
-    expect(rows).toEqual([{ event_key: 'team.member.joined_with_other_address', recipient: admin.user.email.toLowerCase(), status: 'sent' }]);
+    // The row is marked `sent` once the transport has answered, a moment after the mail is seen here.
+    await vi.waitFor(async () => {
+      const { rows } = await getTestPool().query(
+        `SELECT event_key, recipient, status FROM notification_deliveries WHERE dedupe_key LIKE 'invite-claim:%'`,
+      );
+      expect(rows).toEqual([{ event_key: 'team.member.joined_with_other_address', recipient: admin.user.email.toLowerCase(), status: 'sent' }]);
+    });
+    expect(sent).toHaveLength(1);
   });
 
   it('tells nobody when the agent joins on the invited address', async () => {

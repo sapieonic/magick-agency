@@ -21,10 +21,14 @@
  *   carried the number to MagickVoice, removed DNC entries, and the rows holding it in a roster
  *   import's review sample. The uploaded roster files themselves are not rewritten: they are
  *   deleted with their import at the retention period.
- * - **What stays.** The number is put on the Do Not Call list, `source: 'erasure'`, so it is never
- *   called again; an entry already there at that scope is kept as it is and held, so it cannot be
- *   removed either (docs/security.md SEC9a, SEC113). The audit trail keeps its rows, and the
- *   erasure's own row carries a keyed hash of the number, never the number.
+ * - **Blocking the number is a choice** (`add_to_dnc`, SEC113 amended 2026-12-22). `true`, or left
+ *   out: the number is put on the Do Not Call list, `source: 'erasure'`, so it is never called
+ *   again; an entry already there at that scope is kept as it is and held, so it cannot be removed
+ *   either (docs/security.md SEC9a). `false`: the data goes and the list is not touched. Nothing is
+ *   written or held, so the number can be called again if a later list has it; an entry already
+ *   there stays as it was, and still blocks it.
+ * - **What stays.** The audit trail keeps its rows, and the erasure's own row carries the choice and
+ *   a keyed hash of the number, never the number.
  * - **A call in progress blocks it.** `409 call_in_progress` while a call with the number is ringing,
  *   connected or in wrap-up; nothing is erased. Try again once it has ended.
  * - **Idempotent.** A second erasure of the same number erases nothing more and answers zeros.
@@ -34,11 +38,15 @@
 /** `POST /proxy/agency/customers/erase`: the customer-history search whose number is erased. */
 export interface CustomerErasureRequest {
   search_id: string;
+  /** Also put the number on the Do Not Call list, for good. Left out means `true`. */
+  add_to_dnc?: boolean;
 }
 
 /** `POST /super-admin/tenants/:id/erasures`: the number, E.164 (`+` and 8 to 15 digits). */
 export interface SuperAdminCustomerErasureRequest {
   phone_e164: string;
+  /** Also put the number on the Do Not Call list, for good. Left out means `true`. */
+  add_to_dnc?: boolean;
 }
 
 /** How many rows of each kind an erasure deleted. */
@@ -70,8 +78,12 @@ export interface CustomerErasureCounts {
 /** The 200 of either route. */
 export interface CustomerErasureResponse {
   erased: CustomerErasureCounts;
-  /** `added`: a Do Not Call entry was written; `already_listed`: an entry was already there everywhere erased, and is now held. */
-  dnc: 'added' | 'already_listed';
+  /**
+   * `added`: a Do Not Call entry was written; `already_listed`: an entry was already there
+   * everywhere erased, and is now held; `not_added`: the caller chose not to block the number
+   * (`add_to_dnc: false`), so the list was not touched (an entry already there still blocks it).
+   */
+  dnc: 'added' | 'already_listed' | 'not_added';
   /**
    * Stored files that could not be deleted (a voicemail): the rows are gone, and the service's
    * operators have been alerted to delete the files by hand.

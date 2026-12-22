@@ -11,8 +11,10 @@
  * account's switches, and it is allowed while the account is on hold (write-allow-list.ts). A call
  * with the number in progress is `409 call_in_progress` and nothing is erased.
  *
- * The audit row (`customer_data.erased`, a keyed hash of the number, SEC102) is written in the
- * erasure's transaction (SEC104).
+ * `add_to_dnc` says whether the number is also blocked for good (SEC113); left out means yes.
+ *
+ * The audit row (`customer_data.erased`, the choice made and a keyed hash of the number, SEC102) is
+ * written in the erasure's transaction (SEC104).
  */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -36,7 +38,7 @@ import { auditNumberHash } from '../../../audit/number-hash.js';
 import { ownSearch, parseBody, type CustomerRoutesDeps } from './shared.js';
 import { noStore } from '../helpers/no-store.js';
 
-const eraseRequestSchema = z.object({ search_id: z.string().max(64) });
+const eraseRequestSchema = z.object({ search_id: z.string().max(64), add_to_dnc: z.boolean().default(true) });
 
 export const CALL_IN_PROGRESS_BODY: CustomerErasureConflict = {
   error: 'Conflict',
@@ -67,7 +69,7 @@ export async function registerCustomerEraseRoute(app: FastifyInstance, deps: Cus
 
     let answer: CustomerErasureResponse;
     try {
-      answer = await eraseCustomerNumber(scope, record.value, { userId: request.user!.id }, (client, outcome) =>
+      answer = await eraseCustomerNumber(scope, record.value, { userId: request.user!.id, addToDnc: body.add_to_dnc }, (client, outcome) =>
         platformAuditLogger.logInTransaction(client, {
           tenant_id: tenantId,
           ...(request.accountId ? { account_id: request.accountId } : {}),
@@ -79,6 +81,7 @@ export async function registerCustomerEraseRoute(app: FastifyInstance, deps: Cus
             scope: tenantWide ? 'tenant' : 'accounts',
             account_ids: tenantWide ? null : scope.accountIds,
             counts: outcome.counts,
+            add_to_dnc: body.add_to_dnc,
             dnc: outcome.dnc,
             via: 'console',
           },

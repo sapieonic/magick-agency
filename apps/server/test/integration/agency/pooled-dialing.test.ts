@@ -395,9 +395,10 @@ describe('pooled dialling: ring first, pick the agent at the answer (integration
     const a2 = await world.dial();
     bridge.answer(a1);
     bridge.answer(a2);
+    // The row names its agent a moment after it reads `bridged` (the bind comes first).
     const rows = await waitFor(
       async () => [await attemptRow(a1), await attemptRow(a2)],
-      (rs) => rs.some((r) => r['state'] === 'bridged') && rs.some((r) => r['state'] === 'ended'),
+      (rs) => rs.some((r) => r['state'] === 'bridged' && r['reserved_agent_id'] !== null) && rs.some((r) => r['state'] === 'ended'),
       'one bridged, one abandoned',
     );
     const won = rows.find((r) => r['state'] === 'bridged')!;

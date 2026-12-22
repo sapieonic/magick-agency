@@ -11,7 +11,8 @@ import { randomUUID } from 'node:crypto';
  * operator, viewer or agent), where (an account admin in their accounts only; an organisation
  * admin or owner across the organisation), by a search of their own (`404 search_expired`
  * otherwise, the number never in the body), a live call's `409 call_in_progress`, and the audit
- * row written with the erasure (a keyed hash, never the number).
+ * row written with the erasure (the choice made and a keyed hash, never the number), and the choice
+ * itself (`add_to_dnc`, SEC113: left out blocks, `false` leaves the Do Not Call list alone).
  */
 
 const mocks = vi.hoisted(() => {
@@ -166,7 +167,7 @@ describe('where it erases (SEC111)', () => {
     expect(audits).toHaveLength(1);
     expect(audits[0]).toMatchObject({ actor_type: 'human', user_id: admin.id });
     expect(audits[0]!.details).toMatchObject({
-      number_hash: auditNumberHash(NUMBER), scope: 'accounts', account_ids: [floor.account], via: 'console', dnc: 'added',
+      number_hash: auditNumberHash(NUMBER), scope: 'accounts', account_ids: [floor.account], via: 'console', add_to_dnc: true, dnc: 'added',
     });
     expect(JSON.stringify(audits[0]!.details)).not.toContain('9876511111');
     expect(res.body).not.toContain('9876511111');
@@ -187,6 +188,35 @@ describe('where it erases (SEC111)', () => {
     // Again: nothing left, already listed.
     const again = await post('erase', owner, { search_id: await searchId(owner) });
     expect(again.json()).toMatchObject({ erased: { contacts: 0, attempts: 0 }, dnc: 'already_listed' });
+  });
+
+  it('`add_to_dnc: true` blocks as leaving it out does', async () => {
+    const admin = floor.supervisors[0]!;
+    const res = await post('erase', admin, { search_id: await searchId(admin), add_to_dnc: true });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().dnc).toBe('added');
+    expect(await dncRows(floor.tenant)).toEqual([{ account_id: floor.account, campaign_id: null, source: 'erasure', added_by: admin.id }]);
+  });
+
+  it.each(['account_admin', 'tenant_owner'])('`add_to_dnc: false`, %s: the data goes, nothing is listed, the audit row says so', async (role) => {
+    const actor = await user(role, role === 'tenant_owner' ? null : floor.account);
+    const res = await post('erase', actor, { search_id: await searchId(actor), add_to_dnc: false });
+
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({ erased: { contacts: role === 'tenant_owner' ? 2 : 1 }, dnc: 'not_added' });
+    expect(await contactThere(inA)).toBe(false);
+    expect(await dncRows(floor.tenant)).toEqual([]);
+    const audits = await erasureAudits(floor.tenant);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]!.details).toMatchObject({ number_hash: auditNumberHash(NUMBER), add_to_dnc: false, dnc: 'not_added' });
+    expect(JSON.stringify(audits[0]!.details)).not.toContain('9876511111');
+  });
+
+  it.each(['false', 0, null])('`add_to_dnc: %j` is 400, nothing erased', async (value) => {
+    const admin = floor.supervisors[0]!;
+    const res = await post('erase', admin, { search_id: await searchId(admin), add_to_dnc: value });
+    expect(res.statusCode, res.body).toBe(400);
+    expect(await contactThere(inA)).toBe(true);
   });
 
   it('a call with the number on the line: 409 call_in_progress, nothing erased or audited', async () => {

@@ -13,9 +13,16 @@ export interface ErasureSummaryInput {
     voicemails: number;
     automation_runs: number;
   };
-  dnc: 'added' | 'already_listed';
+  dnc: 'added' | 'already_listed' | 'not_added';
   files_not_deleted: number;
 }
+
+/** What became of the number itself, by the answer's `dnc`. */
+const DNC_TEXT: Record<ErasureSummaryInput['dnc'], string> = {
+  added: 'The number is now on the Do Not Call list.',
+  already_listed: 'The number was already on the Do Not Call list.',
+  not_added: 'The number was not added to the Do Not Call list. If it was already on the list, it stays there.',
+};
 
 /**
  * What an erasure ("Erase this number", docs/security.md SEC111) deleted, in words, for the console's
@@ -34,11 +41,10 @@ export function erasureSummary(answer: ErasureSummaryInput): string {
   ];
   const said = parts.filter(([n]) => n > 0).map(([n, one, many]) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`);
   const deleted = said.length > 0 ? `Deleted ${said.join(', ')}.` : 'No calls or roster rows were stored for this number.';
-  const dnc = answer.dnc === 'added' ? 'The number is now on the Do Not Call list.' : 'The number was already on the Do Not Call list.';
   const files = answer.files_not_deleted > 0
     ? ` ${answer.files_not_deleted} stored file${answer.files_not_deleted === 1 ? '' : 's'} could not be deleted; the operators have been alerted.`
     : '';
-  return `${deleted} ${dnc}${files}`;
+  return `${deleted} ${DNC_TEXT[answer.dnc]}${files}`;
 }
 
 /** The 409 of either erasure route, in the UIs' words. */
