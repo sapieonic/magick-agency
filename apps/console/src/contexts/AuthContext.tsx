@@ -10,8 +10,10 @@ import {
   GoogleAuthProvider,
   signOut,
   type User as FirebaseUser,
+  type UserCredential,
 } from 'firebase/auth';
-import { FIREBASE_CONFIG } from '../config';
+import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
+import { FIREBASE_APPCHECK_SITE_KEY, FIREBASE_CONFIG } from '../config';
 import { createSession, getMe } from '../api/auth';
 import { resetAnalytics } from '../analytics/posthog';
 import { markSessionStart, clearSessionStart, isSessionExpired, SESSION_EXPIRED_MESSAGE } from '../utils/session';
@@ -26,8 +28,10 @@ import { resetHomeAcks } from '../hooks/useHomeAcks';
 import { clearRecentCampaigns } from '../utils/recentCampaigns';
 import { claimNoteKeysFor, clearAllNoteKeys } from '../utils/agencyNotes';
 import { isJoinInProgress, isThisTabsJoin } from '../utils/inviteJoin';
-import type { User, Tenant, Membership, SessionResponse, SessionRefusalCode } from '../types/auth';
-import { sessionRefusalCode } from '../utils/sessionRefusal';
+import type {
+  User, Tenant, Membership, PendingPhoneInvitation, SessionResponse, SessionRefusalCode,
+} from '../types/auth';
+import { pendingInvitationsFrom, sessionRefusalCode } from '../utils/sessionRefusal';
 import type { AgencyAccountSettingsMap } from '@magick-agency/contracts/api/platform/settings';
 import type { TenantAccessView } from '@magick-agency/contracts/api/platform/tenant-access';
 import { useInviteJoin, useInviteCredentialFlow } from './authInvite';
@@ -102,7 +106,18 @@ let cachedAuth: ReturnType<typeof getAuth> | null = null;
 let cachedGoogleProvider: GoogleAuthProvider | null = null;
 
 function getFirebaseAuth(): ReturnType<typeof getAuth> {
-  if (!cachedAuth) cachedAuth = getAuth(initializeApp(FIREBASE_CONFIG));
+  if (!cachedAuth) {
+    const app = initializeApp(FIREBASE_CONFIG);
+    // App Check, only where the build has a key (docs/mobile-number-sign-in.md §5). Before
+    // `getAuth`, so the first call Auth makes already carries the token.
+    if (FIREBASE_APPCHECK_SITE_KEY) {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaEnterpriseProvider(FIREBASE_APPCHECK_SITE_KEY),
+        isTokenAutoRefreshEnabled: true,
+      });
+    }
+    cachedAuth = getAuth(app);
+  }
   return cachedAuth;
 }
 
@@ -131,11 +146,29 @@ interface AuthState {
   access: Record<string, TenantAccessView>;
   /** Why the last `POST /auth/session` was refused (403), or `null`. */
   sessionRefusal: SessionRefusalCode | null;
+  /** Who invited this number, while `sessionRefusal` is `invite_pending` (MN6); else empty. */
+  pendingInvitations: PendingPhoneInvitation[];
+  /** Signed in, but every seat this person has is paused (MN12): there is no workspace to open. */
+  accessPaused: boolean;
 }
 
 interface AuthContextValue extends AuthState {
   signInEmail: (email: string, password: string) => Promise<SessionResponse | null>;
   signInGoogle: (phoneNumber?: string) => Promise<SessionResponse>;
+  /**
+   * Sign in with a mobile number (MN4): `confirm` hands the SMS code to Firebase, and the session
+   * is opened on the credential it gives. A refusal of the CODE rejects and changes nothing here;
+   * a refusal of the SESSION also lands on the state (`sessionRefusal`, `pendingInvitations`,
+   * `error`) beside the `firebaseUser` that proved the number. `loading` is never set, so the page
+   * keeps its code step on screen.
+   */
+  signInPhone: (confirm: () => Promise<UserCredential>) => Promise<SessionResponse>;
+  /**
+   * Ask for the session again for the number already proved: after a failure that was not the
+   * code's (a code works once), or with `accept` to take the invitations of a `invite_pending`
+   * refusal (MN6).
+   */
+  openPhoneSession: (options?: { accept?: boolean }) => Promise<SessionResponse>;
   logout: () => Promise<void>;
   /**
    * Re-reads the session (`GET /auth/me`); never throws. False when the read failed. An answer that
@@ -183,6 +216,8 @@ const SIGNED_OUT: AuthState = {
   settings: {},
   access: {},
   sessionRefusal: null,
+  pendingInvitations: [],
+  accessPaused: false,
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -240,6 +275,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       settings: session.settings ?? {},
       access: session.access ?? {},
       sessionRefusal: null,
+      pendingInvitations: [],
+      accessPaused: session.access_paused === true,
     });
   }, [endJoin]);
 
@@ -372,6 +409,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             loading: false,
             error: err instanceof Error ? err.message : 'Session sync failed',
             sessionRefusal: sessionRefusalCode(err),
+            pendingInvitations: pendingInvitationsFrom(err),
           }));
         }
       } else {
@@ -435,6 +473,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [syncSession]);
 
+  /** Open the session of a proved number, publishing a refusal on the state (MN6). */
+  const openSessionFor = useCallback(async (fbUser: FirebaseUser, accept: boolean) => {
+    clearSessionStart();
+    try {
+      const session = await createSession(await fbUser.getIdToken(), undefined, { acceptInvitations: accept });
+      adoptSession(fbUser, session);
+      return session;
+    } catch (err) {
+      const refusal = sessionRefusalCode(err);
+      setState(prev => ({
+        ...prev,
+        firebaseUser: fbUser,
+        error: err instanceof Error ? err.message : 'Sign in failed',
+        // A request that never got an answer does not change the last one.
+        ...(refusal && { sessionRefusal: refusal, pendingInvitations: pendingInvitationsFrom(err) }),
+      }));
+      throw err;
+    }
+  }, [adoptSession]);
+
+  const signInPhone = useCallback(async (confirm: () => Promise<UserCredential>) => {
+    setState(prev => ({ ...prev, error: null, sessionRefusal: null, pendingInvitations: [] }));
+    manualAuthInProgress.current = true;
+    try {
+      const cred = await confirm();
+      return await openSessionFor(cred.user, false);
+    } finally {
+      manualAuthInProgress.current = false;
+    }
+  }, [openSessionFor]);
+
+  const openPhoneSession = useCallback(async ({ accept = false }: { accept?: boolean } = {}) => {
+    const fbUser = getFirebaseAuth().currentUser;
+    if (!fbUser) throw new Error('No authenticated user');
+    return openSessionFor(fbUser, accept);
+  }, [openSessionFor]);
+
   const resetPassword = useCallback(async (email: string) => {
     await sendPasswordResetEmail(getFirebaseAuth(), email);
   }, []);
@@ -465,6 +540,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       settings: session.settings ?? {},
       access: session.access ?? {},
       sessionRefusal: null,
+      pendingInvitations: [],
+      accessPaused: session.access_paused === true,
     });
     return session;
   }, [endJoin]);
@@ -520,6 +597,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           memberships: me.memberships,
           settings: me.settings ?? {},
           access: me.access ?? {},
+          accessPaused: me.access_paused === true,
         };
       });
       return true;
@@ -536,6 +614,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ...state,
       signInEmail,
       signInGoogle,
+      signInPhone,
+      openPhoneSession,
       logout,
       refreshSession,
       resendVerificationEmail,
@@ -548,6 +628,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       state,
       signInEmail,
       signInGoogle,
+      signInPhone,
+      openPhoneSession,
       logout,
       refreshSession,
       resendVerificationEmail,

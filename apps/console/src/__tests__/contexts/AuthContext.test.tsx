@@ -1079,6 +1079,20 @@ describe('the settings map', () => {
   });
 });
 
+describe('access_paused (MN12)', () => {
+  it('is adopted from the session and cleared by GET /auth/me once a seat is back on', async () => {
+    vi.mocked(createSession).mockResolvedValue({ ...SESSION, access_paused: true });
+    vi.mocked(getMe).mockResolvedValue(ME_RESPONSE);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(onAuthStateChanged).toHaveBeenCalled());
+    await act(async () => { await testState.authCallback?.(VERIFIED_GOOGLE); });
+    expect(result.current.accessPaused).toBe(true);
+
+    await act(async () => { await result.current.refreshSession(); });
+    expect(result.current.accessPaused).toBe(false);
+  });
+});
+
 // ─── context value identity ──────────────────────────────────────────────────
 
 describe('context value identity', () => {

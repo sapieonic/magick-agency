@@ -912,11 +912,13 @@ F31's nginx part (the web image's base).
   `base-uri 'self'`, `frame-ancestors 'none'`, `form-action 'self'` (both UIs). Scripts: `'self'`,
   the inline-script hashes, `blob:` (the soft phone's audio worklet is built in the page,
   `utils/audio-worklet-processor.ts`), `https://apis.google.com` (Firebase's Google sign-in
-  pop-up), Google's reCAPTCHA paths (Firebase Auth loads them if the project turns on
-  email/password protection) and PostHog's assets host when a key is set. Connections: `'self'`,
+  pop-up), Google's reCAPTCHA paths (Firebase Auth runs it before it sends a sign-in code by SMS,
+  `docs/mobile-number-sign-in.md`, and if the project turns on email/password protection) and PostHog's assets host when a key is set. Connections: `'self'`,
   `wss://` and the request's own host (nginx's `$csp_socket_self`, a plain hostname only, for
   browsers whose `'self'` does not cover WebSockets), `CONSOLE_API_BASE_URL` as https and wss,
-  `identitytoolkit` and `securetoken.googleapis.com`, PostHog's API and assets hosts (cloud
+  `identitytoolkit` and `securetoken.googleapis.com`, reCAPTCHA's path on `www.google.com`,
+  `content-firebaseappcheck.googleapis.com` only when the build has `VITE_FIREBASE_APPCHECK_SITE_KEY`,
+  PostHog's API and assets hosts (cloud
   regions split into the two; any other host is both), `blob:` and the recording hosts (the
   waveform reads the audio it plays). Frames: `VITE_FIREBASE_AUTH_DOMAIN` and reCAPTCHA. Images:
   `'self'`, `data:`, `blob:` and Google's photo hosts (SEC68). Styles: `'self'`,

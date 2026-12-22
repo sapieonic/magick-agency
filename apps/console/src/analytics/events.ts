@@ -97,7 +97,7 @@ type FeatureGateUnavailableProps =
     };
 
 type AuthAction = 'signup' | 'login' | 'password_reset';
-type AuthProvider = 'email' | 'google';
+type AuthProvider = 'email' | 'google' | 'phone';
 /**
  * Which sign-in page the attempt was made on.
  *
@@ -830,7 +830,7 @@ export function trackAgencySupervisorMessageSent(props: EventCatalog['agency_sup
 // is handled.
 
 /** How the visitor produced a Firebase credential to claim with. */
-type InviteClaimMethod = 'create' | 'sign_in' | 'google';
+type InviteClaimMethod = 'create' | 'sign_in' | 'google' | 'phone';
 
 type InviteClaimFailureReason =
   /** Firebase refused the credential: wrong password, closed popup, network. */

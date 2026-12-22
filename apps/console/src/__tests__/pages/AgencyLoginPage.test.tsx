@@ -86,6 +86,9 @@ vi.mock('../../contexts/AuthContext', () => ({
   }),
 }));
 
+// Mobile number sign-in is off here; `AgencyLoginPage.phone.test.tsx` covers it.
+vi.mock('../../api/clientConfig', () => ({ getClientConfig: () => Promise.resolve({ mobile: {} }) }));
+
 vi.mock('../../analytics/events', () => ({
   trackAuthAttempted: mocks.trackAuthAttempted,
   trackAuthSucceeded: mocks.trackAuthSucceeded,

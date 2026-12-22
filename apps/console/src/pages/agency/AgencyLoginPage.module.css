@@ -262,6 +262,10 @@
   border-color: var(--border-strong);
 }
 
+.phoneBtn {
+  margin-top: 10px;
+}
+
 .googleBtn:disabled {
   opacity: 0.6;
   cursor: not-allowed;
