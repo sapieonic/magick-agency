@@ -123,6 +123,18 @@ export class InviteAddressRequiredError extends Error {
   }
 }
 
+/**
+ * The invitation is for a mobile number and the claim came with any other sign-in (409
+ * `phone_required`, docs/mobile-number-sign-in.md MN5). It is still open: the page signs the other
+ * account out and asks for the invited number.
+ */
+export class InvitePhoneRequiredError extends Error {
+  constructor() {
+    super('This invitation must be accepted with the mobile number it was sent to.');
+    this.name = 'InvitePhoneRequiredError';
+  }
+}
+
 /** The `status` of a parsed body, when it is one of the terminal states. */
 function unavailableStatus(body: unknown): InviteUnavailableStatus | null {
   if (typeof body !== 'object' || body === null) return null;
@@ -329,6 +341,8 @@ export async function claimInvite(token: string, idToken: string): Promise<Sessi
         bodyEmail(body),
       );
     }
+
+    if (isRefusal(body, 'phone_required')) throw new InvitePhoneRequiredError();
 
     captureApiError(redactInviteToken(url), res);
     throw toFetchError(res, body, `Could not accept that invitation (${res.status})`);

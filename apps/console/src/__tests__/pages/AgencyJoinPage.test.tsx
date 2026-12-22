@@ -284,7 +284,7 @@ describe('each terminal status gets its own screen', () => {
     {
       status: 'identity_already_bound' as const,
       matches: /you are already set up/i,
-      advice: /this address already has an account/i,
+      advice: /you already have an account/i,
     },
   ];
 
@@ -923,7 +923,7 @@ describe('what analytics may see of this page', () => {
 
     const card = document.querySelector('.ph-no-capture');
     expect(card).not.toBeNull();
-    for (const pii of [INVITE.email, INVITE.inviter_name!, INVITE.tenant_name!]) {
+    for (const pii of [INVITE.email!, INVITE.inviter_name!, INVITE.tenant_name!]) {
       expect(screen.getAllByText(pii).every((el) => card!.contains(el))).toBe(true);
     }
   });

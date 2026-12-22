@@ -2,7 +2,6 @@ import { useEffect, useRef, type FormEvent } from 'react';
 import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { brand } from '../../../brand';
 import { STRENGTH_LABELS, type PasswordAssessment } from '../../../utils/agencyInviteJoinCopy';
-import type { AgencyInvite } from '../../../types/invite';
 import type { JoinPending } from './joinPending';
 import styles from './AgencyJoin.module.css';
 
@@ -19,7 +18,7 @@ import styles from './AgencyJoin.module.css';
  * settled.
  */
 export function CredentialForm({
-  invite,
+  email,
   password,
   onPasswordChange,
   assessment,
@@ -27,7 +26,8 @@ export function CredentialForm({
   pending,
   onSubmit,
 }: {
-  invite: AgencyInvite;
+  /** The invited address. */
+  email: string;
   password: string;
   onPasswordChange: (value: string) => void;
   assessment: PasswordAssessment;
@@ -53,7 +53,7 @@ export function CredentialForm({
         <input
           id="join-email"
           type="email"
-          value={invite.email}
+          value={email}
           readOnly
           aria-describedby="join-email-note"
           className={styles.readOnlyInput}

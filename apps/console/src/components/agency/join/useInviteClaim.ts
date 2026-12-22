@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useAuth, type InviteCredential } from '../../../contexts/AuthContext';
+import type { UserCredential } from 'firebase/auth';
+import { useAuth, type InviteCredential, type InviteCredentialRequest } from '../../../contexts/AuthContext';
 import { useTenant } from '../../../contexts/TenantContext';
 import {
   getInvite,
   InviteAddressRequiredError,
   InviteIdentityInUseError,
+  InvitePhoneRequiredError,
   InviteUnavailableError,
 } from '../../../api/invites';
 import type { AgencyInvite, InviteUnavailableStatus } from '../../../types/invite';
@@ -122,7 +124,8 @@ function readHandoff(state: unknown, token: string, door: JoinDoor): AgencyInvit
   if (typeof handoff !== 'object' || handoff === null) return null;
   if (handoff.token !== token) return null;
   const invite = handoff.invite;
-  if (typeof invite !== 'object' || invite === null || typeof invite.email !== 'string') return null;
+  if (typeof invite !== 'object' || invite === null) return null;
+  if (typeof invite.email !== 'string' && typeof invite.phone_last4 !== 'string') return null;
   return joinDoorFor(invite.role) === door ? invite : null;
 }
 
@@ -157,6 +160,11 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
   const [errorAction, setErrorAction] = useState<'sign_in' | null>(null);
   const [mismatch, setMismatch] = useState<InviteCredential | null>(null);
   const [addressRequired, setAddressRequired] = useState<AddressRequired | null>(null);
+
+  /** An invitation to a number (MN5): its code was right and only the claim is still to be made… */
+  const [phoneProved, setPhoneProved] = useState(false);
+  /** …or the server refused the number that was used, this many times. */
+  const [wrongNumbers, setWrongNumbers] = useState(0);
 
   /** Clear both halves of the alert. Every action that can fail starts here. */
   const clearError = useCallback(() => {
@@ -406,7 +414,7 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
    * screen whose only affordance is a link to a sign-in page they no longer need.
    */
   const finishClaim = useCallback(
-    async (method: 'create' | 'sign_in' | 'google', matched: boolean, invite: AgencyInvite) => {
+    async (method: InviteCredentialRequest['method'], matched: boolean, invite: AgencyInvite) => {
       /*
         Recorded BEFORE the request, not after the answer. From this line on, the
         unmount cleanup must read this as a join being finished rather than as an
@@ -456,7 +464,7 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
    *  between the lookup and the claim is a state change, not an error under a
    *  form — the form can no longer succeed, so it stops being shown. */
   const handleFailure = useCallback(
-    (err: unknown, method: 'create' | 'sign_in' | 'google') => {
+    (err: unknown, method: InviteCredentialRequest['method']) => {
       if (err instanceof InviteUnavailableError) {
         events.claimFailed({ method, reason: 'invite_unavailable' });
         setLookup({ phase: 'unavailable', status: err.status });
@@ -629,7 +637,7 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
 
   const handleCredentialSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!invite) return;
+    if (!invite?.email) return;
     clearError();
     const method = existing ? 'sign_in' : 'create';
     events.claimAttempted({ method });
@@ -690,6 +698,65 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
     }
   };
 
+  /** Back to an empty number form: sign out whoever is signed in, then ask for the number. */
+  const useAnotherNumber = async () => {
+    clearError();
+    setPending('decline');
+    try {
+      await logout();
+    } catch {
+      if (mounted.current) {
+        setPending(null);
+        setError('We could not sign you out. Check your internet and try again.');
+      }
+      return;
+    }
+    liveCredential.current = false;
+    if (!mounted.current) return;
+    setPhoneProved(false);
+    setPending(null);
+  };
+
+  /**
+   * Claim an invitation to a number, with the code just entered (`confirm`) or as whoever is signed
+   * in. Rejects only with Firebase's refusal of the code, which the form shows under the field.
+   */
+  const claimNumber = async (confirm?: () => Promise<UserCredential>) => {
+    if (!invite) return;
+    clearError();
+    setPending('phone');
+    events.claimAttempted({ method: 'phone' });
+    try {
+      if (confirm) {
+        await establishInviteCredential({ method: 'phone', confirm });
+        liveCredential.current = true;
+        if (!mounted.current) {
+          dropStrandedCredential();
+          return;
+        }
+      }
+    } catch (err) {
+      events.claimFailed({ method: 'phone', reason: 'credential_error' });
+      if (mounted.current) setPending(null);
+      throw err;
+    }
+    try {
+      await finishClaim('phone', true, invite);
+    } catch (err) {
+      if (!mounted.current) return;
+      if (err instanceof InvitePhoneRequiredError) {
+        events.claimFailed({ method: 'phone', reason: 'address_required' });
+        await useAnotherNumber();
+        if (mounted.current) setWrongNumbers((n) => n + 1);
+        return;
+      }
+      if (confirm) setPhoneProved(true);
+      handleFailure(err, 'phone');
+    } finally {
+      if (mounted.current) setPending(null);
+    }
+  };
+
   return {
     lookup,
     /** The retry behind `Unreachable`. */
@@ -710,5 +777,9 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
     handleMismatchDecline,
     handleAddressRequiredRetry,
     handleCredentialSubmit,
+    phoneProved,
+    wrongNumbers,
+    claimNumber,
+    useAnotherNumber,
   };
 }

@@ -1,5 +1,5 @@
 import { useParams } from 'react-router-dom';
-import { Mail, type LucideIcon } from 'lucide-react';
+import { Mail, Smartphone, type LucideIcon } from 'lucide-react';
 import { formatDate } from '@magick-agency/web-ui/format';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { roleLabel } from '../../../utils/agencyInviteJoinCopy';
@@ -10,6 +10,7 @@ import { Unreachable } from './Unreachable';
 import { AddressMismatch } from './AddressMismatch';
 import { GuardedLink } from './GuardedLink';
 import { CredentialForm } from './CredentialForm';
+import { NumberInvite } from './NumberInvite';
 import { JOIN_DOORS, type JoinDoor } from './joinDoor';
 import { useInviteClaim, type InviteJoinEvents } from './useInviteClaim';
 import styles from './AgencyJoin.module.css';
@@ -20,6 +21,13 @@ export interface JoinStep {
   title: string;
   desc: string;
 }
+
+/** The first step of an invitation to a number, in place of setting up a sign-in (MN5). */
+const NUMBER_STEP: JoinStep = {
+  icon: Smartphone,
+  title: 'Enter the code from the SMS',
+  desc: 'We send it to your mobile number. Next time, sign in with the same number.',
+};
 
 /**
  * The invitation card, its skeleton, its five outcomes and the steps beside it —
@@ -68,6 +76,10 @@ export function InviteJoinScreen({
     handleMismatchDecline,
     handleAddressRequiredRetry,
     handleCredentialSubmit,
+    phoneProved,
+    wrongNumbers,
+    claimNumber,
+    useAnotherNumber,
   } = useInviteClaim({ token, door, destination, events });
   const signInPath = JOIN_DOORS[door].signInPath(destination);
 
@@ -121,6 +133,9 @@ export function InviteJoinScreen({
   }
 
   const { invite: pendingInvite } = lookup;
+  // One of the two is set (MN5): the address, or the ending of the invited number.
+  const invitedEmail = pendingInvite.email ?? '';
+  const last4 = pendingInvite.phone_last4 ?? null;
 
   return (
     <div className={styles.page}>
@@ -207,8 +222,8 @@ export function InviteJoinScreen({
             carries.
           */}
           <p className={styles.address}>
-            <Mail size={15} aria-hidden="true" />
-            <span>{pendingInvite.email}</span>
+            {last4 ? <Smartphone size={15} aria-hidden="true" /> : <Mail size={15} aria-hidden="true" />}
+            <span>{last4 ? `Mobile number ending ${last4}` : invitedEmail}</span>
           </p>
 
           {/*
@@ -218,18 +233,27 @@ export function InviteJoinScreen({
             renders. The hook clears `mismatch` on the way in; the order here
             is what keeps that true if it ever does not.
           */}
-          {addressRequired ? (
+          {last4 ? (
+            <NumberInvite
+              last4={last4}
+              proved={phoneProved}
+              wrongNumbers={wrongNumbers}
+              pending={pending}
+              onClaim={claimNumber}
+              onUseAnother={useAnotherNumber}
+            />
+          ) : addressRequired ? (
             <AddressMismatch
               required
               signedInAs={addressRequired.signedInAs}
-              invitedAs={addressRequired.invitedAs ?? pendingInvite.email}
+              invitedAs={addressRequired.invitedAs ?? invitedEmail}
               onDecline={handleAddressRequiredRetry}
               pending={pending}
             />
           ) : mismatch ? (
             <AddressMismatch
               signedInAs={mismatch.email ?? 'that Google account'}
-              invitedAs={pendingInvite.email}
+              invitedAs={invitedEmail}
               onConfirm={handleMismatchConfirm}
               onDecline={handleMismatchDecline}
               pending={pending}
@@ -257,7 +281,7 @@ export function InviteJoinScreen({
                 <>
                   <div className={styles.divider}><span>or with a password</span></div>
                   <CredentialForm
-                    invite={pendingInvite}
+                    email={invitedEmail}
                     password={password}
                     onPasswordChange={setPassword}
                     assessment={assessment}
@@ -324,7 +348,7 @@ export function InviteJoinScreen({
         <aside className={styles.steps} aria-label="What happens next">
           <p className={styles.stepsHeading}>What happens next</p>
           <ol className={styles.stepList}>
-            {steps.map(({ icon: Icon, title, desc }, index) => (
+            {(last4 ? [NUMBER_STEP, ...steps.slice(1)] : steps).map(({ icon: Icon, title, desc }, index) => (
               <li key={title} className={styles.step}>
                 <span className={styles.stepMark} aria-hidden="true">
                   <Icon size={16} />

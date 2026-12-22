@@ -42,6 +42,7 @@ import {
   resendInvite,
   InviteAddressRequiredError,
   InviteIdentityInUseError,
+  InvitePhoneRequiredError,
   InviteUnavailableError,
 } from '../../api/invites';
 
@@ -194,6 +195,13 @@ describe('claimInvite', () => {
     expect(err).toBeInstanceOf(InviteIdentityInUseError);
     expect(err).not.toBeInstanceOf(InviteUnavailableError);
     expect((err as Error).message).toBe(message);
+    expect(mocks.trackApiErrorEvent).not.toHaveBeenCalled();
+  });
+
+  it('raises phone_required as its own thing: the invitation to the number is still open (MN5)', async () => {
+    respondWith(409, { error: 'Conflict', status: 'phone_required', message: 'x', phone_last4: '4821' });
+    const err = await claimInvite(TOKEN, 'id-token').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InvitePhoneRequiredError);
     expect(mocks.trackApiErrorEvent).not.toHaveBeenCalled();
   });
 
