@@ -63,9 +63,10 @@ abstract final class PhoneCopy {
   static const expiredTitle = 'Your invitation has expired';
   static const expiredBody = 'Ask your supervisor to send it again. Then tap “Check again”.';
   static const pausedTitle = 'Your access is paused';
+
+  /// No reason is given: the server does not say which one it was.
   static const pausedBody =
-      'You did not sign in with this number for a long time, so your access was paused. Ask your supervisor to turn '
-      'it back on. Then tap “Check again”.';
+      'Your access is paused. Ask your supervisor to turn it back on. Then tap “Check again”.';
   static const unknownTitle = 'We don’t recognise that number';
   static const unknownBody =
       'This number is not in any organisation yet. Check that it is the number your supervisor invited. If it is, ask '

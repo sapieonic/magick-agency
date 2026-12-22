@@ -125,6 +125,16 @@ void main() {
     }
   });
 
+  testWidgets('paused: what to do, and no reason, which the app does not know', (tester) async {
+    letIn(paused: true);
+    await signIn(tester);
+    expect(
+      find.text('Your access is paused. Ask your supervisor to turn it back on. Then tap “Check again”.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('long time'), findsNothing);
+  });
+
   testWidgets('an email address that is not known keeps its own screen', (tester) async {
     refuse('no_membership');
     h.auth.googleUser = meera;

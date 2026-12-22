@@ -133,8 +133,8 @@ final class GateInviteExpired extends AppGate {
   int get hashCode => Object.hash(GateInviteExpired, phone);
 }
 
-/// Signed in, but the number was not used for a long time, so every seat is paused until a
-/// supervisor turns it back on (`access_paused`, MN12).
+/// Signed in, but every seat is paused until a supervisor turns it back on (`access_paused`, MN12;
+/// a number not used for a long time is one cause of several).
 @immutable
 final class GateAccessPaused extends AppGate {
   const GateAccessPaused({required this.phone});
