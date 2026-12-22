@@ -51,7 +51,7 @@ async function expectJoined(page: Page, name: string): Promise<void> {
 
 test('an agent invited by mobile number joins from the link', async ({ page, world, browser }) => {
   const number = phoneWithPersona('01');
-  const name = `Ravi ${world.tag}`;
+  const name = `Kiran ${world.tag}`;
   await signIn(page, world.supervisor);
   const link = await inviteByNumber(page, world, number, name);
 
