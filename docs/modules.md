@@ -1172,7 +1172,7 @@ Files: `firebase-identity.ts`, `firebase.ts`, `phone-sign-in.ts`, `phone-sign-in
 | `apps/server/test/unit/auth/super-admin-mfa-secret.test.ts` (with a KMS key the MFA sealer seals under KMS and still opens env-sealed secrets, SEC53) | 2 |
 | `apps/server/test/unit/auth/firebase-identity.test.ts` (with the picture kept only on Google's photo hosts, SEC75) | 25 |
 | `apps/server/test/unit/auth/invite-claim-session-composition.test.ts` | 11 |
-| `apps/server/test/unit/auth/session-email.test.ts` | 6 |
+| `apps/server/test/unit/auth/session-email.test.ts` | 7 |
 | `apps/server/test/unit/auth/session-phone.test.ts` (from Firebase's claims to the proven number, MN4) | 6 |
 | `apps/server/test/unit/auth/session.middleware.test.ts` | 11 |
 | `apps/server/test/unit/auth/session-user.test.ts` (the session body's user row without `sessions_revoked_at`, SEC33) | 2 |
@@ -2261,7 +2261,7 @@ Files: `abandonment-predicate.ts`, `agent-compare.ts` (and `agent-compare/`), `a
 | `packages/domain/test/unit/agency/break-manager.test.ts` (with BE-12's `breakOverrun`: past the limit in whole seconds, never at or under it or under a second over, never without a limit; BE-13: the break menu drops an icon the contract does not list) | 34 |
 | `packages/domain/test/unit/agency/context-facts.test.ts` (BE-6: money and dates, a table of real values each way; AS19: numbers, phone numbers and yes / no, and the types held equal to the contract's) | 169 |
 | `packages/domain/test/unit/agency/context-hero.test.ts` (with AS19's `facts`: the name role then the facts' columns, `hero` not read, the old rule unchanged without them; with no name role the name guess's column (S1), from the row or else from `hero` (R1), never a fact's; the cap the name and four facts (R2); `facts: []` and no name is the guessed name alone (S2); a column merely like a name (`Customer ID`, `Client`) never the name) | 22 |
-| `packages/domain/test/unit/agency/customer-search-number.test.ts` | 48 |
+| `packages/domain/test/unit/agency/customer-search-number.test.ts` | 67 |
 | `packages/domain/test/unit/agency/dnc-search.test.ts` | 7 |
 | `packages/domain/test/unit/agency/fact-fields.test.ts` (AS19: the allowed keys with and without `facts`, the default key and name, unique names, the editor's pre-fill in the old card's order, the braces' reading and the script's pieces) | 30 |
 | `packages/domain/test/unit/agency/fact-rules.test.ts` (AS19 S5: every case of `packages/contracts/fixtures/agent/fact-rules.json`, the table the Dart port also passes but for the editor's and AS20's tables: the phone rule in full and masked, `scriptPieces`, `scriptPlaceholdersFor`, the name and place guess and `customerNameFrom` / `customerPlaceFrom`, `configuredHeroNames` / `heroColumnsFor` with facts, the value parse per type, `chosenFactTiles`, `uniqueFactLabels`, `legacyFactFields`; the guess never picks a phone-typed column; AS20: `more_detail_tiles` and `looks_like_phone`, the latter with spreadsheet, labelled, doubled, `00`, STD and full-width numbers and a remark that stays text) | 219 |
