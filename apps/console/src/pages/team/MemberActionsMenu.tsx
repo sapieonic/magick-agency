@@ -13,6 +13,7 @@ import { CHANGE_ROLES, getRoleColor, getRoleDescription } from './teamRoles';
 import { invitationIsResendable } from './teamInvites';
 import { ACCESS_REFUSAL_WORDS } from './accountAccess';
 import { errorCode } from '../../utils/agencyErrors';
+import { isPaused } from '../../utils/pausedMember';
 import styles from './TeamPage.module.css';
 
 /** How a member is named in a sentence about them: their name, else their address or number's ending. */
@@ -23,11 +24,6 @@ export function memberName(member: TenantMember): string {
 /** Somebody with no email address: an agent, and nothing else (docs/mobile-number-sign-in.md MN3). */
 export function isPhoneOnly(member: TenantMember): boolean {
   return member.user.email === null;
-}
-
-/** A seat nobody has signed in to for long enough that it was paused (MN12). */
-export function isPaused(member: TenantMember): boolean {
-  return member.membership.status === 'inactive' && Boolean(member.membership.paused_at);
 }
 
 /** The thrown error's own message, or a fallback when it carries none. */

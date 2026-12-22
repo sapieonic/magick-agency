@@ -6,6 +6,7 @@ import { useTeam } from './useTeam';
 import { useNavGate } from './useNavGate';
 import { assignAgent, listCampaignAgents, unassignAgent } from '../api/agency';
 import { hasPermission } from '../utils/permissions';
+import { isPaused } from '../utils/pausedMember';
 import { agencyPersonaLabel } from '../utils/agencyPersona';
 import { passesGate, settingsEntry } from '../utils/consoleNav';
 import { joinAnd } from '../utils/agencyCampaignConfigForm';
@@ -24,7 +25,8 @@ import type { Role } from '../types/auth';
  * `agencyPersonaLabel`) is shown beside each name. Only active memberships of this account (or of
  * the whole organisation) are offered: someone who belongs to another account only would be
  * staffed somewhere they cannot work. Anyone already assigned here is listed whatever their
- * membership, so a tick that the server holds can always be taken off.
+ * membership (a paused person too, marked so), so a tick that the server holds can always be taken
+ * off.
  *
  * ── Staffing is applied, not edited ─────────────────────────────────────────
  * The step only holds ticks. {@link UseCampaignStaffing.applyStaffing} reads what the server
@@ -48,6 +50,8 @@ export interface StaffingAgent {
   notSignedIn: boolean;
   /** Assigned here but not among this account's people (another account's member, or removed). */
   inTeam: boolean;
+  /** Assigned here, and their access is paused (docs/mobile-number-sign-in.md MN12). */
+  paused?: true;
 }
 
 export interface StaffingFailure {
@@ -86,10 +90,8 @@ function messageOf(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
 }
 
-/** Whether a membership makes someone pickable on `accountId`'s campaigns. */
-function canTakeCalls(member: TenantMember, accountId: string | null): boolean {
-  const { membership } = member;
-  if (membership.status !== 'active') return false;
+/** Whether a membership reaches `accountId`'s campaigns with a role that may take calls. */
+function mayWorkHere({ membership }: TenantMember, accountId: string | null): boolean {
   if (membership.account_id !== null && membership.account_id !== accountId) return false;
   return hasPermission(membership.role, 'agency.station.connect');
 }
@@ -131,11 +133,13 @@ export function staffingAgentsOf(
     (a, b) => Number(b.membership.account_id === accountId) - Number(a.membership.account_id === accountId),
   );
   for (const member of ordered) {
-    if (!canTakeCalls(member, accountId) || byId.has(member.user.id)) continue;
+    if (member.membership.status !== 'active' || !mayWorkHere(member, accountId) || byId.has(member.user.id)) continue;
     byId.set(member.user.id, fromMember(member));
   }
   for (const agent of assigned) {
-    if (!byId.has(agent.user_id)) byId.set(agent.user_id, fromAssignment(agent));
+    if (byId.has(agent.user_id)) continue;
+    const paused = ordered.find((m) => m.user.id === agent.user_id && isPaused(m) && mayWorkHere(m, accountId));
+    byId.set(agent.user_id, paused ? { ...fromMember(paused), paused: true } : fromAssignment(agent));
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, 'en-IN', { sensitivity: 'base' }));
 }
@@ -158,7 +162,7 @@ export function staffingFailureMessage(result: StaffingApplyResult): string | nu
  */
 export function useCampaignStaffing(campaignId: string | null, enabled = true): UseCampaignStaffing {
   const { tenantId, accountId } = useTenant();
-  const team = useTeam({ enabled });
+  const team = useTeam({ enabled, includePaused: true });
   const navInput = useNavGate();
 
   const fetchAssigned = useCallback(

@@ -16,10 +16,11 @@ const mocks = vi.hoisted(() => ({
   resendInvite: vi.fn(),
   updateUserRole: vi.fn(),
   tenant: {} as Record<string, unknown>,
+  denied: [] as string[],
 }));
 
 vi.mock('../../hooks/useTeam', () => ({ useTeam: mocks.useTeam }));
-vi.mock('../../hooks/usePermission', () => ({ usePermission: () => true }));
+vi.mock('../../hooks/usePermission', () => ({ usePermission: (p: string) => !mocks.denied.includes(p) }));
 vi.mock('../../hooks/useAccounts', () => ({ useAccounts: () => ({ accounts: [] }) }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: () => mocks.tenant }));
 vi.mock('../../api/users', () => ({ resumeMember: mocks.resumeMember, updateUserRole: mocks.updateUserRole }));
@@ -60,6 +61,7 @@ const openMenu = (name: string) => fireEvent.click(within(row(name)).getByRole('
 const menuItems = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
 
 beforeEach(() => {
+  mocks.denied = [];
   mocks.tenant = { tenantId: 't-1', accountId: 'a-1', role: 'tenant_admin', organisationRole: 'tenant_admin', accounts: [] };
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -106,7 +108,9 @@ describe('a paused person (MN12, MN13)', () => {
     show([SUNITA]);
     turnOn();
     const dialog = screen.getByRole('dialog');
-    expect(dialog.textContent).toContain('Is +91 98123 00777 still their number?');
+    expect(dialog.textContent).toContain(
+      'Sunita Rao’s access is paused. Check that +91 98123 00777 is still theirs before you turn it back on.',
+    );
     expect(mocks.resumeMember).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Yes, turn it on' }));
     await waitFor(() => expect(mocks.resumeMember).toHaveBeenCalledWith('t-1', 'sunita', undefined));
@@ -137,6 +141,24 @@ describe('a paused person (MN12, MN13)', () => {
     show([member('gone', { display_name: 'Gone Person' }, PAUSED)]);
     expect(screen.queryByRole('button', { name: /Turn access back on/ })).toBeNull();
     expect(row('Gone Person').textContent).toContain('This mobile number is no longer theirs.');
+  });
+
+  it('is not said to have lost the number to somebody who is not sent numbers (MN11)', () => {
+    mocks.denied = ['user.invite'];
+    show([member('sunita', { display_name: 'Sunita Rao' }, PAUSED), member('ravi', { display_name: 'Ravi Kumar' })]);
+    expect(within(row('Sunita Rao')).getByText('Paused')).toBeTruthy();
+    expect(within(row('Ravi Kumar')).getByText('Joined')).toBeTruthy();
+    expect(screen.queryByText(/no longer theirs/)).toBeNull();
+  });
+});
+
+describe('an invitation whose number went to somebody else (MN14)', () => {
+  it('has no new link, and says to remove them and invite them again', () => {
+    show([member('gone', { display_name: 'Gone Person' }, { invite_state: 'pending' })]);
+    expect(within(row('Gone Person')).getByText('This mobile number is no longer theirs. Remove them and invite them again.')).toBeTruthy();
+    openMenu('Gone Person');
+    expect(menuItems()).toContain('Remove');
+    expect(menuItems()).not.toContain('New invitation link');
   });
 });
 

@@ -9,8 +9,9 @@ import { apiFetch } from './client';
 /**
  * Backend returns flat membership objects with nested user. Reshape to { membership, user }.
  *
- * `includePaused` is for the Team page alone (docs/mobile-number-sign-in.md MN12): every other list
- * picks people to work with, and a paused person cannot sign in.
+ * `includePaused` is for the Team page and for lists that name people already chosen (campaign
+ * staffing, who added a DNC number; docs/mobile-number-sign-in.md MN12). A list that picks people to
+ * work with leaves it out: a paused person cannot sign in.
  */
 export async function listTenantMembers(
   tenantId: string,

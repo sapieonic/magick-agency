@@ -13,7 +13,7 @@ import type { TenantMember } from '../types/team';
  * spinner for the first load only, rather than blanking the table on every reload.
  *
  * `enabled` false: nothing is read (a reader who may not see the team).
- * `includePaused`: the Team page alone, see `listTenantMembers`.
+ * `includePaused`: paused people too, see `listTenantMembers`.
  */
 export function useTeam(
   { enabled = true, includePaused = false }: { enabled?: boolean; includePaused?: boolean } = {},

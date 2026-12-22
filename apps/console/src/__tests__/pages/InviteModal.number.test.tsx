@@ -31,6 +31,7 @@ vi.mock('../../contexts/FeatureFlagsContext', () => ({
   useFeatureFlags: () => ({ isEnabled: () => mocks.dialerOn, status: 'ready' }),
 }));
 
+import { ApiError } from '../../api/client';
 import { InviteModal } from '../../pages/team/InviteModal';
 import { SEVERAL_ACCOUNTS } from '../../pages/team/inviteScope';
 
@@ -139,7 +140,7 @@ describe('the form', () => {
     expect(screen.getByText('They will sign in with +971 50 123 4567.')).toBeTruthy();
   });
 
-  it.each(PHONE_INVITE_ERROR_CODES)('puts the refusal %s in words, and keeps what was typed', async (code) => {
+  it.each(PHONE_INVITE_ERROR_CODES.filter((code: string) => code !== 'phone_already_member'))('puts the refusal %s in words, and keeps what was typed', async (code) => {
     mocks.inviteUser.mockRejectedValue(Object.assign(new Error('server words'), { details: { code } }));
     fill();
     fireEvent.click(create());
@@ -150,11 +151,13 @@ describe('the form', () => {
     await waitFor(() => expect(document.activeElement).toBe(contact()));
   });
 
-  it('shows the server’s own words for anything else', async () => {
-    mocks.inviteUser.mockRejectedValue(new Error('User already has a membership in this context'));
+  it('shows the server’s own words for a number already on the team, which say who has it', async () => {
+    const message = 'This number is already on your team, as Ravi. To send a new link, open their menu on the Team page and choose New invitation link.';
+    mocks.inviteUser.mockRejectedValue(new ApiError(409, { error: 'Conflict', code: 'phone_already_member', message }));
     fill();
     fireEvent.click(create());
-    expect((await screen.findByRole('alert')).textContent).toBe('User already has a membership in this context');
+    expect((await screen.findByRole('alert')).textContent).toBe(message);
+    expect(contact().value).toBe('98765 44821');
   });
 });
 

@@ -18,12 +18,13 @@ import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { PageDescription } from '../../components/common';
 import { getRoleLevel } from '../../utils/permissions';
+import { isPaused } from '../../utils/pausedMember';
 import type { TenantMember } from '../../types/team';
 import { getRoleColor, getRoleLabel } from './teamRoles';
 import { InviteModal } from './InviteModal';
 import { ResendInviteModal } from './ResendInviteModal';
 import { MemberAccessModal } from './MemberAccessModal';
-import { MemberActionsMenu, errorMessage, isPaused, memberName } from './MemberActionsMenu';
+import { MemberActionsMenu, errorMessage, memberName } from './MemberActionsMenu';
 import { phoneRefusal } from './phoneInvite';
 import styles from './TeamPage.module.css';
 
@@ -112,18 +113,25 @@ function InviteStateBadge({ member }: { member: TenantMember }) {
   );
 }
 
+/** What to do about a number that was given up (MN14): there is no way back. */
+function ReleasedNote() {
+  return <span className={styles.pausedNote}>This mobile number is no longer theirs. Remove them and invite them again.</span>;
+}
+
 /**
  * The Invite cell of a paused person (docs/mobile-number-sign-in.md MN12, MN13): the word, and the
- * way back beside it, since this is why somebody opens the page for them. A number that was given up
- * (MN14) has no way back, so the cell says what to do instead.
+ * way back beside it, since this is why somebody opens the page for them.
  */
-function PausedCell({ member, onResume }: { member: TenantMember; onResume: (() => void) | null }) {
+function PausedCell({ member, released, onResume }: {
+  member: TenantMember;
+  /** See `numberReleased`. */
+  released: boolean;
+  onResume: (() => void) | null;
+}) {
   return (
     <div className={styles.pausedCell}>
       <span className={`${styles.roleBadge} ${styles.pausedBadge}`}>Paused</span>
-      {personSignIn(member.user) === null ? (
-        <span className={styles.pausedNote}>This mobile number is no longer theirs. Remove them and invite them again.</span>
-      ) : onResume && (
+      {released ? <ReleasedNote /> : onResume && (
         <button type="button" className={styles.linkButton} onClick={onResume}>
           Turn access back on<span className="sr-only"> for {memberName(member)}</span>
         </button>
@@ -167,13 +175,12 @@ export function signOutOutsideReach(who: string): string {
 
 /**
  * Asked before a paused person's access comes back (MN13): an unused number is given to a new
- * customer after some months, who would then sign in as this person.
+ * customer after some months, who would then sign in as this person. It gives no reason for the
+ * pause, because there are several (MN6, MN12, MN14).
  */
 export function resumeQuestion(member: TenantMember): string {
-  const number = personSignIn(member.user);
-  return `${memberName(member)} has not signed in for a long time, so their access was paused. `
-    + `Phone companies give an unused number to somebody else. Is ${number} still their number? `
-    + 'If not, remove them and invite their new number.';
+  return `${memberName(member)}’s access is paused. Check that ${personSignIn(member.user)} is still theirs `
+    + 'before you turn it back on. If it is not, remove them and invite their new number.';
 }
 
 export default function TeamPage() {
@@ -187,6 +194,8 @@ export default function TeamPage() {
   const { members, loading, loaded, error, reload } = useTeam({ includePaused: true });
   const [search, setSearch] = useState('');
   const canInvite = usePermission('user.invite');
+  /** Nothing left to sign in with (MN14). Only somebody who may invite is sent the numbers (MN11). */
+  const numberReleased = (m: TenantMember) => canInvite && personSignIn(m.user) === null;
   const [showInvite, setShowInvite] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<TenantMember | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -445,10 +454,16 @@ export default function TeamPage() {
                       {isPaused(m) ? (
                         <PausedCell
                           member={m}
+                          released={numberReleased(m)}
                           onResume={canInvite && role && canManageRole(role, m.membership.role)
                             ? () => { setNotice(null); setConfirmResume(m); }
                             : null}
                         />
+                      ) : numberReleased(m) ? (
+                        <div className={styles.pausedCell}>
+                          <InviteStateBadge member={m} />
+                          <ReleasedNote />
+                        </div>
                       ) : <InviteStateBadge member={m} />}
                     </td>
                     <td>

@@ -17,8 +17,11 @@ export function looksLikeNumber(value: string): boolean {
   return /\d/.test(value) && /^[\d\s()+.-]+$/.test(value);
 }
 
-/** What to do about each refusal, in words (`PHONE_INVITE_ERROR_CODES`). */
-const PHONE_REFUSAL_WORDS: Record<PhoneInviteErrorCode, string> = {
+/**
+ * What to do about each refusal, in words (`PHONE_INVITE_ERROR_CODES`). Not `phone_already_member`:
+ * the server's own message is shown, because it says who has the number.
+ */
+const PHONE_REFUSAL_WORDS: Record<Exclude<PhoneInviteErrorCode, 'phone_already_member'>, string> = {
   phone_sign_in_off: 'Signing in with a mobile number is switched off now. Invite this person by email.',
   phone_agents_only: 'This number belongs to somebody who has another role here. A mobile number can be used by agents only, so invite them by email.',
   phone_country_not_allowed: 'We cannot send a code to numbers in this country. Use another number, or invite this person by email.',
@@ -29,7 +32,7 @@ const PHONE_REFUSAL_WORDS: Record<PhoneInviteErrorCode, string> = {
 /** The words for a phone refusal, or null for any other error. */
 export function phoneRefusal(err: unknown): string | null {
   const code = errorCode(err);
-  return code && code in PHONE_REFUSAL_WORDS ? PHONE_REFUSAL_WORDS[code as PhoneInviteErrorCode] : null;
+  return code && code in PHONE_REFUSAL_WORDS ? PHONE_REFUSAL_WORDS[code as keyof typeof PHONE_REFUSAL_WORDS] : null;
 }
 
 /** WhatsApp, open on a chat with this number and the message written; the supervisor sends it. */
