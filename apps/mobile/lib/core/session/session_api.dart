@@ -15,6 +15,15 @@ class InviteClaimRefused implements Exception {
   String toString() => 'InviteClaimRefused(${refusal.statusRaw})';
 }
 
+/// `POST /auth/session` refused with a code the app has a screen for (403).
+class SessionRefused implements Exception {
+  const SessionRefused(this.refusal);
+  final SessionRefusal refusal;
+
+  @override
+  String toString() => 'SessionRefused(${refusal.codeRaw})';
+}
+
 /// The calls that get the agent in: the version gate, the session, the
 /// account list, and the invite. Every response is decoded to `agency_wire`
 /// types here so the gate and the screens deal in values, not JSON.
@@ -44,12 +53,25 @@ class SessionApi {
   }
 
   /// `POST /auth/session`. The ID token is the credential (in the body), so
-  /// no bearer and no tenant scope. 403 `no_membership` / `email_unverified`
-  /// arrive as [ApiHttpError] with that `code`.
-  Future<SessionResponse> createSession(String idToken) async {
+  /// no bearer and no tenant scope. A 403 with a [SessionRefusalCode] is a
+  /// [SessionRefused]. [acceptInvitations] takes the invitations an
+  /// `invite_pending` refusal named (docs/mobile-number-sign-in.md MN6).
+  Future<SessionResponse> createSession(String idToken, {bool acceptInvitations = false}) async {
     const path = '/auth/session';
-    final body = await _api.post(path, body: SessionRequest(idToken: idToken).toJson(), scoped: false, authenticated: false);
-    return _decode(path, body, SessionResponse.fromJson);
+    try {
+      final body = await _api.post(
+        path,
+        body: SessionRequest(idToken: idToken, acceptInvitations: acceptInvitations).toJson(),
+        scoped: false,
+        authenticated: false,
+      );
+      return _decode<SessionResponse>(path, body, SessionResponse.fromJson);
+    } on ApiHttpError catch (e) {
+      if (e.status == 403 && SessionRefusalCode.fromWire(e.code) != SessionRefusalCode.unknown) {
+        throw SessionRefused(_decode(path, e.body, SessionRefusal.fromJson));
+      }
+      rethrow;
+    }
   }
 
   /// `GET /auth/me`: the session again, read to learn which workspaces are on

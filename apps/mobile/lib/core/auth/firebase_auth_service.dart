@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:google_sign_in/google_sign_in.dart';
 
 import '../api/api_error.dart';
@@ -9,6 +10,17 @@ import '../env.dart';
 import '../telemetry/log.dart';
 import 'auth_service.dart';
 import 'firebase_token_source.dart';
+
+/// Firebase's code, less two refusals to send an SMS that it tells apart only in the message: a
+/// country the project does not send to (reported as the provider being off), and a project with
+/// no billing (reported as an internal error).
+@visibleForTesting
+String authFailureCode(String code, String? message) {
+  final text = message?.toLowerCase() ?? '';
+  if (code == 'operation-not-allowed' && text.contains('region')) return AuthFailure.regionNotEnabled;
+  if (text.contains('billing_not_enabled')) return AuthFailure.smsUnavailable;
+  return code;
+}
 
 /// [AuthService] on Firebase Auth, with Google through `google_sign_in` 7
 /// (the system account sheet, then its ID token exchanged for a Firebase
@@ -42,10 +54,17 @@ class FirebaseAuthService implements AuthService {
     return AuthUser(
       uid: u.uid,
       email: u.email,
+      phoneNumber: u.phoneNumber,
       displayName: u.displayName,
       emailVerified: u.emailVerified,
       usesPassword: u.providerData.any((p) => p.providerId == 'password'),
     );
+  }
+
+  static AuthFailure _failure(String what, FirebaseAuthException e) {
+    final code = authFailureCode(e.code, e.message);
+    _log.warn('$what failed', {'code': code});
+    return AuthFailure(code, e.message);
   }
 
   /// Runs a Firebase call, turning its exceptions into [AuthFailure].
@@ -55,8 +74,7 @@ class FirebaseAuthService implements AuthService {
     } on AuthFailure {
       rethrow;
     } on FirebaseAuthException catch (e) {
-      _log.warn('$what failed', {'code': e.code});
-      throw AuthFailure(e.code, e.message);
+      throw _failure(what, e);
     } on GoogleSignInException catch (e) {
       _log.warn('$what failed', {'google': e.code.name});
       throw AuthFailure(
@@ -117,6 +135,57 @@ class FirebaseAuthService implements AuthService {
         final idToken = account.authentication.idToken;
         if (idToken == null) throw const AuthFailure('google-no-token');
         final cred = await _auth.signInWithCredential(GoogleAuthProvider.credential(idToken: idToken));
+        return _map(cred.user)!;
+      });
+
+  /// How long Android waits to read the SMS by itself. The code can be typed at any time.
+  static const smsAutoReadTimeout = Duration(seconds: 60);
+
+  @override
+  Stream<PhoneAuthEvent> verifyPhone(String e164, {int? resendToken}) {
+    late final StreamController<PhoneAuthEvent> events;
+    void add(PhoneAuthEvent event) {
+      if (!events.isClosed) events.add(event);
+    }
+
+    void fail(AuthFailure failure) {
+      if (events.isClosed) return;
+      events.addError(failure);
+      unawaited(events.close());
+    }
+
+    events = StreamController<PhoneAuthEvent>(
+      onListen: () => unawaited(
+        _guard(
+          'Sending a code',
+          () => _auth.verifyPhoneNumber(
+            phoneNumber: e164,
+            forceResendingToken: resendToken,
+            timeout: smsAutoReadTimeout,
+            codeSent: (id, token) => add(PhoneCodeSentEvent(PhoneCode(verificationId: id, resendToken: token))),
+            verificationCompleted: (credential) {
+              add(PhoneVerifiedEvent(AutomaticProof(credential), smsCode: credential.smsCode));
+              unawaited(events.close());
+            },
+            verificationFailed: (e) => fail(_failure('Sending a code', e)),
+            // Android stopped waiting to read the SMS; the person types it.
+            codeAutoRetrievalTimeout: (_) {},
+          ),
+        ).then<void>((_) {}, onError: (Object e) => fail(e as AuthFailure)),
+      ),
+      onCancel: () => unawaited(events.close()),
+    );
+    return events.stream;
+  }
+
+  @override
+  Future<AuthUser> signInWithPhone(PhoneProof proof) => _guard('Mobile number sign-in', () async {
+        final credential = switch (proof) {
+          TypedCodeProof(:final verificationId, :final smsCode) =>
+            PhoneAuthProvider.credential(verificationId: verificationId, smsCode: smsCode),
+          AutomaticProof(:final credential) => credential as PhoneAuthCredential,
+        };
+        final cred = await _auth.signInWithCredential(credential);
         return _map(cred.user)!;
       });
 

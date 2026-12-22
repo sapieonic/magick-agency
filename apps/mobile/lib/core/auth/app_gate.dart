@@ -10,6 +10,7 @@ import '../access/tenant_access.dart' show TenantAccessSync, tenantAccessSyncPro
 import '../api/api_client.dart';
 import '../api/api_error.dart';
 import '../session/account_choice.dart';
+import '../session/client_config.dart';
 import '../session/session_api.dart';
 import '../session/session_store.dart';
 import '../station/station_signals.dart';
@@ -59,16 +60,21 @@ final class GateUpdateRequired extends AppGate {
 
 @immutable
 final class GateSignedOut extends AppGate {
-  const GateSignedOut({this.notice});
+  const GateSignedOut({this.notice, this.codeWaiting = false});
 
   /// Why the agent was signed out when it was not their choice
   /// ("Your sign-in has expired…"); the sign-in screen shows it.
   final String? notice;
 
+  /// At start-up: the app was stopped while a sign-in code was on its way, so it opens where the
+  /// code is typed ([SessionStore.readPhoneCode]).
+  final bool codeWaiting;
+
   @override
-  bool operator ==(Object other) => other is GateSignedOut && other.notice == notice;
+  bool operator ==(Object other) =>
+      other is GateSignedOut && other.notice == notice && other.codeWaiting == codeWaiting;
   @override
-  int get hashCode => Object.hash(GateSignedOut, notice);
+  int get hashCode => Object.hash(GateSignedOut, notice, codeWaiting);
 }
 
 /// Signed in to Firebase with an address that is not verified yet.
@@ -86,13 +92,58 @@ final class GateEmailUnverified extends AppGate {
 /// Firebase knows the person, the agency does not (`403 no_membership`).
 @immutable
 final class GateNoMembership extends AppGate {
-  const GateNoMembership({required this.email});
+  const GateNoMembership({required this.email, this.phone});
   final String? email;
 
+  /// The mobile number they signed in with (E.164), when it was one.
+  final String? phone;
+
   @override
-  bool operator ==(Object other) => other is GateNoMembership && other.email == email;
+  bool operator ==(Object other) => other is GateNoMembership && other.email == email && other.phone == phone;
   @override
-  int get hashCode => Object.hash(GateNoMembership, email);
+  int get hashCode => Object.hash(GateNoMembership, email, phone);
+}
+
+/// The mobile number just proved has open invitations, and the person has not said yes to them
+/// (`403 invite_pending`, docs/mobile-number-sign-in.md MN6).
+@immutable
+final class GateInvitePending extends AppGate {
+  const GateInvitePending({required this.phone, required this.invitations});
+  final String? phone;
+  final List<PendingPhoneInvitation> invitations;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GateInvitePending &&
+      other.phone == phone &&
+      const ListEquality<PendingPhoneInvitation>().equals(other.invitations, invitations);
+  @override
+  int get hashCode => Object.hash(GateInvitePending, phone, Object.hashAll(invitations));
+}
+
+/// The number was invited, but no invitation to it is still open (`403 invite_expired`, MN6).
+@immutable
+final class GateInviteExpired extends AppGate {
+  const GateInviteExpired({required this.phone});
+  final String? phone;
+
+  @override
+  bool operator ==(Object other) => other is GateInviteExpired && other.phone == phone;
+  @override
+  int get hashCode => Object.hash(GateInviteExpired, phone);
+}
+
+/// Signed in, but the number was not used for a long time, so every seat is paused until a
+/// supervisor turns it back on (`access_paused`, MN12).
+@immutable
+final class GateAccessPaused extends AppGate {
+  const GateAccessPaused({required this.phone});
+  final String? phone;
+
+  @override
+  bool operator ==(Object other) => other is GateAccessPaused && other.phone == phone;
+  @override
+  int get hashCode => Object.hash(GateAccessPaused, phone);
 }
 
 /// Signed in, but more than one account and none chosen yet ([choices]), or
@@ -115,6 +166,7 @@ final class GateReady extends AppGate {
     required this.userId,
     required this.displayName,
     required this.email,
+    this.phone,
     required this.tenantId,
     required this.accountId,
     required this.accountName,
@@ -125,6 +177,10 @@ final class GateReady extends AppGate {
   final String userId;
   final String displayName;
   final String? email;
+
+  /// The mobile number they sign in with (E.164); null for a person who signs in by email. In
+  /// full only on their own screens, never in a log or telemetry (MN11).
+  final String? phone;
   final String tenantId;
   final String accountId;
   final String accountName;
@@ -142,6 +198,7 @@ final class GateReady extends AppGate {
       other.userId == userId &&
       other.displayName == displayName &&
       other.email == email &&
+      other.phone == phone &&
       other.tenantId == tenantId &&
       other.accountId == accountId &&
       other.accountName == accountName &&
@@ -149,7 +206,8 @@ final class GateReady extends AppGate {
       const ListEquality<AccountChoice>().equals(other.accounts, accounts);
 
   @override
-  int get hashCode => Object.hash(userId, displayName, email, tenantId, accountId, accountName, tenantName, accounts.length);
+  int get hashCode =>
+      Object.hash(userId, displayName, email, phone, tenantId, accountId, accountName, tenantName, accounts.length);
 }
 
 /// How an invited agent gets a Firebase credential on the invite page.
@@ -173,6 +231,12 @@ final class InviteSignInPassword extends InviteCredentialRequest {
   const InviteSignInPassword(this.email, this.password);
   final String email;
   final String password;
+}
+
+/// The invited mobile number, proved with a code.
+final class InviteViaPhone extends InviteCredentialRequest {
+  const InviteViaPhone(this.proof);
+  final PhoneProof proof;
 }
 
 /// Shown on the sign-in screen after the server stopped accepting the sign-in.
@@ -286,7 +350,17 @@ class AppGateNotifier extends Notifier<AppGate> {
     }
     // An invite claim or a button press got there first.
     if (run != _run || _holdingInvite) return;
-    await _resolve(user, interactive: false);
+    if (user != null) return _resolve(user, interactive: false);
+    final codeWaiting = await _store.readPhoneCode() != null;
+    if (!_current(run) || _holdingInvite) return;
+    _signedOut(codeWaiting: codeWaiting);
+  }
+
+  /// Nobody is signed in. Every way here forgets the numbers searched (as [_signOutNow] does).
+  void _signedOut({String? notice, bool codeWaiting = false}) {
+    _forget();
+    state = GateSignedOut(notice: notice, codeWaiting: codeWaiting);
+    unawaited(_store.clearRecentSearches());
   }
 
   /// `GET /client-config`: the update gate, or null. Never throws: a server
@@ -294,9 +368,9 @@ class AppGateNotifier extends Notifier<AppGate> {
   Future<GateUpdateRequired?> _checkVersion() async {
     try {
       final identity = ref.read(clientIdentityProvider);
+      final config = (await ref.read(clientConfigProvider.notifier).read()).mobile;
       // A version that could not be read is not judged: start, never block.
       if (!identity.versionKnown) return null;
-      final config = (await _api.clientConfig()).mobile;
       if (!config.mustUpdate(identity.version)) return null;
       _log.warn('This build is below the supported minimum', {'min': config.minSupported, 'have': identity.version});
       final urls = config.storeUrls;
@@ -315,45 +389,46 @@ class AppGateNotifier extends Notifier<AppGate> {
   /// From a Firebase user to a gate state. [interactive] calls come from a
   /// button: their network failures go back to the screen (which shows them
   /// beside the button); start-up and listener calls retry on their own.
-  Future<void> _resolve(AuthUser? user, {required bool interactive, bool forceRefresh = false}) async {
+  Future<void> _resolve(
+    AuthUser? user, {
+    required bool interactive,
+    bool forceRefresh = false,
+    bool acceptInvitations = false,
+  }) async {
     final run = ++_run;
     _retryTimer?.cancel();
-    if (user == null) {
-      _forget();
-      state = const GateSignedOut();
-      // Every way to the sign-in screen forgets the numbers searched (as _signOutNow does).
-      unawaited(_store.clearRecentSearches());
-      return;
-    }
+    if (user == null) return _signedOut();
     _uid = user.uid;
     try {
       final token = await _auth.idToken(forceRefresh: forceRefresh);
       if (!_current(run)) return;
       if (token == null) throw const ApiUnauthorized();
-      final session = await _api.createSession(token);
+      final session = await _api.createSession(token, acceptInvitations: acceptInvitations);
       if (!_current(run)) return;
       await _adopt(session, run);
       _retries = 0;
-    } on ApiHttpError catch (e) {
+    } on SessionRefused catch (e) {
       if (!_current(run)) return;
-      final refusal = e.status == 403 ? SessionRefusalCode.fromWire(e.code) : null;
-      switch (refusal) {
-        case SessionRefusalCode.noMembership:
+      switch (e.refusal.code) {
+        case SessionRefusalCode.noMembership || SessionRefusalCode.unknown:
           _log.info('Signed in without a membership');
-          state = GateNoMembership(email: user.email);
+          state = GateNoMembership(email: user.email, phone: user.phoneNumber);
         case SessionRefusalCode.emailUnverified:
           state = GateEmailUnverified(email: user.email ?? '');
           unawaited(_sendVerificationOnce(user));
-        default:
-          if (interactive) rethrow;
-          if (e.isServerError) {
-            _retryLater(e);
-          } else {
-            _log.warn('Session refused', {'status': e.status, 'code': e.code});
-            _forget();
-            state = GateSignedOut(notice: e.userMessage);
-            unawaited(_store.clearRecentSearches());
-          }
+        case SessionRefusalCode.invitePending:
+          state = GateInvitePending(phone: user.phoneNumber, invitations: e.refusal.invitations);
+        case SessionRefusalCode.inviteExpired:
+          state = GateInviteExpired(phone: user.phoneNumber);
+      }
+    } on ApiHttpError catch (e) {
+      if (!_current(run)) return;
+      if (interactive) rethrow;
+      if (e.isServerError) {
+        _retryLater(e);
+      } else {
+        _log.warn('Session refused', {'status': e.status, 'code': e.code});
+        _signedOut(notice: e.userMessage);
       }
     } on ApiUnauthorized catch (e) {
       if (!_current(run)) return;
@@ -387,6 +462,12 @@ class AppGateNotifier extends Notifier<AppGate> {
     // A session read still out is older than this session and must not land over it.
     _accessSync.reset();
     _access.adopt(session.access);
+    if (session.accessPaused) {
+      _scope.clear();
+      _access.enter(null);
+      state = GateAccessPaused(phone: session.user.phoneE164);
+      return;
+    }
     final choices = await _loadChoices(session);
     if (!_current(run)) return;
     final last = await _store.readLastAccount();
@@ -443,11 +524,11 @@ class AppGateNotifier extends Notifier<AppGate> {
     await _store.writeLastAccount(LastAccount(tenantId: choice.tenantId, accountId: choice.accountId));
     if (!_current(run)) return;
     final user = session.user;
-    final name = user.displayName?.trim() ?? '';
     state = GateReady(
       userId: user.id,
-      displayName: name.isEmpty ? user.email : name,
+      displayName: personLabel(displayName: user.displayName, email: user.email, phoneE164: user.phoneE164) ?? '',
       email: user.email,
+      phone: user.phoneE164,
       tenantId: choice.tenantId,
       accountId: choice.accountId,
       accountName: choice.accountName,
@@ -505,6 +586,23 @@ class AppGateNotifier extends Notifier<AppGate> {
     final user = await _manual(_auth.signInWithGoogle);
     await _resolve(user, interactive: true);
   }
+
+  /// Signs in with a proved mobile number. Throws [AuthFailure] when the code is refused. The proof
+  /// works once, so when the server cannot be reached the splash retries by itself: the agent is
+  /// never sent back for another code.
+  Future<void> signInWithPhone(PhoneProof proof) async {
+    final user = await _manual(() => _auth.signInWithPhone(proof));
+    unawaited(_store.clearPhoneCode());
+    await _resolve(user, interactive: false);
+  }
+
+  /// Accept on [GateInvitePending]: takes every open invitation to the number (MN6). Throws
+  /// [ApiError] when the server could not be reached.
+  Future<void> acceptInvitations() => _resolve(_auth.currentUser, interactive: true, acceptInvitations: true);
+
+  /// "Check again" on a screen that waits for a supervisor. The sign-in stands, so it costs no
+  /// new code. Throws [ApiError] when the server could not be reached.
+  Future<void> checkAgain() => _resolve(_auth.currentUser, interactive: true);
 
   Future<void> sendPasswordReset(String email) => _auth.sendPasswordReset(email);
 
@@ -676,7 +774,7 @@ class AppGateNotifier extends Notifier<AppGate> {
       _forget();
       state = GateSignedOut(notice: notice);
       // The next person on this phone sees neither the account nor the numbers searched.
-      await Future.wait([store.clearLastAccount(), store.clearRecentSearches()]);
+      await Future.wait([store.clearLastAccount(), store.clearRecentSearches(), store.clearPhoneCode()]);
       try {
         await auth.signOut();
       } on AuthFailure catch (e) {
@@ -734,6 +832,7 @@ class AppGateNotifier extends Notifier<AppGate> {
         InviteViaGoogle() => _auth.signInWithGoogle(),
         InviteCreatePassword(:final email, :final password) => _auth.createPasswordAccount(email, password),
         InviteSignInPassword(:final email, :final password) => _auth.signInWithEmail(email, password),
+        InviteViaPhone(:final proof) => _auth.signInWithPhone(proof),
       };
     } catch (_) {
       // Nothing was established, so nothing to hold, unless an earlier
@@ -753,6 +852,7 @@ class AppGateNotifier extends Notifier<AppGate> {
     if (user == null || idToken == null) throw const ApiUnauthorized();
     final session = await _api.claimInvite(token, idToken);
     if (!ref.mounted) return;
+    unawaited(_store.clearPhoneCode());
     _holdingInvite = false;
     final run = ++_run;
     _uid = user.uid;

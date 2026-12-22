@@ -22,7 +22,8 @@ String withArticle(String label) => '${RegExp('^[AEIOUaeiou]').hasMatch(label) ?
 /// Compared trimmed and case-insensitively, and nothing more: the server
 /// matches the exact string, so Gmail's dot and `+tag` equivalences are NOT
 /// normalised away here.
-bool sameAddress(String? a, String b) => a != null && a.trim().toLowerCase() == b.trim().toLowerCase();
+bool sameAddress(String? a, String? b) =>
+    a != null && b != null && a.trim().toLowerCase() == b.trim().toLowerCase();
 
 /// How a password being created is doing, while it is typed.
 @immutable

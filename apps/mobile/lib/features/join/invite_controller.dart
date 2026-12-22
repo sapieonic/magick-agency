@@ -10,6 +10,7 @@ import '../../core/auth/auth_copy.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/session/session_api.dart';
 import '../../core/telemetry/log.dart';
+import '../auth/phone_copy.dart';
 import 'invite_copy.dart';
 
 /// What the invite page is showing.
@@ -34,7 +35,7 @@ enum InvitePhase {
 
 /// The button whose work is in flight, so it shows progress and nothing
 /// double-fires.
-enum InviteBusy { none, google, create, signIn, confirm, decline }
+enum InviteBusy { none, google, create, signIn, confirm, decline, claim }
 
 @immutable
 class InviteState {
@@ -52,6 +53,7 @@ class InviteState {
     this.mismatch = false,
     this.addressRequired = false,
     this.addressRequiredSignedInAs,
+    this.phoneProved = false,
   });
 
   final InvitePhase phase;
@@ -80,6 +82,10 @@ class InviteState {
   final bool addressRequired;
   final String? addressRequiredSignedInAs;
 
+  /// The invited number is proved and only the claim did not get through: it can be sent again
+  /// without another code.
+  final bool phoneProved;
+
   InviteState copyWith({
     InvitePhase? phase,
     AgencyInvite? invite,
@@ -94,6 +100,7 @@ class InviteState {
     String? Function()? mismatchEmail,
     bool? addressRequired,
     String? Function()? addressRequiredSignedInAs,
+    bool? phoneProved,
   }) =>
       InviteState(
         phase: phase ?? this.phase,
@@ -110,6 +117,7 @@ class InviteState {
         addressRequired: addressRequired ?? this.addressRequired,
         addressRequiredSignedInAs:
             addressRequiredSignedInAs == null ? this.addressRequiredSignedInAs : addressRequiredSignedInAs(),
+        phoneProved: phoneProved ?? this.phoneProved,
       );
 
   @override
@@ -127,17 +135,19 @@ class InviteState {
       other.mismatch == mismatch &&
       other.mismatchEmail == mismatchEmail &&
       other.addressRequired == addressRequired &&
-      other.addressRequiredSignedInAs == addressRequiredSignedInAs;
+      other.addressRequiredSignedInAs == addressRequiredSignedInAs &&
+      other.phoneProved == phoneProved;
 
   @override
   int get hashCode => Object.hash(phase, invite, status, unreachableMessage, showPassword, existingPassword, busy, error,
-      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs);
+      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs, phoneProved);
 }
 
 /// The invite page's state machine, keyed by the token in the link.
 ///
 /// Lookup (`GET /invites/:token`) → a credential (Google or a password at the
-/// invited address, held by the gate so no session is made from it) → the
+/// invited address, or a code sent to the invited mobile number; held by the
+/// gate so no session is made from it) → the
 /// claim (`POST /invites/:token/claim`) → the gate signs in. Leaving the page
 /// with an unclaimed credential drops it.
 class InviteController extends Notifier<InviteState> {
@@ -246,14 +256,59 @@ class InviteController extends Notifier<InviteState> {
         showPassword: true,
       );
 
+  /// The invited number's proof (docs/mobile-number-sign-in.md MN5): `PhoneSteps.onProof`. Throws
+  /// [AuthFailure] when the code is refused. Null when the page moved on; else why another number
+  /// must be proved, the invitation still being open.
+  Future<String?> submitPhone(PhoneProof proof) async {
+    final invite = state.invite;
+    if (invite == null) return null;
+    final user = await _gate.establishInviteCredential(InviteViaPhone(proof));
+    if (!ref.mounted) return null;
+    return _claimWithPhone(invite, provedNumber: user.phoneNumber);
+  }
+
+  /// Sends the claim again with the number already proved.
+  Future<void> retryClaim() async {
+    final invite = state.invite;
+    if (invite == null || !state.phoneProved || state.busy != InviteBusy.none) return;
+    state = state.copyWith(busy: InviteBusy.claim, error: () => null);
+    final again = await _claimWithPhone(invite);
+    if (again != null && ref.mounted) {
+      state = state.copyWith(busy: InviteBusy.none, phoneProved: false, error: () => again);
+    }
+  }
+
+  Future<String?> _claimWithPhone(AgencyInvite invite, {String? provedNumber}) async {
+    try {
+      await _claim(invite);
+    } on InviteClaimRefused catch (e) {
+      if (!e.refusal.invitationStillUsable) {
+        _fail(e);
+        return null;
+      }
+      await _gate.abandonInvite();
+      final sameEnding =
+          e.refusal.status == InviteStatus.phoneRequired &&
+          provedNumber != null &&
+          signInNumberLast4(provedNumber) == invite.phoneLast4;
+      if (sameEnding) return PhoneCopy.sameEndingOtherNumber;
+      return e.refusal.message.isEmpty ? PhoneCopy.otherEnding(invite.phoneLast4 ?? '') : e.refusal.message;
+    } catch (e) {
+      if (ref.mounted) state = state.copyWith(phoneProved: true);
+      _fail(e);
+    }
+    return null;
+  }
+
   Future<void> submitPassword(String password) async {
     final invite = state.invite;
-    if (invite == null || state.busy != InviteBusy.none) return;
+    final email = invite?.email;
+    if (invite == null || email == null || state.busy != InviteBusy.none) return;
     final existing = state.existingPassword;
     // The strength rule is for a password being CREATED, never one they
     // already have and cannot change from here.
     if (!existing) {
-      final blocker = assessPassword(password, invite.email).blocker;
+      final blocker = assessPassword(password, email).blocker;
       if (blocker != null) {
         state = state.copyWith(error: () => blocker, errorOffersSignIn: false);
         return;
@@ -262,7 +317,7 @@ class InviteController extends Notifier<InviteState> {
     state = state.copyWith(busy: existing ? InviteBusy.signIn : InviteBusy.create, error: () => null, errorOffersSignIn: false);
     try {
       await _gate.establishInviteCredential(
-        existing ? InviteSignInPassword(invite.email, password) : InviteCreatePassword(invite.email, password),
+        existing ? InviteSignInPassword(email, password) : InviteCreatePassword(email, password),
       );
       if (!ref.mounted) return;
       await _claim(invite);

@@ -1,0 +1,185 @@
+import 'package:clock/clock.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:magick_agency_agent/core/auth/app_gate.dart';
+import 'package:magick_agency_agent/core/auth/auth_service.dart';
+import 'package:magick_agency_agent/core/session/session_store.dart';
+
+import '../../core/auth/support/harness.dart';
+import '../auth/phone_harness.dart';
+
+/// A link to an invitation sent to a mobile number (docs/mobile-number-sign-in.md MN5).
+void main() {
+  late Harness h;
+
+  setUpAll(loadAppFonts);
+
+  setUp(() {
+    h = Harness();
+    h.server
+      ..json('GET', '/client-config', clientConfigJson(phone: phoneOn()))
+      ..json('GET', '/invites/tok', inviteJson(email: null, phoneLast4: '4821'));
+  });
+
+  void claims() => h.server.json(
+        'POST',
+        '/invites/tok/claim',
+        sessionJson(
+          tenants: [tenantJson('t1', 'Acme Collections')],
+          memberships: [membershipJson('t1', accountId: 'a1')],
+          user: phoneUserJson(),
+        ),
+      );
+
+  void refuses(String status, {String message = 'Sign in with that number to accept it.', int http = 409}) => h.server.json(
+        'POST',
+        '/invites/tok/claim',
+        {'error': 'x', 'message': message, 'status': status, 'phone_last4': '4821'},
+        status: http,
+      );
+
+  Future<void> open(WidgetTester tester, {double textScale = 1}) =>
+      openPhoneApp(tester, h, location: '/agency/join/tok', textScale: textScale);
+
+  Future<void> enterCode(WidgetTester tester, [String code = '123456']) async {
+    await tester.enterText(codeField, code);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('shows the ending and asks for the number, not for Google or a password', (tester) async {
+    await open(tester);
+    expect(find.text('Mobile number ending 4821'), findsOneWidget);
+    expect(find.text('Acme Collections'), findsOneWidget);
+    expect(find.text('Confirm your mobile number'), findsOneWidget);
+    expect(find.text('Continue with Google'), findsNothing);
+    expect(find.text('Create a password'), findsNothing);
+    expect(focused(tester, numberField), isFalse, reason: 'the invitation is read first');
+  });
+
+  testWidgets('a number with another ending is stopped before a code is sent', (tester) async {
+    await open(tester);
+    await askForCode(tester, '98765 43210');
+    expect(find.text('This invitation is for the mobile number ending 4821. Enter that number.'), findsOneWidget);
+    expect(h.auth.codeRequests, isEmpty);
+  });
+
+  testWidgets('the invited number: code, claim, and into the app', (tester) async {
+    claims();
+    await open(tester);
+    await askForCode(tester);
+    await enterCode(tester);
+    expect(find.text('at /home'), findsOneWidget);
+    expect(h.server.calls('POST', '/auth/session'), isEmpty, reason: 'the claim is the session');
+    expect(h.store.values.keys.where((k) => k.startsWith('sign_in.')), isEmpty);
+  });
+
+  testWidgets('a wrong code stays on the code step and claims nothing', (tester) async {
+    claims();
+    await open(tester);
+    await askForCode(tester);
+    await enterCode(tester, '999999');
+    expect(find.text('That code is not right. Check the SMS and enter it again.'), findsOneWidget);
+    expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
+    await enterCode(tester);
+    expect(find.text('at /home'), findsOneWidget);
+  });
+
+  testWidgets('phone_required: signed out of it and back to the number; the same ending says why', (tester) async {
+    refuses('phone_required');
+    await open(tester);
+    await askForCode(tester);
+    await enterCode(tester);
+    expect(
+      find.text('This number has the same ending, but it is not the invited number. Check it, or ask your supervisor.'),
+      findsOneWidget,
+    );
+    expect(numberField, findsOneWidget);
+    expect(h.auth.currentUser, isNull);
+
+    // Another ending can only come from the phone's own answer; the server's sentence is shown.
+    h.auth.phoneUser = const AuthUser(uid: 'fb-u2', phoneNumber: '+919876500000');
+    await askForCode(tester);
+    await enterCode(tester);
+    expect(find.text('Sign in with that number to accept it.'), findsOneWidget);
+  });
+
+  testWidgets('no network on the claim: joined on Try again, with no new code', (tester) async {
+    h.server.offline('POST', '/invites/tok/claim');
+    await open(tester);
+    await askForCode(tester);
+    await enterCode(tester);
+    expect(find.text('Your number is confirmed. You only need to try joining again.'), findsOneWidget);
+    claims();
+    await tapVisible(tester, find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('at /home'), findsOneWidget);
+    expect(h.auth.codeRequests, hasLength(1));
+  });
+
+  testWidgets('withdrawn meanwhile: its own screen', (tester) async {
+    refuses('revoked', http: 404);
+    await open(tester);
+    await askForCode(tester);
+    await enterCode(tester);
+    expect(find.text('This invitation is no longer valid'), findsOneWidget);
+    expect(h.auth.currentUser, isNull);
+  });
+
+  testWidgets('leaving with the number proved and nothing claimed signs out of it', (tester) async {
+    h.server.offline('POST', '/invites/tok/claim');
+    await open(tester);
+    await askForCode(tester);
+    await enterCode(tester);
+    await tapVisible(tester, find.text('Sign in instead'));
+    await tester.pumpAndSettle();
+    expect(h.auth.currentUser, isNull);
+    expect(find.text('Continue with Google'), findsOneWidget);
+  });
+
+  testWidgets('a code already on its way is typed here only if it went to the invited number', (tester) async {
+    for (final (number, restored) in [(ravisNumber, true), ('+919876543210', false)]) {
+      await SessionStore(h.store).writePhoneCode(
+        PendingPhoneCode(e164: number, verificationId: 'v', sentAt: clock.now()),
+      );
+      await open(tester);
+      expect(codeField, restored ? findsOneWidget : findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets('switched off, on this server or on an older one: says so', (tester) async {
+    h.server.json('GET', '/client-config', clientConfigJson());
+    await open(tester);
+    expect(find.text('Signing in with a mobile number is not available right now. Ask your supervisor.'), findsOneWidget);
+    expect(numberField, findsNothing);
+  });
+
+  testWidgets('an email address is still invited as before', (tester) async {
+    h.server.json('GET', '/invites/tok', inviteJson());
+    await open(tester);
+    expect(find.text('meera.k@acmecollect.in'), findsOneWidget);
+    expect(find.text('Continue with Google'), findsOneWidget);
+    expect(numberField, findsNothing);
+  });
+
+  testWidgets('large text on a small phone', (tester) async {
+    h.server.offline('POST', '/invites/tok/claim');
+    await open(tester, textScale: 2);
+    await askForCode(tester);
+    await enterCode(tester);
+    await tester.ensureVisible(find.text('Try again'));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(FilledButton), findsOneWidget);
+  });
+
+  testWidgets('someone signed in opens the link: they are signed out only once the new number is proved', (tester) async {
+    h.auth.externalSignIn(meera);
+    claims();
+    final c = await openPhoneApp(tester, h, location: '/agency/join/tok');
+    await askForCode(tester);
+    expect(c.read(appGateProvider), isA<GateReady>());
+    expect(h.auth.signOuts, 0);
+    await enterCode(tester);
+    expect((c.read(appGateProvider) as GateReady).phone, ravisNumber);
+  });
+}

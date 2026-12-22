@@ -4,7 +4,9 @@ import 'auth_service.dart';
 
 /// An in-memory [AuthService] for tests and for running the screens without
 /// Firebase. Accounts are registered with [addPasswordAccount]; Google returns
-/// [googleUser]; [failNext] makes the next call fail with a given code.
+/// [googleUser]; [verifyPhone] sends no SMS: a test says what happens through
+/// [codeSent], [autoVerify] and [failSend], and [smsCode] is the right code.
+/// [failNext] makes the next call fail with a given code.
 class FakeAuthService implements AuthService {
   FakeAuthService({AuthUser? signedIn, this.googleUser, this.restoreDelay = Duration.zero}) : _user = signedIn;
 
@@ -13,8 +15,22 @@ class FakeAuthService implements AuthService {
   /// What the Google sheet answers with; null behaves as a cancelled sheet.
   AuthUser? googleUser;
 
+  /// Who a proved mobile number signs in.
+  AuthUser phoneUser = const AuthUser(uid: 'fb-u1', phoneNumber: '+919876544821');
+
   /// How long [restoredUser] takes (Firebase reads its keychain/disk).
   Duration restoreDelay;
+
+  /// The code "sent" to the phone.
+  String smsCode = '123456';
+
+  /// Whether a code is sent as soon as it is asked for; off, a test calls [codeSent] itself.
+  bool sendsCodes = true;
+
+  /// The numbers a code was asked for, and the token each asked with, in order.
+  final List<({String e164, int? resendToken})> codeRequests = [];
+  StreamController<PhoneAuthEvent>? _phone;
+  Object? _phoneCredential;
 
   final Map<String, ({String password, AuthUser user})> _accounts = {};
   final StreamController<AuthUser?> _changes = StreamController<AuthUser?>.broadcast();
@@ -102,6 +118,50 @@ class FakeAuthService implements AuthService {
     return g;
   }
 
+  /// Whether a screen is still waiting to hear about a code.
+  bool get verifyingPhone => _phone?.hasListener ?? false;
+
+  @override
+  Stream<PhoneAuthEvent> verifyPhone(String e164, {int? resendToken}) {
+    codeRequests.add((e164: e164, resendToken: resendToken));
+    _phone = StreamController<PhoneAuthEvent>();
+    if (_failures.isNotEmpty) {
+      failSend(_failures.removeAt(0));
+    } else if (sendsCodes) {
+      codeSent();
+    }
+    return _phone!.stream;
+  }
+
+  /// The SMS is on its way.
+  void codeSent() {
+    final n = codeRequests.length;
+    _phone!.add(PhoneCodeSentEvent(PhoneCode(verificationId: 'verification-$n', resendToken: n)));
+  }
+
+  /// Android proved the number by itself, from the SMS ([code]) or without one.
+  void autoVerify({String? code}) =>
+      _phone!.add(PhoneVerifiedEvent(AutomaticProof(_phoneCredential = Object()), smsCode: code));
+
+  void failSend(String code) => _phone!.addError(AuthFailure(code));
+
+  @override
+  Future<AuthUser> signInWithPhone(PhoneProof proof) async {
+    _maybeFail();
+    switch (proof) {
+      case TypedCodeProof(:final verificationId, :final smsCode):
+        // Only the last code sent works. One restored after a restart was sent by another process.
+        final n = codeRequests.length;
+        if (n > 0 && verificationId != 'verification-$n') throw const AuthFailure('session-expired');
+        if (smsCode != this.smsCode) throw const AuthFailure('invalid-verification-code');
+      case AutomaticProof(:final credential):
+        if (!identical(credential, _phoneCredential)) throw const AuthFailure('session-expired');
+    }
+    final user = phoneUser;
+    _set(user);
+    return user;
+  }
+
   @override
   Future<AuthUser> createPasswordAccount(String email, String password) async {
     _maybeFail();
@@ -141,5 +201,8 @@ class FakeAuthService implements AuthService {
     _set(null);
   }
 
-  Future<void> dispose() => _changes.close();
+  Future<void> dispose() async {
+    unawaited(_phone?.close());
+    await _changes.close();
+  }
 }
