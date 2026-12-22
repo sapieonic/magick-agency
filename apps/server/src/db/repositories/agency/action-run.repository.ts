@@ -38,6 +38,7 @@
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
+import { personOutsideNameSql } from '@magick-agency/db/utils/person-label';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { takeTurns } from './automation-turn-sql.js';
 import { ACTION_RUN_LEASE_MS, leaseHeldSql, leaseLapsedSql } from './action-run-cancel-sql.js';
@@ -556,7 +557,8 @@ export class ActionRunRepository {
   /**
    * One attempt with what its rules read (MV27): its contact's number and roster row, its campaign's
    * name and rules, and the name of the agent whose call it was (the session's agent: display name
-   * trimmed, else email; none for a deleted user). Talk seconds are the column, else the agent's leg
+   * trimmed, else email, never their number's ending, as it may go to the customer; none for a
+   * deleted user). Talk seconds are the column, else the agent's leg
    * (`ended_at - bridged_at`), else 0. Null when there is no such attempt, or its campaign has no
    * rules (nothing can fire, so the contact and the agent are not read).
    */
@@ -574,7 +576,7 @@ export class ActionRunRepository {
               k.status AS campaign_status, k.disposition_catalog, k.calling_window_start::text AS calling_window_start,
               k.calling_window_end::text AS calling_window_end, k.calling_days, k.default_timezone,
               now() AS db_now,
-              (SELECT COALESCE(NULLIF(btrim(u.display_name, E' \\t\\n\\r\\f'), ''), u.email)
+              (SELECT ${personOutsideNameSql('u')}
                  FROM agency_agent_sessions s JOIN users u ON u.id = s.agent_user_id
                 WHERE s.id = a.reserved_agent_id AND u.status <> 'deleted') AS agent_name
          FROM agency_call_attempts a

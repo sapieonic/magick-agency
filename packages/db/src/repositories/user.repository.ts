@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
 import type { UserRecord, CreateUserInput } from '../models/user.model.js';
+import { personLabelSql } from '../utils/person-label.js';
 
 /**
  * What an address resolves to for a caller about to attach authority to it.
@@ -285,8 +286,8 @@ export class UserRepository {
     if (candidates.length === 0 || !isUuid(tenantId)) return resolved;
 
     const pool = getPool();
-    const result = await pool.query<{ id: string; display_name: string | null; email: string }>(
-      `SELECT DISTINCT u.id, u.display_name, u.email
+    const result = await pool.query<{ id: string; label: string | null }>(
+      `SELECT DISTINCT u.id, ${personLabelSql('u')} AS label
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])
@@ -298,11 +299,11 @@ export class UserRepository {
     for (const row of result.rows) {
       // `display_name` is nullable and a user who never set one is still RESOLVED
       // — a different fact from "cannot identify this person", which is
-      // what a null answer means to the caller. Falling back to the email keeps
-      // those two apart; collapsing them would make a missing profile field read
-      // as a cross-tenant miss.
-      const name = row.display_name?.trim();
-      resolved.set(row.id, name && name.length > 0 ? name : row.email);
+      // what a null answer means to the caller. Falling back to the email, then to
+      // `Mobile ending 4821` (docs/mobile-number-sign-in.md MN7), keeps those two
+      // apart; collapsing them would make a missing profile field read as a
+      // cross-tenant miss.
+      resolved.set(row.id, row.label);
     }
 
     return resolved;
@@ -336,11 +337,15 @@ export class UserRepository {
    * filtered — a revoked membership still means this person was legitimately in
    * this tenant, and a supervisor looking at a stale assignment needs to see who
    * it names.
+   *
+   * `email` is null for a person who signs in with a mobile number
+   * (docs/mobile-number-sign-in.md MN2). `phone_e164` is here for `personLabel`;
+   * never send it on whole (MN11).
    */
   async findIdentitiesInTenant(
     userIds: readonly string[],
     tenantId: string,
-  ): Promise<Array<{ id: string; display_name: string | null; email: string; role: string }>> {
+  ): Promise<Array<{ id: string; display_name: string | null; email: string | null; phone_e164: string | null; role: string }>> {
     const candidates = [...new Set(userIds)].filter(isUuid);
     if (candidates.length === 0 || !isUuid(tenantId)) return [];
 
@@ -348,10 +353,11 @@ export class UserRepository {
     const result = await pool.query<{
       id: string;
       display_name: string | null;
-      email: string;
+      email: string | null;
+      phone_e164: string | null;
       role: string;
     }>(
-      `SELECT u.id, u.display_name, u.email, m.role
+      `SELECT u.id, u.display_name, u.email, u.phone_e164, m.role
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])
@@ -401,6 +407,8 @@ export class UserRepository {
    * suspended accounts. The distinction this docstring already draws settles it:
    * "who should be told" is a question about a mailbox somebody is expected to be
    * reading, and `inactive` is the system's own record that they are not.
+   *
+   * A person with no email address has no mailbox and is left out (MN15).
    */
   async findAddressableMembersInAccount(
     tenantId: string,
@@ -417,6 +425,7 @@ export class UserRepository {
         WHERE m.tenant_id = $1::uuid
           AND m.status = 'active'
           AND u.status = 'active'
+          AND u.email <> ''
           AND (m.account_id IS NULL OR m.account_id = $2::uuid)`,
       [tenantId, scopedAccountId],
     );

@@ -122,6 +122,7 @@ describe('personLabelSql (MN7)', () => {
   it.each<Person>([
     { name: ' Ravi ', email: 'r@example.test' },
     { name: '  ', email: 'r@example.test' },
+    { name: ' \t\n', phone: PHONE },
     { email: 'r@example.test', phone: PHONE },
     { phone: PHONE },
     { name: 'Ravi', phone: PHONE },

@@ -88,6 +88,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/integration/agency/agency-activity-service.test.ts` (with a listen row's `detail.agent_name`, LS19) | 7 |
 | `apps/server/test/integration/agency/agency-agent-cas.test.ts` | ~6 |
 | `apps/server/test/integration/agency/agency-agent-identity.test.ts` | ~4 |
+| `apps/server/test/integration/agency/phone-only-person.test.ts` (somebody with a mobile number and no email address through every read with its own naming SQL or rule, and through the mails: MN7, MN11, MN15) | 27 |
 | `apps/server/test/integration/agency/agency-agent-queue.test.ts` | 9 |
 | `apps/server/test/integration/agency/agency-agent-redial-cas.test.ts` | 8 |
 | `apps/server/test/integration/agency/agency-agent-state-cycle.test.ts` (and a `wrapup` lease nothing in the process holds rehydrated as `break`) | 2 |
@@ -212,7 +213,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/agency-activity.test.ts` | 57 |
 | `apps/server/test/unit/agency/agency-ingest-audit.test.ts` | 5 |
 | `apps/server/test/unit/agency/agency-actor.test.ts` | 6 |
-| `apps/server/test/unit/agency/agency-agent-identity.test.ts` | 9 |
+| `apps/server/test/unit/agency/agency-agent-identity.test.ts` | 10 |
 | `apps/server/test/unit/agency/agency-call-read-routes.test.ts` | 34 |
 | `apps/server/test/unit/agency/agency-campaign-config.test.ts` | 92 |
 | `apps/server/test/unit/agency/agency-column-analysis.test.ts` (and the header rule shared with the Excel conversion) | 17 |
@@ -883,10 +884,10 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
 | `apps/server/test/integration/api/invite-every-role.test.ts` | 12 |
 | `apps/server/test/integration/api/invite-security-audit.test.ts` (with the claim judging the strongest seat, and again under its lock, AX13) | 56 |
-| `apps/server/test/integration/api/notification.routes.test.ts` | 6 |
+| `apps/server/test/integration/api/notification.routes.test.ts` | 7 |
 | `apps/server/test/integration/api/phone-number.routes.test.ts` | ~4 |
 | `apps/server/test/integration/api/platform-onboarding.e2e.test.ts` | ~2 |
-| `apps/server/test/integration/api/super-admin.routes.test.ts` (with a removal that leaves no seat revoking the sign-ins, SEC33) | 54 |
+| `apps/server/test/integration/api/super-admin.routes.test.ts` (with a removal that leaves no seat revoking the sign-ins, SEC33) | 55 |
 | `apps/server/test/integration/api/tenant.routes.test.ts` | ~17 |
 | `apps/server/test/integration/api/user.routes.test.ts` | ~15 |
 | `apps/server/test/integration/api/account-access.e2e.test.ts` (rename, the multi-seat list, a member's account access and the multi-account invite through the real middleware, AX1–AX15: the version check, the staffing close by agent reach, the leftover invitation on a revived seat, the user-row lock, the strongest seat issuing a several-account invitation, a revoked seat's invitation moved to a remaining seat and claimed, or revoked; a save that leaves no seat revoking the sign-ins, SEC33) | 40 |
@@ -1399,13 +1400,14 @@ Files: `models/agency.model.ts`, `models/membership-invite.model.ts`, `models/no
 | `apps/server/test/integration/repositories/agency-ingest-job-account-scope.test.ts` | ~9 |
 | `apps/server/test/integration/repositories/membership-invite-claim-confinement.test.ts` | ~7 |
 | `apps/server/test/integration/repositories/notification-delivery.repository.test.ts` | ~42 |
-| `apps/server/test/integration/repositories/notification-preference.repository.test.ts` | ~32 |
+| `apps/server/test/integration/repositories/notification-preference.repository.test.ts` | ~33 |
 | `apps/server/test/integration/repositories/user-email-proof.test.ts` | ~31 |
 | `apps/server/test/unit/db/repositories/membership-invite.repository.test.ts` | 38 |
 | `apps/server/test/unit/db/repositories/notification-delivery.repository.test.ts` | 45 |
 | `apps/server/test/unit/db/repositories/notification-preference.repository.test.ts` | 27 |
 | `apps/server/test/unit/db/repositories/telephony-provider.repository.test.ts` | 6 |
 | `apps/server/test/unit/db/agency-repository-sibling-imports.test.ts` (no file in `repositories/agency/` imports a sibling `*.repository.js`: SQL two files share lives in a leaf such as `contact-unclaim-sql.ts`) | 3 |
+| `apps/server/test/unit/db/person-label-guard.test.ts` (no `COALESCE` of `display_name` and `email` in the server's or `packages/db`'s source outside `person-label.ts`, MN7) | 7 |
 | `apps/server/test/unit/db/contact-name-context-sql.test.ts` (`contactNameContextSql`: the one SQL spelling of the columns a contact's name is read from, a superset of the domain's guess plus the campaign's `name` role's column, AS19 S1; `matchName` never reads a phone-typed column) | 4 |
 
 ### `apps/server/src/dialling-policy/`
@@ -1488,7 +1490,7 @@ Files: `retention-purge.ts`, `retention-periods.ts`, `retention-tenant-rows.ts`,
 
 ### `apps/server/src/notifications/`
 
-Mailjet client, notification engine (audience, catalog, delivery, period), invite mailer and token, campaign-completion mail, the report-ready mail (`agency.report.ready`: the requester with `email_me`, or a subscription's recipients re-checked against RBAC at send time; per-user preference; one claim per run and recipient; a link to the run page), the notice to an invitation's sender when an agent joins on another address (`team.member.joined_with_other_address`, docs/security.md SEC32), HTML escaping.
+Mailjet client, notification engine (audience, catalog, delivery, period), invite mailer and token, campaign-completion mail, the report-ready mail (`agency.report.ready`: the requester with `email_me`, or a subscription's recipients re-checked against RBAC at send time; per-user preference; one claim per run and recipient; a link to the run page; a person with no email address is skipped by every one, docs/mobile-number-sign-in.md MN15), the notice to an invitation's sender when an agent joins on another address (`team.member.joined_with_other_address`, docs/security.md SEC32), HTML escaping.
 
 `push/` is the push senders behind the agency → platform push seam (Mode B, `docs/seams.md` §3.6): `credentials.ts` parses the `PUSH_*` keys (the config block calls it), `jwt.ts` signs RS256 and ES256 with `node:crypto`, `fcm-sender.ts` is FCM HTTP v1 (the OAuth assertion and its 55-minute cache, traded at boot and again 5 minutes before it ends once `start`ed, a data-only HIGH message, the error mapping), `apns-sender.ts` APNs VoIP over one reused HTTP/2 session (`ring` and `test_ring` only, the 50-minute provider token, reconnect after a GOAWAY or a dead peer), `common.ts` the `Retry-After` hold and the one place a send is counted and logged, `push-sender.ts` the routing sender `bootstrap/platform.ts` registers and `setPushTransportsForTests`. The mock carrier for tests is `apps/server/test/mocks/push/`.
 
@@ -2066,7 +2068,7 @@ Files: `account-settings.repository.ts`, `account.repository.ts`, `agency-call.r
 | `packages/db/test/integration/repositories/tenant.repository.test.ts` | ~13 |
 | `packages/db/test/integration/repositories/usage-counts.repository.test.ts` | 10 |
 | `packages/db/test/integration/repositories/usage-counts-inbound-carrier.test.ts` (`inbound_seconds` reads the carrier's duration, 0029's `carrier_seconds`, when known, else answer to end; 0 is a duration; the CHECK) | 3 |
-| `packages/db/test/integration/repositories/user-addressable-members.repository.test.ts` | ~11 |
+| `packages/db/test/integration/repositories/user-addressable-members.repository.test.ts` | ~12 |
 | `packages/db/test/unit/db/repositories/account-settings.repository.test.ts` | 24 |
 | `packages/db/test/unit/db/repositories/account.repository.test.ts` | 23 |
 | `packages/db/test/unit/db/repositories/audio-file.repository.test.ts` | 12 |
@@ -2098,7 +2100,9 @@ Single-flight, SQL update builder, TTL cache, the recording predicate (`recordin
 
 Also `cancel-backend.ts` (`cancelBackend`: `pg_cancel_backend` on a fresh unpooled connection built from the pool's settings, of the pid the caller read with `pg_backend_pid()` (never `processID`, a pooler's number behind the session pooler), bounded, never throwing or rejecting) and `cancellable-read.ts` (`openCancellableRead` / `withCancellableRead`: one read-only transaction its caller can stop: BEGIN and one settings statement (the pid, `statement_timeout` under the session's or the role's ceiling, optionally the idle-in-transaction bound and further settings), a deadline's later statements under what is left of it, the cancel sent once and awaited, the connection destroyed after a cancel or a failed ROLLBACK, a stuck statement abandoned after a grace; Compare agents' read and the report cursor, each with its own options).
 
-Files: `cancel-backend.ts`, `cancellable-read.ts`, `recording-request.ts`, `single-flight.ts`, `sql-update.ts`, `transaction.ts`, `ttl-cache.ts`
+`person-label.ts` is what a query calls a person (docs/mobile-number-sign-in.md MN7): `personLabelSql` (the name, else the email address, else `Mobile ending 4821`) for colleagues, `personOutsideNameSql` (never the number's ending) for a message to a customer. Import-free too.
+
+Files: `cancel-backend.ts`, `cancellable-read.ts`, `person-label.ts`, `recording-request.ts`, `single-flight.ts`, `sql-update.ts`, `transaction.ts`, `ttl-cache.ts`
 
 | Test file | Cases |
 |---|---|

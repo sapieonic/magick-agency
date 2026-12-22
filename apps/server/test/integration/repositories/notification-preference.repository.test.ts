@@ -499,6 +499,13 @@ describe('notificationPreferenceRepository (integration)', () => {
       expect(own.map((m: any) => m.account_id)).toEqual(oldestFirst);
     });
 
+    it('leaves out a person with no email address (docs/mobile-number-sign-in.md MN15)', async () => {
+      const phoneOnly = await insertUser({ email: null, phone_e164: '+919876544821' });
+      await insertMembership({ user_id: phoneOnly.id, tenant_id: tenant.id, role: 'agent' });
+      await insertMembership({ user_id: user.id, tenant_id: tenant.id, role: 'tenant_admin' });
+      expect((await repo.findNotifiableMembers(tenant.id)).map((m) => m.user_id)).toEqual([user.id]);
+    });
+
     it('returns BOTH users when two share one email — users.email is not unique', async () => {
       const shared = 'shared-inbox@example.com';
       const a = await insertUser({ email: shared });

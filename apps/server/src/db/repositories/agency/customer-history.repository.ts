@@ -75,6 +75,7 @@
  */
 import type { QueryResultRow } from 'pg';
 import { getPool } from '@magick-agency/db';
+import { personLabelSql } from '@magick-agency/db/utils/person-label';
 import { recordingUrlSql } from '@magick-agency/db/utils/recording-request';
 import { keysetAtSql } from '@magick-agency/domain/keyset-cursor';
 import type { CampaignInboundLogRow } from '../../../agency/campaign-call-log.js';
@@ -305,7 +306,7 @@ export interface CustomerHistoryBookingRow {
   contact_id: string;
   booked_by_user_id: string | null;
   /**
-   * The booker's display name by `agentNamesOrNone`'s rule (display name, else email; a member of the
+   * The booker's display name by `agentNamesOrNone`'s rule (`personLabelSql`; a member of the
    * tenant, not deleted); NULL when there is no booker or they cannot be named.
    */
   booked_by_name: string | null;
@@ -597,13 +598,13 @@ export const CUSTOMER_HISTORY_SQL = {
    * and, for a callback booked on an inbound call that matched the contact (`settleFromInbound`
    * settles the contact with it), the number's inbound calls (`idx_agency_inbound_calls_from`:
    * a matched contact carries the caller's number, and nothing indexes `matched_contact_id`).
-   * The name by primary key under `findDisplayNamesInTenant`'s rule (display name trimmed, else
-   * email; only a user with a membership in the tenant who is not deleted), so the search needs
+   * The name by primary key under `findDisplayNamesInTenant`'s rule (`personLabelSql`;
+   * only a user with a membership in the tenant who is not deleted), so the search needs
    * no second name lookup. $1 tenant, $2 accounts, $3 contact ids, $4 the number.
    */
   latestBookings: `
     SELECT b.contact_id, b.booked_by_user_id,
-           (SELECT COALESCE(NULLIF(btrim(u.display_name, E' \\t\\n\\r\\f'), ''), u.email) FROM users u
+           (SELECT ${personLabelSql('u')} FROM users u
              WHERE u.id = b.booked_by_user_id AND u.status <> 'deleted'
                AND EXISTS (SELECT 1 FROM memberships mm WHERE mm.user_id = u.id AND mm.tenant_id = $1::uuid)) AS booked_by_name
       FROM (

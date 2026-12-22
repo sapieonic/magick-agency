@@ -5,6 +5,7 @@ import { getPool } from '@magick-agency/db';
 // header) so the catch arms below can ask the question without dragging config
 // into the graph of every test that exercises them.
 import { isUniqueViolation } from '@magick-agency/db/pg-errors';
+import { personLabelSql } from '@magick-agency/db/utils/person-label';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { createChildLogger } from '@magick-agency/observability';
 import {
@@ -1979,7 +1980,7 @@ export class AgencyAttemptRepository {
               cam.phone_display AS campaign_phone_display,
               s.agent_user_id,
               CASE WHEN u.status <> 'deleted'
-                   THEN COALESCE(NULLIF(btrim(u.display_name, E' \\t\\n\\r\\f'), ''), u.email) END AS agent_name
+                   THEN ${personLabelSql('u')} END AS agent_name
          FROM agency_call_attempts a
          JOIN agency_contacts  c   ON c.id  = a.contact_id
          JOIN agency_campaigns cam ON cam.id = c.campaign_id

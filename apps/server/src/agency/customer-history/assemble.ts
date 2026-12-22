@@ -808,7 +808,7 @@ function filterOptions(data: CustomerHistorySummaryData): CustomerHistorySummary
     .sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
   const agents = data.stats.agent_ids
     .map((id) => userOf(id, names)!)
-    .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || (a.user_id < b.user_id ? -1 : 1));
+    .sort((a, b) => (a.name ?? '￿').localeCompare(b.name ?? '￿') || (a.user_id < b.user_id ? -1 : 1));
   return {
     campaigns: rootCampaigns,
     agents,
