@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
 import { useTenant } from '../contexts/TenantContext';
 import { useTeam } from './useTeam';
@@ -97,7 +98,7 @@ function fromMember(member: TenantMember): StaffingAgent {
   const { user, membership } = member;
   return {
     id: user.id,
-    name: user.display_name || user.email || user.id,
+    name: personLabel(user) ?? user.id,
     email: user.email || null,
     persona: agencyPersonaLabel(membership.role),
     avatar: { display_name: user.display_name, email: user.email || null, avatar_url: user.avatar_url },

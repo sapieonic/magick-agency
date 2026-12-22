@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { LogOut, MicOff, WifiOff } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { useTenant } from '../../contexts/TenantContext';
@@ -97,7 +98,7 @@ export default function SoftphonePage() {
   if (state.status === 'off') return <CapabilityUnavailable />;
 
   // Every screen before the soft phone opens is in the station's frame and words (AS15).
-  const who: Who = { agentName: user?.display_name?.trim() || user?.email || 'Agent', brandMark: brand.shortName };
+  const who: Who = { agentName: personLabel(user) ?? 'Agent', brandMark: brand.shortName };
 
   if (state.status === 'off_stranded') {
     return <StrandedScreen who={who} sessionId={state.sessionId} call={state.call} tenantId={tenantId} sessionAccountId={state.sessionAccountId} />;
@@ -339,7 +340,7 @@ function SoftphoneConsole({
         testId="softphone-page"
         inboundNote={SIDE_COPY.inboundNotHerePage}
         frame={{
-          agentName: user?.display_name?.trim() || user?.email || 'Agent',
+          agentName: personLabel(user) ?? 'Agent',
           workName: SIDE_COPY.softphonePageWork,
           brandMark: brand.shortName,
           needHelp: (

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Lock, PhoneOff, Search, Trash2 } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { dncSearchShortfall } from '@magick-agency/domain/dnc-search';
 import { useTenant } from '../../contexts/TenantContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -222,7 +223,7 @@ export function DncPage() {
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const member of members) {
-      map.set(member.user.id, member.user.display_name || member.user.email);
+      map.set(member.user.id, personLabel(member.user) ?? 'Unnamed member');
     }
     return map;
   }, [members]);

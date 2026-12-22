@@ -1,3 +1,4 @@
+import { formatSignInNumber } from '@magick-agency/domain/sign-in-number';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -18,6 +19,8 @@ export default function ProfileSettingsPage() {
   const { user } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const name = user?.display_name || null;
+  /** Somebody who signs in with a mobile number and has no email address (docs/mobile-number-sign-in.md). */
+  const number = user?.email === null && user.phone_e164 ? formatSignInNumber(user.phone_e164) : null;
 
   return (
     <div className={styles.page}>
@@ -33,12 +36,16 @@ export default function ProfileSettingsPage() {
               <dd data-testid="profile-name">{name ?? 'Not set'}</dd>
             </div>
             <div className={styles.field}>
-              <dt>Email</dt>
-              <dd data-testid="profile-email">{user?.email ?? ''}</dd>
+              <dt>{number ? 'Mobile number' : 'Email'}</dt>
+              <dd data-testid="profile-email">{number ?? user?.email ?? ''}</dd>
             </div>
           </dl>
         </div>
-        <p className={styles.note}>Your name and email come from the account you sign in with.</p>
+        <p className={styles.note}>
+          {number
+            ? 'You sign in with this mobile number. Your name is the one your supervisor gave when they invited you.'
+            : 'Your name and email come from the account you sign in with.'}
+        </p>
       </section>
 
       <section className={styles.card} aria-labelledby="appearance-heading">

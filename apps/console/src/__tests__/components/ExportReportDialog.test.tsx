@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, cleanup } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { reportRun } from '../helpers/reports';
@@ -12,11 +12,13 @@ import { reportRun } from '../helpers/reports';
  */
 
 const mocks = vi.hoisted(() => ({
+  user: { email: 'asha@acme.test' as string | null },
   useTenant: vi.fn(),
   createReport: vi.fn(),
   showToast: vi.fn(),
 }));
 
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
   useToast: () => ({ showToast: mocks.showToast, showErrorToast: vi.fn() }),
@@ -294,5 +296,18 @@ describe('the dates an entry point opens the dialog on (initialDatesFor)', () =>
   it('gives none without both dates, so the dialog opens on its default window', () => {
     expect(initialDatesFor({ formats }, '2026-11-17')).toBeNull();
     expect(initialDatesFor(undefined, '2026-11-17')).toBeNull();
+  });
+});
+
+describe('somebody with no email address (docs/mobile-number-sign-in.md MN15)', () => {
+  afterEach(() => { mocks.user = { email: 'asha@acme.test' }; });
+
+  it('is not offered the email, and never asks for one', async () => {
+    mocks.user = { email: null };
+    renderDialog();
+    expect(screen.queryByLabelText('Email me when it’s ready')).toBeNull();
+    submit();
+    await waitFor(() => expect(mocks.createReport).toHaveBeenCalled());
+    expect(sent()).not.toHaveProperty('email_me');
   });
 });
