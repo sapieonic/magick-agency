@@ -434,9 +434,10 @@ export function useInviteClaim({ token, door, destination, events }: InviteClaim
         /*
           Refused, and nobody is here to be told: the cleanup has already run and
           declined to act, so this is the last chance to drop the credential
-          rather than leave it signed into Firebase.
+          rather than leave it signed into Firebase. Only one this page made:
+          somebody who claims as whoever is signed in keeps their own sign-in.
         */
-        if (!mounted.current) dropStrandedCredential();
+        if (!mounted.current && liveCredential.current) dropStrandedCredential();
         throw err;
       }
       events.claimSucceeded({ method, address_matched: matched });

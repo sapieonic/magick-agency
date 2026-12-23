@@ -200,6 +200,29 @@ describe('onAuthStateChanged', () => {
     expect(createSession).not.toHaveBeenCalled();
   });
 
+  // docs/mobile-number-sign-in.md MN18: the number's Firebase account may carry a former holder's password.
+  it.each([
+    ['phone', false],
+    ['password', true],
+  ])('a number and an unverified password on one account, signed in by %s', async (signInProvider, asksToVerify) => {
+    vi.mocked(createSession).mockResolvedValue(SESSION);
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(onAuthStateChanged).toHaveBeenCalled());
+
+    await act(async () => {
+      await testState.authCallback?.(makeFbUser({
+        emailVerified: false,
+        phoneNumber: '+919876544821',
+        providerData: [{ providerId: 'password' }, { providerId: 'phone' }],
+        getIdTokenResult: vi.fn().mockResolvedValue({ signInProvider }),
+      }));
+    });
+
+    expect(result.current.pendingEmailVerification).toBe(asksToVerify);
+    expect(result.current.user).toEqual(asksToVerify ? null : SESSION.user);
+    expect(result.current.loading).toBe(false);
+  });
+
   it('sets error when session sync fails', async () => {
     vi.mocked(createSession).mockRejectedValue(new Error('server down'));
 

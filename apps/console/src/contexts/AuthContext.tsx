@@ -205,6 +205,11 @@ interface AuthContextValue extends AuthState {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/** Whether this sign-in was made with an SMS code, whatever else is linked to the Firebase account. */
+async function signedInByCode(fbUser: FirebaseUser): Promise<boolean> {
+  return Boolean(fbUser.phoneNumber) && (await fbUser.getIdTokenResult()).signInProvider === 'phone';
+}
+
 /**
  * The state of nobody being signed in: settled, with nothing to report.
  *
@@ -415,21 +420,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // Email/password users must verify their email before accessing the app.
-        // Google users are always verified.
-        const isEmailProvider = fbUser.providerData.some(p => p.providerId === 'password');
-        if (isEmailProvider && !fbUser.emailVerified) {
-          setState(prev => ({
-            ...prev,
-            firebaseUser: fbUser,
-            pendingEmailVerification: true,
-            loading: false,
-            error: null,
-          }));
-          return;
-        }
-
         try {
+          // Email/password users must verify their email before accessing the app.
+          // Google users are always verified, and a sign-in by code is judged by the server alone:
+          // its account may carry a former holder's password (docs/mobile-number-sign-in.md MN18).
+          const isEmailProvider = fbUser.providerData.some(p => p.providerId === 'password');
+          if (isEmailProvider && !fbUser.emailVerified && !(await signedInByCode(fbUser))) {
+            setState(prev => ({
+              ...prev,
+              firebaseUser: fbUser,
+              pendingEmailVerification: true,
+              loading: false,
+              error: null,
+            }));
+            return;
+          }
           await syncSession(fbUser);
         } catch (err) {
           const ended = endedSignIn(err, Boolean(fbUser.phoneNumber));

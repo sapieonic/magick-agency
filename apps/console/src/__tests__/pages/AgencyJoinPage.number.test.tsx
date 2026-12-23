@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 
 /**
  * An invitation to a mobile number, `/agency/join/:token` (docs/mobile-number-sign-in.md MN5), with
@@ -56,10 +56,12 @@ const SESSION = {
 };
 
 const Where = () => <p>{`At ${useLocation().pathname}`}</p>;
+const Leave = () => <Link to="/elsewhere">Leave</Link>;
 
 async function renderJoin(signedIn: unknown = null) {
   render(
     <MemoryRouter initialEntries={['/agency/join/tok_1']}>
+      <Leave />
       <AuthProvider>
         <Routes>
           <Route path="/agency/join/:token" element={<AgencyJoinPage />} />
@@ -178,6 +180,34 @@ describe('somebody is already signed in', () => {
     expect(fb.signInWithPhoneNumber).not.toHaveBeenCalled();
     expect(mocks.claimInvite).toHaveBeenCalledWith('tok_1', 'phone-token');
     expect(screen.getByText('At /dialer')).toBeTruthy();
+  });
+});
+
+describe('the page is left while the claim is out, and the claim then fails', () => {
+  let fail: () => void;
+  beforeEach(() => {
+    mocks.claimInvite.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); }));
+  });
+  const leaveAndFail = async () => {
+    fireEvent.click(screen.getByText('Leave'));
+    expect(screen.getByText('At /elsewhere')).toBeTruthy();
+    expect(fb.signOut).not.toHaveBeenCalled();
+    await act(async () => { fail(); });
+  };
+
+  it('somebody already signed in with the number stays signed in', async () => {
+    await renderJoin(phoneUser());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Accept invitation' })); });
+    await leaveAndFail();
+    expect(fb.signOut).not.toHaveBeenCalled();
+  });
+
+  it('a number proved on the page is signed out', async () => {
+    await renderJoin();
+    await sendCodeTo('9876544821');
+    await enterCode('123456');
+    await leaveAndFail();
+    expect(fb.signOut).toHaveBeenCalledTimes(1);
   });
 });
 
