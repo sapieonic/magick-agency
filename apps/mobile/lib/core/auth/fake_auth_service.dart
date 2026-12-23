@@ -24,6 +24,9 @@ class FakeAuthService implements AuthService {
   /// How long [signOut] takes (Google's session goes first).
   Duration signOutDelay = Duration.zero;
 
+  /// Google and SMS codes are answered once this completes; null: at once.
+  Future<void>? proofAnswered;
+
   /// The code "sent" to the phone.
   String smsCode = '123456';
 
@@ -114,6 +117,7 @@ class FakeAuthService implements AuthService {
 
   @override
   Future<AuthUser> signInWithGoogle() async {
+    await proofAnswered;
     _maybeFail();
     final g = googleUser;
     if (g == null) throw const AuthFailure(AuthFailure.cancelled);
@@ -150,6 +154,7 @@ class FakeAuthService implements AuthService {
 
   @override
   Future<AuthUser> signInWithPhone(PhoneProof proof) async {
+    await proofAnswered;
     _maybeFail();
     switch (proof) {
       case TypedCodeProof(:final verificationId, :final smsCode):

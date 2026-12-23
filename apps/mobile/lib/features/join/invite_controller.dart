@@ -164,21 +164,25 @@ class InviteController extends Notifier<InviteState> {
   final String token;
   static final _log = Log('invite');
   int _lookupSeq = 0;
-  bool _claimSent = false;
 
-  AppGateNotifier get _gate => ref.read(appGateProvider.notifier);
+  /// A credential is being proved or claimed with. Leaving the page then drops nothing yet:
+  /// [_establish] and [_claim] do, once they know whether there is one to drop.
+  bool _inFlight = false;
+
+  /// Read once: the gate outlives this page and must not rebuild it, and is still needed to drop a
+  /// credential after the page has gone.
+  late AppGateNotifier _gate;
 
   @override
   InviteState build() {
-    // Read once: the gate outlives this page and must not rebuild it.
-    final gate = ref.read(appGateProvider.notifier);
+    _gate = ref.read(appGateProvider.notifier);
     ref.onDispose(() {
       _lookupSeq++;
       // An unclaimed credential left behind would sit signed in behind a
       // page that no longer exists.
       // After the dispose, not inside it: a lifecycle callback may not change
       // another provider.
-      if (!_claimSent && gate.holdsInviteCredential) unawaited(Future.microtask(gate.abandonInvite));
+      if (!_inFlight) unawaited(Future.microtask(_gate.abandonInvite));
     });
     unawaited(Future.microtask(load));
     return const InviteState();
@@ -216,8 +220,8 @@ class InviteController extends Notifier<InviteState> {
     if (invite == null || state.busy != InviteBusy.none) return;
     state = state.copyWith(busy: InviteBusy.google, error: () => null, errorOffersSignIn: false);
     try {
-      final user = await _gate.establishInviteCredential(const InviteViaGoogle());
-      if (!ref.mounted) return;
+      final user = await _establish(const InviteViaGoogle());
+      if (user == null) return;
       if (!sameAddress(user.email, invite.email)) {
         if (invite.requiresMatchingAddress) {
           await _requireInvitedAddress(user.email);
@@ -270,10 +274,14 @@ class InviteController extends Notifier<InviteState> {
   Future<String?> submitPhone(PhoneProof proof) async {
     final invite = state.invite;
     if (invite == null) return null;
-    state = state.copyWith(askNumber: true, error: () => null);
-    final user = await _gate.establishInviteCredential(InviteViaPhone(proof));
-    if (!ref.mounted) return null;
-    return _claimWithPhone(invite, provedNumber: user.phoneNumber);
+    state = state.copyWith(busy: InviteBusy.claim, askNumber: true, error: () => null);
+    try {
+      final user = await _establish(InviteViaPhone(proof));
+      if (user == null) return null;
+      return await _claimWithPhone(invite, provedNumber: user.phoneNumber);
+    } finally {
+      if (ref.mounted) state = state.copyWith(busy: InviteBusy.none);
+    }
   }
 
   /// "Use a different number". Whoever is signed in stays so until another number is proved.
@@ -320,6 +328,7 @@ class InviteController extends Notifier<InviteState> {
     } on ApiUnauthorized catch (e) {
       // This sign-in will never be taken, however often it is sent (a code typed over an hour ago,
       // `session_too_old`). Only a new code helps; the invitation stays open on this page.
+      if (!ref.mounted) return null;
       await (signedIn ? _gate.signOut() : _gate.abandonInvite());
       return e.code == SessionEndedCode.emailSignInRequired ? e.userMessage : PhoneCopy.provedTooLongAgo;
     } catch (e) {
@@ -345,10 +354,10 @@ class InviteController extends Notifier<InviteState> {
     }
     state = state.copyWith(busy: existing ? InviteBusy.signIn : InviteBusy.create, error: () => null, errorOffersSignIn: false);
     try {
-      await _gate.establishInviteCredential(
+      final user = await _establish(
         existing ? InviteSignInPassword(email, password) : InviteCreatePassword(email, password),
       );
-      if (!ref.mounted) return;
+      if (user == null) return;
       await _claim(invite);
     } on AuthFailure catch (e) {
       if (!ref.mounted) return;
@@ -368,13 +377,29 @@ class InviteController extends Notifier<InviteState> {
     }
   }
 
+  /// The invited person's credential, held by the gate. Null when the page was left meanwhile: it has
+  /// been dropped, as nobody is left to claim with it. Throws [AuthFailure].
+  Future<AuthUser?> _establish(InviteCredentialRequest request) async {
+    _inFlight = true;
+    try {
+      final user = await _gate.establishInviteCredential(request);
+      return ref.mounted ? user : null;
+    } finally {
+      _inFlight = false;
+      if (!ref.mounted) await _gate.abandonInvite();
+    }
+  }
+
   Future<void> _claim(AgencyInvite invite) async {
-    _claimSent = true;
+    _inFlight = true;
     try {
       await _gate.claimInvite(token, invite: invite);
     } catch (_) {
-      _claimSent = false;
+      // Refused after the page was left. Somebody who accepted as they were signed in stays so.
+      if (!ref.mounted) await _gate.abandonInvite();
       rethrow;
+    } finally {
+      _inFlight = false;
     }
     if (!ref.mounted) return;
     state = state.copyWith(phase: InvitePhase.done, busy: InviteBusy.none);

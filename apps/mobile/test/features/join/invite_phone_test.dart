@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,6 +85,22 @@ void main() {
     expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
     await enterCode(tester);
     expect(find.text('at /home'), findsOneWidget);
+  });
+
+  testWidgets('“Sign in instead” waits while the code is checked', (tester) async {
+    bool canLeave() => tester.widget<TextButton>(find.widgetWithText(TextButton, 'Sign in instead')).enabled;
+    final answer = Completer<void>();
+    h.auth.proofAnswered = answer.future;
+    await open(tester);
+    await askForCode(tester);
+    expect(canLeave(), isTrue);
+    await tester.enterText(codeField, '999999');
+    await tester.pump();
+    expect(canLeave(), isFalse);
+    answer.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('This code is not right. Check the SMS and enter it again.'), findsOneWidget);
+    expect(canLeave(), isTrue);
   });
 
   testWidgets('phone_required: signed out of it and back to the number; the same ending says why', (tester) async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:agency_wire/agency_wire.dart';
@@ -223,6 +224,104 @@ void main() {
     await settle();
     expect(h.auth.currentUser, isNull);
     expect(c.read(appGateProvider.notifier).holdsInviteCredential, isFalse);
+  });
+
+  group('leaving the page before the answer', () {
+    const code = TypedCodeProof(verificationId: 'v', smsCode: '123456');
+    const wrongCode = TypedCodeProof(verificationId: 'v', smsCode: '999999');
+    late ProviderSubscription<InviteState> page;
+
+    /// The page open on an invitation to a number, or to an email address.
+    Future<InviteController> openPage({bool byNumber = true}) async {
+      h.server.json('GET', '/invites/$token', byNumber ? inviteJson(email: null, phoneLast4: '4821') : inviteJson());
+      c = h.container();
+      await startGate(c);
+      page = c.listen(provider, (_, _) {});
+      await settle();
+      return c.read(provider.notifier);
+    }
+
+    /// Starts [step], leaves the page while [answer] is awaited, then lets it come.
+    Future<void> leaveDuring(Future<Object?> Function() step, Completer<void> answer) async {
+      final done = step().then<void>((_) {}, onError: (_) {});
+      await settle();
+      page.close();
+      await settle();
+      answer.complete();
+      await done;
+      await settle();
+    }
+
+    Future<void> nothingHeld() async {
+      final gate = c.read(appGateProvider.notifier);
+      expect(gate.holdsInviteCredential, isFalse);
+      expect(h.auth.currentUser, isNull);
+      expect(c.read(appGateProvider), isA<GateSignedOut>());
+      // The next sign-in is an ordinary one, and an invitation opened and left does not end it.
+      h.auth.externalSignIn(meera);
+      await settle();
+      expect(c.read(appGateProvider), isA<GateReady>());
+      final again = c.listen(provider, (_, _) {});
+      await settle();
+      again.close();
+      await settle();
+      expect(c.read(appGateProvider), isA<GateReady>());
+    }
+
+    for (final (what, byNumber) in [('a code', true), ('Google', false)]) {
+      test('$what being checked: the sign-in is dropped when it lands', () async {
+        final answer = Completer<void>();
+        h.auth
+          ..proofAnswered = answer.future
+          ..googleUser = const AuthUser(uid: 'g1', email: 'meera.k@acmecollect.in', emailVerified: true);
+        final ctl = await openPage(byNumber: byNumber);
+        await leaveDuring(() => byNumber ? ctl.submitPhone(code) : ctl.continueWithGoogle(), answer);
+        expect(h.server.calls('POST', '/invites/$token/claim'), isEmpty);
+        await nothingHeld();
+      });
+    }
+
+    test('a wrong code: whoever was signed in stays so', () async {
+      h.auth.externalSignIn(meera);
+      final answer = Completer<void>();
+      h.auth.proofAnswered = answer.future;
+      final ctl = await openPage();
+      await leaveDuring(() => ctl.submitPhone(wrongCode), answer);
+      expect(c.read(appGateProvider), isA<GateReady>());
+      expect(c.read(appGateProvider.notifier).holdsInviteCredential, isFalse);
+      expect(h.auth.signOuts, 0);
+    });
+
+    for (final (what, status, body) in [
+      ('refused', 409, {'error': 'x', 'message': 'x', 'status': 'phone_required', 'phone_last4': '4821'}),
+      ('refused for good', 404, {'error': 'x', 'message': 'x', 'status': 'revoked'}),
+      ('failed', 503, {'error': 'x', 'message': 'x'}),
+      ('too old', 401, {'code': 'session_too_old', 'message': 'x'}),
+    ]) {
+      final claim = 'the claim is out, then $what';
+      void answersAfter(Completer<void> answer) => h.server.on('POST', '/invites/$token/claim', (_) async {
+            await answer.future;
+            return jsonResponse(body, status: status);
+          });
+
+      test('$claim: a number proved on the page is dropped', () async {
+        final answer = Completer<void>();
+        answersAfter(answer);
+        final ctl = await openPage();
+        await leaveDuring(() => ctl.submitPhone(code), answer);
+        await nothingHeld();
+      });
+
+      test('$claim: whoever accepted as they were signed in stays so', () async {
+        h.auth.externalSignIn(h.auth.phoneUser);
+        final answer = Completer<void>();
+        answersAfter(answer);
+        final ctl = await openPage();
+        await leaveDuring(() => ctl.acceptSignedIn(h.auth.phoneUser.phoneNumber!), answer);
+        expect(c.read(appGateProvider), isA<GateReady>());
+        expect(h.auth.signOuts, 0);
+      });
+    }
   });
 
   group('copy rules', () {
