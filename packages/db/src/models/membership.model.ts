@@ -25,6 +25,11 @@ export interface MembershipRecord {
   paused_at?: Date | null;
   /** When a supervisor turned a paused seat back on (MN13). */
   resumed_at?: Date | null;
+  /**
+   * The invitation to a mobile number the seat was given with (MN6), which may be issued on another
+   * of the person's seats. Null: given without one, or to a person invited by email.
+   */
+  phone_invite_id?: string | null;
   invited_by: string | null;
   created_at: Date;
   updated_at: Date;

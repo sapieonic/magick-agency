@@ -74,8 +74,9 @@ export async function tenantRoutes(app: FastifyInstance): Promise<void> {
     // MN11: the whole number is for those who manage the team. Others get what to call the person.
     const managesPeople = request.membership !== undefined && hasPermission(request.membership.role, 'user.invite');
 
-    // `resumed_at` is the pause's own bookkeeping (MN13) and stays here; `paused_at` is a paused seat's.
-    const members = rows.map(({ membership: { resumed_at: _resumedAt, paused_at, ...membership }, user }) => ({
+    // `resumed_at` (MN13) and `phone_invite_id` (MN6) are the server's own bookkeeping and stay here;
+    // `paused_at` is a paused seat's.
+    const members = rows.map(({ membership: { resumed_at: _resumedAt, phone_invite_id: _inviteId, paused_at, ...membership }, user }) => ({
       ...membership,
       ...(membership.status === 'inactive' ? { paused_at } : {}),
       /**

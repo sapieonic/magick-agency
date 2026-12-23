@@ -76,45 +76,31 @@ export class PhoneIdentityRepository {
   }
 
   /**
-   * At a first sign-in, pause every seat the accepted invitations do not cover (MN6): it was offered
-   * to whoever had the number when its own invitation was open. A seat is covered by its own accepted
-   * invitation or, when it has none, by one accepted in the same organisation: an invitation to
-   * several accounts is issued on one of its seats (AX10). A withdrawn one does not count: the seat
-   * was given again since, or a new link took its place ({@link withdrawInvitationCovering}).
+   * At a first sign-in, pause every seat that was not given with one of the accepted invitations
+   * (MN6): it was offered to whoever had the number while its own invitation was open.
    */
-  async pauseSeatsNotInvited(
-    db: Queryable,
-    userId: string,
-    accepted: ReadonlyArray<Pick<OpenPhoneInvitation, 'membership_id' | 'tenant_id'>>,
-  ): Promise<PausedSeat[]> {
+  async pauseSeatsNotInvited(db: Queryable, userId: string, acceptedIds: readonly string[]): Promise<PausedSeat[]> {
     const { rows } = await db.query<PausedSeat>(
       `UPDATE memberships m SET status = 'inactive', paused_at = now()
          FROM users u
         WHERE u.id = m.user_id AND m.user_id = $1 AND m.status = 'active'
-          AND m.id <> ALL($2::uuid[])
-          AND (m.tenant_id <> ALL($3::uuid[])
-               OR EXISTS (
-                 SELECT 1 FROM membership_invites own WHERE own.membership_id = m.id AND own.revoked_at IS NULL))
+          AND COALESCE(m.phone_invite_id = ANY($2::uuid[]), false) = false
         RETURNING m.id, m.user_id, m.tenant_id, m.account_id, u.firebase_uid`,
-      [userId, accepted.map((i) => i.membership_id), accepted.map((i) => i.tenant_id)],
+      [userId, acceptedIds],
     );
     return rows;
   }
 
-  /**
-   * Before a new link for the seat of somebody who has never signed in: if the seat came with an
-   * invitation issued on another of the person's seats in the organisation (AX10), withdraw that one.
-   * The new link stands for it, so accepting opens every seat the old one would have.
-   */
-  async withdrawInvitationCovering(db: Queryable, membershipId: string): Promise<void> {
+  /** The seats now come with this invitation, which is issued on one of them (AX10). */
+  async putSeatsUnderInvitation(db: Queryable, membershipIds: readonly string[], inviteId: string): Promise<void> {
+    await db.query('UPDATE memberships SET phone_invite_id = $2 WHERE id = ANY($1::uuid[])', [membershipIds, inviteId]);
+  }
+
+  /** Withdraw an invitation nobody has taken up: a new link takes its place. */
+  async withdrawInvitation(db: Queryable, inviteId: string): Promise<void> {
     await db.query(
-      `UPDATE membership_invites i SET revoked_at = now()
-         FROM memberships seat JOIN users u ON u.id = seat.user_id AND starts_with(u.firebase_uid, '${PENDING_UID_PREFIX}')
-         JOIN memberships other ON other.user_id = seat.user_id AND other.tenant_id = seat.tenant_id
-        WHERE seat.id = $1 AND other.id <> seat.id AND i.membership_id = other.id
-          AND i.claimed_at IS NULL AND i.revoked_at IS NULL
-          AND NOT EXISTS (SELECT 1 FROM membership_invites own WHERE own.membership_id = seat.id AND own.revoked_at IS NULL)`,
-      [membershipId],
+      'UPDATE membership_invites SET revoked_at = now() WHERE id = $1 AND claimed_at IS NULL AND revoked_at IS NULL',
+      [inviteId],
     );
   }
 
@@ -203,7 +189,7 @@ export class PhoneIdentityRepository {
                    AND m.resumed_at >= now() - make_interval(days => $3::int)
                    AND NOT EXISTS (
                          SELECT 1 FROM membership_invites i
-                          WHERE i.membership_id = m.id AND i.claimed_at IS NULL AND i.revoked_at IS NULL)))
+                          WHERE i.id = m.phone_invite_id AND i.claimed_at IS NULL AND i.revoked_at IS NULL)))
            OR EXISTS (
                 SELECT 1 FROM memberships m
                  WHERE m.user_id = u.id AND m.tenant_id = $2 AND m.status <> 'revoked')

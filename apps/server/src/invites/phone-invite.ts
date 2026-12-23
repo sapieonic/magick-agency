@@ -133,7 +133,7 @@ async function writeInvitation(
         userId: user.id, tenantId, accountId, invitedBy, ...(existing ? { existingId: existing.id } : {}),
       }));
     }
-    const inviteId = await issue(client, memberships[0]!, phone, minted, invitedBy);
+    const inviteId = await issue(client, memberships, phone, minted, invitedBy);
     const resumed = seats.some((s) => s.status === 'inactive' && accountIds.includes(s.account_id));
     return { result: { status: 'invited', user, memberships, resumed, inviteId }, released };
   }, { pool: getPool() });
@@ -162,11 +162,13 @@ export async function resendPhoneInvite(input: {
     const limit = await limitReached(client, tenantId);
     if (limit) return limit;
     const user = await phoneIdentityRepository.lockById(client, userId);
-    const seat = (await phoneIdentityRepository.lockSeats(client, userId, tenantId))
-      .find((s) => s.id === membershipId && s.status !== 'revoked');
+    const seats = (await phoneIdentityRepository.lockSeats(client, userId, tenantId)).filter((s) => s.status !== 'revoked');
+    const seat = seats.find((s) => s.id === membershipId);
     if (!user || !seat) return { status: 'not_found' as const };
     if (!user.phone_e164) return { status: 'released' as const };
-    await phoneIdentityRepository.withdrawInvitationCovering(client, seat.id);
+    // The new link takes the place of the one the seat came with, for every seat that came with it (AX10).
+    const together = seats.filter((s) => s.id !== seat.id && seat.phone_invite_id && s.phone_invite_id === seat.phone_invite_id);
+    if (seat.phone_invite_id) await phoneIdentityRepository.withdrawInvitation(client, seat.phone_invite_id);
     const given = await phoneIdentityRepository.giveAgentSeat(client, {
       userId, tenantId, accountId: seat.account_id, invitedBy, existingId: seat.id,
     });
@@ -174,7 +176,7 @@ export async function resendPhoneInvite(input: {
       status: 'sent' as const,
       firebaseUid: user.firebase_uid,
       phone: user.phone_e164,
-      inviteId: await issue(client, given, user.phone_e164, minted, invitedBy),
+      inviteId: await issue(client, [given, ...together], user.phone_e164, minted, invitedBy),
     };
   }, { pool: getPool() });
   if (written.status !== 'sent') return written;
@@ -195,13 +197,15 @@ async function limitReached(client: PoolClient, tenantId: string): Promise<Limit
   return { status: 'limit', retryAfterSeconds: nextInSeconds };
 }
 
+/** One invitation for all of `seats`, issued on the first (AX10). */
 async function issue(
   client: PoolClient,
-  seat: MembershipRecord,
+  seats: readonly MembershipRecord[],
   phone: string,
   minted: MintedInviteToken,
   invitedBy: string | null,
 ): Promise<string> {
+  const seat = seats[0]!;
   const invite = await membershipInviteRepository.createSupersedingOutstanding({
     membership_id: seat.id,
     tenant_id: seat.tenant_id,
@@ -211,6 +215,7 @@ async function issue(
     expires_at: minted.expiresAt,
     invited_by: invitedBy,
   }, client);
+  await phoneIdentityRepository.putSeatsUnderInvitation(client, seats.map((s) => s.id), invite.id);
   return invite.id;
 }
 

@@ -57,26 +57,31 @@ export async function insertPhonePerson(
 
 export const daysAgo = (days: number): Date => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
-/** An agent seat, with an invitation to the person's number unless `invite` is false. */
+/**
+ * An agent seat, with an invitation to the person's number unless `invite` is false, or given with
+ * another seat's (`inviteId`).
+ */
 export async function insertPhoneSeat(
   person: PhonePerson,
   tenantId: string,
-  { accountId = null, invite = {}, seat = {} }: {
+  { accountId = null, invite = {}, inviteId, seat = {} }: {
     accountId?: string | null;
     invite?: false | { expires_at?: Date; claimed_at?: Date; revoked_at?: Date; created_at?: Date; invited_by?: string };
+    inviteId?: string | null;
     seat?: Record<string, unknown>;
   } = {},
-): Promise<{ id: string; token: string | null }> {
+): Promise<{ id: string; token: string | null; inviteId: string | null }> {
   const membership = await insertMembership({
-    user_id: person.id, tenant_id: tenantId, account_id: accountId, role: 'agent', ...seat,
+    user_id: person.id, tenant_id: tenantId, account_id: accountId, role: 'agent', phone_invite_id: inviteId ?? null, ...seat,
   }) as { id: string };
-  if (invite === false) return { id: membership.id, token: null };
+  if (invite === false || inviteId) return { id: membership.id, token: null, inviteId: inviteId ?? null };
   const { token, tokenHash } = await mintInviteToken();
-  await insertMembershipInvite({
+  const issued = await insertMembershipInvite({
     membership_id: membership.id, tenant_id: tenantId, email: null, phone_e164: person.phone_e164,
     token_hash: tokenHash, ...invite,
-  });
-  return { id: membership.id, token };
+  }) as { id: string };
+  await getPool().query('UPDATE memberships SET phone_invite_id = $2 WHERE id = $1', [membership.id, issued.id]);
+  return { id: membership.id, token, inviteId: issued.id };
 }
 
 export async function seatById(id: string) {

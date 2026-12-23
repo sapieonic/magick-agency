@@ -883,10 +883,11 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
 | `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 43 |
-| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, the member list; MN1, MN3, MN7–MN14, MN16) | 56 |
+| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, the member list; MN1, MN3, MN7–MN14, MN16) | 59 |
 | `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
 | `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
-| `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0121: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
+| `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0128: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
+| `packages/db/test/integration/db/seat-invitation-migration.test.ts` (0129: the invitation a seat was given with, down and up over invitations already sent) | 2 |
 | `apps/server/test/integration/api/invite-every-role.test.ts` | 12 |
 | `apps/server/test/integration/api/invite-security-audit.test.ts` (with the claim judging the strongest seat, and again under its lock, AX13) | 56 |
 | `apps/server/test/integration/api/notification.routes.test.ts` | 7 |
@@ -2804,7 +2805,7 @@ Files: `AuthContext.tsx`, `FeatureFlagsContext.tsx`, `GovernanceContext.tsx`, `T
 |---|---|
 | `apps/console/src/__tests__/contexts/ThemeContext.test.tsx` (AS14: light unless the user chose dark; the old key ignored; only a choice stored) | 6 |
 | `apps/console/src/__tests__/contexts/AuthContext.lazyInit.test.tsx` | 2 |
-| `apps/console/src/__tests__/contexts/AuthContext.test.tsx` | 48 |
+| `apps/console/src/__tests__/contexts/AuthContext.test.tsx` | 50 |
 | `apps/console/src/__tests__/contexts/AuthContext.appCheck.test.tsx` (App Check on only with its site key) | 2 |
 | `apps/console/src/__tests__/contexts/FeatureFlagsContext.test.tsx` | 16 |
 | `apps/console/src/__tests__/contexts/GovernanceContext.test.tsx` | 6 |
@@ -2953,7 +2954,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/AgencyContactDetailPage.test.tsx` | 31 |
 | `apps/console/src/__tests__/pages/AgencyHomeRedirect.test.tsx` | 7 |
 | `apps/console/src/__tests__/pages/AgencyJoinPage.test.tsx` | 57 |
-| `apps/console/src/__tests__/pages/AgencyJoinPage.number.test.tsx` (another ending stopped before a code, 409 `phone_required`, another account signed in, a sign-in too old to join with, MN5) | 13 |
+| `apps/console/src/__tests__/pages/AgencyJoinPage.number.test.tsx` (another ending stopped before a code, 409 `phone_required`, another account signed in, a sign-in too old to join with, MN5) | 15 |
 | `apps/console/src/__tests__/pages/AgencyLoginPage.test.tsx` (with the notice after `session_too_old`, SEC33) | 42 |
 | `apps/console/src/__tests__/pages/AgencyLoginPage.phone.test.tsx` (the option only when on; accept, expired, not invited, try again, a sign-in too old to join with, MN6, MN9) | 23 |
 | `apps/console/src/__tests__/pages/AgentAttemptsPage.test.tsx` (My calls as one list, docs/call-log.md §7: the chips and what each asks for, the old `?view=softphone` URL, a hidden number shown as it arrived, no call page and Play only on a row marked playable, one recording at a time, To follow up's two parts and its empty words, with a campaign chosen too, Mark handled, Call back reading a hidden number's Missed row by its id only when pressed, the To follow up badge following the live Missed count; §12: the outcome filter offered, sent, refused and cleared, a customer's chip, its removal and focus, the way back, the refusals' one way out, the empty words opened from See calls) | 56 |
@@ -3724,8 +3725,8 @@ Files: `auth/auth_widgets.dart`, `auth/invite_pending_screen.dart` (Accept / Not
 | `apps/mobile/test/features/auth/auth_screens_test.dart` | ~13 |
 | `apps/mobile/test/features/auth/phone_sign_in_screen_test.dart` (the option hidden when off, with no country and on an older server; the number's refusals by the field with the button unmoved; the country picker; the code step: auto-fill, auto-submit, Change, Send again, slow and failed sends, the app stopped in between; 200% text on a small screen, labels and 48 dp) | 21 |
 | `apps/mobile/test/features/auth/phone_wait_screens_test.dart` (invitations accepted or not, expired, paused, unknown number; Check again; a sign-in that is over: the number screen and its notice; 200% text) | 18 |
-| `apps/mobile/test/features/join/invite_controller_test.dart` | ~22 |
-| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code; somebody signed in: a mistyped code costs nothing, a number with that ending accepts at once) | 25 |
+| `apps/mobile/test/features/join/invite_controller_test.dart` | 37 |
+| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code; somebody signed in: a mistyped code costs nothing, a number with that ending accepts at once) | 26 |
 | `apps/mobile/test/features/join/invite_redirect_test.dart` | ~5 |
 | `apps/mobile/test/features/join/invite_screen_test.dart` | ~13 |
 | `apps/mobile/test/features/accounts/account_picker_test.dart` | ~8 |

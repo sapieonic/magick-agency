@@ -154,6 +154,50 @@ describe('POST /users/invite with a mobile number', () => {
   });
 
   it.each([
+    ['before', true],
+    ['after', false],
+  ])('a later invitation does not open the seats of an earlier one that ran out %s it was sent (MN6)', async (_when, ranOutFirst) => {
+    const phone = '+919876543210';
+    const east = await insertAccount({ tenant_id: tenant.id, name: 'East', slug: 'east' }) as { id: string };
+    const runOut = (inviteId: string) => getPool().query(
+      `UPDATE membership_invites SET created_at = now() - interval '8 days', expires_at = now() - interval '1 day' WHERE id = $1`, [inviteId]);
+    await invite({ phone, accounts: [{ account_id: north.id, role: 'agent' }, { account_id: south.id, role: 'agent' }] });
+    const { rows: [first] } = await getPool().query<{ id: string }>('SELECT id FROM membership_invites');
+
+    if (ranOutFirst) await runOut(first!.id);
+    expect((await invite({ phone, account_id: east.id })).statusCode).toBe(201);
+    if (!ranOutFirst) await runOut(first!.id);
+
+    const signedIn = await accept(phoneToken(phone));
+    expect(signedIn.json().memberships.map((m: { account_id: string }) => m.account_id)).toEqual([east.id]);
+    const { rows } = await getPool().query('SELECT status FROM memberships WHERE account_id = ANY($1::uuid[])', [[north.id, south.id]]);
+    expect(rows).toEqual([{ status: 'inactive' }, { status: 'inactive' }]);
+  });
+
+  it('a seat an access save gives before the first sign-in opens with the open invitation, not one that ran out', async () => {
+    const save = async (userId: string, accounts: string[]) => {
+      const res = await request(emailToken(admin), 'PUT', `/users/${userId}/access`, {
+        tenantId: tenant.id, payload: { scope: 'accounts', accounts: accounts.map((id) => ({ account_id: id, role: 'agent' })) },
+      });
+      expect(res.statusCode, res.body).toBe(200);
+    };
+    const seatsOpened = async (phone: string) => (await accept(phoneToken(phone))).json().memberships
+      ?.map((m: { account_id: string }) => m.account_id).sort();
+
+    // The seat it was issued on is taken away too: the invitation moves, and still opens what is kept.
+    const moved = await insertPhonePerson();
+    await insertPhoneSeat(moved, tenant.id);
+    await save(moved.id, [north.id, south.id]);
+    expect(await seatsOpened(moved.phone_e164)).toEqual([north.id, south.id].sort());
+
+    const lapsed = await insertPhonePerson();
+    await insertPhoneSeat(lapsed, tenant.id, { accountId: north.id, invite: { expires_at: daysAgo(1), created_at: daysAgo(8) } });
+    await save(lapsed.id, [north.id, south.id]);
+    const elsewhere = await insertPhoneSeat(lapsed, other.id);
+    expect((await accept(phoneToken(lapsed.phone_e164))).json().memberships.map((m: { id: string }) => m.id)).toEqual([elsewhere.id]);
+  });
+
+  it.each([
     ['both an email address and a number', { email: 'a@example.com', phone: '9876543210' }],
     ['neither', {}],
     ['a number without a name', { phone: '9876543210', name: undefined }],
@@ -383,9 +427,11 @@ describe('a number that changed hands (MN14)', () => {
 
   it('a seat elsewhere whose invitation nobody took up does not hold it', async () => {
     const old = await insertPhonePerson({ provedDaysAgo: 100 });
-    await insertPhoneSeat(old, other.id, {
+    const { inviteId } = await insertPhoneSeat(old, other.id, {
       invite: { expires_at: daysAgo(1), created_at: daysAgo(8) }, seat: { resumed_at: daysAgo(8) },
     });
+    const account = await insertAccount({ tenant_id: other.id }) as { id: string };
+    await insertPhoneSeat(old, other.id, { accountId: account.id, inviteId, seat: { resumed_at: daysAgo(8) } });
     expect((await invite({ phone: old.phone_e164 })).json().user.id).not.toBe(old.id);
   });
 
@@ -668,6 +714,7 @@ describe('GET /tenants/:id/members', () => {
     for (const m of plain) {
       expect(m).not.toHaveProperty('paused_at');
       expect(m).not.toHaveProperty('resumed_at');
+      expect(m).not.toHaveProperty('phone_invite_id');
     }
 
     const all = await members('?include=paused');

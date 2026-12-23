@@ -119,6 +119,29 @@ export async function endOldSignInsIfSeatless(client: Pick<PoolClient, 'query'>,
   );
 }
 
+/**
+ * After an access save for somebody invited by number who has never signed in: a seat the save gave,
+ * or whose invitation it withdrew, comes with their outstanding invitation here, the longest open, so
+ * accepting that one opens it (docs/mobile-number-sign-in.md MN6). A seat whose own invitation ran
+ * out keeps it, and stays closed.
+ */
+async function putSeatsUnderOutstandingInvitation(
+  client: Pick<PoolClient, 'query'>, tenantId: string, userId: string,
+): Promise<void> {
+  await client.query(
+    `WITH outstanding AS (
+       SELECT i.id, i.expires_at
+         FROM membership_invites i JOIN memberships m ON m.id = i.membership_id
+        WHERE m.user_id = $2 AND m.tenant_id = $1 AND m.status = 'active'
+          AND i.phone_e164 IS NOT NULL AND i.claimed_at IS NULL AND i.revoked_at IS NULL)
+     UPDATE memberships m
+        SET phone_invite_id = (SELECT id FROM outstanding ORDER BY expires_at DESC, id LIMIT 1)
+      WHERE m.user_id = $2 AND m.tenant_id = $1 AND m.status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM outstanding o WHERE o.id = m.phone_invite_id)`,
+    [tenantId, userId],
+  );
+}
+
 /** Whether the person has an email address (MN3). Called inside a guarded write. */
 async function hasEmail(client: Pick<PoolClient, 'query'>, userId: string): Promise<boolean> {
   const result = await client.query<{ has_email: boolean }>(
@@ -1067,7 +1090,8 @@ export class MembershipRepository {
           await client.query(
             `UPDATE memberships
                 SET status = 'active', role = $1, paused_at = NULL,
-                    resumed_at = CASE WHEN $3::boolean AND status <> 'active' THEN now() ELSE resumed_at END
+                    resumed_at = CASE WHEN $3::boolean AND status <> 'active' THEN now() ELSE resumed_at END,
+                    phone_invite_id = CASE WHEN status = 'active' THEN phone_invite_id END
               WHERE id = $2`,
             [role, row.id, phoneOnly],
           );
@@ -1138,6 +1162,7 @@ export class MembershipRepository {
           [row.id, tenantId],
         );
       }
+      if (neverSignedIn && phoneOnly) await putSeatsUnderOutstandingInvitation(client, tenantId, userId);
       // No seat left anywhere (the route refuses an empty save, `no_accounts`, so today only a
       // caller of this repository could get here; the rule is kept with the write all the same).
       const sessionsRevoked = await revokeSignInsIfSeatless(client, userId);

@@ -135,7 +135,7 @@ async function bindProvenNumber(
   }
   // Before the proof is recorded: it would make a long gap look like none (MN12).
   const paused = firstSignIn
-    ? await phoneIdentityRepository.pauseSeatsNotInvited(client, user.id, accepted)
+    ? await phoneIdentityRepository.pauseSeatsNotInvited(client, user.id, accepted.map((i) => i.id))
     : await phoneIdentityRepository.pauseUnusedSeats(client, phoneSignInRules().pauseAfterDays, user.id);
   const pauseCause = firstSignIn ? 'not_invited' : 'unused';
   await auditPausedSeats(client, paused, pauseCause);

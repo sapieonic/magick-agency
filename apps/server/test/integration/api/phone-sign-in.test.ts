@@ -173,29 +173,28 @@ describe('POST /auth/session with a number nobody has signed in with (MN6)', () 
     const north = await insertAccount({ tenant_id: tenant.id });
     const south = await insertAccount({ tenant_id: tenant.id });
     const person = await insertPhonePerson();
-    await insertPhoneSeat(person, tenant.id, { accountId: north.id as string });
-    await insertPhoneSeat(person, tenant.id, { accountId: south.id as string, invite: false });
+    const { inviteId } = await insertPhoneSeat(person, tenant.id, { accountId: north.id as string });
+    await insertPhoneSeat(person, tenant.id, { accountId: south.id as string, inviteId });
 
     const res = await accept(phoneToken(person.phone_e164));
     expect(res.json().memberships).toHaveLength(2);
   });
 
-  it('pauses a seat of the same organisation whose own invitation has expired, not one given again since (MN6)', async () => {
-    const [north, south, east] = await Promise.all([1, 2, 3].map(() => insertAccount({ tenant_id: tenant.id })));
+  it('pauses every seat of the same organisation whose own invitation has expired (MN6)', async () => {
+    const [north, south, east, west] = await Promise.all([1, 2, 3, 4].map(() => insertAccount({ tenant_id: tenant.id })));
     const person = await insertPhonePerson();
     const open = await insertPhoneSeat(person, tenant.id, { accountId: north!.id as string });
     const lapsed = await insertPhoneSeat(person, tenant.id, {
       accountId: south!.id as string, invite: { expires_at: daysAgo(1), created_at: daysAgo(8) },
     });
-    // Taken away and given back: its old invitation was withdrawn with it.
-    const givenAgain = await insertPhoneSeat(person, tenant.id, {
-      accountId: east!.id as string, invite: { revoked_at: daysAgo(1), created_at: daysAgo(3) },
-    });
+    // Given with it, so no invitation names this seat.
+    const lapsedToo = await insertPhoneSeat(person, tenant.id, { accountId: east!.id as string, inviteId: lapsed.inviteId });
+    const neverInvited = await insertPhoneSeat(person, tenant.id, { accountId: west!.id as string, invite: false });
 
     const res = await accept(phoneToken(person.phone_e164));
 
-    expect(res.json().memberships.map((m: { id: string }) => m.id).sort()).toEqual([open.id, givenAgain.id].sort());
-    expect((await seatById(lapsed.id)).status).toBe('inactive');
+    expect(res.json().memberships.map((m: { id: string }) => m.id)).toEqual([open.id]);
+    for (const seat of [lapsed, lapsedToo, neverInvited]) expect((await seatById(seat.id)).status).toBe('inactive');
   });
 
   it('takes no name and no picture from the Firebase account: they may be a former holder\'s (MN18)', async () => {

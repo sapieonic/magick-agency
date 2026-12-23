@@ -2713,6 +2713,16 @@ address that cannot receive mail, since the older schema cannot hold them. **Tes
 `test/integration/db/mobile-number-sign-in-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
+### 0129 — `migrations/0129_seat_invitation.sql`
+
+**`memberships.phone_invite_id`** (UUID, FK to `membership_invites`, `ON DELETE SET NULL`): the
+invitation to a number a seat was given with (docs/mobile-number-sign-in.md MN6), since one
+invitation can give several seats and is issued on one of them. Invitations sent before it are filled
+in: a seat's own latest, else the organisation's latest to that person. Starts with
+`SET LOCAL lock_timeout = '10s'`. **Down** drops the column. **Tests**:
+`test/integration/db/seat-invitation-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
