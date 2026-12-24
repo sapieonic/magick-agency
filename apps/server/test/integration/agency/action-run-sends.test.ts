@@ -321,6 +321,36 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
   });
 
+  it('only what is needed leaves: exactly the names a rule maps, and with leave_out the ids alone, an empty name left out (MV165)', async () => {
+    const variables = {
+      who: { source: 'contact_field', field: 'name' }, email: { source: 'contact_field', field: 'email' }, promise: { source: 'fact', fact: 'promise_date' },
+    } as const;
+    await world([
+      rule({ id: 'needed', action: { kind: 'run_automation', automation_id: 'auto_1', variables, missing_values: 'leave_out' } }),
+      // A rule saved before `missing_values` and `frequency`, as it is stored: a name with no value skips it.
+      rule({ id: 'saved_before', action: { kind: 'run_automation', automation_id: 'auto_1', variables } }),
+      rule({ id: 'saved_before_full', action: { kind: 'run_automation', automation_id: 'auto_1', variables: { who: variables.who } } }),
+    ]);
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ sent: 2 });
+    const byRule = async (ruleId: string) => {
+      const { rows } = await q('SELECT id::text FROM agency_action_runs WHERE rule_id = $1', [ruleId]);
+      return (await actionRunRepository.findById(rows[0]!.id as string))!;
+    };
+    const run = await byRule('needed');
+    const ids = { campaign_id: run.campaign_id, attempt_id: run.attempt_id, contact_id: expect.any(String), trigger: 'call.dispositioned' };
+    const requests = f.calls.flatMap((c) => (c.method === 'runAutomation' ? [c.automationRequest!] : []));
+    const needed = requests.find((r) => r.idempotencyKey === `run_${run.id}`)!;
+    // `toStrictEqual`: nothing beside these leaves, not even a name with no value.
+    expect(needed).toStrictEqual({ idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { who: 'Ravi' }, data: ids });
+    const before = requests.find((r) => r !== needed)!;
+    expect(before.variables).toStrictEqual({ who: 'Ravi' });
+    expect(before.data).toStrictEqual({ ...ids, campaign_name: 'Diwali dues', outcome: 'connected', disposition_code: 'will_pay' });
+    expect(await byRule('saved_before')).toMatchObject({ status: 'skipped', reason: 'variable_unavailable', detail: "variable 'email' has no value for this call" });
+    // Neither says how often, so neither keeps a turn: every call runs it, as it did.
+    expect((await q('SELECT count(*)::int AS n FROM agency_automation_turns')).rows).toEqual([{ n: 0 }]);
+  });
+
   it('a run_automation start that timed out is tried again under the same key, and MagickVoice replays it into one run (MV81, MV96)', async () => {
     await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
     const f = fake();
@@ -589,6 +619,12 @@ describe('following a started automation (MV169, MV170)', () => {
     const waiting = await only();
     expect(waiting).toMatchObject({ status: 'sent', waiting_until: until, wait_looks: 1, steps: [{ status: 'sent' }, { status: 'waiting' }] });
     expect(waiting.next_check_at!.getTime()).toBe(until.getTime() + 60_000);
+
+    // A look that could not be answered forgets nothing it said.
+    f.failNext('timeout', 'getAutomationRun');
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ error: 1 });
+    expect(await only()).toMatchObject({ waiting_until: until, wait_looks: 2, steps: [{ status: 'sent' }, { status: 'waiting' }] });
 
     // Past the 48-hour ceiling, its wait over: asked, not stopped.
     f.finishRun(run.external_id!, 'succeeded');

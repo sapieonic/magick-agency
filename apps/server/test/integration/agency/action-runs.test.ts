@@ -225,6 +225,15 @@ describe('enqueueRunsForTransition (MV30, MV31)', () => {
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'completed', transitionAt: at });
     expect((await runs()).map((r) => r.rule_id)).toEqual(['stopped', 'stopped']);
   });
+
+  it("with leave_out a transition's data is the campaign's id and the trigger (MV165)", async () => {
+    const w = await world([{ ...stopped, action: { ...stopped.action, missing_values: 'leave_out' } as AgencyAutomationRule['action'] }]);
+    await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: new Date('2026-11-28T10:00:00Z') });
+    expect((await runs())[0]!.payload).toStrictEqual({
+      kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.stopped', variables: { c: expect.any(String), t: 'stopped' },
+      data: { campaign_id: w.campaignId, trigger: 'campaign.stopped' },
+    });
+  });
 });
 
 describe('the transition instant, to the millisecond (MV31)', () => {

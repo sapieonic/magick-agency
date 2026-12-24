@@ -9,7 +9,7 @@
  * (`run_automation`); both take a variable map that says where each of the template's or
  * automation's variables comes from (a closed list of sources, {@link AGENCY_AUTOMATION_FACTS}).
  *
- * Added on 2026-12-24 (MV160–MV175): the `call.finished` trigger (any call that finishes), conditions on
+ * Added on 2026-12-24 (MV160–MV171): the `call.finished` trigger (any call that finishes), conditions on
  * the outcome, a promise and a call-back, how often a rule may start an automation for one contact
  * ({@link AgencyAutomationFrequency}) and what a value a call does not have does to an automation's
  * start (`missing_values`). Every one is optional: a rule saved before them means what it meant.

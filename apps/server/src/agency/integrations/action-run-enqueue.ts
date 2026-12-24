@@ -129,9 +129,25 @@ type Screen = (runs: ActionRunInsert[], verdicts: Map<string, Verdict>) => Promi
  * ids and names only, never a secret, and nothing its variables could not already say. A call's:
  * the campaign, the call and its contact (Agency's ids), the outcome; a transition's: the campaign,
  * the status reached and when, and a pause's reason. `trigger` is the run's event name. Stored in
- * the payload at the enqueue, so every try sends the same bytes (MV32).
+ * the payload at the enqueue, so every try sends the same bytes (MV32). A rule that leaves out what
+ * has no value (`missing_values`, MV165) sends the ids alone ({@link dataFor}).
  */
 export type AutomationRunData = Record<string, string | null>;
+
+/** The names of `data` that leave with a rule made for an automation that says what it needs (MV165). */
+const NEEDED_DATA = ['campaign_id', 'attempt_id', 'contact_id'] as const;
+
+/**
+ * What of `data` leaves with `rule`'s run (MV165): only what is needed. A `missing_values: 'leave_out'`
+ * rule is one made for an automation that says which values it uses, so whatever it needs is in
+ * `variables`, and `data` carries the ids that tell the runs apart. Every other rule's is unchanged: a
+ * MagickVoice automation it starts may read a name from it.
+ */
+function dataFor(rule: AgencyAutomationRule, data: AutomationRunData, trigger: AgencyAutomationTriggerKind): AutomationRunData {
+  const leaveOut = rule.action.kind === 'run_automation' && rule.action.missing_values === 'leave_out';
+  const kept = leaveOut ? Object.fromEntries(NEEDED_DATA.flatMap((name) => (data[name] === undefined ? [] : [[name, data[name]]]))) : data;
+  return { ...kept, trigger };
+}
 
 /** An instant as ISO-8601, or the text as given when it does not parse here (a row's own spelling). */
 function isoOrText(at: Date | string): string {
@@ -167,7 +183,7 @@ async function enqueue(
       // judged by the same safety checks (a campaign trigger's meets the pace only, MV49), its
       // payload the rendered action and the event's `data`.
       const payload = !rendered.ok ? {}
-        : rendered.action.kind === 'run_automation' ? { ...rendered.action, data: { ...automationData, trigger: event.kind } }
+        : rendered.action.kind === 'run_automation' ? { ...rendered.action, data: dataFor(rule, automationData, event.kind) }
         : rendered.action;
       runs.push({
         ...subject,
