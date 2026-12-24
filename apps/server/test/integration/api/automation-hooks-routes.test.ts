@@ -206,6 +206,28 @@ describe('the agent\'s outcome (MV42)', () => {
   });
 });
 
+describe('any call finishes (MV160)', () => {
+  const FINISHED = [{ ...RULES[0]!, id: 'done', trigger: { kind: 'call.finished' } }];
+
+  it('an outcome the agent saves: one run whatever the outcome, and none more on a replay', async () => {
+    await setFlag(true);
+    const c = await parked({ rules: FINISHED });
+    for (let i = 0; i < 2; i++) {
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+    }
+    expect(await runs()).toEqual([expect.objectContaining({
+      rule_id: 'done', trigger: 'call.finished', status: 'pending', attempt_id: c.attempt, payload: expect.objectContaining({ variables: { '1': 'not_interested' } }),
+    })]);
+  });
+
+  it('an outcome saved with a DNC mark: one run, skipped as listed', async () => {
+    await setFlag(true);
+    const c = await parked({ rules: FINISHED });
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+    expect(await runs()).toEqual([expect.objectContaining({ trigger: 'call.finished', status: 'skipped', reason: 'dnc_listed' })]);
+  });
+});
+
 describe('a supervisor saving on the agent\'s behalf (MV42)', () => {
   it('flag on: the same run, the outcome recorded as on behalf', async () => {
     await setFlag(true);

@@ -2662,6 +2662,17 @@ own statement is planned on it, 50 contacts deleted with no scan, every foreign 
 erasure or the purge deletes from has an index, the invalid-index refusal, down → up) and the down →
 up suite in `baseline-down-up.test.ts`.
 
+### 0123, 0124 — `migrations/0123_action_runs_call_finished.sql`, `0124_action_runs_call_finished_validate.sql`
+
+The run log takes the "any call finishes" trigger (docs/integrations.md MV160).
+`ck_agency_action_runs_trigger` (0080) gains `call.finished`, replaced NOT VALID by 0123 (no scan)
+and validated by 0124 under SHARE UPDATE EXCLUSIVE, each after `SET LOCAL lock_timeout = '10s'`.
+0080's subject CHECK reads `trigger LIKE 'call.%'`, so such a run names its call, and its de-dup key
+holds one run per rule per call. **Down** (0123) rewrites a `call.finished` run to
+`call.dispositioned`, so the older server can still send a waiting one, and puts 0080's list back NOT
+VALID. **Tests**: `test/integration/db/action-runs-call-finished-migration.test.ts` and the down → up
+suite in `baseline-down-up.test.ts`. There is no 0122 here.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

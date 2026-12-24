@@ -33,13 +33,13 @@
 import { createChildLogger } from '@magick-agency/observability';
 import { trackActionRunEnqueued } from '@magick-agency/observability/metrics/agency';
 import {
-  AGENCY_AUTO_DISPOSITION_OUTCOMES,
   AGENCY_AUTOMATION_ACTION_KINDS,
   type AgencyAutomationCampaignTriggerKind,
   type AgencyAutomationRule,
   type AgencyAutomationTriggerKind,
 } from '@magick-agency/contracts/agency';
 import {
+  callEventKinds,
   renderRuleAction,
   ruleFires,
   type AutomationCallFacts,
@@ -90,7 +90,6 @@ const TRANSITION_TRIGGER: Record<AutomationTransitionStatus, AgencyAutomationCam
   completed: 'campaign.completed',
 };
 
-const UNANSWERED: ReadonlySet<string> = new Set(AGENCY_AUTO_DISPOSITION_OUTCOMES);
 const ACTION_KINDS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_ACTION_KINDS);
 
 interface Subject {
@@ -190,10 +189,11 @@ async function enqueue(
 
 /**
  * The runs of the call `attemptId` (MV30): its campaign's rules judged against the call as it
- * stands. A call with an outcome code (a person's, or `no_disposition`) is a `call.dispositioned`
- * event; one that ended with an unanswered outcome (`AGENCY_AUTO_DISPOSITION_OUTCOMES`) a
- * `call.unanswered` event. A call that is neither (still live, connected with no code yet) fires
- * nothing. Unknown attempt: nothing. `attemptId` is a UUID (validated by the caller).
+ * stands, as the events the domain's `callEventKinds` says it is: `call.dispositioned` with an
+ * outcome code (a person's, or `no_disposition`), `call.unanswered` ended with an unanswered
+ * outcome, and beside either `call.finished` (MV160), except for a call our side ended or that went
+ * on elsewhere. A call that is none of them (still live, connected with no code yet) fires nothing.
+ * Unknown attempt: nothing. `attemptId` is a UUID (validated by the caller).
  */
 export async function enqueueRunsForAttempt(
   attemptId: string,
@@ -221,9 +221,8 @@ export async function enqueueRunsForAttempt(
     ended_at: facts.ended_at,
     timezone: automationZone(facts.contact_timezone, facts.default_timezone),
   };
-  const events: AutomationEvent[] = [];
-  if (facts.disposition_code !== null) events.push({ kind: 'call.dispositioned', call });
-  if (facts.state === 'ended' && facts.outcome !== null && UNANSWERED.has(facts.outcome)) events.push({ kind: 'call.unanswered', call });
+  const events: AutomationEvent[] = callEventKinds({ outcome: facts.outcome, disposition_code: facts.disposition_code, ended: facts.state === 'ended' })
+    .map((kind) => ({ kind, call }));
   return enqueue(facts.automation_rules, events, {
     tenant_id: facts.tenant_id,
     account_id: facts.account_id,

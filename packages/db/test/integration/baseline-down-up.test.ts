@@ -161,6 +161,8 @@ const ALL_MIGRATIONS = [
   '0119_dnc_erasure_hold',
   '0120_insights_rollup_carried',
   '0121_contacts_source_contact_index',
+  '0123_action_runs_call_finished',
+  '0124_action_runs_call_finished_validate',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */
