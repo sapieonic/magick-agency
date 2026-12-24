@@ -282,6 +282,8 @@ class InviteController extends Notifier<InviteState> {
     } on InviteHeldByCall {
       // The code is used up, and whoever is signed in is signed out when the call ends.
       return PhoneCopy.finishCallFirst;
+    } on InviteStepOver {
+      return PhoneCopy.provedTooLongAgo;
     } finally {
       if (ref.mounted) state = state.copyWith(busy: InviteBusy.none);
     }
@@ -381,15 +383,20 @@ class InviteController extends Notifier<InviteState> {
   }
 
   /// The invited person's credential, held by the gate. Null when the page was left meanwhile: it has
-  /// been dropped, as nobody is left to claim with it. Throws [AuthFailure].
+  /// been dropped, as nobody is left to claim with it. Throws [AuthFailure]. After an
+  /// [InviteStepOver] there is none of this page's to drop: another page may hold one.
   Future<AuthUser?> _establish(InviteCredentialRequest request) async {
     _inFlight = true;
+    var over = false;
     try {
       final user = await _gate.establishInviteCredential(request);
       return ref.mounted ? user : null;
+    } on InviteStepOver {
+      over = true;
+      rethrow;
     } finally {
       _inFlight = false;
-      if (!ref.mounted) await _gate.abandonInvite();
+      if (!ref.mounted && !over) await _gate.abandonInvite();
     }
   }
 
@@ -397,9 +404,9 @@ class InviteController extends Notifier<InviteState> {
     _inFlight = true;
     try {
       await _gate.claimInvite(token, invite: invite);
-    } catch (_) {
+    } catch (e) {
       // Refused after the page was left. Somebody who accepted as they were signed in stays so.
-      if (!ref.mounted) await _gate.abandonInvite();
+      if (!ref.mounted && e is! InviteStepOver) await _gate.abandonInvite();
       rethrow;
     } finally {
       _inFlight = false;
@@ -452,7 +459,7 @@ class InviteController extends Notifier<InviteState> {
       case InviteHeldByCall():
         state = state.copyWith(busy: InviteBusy.none, error: () => PhoneCopy.finishCallFirst, errorOffersSignIn: false);
       default:
-        _log.error('Invite step failed', const {}, e);
+        if (e is! InviteStepOver) _log.error('Invite step failed', const {}, e);
         state = state.copyWith(busy: InviteBusy.none, error: () => 'That did not work. Try again.', errorOffersSignIn: false);
     }
   }
