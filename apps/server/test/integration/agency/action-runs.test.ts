@@ -169,9 +169,10 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
       ['due_eq', column('due', 'eq', '125000'), true], ['due_neq', column('due', 'neq', '1,25,000'), false],
       ['due_gte', column('due', 'gte', '9000'), true], ['due_lte', column('due', 'lte', '9000'), false],
       ['ref_eq', column('ref', 'eq', '7'), false], ['ref_same', column('ref', 'eq', '007'), true],
-      ['ref_neq', column('ref', 'neq', '7'), true], ['ref_gte', column('ref', 'gte', '1'), false], ['ref_lte', column('ref', 'lte', '9'), false],
+      ['ref_neq', column('ref', 'neq', '7'), true], ['ref_gte', column('ref', 'gte', '7'), true], ['ref_lte', column('ref', 'lte', '6'), false],
       ['account_eq', column('account', 'eq', '1234567890123457'), false], ['account_same', column('account', 'eq', '1234567890123456'), true],
       ['account_neq', column('account', 'neq', '1234567890123457'), true], ['account_gte', column('account', 'gte', '1'), false],
+      ['blank_lte', column('blank', 'lte', '5000'), false], ['spaces_lte', column('spaces', 'lte', '5000'), false], ['absent_lte', column('absent', 'lte', '5000'), false],
       ['phone_eq', column('phone', 'eq', '919800000001'), false], ['phone_same', column('phone', 'eq', '+919800000001'), true],
     ];
     // A campaign holds 20 rules: the facts of the call, then the columns.
@@ -180,10 +181,19 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
       const w = await world(some.map(([id, condition]) => rule({ id, conditions: [condition] as AgencyAutomationRule['conditions'] })), {
         attempt_number: 10, talk_seconds: 100, promise_date: '2026-11-25', promise_amount: '125000',
       });
-      await q(`UPDATE agency_contacts SET context = $1`, [JSON.stringify({ name: 'Ravi', due: '₹1,25,000', ref: '007', account: '1234567890123456', phone: '+919800000001' })]);
+      await q(`UPDATE agency_contacts SET context = $1`, [JSON.stringify({ name: 'Ravi', due: '₹1,25,000', ref: '007', account: '1234567890123456', phone: '+919800000001', blank: '', spaces: '  ' })]);
       await enqueueRunsForAttempt(w.attemptId);
       expect((await runs()).map((r) => r.rule_id).sort()).toEqual(some.filter(([, , fires]) => fires).map(([id]) => id).sort());
     }
+  });
+
+  it('a promise at most an amount does not fire on a call with no promise (MV161)', async () => {
+    const atMost: AgencyAutomationRule['conditions'] = [{ fact: 'promise_amount', op: 'lte', value: 5000 }];
+    const none = await world([rule({ conditions: atMost })]);
+    expect(await enqueueRunsForAttempt(none.attemptId)).toEqual({ pending: 0, skipped: 0, duplicates: 0 });
+    await truncateAll();
+    const small = await world([rule({ conditions: atMost })], { promise_date: '2026-11-25', promise_amount: '0' });
+    expect(await enqueueRunsForAttempt(small.attemptId)).toMatchObject({ pending: 1 });
   });
 
   it('fires on the automatic no_disposition close (decision 5) and on an unanswered call', async () => {

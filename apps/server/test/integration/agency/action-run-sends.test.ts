@@ -63,13 +63,15 @@ function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
 }
 
 let phones = 0;
-async function world(rules: AgencyAutomationRule[] = [rule()], account?: { tenant_id: string; account_id: string }) {
+async function world(
+  rules: AgencyAutomationRule[] = [rule()], account?: { tenant_id: string; account_id: string }, context: Record<string, unknown> = { name: 'Ravi' },
+) {
   phones += 1;
   const campaign = await insertAgencyCampaign({
     status: 'running', name: 'Diwali dues', ...(account ?? {}),
     disposition_catalog: JSON.stringify([{ code: 'will_pay', label: 'Will pay' }]), automation_rules: JSON.stringify(rules),
   });
-  const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198000${String(phones).padStart(5, '0')}`, context: JSON.stringify({ name: 'Ravi' }), ...(account ?? {}) });
+  const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198000${String(phones).padStart(5, '0')}`, context: JSON.stringify(context), ...(account ?? {}) });
   const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, { state: 'ended', outcome: 'connected', disposition_code: 'will_pay', ...(account ?? {}) });
   await enqueueRunsForAttempt(attempt.id as string);
   return { tenant_id: campaign.tenant_id as string, account_id: campaign.account_id as string };
@@ -355,6 +357,20 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(await byRule('saved_before')).toMatchObject({ status: 'skipped', reason: 'variable_unavailable', detail: "variable 'email' has no value for this call" });
     // Neither says how often, so neither keeps a turn: every call runs it, as it did.
     expect((await q('SELECT count(*)::int AS n FROM agency_automation_turns')).rows).toEqual([{ n: 0 }]);
+  });
+
+  it('no detail leaves blank with leave_out: an empty cell, a spaces-only cell, a missing column and a call with no promise (MV165)', async () => {
+    const column = (field: string) => ({ source: 'contact_field' as const, field });
+    const variables = {
+      customer_name: column('name'), customer_email: column('email'), city: column('city'), branch: column('branch'),
+      promise_amount: { source: 'fact' as const, fact: 'promise_amount' as const }, promise_date: { source: 'fact' as const, fact: 'promise_date' as const },
+      call_notes: { source: 'fact' as const, fact: 'notes' as const }, outcome: { source: 'fact' as const, fact: 'outcome' as const },
+    };
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables, missing_values: 'leave_out' } })], undefined, { name: 'Ravi', email: '', city: '   ' });
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    const [request] = f.calls.flatMap((c) => (c.method === 'runAutomation' ? [c.automationRequest!] : []));
+    expect(request!.variables).toStrictEqual({ customer_name: 'Ravi', outcome: 'connected' });
   });
 
   it('a run_automation start that timed out is tried again under the same key, and MagickVoice replays it into one run (MV81, MV96)', async () => {

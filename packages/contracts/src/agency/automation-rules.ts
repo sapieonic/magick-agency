@@ -124,8 +124,8 @@ export const AGENCY_AUTOMATION_CALLBACK_BOOKED_VALUES = ['yes', 'no'] as const;
  * How a condition compares (MV25). On a number fact: `eq`, `neq`, `gte`, `lte` take a number and
  * `in` a list of numbers; `exists` is refused (a number fact is always there). On a contact field
  * the value is compared as trimmed text (`eq`, `neq`, `in`), or as an amount when both sides read as
- * one; as an amount (`gte`, `lte`: the column must read as one, or the condition fails; `007`,
- * `+91…` and more than 15 digits are text, MV173); or `exists` (a non-blank value; no `value`).
+ * one (`007`, `+91…` and more than 15 digits are text, MV173); as a number (`gte`, `lte`: both sides
+ * must read as numbers, or the condition fails); or `exists` (a non-blank value; no `value`).
  */
 export const AGENCY_AUTOMATION_CONDITION_OPS = ['eq', 'neq', 'in', 'gte', 'lte', 'exists'] as const;
 export type AgencyAutomationConditionOp = (typeof AGENCY_AUTOMATION_CONDITION_OPS)[number];

@@ -227,13 +227,23 @@ describe('conditionHolds: contact fields (MV25)', () => {
     expect(says(roster, 'in', [roster])).toBe(true);
   });
 
-  it.each(['007', '+919800000001', '1234567890123456', '1e3', '0x10'])('%s is not at least or at most anything (MV173)', (roster) => {
+  it.each(['+919800000001', '+5', '9007199254740993', '1e3', '-1E3', 1e21])('%s has no order: neither at least nor at most anything (MV173)', (roster) => {
     for (const value of [0, '1', 1e20]) expect([says(roster, 'gte', value), says(roster, 'lte', value)]).toEqual([false, false]);
+  });
+
+  it.each([['05', 5], ['007', 7], ['0,500', 500], ['₹05', 5], ['.5', 0.5], ['5.', 5], ['0x10', 16], ['12.123456789', 12.123456789]])(
+    'at least and at most read %s as %s, as they always did (MV173)', (roster, n) => {
+      expect([says(roster, 'gte', n), says(roster, 'gte', n + 1), says(roster, 'lte', n), says(roster, 'lte', n - 1)]).toEqual([true, false, true, false]);
+    });
+
+  it.each([undefined, null, '', '   ', '\u00a0', 'NA', '-'])('a column that is missing, blank or no number (%j) is never at least or at most anything', (roster) => {
+    for (const value of [0, -1, 5000, '5000']) expect([says(roster, 'lte', value), says(roster, 'gte', value)]).toEqual([false, false]);
+    expect(conditionHolds({ fact: 'contact_field', field: 'no_such_column', op: 'lte', value: 5000 }, on('1'))).toBe(false);
   });
 
   it.each([
     ['125000', '1,25,000'], ['1,25,000', '125000'], ['₹1,25,000', '125,000'], ['125000.00', '1,25,000'], [125000, '1,25,000'], ['1,25,000', 125000],
-    ['0', '0.00'], ['0.5', '0.50'], ['-5', '-5.0'], ['999999999999999', '99,99,99,99,99,99,999'],
+    ['0', '0.00'], ['0.5', '0.50'], ['.5', '0.5'], ['-.05', '-0.05'], [0.1 + 0.2, 0.30000000000000004], ['-5', '-5.0'], ['999999999999999', '99,99,99,99,99,99,999'],
   ])('two amounts are the same however either is written: %j and %j (MV173)', (roster, value) => {
     expect([says(roster, 'eq', value), says(roster, 'neq', value), says(roster, 'in', ['x', value])]).toEqual([true, false, true]);
   });
@@ -690,8 +700,11 @@ describe('conditions on what the call ended with (MV161)', () => {
     expect(holds({ fact: 'promise_amount', op: 'lte', value: '125000' }, promised)).toBe(true);
     expect(holds({ fact: 'promise_amount', op: 'eq', value: 125000 }, promised)).toBe(true);
     expect(holds({ fact: 'promise_amount', op: 'exists' }, promised)).toBe(true);
-    for (const c of [{ op: 'gte', value: 0 }, { op: 'lte', value: 10 }, { op: 'eq', value: 0 }, { op: 'exists' }]) {
-      expect(holds({ fact: 'promise_amount', ...c }), c.op).toBe(false);
+    // No promise is not a promise of 0: "at most 5,000" does not fire.
+    for (const none of [{}, { promise_amount: null }, { promise_amount: '' }, { promise_amount: '  ' }]) {
+      for (const c of [{ op: 'gte', value: 0 }, { op: 'lte', value: 5000 }, { op: 'lte', value: 0 }, { op: 'eq', value: 0 }, { op: 'exists' }]) {
+        expect(holds({ fact: 'promise_amount', ...c }, none), JSON.stringify([none, c])).toBe(false);
+      }
     }
     expect(holds({ fact: 'callback_booked', op: 'eq', value: 'yes' }, { callback_at: '2026-11-20T09:30:00Z' })).toBe(true);
     expect(holds({ fact: 'callback_booked', op: 'eq', value: 'no' }, { callback_at: '2026-11-20T09:30:00Z' })).toBe(false);
@@ -717,6 +730,26 @@ describe('a detail with no value (MV165)', () => {
     policy: { source: 'contact_field', field: 'blank' },
   } as const;
   const action = { kind: 'run_automation' as const, automation_id: 'auto_1', variables };
+
+  it('leave_out never sends a blank: an empty, a spaces-only or a missing cell and a detail the call has none of are not in `variables`', () => {
+    const cells = { empty: '', spaces: '   ', nbsp: '\u00a0 ', invisible: '\u200b', nothing: null, absent: undefined, exported: 'NULL', kept: ' Pune ' };
+    const facts = ['promise_amount', 'promise_date', 'callback_at', 'notes', 'agent_name', 'disposition_label', 'ended_at'] as const;
+    const variables = Object.fromEntries([
+      ...[...Object.keys(cells), 'no_such_column'].map((field) => [field, { source: 'contact_field', field }]),
+      ...facts.map((fact) => [fact, { source: 'fact', fact }]),
+      ['typed_blank', { source: 'literal', value: '  ' }],
+    ]) as Extract<AgencyAutomationRule['action'], { kind: 'run_automation' }>['variables'];
+    const sent = (call: Partial<AutomationCallFacts>) =>
+      renderRuleAction(rule({ action: { ...action, variables, missing_values: 'leave_out' } }), dispositioned({ contact: cells, ...call }));
+    for (const none of [
+      { promise_amount: null, promise_date: null, callback_at: null, notes: null, agent_name: null, disposition_label: null, ended_at: null },
+      { promise_amount: '', promise_date: '', notes: '  ', agent_name: '  ', disposition_label: ' ' },
+    ]) {
+      const result = sent(none);
+      expect(result).toMatchObject({ ok: true });
+      expect(result.ok && result.action.variables).toStrictEqual({ kept: 'Pune' });
+    }
+  });
 
   it('leave_out sends the run without it; a rule that does not say is skipped, as it always was', () => {
     expect(renderRuleAction(rule({ action: { ...action, missing_values: 'leave_out' } }), dispositioned())).toEqual({
