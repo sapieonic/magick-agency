@@ -137,7 +137,7 @@ test('a sender logged out is said where the rule is made and on the campaign, an
 
   // Linked again in MagickVoice: Refresh asks it now, not the answer kept from before.
   await sim.editIntegrationAutomation(key, FOLLOW_UP.id, { ready: true, problems: [] });
-  await sup.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await sup.getByTestId('after-each-call').getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(sup.getByText('Ready to run', { exact: true })).toBeVisible();
 });
 
