@@ -16,8 +16,7 @@ the safety checks at the enqueue and before each send (§9, MV42–MV55), behind
 run log's read (§7, MV56–MV63).
 
 Phase 2, second part (2026-11-29): sending for real through MagickVoice's v1 messages API
-(`magickvoice-fetch-transport.ts`, mirroring `@magickvoice/sdk` 0.2, which is not published yet,
-§9), the variable catalogue and its rendering (MV64–MV67), the send and the messages' status check
+(`magickvoice-fetch-transport.ts`, through `@magick-comms/sdk` since 2026-12-24, MV171), the variable catalogue and its rendering (MV64–MV67), the send and the messages' status check
 (MV68–MV76, `0083_action_run_sends.sql`), and the rule editor's live reads of the linked account
 (MV77–MV80). Not yet run against a real MagickVoice account.
 
@@ -64,16 +63,18 @@ MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's
 
 ## 1. What it is
 
-- **MV1. MagickVoice is named as the integration it is.** B17 as amended 2026-11-28 (Manas): the
+- **MV1. MagickVoice is named as the integration it is.** B17 as amended 2026-11-28 and 2026-12-24 (Manas): the
   console's Settings › Integrations page says "MagickVoice", the server's messages about the link
-  name it, and the server may depend on `@magickvoice/sdk` and call its public v1 API at
+  name it, and the server may depend on its SDK, `@magick-comms/sdk`, and call its public v1 API at
   `https://api.magickvoice.com`. Nothing links to MagickVoice's site, and no other spelling, host or
   package of the name is used; the brand guards mask exactly these forms, stated once in
   `tooling/brand-allowance.mjs`: the bare name as a whole word; each in-repo name in its exact
   full form (code and env names as whole tokens, file names with their extension, the config path
   `agency.magickvoice` with one of its keys, the routes `integrations/magickvoice` with `/verify`
   or `/rotate` and nothing after, and the config block's key only where it opens the block);
-  `@magickvoice/sdk` (and `/testing`); and the API host with at most `/integrations/v1/me`.
+  the SDK's name from before it was published, `@magickvoice/sdk` (and `/testing`; the published
+  name, `@magick-comms/sdk`, does not hold MagickVoice's and needs no mask, and
+  `no-external-references.test.ts` refuses any other package of its scope); and the API host with at most `/integrations/v1/me`.
   Anything that stretches one of them (another key after the config path, a URL scheme, a path
   after a route) is refused, and each guard runs the
   module's refused samples. This doc cites MagickVoice's
@@ -188,7 +189,7 @@ MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's
 - **MV16. The fetch transport is the one file that calls MagickVoice.** `GET
   {baseUrl}/integrations/v1/me` over the global `fetch`, the key as a bearer token, no redirects, no
   retries, aborted after `timeoutMs` with the body read included, the body cut at 64 KiB. An error
-  answer is read as `@magickvoice/sdk` reads it, rule by rule: the key cut out of the raw body
+  answer is read as the SDK reads it, rule by rule: the key cut out of the raw body
   before it is parsed (so no message, detail or run `detail` carries it); an envelope is `code` a
   non-empty string and `message` a string, whatever their length, a `request_id` that is not a
   string ignored; a known code is that code, retryable as the SDK's table says (`conflict`,
@@ -202,8 +203,9 @@ MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's
   holds every code to it. From phase 2 every operation goes through one request routine with these
   rules (`/integrations/v1/…`; an id one encoded path segment; a success body read by the
   operation's open schema, unknown fields dropped, anything else `unexpected_response`; a 422's
-  `details.reason` read as MV68). The swap to `@magickvoice/sdk` changes only this file (§9): the
-  SDK's errors carry the same codes and `createMagickVoiceFetchTransport` keeps its signature.
+  `details.reason` read as MV68). **Amended (2026-12-24, MV171):** the file calls
+  MagickVoice through `@magick-comms/sdk`; every rule above stands, and
+  `createMagickVoiceFetchTransport` keeps its signature.
 
 ## 4. Settings › Integrations
 
@@ -515,22 +517,15 @@ flag (MV40); retention (MV39).
   (`agency/integrations/action-run-safety.ts`, one definition for both).
 - **The send, the catalogue and the status check (built, MV64–MV80).** The v1 messages API
   through the port, the variable catalogue, the status check and the rule editor's reads, above.
-- **The SDK swap (a one-file follow-up).** `@magickvoice/sdk` is not published: the npm org and
-  its token have not been supplied. So the fetch adapter mirrors the SDK's surface (0.3's names, the
-  messages of 0.2 and phase 3's automations and events) and its error
-  codes exactly (each operation, the envelope read rule by rule, the key cut from error bodies,
-  `Retry-After`, the request ids, the 64 KiB cap, the timeout, no redirects, a 422's `details`), and
-  the swap stays a change to `magickvoice-fetch-transport.ts` and nowhere else, once the package can
-  be installed: the port's surface, its error codes and `createMagickVoiceFetchTransport`'s signature
-  are unchanged by it. The client is constructed with `maxRetries: 0`: the worker owns retries
-  (MV37), and the SDK's own retries would multiply the worker's six sends. MagickVoice's
-  `Retry-After` is the whole window to wait before the next send, so it reaches the worker as the
-  error's `retryAfter` (`retryAfterSeconds` on the port), never as a wait inside one call;
-  `sendMessage` passes the run's `idempotency_key` as the SDK's `idempotencyKey`. The SDK's unknown
-  error code (kept raw) maps to `unexpected_response` with the same `retryable` (MV16's one
-  difference); its `details` give `validationReason` and `variables` as the adapter reads them.
-  **Amended (2026-11-30):** the SDK 0.3 renames `messages.retrieve` to `messages.get`; the port's
-  `getMessage` already carries the new name (MV15 amended), so the swap maps it one to one.
+- **The SDK (built 2026-12-24, MV171).** `magickvoice-fetch-transport.ts` calls MagickVoice through
+  `@magick-comms/sdk`, and nothing else in the server imports it: the port's surface, its error codes
+  and `createMagickVoiceFetchTransport`'s signature did not change. The client is constructed with
+  `maxRetries: 0`: the worker owns retries (MV37), and the SDK's own would multiply the worker's six
+  sends. MagickVoice's `Retry-After` is the whole window to wait before the next send, so it reaches
+  the worker as the error's `retryAfter` (`retryAfterSeconds` on the port), never as a wait inside one
+  call; the run's `idempotency_key` is the SDK's `idempotencyKey`. The SDK's unknown error code (kept
+  raw) maps to `unexpected_response` with the same `retryable` (MV16's one difference); its `details`
+  give `validationReason` and `variables`.
 - **The rule editor (built, MV85–MV95)** in campaign Settings, New campaign and the template
   editor (MV34, CT24), and the refusal keys (`automation_rules[n]…`) marked on its fields.
 - **Reading the run log**: built (§7 "Reading the run log", MV56–MV63): the campaign's Automations tab and a call's runs on its Call page.

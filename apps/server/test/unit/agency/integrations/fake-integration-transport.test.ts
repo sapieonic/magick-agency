@@ -23,7 +23,7 @@ const SEND = {
 };
 
 /**
- * Each v1 code's status and `retryable` as `@magickvoice/sdk` marks it, copied as data, with
+ * Each v1 code's status and `retryable` as `@magick-comms/sdk` marks it, copied as data, with
  * `conflict` retryable (docs/integrations.md MV16, MV38). The fake must raise each code as the
  * fetch adapter (and so the SDK) would.
  */

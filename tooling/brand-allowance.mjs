@@ -27,7 +27,10 @@
  *        `/:linkId` (or the route tables' `/:_`), or by one lowercase UUID, and nothing after ({@link WEBHOOK_ROUTE});
  *      - {@link ALLOWED_CONFIG_KEYS}: the block's key in code, `magickvoice:` only where it opens
  *        the block's object (`magickvoice: {`) or its schema (`magickvoice: magickvoiceSchema.default({})`);
- *  (c) the SDK package, `@magickvoice/sdk` (optionally `/testing`);
+ *  (c) the SDK's name from before it was published, `@magickvoice/sdk` (optionally `/testing`).
+ *      The package is `@magick-comms/sdk` (amended 2026-12-24, MV171), which does not hold the name
+ *      and so needs no mask; the server's `no-external-references` guard refuses every other
+ *      package of its scope;
  *  (d) the public v1 API host, `https://api.magickvoice.com` or `api.magickvoice.com`, optionally
  *      followed by `/integrations/v1` and then optionally `/me`, and nothing more.
  *
@@ -58,6 +61,8 @@ const ALLOWED_CODE_IDENTIFIERS = [
   'MagickVoiceClientErrorCode',
   'MagickVoiceScope',
   'MagickVoiceFetchTransportOptions',
+  // The SDK's own error class (MV171).
+  'MagickVoiceError',
   'createMagickVoiceFetchTransport',
   'magickvoiceSchema',
   'magickvoice_account_id',
@@ -149,9 +154,10 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   'export const MAGICKVOICE_API_ERROR_CODES = [',
   'AGENCY_MAGICKVOICE_BASE_URL=https://api.magickvoice.com',
   'config.agency.magickvoice.baseUrl',
-  "import { Client } from '@magickvoice/sdk';",
-  "import { mock } from '@magickvoice/sdk/testing';",
-  '"@magickvoice/sdk": "^1.2.0"',
+  "import { MagickVoice, MagickVoiceError } from '@magick-comms/sdk';",
+  "import { mock } from '@magick-comms/sdk/testing';",
+  '"@magick-comms/sdk": "0.3.0"',
+  'the SDK, once `@magickvoice/sdk`',
   'GET https://api.magickvoice.com/integrations/v1/me',
   'the host api.magickvoice.com/integrations/v1, nothing else',
   'type MagickVoiceErrorCode = string;',

@@ -29,6 +29,8 @@ const AS_WRITTEN = (line: string): string => line;
 const FORBIDDEN: Array<[label: string, pattern: RegExp, seen?: (line: string) => string]> = [
   ['another repository name', /magic-voice-core|magick-master|magick-comms-cusui|\bcusui\b/i],
   ['the previous product name', /magick[\s_-]?voice|magic[\s_-]?voice/i, maskAllowedIntegrationNames],
+  // MV171: the integration's SDK (and its `/testing`), and nothing else of its publisher's scope.
+  ['another package of the SDK\'s scope', /magick-comms(?!\/sdk(?:\/testing)?(?![\w/-]))/i],
   ['a pinned source commit', /\b(4850d1d9|a1f0756a|ee5beb44)\b/],
   ['a porting ledger reference', /PORTING\.md|PORT NOTE|\bported from\b/i],
   ['an external design doc', /docs\/reference\/|docs\/history\/|\bservice-map\.md\b|(?<![\w/-])agency\.md\b/],
@@ -56,7 +58,11 @@ const SELF_TEST: Record<string, { hits: string[]; misses: string[] }> = {
   'the previous product name': {
     hits: ['Magick Voice', 'magic_voice', 'magic-voice', 'MagicVoice', 'see docs.magickvoice.com'],
     // The last two: allowed by the 2026-11-28 amendment (the integration, its SDK).
-    misses: ['Magick Agency', 'voice engine', 'Connect MagickVoice', '@magickvoice/sdk'],
+    misses: ['Magick Agency', 'voice engine', 'Connect MagickVoice', '@magick-comms/sdk'],
+  },
+  'another package of the SDK\'s scope': {
+    hits: ['@magick-comms/internal', '@magick-comms/sdk-internal', '@magick-comms/sdk/dist/index.js', 'the magick-comms org'],
+    misses: ['@magick-comms/sdk', "from '@magick-comms/sdk/testing'", '"@magick-comms/sdk": "0.3.0"', '`@magick-comms/sdk`.'],
   },
   'a pinned source commit': { hits: ['core@4850d1d9', 'a1f0756a', 'ee5beb44'], misses: ['4850d1d90abc'] },
   'a porting ledger reference': {

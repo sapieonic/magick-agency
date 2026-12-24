@@ -3202,7 +3202,7 @@ is rendered in the house style; a recording link is left out (MV66). The rule ed
 | Server | the port's messaging surface on the fetch adapter and the fake; `automation-values.ts` (domain); the worker's send; `action-run-status.ts`, `action-run-status-check.ts`; `integration-catalog.ts` and the two routes |
 | Console | the new reasons' words; a sent run whose delivery checks stopped says so |
 
-Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the campaign triggers
+Not built: the SDK swap (one file; built 2026-12-24, MV171), the campaign triggers
 and `run_automation` (phase 3), MagickVoice's delivery events (phase 3), other call types; the e2e
 simulator answers `/me` only. Review fixes (MV81–MV84): a send never repeated under a replaced key after an unclear outcome, a status claim fair across accounts with a thinned schedule, the editor's cache keyed by the link, placeholders never sent, longer transport and send timeouts. Not verified: a send through the real
 MagickVoice API. Open for Manas: a safe, expiring recording link (MV66); 402 retried for an hour
@@ -3250,8 +3250,8 @@ cursor). The test counts are in the PR.
 | Console | Settings › Integrations' "Delivery updates from MagickVoice" (the receiver URL, the signing secret); "Then run automation" on each outcome; "When this campaign is paused / stopped / completed" under Agents & timing's Advanced and in an account template's Automations section; the run log's automation results and a pause's reason |
 | E2E | the simulator's automations, runs, events and signed deliveries; specs 17 and 18 |
 
-Not built: the SDK swap (one file, `magickvoice-fetch-transport.ts`, once `@magickvoice/sdk` can be
-installed), conditions in the editor, other call types. Not verified: against a real MagickVoice
+Not built: the SDK swap (one file, `magickvoice-fetch-transport.ts`; built 2026-12-24, MV171),
+conditions in the editor, other call types. Not verified: against a real MagickVoice
 account (built to its v1 through the fake and the simulator), in a real browser. Open for Manas:
 
 - **The capability gate is inert.** MagickVoice does not enforce the `integrations` capability on

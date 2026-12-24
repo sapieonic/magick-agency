@@ -6,7 +6,7 @@
  *
  *  - the fake (`fake-integration-transport.ts`), used by tests and the e2e simulator;
  *  - the fetch adapter (`magickvoice-fetch-transport.ts`), the only file that talks to
- *    MagickVoice's public v1 API. The swap to `@magickvoice/sdk` changes only that file (§9).
+ *    MagickVoice's public v1 API. It calls it through `@magick-comms/sdk` (MV171).
  *
  * The surface mirrors the v1 API's operations and the SDK 0.2's methods: `me`, `listConnections`,
  * `getConnection`, `listTemplates`, `getTemplate`, `sendMessage` and `getMessage` (the SDK 0.3's

@@ -1,74 +1,53 @@
 /*
- * THE adapter that talks to MagickVoice (docs/integrations.md §3, MV15, MV16). The only file in
- * the server that sends a request to MagickVoice's public v1 API; everything else reaches it
- * through the `IntegrationTransport` port (`integration-transport.ts`).
+ * THE adapter that talks to MagickVoice (docs/integrations.md §3, MV15, MV16, MV171). The only file
+ * in the server that sends a request to MagickVoice's public v1 API, through its SDK
+ * `@magick-comms/sdk`; everything else reaches it through the `IntegrationTransport` port
+ * (`integration-transport.ts`).
  *
- * Every operation of the port (`me`, `listConnections`, `getConnection`, `listTemplates`,
- * `getTemplate`, `sendMessage`, `getMessage`: `{baseUrl}/integrations/v1/…`, the v1 API's
- * paths) goes through one request routine ({@link request}) over the global `fetch`, with the key
- * as a bearer token, one try, no retries (the caller decides), aborted after `timeoutMs` (the
- * body read included), the body read as a stream and cut at {@link MAX_BODY_BYTES}. `sendMessage`
- * sends the caller's `Idempotency-Key` (the run's `run_<id>`, MV32) and reads
- * `Idempotent-Replayed: true` as a replay. Every failure
- * is an `IntegrationTransportError` with a code from the port's closed list, raised as
- * `@magickvoice/sdk` raises it, rule by rule (`docs/integrations.md` MV16; pinned by this file's
- * unit test):
+ * The SDK builds the request (`{baseUrl}/integrations/v1/…`, the key as a bearer token, the caller's
+ * `Idempotency-Key`), bounds it by the call's budget (the body read included), follows no redirect,
+ * reads the v1 error envelope and `Retry-After`, and checks a signed delivery. This file keeps what
+ * is Agency's own (MV171), each pinned by its unit test:
  *
- *  - the key is cut out of an error body's raw text before it is parsed, so a server message or
- *    detail that echoes it never reaches an error's message (nor a run's `detail`);
- *  - a v1 error envelope is `{ error: { code, message, request_id?, details? } }` with `code` a
- *    non-empty string and `message` a string, whatever their length; a `request_id` that is not a
- *    string is ignored; anything else is not an envelope;
- *  - an envelope with a known code: that code, retryable for `conflict` (the same idempotent
- *    request is still in flight, MV38), `rate_limited`, `internal_error` and
- *    `service_unavailable` (`MAGICKVOICE_ERROR_TABLE`);
- *  - an envelope whose code is not on the list: `unexpected_response`, retryable iff the status
- *    is 429 or 5xx. (The SDK keeps the raw code on its `APIError` and classes it by status; the
- *    port's closed list has no room for a raw code, so the swap maps that case to
- *    `unexpected_response` with the same `retryable`. The one deliberate difference.)
+ *  - one try: `maxRetries: 0`. The automation worker owns retries (MV37), and a `Retry-After` is the
+ *    whole window to wait, not a hint to retry inside one call;
+ *  - a cap on every body ({@link MAX_BODY_BYTES} by default): {@link cappedFetch} is the SDK's
+ *    `fetch`, and reads the body as a stream and stops at the cap;
+ *  - a 2xx body is read by the operation's own schema here, from the text that arrived, open as the
+ *    spec's responses are (unknown fields ignored) and lenient on a null left out (MV96), whatever
+ *    the SDK makes of it; one that is not the operation's body is `unexpected_response`, final, but
+ *    on a send or a start: MagickVoice accepted it and the answer was lost here, so it is asked again
+ *    under the same `Idempotency-Key` and replayed;
+ *  - the port's closed list of codes: a code the v1 API's table does not have is
+ *    `unexpected_response`, retryable iff the status is 429 or 5xx, as the SDK marks it;
+ *  - `requestSent: false` when the connection was never made (the error's cause, `neverSent`, MV97),
+ *    so nothing was sent;
  *  - a `422 validation_failed` envelope's `details.reason`, when it is one of the closed list
  *    (`INTEGRATION_VALIDATION_REASONS`, MV68), is the error's `validationReason`, and its
  *    `details.variables` (template keys, never values) its `variables`;
- *  - a body that is not an envelope, a 2xx that is not the operation's body, or a body over the cap:
- *    `unexpected_response`, retryable iff the status is 429 or 5xx; a 2xx never, but on a send
- *    (MV96: MagickVoice accepted it, the answer was lost here; asked again under the same
- *    `Idempotency-Key`, it is replayed). A nullable field left out of a body reads as null;
- *  - a redirect (any 3xx; redirects are never followed): `unexpected_response`, not retryable;
- *  - no response (DNS, refused, reset): `connection_error`, retryable; `requestSent: false` when
- *    the connection was never made (the error's cause, `neverSent`, MV97), so nothing was sent;
- *  - no answer within `timeoutMs`: `timeout`, retryable.
+ *  - one page at a time: a list call reads the page asked for and never the next (the SDK would walk
+ *    them all if it were iterated).
  *
- * The request id is the `X-Request-Id` header, else the envelope's `request_id`. `Retry-After`
- * is read on every non-2xx answer that is not a redirect, by the SDK's rules
- * ({@link parseRetryAfter}): delta seconds (decimals accepted) or a strict HTTP date; anything
- * else is null.
+ * The key is never logged and never put in an error message: the SDK cuts it out of an error body's
+ * raw text before reading it, and an SDK error's `cause` (which can echo the request) is never kept.
  *
- * The request id of a success is its `X-Request-Id` header. A success body is read by the
- * operation's schema, open as the spec's responses are (unknown fields ignored, never refused).
- *
- * `@magickvoice/sdk` 0.2 has the same surface; it is not yet published (no npm org or token), so
- * this file mirrors it, and the swap stays a one-file follow-up (§9): the SDK's error classes carry
- * the same codes and `details`, so `createMagickVoiceFetchTransport` keeps its signature and no
- * caller changes.
- * The client is built with `maxRetries: 0`: the automation worker owns retries (MV37), and a
- * `Retry-After` from MagickVoice is the whole window to wait, not a hint to retry inside one call.
- *
- * The key is never logged and never put in an error message: errors carry MagickVoice's message
- * (the key cut out), its request id and the status.
- *
- * ── Phase 3 (SDK 0.3, MV105–MV107) ───────────────────────────────────────────
- * `listAutomations`, `getAutomation`, `runAutomation` (the caller's `Idempotency-Key`, a replay
- * read as `sendMessage`'s), `getAutomationRun` and `listEvents` go through the same routine and
- * error rules. {@link verifyWebhook} mirrors the SDK's `webhooks.verify(rawBody, headers, secret,
- * { toleranceSec: 300 })` exactly, and {@link parseIntegrationEvent} is the one reader of an
- * event's envelope (a delivery's body and an events page alike), so every MagickVoice wire shape
- * stays in this file and the SDK swap changes it alone.
+ * {@link verifyWebhook} is the SDK's `webhooks.verify` with the port's reasons, and
+ * {@link parseIntegrationEvent} is the one reader of an event's envelope (a delivery's body and an
+ * events page alike), so every MagickVoice wire shape stays in this file.
  */
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  APIConnectionError,
+  DEFAULT_WEBHOOK_TOLERANCE_SEC,
+  MagickVoice,
+  MagickVoiceError,
+  WebhookSignatureError,
+  isRetryableStatus,
+  parseRetryAfter,
+  webhooks,
+} from '@magick-comms/sdk';
 import { z } from 'zod';
 import {
   MAGICKVOICE_API_ERROR_CODES,
-  MAGICKVOICE_ERROR_TABLE,
   INTEGRATION_VALIDATION_REASONS,
   INTEGRATION_AUTOMATION_RUN_FINISHED,
   INTEGRATION_MESSAGE_EVENT_TYPES,
@@ -107,19 +86,21 @@ export interface MagickVoiceFetchTransportOptions {
 
 /**
  * The most of a response body the adapter reads by default: a `/me` body is well under 4 KiB, a
- * message under 2 KiB, one automation under 20 KiB (its `sample_payload` at most 16 KiB); a page of
- * connections or templates is asked for at a size that fits (the routes' `limit`). Two pages have
- * their own cap (MV147): {@link EVENTS_PAGE_MAX_BODY_BYTES}, {@link AUTOMATIONS_PAGE_MAX_BODY_BYTES}.
+ * message under 2 KiB, an automation run under 10 KiB; a page of
+ * connections or templates is asked for at a size that fits (the routes' `limit`). Three
+ * answers have their own cap (MV147, MV171): {@link EVENTS_PAGE_MAX_BODY_BYTES},
+ * {@link AUTOMATIONS_PAGE_MAX_BODY_BYTES}, {@link AUTOMATION_MAX_BODY_BYTES}.
  */
 export const MAX_BODY_BYTES = 64 * 1024;
 
 /**
  * MV147: a page of `GET /events`. MagickVoice's events are about 740 to 900 bytes each (a message's
- * data is the v1 Message, which holds no text body; an automation run's a fixed line), and the
- * sweep asks for 100 a page (MagickVoice's default too), about 90 KB: 512 KiB leaves more than five
- * times that.
+ * data is the v1 Message, which holds no text body), and an automation run's finished event also lists
+ * its steps (MV169): at most 20 sends, each about 330 bytes with its sender's and template's names, so
+ * about 7.5 KB. The sweep asks for 100 a page (MagickVoice's default too): 750 KB at the very worst, so
+ * 1 MiB. A page over the cap would hold a link's cursor for good, so it is sized on the worst.
  */
-export const EVENTS_PAGE_MAX_BODY_BYTES = 512 * 1024;
+export const EVENTS_PAGE_MAX_BODY_BYTES = 1024 * 1024;
 
 /**
  * MV147: a page of `GET /automations`. One automation is at most about 25 KB: its `sample_payload`
@@ -129,10 +110,10 @@ export const EVENTS_PAGE_MAX_BODY_BYTES = 512 * 1024;
  */
 export const AUTOMATIONS_PAGE_MAX_BODY_BYTES = 1024 * 1024;
 
-const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
+/** MV171: one automation: its sample and names as above (about 25 KB), and its steps with their senders, templates and names (MV166). */
+export const AUTOMATION_MAX_BODY_BYTES = 256 * 1024;
 
-/** What the key is replaced with in an error body, as the SDK writes it. */
-const REDACTED = '[redacted]';
+const API_CODES = new Set<string>(MAGICKVOICE_API_ERROR_CODES);
 
 /**
  * A name MagickVoice sends (integration, account, tenant) is refused only past this; it is cut
@@ -192,18 +173,47 @@ const messageSchema = z.object({
 });
 const pageOf = <T extends z.ZodTypeAny>(item: T) => z.object({ data: z.array(item).max(100), next_cursor: nullish(z.string().max(2048)) });
 
-/** `Automation` (MV105). */
+/** The most steps, details, problems or names read of one automation; more reads as not described. */
+const MAX_STEPS = 200;
+const stepIndex = z.number().int().min(0).max(10_000);
+/** `Automation` (MV105, MV166). */
 const automationSchema = z.object({
   id, name: text(MAX_NAME_LENGTH), status: text(32),
   event_names: nullish(z.array(text(128)).max(50)),
   sample_payload: nullish(z.record(z.string(), z.unknown())),
   updated_at: iso,
+  source: text(64).nullish().catch(null),
+  // What it does (MV166): on the one-automation read, from a MagickVoice that describes it. One that
+  // does not read is null, "it did not say", so a word added there never hides the automation.
+  inputs: z.array(z.object({ name: text(256), label: text(512), steps: z.array(stepIndex).max(MAX_STEPS) })).max(MAX_STEPS).nullish().catch(null),
+  steps: z.array(z.object({
+    index: stepIndex, step_id: textOrNull(128), kind: text(32), depth: z.number().int().min(0).max(100), label: textOrNull(MAX_NAME_LENGTH),
+    arm: nullish(z.object({ id: text(128), label: textOrNull(MAX_NAME_LENGTH) })),
+    conditional: z.boolean().catch(false), channel: textOrNull(64),
+    connection: nullish(z.object({ id: text(128), name: text(MAX_NAME_LENGTH), address: textOrNull(512), status: text(32) })),
+    template: nullish(z.object({ name: text(512), status: text(32) })),
+    wait_seconds: nullish(z.number().min(0)), reads: z.array(text(256)).max(MAX_STEPS).catch([]),
+  })).max(MAX_STEPS).nullish().catch(null),
+  ready: z.boolean().nullish().catch(null),
+  problems: z.array(z.object({ step: stepIndex, code: text(64), blank: textOrNull(256) })).max(MAX_STEPS).nullish().catch(null),
 });
+/**
+ * A run's progress (MV169), as it is read: absent from an older MagickVoice, and never a reason to
+ * refuse a body. A list that does not read as one is null, "it did not say", and so is a time.
+ */
+const progressSchema = {
+  steps: z.array(z.object({
+    index: stepIndex, step_id: textOrNull(128), kind: text(32), channel: textOrNull(64), status: text(32), error_code: textOrNull(64),
+    blank: textOrNull(256), connection_name: textOrNull(MAX_NAME_LENGTH), template_name: textOrNull(512),
+  })).max(MAX_STEPS).nullish().catch(null),
+  waiting_until: z.string().datetime({ offset: true }).nullish().catch(null),
+};
 /** `AutomationRun`. */
 const automationRunSchema = z.object({
   id, automation_id: id, status: text(32),
   error: nullish(z.object({ code: text(64), message: text(2048) })),
   created_at: iso, finished_at: isoOrNull,
+  ...progressSchema,
 });
 const automationsPageSchema = z.object({
   data: z.array(automationSchema).max(100), next_cursor: nullish(z.string().max(2048)), has_more: hasMore,
@@ -212,65 +222,6 @@ const automationsPageSchema = z.object({
 const VALIDATION_REASONS = new Set<string>(INTEGRATION_VALIDATION_REASONS);
 /** A template key as `details.variables` names one: kept only in this shape, at most 20 (never a value). */
 const VARIABLE_KEY = /^[A-Za-z0-9_.]{1,64}$/;
-
-const statusRetryable = (status: number): boolean => status >= 500 || status === 429;
-
-const DAY = '(Mon|Tue|Wed|Thu|Fri|Sat|Sun)';
-const LONG_DAY = '(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)';
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const MONTH = `(${MONTHS.join('|')})`;
-const TIME = '(\\d{2}):(\\d{2}):(\\d{2})';
-/** IMF-fixdate: `Sun, 06 Nov 1994 08:49:37 GMT`. */
-const IMF_FIXDATE = new RegExp(`^${DAY}, (\\d{2}) ${MONTH} (\\d{4}) ${TIME} GMT$`);
-/** Obsolete RFC 850: `Sunday, 06-Nov-94 08:49:37 GMT`. */
-const RFC_850 = new RegExp(`^${LONG_DAY}, (\\d{2})-${MONTH}-(\\d{2}) ${TIME} GMT$`);
-/** Obsolete asctime: `Sun Nov  6 08:49:37 1994`. */
-const ASCTIME = new RegExp(`^${DAY} ${MONTH} ( \\d|\\d{2}) ${TIME} (\\d{4})$`);
-const SECONDS = /^\d+(\.\d+)?$/;
-
-/**
- * `Retry-After` in seconds, by the SDK's rules (MV16): delta seconds, decimals
- * accepted, or a strict HTTP date (IMF-fixdate, or the obsolete RFC 850 and asctime forms), a date
- * in the past giving 0. Anything else (`-1`, `+5`, `3,4`, `foo 1`, `31 Feb`) is null.
- */
-export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | null {
-  if (value === null || value === undefined) return null;
-  const trimmed = value.trim();
-  if (SECONDS.test(trimmed)) {
-    const seconds = Number(trimmed);
-    return Number.isFinite(seconds) ? seconds : null;
-  }
-  const at = parseHttpDate(trimmed, now);
-  if (at === null) return null;
-  return Math.max(0, Math.ceil((at - now) / 1000));
-}
-
-/** Milliseconds since the epoch for a strict HTTP date, or null (the SDK's `parseHttpDate`). */
-function parseHttpDate(value: string, now: number): number | null {
-  let parts: { day: string; month: string; year: number; time: [string, string, string] } | null = null;
-  let m: RegExpExecArray | null;
-  if ((m = IMF_FIXDATE.exec(value))) {
-    parts = { day: m[2]!, month: m[3]!, year: Number(m[4]), time: [m[5]!, m[6]!, m[7]!] };
-  } else if ((m = RFC_850.exec(value))) {
-    // Two-digit year: the latest year ending in those digits that is at most 50 years ahead.
-    const thisYear = new Date(now).getUTCFullYear();
-    let year = 2000 + Number(m[4]);
-    while (year > thisYear + 50) year -= 100;
-    parts = { day: m[2]!, month: m[3]!, year, time: [m[5]!, m[6]!, m[7]!] };
-  } else if ((m = ASCTIME.exec(value))) {
-    parts = { day: m[3]!.trim(), month: m[2]!, year: Number(m[7]), time: [m[4]!, m[5]!, m[6]!] };
-  }
-  if (parts === null) return null;
-  const monthIndex = MONTHS.indexOf(parts.month);
-  const day = Number(parts.day);
-  const [h, mi, sec] = parts.time.map(Number) as [number, number, number];
-  if (h > 23 || mi > 59 || sec > 60) return null;
-  const at = Date.UTC(parts.year, monthIndex, day, h, mi, Math.min(sec, 59));
-  const check = new Date(at);
-  // Rejects 31 Feb and the like: the parts must survive the round trip.
-  if (check.getUTCDate() !== day || check.getUTCMonth() !== monthIndex) return null;
-  return at;
-}
 
 function parseJson(text: string): unknown {
   try {
@@ -282,22 +233,6 @@ function parseJson(text: string): unknown {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-interface ParsedEnvelope {
-  code: string;
-  message: string;
-  request_id: string | null;
-  details: Record<string, unknown> | null;
-}
-
-/** The v1 error envelope, as the SDK reads it (its `parseEnvelope`, `details` kept when an object), or null. */
-function parseEnvelope(text: string): ParsedEnvelope | null {
-  const parsed = parseJson(text);
-  if (!isObject(parsed) || !isObject(parsed.error)) return null;
-  const { code, message, request_id, details } = parsed.error;
-  if (typeof code !== 'string' || code === '' || typeof message !== 'string') return null;
-  return { code, message, request_id: typeof request_id === 'string' ? request_id : null, details: isObject(details) ? details : null };
 }
 
 /** A `422 validation_failed`'s `details.reason` (MV68) when it is one of the closed list, and the keys it names. */
@@ -348,41 +283,48 @@ function unexpected(
   });
 }
 
-/**
- * The error for a non-2xx answer that is not a redirect, as the SDK's `errorFromResponse` builds
- * it: the key cut from the raw text first, the header's request id before the envelope's.
- */
-function errorFromResponse(status: number, text: string, headers: Headers, apiKey: string): IntegrationTransportError {
-  const envelope = parseEnvelope(text.split(apiKey).join(REDACTED));
-  const requestId = headers.get('x-request-id') ?? envelope?.request_id ?? null;
-  const retryAfterSeconds = parseRetryAfter(headers.get('retry-after'));
-  if (envelope === null) {
-    return unexpected(status, requestId, 'a body that is not its v1 API\'s error envelope', statusRetryable(status), retryAfterSeconds);
-  }
-  if (!API_CODES.has(envelope.code)) {
-    return unexpected(status, requestId, 'an error code its v1 API does not list', statusRetryable(status), retryAfterSeconds);
-  }
-  const code = envelope.code as MagickVoiceApiErrorCode;
-  return new IntegrationTransportError({
-    code,
-    message: envelope.message,
-    status,
-    requestId,
-    // As the SDK marks the code (MV16): the contract's MAGICKVOICE_ERROR_TABLE.
-    retryable: MAGICKVOICE_ERROR_TABLE[code].retryable,
-    retryAfterSeconds,
-    ...validationDetails(code, envelope.details),
-  });
+/** What one call's answer was, kept beside the SDK: it gives an error no headers and a success no body. */
+interface Seen {
+  status: number | null;
+  headers: Headers | null;
+  /** The body as text, whole; null when none was read. */
+  body: string | null;
+  tooLarge: boolean;
 }
 
-/** One call: the method, the path under `/integrations/v1`, the query, a JSON body and an idempotency key. */
+/** Statuses a `Response` may have no body for. */
+const NO_BODY = new Set([204, 205, 304]);
+
+/**
+ * The SDK's `fetch` for one call: the body is read here, as a stream, and refused past `maxBytes`,
+ * inside the SDK's own time budget (it aborts `init.signal`). A redirect's body is never read.
+ */
+function cappedFetch(doFetch: typeof fetch, maxBytes: number, seen: Seen): typeof fetch {
+  return async (input, init) => {
+    const response = await doFetch(input, init);
+    const { status, headers } = response;
+    seen.status = status;
+    seen.headers = headers;
+    if (response.type === 'opaqueredirect' || (status >= 300 && status < 400)) {
+      await response.body?.cancel().catch(() => {});
+      return new Response(null, { status: status === 0 ? 302 : status, headers });
+    }
+    try {
+      seen.body = await readCapped(response, maxBytes);
+    } catch (err) {
+      seen.tooLarge = err instanceof BodyTooLarge;
+      throw err;
+    }
+    return new Response(NO_BODY.has(status) ? null : seen.body, { status, headers });
+  };
+}
+
+/**
+ * One operation: how the SDK is asked for it, and what its 2xx body is, for an error's words. The
+ * SDK's own reading of a 2xx body is not used, only awaited: {@link Seen}`.body` is read instead.
+ */
 interface Call {
-  method: 'GET' | 'POST';
-  path: string;
-  query?: Record<string, string | number | undefined>;
-  body?: unknown;
-  idempotencyKey?: string;
-  /** What the operation's 2xx body is, for the error's words. */
+  run: (client: MagickVoice) => PromiseLike<unknown>;
   what: string;
   /**
    * A 2xx whose body cannot be read is retryable (MV96): a send MagickVoice accepted, whose answer
@@ -426,126 +368,118 @@ interface Answer<T> {
 }
 
 export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTransportOptions): IntegrationTransport {
-  const baseUrl = options.baseUrl.replace(/\/+$/, '');
-  const doFetch = options.fetch ?? fetch;
-
-  function urlOf(call: Call): string {
-    const params = new URLSearchParams();
-    for (const [name, value] of Object.entries(call.query ?? {})) {
-      if (value !== undefined && value !== '') params.set(name, String(value));
+  /** The port's error for what the SDK threw, when it was no 2xx answer. */
+  function failureOf(err: unknown, seen: Seen, maxBytes: number, budgetMs: number, unreadableOkRetryable: boolean): IntegrationTransportError {
+    const { status } = seen;
+    if (seen.tooLarge && status !== null) {
+      const ok = status >= 200 && status < 300;
+      return unexpected(status, seen.headers?.get('x-request-id') ?? null, `a body over ${maxBytes} bytes`,
+        ok ? unreadableOkRetryable : isRetryableStatus(status), ok ? null : parseRetryAfter(seen.headers?.get('retry-after')));
     }
-    const qs = params.toString();
-    return `${baseUrl}/integrations/v1${call.path}${qs ? `?${qs}` : ''}`;
+    if (err instanceof APIConnectionError) {
+      if (err.code === 'timeout') {
+        return new IntegrationTransportError({ code: 'timeout', message: `MagickVoice did not answer within ${budgetMs} ms`, retryable: true });
+      }
+      // The cause is read, never kept: a fetch error can echo the request, and the request holds the
+      // key. A body read cut short after an answer began, or a reset: the request may have been taken.
+      return new IntegrationTransportError({
+        code: 'connection_error', message: 'Could not connect to MagickVoice', retryable: true,
+        requestSent: status === null && neverSent(err.cause) ? false : null,
+      });
+    }
+    if (!(err instanceof MagickVoiceError) || err.status === null) {
+      // The SDK refused to make the request (a key, an id or a setting that is not one).
+      return new IntegrationTransportError({
+        code: 'invalid_request', message: 'The request to MagickVoice could not be made', retryable: false, requestSent: false,
+      });
+    }
+    if (err.status >= 300 && err.status < 400) return unexpected(err.status, err.requestId, 'a redirect', false, null);
+    if (!API_CODES.has(err.code)) {
+      return unexpected(err.status, err.requestId,
+        err.code === 'unexpected_response' ? 'a body that is not its v1 API\'s error envelope' : 'an error code its v1 API does not list',
+        err.retryable, err.retryAfter);
+    }
+    const code = err.code as MagickVoiceApiErrorCode;
+    return new IntegrationTransportError({
+      code,
+      message: err.message,
+      status: err.status,
+      requestId: err.requestId,
+      // As the SDK marks the code (MV16), which the contract's MAGICKVOICE_ERROR_TABLE restates.
+      retryable: err.retryable,
+      retryAfterSeconds: err.retryAfter,
+      ...validationDetails(code, err.details),
+    });
   }
 
   /**
-   * One try of `call` (module note): the key as a bearer token, no redirect followed, the whole
-   * call (the body read included) bounded by `timeoutMs`, the body cut at the call's cap ({@link MAX_BODY_BYTES} by default);
-   * a non-2xx is the SDK's error, a 2xx the operation's body or `unexpected_response`.
+   * One try of `call` through a client of its own (it holds one key and one call's cap): a 2xx is the
+   * operation's body or `unexpected_response`, anything else {@link failureOf}.
    */
   async function request<T>(apiKey: string, call: Call, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<Answer<T>> {
-    const controller = new AbortController();
-    const budgetMs = call.timeoutMs ?? options.timeoutMs;
     const maxBytes = call.maxBodyBytes ?? MAX_BODY_BYTES;
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, budgetMs);
-    let response: Response | null = null;
+    const budgetMs = call.timeoutMs ?? options.timeoutMs;
+    const seen: Seen = { status: null, headers: null, body: null, tooLarge: false };
+    const answered = () => seen.body !== null && seen.status !== null && seen.status >= 200 && seen.status < 300;
     try {
-      let raw: string;
-      try {
-        const headers: Record<string, string> = { authorization: `Bearer ${apiKey}`, accept: 'application/json' };
-        if (call.body !== undefined) headers['content-type'] = 'application/json';
-        if (call.idempotencyKey !== undefined) headers['idempotency-key'] = call.idempotencyKey;
-        response = await doFetch(urlOf(call), {
-          method: call.method,
-          headers,
-          ...(call.body !== undefined ? { body: JSON.stringify(call.body) } : {}),
-          signal: controller.signal,
-          // Never followed: the key must not be sent on to another host.
-          redirect: 'manual',
-        });
-        if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-          await response.body?.cancel().catch(() => {});
-          throw unexpected(response.status, response.headers.get('x-request-id'), 'a redirect', false, null);
-        }
-        raw = await readCapped(response, maxBytes);
-      } catch (err) {
-        if (err instanceof IntegrationTransportError) throw err;
-        if (err instanceof BodyTooLarge && response) {
-          throw unexpected(response.status, response.headers.get('x-request-id'), `a body over ${maxBytes} bytes`,
-            response.ok ? call.unreadableOkRetryable === true : statusRetryable(response.status),
-            response.ok ? null : parseRetryAfter(response.headers.get('retry-after')));
-        }
-        // Deliberately not the cause: a fetch error can echo the request, and the request holds the key.
-        if (timedOut) {
-          throw new IntegrationTransportError({
-            code: 'timeout',
-            message: `MagickVoice did not answer within ${budgetMs} ms`,
-            retryable: true,
-          });
-        }
-        // A body read cut short after an answer began, or a reset: the request may have been taken.
-        throw new IntegrationTransportError({
-          code: 'connection_error', message: 'Could not connect to MagickVoice', retryable: true,
-          requestSent: response === null && neverSent(err) ? false : null,
-        });
-      }
-      const requestId = response.headers.get('x-request-id');
-      if (!response.ok) throw errorFromResponse(response.status, raw, response.headers, apiKey);
-      const parsed = schema.safeParse(parseJson(raw));
-      if (!parsed.success) throw unexpected(response.status, requestId, `a body that is not ${call.what}`, call.unreadableOkRetryable === true, null);
-      return { data: parsed.data, requestId, replayed: response.headers.get('idempotent-replayed')?.trim().toLowerCase() === 'true' };
-    } finally {
-      clearTimeout(timer);
+      await call.run(new MagickVoice(apiKey, {
+        baseUrl: options.baseUrl, timeoutMs: budgetMs, maxRetries: 0, fetch: cappedFetch(options.fetch ?? fetch, maxBytes, seen),
+      }));
+    } catch (err) {
+      // A 2xx body the SDK does not take is still read below, by this file's own schema.
+      if (!answered()) throw failureOf(err, seen, maxBytes, budgetMs, call.unreadableOkRetryable === true);
     }
+    const requestId = seen.headers?.get('x-request-id') ?? null;
+    const parsed = schema.safeParse(parseJson(seen.body ?? ''));
+    if (!parsed.success) throw unexpected(seen.status!, requestId, `a body that is not ${call.what}`, call.unreadableOkRetryable === true, null);
+    return { data: parsed.data, requestId, replayed: seen.headers?.get('idempotent-replayed')?.trim().toLowerCase() === 'true' };
   }
 
+  /** A list's query without the keys that say nothing: an empty one is not sent. */
+  const query = (q: object) => Object.fromEntries(Object.entries(q).filter(([, value]) => value !== undefined && value !== ''));
   const one = <T>(answer: Answer<T>): IntegrationResponse<T> => ({ data: answer.data, requestId: answer.requestId });
   const page = <T>(answer: Answer<{ data: T[]; next_cursor: string | null }>): IntegrationPage<T> =>
     ({ data: answer.data.data, next_cursor: answer.data.next_cursor, requestId: answer.requestId });
-  /** An id in a path: one segment, whatever it holds. */
-  const seg = (value: string) => encodeURIComponent(value);
+  const sendTimeoutMs = options.sendTimeoutMs ?? options.timeoutMs;
 
   return {
     async me(apiKey) {
-      return (await request(apiKey, { method: 'GET', path: '/me', what: 'a /me body' }, meSchema)).data;
+      return (await request(apiKey, { run: (mv) => mv.me(), what: 'a /me body' }, meSchema)).data;
     },
-    async listConnections(apiKey, query = {}) {
+    async listConnections(apiKey, q = {}) {
       return page(await request(apiKey, {
-        method: 'GET', path: '/connections', what: 'a page of connections',
-        query: { channel: query.channel, cursor: query.cursor, limit: query.limit },
+        run: (mv) => mv.connections.list(query({ channel: q.channel, cursor: q.cursor, limit: q.limit })), what: 'a page of connections',
       }, pageOf(connectionSchema))) as IntegrationPage<IntegrationConnection>;
     },
     async getConnection(apiKey, connectionId) {
-      return one(await request(apiKey, { method: 'GET', path: `/connections/${seg(connectionId)}`, what: 'a connection' }, connectionSchema));
+      return one(await request(apiKey, { run: (mv) => mv.connections.get(connectionId), what: 'a connection' }, connectionSchema));
     },
-    async listTemplates(apiKey, query = {}) {
+    async listTemplates(apiKey, q = {}) {
       return page(await request(apiKey, {
-        method: 'GET', path: '/templates', what: 'a page of templates',
-        query: { language: query.language, status: query.status, cursor: query.cursor, limit: query.limit },
+        run: (mv) => mv.templates.list(query({ language: q.language, status: q.status, cursor: q.cursor, limit: q.limit })),
+        what: 'a page of templates',
       }, pageOf(templateSchema))) as IntegrationPage<IntegrationTemplate>;
     },
     async getTemplate(apiKey, templateId) {
-      return one(await request(apiKey, { method: 'GET', path: `/templates/${seg(templateId)}`, what: 'a template' }, templateSchema));
+      return one(await request(apiKey, { run: (mv) => mv.templates.get(templateId), what: 'a template' }, templateSchema));
     },
     async sendMessage(apiKey, req: IntegrationSendMessageRequest): Promise<IntegrationSendMessageResult> {
       const variables = Object.keys(req.template.variables).length > 0 ? { variables: req.template.variables } : {};
       const answer = await request(apiKey, {
-        method: 'POST', path: '/messages', what: 'a message', idempotencyKey: req.idempotencyKey, unreadableOkRetryable: true,
-        timeoutMs: options.sendTimeoutMs ?? options.timeoutMs,
-        body: { connection_id: req.connectionId, to: req.to, template: { name: req.template.name, language: req.template.language, ...variables } },
+        run: (mv) => mv.messages.send(
+          { connection_id: req.connectionId, to: req.to, template: { name: req.template.name, language: req.template.language, ...variables } },
+          { idempotencyKey: req.idempotencyKey },
+        ),
+        what: 'a message', unreadableOkRetryable: true, timeoutMs: sendTimeoutMs,
       }, messageSchema);
       return { data: answer.data as IntegrationMessage, requestId: answer.requestId, replayed: answer.replayed };
     },
     async getMessage(apiKey, messageId) {
-      return one(await request(apiKey, { method: 'GET', path: `/messages/${seg(messageId)}`, what: 'a message' }, messageSchema)) as IntegrationResponse<IntegrationMessage>;
+      return one(await request(apiKey, { run: (mv) => mv.messages.get(messageId), what: 'a message' }, messageSchema)) as IntegrationResponse<IntegrationMessage>;
     },
-    async listAutomations(apiKey, query = {}): Promise<IntegrationAutomationsPage> {
+    async listAutomations(apiKey, q = {}): Promise<IntegrationAutomationsPage> {
       const answer = await request(apiKey, {
-        method: 'GET', path: '/automations', what: 'a page of automations', query: { cursor: query.cursor, limit: query.limit },
+        run: (mv) => mv.automations.list(query({ cursor: q.cursor, limit: q.limit })), what: 'a page of automations',
         maxBodyBytes: AUTOMATIONS_PAGE_MAX_BODY_BYTES,
       }, automationsPageSchema);
       return {
@@ -555,26 +489,28 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
     },
     async getAutomation(apiKey, automationId) {
       return one(await request(apiKey, {
-        method: 'GET', path: `/automations/${seg(automationId)}`, what: 'an automation',
+        run: (mv) => mv.automations.get(automationId), what: 'an automation', maxBodyBytes: AUTOMATION_MAX_BODY_BYTES,
       }, automationSchema)) as IntegrationResponse<IntegrationAutomation>;
     },
     async runAutomation(apiKey, req: IntegrationRunAutomationRequest): Promise<IntegrationRunAutomationResult> {
       const answer = await request(apiKey, {
-        method: 'POST', path: `/automations/${seg(req.automationId)}/runs`, what: 'an automation run',
-        idempotencyKey: req.idempotencyKey, unreadableOkRetryable: true,
-        timeoutMs: options.sendTimeoutMs ?? options.timeoutMs,
-        body: { event_name: req.eventName, variables: req.variables, data: req.data },
+        run: (mv) => mv.automations.run(
+          req.automationId,
+          { event_name: req.eventName, variables: req.variables, data: req.data },
+          { idempotencyKey: req.idempotencyKey },
+        ),
+        what: 'an automation run', unreadableOkRetryable: true, timeoutMs: sendTimeoutMs,
       }, automationRunSchema);
       return { data: answer.data as IntegrationAutomationRun, requestId: answer.requestId, replayed: answer.replayed };
     },
     async getAutomationRun(apiKey, runId) {
       return one(await request(apiKey, {
-        method: 'GET', path: `/automation-runs/${seg(runId)}`, what: 'an automation run',
+        run: (mv) => mv.automationRuns.get(runId), what: 'an automation run',
       }, automationRunSchema)) as IntegrationResponse<IntegrationAutomationRun>;
     },
-    async listEvents(apiKey, query = {}): Promise<IntegrationEventsPage> {
+    async listEvents(apiKey, q = {}): Promise<IntegrationEventsPage> {
       const answer = await request(apiKey, {
-        method: 'GET', path: '/events', what: 'a page of events', query: { after: query.after, limit: query.limit },
+        run: (mv) => mv.events.list(query({ after: q.after, limit: q.limit })), what: 'a page of events',
         maxBodyBytes: EVENTS_PAGE_MAX_BODY_BYTES,
       }, eventsPageSchema);
       return { ...answer.data, requestId: answer.requestId };
@@ -585,68 +521,24 @@ export function createMagickVoiceFetchTransport(options: MagickVoiceFetchTranspo
 // ── Signed deliveries (`webhooks.verify`, MV107) ─────────────────────────────────────────────────
 
 /** The headers a MagickVoice delivery carries (lower case, as Node reads them). */
-export const WEBHOOK_TIMESTAMP_HEADER = 'x-magick-timestamp';
-export const WEBHOOK_SIGNATURE_HEADER = 'x-magick-signature';
+export { WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER } from '@magick-comms/sdk';
 /** How far a delivery's timestamp may be from now, either way: the SDK's default `toleranceSec`. */
-export const WEBHOOK_TOLERANCE_SEC = 300;
-/** At most this many `v1=` entries are compared: more is malformed (a rotation needs two). */
-const MAX_SIGNATURES = 8;
+export const WEBHOOK_TOLERANCE_SEC = DEFAULT_WEBHOOK_TOLERANCE_SEC;
 /** The largest body read as an event: a delivery is one event, well under this. */
 export const MAX_EVENT_BODY_BYTES = 64 * 1024;
-
-const TIMESTAMP = /^\d{1,12}$/;
-const HEX_SIGNATURE = /^[0-9a-f]{64}$/;
 
 /** A delivery's headers: Node's (lower-case keys) or a `Headers`. */
 export type WebhookHeaders = Readonly<Record<string, string | string[] | undefined>> | Headers;
 
-function headerOf(headers: WebhookHeaders, name: string): string | null {
-  if (typeof (headers as Headers).get === 'function') return (headers as Headers).get(name);
-  const record = headers as Readonly<Record<string, string | string[] | undefined>>;
-  let value = record[name];
-  if (value === undefined) {
-    const key = Object.keys(record).find((k) => k.toLowerCase() === name);
-    value = key === undefined ? undefined : record[key];
-  }
-  // A header sent twice is not one delivery's: read as absent (missing_headers).
-  if (Array.isArray(value)) return value.length === 1 ? value[0]! : null;
-  return value ?? null;
-}
-
-/** `t=<ts>,v1=<hex>[,v1=<hex>…]`: the timestamp and every `v1` signature, or null when malformed. Other schemes are ignored. */
-function parseSignatureHeader(value: string): { t: string; v1: string[] } | null {
-  let t: string | null = null;
-  const v1: string[] = [];
-  for (const part of value.split(',')) {
-    const item = part.trim();
-    const eq = item.indexOf('=');
-    if (eq <= 0) return null;
-    const key = item.slice(0, eq);
-    const val = item.slice(eq + 1);
-    if (key === 't') {
-      if (t !== null || !TIMESTAMP.test(val)) return null;
-      t = val;
-    } else if (key === 'v1') {
-      if (!HEX_SIGNATURE.test(val)) return null;
-      v1.push(val);
-    }
-  }
-  if (t === null || v1.length === 0 || v1.length > MAX_SIGNATURES) return null;
-  return { t, v1 };
-}
-
 /**
- * The SDK's `webhooks.verify(rawBody, headers, secret, { toleranceSec })`, mirrored (MV107): the
- * event a signed delivery carries, or an {@link IntegrationWebhookSignatureError} with a closed
- * reason. In order:
- *  1. `X-Magick-Timestamp` and `X-Magick-Signature` present, once each (`missing_headers`);
- *  2. the signature header `t=<ts>,v1=<hex>`, several `v1=` allowed (a secret being rotated on
- *     MagickVoice's side signs with both), and its `t` equal to the timestamp header (`malformed`);
- *  3. the timestamp within `toleranceSec` of now, either way (`expired`: too old or too far ahead);
- *  4. HMAC-SHA256 with `secret` over `<ts>.<rawBody>`, the exact bytes received, compared with
- *     `timingSafeEqual` on equal-length buffers against each `v1` (`mismatch`);
- *  5. the body parsed and shape-checked as an event ({@link parseIntegrationEvent}; `invalid_payload`).
- * The signature is checked before the body is parsed: nothing an unsigned body says is read.
+ * The event a signed delivery carries, or an {@link IntegrationWebhookSignatureError} with a closed
+ * reason (MV107). The SDK's `webhooks.verify` checks it, in order: both headers present once each
+ * (`missing_headers`); the signature header `t=<ts>,v1=<hex>`, several `v1=` allowed (a secret being
+ * rotated signs with both), its `t` the timestamp header's (`malformed`); the timestamp within
+ * `toleranceSec` of now, either way (`expired`); HMAC-SHA256 over `<ts>.<rawBody>`, the exact bytes
+ * received (`mismatch`). Only then is the body read, by {@link parseIntegrationEvent}
+ * (`invalid_payload`): the SDK's own look at the envelope comes after the signature and is stricter
+ * than this file's (it refuses a null left out), so its `invalid_payload` is not the last word.
  */
 export function verifyWebhook(
   rawBody: string | Buffer,
@@ -654,25 +546,16 @@ export function verifyWebhook(
   secret: string,
   options: { toleranceSec?: number; nowMs?: number } = {},
 ): IntegrationEvent {
-  const timestamp = headerOf(headers, WEBHOOK_TIMESTAMP_HEADER);
-  const signature = headerOf(headers, WEBHOOK_SIGNATURE_HEADER);
-  if (timestamp === null || signature === null || timestamp === '' || signature === '') {
-    throw new IntegrationWebhookSignatureError('missing_headers');
+  try {
+    webhooks.verify(rawBody, headers, secret, {
+      toleranceSec: options.toleranceSec ?? WEBHOOK_TOLERANCE_SEC,
+      ...(options.nowMs === undefined ? {} : { now: new Date(options.nowMs) }),
+    });
+  } catch (err) {
+    if (!(err instanceof WebhookSignatureError)) throw err;
+    if (err.code !== 'invalid_payload') throw new IntegrationWebhookSignatureError(err.code as IntegrationWebhookSignatureError['reason']);
   }
-  const parsed = parseSignatureHeader(signature);
-  if (parsed === null || !TIMESTAMP.test(timestamp) || parsed.t !== timestamp) throw new IntegrationWebhookSignatureError('malformed');
-  const tolerance = options.toleranceSec ?? WEBHOOK_TOLERANCE_SEC;
-  const nowSec = Math.floor((options.nowMs ?? Date.now()) / 1000);
-  if (Math.abs(nowSec - Number(timestamp)) > tolerance) throw new IntegrationWebhookSignatureError('expired');
   const body = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
-  const expected = createHmac('sha256', secret).update(`${timestamp}.`).update(body).digest();
-  let matched = false;
-  for (const candidate of parsed.v1) {
-    const given = Buffer.from(candidate, 'hex');
-    // Every entry is compared (no early exit), each on equal lengths (32 bytes, the header's shape).
-    if (given.length === expected.length && timingSafeEqual(given, expected)) matched = true;
-  }
-  if (!matched) throw new IntegrationWebhookSignatureError('mismatch');
   if (body.length > MAX_EVENT_BODY_BYTES) throw new IntegrationWebhookSignatureError('invalid_payload');
   const event = parseIntegrationEvent(parseJson(body.toString('utf8')));
   if (event === null) throw new IntegrationWebhookSignatureError('invalid_payload');
@@ -706,6 +589,7 @@ const automationRunEventDataSchema = z.object({
   status: z.enum(['succeeded', 'failed', 'cancelled']),
   error: nullish(z.object({ code: text(64), message: text(2048) })),
   finished_at: isoOrNull,
+  ...progressSchema,
 });
 const MESSAGE_EVENT_TYPES: ReadonlySet<string> = new Set(INTEGRATION_MESSAGE_EVENT_TYPES);
 
