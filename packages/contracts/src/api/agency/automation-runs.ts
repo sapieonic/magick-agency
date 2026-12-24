@@ -72,6 +72,9 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'automation_conditions_not_met',
   // docs/tenant-access.md TA10: a queued run cancelled because the tenant's account is on hold.
   'account_on_hold',
+  // MV162: the rule runs once per contact (or once in so many hours) and it already did, or an
+  // earlier run of it has not finished.
+  'already_ran_for_contact',
 ] as const;
 
 /**
@@ -144,6 +147,7 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'automation_event_not_accepted',
   'automation_conditions_not_met',
   'account_on_hold',
+  'already_ran_for_contact',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,
@@ -168,6 +172,16 @@ export interface AgencyAutomationRunWhatsapp {
 /** The MagickVoice automation a `run_automation` run starts. */
 export interface AgencyAutomationRunAutomation {
   automation_id: string | null;
+  /**
+   * What the automation did for this customer, in the server's own words (MV169): "WhatsApp and email
+   * sent", "1 of 2 sent. Email not sent: no email address for this contact.", "Started. No result
+   * yet.", "Skipped. Already ran for this contact.". Built from the steps MagickVoice reported, and
+   * says so when it reported none. Never a customer's name, number or address. Null while the run
+   * has not started, and when its `reason` says all there is. Absent from an older server.
+   */
+  line?: string | null;
+  /** ISO-8601: when the automation's present wait ends, while it is at one; else null (MV170). */
+  waiting_until?: string | null;
 }
 
 /**

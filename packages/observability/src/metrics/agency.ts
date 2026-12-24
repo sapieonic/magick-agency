@@ -1716,7 +1716,7 @@ export function trackIntegrationEventSweep(result: IntegrationEventSweepResult):
 
 /** A rule's trigger (`AGENCY_AUTOMATION_TRIGGER_KINDS`). */
 export type ActionRunTriggerLabel =
-  | 'call.dispositioned' | 'call.unanswered' | 'campaign.paused' | 'campaign.stopped' | 'campaign.completed';
+  | 'call.dispositioned' | 'call.unanswered' | 'call.finished' | 'campaign.paused' | 'campaign.stopped' | 'campaign.completed';
 /** What an enqueue did with one firing rule. */
 export type ActionRunEnqueueResult = 'pending' | 'skipped' | 'duplicate';
 /** A rule's action (`AGENCY_AUTOMATION_ACTION_KINDS`). */

@@ -19,10 +19,13 @@ import {
   AGENCY_AUTO_DISPOSITION_OUTCOMES,
   AGENCY_AUTOMATION_ACTION_KINDS,
   AGENCY_AUTOMATION_CALL_TYPES,
+  AGENCY_AUTOMATION_CALLBACK_BOOKED_VALUES,
   AGENCY_AUTOMATION_CONDITION_FACTS,
   AGENCY_AUTOMATION_CONDITION_OPS,
   AGENCY_AUTOMATION_FACTS,
+  AGENCY_AUTOMATION_FREQUENCY_MODES,
   AGENCY_AUTOMATION_LIMITS as L,
+  AGENCY_AUTOMATION_MISSING_VALUES,
   AGENCY_AUTOMATION_TRIGGER_KINDS,
   AGENCY_AUTOMATION_VARIABLE_SOURCES,
   AGENCY_AUTOMATION_EXTERNAL_ID_RE as EXTERNAL_ID_RE,
@@ -88,6 +91,8 @@ const triggerSchema = unionOf('kind', AGENCY_AUTOMATION_TRIGGER_KINDS, [
     kind: z.literal('call.unanswered'),
     outcomes: z.array(oneOf(AGENCY_AUTO_DISPOSITION_OUTCOMES, `must be an unanswered outcome: ${AGENCY_AUTO_DISPOSITION_OUTCOMES.join(', ')}`)).min(1, 'must name at least one outcome').refine(unique, 'each outcome once'),
   }).strict(),
+  // MV160: any call that finishes; its conditions narrow it.
+  z.object({ kind: z.literal('call.finished') }).strict(),
   // The campaign triggers (`AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS`; a unit test holds the two equal).
   z.object({ kind: z.literal('campaign.paused') }).strict(),
   z.object({ kind: z.literal('campaign.stopped') }).strict(),
@@ -100,11 +105,33 @@ const scalar = z.union([z.string().max(L.text_chars, `must be at most ${L.text_c
 const isNumberText = (v: unknown): boolean => typeof v === 'string' && /^-?\d+(\.\d+)?$/.test(v.trim());
 const isWhole = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
+/** A number, or text that reads as one: what an amount is compared with. */
+const isAmount = (v: unknown): boolean => typeof v === 'number' || isNumberText(v);
+const isCode = (v: unknown): boolean => typeof v === 'string' && DISPOSITION_CODE_RE.test(v);
+
+/** Why the value or op of a condition on what the call ended with (MV161) is refused, or null. */
+function outcomeConditionProblem(c: { fact: string; op: string; value?: unknown }): [path: 'op' | 'value', message: string] | null {
+  if (c.fact === 'outcome_code') {
+    if (c.op !== 'in' && c.op !== 'eq' && c.op !== 'neq') return ['op', 'must be in, eq or neq for outcome_code'];
+    if (c.op !== 'in') return isCode(c.value) ? null : ['value', 'must be one outcome code'];
+    if (!Array.isArray(c.value) || !c.value.every(isCode)) return ['value', 'must be a list of outcome codes'];
+    return unique(c.value) ? null : ['value', 'each code once'];
+  }
+  if (c.fact === 'promise_amount') {
+    if (!['gte', 'lte', 'eq', 'exists'].includes(c.op)) return ['op', 'must be gte, lte, eq or exists for promise_amount'];
+    if (c.op === 'exists') return c.value === undefined ? null : ['value', 'must be left out for exists'];
+    return isAmount(c.value) ? null : ['value', 'must be a plain number, such as 125000'];
+  }
+  if (c.op !== 'eq') return ['op', 'must be eq for callback_booked'];
+  return (AGENCY_AUTOMATION_CALLBACK_BOOKED_VALUES as readonly unknown[]).includes(c.value) ? null : ['value', 'must be yes or no'];
+}
+
 /**
  * One condition (MV25). A number fact (`attempt_number`, `talk_seconds`) takes `eq`, `neq`, `gte`,
  * `lte` with one whole number, or `in` with a list of them; never `exists` nor a `field`. A
  * `contact_field` names its `field` and takes `exists` (no value), `in` (a list), `gte` / `lte` (a
- * number, or text that reads as one) or `eq` / `neq` (one text or number).
+ * number, or text that reads as one) or `eq` / `neq` (one text or number). What the call ended with
+ * (MV161): `outcomeConditionProblem`.
  */
 const conditionSchema = z.object({
   fact: oneOf(AGENCY_AUTOMATION_CONDITION_FACTS),
@@ -116,6 +143,11 @@ const conditionSchema = z.object({
   const list = Array.isArray(c.value);
   if (c.fact !== 'contact_field') {
     if (c.field !== undefined) issue('field', `must be left out: ${c.fact} is a fact of the call, not a roster column`);
+    if (c.fact !== 'attempt_number' && c.fact !== 'talk_seconds') {
+      const problem = outcomeConditionProblem(c);
+      if (problem) issue(...problem);
+      return;
+    }
     if (c.op === 'exists') issue('op', `cannot be exists: ${c.fact} is always there`);
     else if (c.op === 'in' ? !(list && (c.value as unknown[]).every(isWhole)) : !isWhole(c.value)) {
       issue('value', c.op === 'in' ? 'must be a list of whole numbers' : 'must be a whole number, 0 or more');
@@ -128,7 +160,7 @@ const conditionSchema = z.object({
     : c.op === 'in'
       ? (list ? null : 'must be a list for in')
       : c.op === 'gte' || c.op === 'lte'
-        ? (typeof c.value === 'number' || isNumberText(c.value) ? null : 'must be a plain number, such as 125000')
+        ? (isAmount(c.value) ? null : 'must be a plain number, such as 125000')
         : (c.value !== undefined && !list ? null : 'must be one text or number');
   if (message) issue('value', message);
 });
@@ -166,6 +198,18 @@ const actionSchema = unionOf('kind', AGENCY_AUTOMATION_ACTION_KINDS, [
     kind: z.literal('run_automation'),
     automation_id: externalId,
     variables: variablesSchema,
+    // MV165.
+    missing_values: oneOf(AGENCY_AUTOMATION_MISSING_VALUES).optional(),
+  }).strict(),
+]);
+
+/** How often a rule may start its automation for one contact (MV162). */
+const frequencySchema = unionOf('mode', AGENCY_AUTOMATION_FREQUENCY_MODES, [
+  z.object({ mode: z.literal('every_call') }).strict(),
+  z.object({ mode: z.literal('once_per_contact') }).strict(),
+  z.object({
+    mode: z.literal('once_in_hours'),
+    hours: z.number({ errorMap: () => ({ message: `must be a whole number of hours, 1 to ${L.frequency_hours}` }) }).int().min(1).max(L.frequency_hours),
   }).strict(),
 ]);
 
@@ -177,6 +221,7 @@ const ruleSchema = z.object({
   trigger: triggerSchema,
   conditions: z.array(conditionSchema).max(L.conditions_per_rule, `at most ${L.conditions_per_rule} conditions`).optional(),
   action: actionSchema,
+  frequency: frequencySchema.optional(),
 }).strict().superRefine((rule, ctx) => {
   const callTrigger = isCallTrigger(rule.trigger.kind);
   if (!callTrigger) {
@@ -187,6 +232,10 @@ const ruleSchema = z.object({
     if (rule.action.kind === 'whatsapp_template') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['action', 'kind'], message: 'a campaign trigger cannot send a WhatsApp message: there is no customer to send it to. Use run_automation' });
     }
+  }
+  if (rule.frequency !== undefined && (!callTrigger || rule.action.kind !== 'run_automation')) {
+    // MV162: a turn is a contact's, and only starting an automation takes one (a WhatsApp message has its own cap, MV53).
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['frequency'], message: 'must be left out: only a rule that starts an automation after a call can say how often' });
   }
   for (const [name, source] of Object.entries(rule.action.variables)) {
     const path = ['action', 'variables', name];
@@ -203,7 +252,7 @@ const ruleSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is a call's: a campaign trigger has campaign_name, transition and, on a pause, pause_reason` });
     } else if (source.source === 'fact' && !factAllowedOn(source.fact, rule.trigger.kind)) {
       // MV65: an unanswered call has no notes, call-back or promise.
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is an outcome's: an unanswered call has none. Use it on a call.dispositioned rule` });
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, 'fact'], message: `'${source.fact}' is an outcome's: an unanswered call has none. Use it on a call.dispositioned or call.finished rule` });
     }
   }
 });

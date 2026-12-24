@@ -9,6 +9,8 @@ import {
 } from '@magick-agency/contracts/agency';
 import {
   automationVariableCatalogue,
+  callEventKinds,
+  callOutcomeCodes,
   conditionHolds,
   factAllowedOn,
   isPausedFact,
@@ -446,9 +448,10 @@ describe('the variable catalogue\'s facts (MV64–MV67)', () => {
     expect(renderRuleAction(r, dispositioned({ contact: { long: 'x'.repeat(1024) } }))).toMatchObject({ ok: true });
   });
 
-  it('factAllowedOn: the outcome\'s own facts on call.dispositioned only, a call\'s on call triggers, the campaign name everywhere', () => {
+  it('factAllowedOn: the outcome\'s own facts on call.dispositioned and call.finished only, a call\'s on call triggers, the campaign name everywhere', () => {
     for (const f of ['notes', 'callback_at', 'promise_date', 'promise_amount']) {
       expect(factAllowedOn(f, 'call.dispositioned'), f).toBe(true);
+      expect(factAllowedOn(f, 'call.finished'), f).toBe(true);
       expect(factAllowedOn(f, 'call.unanswered'), f).toBe(false);
       expect(factAllowedOn(f, 'campaign.paused'), f).toBe(false);
     }
@@ -481,15 +484,16 @@ describe('the variable catalogue\'s facts (MV64–MV67)', () => {
     const cat = automationVariableCatalogue();
     expect(cat.map((e) => e.key)).toEqual([
       'contact.*', 'call.disposition', 'call.disposition_label', 'call.notes', 'call.talk_seconds', 'call.callback_at',
-      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'agent.name', 'campaign.name', 'campaign.transition',
+      'call.promise_date', 'call.promise_amount', 'call.ended_at', 'customer.number', 'agent.name', 'campaign.name', 'campaign.transition',
       'campaign.pause_reason',
     ]);
     expect(cat.find((e) => e.key === 'campaign.pause_reason')!.triggers).toEqual(['campaign.paused']);
     // The campaign triggers' own fact (MV145): what the campaign did, on the three campaign triggers only.
     expect(cat.find((e) => e.key === 'campaign.transition')!.triggers).toEqual(['campaign.paused', 'campaign.stopped', 'campaign.completed']);
-    expect(cat.find((e) => e.key === 'contact.*')!.triggers).toEqual(['call.dispositioned', 'call.unanswered']);
-    expect(cat.find((e) => e.key === 'call.notes')!.triggers).toEqual(['call.dispositioned']);
-    expect(cat.find((e) => e.key === 'campaign.name')!.triggers).toHaveLength(5);
+    expect(cat.find((e) => e.key === 'contact.*')!.triggers).toEqual(['call.dispositioned', 'call.unanswered', 'call.finished']);
+    expect(cat.find((e) => e.key === 'customer.number')!.triggers).toEqual(['call.dispositioned', 'call.unanswered', 'call.finished']);
+    expect(cat.find((e) => e.key === 'call.notes')!.triggers).toEqual(['call.dispositioned', 'call.finished']);
+    expect(cat.find((e) => e.key === 'campaign.name')!.triggers).toHaveLength(6);
     expect(cat.some((e) => e.key.includes('recording'))).toBe(false);
     for (const e of cat) expect(e.fact === null || (AGENCY_AUTOMATION_FACTS as readonly string[]).includes(e.fact), e.key).toBe(true);
   });
@@ -554,5 +558,136 @@ describe('rulesMayFire: whether a save site runs the hook at all', () => {
     const failing = on({ kind: 'call.dispositioned', codes: ['will_pay'] }, { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 600 }] });
     expect(ruleFires(failing, { kind: 'call.dispositioned', call: CALL })).toBe(false);
     expect(rulesMayFire([failing], { code: 'will_pay' })).toBe(true);
+  });
+});
+
+describe('any call that finishes (MV160)', () => {
+  const finished = (call: Partial<AutomationCallFacts> = {}): AutomationEvent => ({ kind: 'call.finished', call: { ...CALL, ...call } });
+  const any = rule({ trigger: { kind: 'call.finished' } });
+  const UNANSWERED = ['no_answer', 'busy', 'unreachable', 'failed', 'machine', 'invalid', 'abandoned'] as const;
+
+  it('every way a call ends: an outcome, the automatic close and an unanswered call each finish it once; a fault of ours never', () => {
+    // An agent's outcome, whatever the call ended with, even one our side dropped.
+    expect(callEventKinds({ ended: true, outcome: 'connected', disposition_code: 'will_pay' })).toEqual(['call.dispositioned', 'call.finished']);
+    expect(callEventKinds({ ended: true, outcome: 'agent_disconnected', disposition_code: 'will_pay' })).toEqual(['call.dispositioned', 'call.finished']);
+    // Closed on its own with no outcome saved.
+    expect(callEventKinds({ ended: true, outcome: 'connected', disposition_code: 'no_disposition' })).toEqual(['call.dispositioned', 'call.finished']);
+    for (const outcome of UNANSWERED) {
+      expect(callEventKinds({ ended: true, outcome, disposition_code: null }), outcome).toEqual(['call.unanswered', 'call.finished']);
+      expect(callEventKinds({ ended: false, outcome, disposition_code: null }), `${outcome}, not ended`).toEqual([]);
+    }
+    // Still talking, or connected and the outcome not saved yet.
+    expect(callEventKinds({ ended: false, outcome: null, disposition_code: null })).toEqual([]);
+    expect(callEventKinds({ ended: true, outcome: 'connected', disposition_code: null })).toEqual([]);
+    // Our side's: nobody saved an outcome, or the dialler closed it with a code of its own.
+    for (const outcome of ['agent_disconnected', 'orphaned', 'canceled'] as const) {
+      expect(callEventKinds({ ended: true, outcome, disposition_code: null }), outcome).toEqual([]);
+      expect(callEventKinds({ ended: true, outcome, disposition_code: 'no_disposition' }), `${outcome}, closed`).toEqual(['call.dispositioned']);
+    }
+    for (const code of ['redialed', 'inbound_call']) {
+      expect(callEventKinds({ ended: true, outcome: 'connected', disposition_code: code }), code).toEqual(['call.dispositioned']);
+    }
+  });
+
+  it('fires on any finished call, on no other event, and still asks its conditions, call type and enabled', () => {
+    expect(ruleFires(any, finished())).toBe(true);
+    for (const outcome of UNANSWERED) expect(ruleFires(any, finished({ outcome, disposition_code: null })), outcome).toBe(true);
+    for (const e of [dispositioned(), unanswered(), paused]) expect(ruleFires(any, e), e.kind).toBe(false);
+    // The two older triggers never fire on it, so no rule runs twice for one call.
+    expect(ruleFires(rule(), finished())).toBe(false);
+    expect(ruleFires(rule({ trigger: { kind: 'call.unanswered', outcomes: ['busy'] } }), finished({ outcome: 'busy', disposition_code: null }))).toBe(false);
+    expect(ruleFires({ ...any, enabled: false }, finished())).toBe(false);
+    expect(ruleFires({ ...any, call_types: ['softphone'] as never }, finished())).toBe(false);
+    expect(ruleFires({ ...any, conditions: [{ fact: 'talk_seconds', op: 'gte', value: 100 }] }, finished())).toBe(false);
+  });
+
+  it('the gate opens for any outcome a call can finish with, and not for one it cannot', () => {
+    expect(rulesMayFire([any], { code: 'will_pay' })).toBe(true);
+    expect(rulesMayFire([any], { code: null, outcome: 'busy' })).toBe(true);
+    expect(rulesMayFire([any], { code: null, outcome: 'orphaned' })).toBe(false);
+    expect(rulesMayFire([{ ...any, enabled: false }], { code: 'will_pay' })).toBe(false);
+  });
+
+  it('always has an outcome: the list\'s label, else the unanswered outcome in words, else that none was saved', () => {
+    expect(factValue('disposition_label', finished({ disposition_label: 'Will pay' }))).toBe('Will pay');
+    expect(factValue('disposition_label', finished({ outcome: 'unreachable', disposition_code: null }))).toBe('Switched off or not reachable');
+    expect(factValue('disposition_label', finished({ outcome: 'busy', disposition_code: null, disposition_label: 'Line busy' }))).toBe('Line busy');
+    expect(factValue('disposition_label', finished({ disposition_code: 'no_disposition' }))).toBe('No outcome saved');
+    for (const outcome of UNANSWERED) expect(factValue('disposition_label', finished({ outcome, disposition_code: null })), outcome).toMatch(/^[A-Z]/);
+    expect(factValue('disposition_code', finished())).toBe('will_pay');
+    expect(factValue('disposition_code', finished({ outcome: 'busy', disposition_code: null }))).toBe('busy');
+    expect(factValue('disposition_code', finished({ outcome: 'busy', disposition_code: null, auto_disposition_code: 'line_busy' }))).toBe('line_busy');
+    expect(factValue('disposition_code', finished({ disposition_code: 'no_disposition' }))).toBe('no_disposition');
+    // The older triggers read as they always did.
+    expect(factValue('disposition_label', unanswered())).toBeNull();
+    expect(factValue('disposition_code', unanswered())).toBeNull();
+  });
+});
+
+describe('conditions on what the call ended with (MV161)', () => {
+  const holds = (c: object, call: Partial<AutomationCallFacts> = {}) => conditionHolds(c as AgencyAutomationCondition, { ...CALL, ...call });
+
+  it('outcome_code: a saved outcome is its code alone; an unanswered call its outcome and the button it was stamped with', () => {
+    expect(callOutcomeCodes({ outcome: 'connected', disposition_code: 'will_pay', auto_disposition_code: null })).toEqual(['will_pay']);
+    expect(callOutcomeCodes({ outcome: 'busy', disposition_code: null, auto_disposition_code: 'line_busy' })).toEqual(['busy', 'line_busy']);
+    expect(holds({ fact: 'outcome_code', op: 'in', value: ['paid', 'will_pay'] })).toBe(true);
+    expect(holds({ fact: 'outcome_code', op: 'in', value: ['paid'] })).toBe(false);
+    expect(holds({ fact: 'outcome_code', op: 'eq', value: 'will_pay' })).toBe(true);
+    expect(holds({ fact: 'outcome_code', op: 'neq', value: 'will_pay' })).toBe(false);
+    expect(holds({ fact: 'outcome_code', op: 'neq', value: 'paid' })).toBe(true);
+    const busy = { outcome: 'busy' as const, disposition_code: null, auto_disposition_code: 'line_busy' };
+    for (const code of ['busy', 'line_busy']) {
+      expect(holds({ fact: 'outcome_code', op: 'eq', value: code }, busy), code).toBe(true);
+      expect(holds({ fact: 'outcome_code', op: 'neq', value: code }, busy), code).toBe(false);
+    }
+  });
+
+  it('promise_amount as a number, false with no promise; callback_booked yes or no', () => {
+    const promised = { promise_amount: '125000.00' };
+    expect(holds({ fact: 'promise_amount', op: 'gte', value: 125000 }, promised)).toBe(true);
+    expect(holds({ fact: 'promise_amount', op: 'gte', value: 125001 }, promised)).toBe(false);
+    expect(holds({ fact: 'promise_amount', op: 'lte', value: '125000' }, promised)).toBe(true);
+    expect(holds({ fact: 'promise_amount', op: 'eq', value: 125000 }, promised)).toBe(true);
+    expect(holds({ fact: 'promise_amount', op: 'exists' }, promised)).toBe(true);
+    for (const c of [{ op: 'gte', value: 0 }, { op: 'lte', value: 10 }, { op: 'eq', value: 0 }, { op: 'exists' }]) {
+      expect(holds({ fact: 'promise_amount', ...c }), c.op).toBe(false);
+    }
+    expect(holds({ fact: 'callback_booked', op: 'eq', value: 'yes' }, { callback_at: '2026-11-20T09:30:00Z' })).toBe(true);
+    expect(holds({ fact: 'callback_booked', op: 'eq', value: 'no' }, { callback_at: '2026-11-20T09:30:00Z' })).toBe(false);
+    expect(holds({ fact: 'callback_booked', op: 'eq', value: 'no' })).toBe(true);
+  });
+
+  it('a code the outcome list no longer has is reported against the condition that names it', () => {
+    const catalog = [{ code: 'will_pay' }];
+    const rules = [rule({
+      conditions: [
+        { fact: 'talk_seconds', op: 'gte', value: 1 },
+        { fact: 'outcome_code', op: 'in', value: ['will_pay', 'gone', 'no_disposition', 'busy'] },
+      ],
+    })];
+    expect(rulesWithMissingCodes(rules, catalog as never)).toEqual([{ index: 0, id: 'r1', codes: ['gone'], condition: 1 }]);
+  });
+});
+
+describe('a detail with no value (MV165)', () => {
+  const variables = {
+    customer_number: { source: 'fact', fact: 'customer_number' },
+    callback_time: { source: 'fact', fact: 'callback_at' },
+    policy: { source: 'contact_field', field: 'blank' },
+  } as const;
+  const action = { kind: 'run_automation' as const, automation_id: 'auto_1', variables };
+
+  it('leave_out sends the run without it; a rule that does not say is skipped, as it always was', () => {
+    expect(renderRuleAction(rule({ action: { ...action, missing_values: 'leave_out' } }), dispositioned())).toEqual({
+      ok: true, action: { kind: 'run_automation', automationId: 'auto_1', eventName: 'call.dispositioned', variables: { customer_number: '+919800000001' } },
+    });
+    expect(renderRuleAction(rule({ action }), dispositioned())).toEqual({
+      ok: false, reason: 'variable_unavailable', detail: "variable 'callback_time' has no value for this call",
+    });
+  });
+
+  it('one too long still refuses the run', () => {
+    const long = rule({ action: { ...action, variables: { policy: { source: 'contact_field', field: 'long' } }, missing_values: 'leave_out' } });
+    expect(renderRuleAction(long, dispositioned({ contact: { long: 'x'.repeat(1025) } }))).toMatchObject({ ok: false });
   });
 });
