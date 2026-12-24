@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agency_wire/agency_wire.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
@@ -244,6 +245,141 @@ void main() {
       expect(c.read(appGateProvider), isA<GateReady>());
     });
   }
+
+  group('a held sign-out looks again (a slow leave) while the invitation is accepted', () {
+    const old = AuthUser(uid: 'fb-old', email: 'old@acme.in', emailVerified: true);
+    const proof = TypedCodeProof(verificationId: 'v', smsCode: '123456');
+    const leave = Duration(milliseconds: 800);
+    final recheck = AppGateNotifier.deferredSignOutRecheck;
+    const finishFirst = 'Finish your call first, then open this invitation again.';
+    late bool live;
+    late String? said;
+
+    setUp(() => live = true);
+
+    /// [signedIn] on the page, with a sign-out held for a call the app has not seen.
+    void openHeld(FakeAsync async, AuthUser signedIn, {bool byNumber = false}) {
+      said = null;
+      h.auth.externalSignIn(signedIn);
+      h.server.json('GET', '/invites/$token', byNumber ? inviteJson(email: null, phoneLast4: '4821') : inviteJson());
+      c = h.container(extra: [
+        stationTeardownProvider.overrideWithValue(() => Future.delayed(leave, () => !live)),
+      ]);
+      c.listen(appGateProvider, (_, _) {});
+      async.elapse(const Duration(seconds: 1));
+      c.listen(provider, (_, _) {});
+      async.elapse(const Duration(seconds: 1));
+      c.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, onBreak: true));
+      c.read(appGateProvider.notifier).signOut();
+      async.elapse(leave);
+      expect(c.read(appGateProvider.notifier).signOutDeferred, isTrue);
+      expect(c.read(appGateProvider), isA<GateReady>());
+    }
+
+    void press(String what) {
+      final ctl = c.read(provider.notifier);
+      switch (what) {
+        case 'Google':
+          h.auth.googleUser = meera;
+          ctl.continueWithGoogle().then((_) => said = c.read(provider).error);
+        case 'a password':
+          ctl.submitPassword('a long enough one').then((_) => said = c.read(provider).error);
+        default:
+          ctl.submitPhone(proof).then((again) => said = again);
+      }
+    }
+
+    /// Signed in as the invited person, by one claim, and still so a minute later.
+    void joined(FakeAsync async) {
+      async.elapse(const Duration(minutes: 1));
+      expect(c.read(provider).phase, InvitePhase.done);
+      expect(c.read(appGateProvider), isA<GateReady>());
+      expect(h.auth.currentUser, isNot(old));
+      expect(h.auth.currentUser, isNotNull);
+      expect(h.server.calls('POST', '/invites/$token/claim'), hasLength(1));
+      expect(h.server.calls('POST', '/auth/session'), hasLength(1), reason: 'only the start-up one');
+      final gate = c.read(appGateProvider.notifier);
+      expect((gate.holdsInviteCredential, gate.signOutDeferred), (false, false));
+    }
+
+    for (final what in ['Google', 'a password', 'a code']) {
+      test('$what, the call still on: refused; joined after the call', () {
+        fakeAsync((async) {
+          claimSucceeds();
+          openHeld(async, old, byNumber: what == 'a code');
+          async.elapse(recheck + const Duration(milliseconds: 300));
+          press(what);
+          async.elapse(const Duration(seconds: 3));
+          expect(said, finishFirst);
+          expect(c.read(appGateProvider), isA<GateReady>().having((g) => g.userId, 'user', 'u1'));
+          expect(h.auth.signOuts, 0);
+          expect(h.server.calls('POST', '/invites/$token/claim'), isEmpty);
+          live = false;
+          press(what);
+          joined(async);
+        });
+      });
+
+      test('$what, the call just over: joined at once', () {
+        fakeAsync((async) {
+          claimSucceeds();
+          openHeld(async, old, byNumber: what == 'a code');
+          live = false;
+          async.elapse(recheck + const Duration(milliseconds: 300));
+          press(what);
+          joined(async);
+          expect(said, isNull);
+        });
+      });
+    }
+
+    test('a code still being checked when it looks again', () {
+      fakeAsync((async) {
+        claimSucceeds();
+        openHeld(async, old, byNumber: true);
+        live = false;
+        async.elapse(recheck - const Duration(seconds: 2));
+        h.auth.proofAnswered = Future.delayed(const Duration(milliseconds: 2300));
+        press('a code');
+        joined(async);
+        expect(said, isNull);
+        expect(h.auth.signOuts, 0, reason: 'the proved number was never signed out');
+      });
+    });
+
+    for (final (moment, wait) in [
+      ('before it looks again', const Duration(seconds: 1)),
+      ('while the claim is out', recheck - const Duration(seconds: 1)),
+    ]) {
+      test('accepted as the number signed in, $moment: the new session stays', () {
+        fakeAsync((async) {
+          h.server.on('POST', '/invites/$token/claim', (_) async {
+            await Future<void>.delayed(const Duration(seconds: 2));
+            return jsonResponse(sessionJson(
+              tenants: [tenantJson('t1', 'Acme Collections')],
+              memberships: [membershipJson('t1', accountId: 'a1')],
+              user: phoneUserJson(),
+            ));
+          });
+          h.server.json(
+            'POST',
+            '/auth/session',
+            sessionJson(
+              tenants: [tenantJson('t1', 'Bharat Loans')],
+              memberships: [membershipJson('t1', accountId: 'a1')],
+              user: phoneUserJson(),
+            ),
+          );
+          openHeld(async, h.auth.phoneUser, byNumber: true);
+          live = false;
+          async.elapse(wait);
+          c.read(provider.notifier).acceptSignedIn(ravisNumber);
+          joined(async);
+          expect(h.auth.signOuts, 0);
+        });
+      });
+    }
+  });
 
   test('leaving the page with an unclaimed credential drops it', () async {
     h.auth.googleUser = const AuthUser(uid: 'g1', email: 'other@gmail.com', emailVerified: true);

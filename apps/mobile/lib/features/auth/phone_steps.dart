@@ -12,6 +12,7 @@ import '../../core/auth/auth_copy.dart';
 import '../../core/auth/auth_providers.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/session/session_store.dart';
+import '../../core/telemetry/log.dart';
 import '../../ui/country_sheet.dart';
 import 'auth_widgets.dart';
 import 'phone_copy.dart';
@@ -63,6 +64,8 @@ enum _Busy { none, sending, verifying }
 typedef _Sent = ({String e164, PhoneCode code, DateTime at});
 
 class _PhoneStepsState extends ConsumerState<PhoneSteps> {
+  static final _log = Log('phone');
+
   final _number = TextEditingController();
   final _code = TextEditingController();
   final _numberFocus = FocusNode();
@@ -230,6 +233,10 @@ class _PhoneStepsState extends ConsumerState<PhoneSteps> {
       final again = await widget.onProof(proof);
       if (again != null && mounted) _backToNumber(message: again);
     } catch (e) {
+      if (e is! AuthFailure && e is! ApiError) {
+        // The kind only: what it says could hold the number or the code (MN11).
+        _log.error('Using a proved number failed', {'error': e.runtimeType.toString()});
+      }
       if (!mounted) return;
       _expired = e is AuthFailure && phoneCodeExpired(e);
       // A code that still works is kept: the agent only taps the button again.

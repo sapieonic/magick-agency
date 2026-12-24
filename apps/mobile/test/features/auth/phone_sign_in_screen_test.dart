@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/app/routes.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
+import 'package:magick_agency_agent/core/telemetry/log.dart';
 
 import '../../core/auth/support/harness.dart';
 import 'phone_harness.dart';
@@ -29,6 +30,23 @@ void main() {
         user: phoneUserJson(),
       ),
     );
+  });
+
+  testWidgets('a code that fails for no known reason is logged, by its kind only (MN11); a wrong one is not', (tester) async {
+    List<String> errors() => [for (final r in Log.recent()) if (r.level == LogLevel.error) '$r'];
+    await openPhoneApp(tester, h);
+    await askForCode(tester);
+    Log.clear();
+    await tester.enterText(codeField, '999999');
+    await tester.pumpAndSettle();
+    expect(errors(), isEmpty);
+
+    h.auth.proofAnswered = Future.error(StateError('123456 for $ravisNumber'))..ignore();
+    await tester.enterText(codeField, '123456');
+    await tester.pumpAndSettle();
+    expect(find.text('That did not work. Try again.'), findsOneWidget);
+    expect(errors().single, contains('error=StateError'));
+    expect(errors().single, isNot(anyOf(contains('123456'), contains('4821'), contains('tel'))));
   });
 
   group('the option on the sign-in screen (MN9)', () {

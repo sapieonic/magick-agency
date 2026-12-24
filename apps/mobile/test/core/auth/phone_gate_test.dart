@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agency_wire/agency_wire.dart';
 import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
@@ -8,6 +10,7 @@ import 'package:magick_agency_agent/app/providers.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
+import 'package:magick_agency_agent/core/auth/fake_auth_service.dart';
 import 'package:magick_agency_agent/core/session/client_config.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
@@ -28,6 +31,13 @@ class _StoreClearing extends MemoryStore {
     onRemove();
     return super.remove(key);
   }
+}
+
+/// Firebase never answers a refresh.
+class _StalledRefresh extends FakeAuthService {
+  @override
+  Future<String?> idToken({bool forceRefresh = false}) =>
+      forceRefresh ? Completer<String?>().future : super.idToken();
 }
 
 /// A proved mobile number through the gate (docs/mobile-number-sign-in.md).
@@ -307,7 +317,7 @@ void main() {
       final gate = c.read(appGateProvider.notifier);
       await gate.establishInviteCredential(right);
       await settle();
-      expect(sent, ['Bearer token-fb-old', 'Bearer token-fb-old']);
+      expect(sent, ['Bearer token-fb-old!', 'Bearer token-fb-old!'], reason: 'fresh: it cannot be refreshed later');
       expect(c.read(appGateProvider), const GateSignedOut());
       expect(c.read(requestScopeProvider).isSet, isFalse);
       expect(h.store.values, isEmpty);
@@ -397,7 +407,7 @@ void main() {
         await expectLater(gate.establishInviteCredential(right), throwsA(const InviteHeldByCall()));
         await gate.abandonInvite();
         expect(c.read(appGateProvider), before);
-        expect(c.read(idTokenHoldProvider).token, 'token-fb-old');
+        expect(c.read(idTokenHoldProvider).token, 'token-fb-old!');
         expect((teardowns, h.auth.signOuts), (1, 0));
       }
       signals.set(const StationSignals());
@@ -428,11 +438,12 @@ void main() {
         final gate = c.read(appGateProvider.notifier);
         await expectLater(gate.establishInviteCredential(request), throwsA(const InviteHeldByCall()));
         expect((c.read(appGateProvider), h.auth.currentUser), (before, old));
-        expect(gate.holdsInviteCredential, isFalse);
+        expect((gate.holdsInviteCredential, gate.signOutDeferred), (false, false), reason: 'nothing has changed for them');
 
         await expectLater(gate.establishInviteCredential(right), throwsA(const InviteHeldByCall()));
         await expectLater(gate.establishInviteCredential(request), throwsA(const InviteHeldByCall()));
         expect((c.read(appGateProvider), h.auth.currentUser), (before, h.auth.phoneUser));
+        expect(gate.signOutDeferred, isTrue, reason: 'the proved number has replaced them');
 
         live = false;
         await gate.establishInviteCredential(request);
@@ -440,6 +451,95 @@ void main() {
         expect((gate.holdsInviteCredential, gate.signOutDeferred), (true, false));
       });
     }
+  });
+
+  group('a sign-out already held for a call, and an invitation', () {
+    const old = AuthUser(uid: 'fb-old', email: 'old@acme.in', emailVerified: true);
+
+    test('refused again: the sign-out stays held, and says why it was forced', () async {
+      h.auth.externalSignIn(old);
+      var live = true;
+      final c = h.container(extra: [stationTeardownProvider.overrideWithValue(() async => !live)]);
+      await startGate(c);
+      final gate = c.read(appGateProvider.notifier)..reportUnauthorized();
+      await settle();
+      await expectLater(gate.establishInviteCredential(const InviteViaGoogle()), throwsA(const InviteHeldByCall()));
+      expect(gate.signOutDeferred, isTrue);
+      live = false;
+      // Any change with no call on it.
+      c.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, onBreak: true));
+      await settle();
+      expect(c.read(appGateProvider), const GateSignedOut(notice: sessionExpiredNotice));
+    });
+
+    test('a 401 while a wrong code is checked: signed out for it afterwards, not under the check', () {
+      fakeAsync((async) {
+        h.auth.externalSignIn(old);
+        h.auth.proofAnswered = Future.delayed(const Duration(seconds: 2));
+        final c = h.container();
+        c.listen(appGateProvider, (_, _) {});
+        async.elapse(const Duration(seconds: 1));
+        final gate = c.read(appGateProvider.notifier);
+        Object? refused;
+        gate
+            .establishInviteCredential(const InviteViaPhone(TypedCodeProof(verificationId: 'v', smsCode: '000000')))
+            .then<void>((_) {}, onError: (Object e) => refused = e);
+        async.elapse(const Duration(milliseconds: 500));
+        gate.reportUnauthorized();
+        async.elapse(const Duration(milliseconds: 500));
+        expect(c.read(appGateProvider), isA<GateReady>());
+        async.elapse(AppGateNotifier.deferredSignOutRecheck * 2);
+        expect(refused, const AuthFailure('invalid-verification-code'));
+        expect(c.read(appGateProvider), const GateSignedOut(notice: sessionExpiredNotice));
+        expect((h.auth.currentUser, gate.holdsInviteCredential), (null, false));
+      });
+    });
+
+    test('no fresh token to hold: the one Firebase has', () async {
+      h.auth.externalSignIn(old);
+      final c = h.container(extra: [stationTeardownProvider.overrideWithValue(() async => false)]);
+      await startGate(c);
+      h.auth.idTokenErrors.add(const ApiNetworkError('offline'));
+      await expectLater(
+        c.read(appGateProvider.notifier).establishInviteCredential(const InviteViaPhone(proof)),
+        throwsA(const InviteHeldByCall()),
+      );
+      expect(c.read(idTokenHoldProvider).token, 'token-fb-old');
+    });
+
+    test('a refresh that never answers does not hold up the code', () {
+      fakeAsync((async) {
+        h = Harness(auth: _StalledRefresh());
+        h.auth.externalSignIn(old);
+        final c = h.container(extra: [stationTeardownProvider.overrideWithValue(() async => false)]);
+        c.listen(appGateProvider, (_, _) {});
+        async.elapse(const Duration(seconds: 1));
+        Object? refused;
+        c
+            .read(appGateProvider.notifier)
+            .establishInviteCredential(const InviteViaPhone(proof))
+            .then<void>((_) {}, onError: (Object e) => refused = e);
+        async.elapse(AppGateNotifier.lastTokenTimeout);
+        expect(refused, const InviteHeldByCall());
+        expect(c.read(idTokenHoldProvider).token, 'token-fb-old');
+      });
+    });
+
+    test('nobody signed in: no token is waited for', () {
+      fakeAsync((async) {
+        h = Harness(auth: _StalledRefresh());
+        final c = h.container();
+        c.listen(appGateProvider, (_, _) {});
+        async.elapse(const Duration(seconds: 1));
+        AuthUser? user;
+        c
+            .read(appGateProvider.notifier)
+            .establishInviteCredential(const InviteViaPhone(proof))
+            .then((u) => user = u);
+        async.flushMicrotasks();
+        expect(user, h.auth.phoneUser);
+      });
+    });
   });
 
   group('the app stopped while a code was on its way', () {
