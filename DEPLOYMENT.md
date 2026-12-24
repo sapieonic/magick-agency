@@ -1096,7 +1096,11 @@ that an inbound miss booked): if `agency_contacts` holds more than about a milli
 `CONCURRENTLY` first the same way; going back past it needs no `migrate:down` (an index only). Nor
 do `0054_analysis_vendor_answers.sql` and `0055_analysis_vendor_answer_indexes.sql`: an older image
 ignores the nullable `vendor_refused_at` and `completed_at` and has no summary delay at all, so every
-pending call shows the ordinary pending copy again.
+pending call shows the ordinary pending copy again. `0121_contacts_source_contact_index.sql` (what an
+erasure and the retention purge read for each contact they delete) adds one on `agency_contacts`,
+partial (a retry campaign's contacts): above about a million rows build it `CONCURRENTLY` first the
+same way; going back past it needs no `migrate:down` (an index only). "Erase this number" may time
+out for a number in many campaigns until it is deployed: erase that number again afterwards.
 
 **Before deploying the call log release (`0069` to `0073`)** ("One call log per campaign",
 `docs/call-log.md`). Five migrations ship together. On a small database nothing is needed before

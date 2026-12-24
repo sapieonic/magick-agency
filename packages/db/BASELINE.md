@@ -2646,6 +2646,22 @@ rollup's, the key adds, the CHECK, the cascade, down → up), the down → up su
 `baseline-down-up.test.ts`, and end to end
 `apps/server/test/integration/agency/insights-rollup-carried.test.ts`.
 
+### 0121 — `migrations/0121_contacts_source_contact_index.sql`
+
+Deleting a contact finds the retries made from it without reading the whole roster (docs/security.md
+SEC112). **`idx_agency_contacts_source_contact (source_contact_id) WHERE source_contact_id IS NOT
+NULL`**: the column is a foreign key to the same table, ON DELETE SET NULL (0001), so Postgres looks
+its value up once for every contact deleted, and with no index each lookup was a scan of every
+tenant's contacts. An erasure of a number in many campaigns ran into the statement timeout and was
+rolled back; the retention purge paid the same per contact. Measured on 1,000,000 contacts
+(Postgres 16): deleting 50 took 7.9 s before and 4 ms after. `CREATE INDEX IF NOT EXISTS` (a large
+deployment builds it CONCURRENTLY before the deploy, `db-hygiene.md` §2) and the invalid-index check
+of 0072, after `SET LOCAL lock_timeout = '10s'`. **Down** drops it. **Tests**:
+`test/integration/db/contacts-source-contact-index-migration.test.ts` (definition, the foreign key's
+own statement is planned on it, 50 contacts deleted with no scan, every foreign key to a table an
+erasure or the purge deletes from has an index, the invalid-index refusal, down → up) and the down →
+up suite in `baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
