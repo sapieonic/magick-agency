@@ -97,7 +97,7 @@ function setConfig(next: Record<string, unknown>) {
 /** As the real config block always has it (`brand` defaults to `{}` and is filled in). */
 const BRAND = { name: 'Magick Agency', accent: '#1f3bd6' };
 
-const MAILJET = { apiKey: 'k', apiSecret: 's', fromEmail: 'no-reply@example.com', fromName: 'Sapionic' };
+const MAILJET = { apiKey: 'k', apiSecret: 's', fromEmail: 'no-reply@example.com', fromName: 'Magick Agency' };
 
 const completion: AgencyCampaignCompletion = {
   tenantId: TENANT,
@@ -147,7 +147,7 @@ describe('the deep link', () => {
    * accounts would find no such campaign.
    */
   it("names the campaign's own tenant and account, so it opens there for every reader", () => {
-    const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com');
+    const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', BRAND);
     for (const body of [mail.textBody, mail.htmlBody]) {
       expect(body).toContain(`https://app.example.com${SCOPED_PATH}`);
     }
@@ -169,7 +169,7 @@ describe('the deep link', () => {
    * an agency campaign notice, in either body.
    */
   it('never points into the platform zone from either body', () => {
-    const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com');
+    const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', BRAND);
     for (const body of [mail.textBody, mail.htmlBody]) {
       expect(body).toContain(`/agency/campaigns/${CAMPAIGN}`);
       expect(body).not.toContain('/app/');
@@ -189,8 +189,17 @@ describe('the deep link', () => {
 
 describe('the rendered notice', () => {
   it('names the campaign and its terminal status in the subject', () => {
-    const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com');
-    expect(mail.subject).toBe('[Sapionic] Campaign "Q3 Renewals" — Completed');
+    const mail = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', BRAND);
+    expect(mail.subject).toBe('[Magick Agency] Campaign "Q3 Renewals" — Completed');
+  });
+
+  it('names the brand it is given in the subject and the footer, escaped in the HTML', () => {
+    const plain = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', BRAND);
+    expect(plain.htmlBody).toContain('>Sent by Magick Agency</p>');
+    const branded = renderAgencyCampaignCompletionEmail(completion, undefined, { name: 'Tom & <b>Co</b>' });
+    expect(branded.subject).toBe('[Tom & <b>Co</b>] Campaign "Q3 Renewals" — Completed');
+    expect(branded.htmlBody).toContain('>Sent by Tom &amp; &lt;b&gt;Co&lt;/b&gt;</p>');
+    expect(branded.htmlBody).not.toContain('<b>Co</b>');
   });
 
   /**
@@ -198,10 +207,10 @@ describe('the rendered notice', () => {
    * a colour of its own: it once hard-coded the old violet and ignored `PLATFORM_BRAND_ACCENT`.
    */
   it('colours the link with the default accent, and with the one it is given', () => {
-    const plain = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com');
+    const plain = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', { name: BRAND.name });
     expect(plain.htmlBody).toContain(`style="color: ${DEFAULT_BRAND_ACCENT};`);
     expect(plain.htmlBody).not.toContain('#7c5cfc');
-    const branded = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', '#ff0055');
+    const branded = renderAgencyCampaignCompletionEmail(completion, 'https://app.example.com', { ...BRAND, accent: '#ff0055' });
     expect(branded.htmlBody).toContain('style="color: #ff0055;');
     expect(branded.htmlBody).not.toContain(DEFAULT_BRAND_ACCENT);
   });
@@ -212,13 +221,13 @@ describe('the rendered notice', () => {
    * they are the one who ended it.
    */
   it('keeps stopped and completed apart', () => {
-    const mail = renderAgencyCampaignCompletionEmail({ ...completion, status: 'stopped' }, undefined);
+    const mail = renderAgencyCampaignCompletionEmail({ ...completion, status: 'stopped' }, undefined, BRAND);
     expect(mail.subject).toContain('Stopped');
     expect(mail.textBody).toContain('Status: Stopped');
   });
 
   it('falls back to a short id for an unnamed campaign', () => {
-    const mail = renderAgencyCampaignCompletionEmail({ ...completion, campaignName: '   ' }, undefined);
+    const mail = renderAgencyCampaignCompletionEmail({ ...completion, campaignName: '   ' }, undefined, BRAND);
     expect(mail.subject).toContain(`"${CAMPAIGN.slice(0, 8)}"`);
   });
 
@@ -231,6 +240,7 @@ describe('the rendered notice', () => {
     const mail = renderAgencyCampaignCompletionEmail(
       { tenantId: TENANT, campaignId: CAMPAIGN, status: 'completed' },
       undefined,
+      BRAND,
     );
     expect(mail.textBody).not.toContain('Connected Calls');
     expect(mail.textBody).not.toContain('Contacts');
@@ -242,7 +252,7 @@ describe('the rendered notice', () => {
 
   /** Still worth sending: the news is in the subject, the link accelerates it. */
   it('renders without a link when no origin is configured', () => {
-    const mail = renderAgencyCampaignCompletionEmail(completion, undefined);
+    const mail = renderAgencyCampaignCompletionEmail(completion, undefined, BRAND);
     expect(mail.textBody).not.toContain('View campaign:');
     expect(mail.htmlBody).not.toContain('<a href');
     expect(mail.subject).toContain('Q3 Renewals');
@@ -252,6 +262,7 @@ describe('the rendered notice', () => {
     const mail = renderAgencyCampaignCompletionEmail(
       { ...completion, campaignName: '<script>x</script>' },
       undefined,
+      BRAND,
     );
     expect(mail.htmlBody).not.toContain('<script>');
     expect(mail.htmlBody).toContain('&lt;script&gt;');
@@ -327,6 +338,14 @@ describe('sending', () => {
     await sendAgencyCampaignCompletionEmail(completion);
     const html = (mocks.sendEmail.mock.calls[0]![0] as { htmlBody: string }).htmlBody;
     expect(html).toContain('style="color: #0a7e3d;');
+  });
+
+  it('sends under the configured brand name (`PLATFORM_BRAND_NAME`)', async () => {
+    setConfig({ mailjet: MAILJET, brand: { ...BRAND, name: 'Acme Dialling' }, consoleBaseUrl: 'https://app.example.com' });
+    await sendAgencyCampaignCompletionEmail(completion);
+    const sent = mocks.sendEmail.mock.calls[0]![0] as { subject: string; htmlBody: string };
+    expect(sent.subject).toBe('[Acme Dialling] Campaign "Q3 Renewals" — Completed');
+    expect(sent.htmlBody).toContain('>Sent by Acme Dialling</p>');
   });
 
   /**

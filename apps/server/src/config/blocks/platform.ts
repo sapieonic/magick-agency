@@ -81,7 +81,7 @@ const mailjetSchema = z.object({
   apiKey: z.string(),
   apiSecret: z.string(),
   fromEmail: z.string().email().default('noreply@sapionic.ai'),
-  fromName: z.string().default('Sapionic'),
+  fromName: z.string().default('Magick Agency'),
 });
 
 /**
