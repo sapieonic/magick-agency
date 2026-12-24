@@ -52,14 +52,21 @@ of the linked account's automations for the picker, and the run log saying an au
 and a pause's reason (§12, MV140–MV146). Built against MagickVoice's Phase-3 API as specified, through
 the fake.
 
-Rulings MV1–MV99, MV105–MV135 and MV140–MV159 are below, by section (MV1–MV19 the link, MV20–MV41 the
+Automations that say what they do (2026-12-24, server and database): "any finished call" as a trigger,
+once per contact, what an automation does and whether it can run now, the run log's line on what was
+sent, waits, a pace of its own for starting automations, and MagickVoice's published SDK behind the
+port (§14, MV160–MV171, `0123` to `0127`). Everything new is optional: a rule saved before it does
+what it did, and a MagickVoice that does not say what an automation does is told so, never guessed.
+Not yet run against a real MagickVoice account.
+
+Rulings MV1–MV99, MV105–MV135 and MV140–MV171 are below, by section (MV1–MV19 the link, MV20–MV41 the
 rules and their outbox, MV42–MV55 the hooks and the safety checks, MV56–MV63 the run log's read,
 MV64–MV67 the variable catalogue, MV68–MV76 the send and the status check, MV77–MV80 the rule editor's
 reads, MV81–MV84 the review's fixes, MV85–MV95 the rule editor, MV96–MV97 the send's answer after
 review, MV98–MV99 the follow-ups of 2026-11-30, MV105–MV119 the signed events, the signing secret and
 `run_automation` live, MV120–MV129 events as the source of status, MV130–MV135 the campaign triggers,
 MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's own v1, MV156–MV158 the review's fixes of 2026-12-01, MV159 the
-`machine` outcome). They are this build's rulings for Manas to confirm.
+`machine` outcome, MV160–MV171 automations that say what they do). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -242,7 +249,8 @@ MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's
   The automations' safety limits are the block's `automations` keys: `contactCap`
   (`AGENCY_AUTOMATION_CONTACT_CAP`, default 1, 1–20), `contactCapHours`
   (`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, default 24, 1–720) and `sendsPerMinute`
-  (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600) (MV53, MV54).
+  (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600) (MV53, MV54), and, for automation starts
+  alone, `startsPerMinute` (`AGENCY_AUTOMATION_STARTS_PER_MINUTE`, default 120, 1–600, MV164).
   **Amended (2026-11-30):** and the status check's first look, `statusFirstCheckSeconds`
   (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, default 60, 5–600, MV99), and how long after a
   Stop an unclear send may still be made again, `unclearAfterStopHours`
@@ -281,6 +289,7 @@ A rule is `trigger` + `conditions` (all must hold) → `action`:
   "name": "Thank payers",               // optional, at most 80 characters
   "enabled": true,                      // required (MV23)
   "call_types": ["campaign"],           // required, phase 1: campaign only (MV21)
+  "frequency": { "mode": "once_per_contact" }, // optional, with run_automation on a call trigger (MV162)
   "trigger": { "kind": "call.dispositioned", "codes": ["will_pay", "no_disposition"] },
   "conditions": [                       // optional; an and-list (MV25)
     { "fact": "talk_seconds", "op": "gte", "value": 30 },
@@ -301,7 +310,7 @@ A rule is `trigger` + `conditions` (all must hold) → `action`:
 **Triggers** (MV22): `call.dispositioned` with outcome codes (a code of the campaign's
 `disposition_catalog`, or `no_disposition`); `call.unanswered` with outcomes from the unanswered set
 (`AGENCY_AUTO_DISPOSITION_OUTCOMES`: `no_answer`, `busy`, `unreachable` (decisions SO1), `failed`, `invalid`, `abandoned`, `machine`,
-MV159); and
+MV159); `call.finished`, any call that finishes, once (MV160); and
 `campaign.paused`, `campaign.stopped`, `campaign.completed`.
 
 **Conditions** (MV25):
@@ -314,6 +323,9 @@ MV159); and
 | | `in` | a list of texts or numbers |
 | | `gte`, `lte` | a number (or text that reads as one); both sides must read as numbers |
 | | `exists` | none: the column holds a non-blank value |
+| `outcome_code` (MV161) | `eq`, `neq`, `in` | a code of the campaign's outcome list, an unanswered outcome, or `no_disposition` |
+| `promise_amount` (MV161) | `gte`, `lte`, `eq` | a number, against the amount promised on this call; `exists` takes none |
+| `callback_booked` (MV161) | `eq` | `yes` or `no` |
 
 **Variable sources** (MV27), a closed list: `contact_field` (a roster column), `literal` (a text),
 and `fact`, one of:
@@ -330,7 +342,7 @@ and `fact`, one of:
 | `customer_number` | the number dialled, E.164 | call triggers |
 | `disposition_label` | the catalogue's label for that code (MV64) | call triggers |
 | `ended_at` | when the call ended, "20 Nov, 3:00 PM" in the customer's zone (MV64) | call triggers |
-| `notes`, `callback_at`, `promise_date`, `promise_amount` | the outcome's notes; its call-back ("20 Nov, 3:00 PM"); the promise's day ("20 Nov") and amount ("1,25,000", no ₹) (MV64) | `call.dispositioned` only (MV65) |
+| `notes`, `callback_at`, `promise_date`, `promise_amount` | the outcome's notes; its call-back ("20 Nov, 3:00 PM"); the promise's day ("20 Nov") and amount ("1,25,000", no ₹) (MV64) | `call.dispositioned` (MV65) and `call.finished`, where a call without one has no value (MV160) |
 
 **Limits** (MV28, `AGENCY_AUTOMATION_LIMITS`): 20 rules per campaign (also a CHECK on the column),
 20 conditions per rule, 20 variables per action, 50 codes per trigger, 50 values in an `in`, a rule id
@@ -379,6 +391,7 @@ asked, rendered, sent, refused) and the outbox the worker sends from.
 | `tries`, `next_attempt_at`, `claimed_at` | sends begun (bumped at the claim), when it is next due, the claim's lease |
 | `external_id` | MagickVoice's id for what it did |
 | `idempotency_key` | `run_<id>`, a generated column, unique because the id is (no index of its own) |
+| `steps`, `waiting_until`, `wait_looks` | a started automation's steps as MagickVoice last reported them, the wait it is at, and the looks made for its waits (0126, MV169, MV170) |
 | `sent_at`, `finished_at`, `created_at`, `updated_at` | |
 
 **The enqueue** (`apps/server/src/agency/integrations/action-run-enqueue.ts`), what the hooks call:
@@ -893,6 +906,48 @@ assumptions they correct are marked in place.
 |---|---|---|
 | MV159 | Unanswered rules see `machine` | Answering-machine detection (`docs/predictive.md` stage 8, PR44–PR46) settles a dial a machine answered as `machine`, and OD2 (amended) makes it the sixth automatic outcome, so the unanswered set (`AGENCY_AUTO_DISPOSITION_OUTCOMES`) a `call.unanswered` rule names from now holds `machine` too: a rule may name it, the rule editor offers it, and the settle of a machine's call fires the rules that name it, through the same hook as the other five (MV45), with the same safety checks (MV49–MV55). A rule saved before names only what it named: nothing that named the five starts firing on machines. A machine has no notes, call-back or promise (MV65). Amends MV22 |
 
+## 14. Automations that say what they do (2026-12-24)
+
+MagickVoice's automations can now say what they do: which channels, senders and templates, which
+values they use, and whether they can run. An automation made there for a call from this console
+(`source: agency_call`) says it. This section is what the server does with that, and what a rule may
+now say beside it.
+
+| Part | Where |
+|---|---|
+| The model | `packages/contracts/src/agency/automation-rules.ts` (`call.finished`, the three condition facts, `frequency`, `missing_values`); the wire `packages/contracts/src/api/agency/integrations.ts` and `automation-runs.ts` |
+| Evaluation | `callEventKinds`, `callOutcomeCodes`, `ruleFires`, `renderRuleAction` and `suggestColumn` in `packages/domain/src/automation-rules.ts` |
+| The turn | `agency_automation_turns` (`0125_automation_turns.sql`), taken by `db/repositories/agency/automation-turn-sql.ts` on the enqueue's own transaction |
+| What it does | `agency/integrations/automation-summary.ts`, its words per channel in `automation-channel-words.ts`; read and kept by `integration-catalog.ts` |
+| What it did | `agency/integrations/automation-run-line.ts`; the looks in `action-run-status.ts` and `action-run-status-check.ts`; `0126_action_runs_steps.sql`, `0127_action_runs_steps_validate.sql` |
+| The SDK | `@magick-comms/sdk`, imported by the adapter, the fake's signer and the secret's shape check |
+
+### What leaves this server with a started automation
+
+`variables`: exactly the names the rule maps, nothing else. `data`: for a rule with
+`missing_values: "leave_out"`, `campaign_id`, `attempt_id`, `contact_id` and `trigger`; for every
+other rule what it always was, `campaign_id`, `campaign_name`, `attempt_id`, `contact_id`, `outcome`,
+`disposition_code` and `trigger` (a campaign's own change: `campaign_id`, `campaign_name`,
+`transition`, `transition_at`, `pause_reason` on a pause, `trigger`; with `leave_out`, `campaign_id`
+and `trigger`). Never a name, a number or an email in `data`.
+
+### Rulings MV160–MV171
+
+| ID | Topic | Rule |
+|---|---|---|
+| MV160 | Any finished call | `call.finished` is a call trigger with nothing of its own to choose: an outcome a person saved, the automatic `no_disposition` close, or a call not answered that has settled. It comes beside `call.dispositioned` or `call.unanswered`, from the same save sites (§9), so once per call: MV31's key holds it to one run per rule however many times a site calls. **Never** for a call that failed on our side (`agent_disconnected`, `orphaned`, `canceled`) and was then closed automatically, nor for one the dialler redialled or an inbound call took over: it goes on elsewhere. An outcome an agent saved counts even after our own drop: somebody spoke to the customer and said how it ended. MagickVoice is told `call.finished` as the event name. The outcome's own values (notes, call-back, promise) may be mapped; a call without one has no value |
+| MV161 | Conditions on how it ended | `outcome_code` (`eq`, `neq`, `in`) names the outcome by the button's code, an unanswered outcome (`no_answer`, ...) or `no_disposition`. A call not answered to which the campaign gives an automatic outcome has two names, its own and that button's: either matches, and `neq` holds only when neither does. A code the campaign's outcome list lacks is refused at the save and left out of a template's fill-in with its rule, as a trigger's is (MV24, MV29, MV35). `promise_amount` reads the promise saved on this call; a call with none fails every comparison. `callback_booked` is `yes` or `no`. All three are allowed on every call trigger |
+| MV162 | How often, for one contact | `frequency` on a rule: `once_per_contact`, `once_in_hours` with `hours` 1 to 720, or `every_call`. Only on a call trigger with a `run_automation` action (refused elsewhere). **Absent is every call**, so a saved rule is unchanged; the console writes `once_per_contact` on a new one. The database decides, never a read before a write: the enqueue's transaction writes the run and takes the turn (`agency_automation_turns`, one row per contact and rule), so of two calls of one contact ending together one starts and the other is written `skipped`, `already_ran_for_contact`, with "Already ran for this contact" or, while the first has not finished, "Already waiting to run for this contact". `once_in_hours` counts from when the last run that used a turn was started. A stored frequency this build cannot read is held to once per contact, the choice that sends less |
+| MV163 | A turn given back | Read off the run that holds it (`turnGivenBackSql`), so no write that ends a run has to remember it. **Given back:** a run skipped here, one that failed or was cancelled before MagickVoice accepted it, and one MagickVoice ended because its conditions did not match or it does not listen for the event. **Kept:** a run MagickVoice accepted, whatever it then did (nothing sent included), and one whose start is unclear, which may have reached the customer. A turn given back lets the contact's next call run the rule; it does not go back to a past call. The turn outlives the run's purge (MV39) and goes with the contact, so "Erase this number" and the retention purge remove it. A rule deleted and made again is a new rule with a turn of its own |
+| MV164 | Starting has its own pace | Starting an automation sends nothing by itself, so it does not share the messages' pace (MV54): `AGENCY_AUTOMATION_STARTS_PER_MINUTE` (default 120, 1 to 600) per linked account, counted apart, and a worker of its own, so a queue of messages never holds a start back nor the other way round. One account's starts go one after another, so a rate near the maximum also depends on how fast MagickVoice answers |
+| MV165 | A detail a call does not have | `missing_values: "leave_out"` on a `run_automation` action leaves that one name out of `variables` and starts the automation; MagickVoice then stops only the step that needs it. Absent, the whole run is skipped `variable_unavailable` (MV30), as always. A value too long still skips the run: that is a mistake in the list, not a missing detail. It is also the mark of a rule made for an automation that says what it needs, so its `data` is the ids alone (above). The server takes it on any `run_automation` rule: at a save it cannot know what the automation was made for; the console writes it for `source: agency_call` only |
+| MV166 | What an automation was made for and what it needs | `source` (`agency_call`, `custom`, or null from a MagickVoice that does not say) is on both automation reads. What it needs is in the summary's `inputs`: each name with its label and how it is filled, `auto` (this server knows the value, `fact`) or `column` (the person picks the column of the roster). `suggestColumn` (the domain's) guesses a column only when exactly one looks right |
+| MV167 | What it does and whether it can run | The one-automation read carries `summary`: a `state` (`ready`, `needs_attention`, `paused`, `not_described`, `not_checked`), `lines` ("What it does", indented by `depth` inside a branch), `problems` (what is wrong, and which messages stop and which still go), `inputs` and `forwards_all`. The words are the server's, so the picker, the campaign's page and every later screen say the same thing. Senders and templates are named as MagickVoice names them, one line, cut; a problem code this build does not know gets general words. **Never shown as ready:** an automation MagickVoice did not describe (`not_described`, an older one) or could not check just now (`not_checked`) |
+| MV168 | Refresh and the campaign's check | `?refresh=true` reads MagickVoice again, at most once every 10 seconds per automation (a refusal is answered again within that time too); without it the read is MV77's cache. `GET …/campaigns/:id/automation-checks` checks each switched-on rule of the campaign that starts an automation, from the same cache, at most five reads at once: `needs_attention` lists what the automation says is wrong and where the rule and the automation no longer agree (a value it needs that the rule does not map, a value it no longer uses, on an `agency_call` automation only), or that it is no longer in MagickVoice. `agency.supervise`, as the run log is. A rule whose automation could not be read is `not_checked`, never left out. With the flag off the list is empty and nothing is read |
+| MV169 | What was sent | The run row's `automation.line`: one line of the server's words built from the steps MagickVoice reported ("WhatsApp and email sent.", "1 of 2 sent. Email not sent: no email address for this contact.", "Nothing was sent: no step applied to this call."). A run MagickVoice finished stays Completed even when a step failed: the line says which. **Never a claim MagickVoice did not make:** no steps reported reads "Completed in MagickVoice. It did not say what was sent.", and only a step reported `sent` is said to be sent. A skipped step is not counted in "n of m"; a web address has its own words ("Web address called", "Web address not reached") and is never a message. The steps are kept field by field and never sent to the console whole; neither holds the customer's number or address. A run skipped for its contact's turn says so; every other skip, failure and cancellation keeps its reason line (MV62), with this line beside it when steps did something first |
+| MV170 | Waits, and a message refused later | **Amends MV126 and MV127 for a started automation.** While MagickVoice says it is waiting (`waiting_until`, on the row's `automation`), the next look is a minute after the wait ends, however long that is, and the 48-hour stop does not apply to it. At most eight such looks for one run and none past 30 days from the start; after the wait, further ones are spaced 15 minutes, an hour, four hours and so on to a day. Longer than that, its finished event still settles it. A look that cannot be answered keeps the wait and the steps it knew. **After a finish:** the finished event is a snapshot, and an email or WhatsApp provider may refuse a message minutes later. So a completed run with a message sent is looked at once more, 15 minutes after it finished; that look changes the steps and never the status or the times. It is one look: whatever it finds, it is the last. It is not made for a run that reported no steps or sent nothing, and it is dropped unread when the account's status reads this minute are at 80% of their bound (MV82), so it never takes a message's look |
+| MV171 | MagickVoice's published SDK | **Amends MV15, MV16 and MV69.** The adapter calls MagickVoice through `@magick-comms/sdk` (npm, pinned), with its retries off: one call of the port is one request, and the retries are the outbox's. Its error codes, statuses, `Retry-After` reading and webhook signature are the SDK's, no longer copies kept in step by hand; the signature is still checked by one function (`webhook-signature.ts`, MV112). Kept here, because the SDK does neither: the answer is read through a capped `fetch` (64 KiB; an automation 256 KiB, since it says what it does; an events page 1 MiB, since a finished run now carries its steps) and its raw body is read by this server's own shapes, so a field MagickVoice adds is not lost before it is looked at. The pinned SDK and an account on an older MagickVoice both work: every new field is optional |
+
 ## Routes and wire
 
 `packages/contracts/src/api/agency/integrations.ts`; refusals in `packages/contracts/src/errors.ts`
@@ -920,8 +975,8 @@ The rule editor's reads (MV77–MV80): `agency.campaigns.write`, the account sco
 | Route | Query | Answer |
 |---|---|---|
 | `GET /proxy/agency/integrations/magickvoice/connections` | | `AgencyIntegrationConnectionsResponse` `{ connections: [{ id, name, channel, status, active, phone_number }], truncated }`; `400 account_scope_required`, `403`, `403 feature_disabled`, `404 integration_not_found`, `422 integration_key_refused`, `503 integration_unavailable`, `503 integration_store_unavailable` |
-| `GET /proxy/agency/integrations/magickvoice/automations` | | `AgencyIntegrationAutomationsResponse` `{ automations: [{ id, name, status, selectable, unselectable_reason, event_names, variable_keys, updated_at }], truncated, variables }` (MV140–MV142); `400 unknown_query_params` and the refusals above |
-| `GET /proxy/agency/integrations/magickvoice/automations/:id` | | `AgencyIntegrationAutomationResponse` `{ automation }`; `400` a bad id, `404 integration_automation_not_found` (MV143), and the refusals above |
+| `GET /proxy/agency/integrations/magickvoice/automations` | | `AgencyIntegrationAutomationsResponse` `{ automations: [{ id, name, status, selectable, unselectable_reason, event_names, variable_keys, updated_at, source }], truncated, variables }` (MV140–MV142, MV166); `400 unknown_query_params` and the refusals above |
+| `GET /proxy/agency/integrations/magickvoice/automations/:id` | `refresh` | `AgencyIntegrationAutomationResponse` `{ automation }`, with its `summary` (MV167, MV168); `400` a bad id, `404 integration_automation_not_found` (MV143), and the refusals above |
 | `GET /proxy/agency/integrations/magickvoice/templates` | `language` | `AgencyIntegrationTemplatesResponse` `{ truncated, templates: [{ id, name, language, category, status, sendable, unsendable_reason, parameters: [{ variable, label, component, type, example }] }], variables: [{ key, label, source, fact, example, triggers }] }`; `400` (`unknown_query_params`, a bad `language`), and the refusals above |
 
 The run log (MV56–MV63), in `packages/contracts/src/api/agency/automation-runs.ts`: the campaign
@@ -931,6 +986,7 @@ account), `Cache-Control: no-store`, not behind `agency_automations_enabled` (MV
 | Route | Query | Answer |
 |---|---|---|
 | `GET /proxy/agency/campaigns/:id/automation-runs` | `status` (one or more), `rule_id`, `from`, `to`, `attempt_id`, `cursor`, `limit` | `AgencyAutomationRunsPage` `{ rows, next_cursor, limit }`; `400` (an unknown key `unknown_query_params`, a bad value `Validation failed` with the param, `malformed_cursor`), `400 account_scope_required`, `403`, `403 feature_disabled` (the dialer), `404 campaign_not_found` |
+| `GET /proxy/agency/campaigns/:id/automation-checks` | | `AgencyCampaignAutomationChecksResponse` `{ rules: [{ rule_id, state, text, problems }] }` (MV168): the campaign's switched-on rules that start an automation; empty with `agency_automations_enabled` off; `agency.supervise`, `404 campaign_not_found` |
 
 `AgencyAutomationRunRow`: MV58's fields, and `pause_reason` on a `campaign.paused` run (MV144); `contact {contact_id, name, phone_e164} | null`,
 `whatsapp {template_name, language, connection_id} | null`, `automation {automation_id} | null`; `reason` one of
@@ -950,11 +1006,16 @@ on the two that come from MagickVoice's answer.
 
 | Test file | What |
 |---|---|
-| `apps/server/test/unit/agency/integrations/magickvoice-fetch-transport.test.ts` | The adapter against a local `node:http` server: the request, the identity, every envelope code against the SDK's table (copied as data), the envelope read as the SDK reads it, the key cut from an error body, `Retry-After` by the SDK's rules, the header's request id first, non-envelope bodies by status, an unknown code, a bad 200, the bounds, the timeout (headers and body), a refused connection, one request per call; every messaging operation's request (path, query, an id as one segment, the bearer key, the `Idempotency-Key`, the JSON body, variables left out when none), its answer and request id, a replay, each 422 reason and the keys it names (never a value, the key cut from `details`), and for each operation the envelope by the table, a body that is not its own, a redirect not followed, no retries; the 64 KiB cap on a page; a send's timeout |
+| `apps/server/test/unit/agency/integrations/magickvoice-fetch-transport.test.ts` | The adapter against a local `node:http` server: the request, the identity, every envelope code against the SDK's own table, the envelope read as the SDK reads it, the key cut from an error body, `Retry-After` by the SDK's rules, the header's request id first, non-envelope bodies by status, an unknown code, a bad 200, the bounds, the timeout (headers and body), a refused connection, one request per call; every messaging operation's request (path, query, an id as one segment, the bearer key, the `Idempotency-Key`, the JSON body, variables left out when none), its answer and request id, a replay, each 422 reason and the keys it names (never a value, the key cut from `details`), and for each operation the envelope by the table, a body that is not its own, a redirect not followed, no retries; the 64 KiB cap on a page; a send's timeout |
 | `apps/server/test/unit/agency/integrations/fake-integration-transport.test.ts` | The fake: the SDK's codes, identities, failures per key and per method, calls by key prefix; connections and templates filtered and paged; `sendMessage` in MagickVoice's order, a stored refusal replayed, another request under a key refused, a 402 not stored, each 422 reason; messages moved forward only |
 | `packages/domain/test/unit/agency/automation-values.test.ts` | The house-style values: "20 Nov", "20 Nov, 3:00 PM" in the zone, a promised amount grouped with no ₹, the zone's order (MV64) |
 | `packages/domain/test/unit/agency/automation-rules.test.ts` (the catalogue) | Each catalogue fact as written, never blank, a value too long skipped, `factAllowedOn`, the catalogue with its triggers and no recording link (MV64–MV67) |
 | `apps/server/test/unit/agency/integrations/action-run-status.test.ts` | The run status of a message, `message_<code>`, never backwards, the checks' schedule and ceiling; the status check over doubles: the bounded claim, each move, read and failed ending the checks, a delivered run never moved back, the ceiling, held with the automations off or a failed link, stopped with no link or a message MagickVoice lacks, the fence (MV70–MV74); the fallback (MV125–MV127): the thinned schedule, the bound and the hard stop, the schedule per account's flow (a failed read is the full one), a started automation's look (finished, running, gone, failing); mutation-checked |
+| the same file, "a wait inside an automation" | MV170: the look just after a wait, past 48 hours, bounded at eight and 30 days; a failed read keeps the wait; the one later look, its writes, and its drop near the read bound |
+| `apps/server/test/unit/agency/integrations/automation-run-line.test.ts` | Every line of MV169: what was sent, the waits in the contact's zone, n of m, each failure code's words, web addresses, nothing sent, an older MagickVoice, an unknown code, status or kind |
+| `apps/server/test/unit/agency/integrations/automation-summary.test.ts` | What an automation does and what is wrong with it (MV166–MV168): the lines, waits and branches, each problem code's words, which messages stop and which still go, the inputs, a rule that no longer fits its automation |
+| `apps/server/test/integration/agency/automation-turns.test.ts` | Once per contact on real Postgres (MV162, MV163): two calls at once, each way a turn is given back or kept, hours, the purge, an erased contact |
+| `packages/db/test/integration/db/action-runs-call-finished-migration.test.ts`, `automation-turns-migration.test.ts`, `action-runs-steps-migration.test.ts` | 0123 and 0124, 0125, 0126 and 0127: the CHECKs, keys and index, the lock timeout, down then up |
 | `apps/server/test/integration/agency/action-run-sends.test.ts` | Real Postgres through the fake: a key replaced after a send that timed out but landed (claimed again, no second message), a definite refusal before a Replace key (the new key sends, MV81); a backlog of 5,000 due runs never hiding 20 other accounts' (MV82); the run's key on the send, MagickVoice's id, request id and status kept and the first check due, a 422 reason final, a 5xx and a 402 retried under the same key (and a 402 to the last try), a re-claimed run replayed into one message, a `run_automation` run started under its key with its data, retried and replayed into one run, a `not_found` final (MV117); the status check moving a run through delivered and read, a delivery failure, a backwards write refused in SQL, the fence, the ceiling, the per-account bound (MV68–MV76); mutation-checked |
 | `packages/db/test/integration/db/action-run-sends-migration.test.ts` | `0083_action_run_sends.sql` and `0084_action_run_sends_validate.sql`: the columns, every CHECK both ways, added NOT VALID and validated, the due index and the per-account read's plan, the lock timeout, down then up |
 | `apps/server/test/unit/agency/integrations/integration-catalog.test.ts` | The rule editor's reads over the fake: the labels, the page bound, the minute's cache and its size bound, the refusals (MV80) |
