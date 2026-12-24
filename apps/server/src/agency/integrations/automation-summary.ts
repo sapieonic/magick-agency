@@ -160,7 +160,8 @@ function stateOf(automation: IntegrationAutomation, problems: readonly unknown[]
   // Off is known whatever else MagickVoice says, or leaves out.
   if (automation.status !== 'active') return 'paused';
   if (!automation.steps || automation.ready === undefined) return 'not_described';
-  if (automation.ready === null) return 'not_checked';
+  // Ready, with a list of problems this build cannot read: it may name one, so never "ready".
+  if (automation.ready === null || (automation.ready && automation.problems === null)) return 'not_checked';
   return automation.ready && problems.length === 0 ? 'ready' : 'needs_attention';
 }
 

@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net';
 import { ERROR_CODES, parseRetryAfter } from '@magick-comms/sdk';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { summarizeAutomation } from '../../../../src/agency/integrations/automation-summary.js';
 import { IntegrationCatalog } from '../../../../src/agency/integrations/integration-catalog.js';
 import { IntegrationEventSweep } from '../../../../src/agency/integrations/integration-event-sweep.js';
 import {
@@ -885,6 +886,18 @@ describe('what an automation does and how its run went (MV166, MV169)', () => {
     expect(await get({ ...described, steps: Array.from({ length: 201 }, () => STEP) })).toMatchObject({ steps: null });
     expect(await get({ ...described, inputs: 'none', problems: 3, ready: 'yes', source: 7 }))
       .toMatchObject({ id: 'auto_1', inputs: null, problems: null, ready: null, source: null });
+  });
+
+  it('a list of problems with one entry that cannot be read is never "ready"; an absent or an empty one is (MV167)', async () => {
+    const good = described.problems[0]!;
+    const { problems: _none, ...silent } = { ...described, ready: true };
+    const state = async (body: unknown) => summarizeAutomation(await get(body)).state;
+    for (const problems of [[good, { step: 'first', code: 'x' }], [{}], 'none', {}, Array.from({ length: 201 }, () => good)]) {
+      expect(await state({ ...silent, problems }), JSON.stringify(problems).slice(0, 80)).toBe('not_checked');
+      expect(await state({ ...silent, ready: false, problems })).toBe('needs_attention');
+    }
+    expect(await state({ ...silent, problems: [good] })).toBe('needs_attention');
+    expect([await state(silent), await state({ ...silent, problems: [] })]).toEqual(['ready', 'ready']);
   });
 
   it("a run's steps and wait, on the start, the read and the finished event; absent from an older one", async () => {

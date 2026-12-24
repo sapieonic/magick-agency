@@ -259,6 +259,7 @@ export interface IntegrationAutomation {
   steps?: IntegrationAutomationStep[] | null;
   /** Whether it could run now. Null: MagickVoice could not check just now; absent: it does not say. */
   ready?: boolean | null;
+  /** What is wrong. Null: a list this build could not read, which may name something; absent: it does not say. */
   problems?: IntegrationAutomationProblem[] | null;
 }
 

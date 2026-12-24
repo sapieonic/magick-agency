@@ -168,6 +168,18 @@ describe('its state (MV167)', () => {
     // Steps, but nothing on whether it can run.
     expect(summarizeAutomation(described({ ready: undefined })).state).toBe('not_described');
   });
+  it('ready, with a list of problems that cannot be read: not_checked, never ready; an absent or an empty list is ready', () => {
+    const s = summarizeAutomation(described({ ready: true, problems: null }));
+    expect(s).toMatchObject({ state: 'not_checked', problems: [] });
+    expect(s.lines).not.toEqual([]);
+    expect(summarizeAutomation(described({ ready: true, problems: undefined })).state).toBe('ready');
+    expect(summarizeAutomation(described({ ready: true, problems: [] })).state).toBe('ready');
+    expect(summarizeAutomation(described({ ready: false, problems: null }))).toMatchObject({
+      state: 'needs_attention', problems: [{ text: 'This automation has a problem. Check it in MagickVoice.' }],
+    });
+    expect(summarizeAutomation(described({ status: 'paused', ready: true, problems: null })).state).toBe('paused');
+  });
+
   it('MagickVoice could not check just now: not_checked, its steps still said', () => {
     const s = summarizeAutomation(described({ ready: null, problems: null }));
     expect(s.state).toBe('not_checked');
