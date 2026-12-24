@@ -79,8 +79,9 @@ export async function inviteByPhone(input: {
   const minted = await mintInviteToken();
   for (let attempt = 1; ; attempt += 1) {
     try {
-      const { result, released } = await writeInvitation(input, minted);
+      const { result, released, overdue } = await writeInvitation(input, minted);
       if (released) await afterRelease(released);
+      await afterSeatsPaused(overdue, 'unused');
       if (result.status !== 'invited') return result;
       await invalidateUserCache(result.user.id, result.user.firebase_uid);
       await membershipAdded(input.tenantId, result.user.id);
@@ -97,22 +98,24 @@ type Written = Exclude<InviteByPhoneResult, { status: 'invited' }>
 async function writeInvitation(
   input: Parameters<typeof inviteByPhone>[0],
   minted: MintedInviteToken,
-): Promise<{ result: Written; released: Released | null }> {
+): Promise<{ result: Written; released: Released | null; overdue: PausedSeat[] }> {
   const { tenantId, phone, accountIds, invitedBy, onResumed } = input;
   return withTransaction(async (client, tx) => {
     const refuse = async (result: Written) => {
       await tx.rollback();
-      return { result, released: null };
+      return { result, released: null, overdue: [] };
     };
     const limit = await limitReached(client, tenantId);
     if (limit) return refuse(limit);
 
     let user = await phoneIdentityRepository.lockByNumber(client, phone);
     let released: Released | null = null;
+    let overdue: PausedSeat[] = [];
     let seats: MembershipRecord[] = [];
     if (user) {
       const { pauseAfterDays } = phoneSignInRules();
       if (await phoneIdentityRepository.isInUse(client, user.id, tenantId, pauseAfterDays)) {
+        overdue = await pauseOverdueSeats(client, user.id);
         seats = await phoneIdentityRepository.lockSeats(client, user.id, tenantId);
         if (seats.some((s) => s.status !== 'revoked' && s.role !== 'agent')) return refuse({ status: 'agents_only' });
         if (seats.some((s) => s.status === 'active' && accountIds.includes(s.account_id))) {
@@ -146,7 +149,7 @@ async function writeInvitation(
     }
     await onResumed(client, resumed);
     const inviteId = await issue(client, memberships[0]!, under, phone, minted, invitedBy);
-    return { result: { status: 'invited', user, memberships, resumed: resumed.length > 0, inviteId }, released };
+    return { result: { status: 'invited', user, memberships, resumed: resumed.length > 0, inviteId }, released, overdue };
   }, { pool: getPool() });
 }
 
@@ -173,14 +176,19 @@ export async function resendPhoneInvite(input: {
 }): Promise<ResendPhoneInviteResult> {
   const { tenantId, userId, membershipId, callerAccountId, invitedBy, onResumed } = input;
   const minted = await mintInviteToken();
-  const written = await withTransaction(async (client) => {
+  const written = await withTransaction(async (client, tx) => {
+    const refuse = async <R extends ResendPhoneInviteResult>(result: R) => {
+      await tx.rollback();
+      return result;
+    };
     const limit = await limitReached(client, tenantId);
-    if (limit) return limit;
+    if (limit) return refuse(limit);
     const user = await phoneIdentityRepository.lockById(client, userId);
+    const overdue = await pauseOverdueSeats(client, userId);
     const seats = (await phoneIdentityRepository.lockSeats(client, userId, tenantId)).filter((s) => s.status !== 'revoked');
     const seat = seats.find((s) => s.id === membershipId);
-    if (!user || !seat) return { status: 'not_found' as const };
-    if (!user.phone_e164) return { status: 'released' as const };
+    if (!user || !seat) return refuse({ status: 'not_found' as const });
+    if (!user.phone_e164) return refuse({ status: 'released' as const });
     // The new link takes the older one's place for every seat that came with it (AX10), but turns on
     // no paused one: that is for whoever may manage it.
     const replaced = [seat.phone_invite_id, ...await phoneIdentityRepository.withdrawInvitationsOf(client, seat)];
@@ -200,16 +208,28 @@ export async function resendPhoneInvite(input: {
     const under = [...(hangsOnInvitation(user, seat) ? [seat] : []), ...together].map((s) => s.id);
     return {
       status: 'sent' as const,
+      overdue,
       firebaseUid: user.firebase_uid,
       phone: user.phone_e164,
       inviteId: await issue(client, given.find((s) => s.id === seat.id)!, under, user.phone_e164, minted, invitedBy),
     };
   }, { pool: getPool() });
   if (written.status !== 'sent') return written;
-  const { firebaseUid, ...sent } = written;
+  const { overdue, firebaseUid, ...sent } = written;
+  await afterSeatsPaused(overdue, 'unused');
   await invalidateUserCache(userId, firebaseUid);
   await membershipAdded(tenantId, userId);
   return { ...sent, signInUrl: await joinUrl(minted.token) };
+}
+
+/**
+ * Pause the person's seats that went unused too long before reading them (MN12): the hourly job may
+ * not have come round yet, and such a seat is to be turned back on as a paused one is (MN13).
+ */
+async function pauseOverdueSeats(client: PoolClient, userId: string): Promise<PausedSeat[]> {
+  const overdue = await phoneIdentityRepository.pauseUnusedSeats(client, phoneSignInRules().pauseAfterDays, userId);
+  await auditPausedSeats(client, overdue, 'unused');
+  return overdue;
 }
 
 /** The refusal when the organisation may issue no more today, else null. Holds its invitations until the transaction ends. */

@@ -883,7 +883,7 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
 | `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 43 |
-| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, which paused seats a new link turns back on, the member list; MN1, MN3, MN7–MN14, MN16) | 71 |
+| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, which paused seats a new link turns back on, the member list; MN1, MN3, MN7–MN14, MN16) | 77 |
 | `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
 | `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
 | `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0128: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
@@ -3524,7 +3524,7 @@ Files: `env.dart`, `api/api_client.dart`, `api/api_error.dart`, `api/client_iden
 |---|---|
 | `apps/mobile/test/core/api/api_client_test.dart` | ~14 |
 | `apps/mobile/test/core/auth/app_gate_test.dart` | 54 |
-| `apps/mobile/test/core/auth/phone_gate_test.dart` (a proven number at the gate: signed in, invitations accepted or not, expired, paused, unknown, an unreachable server tried again with the same proof, the code step kept and forgotten; a sign-in that is over sends them for a new code; on an invitation a wrong code keeps the old session and a right one leaves it with its own token; not offered on iOS with no client id; the number never in telemetry or the log, MN11) | 27 |
+| `apps/mobile/test/core/auth/phone_gate_test.dart` (a proven number at the gate: signed in, invitations accepted or not, expired, paused, unknown, an unreachable server tried again with the same proof, the code step kept and forgotten; a sign-in that is over sends them for a new code; on an invitation a wrong code keeps the old session and a right one leaves it with its own token; not offered on iOS with no client id; the number never in telemetry or the log, MN11) | 37 |
 | `apps/mobile/test/core/auth/auth_copy_test.dart` (with plain words for each phone refusal, the console's) | 27 |
 | `apps/mobile/test/core/auth/firebase_auth_service_test.dart` (with the phone verification stream: code sent, resend token, Android's automatic proof, failures; iOS with no client id never reaches Firebase) | 14 |
 | `apps/mobile/test/core/auth/firebase_token_source_test.dart` | ~4 |
@@ -3723,10 +3723,10 @@ Files: `auth/auth_widgets.dart`, `auth/invite_pending_screen.dart` (Accept / Not
 | Test file | Cases |
 |---|---|
 | `apps/mobile/test/features/auth/auth_screens_test.dart` | ~13 |
-| `apps/mobile/test/features/auth/phone_sign_in_screen_test.dart` (the option hidden when off, with no country and on an older server; the number's refusals by the field with the button unmoved; the country picker; the code step: auto-fill, auto-submit, Change, Send again, slow and failed sends, the app stopped in between; 200% text on a small screen, labels and 48 dp) | 21 |
+| `apps/mobile/test/features/auth/phone_sign_in_screen_test.dart` (the option hidden when off, with no country and on an older server; the number's refusals by the field with the button unmoved; the country picker; the code step: auto-fill, auto-submit, Change, Send again, slow and failed sends, the app stopped in between; 200% text on a small screen, labels and 48 dp) | 22 |
 | `apps/mobile/test/features/auth/phone_wait_screens_test.dart` (invitations accepted or not, expired, paused, unknown number; Check again; a sign-in that is over: the number screen and its notice; 200% text) | 18 |
-| `apps/mobile/test/features/join/invite_controller_test.dart` | 37 |
-| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code; somebody signed in: a mistyped code costs nothing, a number with that ending accepts at once) | 26 |
+| `apps/mobile/test/features/join/invite_controller_test.dart` | 76 |
+| `apps/mobile/test/features/join/invite_phone_test.dart` (an invitation to a number: its ending shown, another ending stopped before a code is sent, `phone_required`, a claim that failed tried again without a new code; somebody signed in: a mistyped code costs nothing, a number with that ending accepts at once) | 29 |
 | `apps/mobile/test/features/join/invite_redirect_test.dart` | ~5 |
 | `apps/mobile/test/features/join/invite_screen_test.dart` | ~13 |
 | `apps/mobile/test/features/accounts/account_picker_test.dart` | ~8 |

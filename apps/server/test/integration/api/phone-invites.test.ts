@@ -15,7 +15,8 @@ import type { FastifyInstance } from 'fastify';
  *
  * Mutation-checked: MN3 (the guards in the role change and the access save), MN14 (the in-use rule),
  * MN18 (ending old sign-ins when a seat is given back), MN13 (a seat turned back on hangs on no
- * invitation; a new link turns on every paused seat the caller manages, and no other).
+ * invitation; a new link turns on every paused seat the caller manages, and no other; seats past the
+ * pause period count as paused before the job has run).
  */
 
 // Before config is read: the super admin's role change is one of the paths held to MN3.
@@ -514,6 +515,25 @@ describe('a number that changed hands (MN14)', () => {
     expect((await invite({ phone: old.phone_e164 })).json().user.id).not.toBe(old.id);
   });
 
+  it('a seat whose invitation was withdrawn, nobody having taken it up, does not hold it', async () => {
+    const old = await insertPhonePerson({ provedDaysAgo: 1 });
+    const [east, west] = [await insertAccount({ tenant_id: other.id }), await insertAccount({ tenant_id: other.id })] as Array<{ id: string }>;
+    const eastAdmin = await staff(other.id, 'tenant_admin', east!.id);
+    expect((await inviteElsewhere(old, [east!.id, west!.id])).statusCode).toBe(201);
+    // Removed from East, where the invitation was issued, and invited there again: the first link is withdrawn.
+    const removed = await request(emailToken(eastAdmin), 'DELETE', `/users/${old.id}/membership`, { tenantId: other.id });
+    expect(removed.statusCode, removed.body).toBe(200);
+    expect((await inviteElsewhere(old, [east!.id])).json().user.id).toBe(old.id);
+    const { rows } = await getPool().query(
+      `SELECT m.status, i.revoked_at IS NOT NULL AS withdrawn FROM memberships m JOIN membership_invites i ON i.id = m.phone_invite_id
+        WHERE m.user_id = $1 AND m.account_id = $2`, [old.id, west!.id]);
+    expect(rows).toEqual([{ status: 'active', withdrawn: true }]);
+
+    await getPool().query('UPDATE users SET phone_verified_at = $2 WHERE id = $1', [old.id, daysAgo(100)]);
+    await runOutInvitations();
+    expect((await invite({ phone: old.phone_e164 })).json().user.id).not.toBe(old.id);
+  });
+
   it('a removed seat here does not hold it', async () => {
     const old = await insertPhonePerson({ provedDaysAgo: 61 });
     await insertPhoneSeat(old, tenant.id, { invite: false, seat: { status: 'revoked' } });
@@ -687,6 +707,58 @@ describe('POST /invites/resend for a number', () => {
       expect((await seatById(active.id)).status).toBe('active');
       expect((await seatById(paused.id)).status).toBe('inactive');
       expect(await resumedSeats()).toEqual([]);
+    });
+  });
+
+  describe('for seats past the pause period that the hourly job has not paused yet (MN12, MN13)', () => {
+    const seatsIn = async (rows: 'user.access_paused' | 'user.access_resumed') =>
+      (await auditRows(rows)).map((r) => r.details['membership_id']).sort();
+    let person: Awaited<ReturnType<typeof insertPhonePerson>>;
+    let inSouth: { id: string };
+    let inNorth: { id: string };
+    beforeEach(async () => {
+      person = await insertPhonePerson({ provedDaysAgo: 100 });
+      inSouth = await insertPhoneSeat(person, tenant.id, { accountId: south.id, invite: { claimed_at: daysAgo(100) } });
+      inNorth = await insertPhoneSeat(person, tenant.id, { accountId: north.id, invite: false });
+    });
+
+    it('a new link turns them all back on, and they hold the number once it runs out', async () => {
+      expect((await resend(inSouth.id)).statusCode).toBe(200);
+
+      const both = [inSouth.id, inNorth.id].sort();
+      expect(await seatsIn('user.access_paused')).toEqual(both);
+      expect(await seatsIn('user.access_resumed')).toEqual(both);
+      for (const id of both) expect(await seatById(id)).toMatchObject({ status: 'active', resumed_at: expect.any(Date) });
+      await runOutInvitations();
+      expect((await invite({ phone: person.phone_e164 }, otherAdmin, other.id)).json().user.id).toBe(person.id);
+    });
+
+    it.each([
+      ['a new link', () => resend(inSouth.id)],
+      ['a new invitation', () => invite({ phone: person.phone_e164, account_id: south.id })],
+    ])('%s takes access away at once where it does not turn it back on', async (_what, send) => {
+      const elsewhere = await insertPhoneSeat(person, other.id, { invite: false });
+      const theirs = () => request(phoneToken(person.phone_e164), 'GET', '/accounts/mine', { tenantId: other.id });
+      expect((await theirs()).statusCode).toBe(200);
+      expect((await send()).statusCode).toBeLessThan(300);
+      expect((await seatById(elsewhere.id)).status).toBe('inactive');
+      expect((await theirs()).statusCode).toBe(403);
+    });
+
+    it('a new invitation turns on the seat it names, instead of refusing somebody already on the team', async () => {
+      const res = await invite({ phone: person.phone_e164, account_id: south.id });
+      expect(res.statusCode, res.body).toBe(201);
+      expect(res.json()).toMatchObject({ access_resumed: true, membership: { id: inSouth.id, status: 'active' } });
+      expect((await seatById(inNorth.id)).status).toBe('inactive');
+      expect(await seatsIn('user.access_resumed')).toEqual([inSouth.id]);
+    });
+
+    it('a refused invitation pauses nothing', async () => {
+      await getPool().query('UPDATE memberships SET resumed_at = now() WHERE id = $1', [inNorth.id]);
+      const accounts = [{ account_id: south.id, role: 'agent' }, { account_id: north.id, role: 'agent' }];
+      expect((await invite({ phone: person.phone_e164, accounts })).json()).toMatchObject({ code: 'phone_already_member' });
+      expect((await seatById(inSouth.id)).status).toBe('active');
+      expect(await seatsIn('user.access_paused')).toEqual([]);
     });
   });
 

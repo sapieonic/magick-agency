@@ -179,8 +179,9 @@ export class PhoneIdentityRepository {
    * Whether the number still belongs to this person as far as an invitation by `tenantId` goes (MN14).
    *
    * A seat another organisation turned back on, or gave, holds the number for its whole period (MN13),
-   * unless it came with an invitation nobody took up, which holds it only while it is open. A seat
-   * turned back on after a pause comes with none (`phone_invite_id` NULL).
+   * unless it came with an invitation nobody took up, which holds it only while it is open:
+   * one withdrawn was not taken up either. A seat turned back on after a pause comes with none
+   * (`phone_invite_id` NULL).
    */
   async isInUse(db: Queryable, userId: string, tenantId: string, pauseAfterDays: number): Promise<boolean> {
     const { rows } = await db.query<{ in_use: boolean }>(
@@ -196,7 +197,7 @@ export class PhoneIdentityRepository {
                    AND m.resumed_at >= now() - make_interval(days => $3::int)
                    AND NOT EXISTS (
                          SELECT 1 FROM membership_invites i
-                          WHERE i.id = m.phone_invite_id AND i.claimed_at IS NULL AND i.revoked_at IS NULL)))
+                          WHERE i.id = m.phone_invite_id AND i.claimed_at IS NULL)))
            OR EXISTS (
                 SELECT 1 FROM memberships m
                  WHERE m.user_id = u.id AND m.tenant_id = $2 AND m.status <> 'revoked')
