@@ -74,6 +74,7 @@ function whyNotSent(step: StoredRunStep): string {
     case 'unfilled_blank': return step.blank === null ? 'one of its details has no value' : `no value for ${detailWords(step.blank)}`;
     case 'insufficient_credits': return 'not enough MagickVoice credits';
     case 'template_missing': return 'the template was not found';
+    case 'template_not_approved': return 'the template is not approved yet';
     default: return 'MagickVoice could not send it';
   }
 }

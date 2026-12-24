@@ -64,7 +64,7 @@ describe('the run log\'s line (MV169)', () => {
     ],
     insufficient_credits: [[{}, 'WhatsApp not sent: not enough MagickVoice credits.']],
     template_missing: [[{ channel: 'email' }, 'Email not sent: the template was not found.']],
-    template_not_approved: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
+    template_not_approved: [[{ channel: 'whatsapp' }, 'WhatsApp not sent: the template is not approved yet.']],
     capability_disabled: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
     provider_rejected: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
     delivery_failed: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
@@ -72,6 +72,29 @@ describe('the run log\'s line (MV169)', () => {
   };
   it.each(INTEGRATION_AUTOMATION_STEP_ERROR_CODES.flatMap((code) => WHY[code].map(([over, words]) => [code, over, words] as const)))('%s %j', (code, over, words) => {
     expect(done(failed(code, over))).toBe(words);
+  });
+
+  it('every code has words of its own, or is one left to the general words on purpose', () => {
+    // Deliberately general: the line does not say whether the account, the channel's service or the
+    // delivery stopped it. A code taken off this list needs a case; one MagickVoice adds needs either.
+    const GENERAL: readonly string[] = ['capability_disabled', 'provider_rejected', 'delivery_failed', 'step_failed'];
+    expect([...INTEGRATION_AUTOMATION_STEP_ERROR_CODES].sort()).toEqual([
+      'capability_disabled', 'connection_inactive', 'connection_missing', 'delivery_failed', 'insufficient_credits', 'provider_rejected',
+      'recipient_invalid', 'recipient_missing', 'step_failed', 'template_missing', 'template_not_approved', 'unfilled_blank',
+    ]);
+    for (const channel of ['whatsapp_personal', 'whatsapp', 'email', 'telegram']) {
+      const said = (code: string) => done(failed(code, { channel }));
+      const general = said('a_code_nobody_knows');
+      expect(INTEGRATION_AUTOMATION_STEP_ERROR_CODES.filter((code) => said(code) === general).sort()).toEqual([...GENERAL].sort());
+      // Its own: no two codes share their words.
+      const own = INTEGRATION_AUTOMATION_STEP_ERROR_CODES.filter((code) => !GENERAL.includes(code)).map(said);
+      expect(new Set(own).size).toBe(own.length);
+    }
+  });
+
+  it('an unapproved template beside a personal WhatsApp message names WhatsApp Business', () => {
+    expect(done(step(), failed('template_not_approved', { channel: 'whatsapp', template_name: 'payment_reminder' })))
+      .toBe('1 of 2 sent. WhatsApp Business not sent: the template is not approved yet.');
   });
 
   it('a code this build does not know, or none, gets the general words; the same failure twice is said once', () => {
