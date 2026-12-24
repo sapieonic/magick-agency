@@ -67,9 +67,8 @@ describe('the run log\'s line (MV169)', () => {
     template_not_approved: [[{ channel: 'whatsapp' }, 'WhatsApp not sent: the template is not approved yet.']],
     capability_disabled: [[{}, 'WhatsApp not sent: this kind of message is switched off on the MagickVoice account.']],
     provider_rejected: [
-      [{}, 'WhatsApp not sent: WhatsApp refused the message.'], [{ channel: 'whatsapp' }, 'WhatsApp not sent: WhatsApp refused the message.'],
-      [{ channel: 'email' }, 'Email not sent: the email service refused the message.'], [{ channel: 'telegram' }, 'Telegram not sent: Telegram refused the message.'],
-      [{ channel: 'smoke' }, 'Message not sent: the messaging service refused the message.'],
+      [{}, 'WhatsApp not sent: the message was refused.'], [{ channel: 'whatsapp' }, 'WhatsApp not sent: the message was refused.'],
+      [{ channel: 'email' }, 'Email not sent: the message was refused.'],
     ],
     // Never "sent": a sender found logged out afterwards never let it go.
     delivery_failed: [[{}, 'WhatsApp not delivered: it did not reach the contact.'], [{ channel: 'email' }, 'Email not delivered: it did not reach the contact.']],
@@ -100,9 +99,9 @@ describe('the run log\'s line (MV169)', () => {
   it('a message not delivered is counted like one not sent; several failed the same way read as several', () => {
     expect(done(step(), email({ status: 'failed', error_code: 'delivery_failed' }))).toBe('1 of 2 sent. Email not delivered: it did not reach the contact.');
     expect(done(failed('delivery_failed'), failed('delivery_failed'))).toBe('0 of 2 sent. 2 WhatsApp messages not delivered: they did not reach the contact.');
-    expect(done(failed('provider_rejected'), failed('provider_rejected'))).toBe('0 of 2 sent. 2 WhatsApp messages not sent: WhatsApp refused the messages.');
+    expect(done(failed('provider_rejected'), failed('provider_rejected'))).toBe('0 of 2 sent. 2 WhatsApp messages not sent: the messages were refused.');
     expect(done(failed('delivery_failed'), failed('provider_rejected')))
-      .toBe('0 of 2 sent. WhatsApp not delivered: it did not reach the contact. WhatsApp not sent: WhatsApp refused the message.');
+      .toBe('0 of 2 sent. WhatsApp not delivered: it did not reach the contact. WhatsApp not sent: the message was refused.');
   });
 
   it('an unapproved template beside a personal WhatsApp message names WhatsApp Business', () => {

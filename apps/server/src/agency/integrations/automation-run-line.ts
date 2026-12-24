@@ -83,19 +83,9 @@ function whyNotSent(step: StoredRunStep, n: number): string {
     case 'template_missing': return 'the template was not found';
     case 'template_not_approved': return 'the template is not approved yet';
     case 'capability_disabled': return 'this kind of message is switched off on the MagickVoice account';
-    case 'provider_rejected': return `${refusedBy(step.channel)} refused the ${n === 1 ? 'message' : 'messages'}`;
+    // Not by whom: MagickVoice's own checks refuse a message too, before WhatsApp or the email service sees it.
+    case 'provider_rejected': return n === 1 ? 'the message was refused' : 'the messages were refused';
     default: return 'MagickVoice could not send it';
-  }
-}
-
-/** The service a channel's messages go through, which refuses one: never the MagickVoice in front of it. */
-function refusedBy(channel: string | null): string {
-  switch (channel) {
-    case 'whatsapp':
-    case 'whatsapp_personal': return 'WhatsApp';
-    case 'telegram': return 'Telegram';
-    case 'email': return 'the email service';
-    default: return 'the messaging service';
   }
 }
 
