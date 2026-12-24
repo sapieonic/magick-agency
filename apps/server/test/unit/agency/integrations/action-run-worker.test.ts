@@ -494,8 +494,29 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       });
       expect(transport.sendMessage).not.toHaveBeenCalled();
       expect(r.renewLease).toHaveBeenCalledWith(run.id, 1, 'link_1:1', expect.objectContaining({ hours: expect.any(Number), detail: expect.any(String) }));
-      expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: new Date(1_000_000 + 900_000), deliveredAt: null, readAt: null });
+      expect(r.markSent).toHaveBeenCalledWith(run.id, 1, 'mvrun_1', { requestId: 'req_run_1', status: 'sent', nextCheckAt: new Date(1_000_000 + 900_000), deliveredAt: null, readAt: null,
+        progress: { steps: null, waitingUntil: null, waitLooks: 0 } });
       expect(metrics.sent).toContain('run_automation');
+    });
+
+    it('a start whose answer says its steps keeps them; at a wait it is looked at just after it, already finished with a message sent once more (MV169, MV170)', async () => {
+      const step = { index: 0, step_id: 's', kind: 'send', channel: 'email', status: 'sent', error_code: null, blank: null, connection_name: 'Acme mail', template_name: null };
+      const accepted = async (over: Record<string, unknown>) => {
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }));
+        const answer = started('running');
+        transport.runAutomation.mockResolvedValue({ ...answer, data: { ...answer.data, steps: [step], ...over } } as never);
+        await w.tick();
+        return (r.markSent.mock.calls[0] as unknown[])[3];
+      };
+      const until = new Date(1_000_000 + 5 * 86_400_000);
+      expect(await accepted({ waiting_until: until.toISOString() })).toMatchObject({
+        status: 'sent', nextCheckAt: new Date(until.getTime() + 60_000),
+        progress: { steps: [{ index: 0, status: 'sent', channel: 'email' }], waitingUntil: until, waitLooks: 1 },
+      });
+      expect(await accepted({ status: 'succeeded', finished_at: new Date(1_000_000).toISOString() })).toMatchObject({
+        status: 'delivered', nextCheckAt: new Date(1_000_000 + 900_000), progress: { steps: [{ status: 'sent' }], waitingUntil: null, waitLooks: 0 },
+      });
     });
 
     it('a run answered already finished is written as its event would write it', async () => {

@@ -2687,6 +2687,17 @@ contacts a rule already ran for is forgotten. **Tests**:
 `test/integration/db/automation-turns-migration.test.ts`; the server's
 `agency/automation-turns.test.ts` and `maintenance/automation-turns-purge.test.ts` for how it is used.
 
+### 0126, 0127 — `migrations/0126_action_runs_steps.sql`, `0127_action_runs_steps_validate.sql`
+
+What a started MagickVoice automation did, and how a run waiting inside it is followed
+(docs/integrations.md MV169, MV170). `agency_action_runs` gains **`steps`** (JSONB, NULL or an array:
+the automation's send and webhook steps as last reported, no customer data), **`waiting_until`**
+(TIMESTAMPTZ, NULL) and **`wait_looks`** (SMALLINT, 0 to 8: the status checks a wait gave the run
+beyond 0083's schedule). Catalogue-only ADD COLUMNs with the two CHECKs NOT VALID, validated by 0127
+under SHARE UPDATE EXCLUSIVE, each after `SET LOCAL lock_timeout = '10s'`. **Down** (0126) drops the
+columns. **Tests**: `test/integration/db/action-runs-steps-migration.test.ts` and the down → up suite
+in `baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

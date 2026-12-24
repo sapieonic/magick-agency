@@ -180,7 +180,26 @@ describe('the receiver, in order (MV111)', () => {
     expect(d.applyAutomationRunEvent).toHaveBeenCalledWith(expect.anything(), {
       tenantId: 't1', accountId: 'a1', runId: RUN_ID, automationRunId: 'mvrun_1', status: 'delivered', reason: null, detail: null,
       occurredAt: EVENT.occurred_at,
+      // An older MagickVoice reports no steps: nothing kept, no later look (MV169, MV170).
+      steps: null, lateLookAt: null,
     });
+  });
+
+  it('a finish that carries its steps hands them on, with one later look when something was sent (MV169, MV170)', async () => {
+    const d = deps();
+    const step = { index: 0, step_id: 's', kind: 'send', channel: 'email', status: 'sent', error_code: null, blank: null, connection_name: 'Acme mail', template_name: 'Policy' };
+    const finishedAt = new Date().toISOString();
+    const finish = (id: string, status: string) => post(d, {
+      ...EVENT, id, type: 'automation_run.finished',
+      data: { id: 'mvrun_1', automation_id: 'auto_1', status: 'succeeded', error: null, finished_at: finishedAt, steps: [{ ...step, status }], waiting_until: null },
+    });
+    await finish('evt_s', 'sent');
+    await finish('evt_f', 'failed');
+    const [sent, failed] = vi.mocked(d.applyAutomationRunEvent).mock.calls.map((c) => c[1]);
+    const { step_id: _id, ...kept } = step;
+    expect(sent!.steps).toEqual([kept]);
+    expect(sent!.lateLookAt!.getTime() - Date.parse(finishedAt)).toBe(15 * 60_000);
+    expect(failed).toMatchObject({ steps: [{ status: 'failed' }], lateLookAt: null });
   });
 
   it('an apply that throws is a 503 (MagickVoice delivers again), never a 2xx', async () => {

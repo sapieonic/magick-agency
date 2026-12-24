@@ -103,8 +103,9 @@ export async function proxyAgencyAutomationRunsRoutes(
       ...(cursor ? { after: cursor } : {}),
       limit: clampLimit(forwarded.query['limit']),
     });
+    const now = new Date();
     const body: AgencyAutomationRunsPage = {
-      rows: page.rows.map(toAutomationRunRow),
+      rows: page.rows.map((row) => toAutomationRunRow(row, now)),
       next_cursor: page.next_cursor,
       limit: page.limit,
     };

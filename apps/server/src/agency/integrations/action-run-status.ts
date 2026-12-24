@@ -31,6 +31,13 @@
  * hours after its send and once more before 48 hours ({@link STATUS_CHECK_FALLBACK_AFTER_S}), and a
  * started automation always so (MV127). Whatever the schedules, at most
  * {@link STATUS_CHECK_MAX_LOOKS} looks a run, and none past the 48-hour ceiling.
+ *
+ * ── A wait inside an automation (MV170) ──────────────────────────────────────
+ * A started automation that says it is at a wait is next looked at just after the wait ends, past
+ * the 48-hour ceiling when the wait is, on looks of its own: at most {@link WAIT_LOOKS_MAX} a run,
+ * none later than {@link WAIT_LOOK_CEILING_MS} after its start ({@link nextAutomationLook}). And one
+ * that finished with a message sent gets one more look about 15 minutes after it finished
+ * ({@link lateLookAt}): a provider can refuse a message MagickVoice had already handed it.
  */
 import {
   AGENCY_ACTION_RUN_MESSAGE_FAILURE_REASONS,
@@ -154,6 +161,67 @@ function nextMarkAt(marksS: readonly number[], sentAt: number, now: number): Dat
 /** The first look after a send at `sentAt` (ms) on the thinned schedule (MV126, MV127). */
 export function firstFallbackCheckAt(sentAt: number): Date {
   return new Date(sentAt + STATUS_CHECK_FALLBACK_AFTER_S[0] * 1000);
+}
+
+/** The most looks a wait gives a run beyond the schedule's (MV170; `ck_agency_action_runs_wait_looks`). */
+export const WAIT_LOOKS_MAX = 8;
+/** No look for a wait past this long after the start (MV170): 30 days. */
+export const WAIT_LOOK_CEILING_MS = 30 * 86_400_000;
+/** A wait's look is this long after it ends: MagickVoice wakes the run within its own minute. */
+export const WAIT_LOOK_AFTER_MS = 60_000;
+/**
+ * The looks of a run that waited, once no schedule's look is left and it says no wait: 15 minutes on,
+ * then four times as long each, a day at most, so an hour's outage does not use them all.
+ */
+const AFTER_WAIT_FIRST_MS = 900_000;
+
+/** When a run is looked at next (null: the checks stop), and the wait looks it has then used. */
+export interface NextLook {
+  at: Date | null;
+  waitLooks: number;
+}
+
+/**
+ * The look after a look at `now` for a started automation that is still running (MV127, MV170):
+ * just after `waitingUntil` while that is ahead, else the thinned schedule's next, else (a run that
+ * waited) a look of its own. `run.checks` counts this look; the start itself is look 0.
+ */
+export function nextAutomationLook(
+  run: { checks: number; wait_looks: number }, now: number, sentAt: number, waitingUntil: Date | null,
+): NextLook {
+  const used = run.wait_looks;
+  const extra = (at: number): NextLook | null =>
+    used < WAIT_LOOKS_MAX && at <= sentAt + WAIT_LOOK_CEILING_MS ? { at: new Date(at), waitLooks: used + 1 } : null;
+  if (waitingUntil !== null && waitingUntil.getTime() > now) {
+    const look = extra(waitingUntil.getTime() + WAIT_LOOK_AFTER_MS);
+    if (look) return look;
+  }
+  const scheduled = run.checks - used >= STATUS_CHECK_MAX_LOOKS ? null : nextFallbackCheckAt(sentAt, now);
+  if (scheduled) return { at: scheduled, waitLooks: used };
+  const after = used === 0 ? null : extra(now + Math.min(AFTER_WAIT_FIRST_MS * 4 ** (used - 1), 86_400_000));
+  return after ?? { at: null, waitLooks: used };
+}
+
+/** Whether a claimed look at a still running automation is past every bound: nothing is asked (MV127, MV170). */
+export function automationLookTooLate(run: { checks: number; wait_looks: number }, now: number, sentAt: number): boolean {
+  if (run.checks > STATUS_CHECK_MAX_LOOKS + run.wait_looks) return true;
+  // A day's grace: a look due just before the ceiling may be claimed after it.
+  return now >= sentAt + (run.wait_looks === 0 ? STATUS_CHECK_CEILING_MS : WAIT_LOOK_CEILING_MS + 86_400_000);
+}
+
+/** How long after an automation finished its one later look is (MV170). */
+export const LATE_LOOK_AFTER_MS = 900_000;
+
+/**
+ * The one look after an automation finished (MV170), or null: only when it reported its steps and at
+ * least one was sent. `as` how old that report is: `event`, a snapshot taken when it finished,
+ * however late it arrived; `read`, live now, so a finish longer ago than the wait needs no look.
+ */
+export function lateLookAt(steps: ReadonlyArray<{ status: string }> | null | undefined, finishedAt: Date | null, now: number, as: 'event' | 'read'): Date | null {
+  if (!steps?.some((s) => s.status === 'sent')) return null;
+  const at = (finishedAt?.getTime() ?? now) + LATE_LOOK_AFTER_MS;
+  if (at > now) return new Date(Math.min(at, now + LATE_LOOK_AFTER_MS));
+  return as === 'event' ? new Date(now) : null;
 }
 
 /** A MagickVoice error code as a run's line may carry it: its own closed-looking shape only. */

@@ -75,7 +75,7 @@ function stepWords(step: IntegrationAutomationStep, words: Words): string {
 export function automationLines(steps: readonly IntegrationAutomationStep[]): AgencyAutomationSummaryLine[] {
   const words = wordsOf(steps);
   const lines: AgencyAutomationSummaryLine[] = [];
-  /** The arm last headed at each depth. */
+  /** The arm last headed at each depth; a step above it ends it, so a later branch heads its own. */
   const armAt: Array<string | undefined> = [];
   for (const step of steps) {
     const depth = Math.max(0, Math.trunc(step.depth) || 0);
@@ -85,8 +85,6 @@ export function automationLines(steps: readonly IntegrationAutomationStep[]): Ag
       const label = plainName(step.arm.label);
       lines.push({ text: step.arm.id === 'otherwise' ? 'Otherwise:' : label === null ? 'If its condition is met:' : `If ${label}:`, depth: depth * 2 - 1 });
     }
-    // A branch opens new arms one level down, whatever a branch before it left there.
-    if (step.kind === 'branch') armAt.length = Math.min(armAt.length, depth + 1);
     lines.push({ text: `${stepWords(step, words)}${step.conditional ? ' (only if its condition is met)' : ''}`, depth: depth * 2 });
   }
   return lines;

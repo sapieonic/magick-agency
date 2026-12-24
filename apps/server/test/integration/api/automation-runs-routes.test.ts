@@ -350,6 +350,23 @@ describe('the row (MV58, MV60)', () => {
     });
   });
 
+  it('a started automation says what it did, in the zone of the contact, never its steps (MV169, MV170)', async () => {
+    const { contactId, attemptId } = await insertCall({ name: 'Meera' });
+    await q(`UPDATE agency_contacts SET timezone = 'Asia/Dubai' WHERE id = $1`, [contactId]);
+    const rule = { ...automationRule, id: 'after_call', trigger: { kind: 'call.finished' } };
+    const id = await insertRun({ rule, trigger: 'call.finished', attemptId, payload: { kind: 'run_automation', automationId: 'auto_sent' } });
+    const steps = [
+      { index: 0, kind: 'send', channel: 'whatsapp_personal', status: 'sent', error_code: null, blank: null, connection_name: 'Sales phone', template_name: null },
+      { index: 2, kind: 'send', channel: 'email', status: 'waiting', error_code: null, blank: null, connection_name: 'Acme mail', template_name: null },
+    ];
+    await q(`UPDATE agency_action_runs SET steps = $2::jsonb, waiting_until = '2099-12-26T09:30:00Z' WHERE id = $1`, [id, JSON.stringify(steps)]);
+    const row = (await page(`attempt_id=${attemptId}`)).rows[0]!;
+    expect(row.automation).toEqual({
+      automation_id: 'auto_sent', line: 'WhatsApp sent. Waiting until 26 Dec, 1:30 PM to send the email.', waiting_until: '2099-12-26T09:30:00.000Z',
+    });
+    expect(JSON.stringify(row)).not.toContain('Sales phone');
+  });
+
   it("a pause's run carries the pause's reason from its data, picked by key; a skipped one and a stop's none (MV144)", async () => {
     await insertRun({
       rule: { ...automationRule, id: 'on_pause', trigger: { kind: 'campaign.paused' } }, trigger: 'campaign.paused',

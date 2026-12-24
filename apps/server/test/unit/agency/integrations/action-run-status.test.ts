@@ -11,12 +11,17 @@ const {
   failureReasonOf,
   isStillTracked,
   movesForward,
+  automationLookTooLate,
+  lateLookAt,
+  nextAutomationLook,
   nextCheckAt,
   nextFallbackCheckAt,
   runStatusOf,
   STATUS_CHECK_MAX_LOOKS,
+  WAIT_LOOK_CEILING_MS,
+  WAIT_LOOKS_MAX,
 } = await import('../../../../src/agency/integrations/action-run-status.js');
-const { ActionRunStatusCheck, nextLookAt } = await import('../../../../src/agency/integrations/action-run-status-check.js');
+const { ActionRunStatusCheck, LATE_LOOK_READS_SHARE, STATUS_CHECK_PER_ACCOUNT, nextLookAt } = await import('../../../../src/agency/integrations/action-run-status-check.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { AGENCY_ACTION_RUN_REASONS } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { INTEGRATION_MESSAGE_FAILURE_CODES } = await import('@magick-agency/contracts/api/agency/integrations');
@@ -105,7 +110,7 @@ describe('when to look again (MV73)', () => {
 describe('ActionRunStatusCheck over doubles (MV70–MV74)', () => {
   const NOW = 1_000_000_000;
   const claim = (over: Partial<ClaimedStatusCheck> = {}): ClaimedStatusCheck => ({
-    id: 'r1', tenant_id: 't', account_id: 'a', external_id: 'msg_1', action_kind: 'whatsapp_template', status: 'sent', sent_at: new Date(NOW - 120_000), checks: 1, ...over,
+    id: 'r1', tenant_id: 't', account_id: 'a', external_id: 'msg_1', action_kind: 'whatsapp_template', status: 'sent', sent_at: new Date(NOW - 120_000), checks: 1, wait_looks: 0, waiting_until: null, ...over,
   });
   const message = (status: string, failure: { code: string; message: string } | null = null) => ({
     id: 'msg_1', connection_id: 'c', channel: 'whatsapp', to: '+919800000001', type: 'template', template: null, status, failure,
@@ -271,7 +276,7 @@ describe('the status check as a fallback (MV125–MV127)', () => {
   const NOW = 1_000_000_000;
   const claim = (over: Partial<ClaimedStatusCheck> = {}): ClaimedStatusCheck => ({
     id: 'r1', tenant_id: 't', account_id: 'a', external_id: 'msg_1', action_kind: 'whatsapp_template', status: 'sent',
-    sent_at: new Date(NOW - 2 * MIN), checks: 1, ...over,
+    sent_at: new Date(NOW - 2 * MIN), checks: 1, wait_looks: 0, waiting_until: null, ...over,
   });
   const sentMessage = { id: 'msg_1', status: 'sent', failure: null, delivered_at: null, read_at: null };
 
@@ -359,6 +364,118 @@ describe('the status check as a fallback (MV125–MV127)', () => {
     const busy = setup([auto()], async () => sentMessage, { automationRun: async () => { throw new IntegrationTransportError({ code: 'service_unavailable', message: 'x', status: 503, requestId: 'req_5', retryable: true }); } });
     expect(await busy.check.tick()).toMatchObject({ error: 1 });
     expect(busy.looks[0]!.look).toMatchObject({ status: 'sent', nextCheckAt: new Date(NOW + 13 * MIN), requestId: 'req_5' });
+  });
+
+  describe('a wait inside an automation (MV170)', () => {
+    const DAY = 86_400_000;
+    const at = (ms: number) => new Date(ms);
+    const look = (checks: number, wait_looks: number, now: number, until: number | null) =>
+      nextAutomationLook({ checks, wait_looks }, now, 0, until === null ? null : at(until));
+
+    it('at a wait: just after it ends, past 48 hours, counted; at none: the thinned schedule, uncounted', () => {
+      expect(look(1, 0, 15 * MIN, 5 * DAY)).toEqual({ at: at(5 * DAY + MIN), waitLooks: 1 });
+      expect(look(1, 0, 15 * MIN, null)).toEqual({ at: at(180 * MIN), waitLooks: 0 });
+      // A wait that has ended is none.
+      expect(look(1, 0, 15 * MIN, 14 * MIN)).toEqual({ at: at(180 * MIN), waitLooks: 0 });
+      expect(look(3, 0, STATUS_CHECK_CEILING_MS, null)).toEqual({ at: null, waitLooks: 0 });
+    });
+
+    it('a run that waited is still looked at past 48 hours: 15 minutes on, then an hour, four, sixteen, a day', () => {
+      const waited = [1, 2, 3, 4, 5, 6, 7].map((used) => look(2, used, 5 * DAY, null));
+      expect(waited.map((l) => (l.at!.getTime() - 5 * DAY) / MIN)).toEqual([15, 60, 240, 960, 1440, 1440, 1440]);
+      expect(waited.map((l) => l.waitLooks)).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    });
+
+    it('at most eight such looks, none past 30 days from the start', () => {
+      expect(WAIT_LOOKS_MAX).toBe(8);
+      expect(look(9, 8, 5 * DAY, 6 * DAY)).toEqual({ at: null, waitLooks: 8 });
+      expect(look(1, 0, 15 * MIN, WAIT_LOOK_CEILING_MS - MIN)).toEqual({ at: at(WAIT_LOOK_CEILING_MS), waitLooks: 1 });
+      // A longer wait is not followed: the schedule's looks, then none (its event still finishes it).
+      expect(look(1, 0, 15 * MIN, WAIT_LOOK_CEILING_MS)).toEqual({ at: at(180 * MIN), waitLooks: 0 });
+      // The wait's looks do not use up the schedule's seven, nor the schedule's a wait's.
+      expect(look(9, 3, 15 * MIN, null)).toMatchObject({ at: at(180 * MIN) });
+      expect(look(10, 3, 15 * MIN, null)).toEqual({ at: at(15 * MIN + 240 * MIN), waitLooks: 4 });
+      expect(automationLookTooLate({ checks: 7, wait_looks: 0 }, 0, 0)).toBe(false);
+      expect(automationLookTooLate({ checks: 8, wait_looks: 0 }, 0, 0)).toBe(true);
+      expect(automationLookTooLate({ checks: 8, wait_looks: 1 }, 5 * DAY, 0)).toBe(false);
+      expect(automationLookTooLate({ checks: 2, wait_looks: 1 }, 31 * DAY, 0)).toBe(true);
+    });
+
+    const step = (index: number, over: Record<string, unknown> = {}) => ({
+      index, step_id: `s${index}`, kind: 'send', channel: 'whatsapp_personal', status: 'pending', error_code: null, blank: null,
+      connection_name: 'Sales phone', template_name: null, ...over,
+    });
+    const none = async () => { throw new Error('no message read'); };
+
+    it('a look that finds it waiting keeps its steps and the wait, and looks again after it, however old the run', async () => {
+      const until = new Date(NOW + 3 * DAY);
+      const steps = [step(0, { status: 'sent' }), step(2, { status: 'waiting', channel: 'email' })];
+      const t = setup([auto({ sent_at: at(NOW - 5 * DAY), checks: 4, wait_looks: 2 })], none,
+        { automationRun: async () => ({ ...runOf('running'), steps, waiting_until: until.toISOString() }) });
+      expect(await t.check.tick()).toMatchObject({ unchanged: 1 });
+      expect(t.looks[0]!.look).toMatchObject({
+        status: 'sent', nextCheckAt: new Date(until.getTime() + MIN),
+        progress: { waitingUntil: until, waitLooks: 3, steps: [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }] },
+      });
+      // Only what the line reads is kept.
+      expect(JSON.stringify(t.looks[0]!.look)).not.toContain('step_id');
+    });
+
+    it('a failed read, or the automations off, keeps the wait it knew and does not forget the steps', async () => {
+      const waiting_until = new Date(NOW + DAY);
+      for (const o of [{ automationRun: none }, { enabled: false }]) {
+        const t = setup([auto({ waiting_until, wait_looks: 1 })], none, o);
+        await t.check.tick();
+        expect(t.looks[0]!.look).toMatchObject({ nextCheckAt: new Date(NOW + DAY + MIN), progress: { steps: null, waitingUntil: waiting_until, waitLooks: 2 } });
+      }
+    });
+
+    it('one more look about 15 minutes after a finish that sent something; none when nothing was sent or no steps were reported', () => {
+      const sent = [{ status: 'sent' }, { status: 'failed' }];
+      expect(lateLookAt(sent, at(NOW), NOW, 'event')).toEqual(at(NOW + 15 * MIN));
+      for (const steps of [null, undefined, [], [{ status: 'failed' }, { status: 'skipped' }]]) expect(lateLookAt(steps, at(NOW), NOW, 'event')).toBeNull();
+      // A finish learned late: its event is a snapshot, looked at now; a read is what stands now, so no look.
+      expect(lateLookAt(sent, at(NOW - DAY), NOW, 'event')).toEqual(at(NOW));
+      expect(lateLookAt(sent, at(NOW - DAY), NOW, 'read')).toBeNull();
+      expect(lateLookAt(sent, at(NOW - 5 * MIN), NOW, 'read')).toEqual(at(NOW + 10 * MIN));
+      // A clock ahead of ours never puts it off.
+      expect(lateLookAt(sent, at(NOW + DAY), NOW, 'event')).toEqual(at(NOW + 15 * MIN));
+    });
+
+    it('a look that finds it just finished asks for that one more look; the later look writes the steps and ends the checks', async () => {
+      const finished = { ...runOf('succeeded'), finished_at: new Date(NOW).toISOString(), steps: [step(0, { status: 'sent' })], waiting_until: null };
+      const first = setup([auto()], none, { automationRun: async () => finished });
+      expect(await first.check.tick()).toMatchObject({ moved: 1 });
+      expect(first.looks[0]!.look).toMatchObject({ status: 'delivered', nextCheckAt: new Date(NOW + 15 * MIN), progress: { steps: [{ status: 'sent' }], waitingUntil: null } });
+
+      const refused = { ...finished, steps: [step(0, { status: 'failed', error_code: 'delivery_failed' })] };
+      // However many looks came before, and however long ago it started.
+      const later = setup([auto({ status: 'delivered', checks: 15, wait_looks: 8, sent_at: at(NOW - 29 * DAY) })], none, { automationRun: async () => refused });
+      expect(await later.check.tick()).toMatchObject({ stopped: 1, moved: 0 });
+      expect(later.looks[0]!.look).toMatchObject({ status: 'delivered', reason: null, nextCheckAt: null, progress: { steps: [{ status: 'failed', error_code: 'delivery_failed' }] } });
+    });
+
+    it('the later look is one: a failure ends it, its steps kept as they were', async () => {
+      const t = setup([auto({ status: 'delivered' })], none, { automationRun: none });
+      expect(await t.check.tick()).toMatchObject({ error: 1 });
+      expect(t.looks[0]!.look).toMatchObject({ status: 'delivered', nextCheckAt: null, progress: { steps: null } });
+    });
+
+    it('the later look is dropped, nothing asked, when the account\'s reads are near their bound (MV82); another account\'s is not', async () => {
+      const busy = Math.ceil(STATUS_CHECK_PER_ACCOUNT * LATE_LOOK_READS_SHARE);
+      const lateLook = auto({ id: 'late', external_id: 'mv_late', status: 'delivered' });
+      const crowd = (n: number) => Array.from({ length: n }, (_, i) => auto({ id: `r${i}` }));
+      const other = auto({ id: 'late2', external_id: 'mv_other', status: 'delivered', account_id: 'b' });
+      const t = setup([lateLook, ...crowd(busy - 1), other], none, { automationRun: async () => ({ ...runOf('running') }) });
+      await t.check.tick();
+      const asked = t.getAutomationRun.mock.calls.map((c) => c[1]);
+      expect(asked).not.toContain('mv_late');
+      expect(asked).toContain('mv_other');
+      expect(t.looks.find((l) => l.id === 'late')!.look).toMatchObject({ status: 'delivered', nextCheckAt: null });
+      const room = setup([lateLook, ...crowd(busy - 2)], none, { automationRun: async () => ({ ...runOf('running') }) });
+      await room.check.tick();
+      expect(room.getAutomationRun.mock.calls.map((c) => c[1])).toContain('mv_late');
+    });
   });
 });
 });

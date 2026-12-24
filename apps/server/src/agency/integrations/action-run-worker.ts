@@ -88,7 +88,8 @@ import type { ActionRunAccepted, ActionRunClaimOptions, ActionRunTransportAnswer
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
 import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
-import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
+import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, lateLookAt, nextAutomationLook, runStatusOf } from './action-run-status.js';
+import { storedSteps } from './automation-run-line.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, eventsFlowingOnce, PeriodicPass, withinOrThrow } from './pass-kit.js';
 import { actionRunSafetyLimits, unclearAfterStopDetail, type ActionRunSafetyLimits } from './action-run-safety.js';
@@ -727,14 +728,22 @@ export class ActionRunWorker {
       return counted(await write, started.status === 'failed' ? 'failed' : 'cancelled',
         () => (started.status === 'failed' ? trackActionRunFailed(action, 'client_error') : trackActionRunSent(action)));
     }
+    const now = this.now();
+    const finished = started.status === 'succeeded';
+    const waitingUntil = finished ? null : dateOrNull(started.waiting_until);
+    const look = finished
+      // MV170: one more look, when it already said it sent something.
+      ? { at: lateLookAt(started.steps, dateOrNull(started.finished_at), now, 'read'), waitLooks: 0 }
+      // MV127, MV170: followed on the thinned fallback, or just after the wait it is at, in case its finish never comes.
+      : nextAutomationLook({ checks: 0, wait_looks: 0 }, now, now, waitingUntil);
     const written = await this.repo.markSent(run.id, run.tries, started.id, {
       requestId: result.requestId,
       // `succeeded` at once is the run's completed (`delivered`, MV116); otherwise started (`sent`).
-      status: started.status === 'succeeded' ? 'delivered' : 'sent',
-      // MV127: a started automation is followed on the thinned fallback, in case its finish never comes.
-      nextCheckAt: started.status === 'succeeded' ? null : firstFallbackCheckAt(this.now()),
-      deliveredAt: started.status === 'succeeded' ? new Date(this.now()) : null,
+      status: finished ? 'delivered' : 'sent',
+      nextCheckAt: look.at,
+      deliveredAt: finished ? new Date(now) : null,
       readAt: null,
+      progress: { steps: storedSteps(started.steps), waitingUntil, waitLooks: look.waitLooks },
     });
     return counted(written, 'sent', () => trackActionRunSent(action));
   }

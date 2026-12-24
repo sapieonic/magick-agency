@@ -21,6 +21,7 @@
  */
 import { getPool } from '@magick-agency/db';
 import { keysetAtSql, type AgencyKeysetPosition } from '@magick-agency/domain/keyset-cursor';
+import type { StoredRunStep } from '../../../agency/integrations/automation-run-line.js';
 import type { CustomerNameDisplay } from '@magick-agency/domain/customer-name';
 import type {
   AgencyActionRunStatus,
@@ -77,6 +78,11 @@ export interface ActionRunLogRow {
   automation_id: string | null;
   /** A rendered `campaign.paused` run's pause reason, picked from its `data` by key (MV144). */
   pause_reason: string | null;
+  /** What a started automation last reported, and the zones its times are written in (MV169, MV170). */
+  steps: StoredRunStep[] | null;
+  waiting_until: Date | null;
+  contact_timezone: string | null;
+  campaign_timezone: string | null;
   /** The call's roster contact, when the call and the contact are still there. */
   contact_id: string | null;
   phone_e164: string | null;
@@ -97,6 +103,7 @@ const RUN_LOG_COLUMNS = `r.id::text AS id, r.rule_id, NULLIF(btrim(r.rule->>'nam
        THEN COALESCE(r.payload->>'connectionId', r.rule#>>'{action,connection_id}') END AS connection_id,
   CASE WHEN r.action_kind = 'run_automation'
        THEN COALESCE(r.payload->>'automationId', r.rule#>>'{action,automation_id}') END AS automation_id,
+  r.steps, r.waiting_until,
   CASE WHEN r.trigger = 'campaign.paused' THEN r.payload#>>'{data,pause_reason}' END AS pause_reason`;
 
 /**
@@ -128,7 +135,7 @@ export function actionRunLogStatement(input: ActionRunLogInput): { text: string;
         LIMIT ${limit}
      )
      SELECT ${RUN_LOG_COLUMNS}, p.cursor_at,
-            ct.id::text AS contact_id, ct.phone_e164,
+            ct.id::text AS contact_id, ct.phone_e164, ct.timezone AS contact_timezone, cam.default_timezone AS campaign_timezone,
             ${contactNameContextSql('ct', 'cam')} AS contact_context, cam.context_display AS name_display
        FROM page p
        JOIN agency_action_runs r ON r.id = p.id

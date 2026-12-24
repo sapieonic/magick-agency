@@ -30,6 +30,7 @@ function row(over: Partial<ActionRunLogRow> = {}): ActionRunLogRow {
     template_name: 'payment_thanks', language: 'en', connection_id: 'conn_1', automation_id: null, pause_reason: null,
     contact_id: 'c0000000-0000-4000-8000-000000000001', phone_e164: '+919811122233',
     contact_context: { 'Customer Name': 'Meera Iyer' }, name_display: null,
+    steps: null, waiting_until: null, contact_timezone: null, campaign_timezone: 'Asia/Kolkata',
     ...over,
   };
 }
@@ -85,7 +86,27 @@ describe('toAutomationRunRow', () => {
   it('a run_automation run names its automation and no template', () => {
     const wire = toAutomationRunRow(row({ action_kind: 'run_automation', template_name: null, language: null, connection_id: null, automation_id: 'auto_1' }));
     expect(wire.whatsapp).toBeNull();
-    expect(wire.automation).toEqual({ automation_id: 'auto_1' });
+    expect(wire.automation).toEqual({ automation_id: 'auto_1', line: null, waiting_until: null });
+  });
+
+  it('a started automation says what it did and the wait it is at, in the contact\'s zone, never its steps (MV169, MV170)', () => {
+    const steps = [
+      { index: 0, kind: 'send', channel: 'whatsapp_personal', status: 'sent', error_code: null, blank: null, connection_name: 'Sales phone', template_name: null },
+      { index: 2, kind: 'send', channel: 'email', status: 'waiting', error_code: null, blank: null, connection_name: 'Acme mail', template_name: 'Policy' },
+    ];
+    const auto = row({
+      action_kind: 'run_automation', automation_id: 'auto_1', status: 'sent', reason: null, detail: null, finished_at: null, steps,
+      waiting_until: new Date('2026-12-26T09:30:00Z'),
+    });
+    const now = new Date('2026-12-24T09:30:00Z');
+    const wire = toAutomationRunRow(auto, now);
+    expect(wire.automation).toEqual({
+      automation_id: 'auto_1', line: 'WhatsApp sent. Waiting until 26 Dec, 3:00 PM to send the email.', waiting_until: '2026-12-26T09:30:00.000Z',
+    });
+    expect(JSON.stringify(wire)).not.toMatch(/Sales phone|Policy|steps/);
+    expect(toAutomationRunRow({ ...auto, contact_timezone: 'Asia/Dubai' }, now).automation!.line).toContain('26 Dec, 1:30 PM');
+    // The wait over: none on the wire, whatever the row last held.
+    expect(toAutomationRunRow(auto, new Date('2026-12-26T09:30:00Z')).automation).toEqual({ automation_id: 'auto_1', line: 'WhatsApp sent.', waiting_until: null });
   });
 
   it('a pause\'s run carries its reason when the contract lists it, never a code off the list (MV144)', () => {

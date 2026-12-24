@@ -17,7 +17,7 @@ const { ActionRunStatusCheck } = await import('../../../src/agency/integrations/
 const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
 const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integrations/action-run-status.js');
 const {
-  FakeIntegrationTransport, fakeAutomation, fakeConnection, fakeTemplate, fakeTransportError,
+  FakeIntegrationTransport, fakeAutomation, fakeConnection, fakeDescribedAutomation, fakeTemplate, fakeTransportError,
 } = await import('../../../src/agency/integrations/fake-integration-transport.js');
 const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
 const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
@@ -566,5 +566,69 @@ describe('the status check (MV70–MV74)', () => {
     const small = await actionRunRepository.claimStatusChecks(3, 1, 120_000);
     expect(small.filter((r) => r.tenant_id === busy.t)).toHaveLength(1);
     expect(small.filter((r) => r.tenant_id !== busy.t)).toHaveLength(2);
+  });
+});
+
+describe('following a started automation (MV169, MV170)', () => {
+  const DAY = 86_400_000;
+  async function startedRun(f: Fake) {
+    f.setAutomations(KEY, [fakeDescribedAutomation({ id: 'auto_1' })]);
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    return only();
+  }
+
+  it('a five-day wait: followed past 48 hours to its end, its steps kept, then one look after it finished finds the refused message', async () => {
+    const f = fake();
+    const run = await startedRun(f);
+    expect(run).toMatchObject({ status: 'sent', steps: [{ index: 0, status: 'pending' }, { index: 2, status: 'pending' }], waiting_until: null, wait_looks: 0 });
+    const until = new Date(Date.now() + 5 * DAY);
+    f.reportSteps(run.external_id!, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], until.toISOString());
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, unchanged: 1 });
+    const waiting = await only();
+    expect(waiting).toMatchObject({ status: 'sent', waiting_until: until, wait_looks: 1, steps: [{ status: 'sent' }, { status: 'waiting' }] });
+    expect(waiting.next_check_at!.getTime()).toBe(until.getTime() + 60_000);
+
+    // Past the 48-hour ceiling, its wait over: asked, not stopped.
+    f.finishRun(run.external_id!, 'succeeded');
+    await checkDue();
+    const then = until.getTime() + 60_000;
+    expect(await statusCheck(f, { now: () => then }).tick()).toMatchObject({ claimed: 1, moved: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', waiting_until: null, steps: [{ status: 'sent' }, { status: 'sent' }] });
+
+    // The one later look, as its finish event asks for one: the email's provider refused it.
+    await q(`UPDATE agency_action_runs SET next_check_at = now() - interval '1 second'`);
+    const before = await only();
+    f.reportSteps(run.external_id!, [{ index: 2, status: 'failed', error_code: 'delivery_failed' }]);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
+    const after = await only();
+    expect(after).toMatchObject({ status: 'delivered', next_check_at: null, reason: null, steps: [{ status: 'sent' }, { status: 'failed', error_code: 'delivery_failed' }] });
+    expect(after.finished_at).toEqual(before.finished_at);
+    expect(after.delivered_at).toEqual(before.delivered_at);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+  });
+
+  it('a look that raced the finish\'s event cannot take the run back to started', async () => {
+    const f = fake();
+    const run = await startedRun(f);
+    await checkDue();
+    const [claimed] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
+    await q(`UPDATE agency_action_runs SET status = 'delivered', next_check_at = now() + interval '15 minutes' WHERE id = $1`, [run.id]);
+    const look = { reason: null, detail: null, nextCheckAt: new Date(), requestId: null, progress: { steps: null, waitingUntil: null, waitLooks: 0 } };
+    expect(await actionRunRepository.recordAutomationRunCheck(run.id, claimed!.checks, { ...look, status: 'sent' })).toBe(false);
+    expect(await actionRunRepository.recordAutomationRunCheck(run.id, claimed!.checks, { ...look, nextCheckAt: null, status: 'failed' })).toBe(false);
+    expect(await only()).toMatchObject({ status: 'delivered', steps: [{ status: 'pending' }, { status: 'pending' }] });
+  });
+
+  it('an older MagickVoice: no steps, no wait, the thinned schedule, no later look', async () => {
+    const f = fake();
+    f.answerAsOlder();
+    const run = await startedRun(f);
+    expect(run).toMatchObject({ status: 'sent', steps: null, waiting_until: null });
+    f.finishRun(run.external_id!, 'succeeded');
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ moved: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', steps: null, next_check_at: null });
   });
 });

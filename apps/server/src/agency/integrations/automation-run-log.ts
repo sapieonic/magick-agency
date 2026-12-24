@@ -24,6 +24,8 @@ import type { ActionRunLogFilters, ActionRunLogRow } from '../../db/repositories
 import { multiParam, parseFilterDate, singleParam, validateEnum, type FilterIssue } from '../spine-filters.js';
 import { matchName } from '../inbound/match-name.js';
 import { UUID_RE } from '../../utils/uuid.js';
+import { automationZone } from '@magick-agency/domain/automation-values';
+import { automationRunLine, openWait, type RunLineFacts } from './automation-run-line.js';
 import { AUTOMATION_RULE_ID_RE } from './automation-rules-schema.js';
 
 
@@ -86,7 +88,17 @@ function pauseReasonOf(value: string | null): AgencyAutomationPauseReason | null
     : null;
 }
 
-export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow {
+/** The automation a run started and what it did (MV169, MV170). Its steps themselves are never on the wire. */
+function automationOf(row: ActionRunLogRow, now: Date): NonNullable<AgencyAutomationRunRow['automation']> {
+  const facts: RunLineFacts = {
+    status: row.status, reason: row.reason, detail: wireRunDetail(row.reason, row.detail),
+    steps: row.steps, waitingUntil: row.waiting_until,
+    timezone: automationZone(row.contact_timezone, row.campaign_timezone), aboutCall: row.attempt_id !== null,
+  };
+  return { automation_id: row.automation_id, line: automationRunLine(facts, now), waiting_until: iso(openWait(facts, now)) };
+}
+
+export function toAutomationRunRow(row: ActionRunLogRow, now: Date = new Date()): AgencyAutomationRunRow {
   return {
     id: row.id,
     rule_id: row.rule_id,
@@ -112,6 +124,6 @@ export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow
     whatsapp: row.action_kind === 'whatsapp_template'
       ? { template_name: row.template_name, language: row.language, connection_id: row.connection_id }
       : null,
-    automation: row.action_kind === 'run_automation' ? { automation_id: row.automation_id } : null,
+    automation: row.action_kind === 'run_automation' ? automationOf(row, now) : null,
   };
 }
