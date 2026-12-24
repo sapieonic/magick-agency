@@ -105,7 +105,7 @@ describe('the run log\'s line (MV169)', () => {
     expect(line({ status: 'sent', reason: 'unexpected_response' })).toBeNull();
   });
 
-  it('failed or cancelled in MagickVoice: what it did before then, else no line beside the reason', () => {
+  it('failed or cancelled there, it says what it did before then, else no line beside the reason', () => {
     expect(line({ status: 'cancelled', reason: 'automation_cancelled', steps: [step(), email({ status: 'skipped' })] })).toBe('WhatsApp sent.');
     expect(line({ status: 'failed', reason: 'automation_failed', steps: null })).toBeNull();
   });

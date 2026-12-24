@@ -657,7 +657,7 @@ describe('following a started automation (MV169, MV170)', () => {
     expect(await only()).toMatchObject({ status: 'delivered', steps: [{ status: 'pending' }, { status: 'pending' }] });
   });
 
-  it('an older MagickVoice: no steps, no wait, the thinned schedule, no later look', async () => {
+  it('an older MagickVoice reports no steps, no wait, the thinned schedule, no later look', async () => {
     const f = fake();
     f.answerAsOlder();
     const run = await startedRun(f);
