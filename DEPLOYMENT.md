@@ -1009,7 +1009,7 @@ and the apps hide the option. **This also locks out the agents who already use a
 their current sign-in ends (within 6 hours on the console), so first invite those who must go on
 working by email address.
 
-**Going back to a release from before this one** (`0121_mobile_number_sign_in.sql`) needs no
+**Going back to a release from before this one** (`0128_mobile_number_sign_in.sql`) needs no
 `migrate:down`, and none should be run. But the older server knows nothing of invitations to a
 number: it lets **any** sign-in accept an agent's invitation, so whoever holds a forwarded link could
 take the seat. Before you start the older image, close the open ones:

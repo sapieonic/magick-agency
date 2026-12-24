@@ -23,7 +23,10 @@ export interface MembershipRecord {
    * Optional on the type because rows built by hand may not carry it.
    */
   paused_at?: Date | null;
-  /** When a supervisor turned a paused seat back on (MN13). */
+  /**
+   * When a supervisor turned a paused seat back on, or gave the seat to a person with only a number
+   * (MN12, MN13): the pause counts from the later of this and `users.phone_verified_at`.
+   */
   resumed_at?: Date | null;
   /**
    * The invitation to a mobile number the seat was given with (MN6), which may be issued on another
