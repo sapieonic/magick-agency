@@ -272,8 +272,8 @@ describe('what a rule and its automation differ by (MV167)', () => {
   const vars = { customer_email: { source: 'contact_field' as const, field: 'Email' } };
   it('a new detail Agency can fill, and one no longer read; a column still to pick has its own warning', () => {
     expect(ruleDrift(vars, 'call.finished', CALL, [NUMBER, POLICY]).map((p) => p.text)).toEqual([
-      'This automation now also needs Customer’s number. Open the rule and save it again.',
-      'This automation no longer uses Customer’s email. Save the rule again to stop sending it.',
+      'This automation now also needs Customer’s number. Press “Update the rule” in the rule, then save.',
+      'This automation no longer uses Customer’s email. Press “Update the rule” in the rule, then save, to stop sending it.',
     ]);
   });
   it('nothing is said with no list, or of a name another kind of automation may pass on', () => {

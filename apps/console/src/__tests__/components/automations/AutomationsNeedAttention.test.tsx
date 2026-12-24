@@ -54,7 +54,7 @@ describe('Needs attention (MV180)', () => {
   it('one switched off, and a difference on one that is ready, are said too', async () => {
     mocks.getCampaignAutomationChecks.mockResolvedValue({ rules: [
       check({ state: 'paused' }),
-      check({ rule_id: 'r-2', automation_name: null, problems: [{ text: 'This automation now also needs Customer’s email. Open the rule and save it again.', effect: '' }] }),
+      check({ rule_id: 'r-2', automation_name: null, problems: [{ text: 'This automation now also needs Customer’s email. Choose its column in the rule, then save.', effect: '' }] }),
     ] });
     await show();
     expect(banner()!.textContent).toContain('Needs attention: 2 automations of this campaign');
