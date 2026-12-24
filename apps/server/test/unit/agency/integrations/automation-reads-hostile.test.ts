@@ -98,6 +98,8 @@ describe('a hostile body', () => {
         readyCount += 1;
         expect(wire.ready, what).toBe(true);
         expect(wire.status, what).toBe('active');
+        // Whatever MagickVoice said was wrong, read here or not, is never beside "ready".
+        expect(wire.problems ?? [], what).toEqual([]);
       }
       for (const { text: line } of summary.lines) {
         expect(line, what).not.toMatch(/[\u0000-\u001f\u2028]|undefined|\[object/);
