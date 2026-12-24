@@ -2673,6 +2673,20 @@ holds one run per rule per call. **Down** (0123) rewrites a `call.finished` run 
 VALID. **Tests**: `test/integration/db/action-runs-call-finished-migration.test.ts` and the down → up
 suite in `baseline-down-up.test.ts`. There is no 0122 here.
 
+### 0125 — `migrations/0125_automation_turns.sql`
+
+`agency_automation_turns`: the contact's turn of an automation rule that runs once per contact, or
+once in so many hours (docs/integrations.md MV162, MV163). One row per `(contact_id, rule_id)`, its
+primary key: a contact belongs to one campaign and a rule id is unique in it. `run_id` names the run
+that holds the turn, with no foreign key, since a finished run is purged and its turn is not; whether
+that run gave the turn back is read off the run, never stored. `contact_id` cascades, so an erasure and
+the purge take a contact's turns with it. `idx_agency_automation_turns_run` serves the run purge. Ids
+and times only. A new empty table: its foreign key locks `agency_contacts` against writes for the
+moment the transaction lasts, after `SET LOCAL lock_timeout = '10s'`. **Down** drops it, and which
+contacts a rule already ran for is forgotten. **Tests**:
+`test/integration/db/automation-turns-migration.test.ts`; the server's
+`agency/automation-turns.test.ts` and `maintenance/automation-turns-purge.test.ts` for how it is used.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

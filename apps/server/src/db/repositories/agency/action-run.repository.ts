@@ -32,11 +32,14 @@
  * One multi-row statement per enqueue (`jsonb_to_recordset`), `ON CONFLICT DO NOTHING` on every
  * unique key, the two de-dup keys among them (`uq_agency_action_runs_attempt`,
  * `uq_agency_action_runs_transition`): a second enqueue of the same rule for the same call or
- * transition writes nothing, and the answer leaves it out.
+ * transition writes nothing, and the answer leaves it out. A run of a rule that runs once per contact
+ * then takes the contact's turn in the same transaction (`automation-turn-sql.ts`, MV162).
  *
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { takeTurns } from './automation-turn-sql.js';
 import { ACTION_RUN_LEASE_MS, leaseHeldSql, leaseLapsedSql } from './action-run-cancel-sql.js';
 import type { PoolClient } from 'pg';
 import type {
@@ -207,6 +210,11 @@ export interface ActionRunInsert {
    * calling hours is due at the window's next opening (MV52).
    */
   next_attempt_at?: Date | null;
+  /**
+   * The contact whose turn a pending run needs, on a rule that runs once per contact (`hours` null)
+   * or once in so many hours (MV162); absent: the rule runs after every call.
+   */
+  turn?: { contact_id: string; hours: number | null };
 }
 
 /** A run {@link ActionRunRepository.insertMany} wrote. */
@@ -552,8 +560,30 @@ export class ActionRunRepository {
    * holds (or a repeat within `runs`) writes nothing and is missing from the answer, so the
    * duplicates are `runs.length` less the rows answered. With `client`, on the caller's
    * transaction (phase 2's save sites write the runs with the outcome).
+   *
+   * A pending run with a `turn` (MV162) then takes its contact's turn of the rule, in the same
+   * transaction; one that finds it held is written `skipped` (`already_ran_for_contact`) and answered
+   * so. Without `client` such an insert opens a transaction of its own.
    */
   async insertMany(runs: readonly ActionRunInsert[], opts: { client?: Queryable } = {}): Promise<InsertedActionRun[]> {
+    const turns = new Map(runs.flatMap((run) => (run.turn && run.status === 'pending' ? [[run.rule.id, run]] : [])));
+    if (turns.size === 0) return this.insertRows(runs, opts.client ?? getPool());
+    const { client } = opts;
+    if (!client) return withTransaction((tx) => this.insertMany(runs, { client: tx }), { pool: getPool() });
+    const inserted = await this.insertRows(runs, client);
+    // Only a run this call wrote asks for a turn: a duplicate's was asked for when it was written.
+    const held = await takeTurns(client, inserted.flatMap((row) => {
+      const run = row.status === 'pending' ? turns.get(row.rule_id) : undefined;
+      return run?.turn ? [{
+        runId: row.id, ruleId: row.rule_id, contactId: run.turn.contact_id, hours: run.turn.hours,
+        campaignId: run.campaign_id, tenantId: run.tenant_id, accountId: run.account_id,
+      }] : [];
+    }));
+    return inserted.map((row) => (held.has(row.id) ? { ...row, status: 'skipped', reason: 'already_ran_for_contact' } : row));
+  }
+
+  /** {@link insertMany}'s one insert, on `db`. */
+  private async insertRows(runs: readonly ActionRunInsert[], db: Queryable): Promise<InsertedActionRun[]> {
     if (runs.length === 0) return [];
     const rows = runs.map((run) => ({
       tenant_id: run.tenant_id, account_id: run.account_id, campaign_id: run.campaign_id, rule_id: run.rule.id, rule: run.rule,
@@ -562,7 +592,7 @@ export class ActionRunRepository {
       payload: run.payload, status: run.status, reason: clip(run.reason, 64), detail: clip(run.detail, 500),
       next_attempt_at: run.next_attempt_at ? run.next_attempt_at.toISOString() : null,
     }));
-    const { rows: inserted } = await (opts.client ?? getPool()).query<InsertedActionRun>(
+    const { rows: inserted } = await db.query<InsertedActionRun>(
       `INSERT INTO agency_action_runs AS r
          (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
           attempt_id, transition_at, payload, status, reason, detail, finished_at, next_attempt_at)

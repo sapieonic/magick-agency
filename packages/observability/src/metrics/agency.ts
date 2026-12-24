@@ -1748,7 +1748,9 @@ export type ActionRunSkipReason =
   // MV75: a `run_automation` run, never sent in phase 2.
   | 'automations_not_available'
   // MV150: a `run_automation` run whose rule holds a value name MagickVoice refuses.
-  | 'rule_invalid';
+  | 'rule_invalid'
+  // MV162: the rule already ran for this contact, or is waiting to.
+  | 'already_ran_for_contact';
 /**
  * What one status check did (MV70–MV74): `moved` (the run's status went forward), `unchanged`
  * (asked, no move), `held` (not asked: the automations off, a link or key that cannot be used now),

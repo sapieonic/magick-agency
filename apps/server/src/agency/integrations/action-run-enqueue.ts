@@ -25,6 +25,9 @@
  *    write it `skipped` with their reason and line; outside the contact's calling hours it is written
  *    `pending`, due at the window's next opening. The worker judges it again before the send. Their
  *    reads run on `client` too, so a DNC entry the same transaction wrote is seen.
+ *  - **How often (MV162):** a pending run of a rule that runs once per contact, or once in so many
+ *    hours, takes the contact's turn as it is written; one that finds the turn held is written
+ *    `skipped` (`already_ran_for_contact`). A run the checks above skipped never asks for one.
  *
  * The call type (MV21): every `agency_call_attempts` row is a paced call of its campaign, so its
  * runs are `campaign`. The soft phone's and inbound calls get their own entry points when the call
@@ -100,6 +103,18 @@ interface Subject {
   transition_at: Date | string | null;
 }
 
+/**
+ * MV162: the contact's turn a rule's run needs, or none: a rule with no `frequency` (every rule saved
+ * before it) or `every_call` runs after every call. A stored frequency this build cannot read is held
+ * to once per contact, the choice that sends less.
+ */
+function turnOf(rule: AgencyAutomationRule, contactId: string | null): ActionRunInsert['turn'] {
+  const frequency = rule.frequency as { mode?: unknown; hours?: unknown } | null | undefined;
+  if (contactId === null || frequency === undefined || frequency === null || frequency.mode === 'every_call') return undefined;
+  const { hours } = frequency;
+  return { contact_id: contactId, hours: frequency.mode === 'once_in_hours' && typeof hours === 'number' && Number.isInteger(hours) && hours > 0 ? hours : null };
+}
+
 /** A safety verdict on a run about to be written, counted once its row is (a duplicate writes nothing). */
 type Verdict = { kind: 'skip'; reason: ActionRunSkipReason } | { kind: 'defer'; reason: ActionRunDeferReason };
 
@@ -132,6 +147,7 @@ async function enqueue(
   client: Queryable | undefined,
   screen?: Screen,
   automationData: AutomationRunData = {},
+  contactId: string | null = null,
 ): Promise<ActionRunEnqueueSummary> {
   const summary: ActionRunEnqueueSummary = { pending: 0, skipped: 0, duplicates: 0 };
   if (!Array.isArray(rules) || rules.length === 0 || events.length === 0) return summary;
@@ -163,6 +179,7 @@ async function enqueue(
         status: rendered.ok ? 'pending' : 'skipped',
         reason: rendered.ok ? null : rendered.reason,
         detail: rendered.ok ? null : rendered.detail,
+        turn: turnOf(rule, contactId),
       });
     }
   }
@@ -177,7 +194,8 @@ async function enqueue(
     trackActionRunEnqueued(row.trigger, row.status);
     // A safety check's verdict, counted once the row is written (a duplicate wrote nothing).
     const verdict = verdicts.get(runKey(row));
-    if (verdict?.kind === 'skip') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', verdict.reason));
+    if (row.reason === 'already_ran_for_contact') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', 'already_ran_for_contact'));
+    else if (verdict?.kind === 'skip') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', verdict.reason));
     else if (verdict?.kind === 'defer') safeEmit('agency-action-run-enqueue', () => trackActionRunDeferred('enqueue', verdict.reason));
   }
   for (const [trigger, duplicates] of asked) {
@@ -232,7 +250,7 @@ export async function enqueueRunsForAttempt(
   }, opts.client, (runs, verdicts) => screenAttemptRuns(runs, verdicts, facts, opts.client), {
     campaign_id: facts.campaign_id, campaign_name: facts.campaign_name, attempt_id: facts.attempt_id, contact_id: facts.contact_id,
     outcome: facts.outcome, disposition_code: facts.disposition_code ?? facts.auto_disposition_code,
-  });
+  }, facts.contact_id);
 }
 
 /**
