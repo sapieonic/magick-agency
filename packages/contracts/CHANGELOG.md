@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.45.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.44.0...contracts-v0.45.0) (2026-12-22)
+
+
+### Features
+
+* **server,console,super-admin,contracts:** choose at erase time whether to block the number ([#195](https://github.com/sapieonic/magick-agency/issues/195)) ([a169af6](https://github.com/sapieonic/magick-agency/commit/a169af65abc9bb16ecee8ba422a39982d50cd2ed))
+
 ## [0.44.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.43.0...contracts-v0.44.0) (2026-12-21)
 
 
