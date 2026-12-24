@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/sapieonic/magick-agency/compare/db-v0.39.3...db-v0.40.0) (2026-12-24)
+
+
+### Features
+
+* **console,super-admin,web-ui,server,db:** fix the erase timeout, show or hide passwords, light or dark on the agent's menu, and clearer call history ([#198](https://github.com/sapieonic/magick-agency/issues/198)) ([103a7c8](https://github.com/sapieonic/magick-agency/commit/103a7c8e63c1fa251a4cecabe1c785ba5701addb))
+
 ## [0.39.3](https://github.com/sapieonic/magick-agency/compare/db-v0.39.2...db-v0.39.3) (2026-12-22)
 
 

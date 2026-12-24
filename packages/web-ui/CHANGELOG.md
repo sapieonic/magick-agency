@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/sapieonic/magick-agency/compare/web-ui-v0.9.0...web-ui-v0.10.0) (2026-12-24)
+
+
+### Features
+
+* **console,super-admin,web-ui,server,db:** fix the erase timeout, show or hide passwords, light or dark on the agent's menu, and clearer call history ([#198](https://github.com/sapieonic/magick-agency/issues/198)) ([103a7c8](https://github.com/sapieonic/magick-agency/commit/103a7c8e63c1fa251a4cecabe1c785ba5701addb))
+
 ## [0.9.0](https://github.com/sapieonic/magick-agency/compare/web-ui-v0.8.0...web-ui-v0.9.0) (2026-12-22)
 
 
