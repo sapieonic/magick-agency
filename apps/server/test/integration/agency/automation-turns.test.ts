@@ -207,8 +207,8 @@ describe('a turn given back (MV163)', () => {
     ['skipped by a safety check before its send', `status = 'skipped', reason = 'dnc_listed', finished_at = now()`],
     ['failed before MagickVoice accepted it', `status = 'failed', reason = 'validation_failed', finished_at = now(), tries = 1`],
     ['cancelled by a Stop before its send', `status = 'cancelled', reason = 'campaign_stopped', finished_at = now()`],
-    ['cancelled in MagickVoice: its conditions did not match', `${acceptedAs('cancelled')}, reason = 'automation_conditions_not_met'`],
-    ['cancelled in MagickVoice: it does not listen for the event', `${acceptedAs('cancelled')}, reason = 'automation_event_not_accepted'`],
+    ['cancelled there, its conditions did not match', `${acceptedAs('cancelled')}, reason = 'automation_conditions_not_met'`],
+    ['cancelled there, it does not listen for the event', `${acceptedAs('cancelled')}, reason = 'automation_event_not_accepted'`],
   ])('%s: the next call runs it', async (_name, set) => {
     expect(await next(set)).toMatchObject({ status: 'pending' });
   });
