@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CATALOG_CACHE_MAX,
   CATALOG_CACHE_TTL_MS,
+  CATALOG_CHECKS_AT_ONCE,
   CATALOG_MAX_PAGES,
+  CATALOG_REFRESH_EVERY_MS,
   IntegrationCatalog,
   parameterLabel,
   refusalOf,
@@ -12,6 +14,7 @@ import {
 import {
   FakeIntegrationTransport,
   fakeAutomation,
+  fakeDescribedAutomation,
   fakeTemplate,
   fakeTransportError,
 } from '../../../../src/agency/integrations/fake-integration-transport.js';
@@ -24,12 +27,12 @@ import {
 const KEY = `mvk_live_${'ab'.repeat(20)}`;
 const scope = (n = 0) => ({ tenantId: `t${n}`, accountId: 'a' });
 
-function catalog(fake: FakeIntegrationTransport, ref = { current: 'link_1:1' as string | null }) {
+function catalog(fake: FakeIntegrationTransport, ref = { current: 'link_1:1' as string | null }, now?: () => number) {
   return new IntegrationCatalog({
     linkRef: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'ok', keyRef: ref.current }),
     openKey: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'key', apiKey: KEY, keyRef: ref.current }),
     transport: () => fake,
-  });
+  }, now);
 }
 
 describe('IntegrationCatalog', () => {
@@ -138,8 +141,10 @@ describe('IntegrationCatalog', () => {
     it('answers each automation as the picker needs it: only an active one selectable, with why not', () => {
       expect(toWireAutomation(fakeAutomation({ id: 'a1', name: 'Payers', status: 'active', event_names: ['call.dispositioned'] }))).toEqual({
         id: 'a1', name: 'Payers', status: 'active', selectable: true, unselectable_reason: null,
-        event_names: ['call.dispositioned'], variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+        event_names: ['call.dispositioned'], variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z', source: null,
       });
+      expect(['agency_call', 'custom', 'later_word', null].map((source) => toWireAutomation(fakeAutomation({ source })).source))
+        .toEqual(['agency_call', 'custom', null, null]);
       expect(toWireAutomation(fakeAutomation({ status: 'paused' }))).toMatchObject({ selectable: false, unselectable_reason: 'paused' });
       expect(toWireAutomation(fakeAutomation({ status: 'draft' }))).toMatchObject({ selectable: false, unselectable_reason: 'draft' });
       expect(toWireAutomation(fakeAutomation({ status: 'archived' }))).toMatchObject({ selectable: false, unselectable_reason: 'not_active' });
@@ -218,6 +223,105 @@ describe('IntegrationCatalog', () => {
       ref.current = null;
       expect(await c.automations(scope())).toMatchObject({ ok: false, refusal: { code: 'integration_not_found' } });
       expect(fake.calls).toHaveLength(2);
+    });
+
+    it('one by id says what it does and whether it can run (MV167); the list does not', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeDescribedAutomation({ id: 'a1' })]);
+      const c = catalog(fake);
+      const one = await c.automation(scope(), 'a1');
+      expect(one.ok && one.value.automation).toMatchObject({ id: 'a1', source: 'agency_call', summary: { state: 'ready', lines: [{}, {}, {}] } });
+      expect(one.ok && Object.keys(one.value)).toEqual(['automation']);
+      const list = await c.automations(scope());
+      expect(list.ok && list.value.automations[0]).toMatchObject({ source: 'agency_call' });
+      expect(list.ok && 'summary' in list.value.automations[0]!).toBe(false);
+    });
+  });
+
+  describe('refresh (MV168)', () => {
+    const asked = (fake: FakeIntegrationTransport) => fake.calls.filter((call) => call.method === 'getAutomation').length;
+
+    it('reads past the minute\'s cache and keeps what it read; at most once per ten seconds for one automation', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'active' }), fakeAutomation({ id: 'a2' })]);
+      let at = 0;
+      const c = catalog(fake, undefined, () => at);
+      const status = async (refresh: boolean) => {
+        const res = await c.automation(scope(), 'a1', { refresh });
+        return res.ok ? res.value.automation.status : res.refusal.code;
+      };
+      expect(await status(false)).toBe('active');
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'paused' }), fakeAutomation({ id: 'a2' })]);
+      expect(await status(false)).toBe('active');
+      expect(await status(true)).toBe('paused');
+      expect(await status(false)).toBe('paused');
+      expect(asked(fake)).toBe(2);
+
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'active' }), fakeAutomation({ id: 'a2' })]);
+      at = CATALOG_REFRESH_EVERY_MS - 1;
+      expect(await status(true)).toBe('paused');
+      expect(asked(fake)).toBe(2);
+      // Another automation, and another account's, have a turn of their own.
+      await c.automation(scope(), 'a2', { refresh: true });
+      await c.automation(scope(1), 'a1', { refresh: true });
+      expect(asked(fake)).toBe(4);
+      at = CATALOG_REFRESH_EVERY_MS;
+      expect(await status(true)).toBe('active');
+      expect(asked(fake)).toBe(5);
+    });
+
+    it('a refresh that failed is answered again for its ten seconds, never asked again; presses at once are one read', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1' })]);
+      let at = 0;
+      const c = catalog(fake, undefined, () => at);
+      fake.failNext('timeout');
+      const answers = await Promise.all([1, 2, 3].map(() => c.automation(scope(), 'a1', { refresh: true })));
+      expect(answers.every((a) => !a.ok && a.refusal.code === 'integration_unavailable')).toBe(true);
+      expect(await c.automation(scope(), 'a1', { refresh: true })).toMatchObject({ ok: false });
+      expect(asked(fake)).toBe(1);
+      at = CATALOG_REFRESH_EVERY_MS;
+      expect(await c.automation(scope(), 'a1', { refresh: true })).toMatchObject({ ok: true });
+    });
+
+    it('the list has its own', async () => {
+      const fake = new FakeIntegrationTransport();
+      const c = catalog(fake, undefined, () => 0);
+      for (let i = 0; i < 3; i++) await c.automations(scope(), { refresh: true });
+      expect(fake.calls).toHaveLength(1);
+    });
+  });
+
+  describe('a campaign\'s rules checked (MV168)', () => {
+    const rule = (id: string, automationId: string, over: Record<string, unknown> = {}) => ({
+      id, enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+      action: { kind: 'run_automation', automation_id: automationId, variables: {} }, ...over,
+    });
+
+    it('each enabled rule that starts an automation, in order, from the minute\'s cache, one read each', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeDescribedAutomation({ id: 'a1', inputs: [] }), fakeDescribedAutomation({ id: 'a2', status: 'paused', inputs: [] })]);
+      const c = catalog(fake);
+      const rules = [
+        rule('r1', 'a1'), rule('r2', 'a2'), rule('r3', 'gone'), rule('r4', 'a1'), rule('off', 'a1', { enabled: false }),
+        rule('wa', 'x', { action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} } }),
+      ];
+      const checks = await c.checkRules(scope(), rules);
+      expect(checks.map((r) => [r.rule_id, r.state, r.automation_name])).toEqual([
+        ['r1', 'ready', 'After a call'], ['r2', 'paused', 'After a call'], ['r3', 'needs_attention', null], ['r4', 'ready', 'After a call'],
+      ]);
+      await c.checkRules(scope(), rules);
+      expect(fake.calls).toHaveLength(3);
+      expect(await c.checkRules(scope(), null)).toEqual([]);
+    });
+
+    it('MagickVoice not answering: not checked, and no more than one round is asked', async () => {
+      const fake = new FakeIntegrationTransport();
+      vi.spyOn(fake, 'getAutomation').mockRejectedValue(fakeTransportError('timeout'));
+      const checks = await catalog(fake).checkRules(scope(), Array.from({ length: 20 }, (_, i) => rule(`r${i}`, `a${i}`)));
+      expect(checks).toHaveLength(20);
+      expect(checks.every((r) => r.state === 'not_checked')).toBe(true);
+      expect(fake.getAutomation).toHaveBeenCalledTimes(CATALOG_CHECKS_AT_ONCE);
     });
   });
 });

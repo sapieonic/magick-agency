@@ -106,6 +106,8 @@ export {
   FAKE_CAPABILITIES,
   FakeIntegrationTransport,
   fakeAutomation,
+  fakeAutomationStep,
+  fakeDescribedAutomation,
   fakeBodyParameter,
   fakeConnection,
   fakeIdentity,

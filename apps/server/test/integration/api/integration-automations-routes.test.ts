@@ -30,6 +30,7 @@ import { CredentialSealer, EnvKeyringWrapper } from '../../../src/telephony/cred
 import {
   FakeIntegrationTransport,
   fakeAutomation,
+  fakeDescribedAutomation,
   setIntegrationSealerForTests,
   setIntegrationTransportForTests,
 } from '../../../src/agency/integrations/index.js';
@@ -160,9 +161,11 @@ describe('the gates (MV140, as MV77)', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  it.each(ROUTES)('%s takes no query: an unknown key is a 400, nothing asked', async (url) => {
-    const res = await get(`${url}?status=active`);
-    expect(res.statusCode).toBe(400);
+  it.each(ROUTES)('%s takes refresh alone, true or false: any other key or value is a 400, nothing asked', async (url) => {
+    for (const query of ['status=active', 'refresh=yes', 'refresh=true&status=active']) {
+      const res = await get(`${url}?${query}`);
+      expect(res.statusCode, query).toBe(400);
+    }
     expect(fake.calls).toEqual([]);
   });
 });
@@ -174,21 +177,21 @@ describe('the answers (MV141, MV142)', () => {
     expect(body.automations).toEqual([
       {
         id: 'auto_pay', name: 'Thank payers', status: 'active', selectable: true, unselectable_reason: null,
-        event_names: ['call.dispositioned'], variable_keys: ['customer_name', 'amount'], updated_at: '2026-11-01T10:00:00.000Z',
+        event_names: ['call.dispositioned'], variable_keys: ['customer_name', 'amount'], updated_at: '2026-11-01T10:00:00.000Z', source: null,
       },
       {
         id: 'auto_paused', name: 'Old follow-up', status: 'paused', selectable: false, unselectable_reason: 'paused',
-        event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+        event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z', source: null,
       },
       {
         id: 'auto_draft', name: 'Not ready', status: 'draft', selectable: false, unselectable_reason: 'draft',
-        event_names: null, variable_keys: ['region'], updated_at: '2026-11-01T10:00:00.000Z',
+        event_names: null, variable_keys: ['region'], updated_at: '2026-11-01T10:00:00.000Z', source: null,
       },
     ]);
     const triggersOf = (key: string) => body.variables.find((v: { key: string }) => v.key === key)?.triggers;
     expect(triggersOf('campaign.transition')).toEqual(['campaign.paused', 'campaign.stopped', 'campaign.completed']);
     expect(triggersOf('campaign.pause_reason')).toEqual(['campaign.paused']);
-    expect(triggersOf('campaign.name')).toHaveLength(5);
+    expect(triggersOf('campaign.name')).toHaveLength(6);
     expect(reads()).toEqual([expect.objectContaining({ method: 'listAutomations', keyPrefix: KEY_A.slice(0, 15) })]);
   });
 
@@ -209,6 +212,21 @@ describe('the answers (MV141, MV142)', () => {
       expect(res.statusCode, bad).toBe(400);
     }
     expect(fake.calls).toEqual([]);
+  });
+
+  it('?refresh=true reads past the minute\'s cache, once in ten seconds; the one by id says what it does (MV167, MV168)', async () => {
+    const url = `${PATH}/automations/auto_after`;
+    fake.setAutomations(KEY_A, [fakeDescribedAutomation({ id: 'auto_after' })]);
+    expect((await get(url)).json().automation.summary).toMatchObject({ state: 'ready', lines: [{ depth: 0 }, { text: 'Waits 2 days' }, { depth: 0 }] });
+    fake.setAutomations(KEY_A, [fakeDescribedAutomation({ id: 'auto_after', ready: false, problems: [{ step: 0, code: 'connection_inactive' }] })]);
+    expect((await get(url)).json().automation.summary.state).toBe('ready');
+    expect((await get(`${url}?refresh=false`)).json().automation.summary.state).toBe('ready');
+    expect((await get(`${url}?refresh=true`)).json().automation.summary).toMatchObject({
+      state: 'needs_attention', problems: [{ text: 'Sales phone is logged out. Link it again in MagickVoice.' }],
+    });
+    await get(`${url}?refresh=true`);
+    expect((await get(url)).json().automation.summary.state).toBe('needs_attention');
+    expect(reads()).toHaveLength(2);
   });
 
   it('a minute\'s cache per link, read and id: asked once each, then answered from it', async () => {
@@ -253,6 +271,57 @@ describe('MagickVoice\'s refusals, in the link routes\' words (MV80, MV143)', ()
     expect(res.statusCode).toBe(422);
     expect(res.json().message).toContain('Settings › Integrations');
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe('a campaign\'s automation checks (MV168)', () => {
+  const rule = (id: string, automationId: string, over: Record<string, unknown> = {}) => ({
+    id, name: id, enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+    action: { kind: 'run_automation', automation_id: automationId, variables: { customer_number: { source: 'fact', fact: 'customer_number' } } }, ...over,
+  });
+  const checksUrl = (on: TenantFloor = floor) => `/campaigns/${on.campaigns[0]!}/automation-checks`;
+
+  beforeEach(async () => {
+    fake.setAutomations(KEY_A, [
+      fakeDescribedAutomation({ id: 'auto_ok', inputs: [{ name: 'customer_number', label: 'x', steps: [0] }] }),
+      fakeDescribedAutomation({ id: 'auto_drift' }),
+    ]);
+    await q('UPDATE agency_campaigns SET automation_rules = $2::jsonb WHERE id = $1',
+      [floor.campaigns[0]!, JSON.stringify([rule('ok', 'auto_ok'), rule('drift', 'auto_drift'), rule('gone', 'auto_gone'), rule('off', 'auto_ok', { enabled: false })])]);
+  });
+
+  it('each enabled rule that starts an automation: its state and problems, asked once a minute; no-store, no key', async () => {
+    const res = await get(checksUrl());
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body).not.toContain('mvk_live_');
+    const { rules } = res.json();
+    expect(rules.map((r: { rule_id: string; state: string }) => [r.rule_id, r.state])).toEqual([['ok', 'ready'], ['drift', 'needs_attention'], ['gone', 'needs_attention']]);
+    expect(rules[1].problems.map((p: { text: string }) => p.text)).toEqual([
+      'This automation now also needs Customer’s email. Open the rule and save it again.',
+      'This automation now also needs policy_number. Open the rule and save it again.',
+    ]);
+    await get(checksUrl());
+    expect(reads()).toHaveLength(3);
+  });
+
+  it('agency.supervise alone reads it; no query; another tenant\'s campaign is the missing one\'s 404', async () => {
+    for (const actor of [agent(), operator]) expect((await get(checksUrl(), actor)).statusCode, actor.uid).toBe(403);
+    expect((await get(`${checksUrl()}?refresh=true`)).statusCode).toBe(400);
+    expect((await get(checksUrl(other))).statusCode).toBe(404);
+    expect((await get(`/campaigns/${randomUUID()}/automation-checks`)).statusCode).toBe(404);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('the automations off: no rules, nothing asked; no link: not checked', async () => {
+    await setFlag(floor, false);
+    expect((await get(checksUrl())).json()).toEqual({ rules: [] });
+    expect(fake.calls).toEqual([]);
+    await setFlag(floor, true);
+    await q('DELETE FROM agency_integration_links');
+    const res = await get(checksUrl());
+    expect(res.statusCode).toBe(200);
+    expect(res.json().rules.map((r: { state: string }) => r.state)).toEqual(['not_checked', 'not_checked', 'not_checked']);
   });
 });
 

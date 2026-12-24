@@ -198,7 +198,7 @@ describe('the answers (MV78, MV79)', () => {
     expect(body.templates[2].parameters[0]).toMatchObject({ variable: null, label: 'Header image' });
     expect(body.variables.map((v: { key: string }) => v.key)).toContain('call.promise_amount');
     expect(body.variables.find((v: { key: string }) => v.key === 'call.notes')).toEqual({
-      key: 'call.notes', label: 'Agent’s notes', source: 'fact', fact: 'notes', example: 'Will pay after salary', triggers: ['call.dispositioned'],
+      key: 'call.notes', label: 'Agent’s notes', source: 'fact', fact: 'notes', example: 'Will pay after salary', triggers: ['call.dispositioned', 'call.finished'],
     });
     expect(body.variables.some((v: { key: string }) => v.key.includes('recording'))).toBe(false);
   });
