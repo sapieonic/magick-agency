@@ -230,10 +230,10 @@ describe('conditionHolds: contact fields (MV25)', () => {
     ['9007199254740993', 'eq', '9007199254740992', true, false], ['9007199254740993', 'neq', '9007199254740992', false, true],
     ['1234567890123456', 'eq', '1234567890123456', true, true], ['1234567890123456', 'eq', 1234567890123456, true, false],
     ['1e3', 'eq', '1000', true, false], ['0x10', 'eq', '16', true, false], ['.5', 'eq', '0.5', true, false],
-    ['₹1,25,000', 'eq', 125000, true, false], ['₹ 05,000', 'eq', 5000, true, false], ['12,500/-', 'eq', '12500', true, false],
+    ['₹1,25,000', 'eq', 125000, true, true], ['₹ 05,000', 'eq', 5000, true, false], ['12,500/-', 'eq', '12500', true, true], ['125000', 'eq', '₹1,25,000', false, true],
     ['1,25,000', 'eq', 125000, true, true], ['125000', 'eq', '1,25,000', false, true], ['1,25,000', 'eq', '125,000', false, true],
-    ['₹1,25,000', 'in', [125000], false, false], ['1,25,000', 'in', [125000], false, true], ['2.0', 'in', [2], false, true], ['007', 'in', [7], false, false],
-    ['₹1,25,000', 'gte', 9000, true, false], ['12,500/-', 'lte', 20000, true, false],
+    ['₹1,25,000', 'in', [125000], false, true], ['1,25,000', 'in', [125000], false, true], ['2.0', 'in', [2], false, true], ['007', 'in', [7], false, false],
+    ['₹1,25,000', 'gte', 9000, true, true], ['12,500/-', 'lte', 20000, true, true], ['₹007', 'gte', 5, true, false],
     ['1e5', 'gte', 50000, true, true], ['1234567890123456', 'gte', 1000, true, true], ['+919800000001', 'gte', 1, true, true],
     ['05', 'gte', 3, true, true], ['007', 'lte', 7, true, true], ['1,25,000', 'gte', 9000, true, true], ['125000.50', 'gte', '125000', true, true],
   ] as const)('%j %s %j: %s on the older triggers, as before; %s on call.finished (MV173)', (roster, op, value, before, now) => {
@@ -266,9 +266,20 @@ describe('conditionHolds: contact fields (MV25)', () => {
     ['-1,000', 'gte', 0, false], ['-1,000', 'lte', 0, true], ['1,23,45,678', 'gte', 1, true], ['1,23,45,678', 'lte', 1, false], ['1,2', 'gte', 1, false],
     ['1,2', 'lte', 1, false], ['12,34', 'gte', 1, false], ['12,34', 'lte', 1, false], ['1,0000', 'gte', 1, false], ['1,0000', 'lte', 1, false],
     [',100', 'gte', 1, false], [',100', 'lte', 1, false], ['1,000,', 'gte', 1, false], ['1,000,', 'lte', 1, false], ['1 000', 'gte', 1, false],
-    ['1 000', 'lte', 1, false], ['₹1,000', 'gte', 1, false], ['₹1,000', 'lte', 1, false], ['ten', 'gte', 1, false], ['ten', 'lte', 1, false],
+    ['1 000', 'lte', 1, false], ['₹1,000', 'gte', 1, true], ['₹1,000', 'lte', 1, false], ['ten', 'gte', 1, false], ['ten', 'lte', 1, false],
     ['75', 'gte', 60, true], ['75', 'lte', 60, false], [75, 'gte', 60, true], [75, 'lte', 60, false], ['007', 'gte', 6, true], ['007', 'lte', 6, false],
-    [true, 'gte', 0, false], [true, 'lte', 0, false],
+    [true, 'gte', 0, false], [true, 'lte', 0, false], ['₹1,25,000', 'gte', 100000, true], ['₹1,25,000', 'lte', 100000, false],
+    ['Rs. 5,000/-', 'gte', 5000, true], ['Rs. 5,000/-', 'lte', 5000, true], ['₹1,250.50', 'gte', 1251, false], ['₹1,250.50', 'lte', 1251, true],
+    ['₹1,25,000', 'eq', 125000, true], ['₹1,25,000', 'eq', '1,25,000', true], ['₹1,25,000', 'eq', '125000', true], ['Rs. 5,000/-', 'eq', 5000, true],
+    ['Rs. 5,000/-', 'eq', '₹5000', true], ['₹1,250.50', 'eq', 1250.5, true], ['₹1,250.50', 'eq', '1250.5', true], ['₹ 1,000', 'eq', 1000, true],
+    ['rs1000', 'eq', 'INR 1,000', true], ['1,000/-', 'eq', 1000, true], [5000, 'eq', 'Rs. 5,000/-', true], ['₹-1,000', 'eq', -1000, true],
+    ['₹1,250.50', 'eq', 1250, false], ['₹007', 'eq', 7, false], ['₹007', 'eq', '007', false], ['INR code 5', 'eq', 5, false],
+    ['INR code 5', 'eq', 'code 5', false], ['₹', 'eq', '', false], ['₹', 'eq', 0, false], ['/-', 'eq', 0, false], ['Rs', 'eq', 'INR', false],
+    ['₹₹5,000', 'eq', 5000, false], ['₹Rs 5,000', 'eq', 5000, false], ['5,000/-/-', 'eq', 5000, false], ['₹  5,000', 'eq', 5000, false],
+    ['5,000 /-', 'eq', 5000, false], ['-₹5,000', 'eq', -5000, false], ['$5,000', 'eq', 5000, false], ['5,000 INR', 'eq', 5000, false],
+    ['₹1234567890123456', 'eq', 1234567890123456, false], ['₹1234567890123456', 'eq', '1234567890123456', false],
+    ['₹123456789012345', 'eq', 123456789012345, true], ['₹true', 'eq', 'true', false], ['₹1,25,000', 'in', [100000, 125000], true],
+    ['₹1,25,000', 'in', ['₹1,00,000', 'Rs 125000/-'], true], ['INR code 5', 'in', [5, '5'], false],
   ] as Array<[unknown, 'eq' | 'in' | 'gte' | 'lte', string | number | Array<string | number>, boolean]>)(
     'call.finished compares as MagickVoice does: %j %s %j is %s (MV173)', (roster, op, value, holds) => {
       expect(conditionHolds(column(op, value), on(roster), 'as_automation')).toBe(holds);
@@ -284,6 +295,28 @@ describe('conditionHolds: contact fields (MV25)', () => {
     for (const compare of ['as_before', 'as_automation'] as const) {
       expect(conditionHolds({ fact: 'contact_field', field: 'no_such_column', op: 'lte', value: 5000 }, on('1'), compare)).toBe(false);
     }
+  });
+
+  it.each([
+    ['₹1,25,000', 125000], ['₹ 1,25,000', 125000], ['Rs. 5,000/-', 5000], ['Rs 5,000', 5000], ['rs.5000', 5000], ['INR 5000', 5000], ['inr5,000/-', 5000],
+    ['₹1,250.50', 1250.5], ['5000/-', 5000], ['₹0', 0], ['₹-500', -500],
+  ])('call.finished reads an amount with its currency sign: %s is %s (MV173)', (written, n) => {
+    const holds = (roster: unknown, op: AgencyAutomationCondition['op'], value: unknown) => conditionHolds(column(op, value), on(roster), 'as_automation');
+    expect([holds(written, 'eq', n), holds(written, 'neq', String(n)), holds(written, 'in', ['x', n])]).toEqual([true, false, true]);
+    expect([holds(String(n), 'eq', written), holds(n, 'in', [written])]).toEqual([true, true]);
+    expect([holds(written, 'gte', n), holds(written, 'gte', n + 1), holds(written, 'lte', n), holds(written, 'lte', n - 1)]).toEqual([true, false, true, false]);
+  });
+
+  it.each(['₹007', '₹', 'INR code 5', 'Rs', '₹₹500', 'Rs. ₹500', '500/-/-', '500/', '$500', '500 INR', '₹1,2', '₹1e3', '₹+500', '-₹500', '/-'])(
+    'call.finished: %s is text, whatever sign it has, and only the same text is the same (MV173)', (written) => {
+      const holds = (op: AgencyAutomationCondition['op'], value: unknown) => conditionHolds(column(op, value), on(written), 'as_automation');
+      for (const n of [0, 5, 7, 12, 500, 1000]) expect([holds('eq', n), holds('in', [n]), holds('neq', n), holds('gte', n), holds('lte', n)]).toEqual([false, false, true, false, false]);
+      expect([holds('eq', written), holds('in', [written])]).toEqual([true, true]);
+    });
+
+  it('call.finished: a currency sign does not make a number of 16 digits exact, nor unordered (MV173)', () => {
+    const holds = (op: AgencyAutomationCondition['op'], value: unknown) => conditionHolds(column(op, value), on('₹9007199254740993'), 'as_automation');
+    expect([holds('eq', '9007199254740993'), holds('eq', '₹9007199254740993'), holds('gte', 1000)]).toEqual([false, true, true]);
   });
 
   it.each(['', '  ', '\u200b', 'NULL', '#N/A'])('a cell with nothing to send (%j) is a missing one on call.finished, a text on the older triggers (MV173)', (roster) => {

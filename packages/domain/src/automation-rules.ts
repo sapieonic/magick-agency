@@ -183,16 +183,30 @@ function sameValue(text: string, value: string | number): boolean {
   return actual !== null && actual === wanted;
 }
 
-/** An amount with grouping commas: `1,25,000`, `125,000`, `12,500.50`. No currency sign. */
+/** An amount with grouping commas: `1,25,000`, `125,000`, `12,500.50`. */
 const GROUPED_NUMBER_RE = /^-?\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?$/;
 /** A number as a number prints. Not `007`, `+91…`, `1e3` or `.5`: those are text. */
 const PLAIN_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+/** What people write round an amount: `₹1,25,000`, `Rs. 5,000/-`, `INR 500`. */
+const CURRENCY_RE = /^(?:₹|rs\.?|inr)\s?/i;
+const RUPEES_ONLY_RE = /\/-$/;
 /** With more digits than this, two different numbers may read as one: an account or a card number. */
 const EXACT_DIGITS = 15;
 
+/**
+ * `text` as digits on a `call.finished` rule (MV173): one currency sign before it and one `/-` after
+ * it dropped, then its grouping commas. Only when what is left is a grouped or a plain number: `₹007`
+ * and `INR code 5` stay as they are, text.
+ */
+function amountDigits(text: string): string {
+  const bare = text.replace(CURRENCY_RE, '').replace(RUPEES_ONLY_RE, '');
+  const amount = GROUPED_NUMBER_RE.test(bare) || PLAIN_NUMBER_RE.test(bare) ? bare : text;
+  return GROUPED_NUMBER_RE.test(amount) ? amount.replaceAll(',', '') : amount;
+}
+
 /** The number `text` is when compared for being the same on a `call.finished` rule (MV173), or null: it is text. */
 function exactNumber(text: string): number | null {
-  const plain = GROUPED_NUMBER_RE.test(text) ? text.replaceAll(',', '') : text;
+  const plain = amountDigits(text);
   if (!PLAIN_NUMBER_RE.test(plain)) return null;
   return plain.replace(/[-.]/g, '').replace(/^0+/, '').length <= EXACT_DIGITS ? Number(plain) : null;
 }
@@ -206,9 +220,9 @@ function sameAsAutomation(text: string, value: unknown): boolean {
   return actual !== null && actual === exactNumber(wanted);
 }
 
-/** The number a roster value is put in order by on a `call.finished` rule (MV173): grouped or any number text, else null. */
+/** The number a roster value is put in order by on a `call.finished` rule (MV173): an amount or any number text, else null. */
 function orderAsAutomation(text: string): number | null {
-  const n = Number(GROUPED_NUMBER_RE.test(text) ? text.replaceAll(',', '') : text);
+  const n = Number(amountDigits(text));
   return Number.isFinite(n) ? n : null;
 }
 

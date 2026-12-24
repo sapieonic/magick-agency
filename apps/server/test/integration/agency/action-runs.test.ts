@@ -173,7 +173,8 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
       ['due_eq', column('due', 'eq', '125000'), [true, true]], ['due_eq_grouped', column('due', 'eq', '125,000'), [false, true]],
       ['due_in', column('due', 'in', ['125000']), [false, true]],
       ['due_gte', column('due', 'gte', '9000'), [true, true]], ['due_lte', column('due', 'lte', '9000'), [false, false]],
-      ['rupees_eq', column('rupees', 'eq', '125000'), [true, false]], ['rupees_gte', column('rupees', 'gte', '9000'), [true, false]],
+      ['rupees_eq', column('rupees', 'eq', '125000'), [true, true]], ['rupees_gte', column('rupees', 'gte', '9000'), [true, true]],
+      ['rupees_in', column('rupees', 'in', ['125000']), [false, true]],
       ['ref_eq', column('ref', 'eq', '7'), [true, false]], ['ref_same', column('ref', 'eq', '007'), [true, true]],
       ['ref_neq', column('ref', 'neq', '7'), [false, true]], ['ref_gte', column('ref', 'gte', '7'), [true, true]], ['ref_lte', column('ref', 'lte', '6'), [false, false]],
       ['account_eq', column('account', 'eq', '9007199254740992'), [true, false]], ['account_same', column('account', 'eq', '9007199254740993'), [true, true]],
@@ -182,8 +183,8 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
       ['absent_lte', column('absent', 'lte', '5000'), [false, false]],
       ['phone_eq', column('phone', 'eq', '919800000001'), [true, false]], ['phone_same', column('phone', 'eq', '+919800000001'), [true, true]],
     ];
-    // A campaign holds 20 rules: the facts of the call, then the columns.
-    for (const some of [cases.slice(0, 12), cases.slice(12)]) {
+    // A campaign holds 20 rules, so two campaigns.
+    for (const some of [cases.slice(0, 16), cases.slice(16)]) {
       await truncateAll();
       const w = await world(some.map(([id, condition]) => rule({ id, trigger: trigger as unknown as AgencyAutomationRule['trigger'], conditions: [condition] as AgencyAutomationRule['conditions'] })), {
         attempt_number: 10, talk_seconds: 100, promise_date: '2026-11-25', promise_amount: '125000',
