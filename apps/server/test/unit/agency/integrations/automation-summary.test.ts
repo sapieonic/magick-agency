@@ -72,6 +72,19 @@ describe('what it does (MV167)', () => {
     ]);
   });
 
+  it('two branches in a row with one arm of the same id: each heads its own', () => {
+    const only = { id: 'arm_1', label: 'Paid' };
+    expect(texts([
+      step(0, { kind: 'branch' }),
+      step(1, { kind: 'wait', wait_seconds: 60, depth: 1, arm: only }),
+      step(2, { kind: 'branch' }),
+      step(3, { kind: 'wait', wait_seconds: 120, depth: 1, arm: only }),
+    ])).toEqual([
+      'Then, depending on the result:', '  If Paid:', '    Waits 1 minute',
+      'Then, depending on the result:', '  If Paid:', '    Waits 2 minutes',
+    ]);
+  });
+
   it('a branch inside an arm: its arms sit inside that arm, and the next arm of the outer one is headed', () => {
     expect(texts([
       step(0, { kind: 'branch' }),
