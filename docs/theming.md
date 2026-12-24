@@ -417,5 +417,3 @@ Left for Manas (2026-12-19), none of them a palette value:
   colours.
 - Classic light's live chip, `on-live` on `live-fill`, and live on its tint read 3.97–4.27:1:
   listed classic shortfalls, kept as the old look had them.
-- Not colour: the campaign-completion mail writes "Sapionic" in its subject and footer where the
-  other mails use the configured brand name (`config.brand.name`).

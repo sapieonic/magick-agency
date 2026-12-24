@@ -146,6 +146,19 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+describe('the password field’s eye', () => {
+  it('shows the password being chosen without joining', async () => {
+    await renderInvitation();
+    await fillPassword('a-long-phrase-here');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    const field = screen.getByLabelText('Choose a password') as HTMLInputElement;
+    expect(field.type).toBe('text');
+    expect(field.value).toBe('a-long-phrase-here');
+    expect(field.getAttribute('autocomplete')).toBe('new-password');
+    expect(mocks.establishInviteCredential).not.toHaveBeenCalled();
+  });
+});
+
 describe('reading the invitation', () => {
   it('shows a skeleton rather than a guess while the lookup is in flight', async () => {
     // Never a flash of the wrong state: the invitation and all five outcomes
@@ -663,6 +676,24 @@ describe('email and password', () => {
       method: 'create',
       reason: 'email_in_use',
     });
+  });
+
+  it('hides the password again when the form becomes a sign-in, and keeps focus in it', async () => {
+    // Shown while choosing a new password is not a choice to show the one they already have.
+    mocks.establishInviteCredential.mockRejectedValueOnce(
+      Object.assign(new Error('already in use'), { code: 'auth/email-already-in-use' }),
+    );
+    await renderInvitation();
+    await fillPassword('correct horse battery');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect((screen.getByLabelText('Choose a password') as HTMLInputElement).type).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: 'Create my sign-in' }));
+
+    const field = (await screen.findByLabelText('Your password')) as HTMLInputElement;
+    expect(field.type).toBe('password');
+    expect(field.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeTruthy();
+    expect(document.activeElement).toBe(field);
   });
 
   it('claims with the existing credential on the second attempt', async () => {

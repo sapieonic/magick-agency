@@ -39,7 +39,7 @@ vi.mock('@magick-agency/observability/metrics/platform', () => ({ trackTenantEma
 
 import { sendEmail, sendEmailWithOutcome } from '../../../src/notifications/mailjet.client.js';
 
-const MAILJET = { apiKey: 'k', apiSecret: 's', fromEmail: 'no-reply@example.com', fromName: 'Sapionic' };
+const MAILJET = { apiKey: 'k', apiSecret: 's', fromEmail: 'no-reply@example.com', fromName: 'Magick Agency' };
 
 const params = {
   to: [{ email: 'supervisor@example.com' }],

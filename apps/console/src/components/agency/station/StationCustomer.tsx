@@ -510,33 +510,31 @@ export const LAST_CALLS_SHOWN = 3;
  * the server decides how many calls are sent (none, the last 3, or the full history); the card
  * shows the newest {@link LAST_CALLS_SHOWN} and "Show all" opens the rest. Each row says its time,
  * type and who called when the server says so, and has a Play button where the campaign lets the
- * agent play the recording (AV6).
+ * agent play the recording (AV6). No rows, no card, as in the app: a first call and a campaign that
+ * hides the history look the same.
  */
 export function LastCallsCard({ rows }: { rows: LastCallRow[] }) {
   const [all, setAll] = useState(false);
+  if (rows.length === 0) return null;
   const shown = all ? rows : rows.slice(0, LAST_CALLS_SHOWN);
   return (
     <section className={styles.card} data-testid="last-calls">
       <h2 className={styles.cardTitle}><Clock size={20} aria-hidden="true" />{STATION_COPY.lastCalls}</h2>
-      {rows.length === 0 ? (
-        <p className={styles.fine} style={{ marginTop: 0 }}>{STATION_COPY.noLastCalls}</p>
-      ) : (
-        <ul style={{ margin: 0, padding: 0 }}>
-          {shown.map((row) => (
-            <li key={row.key} className={styles.lastCall} data-testid="last-call-row">
-              {row.date ? <time>{row.date}</time> : null}
-              <span style={{ marginTop: 0 }}>
-                <b>{row.outcome}</b>
-                {row.time || row.type || row.who ? (
-                  <span data-testid="last-call-meta">{[row.time, row.type, row.who].filter(Boolean).join(' · ')}</span>
-                ) : null}
-                {row.detail ? <span>{row.detail}</span> : null}
-                {row.play ? <PlayRecording callType={row.play.callType} callId={row.play.callId} /> : null}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul style={{ margin: 0, padding: 0 }}>
+        {shown.map((row) => (
+          <li key={row.key} className={styles.lastCall} data-testid="last-call-row">
+            {row.date ? <time>{row.date}</time> : null}
+            <span style={{ marginTop: 0 }}>
+              <b>{row.outcome}</b>
+              {row.time || row.type || row.who ? (
+                <span data-testid="last-call-meta">{[row.time, row.type, row.who].filter(Boolean).join(' · ')}</span>
+              ) : null}
+              {row.detail ? <span>{row.detail}</span> : null}
+              {row.play ? <PlayRecording callType={row.play.callType} callId={row.play.callId} /> : null}
+            </span>
+          </li>
+        ))}
+      </ul>
       {rows.length > LAST_CALLS_SHOWN ? (
         <button type="button" className="btn-secondary" onClick={() => setAll((v) => !v)} data-testid="last-calls-all" aria-expanded={all}>
           {all ? STATION_COPY.lastCallsFewer : STATION_COPY.lastCallsAll(rows.length)}

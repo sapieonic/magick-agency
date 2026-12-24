@@ -163,6 +163,22 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+describe('the password field’s eye', () => {
+  it('shows what was typed without signing in, and leaves the field’s autocomplete alone', () => {
+    renderAt();
+    const field = screen.getByLabelText('Password') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'hunter2' } });
+    expect(field.type).toBe('password');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+
+    expect(field.type).toBe('text');
+    expect(field.value).toBe('hunter2');
+    expect(field.getAttribute('autocomplete')).toBe('current-password');
+    expect(mocks.signInEmail).not.toHaveBeenCalled();
+  });
+});
+
 describe('there is no way to sign up at the agency door', () => {
   it('offers no signup affordance at all', () => {
     /*

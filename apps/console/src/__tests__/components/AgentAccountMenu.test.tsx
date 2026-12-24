@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: mocks.useAuth }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 
+import { initialTheme, ThemeProvider, THEME_CHOICE_KEY } from '../../contexts/ThemeContext';
 import { AgentAccountMenu, AGENT_ACCOUNT_COPY, AGENT_SWITCH_PATH } from '../../components/agency/AgentAccountMenu';
 
 const TENANT = { id: 't-1', name: 'sreenidhi_pune' };
@@ -25,6 +26,7 @@ function setup({
   accounts = [DEFAULT_ACCOUNT],
   accountId = DEFAULT_ACCOUNT.id as string | null,
   lockedReason = null as string | null,
+  withTheme = true,
 } = {}) {
   mocks.useAuth.mockReturnValue({
     user: { display_name: 'Asha Phadtare', email: 'asha@example.com' },
@@ -39,7 +41,8 @@ function setup({
     setActiveAccountId,
     setActiveTenantId,
   });
-  return render(<AgentAccountMenu lockedReason={lockedReason} />);
+  const menu = <AgentAccountMenu lockedReason={lockedReason} />;
+  return render(withTheme ? <ThemeProvider>{menu}</ThemeProvider> : menu);
 }
 
 function open() {
@@ -54,6 +57,7 @@ describe('AgentAccountMenu', () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    localStorage.removeItem(THEME_CHOICE_KEY);
   });
 
   it('names the open account on the trigger, and who is signed in once open', () => {
@@ -142,6 +146,40 @@ describe('AgentAccountMenu', () => {
     fireEvent.click(other);
     expect(logout).not.toHaveBeenCalled();
     expect(setActiveAccountId).not.toHaveBeenCalled();
+  });
+
+  it('offers the other screen in the station’s words, keeps the choice, and stays open', () => {
+    setup();
+    open();
+    const item = () => screen.getByTestId('agent-account-theme');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(item().textContent).toBe('Dark screen');
+
+    fireEvent.click(item());
+
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    expect(initialTheme()).toBe('dark');
+    expect(screen.getByTestId('agent-account-panel')).toBeTruthy();
+    expect(item().textContent).toBe('Light screen');
+
+    fireEvent.click(item());
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('still changes the screen while switching and sign-out are held for a call', () => {
+    setup({ lockedReason: 'Finish this call first. Leaving now would cut the customer off.' });
+    open();
+    const item = screen.getByTestId('agent-account-theme') as HTMLButtonElement;
+    expect(item.disabled).toBe(false);
+    fireEvent.click(item);
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+  });
+
+  it('leaves only the screen choice out without a theme provider', () => {
+    setup({ withTheme: false });
+    open();
+    expect(screen.queryByTestId('agent-account-theme')).toBeNull();
+    expect(screen.getByTestId('agent-sign-out')).toBeTruthy();
   });
 
   it('closes on Escape and returns focus to the trigger', () => {

@@ -93,3 +93,33 @@ describe('two-step sign-in on the Admins page', () => {
     expect(pw.placeholder).toBe('At least 12 characters');
   });
 });
+
+describe('the eye on the Admins page’s password fields', () => {
+  const type = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).type;
+
+  it('is on each field of Reset password, one at a time, and starts hidden each time it opens', async () => {
+    render(<SAAdminsPage />);
+    const openIt = () => fireEvent.click(screen.getByRole('button', { name: 'Reset password for Ravi' }));
+    await screen.findByText('Ravi');
+    openIt();
+    const eyes = screen.getAllByRole('button', { name: 'Show password' });
+    expect(eyes).toHaveLength(3);
+    fireEvent.click(eyes[1]!);
+    expect([type('Your password'), type('New password'), type('Confirm new password')]).toEqual(['password', 'text', 'password']);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    openIt();
+    expect(type('New password')).toBe('password');
+  });
+
+  it('is on Add admin and on Reset two-step sign-in', async () => {
+    render(<SAAdminsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: /Add admin/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(type('Password')).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset two-step sign-in for Ravi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect(type('Your password')).toBe('text');
+  });
+});

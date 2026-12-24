@@ -1,4 +1,5 @@
 import { useEffect, useRef, type FormEvent } from 'react';
+import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { brand } from '../../../brand';
 import { STRENGTH_LABELS, type PasswordAssessment } from '../../../utils/agencyInviteJoinCopy';
 import type { AgencyInvite } from '../../../types/invite';
@@ -66,10 +67,11 @@ export function CredentialForm({
         <label htmlFor="join-password">
           {existing ? 'Your password' : 'Choose a password'}
         </label>
-        <input
+        {/* Keyed: when it becomes "Your password" it is a new field, so an eye left open on the last one does not show it. */}
+        <PasswordInput
+          key={existing ? 'sign-in' : 'create'}
           id="join-password"
           ref={field}
-          type="password"
           value={password}
           onChange={(e) => onPasswordChange(e.target.value)}
           autoComplete={existing ? 'current-password' : 'new-password'}

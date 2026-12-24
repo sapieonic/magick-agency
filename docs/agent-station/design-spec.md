@@ -200,7 +200,7 @@ Copy is exact. Sample data in the mock-ups: agent Sunita Yadav, work "Sahyadri F
   - On mute: amber banner **"You are on mute. The customer cannot hear you."**
   - Help asked / answered (see top bar).
   - A break booked for after the call: chip **"Tea break after this call ✕"** (✕ cancels). Booking it: ⋮ is not needed; the agent presses `B` or uses **Save & take break** on the next screen. See open question 7.
-- **`04c` no script, no AI (what we can ship first):** the right side shows **Last calls** (date chip, outcome, note) and a **Note** box. This uses only today's data.
+- **`04c` no script, no AI (what we can ship first):** the right side shows **Last calls** (date chip, outcome, note; no card when there is no earlier call to show, AV4) and a **Note** box. This uses only today's data.
 - **Customer cuts the call:** the screen moves to 05 by itself.
 
 ### 05 What happened? (`05-what-happened`, `05b-call-later`, `05c-dont-call-again`, `05d-time-over`)

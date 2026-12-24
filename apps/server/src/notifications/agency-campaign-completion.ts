@@ -320,15 +320,16 @@ async function suppressUnsubscribed(tenantId: string, addresses: string[]): Prom
  * a completion notice already carries its news in the subject line. The link
  * accelerates the follow-up; it is not the payload.
  *
- * `accent` colours the link, as the other mails do: the send passes the configured
- * `PLATFORM_BRAND_ACCENT` (`config.brand.accent`), and absent it is
- * {@link DEFAULT_BRAND_ACCENT}. Escaped like every other value, though the config
- * block already holds it to a `#RRGGBB` triplet.
+ * `brand` is the send's `config.brand`, as in the other mails. Its name
+ * (`PLATFORM_BRAND_NAME`) opens the subject and signs the footer. Its accent
+ * (`PLATFORM_BRAND_ACCENT`) colours the link, and absent it is
+ * {@link DEFAULT_BRAND_ACCENT}. Both are escaped in the HTML like every other
+ * value, though the config block already holds the accent to a `#RRGGBB` triplet.
  */
 export function renderAgencyCampaignCompletionEmail(
   completion: AgencyCampaignCompletion,
-  appBaseUrl?: string,
-  accent: string = DEFAULT_BRAND_ACCENT,
+  appBaseUrl: string | undefined,
+  brand: { name: string; accent?: string },
 ): { subject: string; textBody: string; htmlBody: string } {
   const campaignName = completion.campaignName?.trim() || completion.campaignId.slice(0, 8);
   const statusLabel = STATUS_LABELS[completion.status];
@@ -336,8 +337,9 @@ export function renderAgencyCampaignCompletionEmail(
     ? new Date(completion.completedAt).toUTCString()
     : 'N/A';
   const campaignUrl = agencyCampaignUrl(completion, appBaseUrl);
+  const accent = brand.accent ?? DEFAULT_BRAND_ACCENT;
 
-  const subject = `[Sapionic] Campaign "${campaignName}" — ${statusLabel}`;
+  const subject = `[${brand.name}] Campaign "${campaignName}" — ${statusLabel}`;
 
   // Declared as rows so the text and HTML bodies cannot describe different
   // campaigns, and so an absent count drops out of both at once.
@@ -370,7 +372,7 @@ export function renderAgencyCampaignCompletionEmail(
         ${rows.map(([label, value]) => `<tr><td style="padding: 8px 0; color: #666;">${escapeHtml(label)}</td><td style="padding: 8px 0; font-weight: 500;">${escapeHtml(value)}</td></tr>`).join('\n        ')}
       </table>
       ${campaignUrl ? `<p style="margin-top: 20px;"><a href="${campaignUrl}" style="color: ${escapeHtml(accent)}; text-decoration: none; font-weight: 500;">View campaign &rarr;</a></p>` : ''}
-      <p style="margin-top: 24px; font-size: 12px; color: #999;">Sent by Sapionic</p>
+      <p style="margin-top: 24px; font-size: 12px; color: #999;">Sent by ${escapeHtml(brand.name)}</p>
     </div>
   `.trim();
 
@@ -605,8 +607,8 @@ export async function sendAgencyCampaignCompletionEmail(
       accountUnresolvable ? { ...completion, accountId: null } : completion,
       // The console's origin (`CONSOLE_BASE_URL`).
       config.consoleBaseUrl,
-      // The platform accent (`PLATFORM_BRAND_ACCENT`), as the invitations and report-ready use.
-      config.brand.accent,
+      // The platform's name and accent (`PLATFORM_BRAND_*`), as the invitations and report-ready use.
+      config.brand,
     );
 
     // ── One send PER recipient, not one send with everyone in `To:` ───────────

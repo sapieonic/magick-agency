@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Briefcase, Building2, Check, ChevronDown, LogOut } from 'lucide-react';
+import { Briefcase, Building2, Check, ChevronDown, LogOut, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
+import { useOptionalTheme } from '../../contexts/ThemeContext';
+import { STATION_COPY } from '../../utils/agency/stationCopy';
 import { shouldCloseSwitcherOnBlur } from '../../utils/switcherFocus';
 import styles from './AgentAccountMenu.module.css';
 
 /**
  * The agent's own menu on the screens outside the console shell (the work picker at `/dialer`,
  * the `/dialer/*` pages and the soft phone): who is signed in, which organisation and account
- * they are working in, a way to switch to another account (or organisation) they belong to, and
- * Sign out.
+ * they are working in, a way to switch to another account (or organisation) they belong to, the
+ * light or dark screen, and Sign out.
  *
  * ── Why these screens need their own ───────────────────────────────────────
  * The console's `ProfileMenu` and its switchers live in `ConsoleLayout`'s top bar and sidebar.
@@ -28,14 +30,19 @@ import styles from './AgentAccountMenu.module.css';
  * ── Locked while leaving would cut a customer off ──────────────────────────
  * `lockedReason` (the soft phone's live or unsaved call) keeps the menu readable but disables
  * switching and Sign out, with the reason shown, as `AgentNav` does for its links. Both actions
- * load a new page, which would drop the call.
+ * load a new page, which would drop the call. The light or dark screen stays on offer: it changes
+ * colours on this page and nothing else.
+ *
+ * ── Light or dark ──────────────────────────────────────────────────────────
+ * Worded and drawn as the station's ⋮ More has it, so an agent meets one name for it. Choosing it
+ * leaves the panel open, as `ProfileMenu` does, so a second press puts it back.
  *
  * A disclosure, not an ARIA menu, for the reason `ProfileMenu` gives: the panel holds text and a
  * few buttons reached with Tab. Escape closes it and puts focus back on the trigger; a click
  * outside or Tab past the last control closes it.
  *
  * Renders nothing outside the auth and tenant providers (a page test that mounts neither), the
- * way `AgentNav` reads the role.
+ * way `AgentNav` reads the role. Without a `ThemeProvider` only the screen choice is left out.
  */
 
 export const AGENT_ACCOUNT_COPY = {
@@ -77,6 +84,7 @@ export function AgentAccountMenu({ lockedReason = null }: {
 }) {
   const auth = useAuthOrNull();
   const tenant = useTenantOrNull();
+  const themeContext = useOptionalTheme();
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutFailed, setSignOutFailed] = useState(false);
@@ -213,6 +221,23 @@ export function AgentAccountMenu({ lockedReason = null }: {
           ) : null}
 
           <hr className={styles.rule} />
+
+          {themeContext ? (
+            <>
+              <button
+                type="button"
+                className={styles.theme}
+                onClick={themeContext.toggleTheme}
+                data-testid="agent-account-theme"
+              >
+                {themeContext.theme === 'dark'
+                  ? <Sun size={18} aria-hidden="true" />
+                  : <Moon size={18} aria-hidden="true" />}
+                {themeContext.theme === 'dark' ? STATION_COPY.menuLightScreen : STATION_COPY.menuDarkScreen}
+              </button>
+              <hr className={styles.rule} />
+            </>
+          ) : null}
 
           <button
             type="button"

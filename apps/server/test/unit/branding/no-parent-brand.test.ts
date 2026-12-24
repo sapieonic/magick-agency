@@ -169,6 +169,11 @@ describe('no parent-product branding in what the server sends (B17)', () => {
     expect(agencyProductName(brand.name)).toBe('Magick Agency Dialer');
   });
 
+  it('defaults the mail sender name to Magick Agency', () => {
+    const { mailjet } = platformConfigSchema.parse({ mailjet: { apiKey: 'k', apiSecret: 's' } });
+    expect(mailjet?.fromName).toBe('Magick Agency');
+  });
+
   it('renders the default invite mail without the parent brand', () => {
     const mail = renderAgentInviteEmail({
       brandName: platformConfigSchema.parse({}).brand.name,

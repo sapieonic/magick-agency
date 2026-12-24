@@ -3334,9 +3334,7 @@ colour edits (Android's launch screens and ring screen, iOS's launch screen) wer
 Campaigns page card's "On a call" figure still counts Call coming; wrap-up reads "Choosing outcome"
 on Live floor and "Wrapping up" on the Agents tab; a ringing soft-phone call is "On soft phone" on
 Live floor while the station's soft phone shows it coming; classic light's live chip and live on
-its tint read 3.97–4.27:1 (listed classic shortfalls). Seen and left, not colour: the
-campaign-completion mail hard-codes "Sapionic" in its subject and footer where the other mails use
-the configured brand name.
+its tint read 3.97–4.27:1 (listed classic shortfalls).
 
 ## Not built
 
