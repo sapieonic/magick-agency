@@ -3281,6 +3281,7 @@ test counts are in the PR.
 | Wire | `call.finished`, the conditions `outcome_code`, `promise_amount` and `callback_booked`, `frequency` and `missing_values` on a rule; an automation's `source` and `summary`; the campaign's automation checks; the run row's `automation.line` and `waiting_until` |
 | Data | 0123 and 0124 `call.finished` on the run log's CHECKs; 0125 `agency_automation_turns`; 0126 and 0127 the run log's `steps`, `waiting_until` and `wait_looks` |
 | Server | the turn taken on the enqueue's transaction and given back (MV162, MV163); automation starts at their own pace, 120 a minute per linked account (MV164); only the needed details sent (MV165); what an automation does and whether it can run (MV166–MV168); what it sent, its waits, and one later look for a refused message, an early one when the automation waits (MV169, MV170, MV172); the published SDK behind the port (MV171) |
+| Console | "After each call" in New campaign, campaign Settings and an account template (MV176, MV177); what an automation does, its state, this campaign's details and how often, there and in the outcome editors (MV178, MV179); the run log's line, and "Needs attention" on the campaign (MV180) |
 
 Not verified: against a real MagickVoice account. Until MagickVoice's account runs a version that
 describes its automations, every automation reads "not described" and a finished run says MagickVoice

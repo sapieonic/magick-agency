@@ -52,7 +52,7 @@ of the linked account's automations for the picker, and the run log saying an au
 and a pause's reason (§12, MV140–MV146). Built against MagickVoice's Phase-3 API as specified, through
 the fake.
 
-Automations that say what they do (2026-12-24, server and database): "any finished call" as a trigger,
+Automations that say what they do (2026-12-24, server, database and console): "any finished call" as a trigger,
 once per contact, what an automation does and whether it can run now, the run log's line on what was
 sent, waits, a pace of its own for starting automations, and MagickVoice's published SDK behind the
 port (§14, MV160–MV173, `0123` to `0127`). Everything new is optional: a rule saved before it does
@@ -66,7 +66,7 @@ reads, MV81–MV84 the review's fixes, MV85–MV95 the rule editor, MV96–MV97 
 review, MV98–MV99 the follow-ups of 2026-11-30, MV105–MV119 the signed events, the signing secret and
 `run_automation` live, MV120–MV129 events as the source of status, MV130–MV135 the campaign triggers,
 MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's own v1, MV156–MV158 the review's fixes of 2026-12-01, MV159 the
-`machine` outcome, MV160–MV173 automations that say what they do). They are this build's rulings for Manas to confirm.
+`machine` outcome, MV160–MV173 automations that say what they do, MV176–MV180 the console's side of them). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
