@@ -28,7 +28,7 @@ async function addRule(page: Page, world: World, campaignId: string, automation:
   await page.getByRole('tab', { name: /^Purpose & buttons/ }).click();
   await page.getByRole('button', { name: 'Add a rule after each call' }).click();
   const editor = page.getByRole('group', { name: 'MagickVoice automation after each call', exact: true });
-  await editor.getByLabel('Then run').selectOption({ label: automation });
+  await editor.getByLabel('Then run', { exact: true }).selectOption({ label: automation });
   return editor;
 }
 
@@ -62,7 +62,7 @@ test('a rule after each call starts a described automation, and the log says wha
     // The customer's number and email are filled from the call; the list's own `city` column is picked.
     await expect(editor.getByText('Agency fills in from the call: Customer’s number, Customer’s email.')).toBeVisible();
     await expect(editor.getByLabel('City', { exact: true })).toHaveValue('city');
-    await expect(editor.getByLabel('How often')).toHaveValue('once_per_contact');
+    await expect(editor.getByLabel('How often', { exact: true })).toHaveValue('once_per_contact');
     await expect(sup.getByTestId('after-call-sentence-0')).toContainText(FOLLOW_UP.name);
     await saveSettings(sup);
   });
