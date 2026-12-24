@@ -12,6 +12,8 @@ export interface Contact {
   /** National number, 10 digits; its last two digits pick the simulator's persona. */
   phone: string;
   city?: string;
+  /** Given on any contact, the list has an `email` column (blank where it is empty or left out). */
+  email?: string;
 }
 
 export interface CampaignOptions {
@@ -90,7 +92,9 @@ export class ConsoleApi {
 
   /** Upload a roster, check it, and import it into `campaignId`, as New campaign's step 2 does. */
   async importContacts(campaignId: string, contacts: Contact[]): Promise<void> {
-    const csv = ['name,phone,city', ...contacts.map((c) => `${c.name},${c.phone},${c.city ?? ''}`)].join('\n');
+    const withEmail = contacts.some((c) => c.email !== undefined);
+    const csv = [`name,phone,city${withEmail ? ',email' : ''}`, ...contacts.map((c) =>
+      `${c.name},${c.phone},${c.city ?? ''}${withEmail ? `,${c.email ?? ''}` : ''}`)].join('\n');
     const form = new FormData();
     form.append('file', new Blob([csv], { type: 'text/csv' }), 'roster.csv');
     const up = await this.req<{ s3_key: string; file_name: string }>('POST', '/proxy/agency/ingest/upload', form);

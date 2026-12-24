@@ -2,8 +2,8 @@
  * Rules after each call and what an automation does (docs/integrations.md MV162–MV169, MV176–MV180):
  *
  *  - a supervisor adds a rule under "After each call" (campaign Settings › Purpose & buttons) on an
- *    automation MagickVoice describes: its steps numbered, Ready to run, the column `city` picked
- *    for them, "Once per contact in this campaign"; the agent's call ends and the outcome is saved:
+ *    automation MagickVoice describes: its steps numbered, Ready to run, the list's columns picked
+ *    for its details, "Once per contact in this campaign"; the agent's call ends and the outcome is saved:
  *    MagickVoice receives one start for `call.finished` with only the details this customer has (no
  *    email address: left out, not a failed run); once MagickVoice says how each step went, the
  *    Automations tab and the call's own page say it for this customer, in one line;
@@ -27,7 +27,7 @@ async function addRule(page: Page, world: World, campaignId: string, automation:
   await page.goto(scoped(world, `/agency/campaigns/${campaignId}/settings`));
   await page.getByRole('tab', { name: /^Purpose & buttons/ }).click();
   await page.getByRole('button', { name: 'Add a rule after each call' }).click();
-  const editor = page.getByRole('group', { name: 'MagickVoice automation after each call', exact: true });
+  const editor = page.getByTestId('after-each-call');
   await editor.getByLabel('Then run', { exact: true }).selectOption({ label: automation });
   return editor;
 }
@@ -47,7 +47,7 @@ test('a rule after each call starts a described automation, and the log says wha
   await connectWebhook(supervisorApi, key);
   const phone = phoneWithPersona('01');
   const campaign = await supervisorApi.createCampaign(world, {
-    name: 'Dues follow-up', contacts: [{ name: 'Anil Kumar', phone, city: 'Pune' }], agents: [world.agents[0]], start: false,
+    name: 'Dues follow-up', contacts: [{ name: 'Anil Kumar', phone, city: 'Pune', email: '' }], agents: [world.agents[0]], start: false,
   });
   const sup = await newUserPage(world.supervisor);
 
@@ -59,8 +59,9 @@ test('a rule after each call starts a described automation, and the log says wha
     await expect(steps.first()).toContainText('Sales phone');
     await expect(steps.nth(1)).toContainText('Your dues');
     await expect(editor.getByText('Ready to run', { exact: true })).toBeVisible();
-    // The customer's number and email are filled from the call; the list's own `city` column is picked.
-    await expect(editor.getByText('Agency fills in from the call: Customer’s number, Customer’s email.')).toBeVisible();
+    // The customer's number is filled from the call; the list's own columns are picked for the rest.
+    await expect(editor.getByText('Agency fills in from the call: Customer’s number.')).toBeVisible();
+    await expect(editor.getByLabel('Customer’s email', { exact: true })).toHaveValue('email');
     await expect(editor.getByLabel('City', { exact: true })).toHaveValue('city');
     await expect(editor.getByLabel('How often', { exact: true })).toHaveValue('once_per_contact');
     await expect(sup.getByTestId('after-call-sentence-0')).toContainText(FOLLOW_UP.name);
@@ -76,7 +77,7 @@ test('a rule after each call starts a described automation, and the log says wha
       missing_values: 'leave_out',
       variables: {
         customer_number: { source: 'fact', fact: 'customer_number' },
-        customer_email: { source: 'fact', fact: 'customer_email' },
+        customer_email: { source: 'contact_field', field: 'email' },
         city: { source: 'contact_field', field: 'city' },
       },
     },
@@ -96,7 +97,7 @@ test('a rule after each call starts a described automation, and the log says wha
   const [start] = await sim.integrationRunStarts(prefix);
   const [run] = await runsOf(supervisorApi, campaign.id);
   expect(start).toMatchObject({ automationId: FOLLOW_UP.id, status: 202, idempotencyKey: `run_${run!.id}` });
-  // The list has no email column: that detail is left out, and the rest still goes (MV165).
+  // This customer's email address is blank: that detail is left out, and the rest still goes (MV165).
   expect(start!.body).toMatchObject({ event_name: 'call.finished', data: { trigger: 'call.finished' } });
   expect((start!.body as { variables: unknown }).variables).toEqual({ customer_number: `+91${phone}`, city: 'Pune' });
 
@@ -118,7 +119,7 @@ test('a sender logged out is said where the rule is made and on the campaign, an
     automations: [afterCallAutomation(FOLLOW_UP.id, FOLLOW_UP.name, { loggedOut: true })],
   });
   const campaign = await supervisorApi.createCampaign(world, {
-    name: 'Logged out sender', contacts: [{ name: 'Bina Rao', phone: phoneWithPersona('01'), city: 'Nagpur' }], agents: [world.agents[0]],
+    name: 'Logged out sender', contacts: [{ name: 'Bina Rao', phone: phoneWithPersona('01'), city: 'Nagpur', email: 'bina@example.com' }], agents: [world.agents[0]],
   });
   const sup = await newUserPage(world.supervisor);
   const editor = await addRule(sup, world, campaign.id, FOLLOW_UP.name);
@@ -132,7 +133,7 @@ test('a sender logged out is said where the rule is made and on the campaign, an
   await expect(attention).toContainText('Sales phone is logged out.');
   await attention.getByRole('link', { name: 'Open the rules' }).click();
   await sup.getByTestId('after-call-edit-0').click();
-  await expect(sup.getByRole('group', { name: 'MagickVoice automation after each call', exact: true }).getByText('Needs attention', { exact: true })).toBeVisible();
+  await expect(sup.getByTestId('after-each-call').getByText('Needs attention', { exact: true })).toBeVisible();
 
   // Linked again in MagickVoice: Refresh asks it now, not the answer kept from before.
   await sim.editIntegrationAutomation(key, FOLLOW_UP.id, { ready: true, problems: [] });
