@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
+import 'package:magick_agency_agent/core/station/station_signals.dart';
+import 'package:magick_agency_agent/core/telemetry/log.dart';
 
 import '../../core/auth/support/harness.dart';
 import '../auth/phone_harness.dart';
@@ -282,6 +284,120 @@ void main() {
     await enterCode(tester);
     expect(find.text('at /home'), findsOneWidget);
     expect((c.read(appGateProvider) as GateReady).phone, ravisNumber);
+  });
+
+  group('a call the app has not seen yet holds the open soft phone', () {
+    final finishFirst = find.text('Finish your call first, then open this invitation again.');
+    late bool live;
+
+    setUp(() {
+      live = true;
+      Log.clear();
+      claims();
+    });
+
+    /// Opens the invitation as [user], on an idle soft phone.
+    Future<ProviderContainer> openOnSoftphone(WidgetTester tester, AuthUser user, {double textScale = 1}) async {
+      h.auth.externalSignIn(user);
+      if (user.phoneNumber != null) {
+        h.server.json(
+          'POST',
+          '/auth/session',
+          sessionJson(
+            tenants: [tenantJson('t1', 'Bharat Loans')],
+            memberships: [membershipJson('t1', accountId: 'a1')],
+            user: phoneUserJson(),
+          ),
+        );
+      }
+      final c = await openPhoneApp(
+        tester,
+        h,
+        location: '/agency/join/tok',
+        textScale: textScale,
+        extra: [stationTeardownProvider.overrideWithValue(() async => !live)],
+      );
+      c.read(testSignalsProvider.notifier).set(
+            const StationSignals(onDuty: true, onBreak: true, sessionKind: StationSessionKind.softphone),
+          );
+      await tester.pumpAndSettle();
+      return c;
+    }
+
+    void nothingLogged() => expect(Log.recent().where((r) => r.level == LogLevel.error), isEmpty);
+
+    testWidgets('a right code: said beside the number; after the call the invitation is accepted with a new code',
+        (tester) async {
+      final c = await openOnSoftphone(tester, meera);
+      final before = c.read(appGateProvider);
+      expect(before, isA<GateReady>());
+      await askForCode(tester);
+      await enterCode(tester);
+      expect(find.descendant(of: numberField, matching: finishFirst), findsOneWidget);
+      expect(codeField, findsNothing, reason: 'the code is used up');
+      expect(h.auth.codeRequests, hasLength(1));
+      expect(c.read(appGateProvider), before);
+      expect(h.auth.signOuts, 0);
+      expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
+      nothingLogged();
+
+      live = false;
+      await tester.pump(AppGateNotifier.deferredSignOutRecheck);
+      await tester.pumpAndSettle();
+      expect(c.read(appGateProvider), const GateSignedOut());
+      expect(h.auth.currentUser, isNull);
+      expect(h.auth.codeRequests, hasLength(1));
+
+      await askForCode(tester);
+      expect(finishFirst, findsNothing);
+      await enterCode(tester);
+      expect(find.text('at /home'), findsOneWidget);
+      expect((c.read(appGateProvider) as GateReady).phone, ravisNumber);
+    });
+
+    testWidgets('a right code, and the page is left: the call goes on, and afterwards nobody is signed in', (tester) async {
+      final c = await openOnSoftphone(tester, meera);
+      final before = c.read(appGateProvider);
+      await askForCode(tester);
+      await enterCode(tester);
+      await tapVisible(tester, find.text('Sign in instead'));
+      await tester.pumpAndSettle();
+      expect(find.text('at /home'), findsOneWidget, reason: 'still signed in');
+      expect(c.read(appGateProvider), before);
+      expect(h.auth.signOuts, 0);
+
+      live = false;
+      await tester.pump(AppGateNotifier.deferredSignOutRecheck);
+      await tester.pumpAndSettle();
+      expect(find.text('Continue with Google'), findsOneWidget);
+      expect(h.auth.currentUser, isNull);
+      expect(c.read(appGateProvider.notifier).holdsInviteCredential, isFalse);
+    });
+
+    testWidgets('Accept as the number signed in: said, nobody is signed out, and Accept works after the call',
+        (tester) async {
+      final c = await openOnSoftphone(tester, h.auth.phoneUser, textScale: 2);
+      final before = c.read(appGateProvider);
+      final accept = find.text('Accept invitation');
+      for (var i = 0; i < 2; i++) {
+        await tapVisible(tester, accept);
+        await tester.pumpAndSettle();
+        expect(finishFirst, findsOneWidget);
+        expect(accept, findsOneWidget);
+        expect(numberField, findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+      expect(c.read(appGateProvider), before);
+      expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
+      nothingLogged();
+
+      live = false;
+      await tapVisible(tester, accept);
+      await tester.pumpAndSettle();
+      expect(find.text('at /home'), findsOneWidget);
+      expect(h.auth.codeRequests, isEmpty);
+      expect(h.auth.signOuts, 0);
+    });
   });
 
   group('already signed in with a number of that ending', () {

@@ -42,6 +42,9 @@ abstract final class PhoneCopy {
   /// The server no longer takes the sign-in the invitation was to be accepted with.
   static const provedTooLongAgo = 'Your sign-in has expired. Enter your number again to get a new code.';
 
+  /// On an invitation of any kind, while a call keeps the agent at the station.
+  static const finishCallFirst = 'Finish your call first, then open this invitation again.';
+
   /// On an invitation, to somebody already signed in with a number of that ending.
   static String signedInAs(String e164) => 'You are signed in with ${number(e164)}.';
   static const acceptInvitation = 'Accept invitation';

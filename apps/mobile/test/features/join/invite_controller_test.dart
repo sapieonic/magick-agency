@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
+import 'package:magick_agency_agent/core/station/station_signals.dart';
+import 'package:magick_agency_agent/core/telemetry/log.dart';
 import 'package:magick_agency_agent/features/join/invite_controller.dart';
 import 'package:magick_agency_agent/features/join/invite_copy.dart';
 
@@ -210,6 +212,38 @@ void main() {
       expect(c.read(appGateProvider.notifier).holdsInviteCredential, isTrue);
     });
   });
+
+  for (final what in ['Google', 'a password']) {
+    test('$what while a call holds the station: said, and nothing is claimed under the call', () async {
+      const signedIn = AuthUser(uid: 'fb-old', email: 'old@acme.in', emailVerified: true);
+      h.auth
+        ..externalSignIn(signedIn)
+        ..googleUser = meera;
+      claimSucceeds();
+      h.server.json('GET', '/invites/$token', inviteJson());
+      var live = true;
+      c = h.container(extra: [stationTeardownProvider.overrideWithValue(() async => !live)]);
+      final before = await startGate(c);
+      c.listen(provider, (_, _) {});
+      await settle();
+      Log.clear();
+      final ctl = c.read(provider.notifier);
+      Future<void> accept() => what == 'Google' ? ctl.continueWithGoogle() : ctl.submitPassword('a long enough one');
+
+      await accept();
+      expect(c.read(provider).error, 'Finish your call first, then open this invitation again.');
+      expect(c.read(provider).busy, InviteBusy.none);
+      expect(Log.recent().where((r) => r.level == LogLevel.error), isEmpty);
+      expect((c.read(appGateProvider), h.auth.currentUser), (before, signedIn));
+      expect(h.server.calls('POST', '/invites/$token/claim'), isEmpty);
+
+      live = false;
+      await accept();
+      await settle();
+      expect(c.read(provider).phase, InvitePhase.done);
+      expect(c.read(appGateProvider), isA<GateReady>());
+    });
+  }
 
   test('leaving the page with an unclaimed credential drops it', () async {
     h.auth.googleUser = const AuthUser(uid: 'g1', email: 'other@gmail.com', emailVerified: true);

@@ -342,8 +342,14 @@ void main() {
       final gate = c.read(appGateProvider.notifier);
       expect(gate.signedInNumber, ravisNumber);
       c.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, onBreak: true));
-      await expectLater(gate.claimInvite('tok'), throwsStateError);
+      await expectLater(gate.claimInvite('tok'), throwsA(const InviteHeldByCall()));
+      // A call that owes its outcome: the server would let the station go, and the outcome lapse.
+      c.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, onBreak: true, outcomeOwed: true));
+      await expectLater(gate.claimInvite('tok'), throwsA(const InviteHeldByCall()));
+      expect(claimed, [0], reason: 'not asked to leave again');
       expect(h.server.calls('POST', '/invites/tok/claim'), isEmpty);
+      expect((gate.signOutDeferred, h.auth.signOuts), (false, 0));
+      c.read(testSignalsProvider.notifier).set(const StationSignals(onDuty: true, onBreak: true));
       await gate.claimInvite('tok');
       expect(claimed, [0, 0]);
       expect(h.server.calls('POST', '/invites/tok/claim'), hasLength(1));
@@ -369,23 +375,71 @@ void main() {
 
     test('a call that went live first keeps the old session until it ends; then nobody is signed in', () async {
       h.auth.externalSignIn(old);
-      final answers = [false];
+      var teardowns = 0;
       final c = h.container(extra: [
-        stationTeardownProvider.overrideWithValue(() async => answers.isEmpty || answers.removeAt(0)),
+        stationTeardownProvider.overrideWithValue(() async => ++teardowns > 1),
       ]);
       final before = await startGate(c);
+      final gate = c.read(appGateProvider.notifier);
       final signals = c.read(testSignalsProvider.notifier);
-      await expectLater(c.read(appGateProvider.notifier).establishInviteCredential(right), throwsStateError);
-      signals.set(const StationSignals(onDuty: true, callActive: true));
-      await settle();
-      expect(c.read(appGateProvider), before);
-      expect(c.read(idTokenHoldProvider).token, 'token-fb-old');
+      await SessionStore(h.store).writePhoneCode(
+        PendingPhoneCode(e164: ravisNumber, verificationId: 'v', sentAt: clock.now()),
+      );
+      await expectLater(gate.establishInviteCredential(right), throwsA(const InviteHeldByCall()));
+      expect(await SessionStore(h.store).readPhoneCode(), isNull, reason: 'the code is used up');
+      // Through the call and what it owes, whatever is pressed: another code, or leaving the page.
+      for (final on in const [
+        StationSignals(onDuty: true, callActive: true),
+        StationSignals(onDuty: true, outcomeOwed: true),
+      ]) {
+        signals.set(on);
+        await settle();
+        await expectLater(gate.establishInviteCredential(right), throwsA(const InviteHeldByCall()));
+        await gate.abandonInvite();
+        expect(c.read(appGateProvider), before);
+        expect(c.read(idTokenHoldProvider).token, 'token-fb-old');
+        expect((teardowns, h.auth.signOuts), (1, 0));
+      }
       signals.set(const StationSignals());
       await settle();
       expect(c.read(appGateProvider), const GateSignedOut());
       expect(h.auth.currentUser, isNull);
       expect(c.read(idTokenHoldProvider).token, isNull);
+      expect((gate.holdsInviteCredential, gate.signOutDeferred), (false, false));
+      // The next sign-in is an ordinary one.
+      session();
+      await gate.signInWithPhone(proof);
+      expect((c.read(appGateProvider) as GateReady).phone, ravisNumber);
     });
+
+    for (final (what, request) in [
+      ('Google', const InviteViaGoogle()),
+      ('a new password', const InviteCreatePassword('new@acme.in', 'a long enough one')),
+      ('their password', const InviteSignInPassword('new@acme.in', 'a long enough one')),
+    ]) {
+      test('$what during a call: nobody new is signed in under it, also after a code was proved', () async {
+        h.auth
+          ..externalSignIn(old)
+          ..googleUser = meera;
+        if (request is InviteSignInPassword) h.auth.addPasswordAccount(request.email, request.password);
+        var live = true;
+        final c = h.container(extra: [stationTeardownProvider.overrideWithValue(() async => !live)]);
+        final before = await startGate(c);
+        final gate = c.read(appGateProvider.notifier);
+        await expectLater(gate.establishInviteCredential(request), throwsA(const InviteHeldByCall()));
+        expect((c.read(appGateProvider), h.auth.currentUser), (before, old));
+        expect(gate.holdsInviteCredential, isFalse);
+
+        await expectLater(gate.establishInviteCredential(right), throwsA(const InviteHeldByCall()));
+        await expectLater(gate.establishInviteCredential(request), throwsA(const InviteHeldByCall()));
+        expect((c.read(appGateProvider), h.auth.currentUser), (before, h.auth.phoneUser));
+
+        live = false;
+        await gate.establishInviteCredential(request);
+        expect(c.read(appGateProvider), const GateSignedOut());
+        expect((gate.holdsInviteCredential, gate.signOutDeferred), (true, false));
+      });
+    }
   });
 
   group('the app stopped while a code was on its way', () {

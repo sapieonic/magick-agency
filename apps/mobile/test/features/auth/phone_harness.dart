@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:magick_agency_agent/app/router.dart';
@@ -61,11 +62,12 @@ Future<ProviderContainer> openPhoneApp(
   double textScale = 1,
   Size size = const Size(360, 640),
   Brightness brightness = Brightness.light,
+  List<Override> extra = const [],
 }) async {
   tester.view.devicePixelRatio = 2;
   tester.view.physicalSize = size * 2;
   addTearDown(tester.view.reset);
-  final c = ProviderContainer.test(overrides: h.overrides);
+  final c = ProviderContainer.test(overrides: [...h.overrides, ...extra]);
   c.listen(appGateProvider, (_, _) {});
   await tester.pumpWidget(UncontrolledProviderScope(
     container: c,

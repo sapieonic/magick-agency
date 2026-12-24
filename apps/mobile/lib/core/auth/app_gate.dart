@@ -241,6 +241,16 @@ final class InviteViaPhone extends InviteCredentialRequest {
   final PhoneProof proof;
 }
 
+/// A call holds the station, so the invitation cannot be accepted before it ends. Nothing was
+/// claimed. Expected, so never logged as a fault.
+@immutable
+final class InviteHeldByCall implements Exception {
+  const InviteHeldByCall();
+
+  @override
+  String toString() => 'InviteHeldByCall';
+}
+
 /// Shown on the sign-in screen after the server stopped accepting the sign-in.
 const sessionExpiredNotice = ApiUnauthorized.expiredMessage;
 
@@ -583,11 +593,7 @@ class AppGateNotifier extends Notifier<AppGate> {
     if (user == null) {
       if (_uid == null) return; // our own sign-out, or nobody was in
       _log.warn('Firebase ended the sign-in');
-      if (_callActive) {
-        _deferSignOut(sessionExpiredNotice);
-      } else {
-        unawaited(_signOutNow(notice: sessionExpiredNotice));
-      }
+      unawaited(_signOutNow(notice: sessionExpiredNotice));
       return;
     }
     if (user.uid == _uid) return;
@@ -706,13 +712,7 @@ class AppGateNotifier extends Notifier<AppGate> {
   /// Signs out of Firebase and Google and forgets the account choice. While a
   /// call or wrap-up is on screen, or a soft-phone outcome is owed, it waits
   /// for that to end.
-  Future<void> signOut({String? notice}) async {
-    if (_callActive) {
-      _deferSignOut(notice);
-      return;
-    }
-    await _signOutNow(notice: notice);
-  }
+  Future<void> signOut({String? notice}) => _signOutNow(notice: notice);
 
   /// The hook for a 401 seen anywhere (after the API client's own forced
   /// token refresh): the session is over. [error] (its `code`) chooses the
@@ -780,9 +780,14 @@ class AppGateNotifier extends Notifier<AppGate> {
 
   /// [replaced]: Firebase already holds the person who takes over ([_provePhone]), so it is not
   /// signed out and the invitation keeps its credential. False when nobody was signed out: a call
-  /// holds it, or another sign-out is on its way.
+  /// holds it ([signOutDeferred]), or another sign-out is on its way.
   Future<bool> _signOutNow({String? notice, bool replaced = false}) async {
     if (!ref.mounted || _signingOut) return false;
+    // The server refuses the leave only for a live call; a wrap-up or an owed outcome would lapse.
+    if (_callActive) {
+      _deferSignOut(notice);
+      return false;
+    }
     _signingOut = true;
     try {
       _deferredSignOut = null;
@@ -861,7 +866,8 @@ class AppGateNotifier extends Notifier<AppGate> {
   /// Gets a Firebase credential for an invite WITHOUT creating a session from
   /// it. Signs out whoever was signed in first (for a mobile number, once it
   /// is proved): accepting an invitation is signing in as the invited person.
-  /// Throws [AuthFailure].
+  /// Throws [AuthFailure], and [InviteHeldByCall] when a call keeps the old session: that one is
+  /// signed out when the call ends.
   Future<AuthUser> establishInviteCredential(InviteCredentialRequest request) => switch (request) {
         InviteViaGoogle() => _establish(_auth.signInWithGoogle),
         InviteCreatePassword(:final email, :final password) =>
@@ -871,7 +877,10 @@ class AppGateNotifier extends Notifier<AppGate> {
       };
 
   Future<AuthUser> _establish(Future<AuthUser> Function() signIn) async {
-    if (_uid != null && !_holdingInvite) await _signOutNow();
+    if (_uid != null) {
+      await _signOutNow();
+      if (signOutDeferred) throw const InviteHeldByCall();
+    }
     final hadCredential = _holdingInvite;
     _holdingInvite = true;
     try {
@@ -902,11 +911,15 @@ class AppGateNotifier extends Notifier<AppGate> {
       }
       rethrow;
     }
+    unawaited(_store.clearPhoneCode());
     // A start-up still retrying for the old person must not pick up the new one.
     _retryTimer?.cancel();
     // A call went live before the station could be left: the old session stays until it ends, then
     // both are signed out. The invitation is still open.
-    if (_uid != null && !await _signOutNow(replaced: true)) throw StateError('A call holds the old sign-in.');
+    if (_uid != null && !await _signOutNow(replaced: true)) {
+      if (signOutDeferred) throw const InviteHeldByCall();
+      throw StateError('Another sign-out is on its way.');
+    }
     _holdingInvite = true;
     return user;
   }
@@ -927,12 +940,13 @@ class AppGateNotifier extends Notifier<AppGate> {
   /// in ([signedInNumber]), with a fresh token, minted now: the agent may have
   /// paused on a confirmation for a long time. Then signs in on the session it
   /// answers, preferring the invited workspace.
-  /// Throws [InviteClaimRefused] or [ApiError]; the credential stays held.
+  /// Throws [InviteClaimRefused] or [ApiError], and the credential stays held; or
+  /// [InviteHeldByCall], and whoever is signed in stays so.
   Future<void> claimInvite(String token, {AgencyInvite? invite}) async {
     // Already signed in: the claim moves them to the invited account, so a soft phone open in the
     // old one is closed first.
-    if (!_holdingInvite && ref.read(stationSignalsProvider).onDuty && !await _leaveStation()) {
-      throw StateError('A call holds the station.');
+    if (!_holdingInvite && ref.read(stationSignalsProvider).onDuty && (_callActive || !await _leaveStation())) {
+      throw const InviteHeldByCall();
     }
     final user = _auth.currentUser;
     final idToken = await _auth.idToken(forceRefresh: true);

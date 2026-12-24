@@ -279,6 +279,9 @@ class InviteController extends Notifier<InviteState> {
       final user = await _establish(InviteViaPhone(proof));
       if (user == null) return null;
       return await _claimWithPhone(invite, provedNumber: user.phoneNumber);
+    } on InviteHeldByCall {
+      // The code is used up, and whoever is signed in is signed out when the call ends.
+      return PhoneCopy.finishCallFirst;
     } finally {
       if (ref.mounted) state = state.copyWith(busy: InviteBusy.none);
     }
@@ -446,6 +449,8 @@ class InviteController extends Notifier<InviteState> {
         );
       case ApiError():
         state = state.copyWith(busy: InviteBusy.none, error: () => e.userMessage, errorOffersSignIn: false);
+      case InviteHeldByCall():
+        state = state.copyWith(busy: InviteBusy.none, error: () => PhoneCopy.finishCallFirst, errorOffersSignIn: false);
       default:
         _log.error('Invite step failed', const {}, e);
         state = state.copyWith(busy: InviteBusy.none, error: () => 'That did not work. Try again.', errorOffersSignIn: false);
