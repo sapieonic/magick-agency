@@ -156,6 +156,36 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
     expect(rows[0].payload).toEqual({});
   });
 
+  it('conditions on numbers and on text that looks like one, as the rule screen saves them and Postgres holds them (MV161, MV173)', async () => {
+    const column = (field: string, op: string, value: string) => ({ fact: 'contact_field', field, op, value });
+    const call = (fact: string, op: string, value: number) => ({ fact, op, value });
+    const cases: Array<[string, object, boolean]> = [
+      ['try_eq', call('attempt_number', 'eq', 10), true], ['try_neq', call('attempt_number', 'neq', 10), false],
+      ['try_gte', call('attempt_number', 'gte', 9), true], ['try_lte', call('attempt_number', 'lte', 9), false],
+      ['talk_eq', call('talk_seconds', 'eq', 100), true], ['talk_neq', call('talk_seconds', 'neq', 100), false],
+      ['talk_gte', call('talk_seconds', 'gte', 20), true], ['talk_lte', call('talk_seconds', 'lte', 20), false],
+      ['promise_eq', call('promise_amount', 'eq', 125000), true], ['promise_eq_not', call('promise_amount', 'eq', 125000.5), false],
+      ['promise_gte', call('promise_amount', 'gte', 9000), true], ['promise_lte', call('promise_amount', 'lte', 9000), false],
+      ['due_eq', column('due', 'eq', '125000'), true], ['due_neq', column('due', 'neq', '1,25,000'), false],
+      ['due_gte', column('due', 'gte', '9000'), true], ['due_lte', column('due', 'lte', '9000'), false],
+      ['ref_eq', column('ref', 'eq', '7'), false], ['ref_same', column('ref', 'eq', '007'), true],
+      ['ref_neq', column('ref', 'neq', '7'), true], ['ref_gte', column('ref', 'gte', '1'), false], ['ref_lte', column('ref', 'lte', '9'), false],
+      ['account_eq', column('account', 'eq', '1234567890123457'), false], ['account_same', column('account', 'eq', '1234567890123456'), true],
+      ['account_neq', column('account', 'neq', '1234567890123457'), true], ['account_gte', column('account', 'gte', '1'), false],
+      ['phone_eq', column('phone', 'eq', '919800000001'), false], ['phone_same', column('phone', 'eq', '+919800000001'), true],
+    ];
+    // A campaign holds 20 rules: the facts of the call, then the columns.
+    for (const some of [cases.slice(0, 12), cases.slice(12)]) {
+      await truncateAll();
+      const w = await world(some.map(([id, condition]) => rule({ id, conditions: [condition] as AgencyAutomationRule['conditions'] })), {
+        attempt_number: 10, talk_seconds: 100, promise_date: '2026-11-25', promise_amount: '125000',
+      });
+      await q(`UPDATE agency_contacts SET context = $1`, [JSON.stringify({ name: 'Ravi', due: '₹1,25,000', ref: '007', account: '1234567890123456', phone: '+919800000001' })]);
+      await enqueueRunsForAttempt(w.attemptId);
+      expect((await runs()).map((r) => r.rule_id).sort()).toEqual(some.filter(([, , fires]) => fires).map(([id]) => id).sort());
+    }
+  });
+
   it('fires on the automatic no_disposition close (decision 5) and on an unanswered call', async () => {
     const lapsed = await world([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] } })],
       { disposition_code: 'no_disposition' });

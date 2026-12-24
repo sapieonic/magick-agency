@@ -150,7 +150,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * A number read from a number or text: an amount as a roster writes it (`₹1,25,000`, `1,25,000`,
+ * A number read from a rule's own value, or the call's promised amount, as a number or text: an amount as a roster writes it (`₹1,25,000`, `1,25,000`,
  * `125000.50`, Indian or western grouping, the domain's `parseMoneyFact`, MV25), else plain number
  * text (`-5`, `10.375`), else null. Blank text is not 0.
  */
@@ -163,6 +163,21 @@ function numberOf(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** The most digits a number holds exactly; a longer run of them is an account or a card number. */
+const AMOUNT_DIGITS = 15;
+
+/**
+ * The amount a roster value reads as (MV173), or null: it is text. Text that only looks like a
+ * number is text: a leading zero (`007`), a plus sign (`+919800000001`), an exponent, more digits
+ * than a number holds exactly. `₹1,25,000`, `125000.50` and `-5` are amounts.
+ */
+function amountOf(text: string): number | null {
+  if (/^\D*0[ ,]?\d/.test(text) || text.replace(/\D/g, '').length > AMOUNT_DIGITS) return null;
+  const money = parseMoneyFact(text);
+  if (money !== null) return Number(money);
+  return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : null;
+}
+
 /** A roster value as trimmed text: a string or a finite number; anything else (an object, null) is none. */
 function textOf(value: unknown): string | null {
   if (typeof value === 'string') return value.trim();
@@ -172,15 +187,15 @@ function textOf(value: unknown): string | null {
 }
 
 /**
- * Whether a roster value and a condition's value are the same: the same trimmed text, or, when the
- * condition's value is a number (or plain number text), the same amount (`₹1,25,000` eq `125000`).
+ * Whether a roster value and a condition's value are the same: the same trimmed text, or the same
+ * amount when both read as one ({@link amountOf}: `₹1,25,000` eq `125000`, either way round).
  */
-function sameValue(text: string, value: string | number): boolean {
-  if (text === String(value).trim()) return true;
-  const wanted = typeof value === 'number' ? value : /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : null;
+function sameValue(text: string, value: unknown): boolean {
+  const wanted = textOf(value);
   if (wanted === null) return false;
-  const actual = numberOf(text);
-  return actual !== null && actual === wanted;
+  if (text === wanted) return true;
+  const amount = amountOf(text);
+  return amount !== null && amount === amountOf(wanted);
 }
 
 const UNANSWERED: ReadonlySet<string> = new Set(AGENCY_AUTO_DISPOSITION_OUTCOMES);
@@ -241,9 +256,9 @@ function outcomeConditionHolds(fact: string, op: string, value: unknown, call: A
 
 /**
  * What condition `condition` says of `call` (MV25). A number fact compares as a number; a contact
- * field as trimmed text (`eq`, `neq`, `in`; case kept; `eq` and `neq` also as an amount when the
- * condition's value is a number), as a number (`gte`, `lte`: both sides must read as numbers, an
- * Indian-formatted amount included, else false), or `exists` (a non-blank value). A contact field that is absent is
+ * field as trimmed text (`eq`, `neq`, `in`; case kept), or as an amount when both sides read as one
+ * (MV173), as an amount (`gte`, `lte`: the roster's value must read as one, an Indian-formatted
+ * amount included, else false), or `exists` (a non-blank value). A contact field that is absent is
  * `neq` anything and fails every other op. A malformed condition is false.
  */
 export function conditionHolds(condition: AgencyAutomationCondition, call: AutomationCallFacts): boolean {
@@ -268,10 +283,10 @@ export function conditionHolds(condition: AgencyAutomationCondition, call: Autom
     case 'exists': return text !== null && text !== '';
     case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && sameValue(text, value);
     case 'neq': return (typeof value === 'string' || typeof value === 'number') && (text === null || !sameValue(text, value));
-    case 'in': return text !== null && Array.isArray(value) && value.some((v) => String(v).trim() === text);
+    case 'in': return text !== null && Array.isArray(value) && value.some((v) => sameValue(text, v));
     case 'gte':
     case 'lte': {
-      const a = numberOf(text);
+      const a = text === null ? null : amountOf(text);
       const b = numberOf(value);
       if (a === null || b === null) return false;
       return op === 'gte' ? a >= b : a <= b;

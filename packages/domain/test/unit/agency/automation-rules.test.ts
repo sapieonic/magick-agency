@@ -208,6 +208,36 @@ describe('conditionHolds: contact fields (MV25)', () => {
     expect(conditionHolds(cond({ field: 'amount', op, value }), call)).toBe(holds);
   });
 
+  // What the rule screen saves for a column is the text typed; a list or a number comes from the API.
+  const on = (value: unknown) => ({ ...CALL, contact: { ref: value } });
+  const says = (roster: unknown, op: AgencyAutomationCondition['op'], value: unknown) =>
+    conditionHolds({ fact: 'contact_field', field: 'ref', op, value } as AgencyAutomationCondition, on(roster));
+
+  it.each([
+    ['a leading zero', '007', '7'], ['a leading zero in the rule', '7', '007'], ['zeros of another length', '007', '07'],
+    ['a plus sign', '+919800000001', '919800000001'], ['16 digits, the last one different', '1234567890123456', '1234567890123457'],
+    ['20 digits', '12345678901234567890', '12345678901234567891'], ['an exponent', '1e3', '1000'], ['hex', '0x10', '16'],
+    ['a zero-padded amount', '₹0,500', '500'],
+  ])('text that only looks like a number is text: %s, %s and %s (MV173)', (_what, roster, value) => {
+    expect(says(roster, 'eq', value)).toBe(false);
+    expect(says(roster, 'neq', value)).toBe(true);
+    expect(says(roster, 'in', [value])).toBe(false);
+    expect(says(roster, 'eq', ` ${roster} `)).toBe(true);
+    expect(says(roster, 'neq', roster)).toBe(false);
+    expect(says(roster, 'in', [roster])).toBe(true);
+  });
+
+  it.each(['007', '+919800000001', '1234567890123456', '1e3', '0x10'])('%s is not at least or at most anything (MV173)', (roster) => {
+    for (const value of [0, '1', 1e20]) expect([says(roster, 'gte', value), says(roster, 'lte', value)]).toEqual([false, false]);
+  });
+
+  it.each([
+    ['125000', '1,25,000'], ['1,25,000', '125000'], ['₹1,25,000', '125,000'], ['125000.00', '1,25,000'], [125000, '1,25,000'], ['1,25,000', 125000],
+    ['0', '0.00'], ['0.5', '0.50'], ['-5', '-5.0'], ['999999999999999', '99,99,99,99,99,99,999'],
+  ])('two amounts are the same however either is written: %j and %j (MV173)', (roster, value) => {
+    expect([says(roster, 'eq', value), says(roster, 'neq', value), says(roster, 'in', ['x', value])]).toEqual([true, false, true]);
+  });
+
   it('eq on text never reads as an amount when the condition\'s value is not a number', () => {
     const call = { ...CALL, contact: { ...CALL.contact, plan: '1,000' } };
     expect(conditionHolds(cond({ field: 'plan', op: 'eq', value: '1,000' }), call)).toBe(true);
@@ -640,6 +670,17 @@ describe('conditions on what the call ended with (MV161)', () => {
       expect(holds({ fact: 'outcome_code', op: 'eq', value: code }, busy), code).toBe(true);
       expect(holds({ fact: 'outcome_code', op: 'neq', value: code }, busy), code).toBe(false);
     }
+  });
+
+  it('promise_amount to the paisa, on the column\'s text (NUMERIC(14,2)) against the number the rule screen saves', () => {
+    const promised = (promise_amount: string) => ({ promise_amount });
+    expect(holds({ fact: 'promise_amount', op: 'eq', value: 125000.5 }, promised('125000.50'))).toBe(true);
+    expect(holds({ fact: 'promise_amount', op: 'eq', value: 125000.5 }, promised('125000.51'))).toBe(false);
+    expect(holds({ fact: 'promise_amount', op: 'lte', value: 125000.5 }, promised('125000.51'))).toBe(false);
+    // As numbers, never as text: "9000.00" is after "125000.00" as text.
+    expect(holds({ fact: 'promise_amount', op: 'gte', value: 125000 }, promised('9000.00'))).toBe(false);
+    expect(holds({ fact: 'promise_amount', op: 'gte', value: 999999999999.98 }, promised('999999999999.99'))).toBe(true);
+    expect(holds({ fact: 'promise_amount', op: 'eq', value: 999999999999.98 }, promised('999999999999.99'))).toBe(false);
   });
 
   it('promise_amount as a number, false with no promise; callback_booked yes or no', () => {
