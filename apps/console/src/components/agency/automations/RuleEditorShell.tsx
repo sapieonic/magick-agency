@@ -25,13 +25,14 @@ export function useRuleFieldErrors(
   server: Readonly<Record<string, string>>,
   index: number,
   variableKeys: readonly string[],
+  shown: { conditions?: number; frequency?: boolean } = {},
 ): { keys: ReturnType<typeof ruleFieldKeys>; merged: Record<string, string>; errors: FieldErrors; invalid: (field: string) => true | undefined } {
   const keys = ruleFieldKeys(index);
-  const names = variableKeys.join('\u0000');
+  const names = `${shown.conditions ?? 0}\u0000${shown.frequency ?? false}\u0000${variableKeys.join('\u0000')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const merged = useMemo(() => ruleFieldMessages({ ...live, ...server }, index, variableKeys), [live, server, index, names]);
+  const merged = useMemo(() => ruleFieldMessages({ ...live, ...server }, index, variableKeys, shown), [live, server, index, names]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const fromServer = useMemo(() => ruleFieldMessages(server, index, variableKeys), [server, index, names]);
+  const fromServer = useMemo(() => ruleFieldMessages(server, index, variableKeys, shown), [server, index, names]);
   const quiet = useMemo(() => new Set(Object.keys(merged).filter((f) => !(f in fromServer))), [merged, fromServer]);
   const errors = useConfigFieldErrors(merged, quiet);
   const invalid = (field: string) => (errors.message(field) !== null ? true : undefined);
@@ -67,10 +68,11 @@ export function ReadState({ read, loading, what }: {
 /**
  * One rule's frame: the fieldset and its legend, the rule's and its trigger's findings, on/off
  * (`enabledLabel`) and the name in the Automations log, the editor's own controls (`children`),
- * the conditions it keeps (set outside this screen), and Remove (`removeLabel`).
+ * the conditions it keeps (set outside this screen), and Remove (`removeLabel`). An "After each
+ * call" rule (`ownRow`) has its on/off on its row and its conditions among its own controls (MV176).
  */
 export function RuleEditorShell({
-  rule, index, idBase, legend, testId, enabledLabel, removeLabel, merged, errors, keys, invalid, onChange, onRemove, children,
+  rule, index, idBase, legend, testId, enabledLabel, removeLabel, merged, errors, keys, invalid, onChange, onRemove, children, ownRow = false,
 }: {
   rule: AgencyAutomationRule;
   index: number;
@@ -86,24 +88,27 @@ export function RuleEditorShell({
   onChange: (rule: AgencyAutomationRule) => void;
   onRemove: () => void;
   children: ReactNode;
+  ownRow?: boolean;
 }) {
-  const conditions = rule.conditions?.length ?? 0;
+  const conditions = ownRow ? 0 : rule.conditions?.length ?? 0;
   return (
     <fieldset className={styles.rule} data-invalid={Object.keys(merged).length > 0 || undefined} data-testid={testId}>
       <legend className={styles.legend}>{legend}</legend>
       {errors.render(keys.rule)}
       {errors.render(keys.trigger)}
       <div className={styles.row}>
-        <label className={styles.check}>
-          <input
-            type="checkbox"
-            checked={rule.enabled}
-            onChange={(e) => onChange({ ...rule, enabled: e.target.checked })}
-            aria-describedby={errors.describedBy(keys.enabled)}
-            data-testid={`rule-enabled-${index}`}
-          />
-          {enabledLabel}
-        </label>
+        {ownRow ? null : (
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={rule.enabled}
+              onChange={(e) => onChange({ ...rule, enabled: e.target.checked })}
+              aria-describedby={errors.describedBy(keys.enabled)}
+              data-testid={`rule-enabled-${index}`}
+            />
+            {enabledLabel}
+          </label>
+        )}
         <div className={styles.field}>
           <label htmlFor={`${idBase}-name`}>Name in the Automations log</label>
           <input

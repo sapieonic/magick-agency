@@ -5,12 +5,14 @@ import { useAutomationEditorContext } from './AutomationEditorContext';
 import { GateLine, OtherAutomationRules } from './OutcomeWhatsAppRules';
 import { OutcomeRulesList } from './OutcomeRulesList';
 import { UnansweredWhatsAppRules } from './UnansweredWhatsAppRules';
+import { AfterEachCallRules } from './AfterEachCallRules';
 import { CampaignAutomationRules } from './CampaignAutomationRules';
 import { firstOfCode, onlyRuleErrors, rulesFor } from '../../../utils/integrations/automationRuleForm';
 import styles from './AutomationRules.module.css';
 
 /**
- * An account template's Automations section (MV34, CT24): the same editor as campaign pages, one
+ * An account template's Automations section (MV34, CT24): the same editor as campaign pages, "After
+ * each call" (MV176), then one
  * "Then send WhatsApp" per outcome of the template's buttons (its own, or the ones it follows),
  * then the unanswered outcomes, then the campaign's own changes (paused, stopped, completed: "Then
  * run automation" only, MV145; in the template they sit in this one section, which a template sets
@@ -38,9 +40,10 @@ export function TemplateAutomationsSection({ dispositions, rules, onRulesChange,
   return (
     <div className={styles.block} data-testid="template-automations">
       <p className={styles.note}>
-        A WhatsApp message to the customer or a MagickVoice automation after the outcomes below, and automations when the campaign changes. Every campaign made from this template starts with them.
+        MagickVoice automations after each call, a WhatsApp message to the customer or an automation after the outcomes below, and automations when the campaign changes. Every campaign made from this template starts with them.
       </p>
       {ready ? null : <GateLine gate={ctx.gate} />}
+      <AfterEachCallRules rules={rules} onRulesChange={onRulesChange} dispositions={dispositions} live={live} server={server} gateLine={false} />
       <OutcomeRulesList
         items={shown.map((entry) => ({
           key: entry.code, label: entry.label.trim() || entry.code, target: { kind: 'code', code: entry.code }, testId: `template-whatsapp-${entry.code}`,

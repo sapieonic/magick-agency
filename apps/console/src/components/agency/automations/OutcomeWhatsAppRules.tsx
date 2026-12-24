@@ -74,6 +74,9 @@ export function OutcomeWhatsAppRules({
 
   if (!ctx || !automationRulesListed(ctx)) return null;
   const mine = rulesFor(rules, target);
+  // WhatsApp follows one outcome only: a campaign's own change has no customer (MV26), and any
+  // finished call has a list of its own (`AfterEachCallRules`).
+  const outcome = target.kind === 'code' || target.kind === 'unanswered' ? target : null;
   const campaign = target.kind === 'campaign';
   const phrase = campaign ? what : `after ${what}`;
   const name = campaign ? `Automations ${what}` : `WhatsApp and automations after ${what}`;
@@ -122,10 +125,10 @@ export function OutcomeWhatsAppRules({
           : <WhatsAppRuleEditor key={rule.id} {...common} what={what} />;
       })}
       <div className={styles.addRow}>
-        {!campaign ? (
+        {outcome ? (
           <AddRuleButton
             buttonRef={addRef} disabled={full} label={`Then send WhatsApp after ${what}`} describedBy={fullId}
-            onAdd={() => add(newWhatsappRule(target, what))} testId={testId ? `${testId}-add` : undefined}
+            onAdd={() => add(newWhatsappRule(outcome, what))} testId={testId ? `${testId}-add` : undefined}
             icon={<MessageCircle size={14} aria-hidden="true" />} text="Then send WhatsApp"
           />
         ) : null}
@@ -173,9 +176,9 @@ function AddRuleButton({ buttonRef, disabled, label, describedBy, onAdd, testId,
 }
 
 /** The line shown in the editor's place without a usable link (MV94); `purpose` words what a link is for. */
-export function GateLine({ gate, purpose = 'whatsapp' }: { gate: AutomationGate; purpose?: 'whatsapp' | 'automation' }) {
-  const lead = purpose === 'automation'
-    ? 'To start a MagickVoice automation when the campaign changes,'
+export function GateLine({ gate, purpose = 'whatsapp' }: { gate: AutomationGate; purpose?: 'whatsapp' | 'automation' | 'each_call' }) {
+  const lead = purpose === 'automation' ? 'To start a MagickVoice automation when the campaign changes,'
+    : purpose === 'each_call' ? 'To run a MagickVoice automation after each call,'
     : 'To send a WhatsApp message or start an automation after an outcome,';
   if (gate.state === 'unknown') {
     return (

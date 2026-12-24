@@ -23,7 +23,7 @@ export const AUTOMATION_RUNS_COPY = {
   ruleFilter: 'Rule',
   allRules: 'Every rule',
   flagOff: 'Automations are switched off for this account. Nothing new is sent; what was sent before is listed here.',
-  columns: { when: 'When', status: 'Status', rule: 'Rule', contact: 'Customer', action: 'What it does', reason: 'Why' },
+  columns: { when: 'When', status: 'Status', rule: 'Rule', contact: 'Customer', action: 'What it does', reason: 'Result' },
   campaignSubject: 'The campaign',
   callGone: 'Call no longer kept',
   noName: 'No name',
@@ -254,9 +254,25 @@ function nextTryAt(run: Pick<AgencyAutomationRunRow, 'status' | 'tries' | 'next_
  * will be tried again at 20 Nov, 3:00 PM.", on the reader's clock as the log's other times; a
  * pending run's `next_attempt_at`, its first try included). A reason with no words reads as the
  * generic line. None for a run that went, or one with no reason. A reason whose words name a
- * message is said in an automation's words on a `run_automation` run.
+ * message is said in an automation's words on a `run_automation` run. None where the server's own
+ * line for the customer (`automationRunResultLine`, MV169) says what happened.
  */
-export function automationRunReasonLine(run: Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at' | 'action_kind'>): string | null {
+export function automationRunReasonLine(run: ReasonRow): string | null {
+  return automationRunResultLine(run) !== null && !RETRYING.has(run.status) ? null : reasonLine(run);
+}
+
+type ReasonRow = Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at' | 'action_kind'> & Partial<Pick<AgencyAutomationRunRow, 'automation'>>;
+
+/**
+ * What an automation did for this customer, in the server's own words (MV169): "WhatsApp and email
+ * sent", "1 of 2 sent. Email not sent: no email address for this contact.". Shown as it is. Null on
+ * a message's run, one not started, and from an older server.
+ */
+export function automationRunResultLine(run: Partial<Pick<AgencyAutomationRunRow, 'automation'>>): string | null {
+  return run.automation?.line?.trim() || null;
+}
+
+function reasonLine(run: ReasonRow): string | null {
   if (!run.reason) return null;
   const words = reasonWords(run.reason, run.action_kind);
   // A sent run says one thing only: that its delivery checks stopped (MV73).

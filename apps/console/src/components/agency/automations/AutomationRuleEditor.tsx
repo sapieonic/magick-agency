@@ -1,10 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { AlertTriangle, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule, type AgencyAutomationVariableSource } from '@magick-agency/contracts/agency';
-import type { AgencyIntegrationAutomation } from '../../../types/integrations';
-import { getIntegrationAutomation, integrationReadMessage } from '../../../api/integrations';
-import { useTenant } from '../../../contexts/TenantContext';
-import { errorCode } from '../../../utils/agencyErrors';
+import { isCallTrigger } from '@magick-agency/domain/automation-rules';
+import type { AgencyDispositionEntry } from '../../../types/agency-campaign';
+import {
+  detailRows,
+  isAgencyCallAutomation,
+  missingColumnWarning,
+  ruleDrift,
+  unknownDetailWarning,
+  withDetails,
+} from '../../../utils/integrations/automationDetails';
 import {
   automationAction,
   automationVariableNameProblem,
@@ -21,6 +27,11 @@ import {
   withoutVariable,
 } from '../../../utils/integrations/automationRuleForm';
 import { useAutomationEditorContext } from './AutomationEditorContext';
+import { AutomationDetailsEditor } from './AutomationDetailsEditor';
+import { AutomationSummaryView, problemWords } from './AutomationSummaryView';
+import { HowOftenField } from './HowOftenField';
+import { RuleConditionsEditor } from './RuleConditionsEditor';
+import { useAutomationDetail } from './useAutomationDetail';
 import { ReadState, RuleEditorShell, useAutoFocusOnce, useRuleFieldErrors } from './RuleEditorShell';
 import styles from './AutomationRules.module.css';
 
@@ -42,25 +53,11 @@ export interface AutomationRuleEditorProps {
   /** Put focus on the first control as it opens (a rule just added). */
   autoFocus?: boolean;
   onAutoFocused?: () => void;
-}
-
-/** One automation a rule names, read alone when the cut list does not show it (MV140). */
-function useAutomationLookup(id: string, wanted: boolean): { automation: AgencyIntegrationAutomation | null; missing: boolean; message: string | null } {
-  const { tenantId, accountId } = useTenant();
-  const [state, setState] = useState<{ id: string; automation: AgencyIntegrationAutomation | null; missing: boolean; message: string | null } | null>(null);
-  useEffect(() => {
-    if (!wanted || id === '') return;
-    let live = true;
-    getIntegrationAutomation(id, tenantId ?? undefined, accountId ?? undefined)
-      .then((res) => { if (live) setState({ id, automation: res.automation, missing: false, message: null }); })
-      .catch((err: unknown) => {
-        if (!live) return;
-        setState({ id, automation: null, missing: errorCode(err) === 'integration_automation_not_found', message: integrationReadMessage(err) });
-      });
-    return () => { live = false; };
-  }, [id, wanted, tenantId, accountId]);
-  if (!wanted || state === null || state.id !== id) return { automation: null, missing: false, message: null };
-  return state;
+  /**
+   * An "After each call" rule (MV176): "When" and "Only if" lead, with these buttons to choose an
+   * outcome from; its on/off is on its row.
+   */
+  afterEachCall?: { dispositions: readonly AgencyDispositionEntry[] };
 }
 
 /**
@@ -72,8 +69,14 @@ function useAutomationLookup(id: string, wanted: boolean): { automation: AgencyI
  * name, what it did and why it paused; or fixed text). Writes the existing model (MV26); the rule's
  * id, name, trigger and any conditions are kept on every edit (MV88). Native, labelled controls, each
  * finding tied to its control.
+ *
+ * Under the picker, what the automation does and whether it can run now (MV167, MV179). Where it says
+ * which details it reads, "This campaign’s details" asks only for the ones Agency cannot fill
+ * (MV178); where it does not (an older MagickVoice), the values are named as before. A rule is
+ * brought in step with its automation when the person picks one or presses "Update the rule", never
+ * by being opened: one nobody edits saves as it was.
  */
-export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, live, server, autoFocus = false, onAutoFocused }: AutomationRuleEditorProps) {
+export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, live, server, autoFocus = false, onAutoFocused, afterEachCall }: AutomationRuleEditorProps) {
   const ctx = useAutomationEditorContext();
   useEffect(() => { ctx?.loadAutomations(); }, [ctx]);
   const idBase = useId();
@@ -90,29 +93,60 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const list = read?.data?.automations ?? [];
   const catalogue = read?.data?.variables ?? [];
   const listed = list.find((a) => a.id === action.automation_id);
-  const lookup = useAutomationLookup(action.automation_id, read?.status === 'ready' && read.truncated && !listed);
-  const current = listed ?? lookup.automation ?? undefined;
+  const unreadable = listed?.unselectable_reason === 'invalid_id';
+  const detail = useAutomationDetail(action.automation_id, !unreadable && (listed !== undefined || read?.data?.truncated === true));
+  const current = listed ?? detail.automation ?? undefined;
   const trigger = rule.trigger.kind;
   const campaignTrigger = isCampaignTriggerKind(trigger);
   const offered = catalogueFor(catalogue, trigger);
   const variableKeys = Object.keys(action.variables);
 
-  const { keys, merged, errors, invalid } = useRuleFieldErrors(live, server, index, variableKeys);
+  const repeats = isCallTrigger(trigger);
+  const fields = useRuleFieldErrors(live, server, index, variableKeys, {
+    conditions: afterEachCall ? rule.conditions?.length ?? 0 : 0,
+    frequency: repeats,
+  });
+  const { keys, merged, errors, invalid } = fields;
 
   const set = (next: AgencyAutomationRule) => onChange(next);
+  const from = { columns: ctx?.columns ?? null, nameColumn: ctx?.nameColumn ?? null };
+
+  // ── What it does, and what it needs ────────────────────────────────────────
+  const summary = detail.automation?.summary;
+  const inputs = summary?.inputs ?? null;
+  const described = detail.automation ?? undefined;
+  const strict = isAgencyCallAutomation(described);
+  const rows = inputs === null ? null : detailRows(inputs, action.variables, trigger, from);
+  const drift = described ? ruleDrift(action.variables, trigger, described, inputs).map(problemWords) : [];
+  const lines = summary?.lines ?? [];
+  const warnings = [
+    ...drift,
+    ...(rows?.columns ?? []).filter((row) => row.source === undefined).map((row) => missingColumnWarning(row.input, lines, strict)),
+    ...(rows?.unknown ?? []).map((input) => unknownDetailWarning(input, trigger, lines, strict)),
+  ];
+  /** The automation just picked here, until what it needs is read: only then is the map filled (MV178). */
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => {
+    if (picked === null || detail.status !== 'ready' || described?.id !== picked) return;
+    setPicked(null);
+    if (picked === action.automation_id && inputs !== null) onChange(withDetails(rule, action, described, inputs, from));
+    // Once, as the answer for the automation picked arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picked, detail.status, described]);
   const setVariable = (key: string, source: AgencyAutomationVariableSource) =>
     set(withAutomationAction(rule, { variables: { ...action.variables, [key]: source } }));
 
   // ── The automation ─────────────────────────────────────────────────────────
   const automationId = `${idBase}-automation`;
   const whyId = `${automationId}-why`;
-  const notFound = action.automation_id !== '' && !current && read?.status === 'ready' && (!read.truncated || lookup.missing);
+  const notFound = action.automation_id !== '' && read?.status === 'ready' && ((!current && !read.truncated) || (!listed && detail.missing));
   const listens = current?.event_names ?? null;
   const notListening = current !== undefined && listens !== null && listens.length > 0 && !listens.includes(trigger);
   const missingId = `${automationId}-missing`;
   const eventsId = `${automationId}-events`;
   const lookupId = `${automationId}-lookup`;
-  const lookupNote = lookup.message && !lookup.missing ? lookup.message : null;
+  // Read alone because the list is cut short, and refused: its name is not known either.
+  const lookupNote = !listed && detail.message && !detail.missing ? detail.message : null;
   const pickerDescribedBy = [
     errors.describedBy(keys.automation),
     current && !current.selectable ? whyId : null,
@@ -122,15 +156,17 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   ].filter(Boolean).join(' ') || undefined;
   const automationField = (
     <div className={styles.field}>
-      <label htmlFor={automationId}>MagickVoice automation to start</label>
+      <label htmlFor={automationId}>{afterEachCall ? 'Then run' : 'MagickVoice automation to start'}</label>
       <select
         id={automationId}
         ref={firstRef}
         value={action.automation_id}
         onChange={(e) => {
           const picked = list.find((a) => a.id === e.target.value);
-          if (picked) set(withAutomation(rule, picked));
-          else if (e.target.value === '') set(withAutomationAction(rule, { automation_id: '' }));
+          if (picked) {
+            setPicked(picked.id);
+            set(withAutomation(rule, picked, from));
+          } else if (e.target.value === '') set(withAutomationAction(rule, { automation_id: '' }));
         }}
         aria-invalid={invalid(keys.automation)}
         aria-describedby={pickerDescribedBy}
@@ -157,6 +193,29 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
           The MagickVoice account has no automation that starts on an event from this app yet. Make one in MagickVoice, then come back.
         </p>
       ) : null}
+      {list.some((a) => a.unselectable_reason === 'paused') && current?.unselectable_reason !== 'paused' ? (
+        <p className={styles.note} data-testid={`rule-automation-greyed-${index}`}>
+          An automation in grey is switched off. {UNSELECTABLE_WORDS.paused}
+        </p>
+      ) : null}
+      <div className={styles.refreshRow}>
+        <button
+          type="button"
+          className="btn-secondary"
+          disabled={read?.status === 'loading' || detail.status === 'loading'}
+          onClick={() => {
+            ctx?.refreshAutomations();
+            detail.refresh();
+          }}
+          data-testid={`rule-automation-refresh-${index}`}
+        >
+          <RefreshCw size={14} aria-hidden="true" /> Refresh
+        </button>
+        {/* Plain help, not a link: nothing here opens MagickVoice (B17). */}
+        <p className={styles.note}>
+          Create in MagickVoice: add an automation there that starts after a Magick Agency call, switch it on, then press Refresh here.
+        </p>
+      </div>
       {current && !current.selectable ? (
         <p className={styles.warn} id={whyId} data-testid={`rule-automation-why-${index}`}>
           <AlertTriangle size={14} aria-hidden="true" />
@@ -188,7 +247,10 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const listId = `${nameId.replace(/[^A-Za-z0-9_-]/g, '')}-list`;
   const nameProblem = automationVariableNameProblem(newName.trim(), action.variables);
   const nameError = nameTried && nameProblem ? nameProblem : null;
-  const suggestions = (current?.variable_keys ?? []).filter((k) => !Object.hasOwn(action.variables, k));
+  /** The names listed as values: all of them, or those that are not already a detail above. */
+  const readNames = new Set((inputs ?? []).map((input) => input.name));
+  const listedNames = rows === null ? variableKeys : strict ? rows.others.filter((key) => readNames.has(key)) : rows.others;
+  const suggestions = (current?.variable_keys ?? []).filter((k) => !Object.hasOwn(action.variables, k) && !readNames.has(k));
   const full = variableKeys.length >= AGENCY_AUTOMATION_LIMITS.variables_per_action;
   useEffect(() => {
     if (focusAfterRemove === null) return;
@@ -206,16 +268,16 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   };
   const variablesBlock = (
     <div className={styles.block}>
-      <p className={styles.blockTitle} id={varsHeading}>Values the automation gets</p>
+      <p className={styles.blockTitle} id={varsHeading}>{rows === null ? 'Values the automation gets' : 'Other values the automation gets'}</p>
       <p className={styles.note}>
         {campaignTrigger
           ? 'Each value has a name the automation reads it by. A campaign’s own change has no customer, so only the campaign’s facts and fixed text can be used.'
           : 'Each value has a name the automation reads it by.'}
       </p>
       {errors.render(`${keys.rule}.action.variables`)}
-      {variableKeys.length > 0 ? (
+      {listedNames.length > 0 ? (
         <ul className={styles.vars} aria-labelledby={varsHeading}>
-          {variableKeys.map((key) => {
+          {listedNames.map((key) => {
             const field = keys.variable(key);
             const source = action.variables[key];
             const choice = choiceOf(source, literalRows.has(key));
@@ -288,8 +350,8 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
                   className="btn-secondary"
                   aria-label={`Remove the value ${key}`}
                   onClick={() => {
-                    const at = variableKeys.indexOf(key);
-                    setFocusAfterRemove({ next: variableKeys[at + 1] ?? null });
+                    const at = listedNames.indexOf(key);
+                    setFocusAfterRemove({ next: listedNames[at + 1] ?? null });
                     set(withAutomationAction(rule, { variables: withoutVariable(action.variables, key) }));
                   }}
                   data-testid={`rule-var-remove-${index}-${key}`}
@@ -301,10 +363,10 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
             );
           })}
         </ul>
-      ) : (
+      ) : rows === null ? (
         <p className={styles.note}>No values yet: the automation gets only the event itself.</p>
-      )}
-      <div className={styles.row}>
+      ) : null}
+      {strict && rows !== null ? null : <div className={styles.row}>
         <div className={styles.field}>
           <label htmlFor={nameId}>Name of a new value</label>
           <input
@@ -342,19 +404,68 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
             <Plus size={14} aria-hidden="true" /> Add value
           </button>
         </div>
-      </div>
+      </div>}
       {full ? <p className={styles.note}>{RULE_COPY.tooManyValues}</p> : null}
     </div>
   );
 
+  const heading = (name: string) => `${idBase}-${name}`;
+  const label = afterEachCall ? 'Rule' : `MagickVoice automation ${what}`;
+  /** What the automation needs is still being read: nothing to ask for yet. */
+  const waiting = strict || isAgencyCallAutomation(current) ? detail.status === 'loading' && summary === undefined : false;
   return (
     <RuleEditorShell
-      rule={rule} index={index} idBase={idBase} legend={`MagickVoice automation ${what}`} testId={`automation-rule-editor-${index}`}
-      enabledLabel="Start this automation" removeLabel="Remove this automation"
-      merged={merged} errors={errors} keys={keys} invalid={invalid} onChange={set} onRemove={onRemove}
+      rule={rule} index={index} idBase={idBase} legend={label} testId={`automation-rule-editor-${index}`}
+      enabledLabel="Start this automation" removeLabel={afterEachCall ? 'Remove this rule' : 'Remove this automation'}
+      merged={merged} errors={errors} keys={keys} invalid={invalid} onChange={set} onRemove={onRemove} ownRow={afterEachCall !== undefined}
     >
+      {afterEachCall ? (
+        <>
+          <div className={styles.block}>
+            <p className={styles.blockTitle}>When</p>
+            <p className={styles.note}>
+              Any call finishes: the agent saved an outcome, the time to save one ran out, or the call was not answered.
+            </p>
+          </div>
+          <RuleConditionsEditor
+            conditions={rule.conditions ?? []}
+            onChange={(conditions) => {
+              const { conditions: _conditions, ...rest } = rule;
+              void _conditions;
+              set(conditions === undefined ? rest : { ...rest, conditions });
+            }}
+            dispositions={afterEachCall.dispositions}
+            columns={from.columns}
+            index={index}
+            idBase={idBase}
+            fields={fields}
+          />
+        </>
+      ) : null}
       {automationField}
-      {variablesBlock}
+      <AutomationSummaryView detail={detail} warnings={warnings} headingId={heading('does')} testId={`rule-summary-${index}`} />
+      {drift.length > 0 && described && inputs ? (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => set(withDetails(rule, action, described, inputs, from))}
+            data-testid={`rule-update-${index}`}
+          >
+            Update the rule
+          </button>
+        </div>
+      ) : null}
+      {rows ? (
+        <AutomationDetailsEditor
+          rows={rows} lines={lines} strict={strict} columns={from.columns} index={index} idBase={idBase} fields={fields}
+          onPick={(name, source) => (source === null
+            ? set(withAutomationAction(rule, { variables: withoutVariable(action.variables, name) }))
+            : setVariable(name, source))}
+        />
+      ) : null}
+      {waiting || (rows && strict && listedNames.length === 0) ? null : variablesBlock}
+      {repeats ? <HowOftenField rule={rule} onChange={set} index={index} idBase={idBase} fields={fields} /> : null}
     </RuleEditorShell>
   );
 }

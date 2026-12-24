@@ -35,6 +35,7 @@ import {
   automationRulesListed,
   useAutomationEditorContext,
 } from '../../../../components/agency/automations/AutomationEditorContext';
+import { AfterEachCallRules } from '../../../../components/agency/automations/AfterEachCallRules';
 import { OtherAutomationRules, OutcomeWhatsAppRules } from '../../../../components/agency/automations/OutcomeWhatsAppRules';
 import { UnansweredWhatsAppRules } from '../../../../components/agency/automations/UnansweredWhatsAppRules';
 import {
@@ -146,6 +147,7 @@ const ROW_FIELD = /^disposition_catalog\[(\d+)\]/;
  *  - **The buttons** (CS3), one row each with its rule as a sentence (`outcomeRule`). Adding,
  *    removing and moving go through `editCatalog`, as in the full editor.
  *  - **What the agent will see** (CS4), drawn by the station's own tiles.
+ *  - **After each call** (CS50): the rules that run a MagickVoice automation when any call finishes.
  *  - **Advanced** (CS13): the full outcome editor and the automatic outcomes for unanswered calls,
  *    on the same config, so every field stays reachable. Open while a finding lives in it.
  *
@@ -263,7 +265,8 @@ export function PurposeButtonsStep({
     const rule = i === null ? undefined : rules[i];
     if (!rule || !isEditableRule(rule, dispositions)) return null;
     const target = targetOf(rule)!;
-    if (target.kind === 'campaign') return null;
+    // An "After each call" rule's is said in its own section, on screen (MV176).
+    if (target.kind === 'campaign' || target.kind === 'finished') return null;
     return target.kind === 'unanswered' ? 'fold' : dispositions.findIndex((d) => d.code === target.code);
   };
 
@@ -496,6 +499,10 @@ export function PurposeButtonsStep({
           </SetupSection>
           <AgentButtonsPreview dispositions={dispositions} />
         </SetupColumns>
+
+        {automations ? (
+          <AfterEachCallRules rules={rules} onRulesChange={setRules} dispositions={dispositions} live={ruleLive} server={ruleServer} />
+        ) : null}
 
         <div ref={foldRef}>
           <AdvancedFold

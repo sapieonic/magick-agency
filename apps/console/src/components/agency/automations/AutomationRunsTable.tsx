@@ -8,6 +8,7 @@ import {
   automationRuleLabel,
   automationRunDetailLine,
   automationRunReasonLine,
+  automationRunResultLine,
   automationRunTone,
   formatRunWhen,
   type AutomationRunTone,
@@ -38,7 +39,8 @@ export function AutomationRunStatusChip({ status, actionKind }: { status: Agency
 
 /**
  * The runs as a table (`docs/integrations.md` §7, MV62): When · Status · Rule · Customer · What it
- * does · Why. A caption names it for a screen reader. `showContact` is off on a call's own page,
+ * does · Result: what an automation did for this customer in the server's words (MV169), else why it
+ * did not go. A caption names it for a screen reader. `showContact` is off on a call's own page,
  * which already names its customer.
  */
 export function AutomationRunsTable({
@@ -68,7 +70,9 @@ export function AutomationRunsTable({
         <tbody>
           {runs.map((run) => {
             const reason = automationRunReasonLine(run);
-            const detail = automationRunDetailLine(run);
+            const result = automationRunResultLine(run);
+            // The server's line says it all: its fixed line about the reason would say it twice.
+            const detail = result === null ? automationRunDetailLine(run) : null;
             return (
               <tr key={run.id} data-testid="automation-run-row">
                 <td className={styles.when}>
@@ -82,7 +86,9 @@ export function AutomationRunsTable({
                 {showContact && <td><RunSubject run={run} /></td>}
                 <td>{automationActionLine(run)}</td>
                 <td className={styles.reason}>
-                  {reason ?? <span className={styles.muted}>—</span>}
+                  {result && <span className={styles.primary} data-testid="automation-run-line">{result}</span>}
+                  {result && reason ? ' ' : null}
+                  {reason ?? (result ? null : <span className={styles.muted}>—</span>)}
                   {detail && <span className={styles.secondary} data-testid="automation-run-detail">{detail}</span>}
                 </td>
               </tr>
