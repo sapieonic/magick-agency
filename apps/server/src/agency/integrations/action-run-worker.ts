@@ -88,7 +88,7 @@ import type { ActionRunAccepted, ActionRunClaimOptions, ActionRunTransportAnswer
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
 import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
-import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, lateLookAt, nextAutomationLook, runStatusOf } from './action-run-status.js';
+import { EARLY_LOOK_AFTER_MS, MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, lateLookAt, nextAutomationLook, runStatusOf } from './action-run-status.js';
 import { storedSteps } from './automation-run-line.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, eventsFlowingOnce, PeriodicPass, withinOrThrow } from './pass-kit.js';
@@ -403,6 +403,12 @@ export interface ActionRunWorkerDeps {
    * fails: the full schedule's (`statusFirstCheckS`).
    */
   eventsFlowing?(tenantId: string, accountId: string): Promise<boolean>;
+  /**
+   * Whether the automation is known to have a wait step (MV172, `IntegrationCatalog.knownToWait`):
+   * its first look is then about a minute after the start. What is already known only: a start never
+   * asks MagickVoice what the automation does. False or absent: the thinned fallback's first look.
+   */
+  knownToWait?(tenantId: string, accountId: string, automationId: string): boolean;
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -736,6 +742,10 @@ export class ActionRunWorker {
       ? { at: lateLookAt(started.steps, dateOrNull(started.finished_at), now, 'read'), waitLooks: 0 }
       // MV127, MV170: followed on the thinned fallback, or just after the wait it is at, in case its finish never comes.
       : nextAutomationLook({ checks: 0, wait_looks: 0 }, now, now, waitingUntil);
+    // MV172: known to wait, and not at its wait yet: look once it should be, so the log says what went before it.
+    if (!finished && look.waitLooks === 0 && this.deps.knownToWait?.(run.tenant_id, run.account_id, request.automationId)) {
+      look.at = new Date(now + EARLY_LOOK_AFTER_MS);
+    }
     const written = await this.repo.markSent(run.id, run.tries, started.id, {
       requestId: result.requestId,
       // `succeeded` at once is the run's completed (`delivered`, MV116); otherwise started (`sent`).

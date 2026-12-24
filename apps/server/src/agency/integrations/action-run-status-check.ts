@@ -34,6 +34,8 @@
  *  3a. A started automation (MV127): `getAutomationRun`; finished, its outcome as its event would
  *     write it (MV116); still running, looked at again on the thinned schedule, or just after the wait
  *     it says it is at (MV170, `nextAutomationLook`), its steps kept as it reports them (MV169).
+ *  3a. A started automation's early look (MV172): not asked, and put off to the schedule's first look,
+ *     when the account's reads in this pass are near its bound.
  *  3b. A finished automation's one later look (MV170): its steps as they stand now, then no more.
  *     Not asked, and the look dropped, when the account's reads in this pass are near its bound
  *     ({@link LATE_LOOK_READS_SHARE}); a failure of any kind drops it too.
@@ -58,6 +60,8 @@ import {
   automationLookTooLate,
   automationRunOutcomeOf,
   failureReasonOf,
+  firstFallbackCheckAt,
+  isEarlyLook,
   isStillTracked,
   lateLookAt,
   movesForward,
@@ -86,7 +90,7 @@ export const STATUS_CHECK_BATCH = 200;
 export const STATUS_CHECK_PER_ACCOUNT = 50;
 /**
  * The share of `perAccount` an account's claimed looks may reach before its later looks (MV170) are
- * dropped: MV82's room is for the runs still going.
+ * dropped and its early ones (MV172) put off: MV82's room is for the looks nothing else makes.
  */
 export const LATE_LOOK_READS_SHARE = 0.8;
 /** How long a claimed check holds its run (`next_check_at` moved on by it). */
@@ -179,7 +183,7 @@ export class ActionRunStatusCheck {
       let result: ActionRunStatusCheckResult | 'fenced';
       try {
         const nearCap = claimed.get(accountOf(run))! >= this.perAccount * LATE_LOOK_READS_SHARE;
-        result = isLateLook(run) ? await this.lateLook(run, enabled, keys, nearCap) : await this.check(run, enabled, keys, flowing);
+        result = isLateLook(run) ? await this.lateLook(run, enabled, keys, nearCap) : await this.check(run, enabled, keys, flowing, nearCap);
       } catch (err) {
         // A gate, key or write that threw: the claim's lease brings the run back.
         log.warn({ err, runId: run.id }, 'Automation status check failed on a run; it is checked again when its lease lapses');
@@ -197,6 +201,7 @@ export class ActionRunStatusCheck {
     enabled: Map<string, Promise<boolean>>,
     keys: Map<string, Promise<OpenedIntegrationKey>>,
     flowing: Map<string, Promise<boolean>>,
+    nearCap: boolean,
   ): Promise<ActionRunStatusCheckResult | 'fenced'> {
     const now = this.now();
     const sentAt = new Date(run.sent_at).getTime();
@@ -207,6 +212,10 @@ export class ActionRunStatusCheck {
       ? automationLookTooLate(run, now, sentAt)
       : now >= sentAt + STATUS_CHECK_CEILING_MS || run.checks > STATUS_CHECK_MAX_LOOKS;
     if (tooLate) return this.stopChecks(run, null);
+    // MV172: an early look only makes the log sooner, so it never takes the read of another look.
+    if (nearCap && run.action_kind === 'run_automation' && isEarlyLook(run, now, sentAt)) {
+      return this.hold(run, { at: firstFallbackCheckAt(sentAt), waitLooks: 0 });
+    }
 
     const account = accountOf(run);
     // MV125, MV126: the schedule this look's next wait is on. A read that fails is the full one: the

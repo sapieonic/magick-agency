@@ -3267,7 +3267,7 @@ account (built to its v1 through the fake and the simulator), in a real browser.
   recording link (MV66), 402 retried for an hour (MV76), and the assumptions MagickVoice has not
   stated (an events retention of at least 7 days, MV122; a redelivery window of days, MV114).
 
-### MagickVoice automations that say what they do 2026-12-24 (MV160–MV171, [`integrations.md`](integrations.md) §14)
+### MagickVoice automations that say what they do 2026-12-24 (MV160–MV172, [`integrations.md`](integrations.md) §14)
 
 A campaign can start one MagickVoice automation after any call that finishes, once per contact, and
 the admin can see what that automation sends, from which sender, whether it can run now, and
@@ -3278,11 +3278,11 @@ test counts are in the PR.
 |---|---|
 | Wire | `call.finished`, the conditions `outcome_code`, `promise_amount` and `callback_booked`, `frequency` and `missing_values` on a rule; an automation's `source` and `summary`; the campaign's automation checks; the run row's `automation.line` and `waiting_until` |
 | Data | 0123 and 0124 `call.finished` on the run log's CHECKs; 0125 `agency_automation_turns`; 0126 and 0127 the run log's `steps`, `waiting_until` and `wait_looks` |
-| Server | the turn taken on the enqueue's transaction and given back (MV162, MV163); automation starts at their own pace, 120 a minute per linked account (MV164); only the needed details sent (MV165); what an automation does and whether it can run (MV166–MV168); what it sent, its waits, and one later look for a refused message (MV169, MV170); the published SDK behind the port (MV171) |
+| Server | the turn taken on the enqueue's transaction and given back (MV162, MV163); automation starts at their own pace, 120 a minute per linked account (MV164); only the needed details sent (MV165); what an automation does and whether it can run (MV166–MV168); what it sent, its waits, and one later look for a refused message, an early one when the automation waits (MV169, MV170, MV172); the published SDK behind the port (MV171) |
 
 Not verified: against a real MagickVoice account. Until MagickVoice's account runs a version that
 describes its automations, every automation reads "not described" and a finished run says MagickVoice
-did not say what was sent. Open for Manas: MV160–MV171 themselves, among them that a run MagickVoice
+did not say what was sent. Open for Manas: MV160–MV172 themselves, among them that a run MagickVoice
 accepted uses the contact's turn even when no message was sent (MV163), and the 30-day bound on
 following a wait (MV170).
 

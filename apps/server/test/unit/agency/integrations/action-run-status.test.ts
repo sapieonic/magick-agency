@@ -21,7 +21,7 @@ const {
   WAIT_LOOK_CEILING_MS,
   WAIT_LOOKS_MAX,
 } = await import('../../../../src/agency/integrations/action-run-status.js');
-const { ActionRunStatusCheck, LATE_LOOK_READS_SHARE, STATUS_CHECK_PER_ACCOUNT, nextLookAt } = await import('../../../../src/agency/integrations/action-run-status-check.js');
+const { ActionRunStatusCheck, LATE_LOOK_READS_SHARE, STATUS_CHECK_INTERVAL_MS, STATUS_CHECK_PER_ACCOUNT, nextLookAt } = await import('../../../../src/agency/integrations/action-run-status-check.js');
 const { IntegrationTransportError } = await import('../../../../src/agency/integrations/integration-transport.js');
 const { AGENCY_ACTION_RUN_REASONS } = await import('@magick-agency/contracts/api/agency/automation-runs');
 const { INTEGRATION_MESSAGE_FAILURE_CODES } = await import('@magick-agency/contracts/api/agency/integrations');
@@ -428,6 +428,53 @@ describe('the status check as a fallback (MV125–MV127)', () => {
         await t.check.tick();
         expect(t.looks[0]!.look).toMatchObject({ nextCheckAt: new Date(NOW + DAY + MIN), progress: { steps: null, waitingUntil: waiting_until, waitLooks: 2 } });
       }
+    });
+
+    describe('the early look at an automation known to wait (MV172)', () => {
+      const early = (over: Partial<ClaimedStatusCheck> = {}) => auto({ sent_at: at(NOW - MIN), checks: 1, ...over });
+      const running = { automationRun: async () => ({ ...runOf('running'), steps: [step(0, { status: 'sent' })], waiting_until: null }) };
+
+      it('at its wait: the steps so far and the wait, then just after it, so no look is added', async () => {
+        const until = new Date(NOW + 2 * DAY);
+        const t = setup([early()], none, { automationRun: async () => ({ ...runOf('running'), steps: [step(0, { status: 'sent' })], waiting_until: until.toISOString() }) });
+        await t.check.tick();
+        expect(t.looks[0]!.look).toMatchObject({ nextCheckAt: new Date(until.getTime() + MIN), progress: { steps: [{ status: 'sent' }], waitingUntil: until, waitLooks: 1 } });
+      });
+
+      it('not at its wait yet: the schedule goes on at its 15 minutes', async () => {
+        const t = setup([early()], none, running);
+        await t.check.tick();
+        expect(t.looks[0]!.look).toMatchObject({ nextCheckAt: new Date(NOW + 14 * MIN), progress: { waitLooks: 0 } });
+      });
+
+      it('120 starts a minute, every one with a wait, stay under the share an account\'s passes may reach', () => {
+        const aPass = 120 / (60_000 / STATUS_CHECK_INTERVAL_MS);
+        expect(aPass).toBe(30);
+        expect(aPass).toBeLessThan(STATUS_CHECK_PER_ACCOUNT * LATE_LOOK_READS_SHARE);
+      });
+
+      it('near the account\'s read bound it is not asked and waits for the 15 minutes; the other looks are asked', async () => {
+        const busy = Math.ceil(STATUS_CHECK_PER_ACCOUNT * LATE_LOOK_READS_SHARE);
+        const others = [
+          // The schedule's own look, one just after a wait, and a message's: nothing else makes them.
+          auto({ id: 'due', external_id: 'mv_due', sent_at: at(NOW - 15 * MIN) }),
+          early({ id: 'waited', external_id: 'mv_waited', waiting_until: at(NOW - MIN), wait_looks: 1 }),
+          auto({ id: 'message', external_id: 'msg_x', action_kind: 'whatsapp_template', sent_at: at(NOW - MIN) }),
+        ];
+        const crowd = (n: number) => Array.from({ length: n }, (_, i) => auto({ id: `r${i}`, sent_at: at(NOW - 15 * MIN) }));
+        const t = setup([early({ id: 'early', external_id: 'mv_early' }), ...others, ...crowd(busy - 4)], async () => message('sent'), running);
+        await t.check.tick();
+        const asked = t.getAutomationRun.mock.calls.map((c) => c[1]);
+        expect(asked).not.toContain('mv_early');
+        expect(asked).toEqual(expect.arrayContaining(['mv_due', 'mv_waited']));
+        expect(t.getMessage).toHaveBeenCalledWith('k', 'msg_x');
+        expect(t.looks.find((l) => l.id === 'early')!.look).toMatchObject({
+          status: 'sent', nextCheckAt: new Date(NOW + 14 * MIN), progress: { steps: null, waitingUntil: null, waitLooks: 0 },
+        });
+        const room = setup([early({ id: 'early', external_id: 'mv_early' }), ...crowd(busy - 2)], none, running);
+        await room.check.tick();
+        expect(room.getAutomationRun.mock.calls.map((c) => c[1])).toContain('mv_early');
+      });
     });
 
     it('one more look about 15 minutes after a finish that sent something; none when nothing was sent or no steps were reported', () => {

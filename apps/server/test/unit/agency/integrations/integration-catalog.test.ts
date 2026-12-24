@@ -57,6 +57,47 @@ describe('IntegrationCatalog', () => {
     expect(fits.ok && fits.value.truncated).toBe(false);
   });
 
+  it('remembers which automations have a wait step, past the minute, and never asks to find out (MV172)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(0);
+      const fake = new FakeIntegrationTransport();
+      const described = fakeDescribedAutomation({ id: 'waits' });
+      const straight = fakeDescribedAutomation({ id: 'straight', steps: described.steps!.filter((s) => s.kind !== 'wait') });
+      fake.setAutomations(KEY, [described, straight, fakeAutomation({ id: 'older' })]);
+      const c = catalog(fake);
+      expect(c.knownToWait(scope(), 'waits')).toBe(false);
+      expect(fake.calls).toHaveLength(0);
+      for (const id of ['waits', 'straight', 'older']) await c.automation(scope(), id);
+      vi.setSystemTime(CATALOG_CACHE_TTL_MS * 600);
+      expect(['waits', 'straight', 'older', 'never_read'].map((id) => c.knownToWait(scope(), id))).toEqual([true, false, false, false]);
+      // Another account's is its own.
+      expect(c.knownToWait(scope(1), 'waits')).toBe(false);
+      expect(fake.calls).toHaveLength(3);
+      // The last read wins: the wait taken out there, or the automation gone.
+      fake.setAutomations(KEY, [{ ...straight, id: 'waits' }]);
+      await c.automation(scope(), 'waits');
+      expect(c.knownToWait(scope(), 'waits')).toBe(false);
+      fake.setAutomations(KEY, [described]);
+      await c.automation(scope(), 'waits', { refresh: true });
+      expect(c.knownToWait(scope(), 'waits')).toBe(true);
+      fake.setAutomations(KEY, []);
+      vi.setSystemTime(CATALOG_CACHE_TTL_MS * 700);
+      await c.automation(scope(), 'waits');
+      expect(c.knownToWait(scope(), 'waits')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps no more of them than its bound, the oldest let go first (MV172)', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, Array.from({ length: CATALOG_CACHE_MAX + 1 }, (_, i) => fakeDescribedAutomation({ id: `w${i}` })));
+    const c = catalog(fake);
+    for (let i = 0; i <= CATALOG_CACHE_MAX; i++) await c.automation(scope(), `w${i}`);
+    expect([0, 1, CATALOG_CACHE_MAX].map((i) => c.knownToWait(scope(), `w${i}`))).toEqual([false, true, true]);
+  });
+
   it('a minute\'s cache: answered from it within the minute, asked again after it', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

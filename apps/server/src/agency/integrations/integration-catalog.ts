@@ -81,6 +81,7 @@ export interface IntegrationCatalogDeps {
 }
 
 type Scope = { tenantId: string; accountId: string };
+const waitKey = (scope: Scope, id: string): string => `${scope.tenantId}:${scope.accountId}:${id}`;
 
 const LINK_FAILED: IntegrationRefusal = {
   code: 'integration_key_refused',
@@ -209,6 +210,9 @@ export class IntegrationCatalog {
   /** The refreshes of the last {@link CATALOG_REFRESH_EVERY_MS} and what each answered, by the cache's key. */
   private readonly refreshes = new Map<string, { at: number; answer: Promise<CatalogResult<unknown>> }>();
 
+  /** The automations whose last read had a wait step (MV172), at most {@link CATALOG_CACHE_MAX}, the oldest let go first. */
+  private readonly waiting = new Set<string>();
+
   constructor(private readonly deps: IntegrationCatalogDeps, private readonly now: () => number = Date.now) {}
 
   /** The account's WhatsApp Business numbers. */
@@ -274,13 +278,34 @@ export class IntegrationCatalog {
     return starting.map((rule) => checkRule(rule, readings.get(rule.action.automation_id) ?? { kind: 'unknown' }));
   }
 
+  /**
+   * Whether the automation is known to have a wait step (MV172): what its last read here said. Kept
+   * past the cache's minute, since the calls that start it come at any time after somebody looked;
+   * never asks MagickVoice. One nobody has read since the server started is not known to.
+   */
+  knownToWait(scope: Scope, id: string): boolean {
+    return this.waiting.has(waitKey(scope, id));
+  }
+
+  private noteWait(scope: Scope, id: string, waits: boolean): void {
+    const key = waitKey(scope, id);
+    this.waiting.delete(key);
+    if (!waits) return;
+    if (this.waiting.size >= CATALOG_CACHE_MAX) this.waiting.delete(this.waiting.values().next().value!);
+    this.waiting.add(key);
+  }
+
   private readAutomation(scope: Scope, id: string, opts: { refresh?: boolean } = {}): Promise<CatalogResult<ReadAutomation | { missing: true }>> {
     return this.cached<ReadAutomation | { missing: true }>(scope, `automation:${id}`, async (t, key) => {
       try {
         const automation = (await t.getAutomation(key, id)).data;
+        this.noteWait(scope, id, automation.steps?.some((s) => s.kind === 'wait') ?? false);
         return { automation: { ...toWireAutomation(automation), summary: summarizeAutomation(automation) }, forwardsAll: forwardsAll(automation) };
       } catch (err) {
-        if (err instanceof IntegrationTransportError && err.code === 'not_found') return { missing: true };
+        if (err instanceof IntegrationTransportError && err.code === 'not_found') {
+          this.noteWait(scope, id, false);
+          return { missing: true };
+        }
         throw err;
       }
     }, opts);
@@ -290,6 +315,7 @@ export class IntegrationCatalog {
   clear(): void {
     this.cache.clear();
     this.refreshes.clear();
+    this.waiting.clear();
   }
 
   private async cached<T>(

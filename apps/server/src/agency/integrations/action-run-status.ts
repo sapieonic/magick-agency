@@ -163,6 +163,18 @@ export function firstFallbackCheckAt(sentAt: number): Date {
   return new Date(sentAt + STATUS_CHECK_FALLBACK_AFTER_S[0] * 1000);
 }
 
+/**
+ * The first look at a started automation known to have a wait step (MV172), after its start: its
+ * first message may go in seconds and nothing is heard until the wait ends, so waiting for the
+ * schedule's 15 minutes would say "no result yet" of a message already sent.
+ */
+export const EARLY_LOOK_AFTER_MS = 60_000;
+
+/** Whether a claimed look at a still running automation is that early one: the schedule's first is still to come and no wait is known. */
+export function isEarlyLook(run: { wait_looks: number; waiting_until: Date | null }, now: number, sentAt: number): boolean {
+  return run.waiting_until === null && run.wait_looks === 0 && now < firstFallbackCheckAt(sentAt).getTime() - FALLBACK_SLACK_MS;
+}
+
 /** The most looks a wait gives a run beyond the schedule's (MV170; `ck_agency_action_runs_wait_looks`). */
 export const WAIT_LOOKS_MAX = 8;
 /** No look for a wait past this long after the start (MV170): 30 days. */

@@ -237,12 +237,13 @@ function port(send: Send = async () => ({ externalId: 'x' })) {
 function worker(r: ActionRunWorkerRepo, send: Send, o: {
   key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety; statusFirstCheckS?: number;
   eventsFlowing?: (tenantId: string, accountId: string) => Promise<boolean>;
+  knownToWait?: (tenantId: string, accountId: string, automationId: string) => boolean;
 } = {}) {
   const transport = port(send);
   const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000,
-    ...(o.eventsFlowing ? { eventsFlowing: o.eventsFlowing } : {}) },
+    ...(o.eventsFlowing ? { eventsFlowing: o.eventsFlowing } : {}), ...(o.knownToWait ? { knownToWait: o.knownToWait } : {}) },
     { ...(o.maxTries === undefined ? {} : { maxTries: o.maxTries }), ...(o.statusFirstCheckS === undefined ? {} : { statusFirstCheckS: o.statusFirstCheckS }) });
   return { w, transport, resolveApiKey, isEnabled };
 }
@@ -517,6 +518,28 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       expect(await accepted({ status: 'succeeded', finished_at: new Date(1_000_000).toISOString() })).toMatchObject({
         status: 'delivered', nextCheckAt: new Date(1_000_000 + 900_000), progress: { steps: [{ status: 'sent' }], waitingUntil: null, waitLooks: 0 },
       });
+    });
+
+    it('an automation known to have a wait is first looked at a minute after its start; any other, or one not known, at 15 (MV172)', async () => {
+      const firstLook = async (waits: boolean | undefined, over: Record<string, unknown> = {}) => {
+        const knownToWait = vi.fn((_t: string, _a: string, _id: string) => waits!);
+        const r = repo([autoRun()]);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }), waits === undefined ? {} : { knownToWait });
+        const answer = started();
+        transport.runAutomation.mockResolvedValue({ ...answer, data: { ...answer.data, ...over } } as never);
+        await w.tick();
+        if (waits !== undefined && Object.keys(over).length === 0) expect(knownToWait).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'auto_1');
+        // It asks for the start alone, never what the automation does.
+        expect(transport.getAutomation).not.toHaveBeenCalled();
+        const at = ((r.markSent.mock.calls[0] as unknown[])[3] as { nextCheckAt: Date | null }).nextCheckAt;
+        return at === null ? null : (at.getTime() - 1_000_000) / 60_000;
+      };
+      expect(await firstLook(true)).toBe(1);
+      expect(await firstLook(false)).toBe(15);
+      expect(await firstLook(undefined)).toBe(15);
+      // Already at its wait: just after the wait. Already finished, nothing sent: none.
+      expect(await firstLook(true, { waiting_until: new Date(1_000_000 + 120 * 60_000).toISOString() })).toBe(121);
+      expect(await firstLook(true, { status: 'succeeded' })).toBeNull();
     });
 
     it('a run answered already finished is written as its event would write it', async () => {
