@@ -6,6 +6,8 @@ import {
   CATALOG_MAX_PAGES,
   CATALOG_REFRESH_EVERY_MS,
   IntegrationCatalog,
+  WAIT_READS_PER_MINUTE,
+  WAIT_READ_RETRY_MS,
   parameterLabel,
   refusalOf,
   sampleVariableKeys,
@@ -66,25 +68,25 @@ describe('IntegrationCatalog', () => {
       const straight = fakeDescribedAutomation({ id: 'straight', steps: described.steps!.filter((s) => s.kind !== 'wait') });
       fake.setAutomations(KEY, [described, straight, fakeAutomation({ id: 'older' })]);
       const c = catalog(fake);
-      expect(c.knownToWait(scope(), 'waits')).toBe(false);
+      expect(c.hasWait(scope(), 'waits')).toBeNull();
       expect(fake.calls).toHaveLength(0);
       for (const id of ['waits', 'straight', 'older']) await c.automation(scope(), id);
       vi.setSystemTime(CATALOG_CACHE_TTL_MS * 600);
-      expect(['waits', 'straight', 'older', 'never_read'].map((id) => c.knownToWait(scope(), id))).toEqual([true, false, false, false]);
+      expect(['waits', 'straight', 'older', 'never_read'].map((id) => c.hasWait(scope(), id))).toEqual([true, false, false, null]);
       // Another account's is its own.
-      expect(c.knownToWait(scope(1), 'waits')).toBe(false);
+      expect(c.hasWait(scope(1), 'waits')).toBeNull();
       expect(fake.calls).toHaveLength(3);
       // The last read wins: the wait taken out there, or the automation gone.
       fake.setAutomations(KEY, [{ ...straight, id: 'waits' }]);
       await c.automation(scope(), 'waits');
-      expect(c.knownToWait(scope(), 'waits')).toBe(false);
+      expect(c.hasWait(scope(), 'waits')).toBe(false);
       fake.setAutomations(KEY, [described]);
       await c.automation(scope(), 'waits', { refresh: true });
-      expect(c.knownToWait(scope(), 'waits')).toBe(true);
+      expect(c.hasWait(scope(), 'waits')).toBe(true);
       fake.setAutomations(KEY, []);
       vi.setSystemTime(CATALOG_CACHE_TTL_MS * 700);
       await c.automation(scope(), 'waits');
-      expect(c.knownToWait(scope(), 'waits')).toBe(false);
+      expect(c.hasWait(scope(), 'waits')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -95,7 +97,50 @@ describe('IntegrationCatalog', () => {
     fake.setAutomations(KEY, Array.from({ length: CATALOG_CACHE_MAX + 1 }, (_, i) => fakeDescribedAutomation({ id: `w${i}` })));
     const c = catalog(fake);
     for (let i = 0; i <= CATALOG_CACHE_MAX; i++) await c.automation(scope(), `w${i}`);
-    expect([0, 1, CATALOG_CACHE_MAX].map((i) => c.knownToWait(scope(), `w${i}`))).toEqual([false, true, true]);
+    expect([0, 1, CATALOG_CACHE_MAX].map((i) => c.hasWait(scope(), `w${i}`))).toEqual([null, true, true]);
+  });
+
+  describe('an automation nobody has read, asked about by a start (MV172)', () => {
+    const world = (now?: () => number) => {
+      const fake = new FakeIntegrationTransport();
+      const waits = fakeDescribedAutomation({ id: 'waits' });
+      fake.setAutomations(KEY, [waits, fakeDescribedAutomation({ id: 'straight', steps: waits.steps!.filter((s) => s.kind !== 'wait') }),
+        ...Array.from({ length: 30 }, (_, i) => fakeDescribedAutomation({ id: `w${i}` }))]);
+      return { fake, c: catalog(fake, undefined, now) };
+    };
+
+    it('one read however many starts ask at once or later, whichever way it goes', async () => {
+      const { fake, c } = world();
+      expect(await Promise.all(Array.from({ length: 50 }, () => c.learnWait(scope(), 'waits')))).toEqual(Array(50).fill(true));
+      expect(await c.learnWait(scope(), 'straight')).toBe(false);
+      for (const id of ['waits', 'straight']) await c.learnWait(scope(), id);
+      expect(fake.calls).toHaveLength(2);
+      expect([c.hasWait(scope(), 'waits'), c.hasWait(scope(), 'straight')]).toEqual([true, false]);
+    });
+
+    it('a failed read says false, never throws, and is made again only after fifteen minutes', async () => {
+      let now = 0;
+      const { fake, c } = world(() => now);
+      fake.failNext('service_unavailable', 'getAutomation');
+      expect(await c.learnWait(scope(), 'waits')).toBe(false);
+      now = WAIT_READ_RETRY_MS - 1;
+      expect(await c.learnWait(scope(), 'waits')).toBe(false);
+      expect(fake.calls).toHaveLength(1);
+      now = WAIT_READ_RETRY_MS;
+      expect(await c.learnWait(scope(), 'waits')).toBe(true);
+      expect(fake.calls).toHaveLength(2);
+    });
+
+    it('at most twenty of an account in a minute; one past it is asked about by a later start', async () => {
+      let now = 0;
+      const { fake, c } = world(() => now);
+      const asked = await Promise.all(Array.from({ length: 30 }, (_, i) => c.learnWait(scope(), `w${i}`)));
+      expect(asked.filter(Boolean)).toHaveLength(WAIT_READS_PER_MINUTE);
+      expect(fake.calls).toHaveLength(WAIT_READS_PER_MINUTE);
+      expect(await c.learnWait(scope(1), 'waits')).toBe(true);
+      now = 60_000;
+      expect(await c.learnWait(scope(), 'w29')).toBe(true);
+    });
   });
 
   it('a minute\'s cache: answered from it within the minute, asked again after it', async () => {

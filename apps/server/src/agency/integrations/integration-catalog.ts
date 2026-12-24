@@ -80,6 +80,11 @@ export interface IntegrationCatalogDeps {
   transport(): IntegrationTransport;
 }
 
+/** The most automations of one account the worker's starts may ask about in a minute (MV172). */
+export const WAIT_READS_PER_MINUTE = 20;
+/** How long an automation that could not be read is not asked about again: the first look it would have sped up. */
+export const WAIT_READ_RETRY_MS = 15 * 60_000;
+
 type Scope = { tenantId: string; accountId: string };
 const waitKey = (scope: Scope, id: string): string => `${scope.tenantId}:${scope.accountId}:${id}`;
 
@@ -210,8 +215,10 @@ export class IntegrationCatalog {
   /** The refreshes of the last {@link CATALOG_REFRESH_EVERY_MS} and what each answered, by the cache's key. */
   private readonly refreshes = new Map<string, { at: number; answer: Promise<CatalogResult<unknown>> }>();
 
-  /** The automations whose last read had a wait step (MV172), at most {@link CATALOG_CACHE_MAX}, the oldest let go first. */
-  private readonly waiting = new Set<string>();
+  /** Whether each automation's last read had a wait step (MV172), at most {@link CATALOG_CACHE_MAX}, the oldest let go first. */
+  private readonly waits = new Map<string, boolean>();
+  /** {@link learnWait}'s reads of the last {@link WAIT_READ_RETRY_MS}: one per automation, whoever asks. */
+  private readonly waitReads = new Map<string, { account: string; at: number; answer: Promise<boolean> }>();
 
   constructor(private readonly deps: IntegrationCatalogDeps, private readonly now: () => number = Date.now) {}
 
@@ -279,20 +286,40 @@ export class IntegrationCatalog {
   }
 
   /**
-   * Whether the automation is known to have a wait step (MV172): what its last read here said. Kept
-   * past the cache's minute, since the calls that start it come at any time after somebody looked;
-   * never asks MagickVoice. One nobody has read since the server started is not known to.
+   * Whether the automation has a wait step (MV172), as its last read here said; null when it has not
+   * been read since the server started. Kept past the cache's minute, since the calls that start it
+   * come at any time after somebody looked. Never asks MagickVoice.
    */
-  knownToWait(scope: Scope, id: string): boolean {
-    return this.waiting.has(waitKey(scope, id));
+  hasWait(scope: Scope, id: string): boolean | null {
+    return this.waits.get(waitKey(scope, id)) ?? null;
+  }
+
+  /**
+   * {@link hasWait}, read once from MagickVoice when it is not known (MV172): whoever asks meanwhile
+   * shares the read, a failed one is not made again for {@link WAIT_READ_RETRY_MS}, and an account
+   * makes at most {@link WAIT_READS_PER_MINUTE}. False when it could not be learned. Never throws.
+   */
+  async learnWait(scope: Scope, id: string): Promise<boolean> {
+    const known = this.hasWait(scope, id);
+    if (known !== null) return known;
+    const key = waitKey(scope, id);
+    const now = this.now();
+    for (const [k, { at }] of this.waitReads) if (now - at >= WAIT_READ_RETRY_MS) this.waitReads.delete(k);
+    const asked = this.waitReads.get(key);
+    if (asked) return asked.answer;
+    const account = `${scope.tenantId}:${scope.accountId}`;
+    const lately = [...this.waitReads.values()].filter((r) => r.account === account && now - r.at < 60_000).length;
+    if (lately >= WAIT_READS_PER_MINUTE) return false;
+    const answer = this.readAutomation(scope, id).then(() => this.hasWait(scope, id) ?? false, () => false);
+    this.waitReads.set(key, { account, at: now, answer });
+    return answer;
   }
 
   private noteWait(scope: Scope, id: string, waits: boolean): void {
     const key = waitKey(scope, id);
-    this.waiting.delete(key);
-    if (!waits) return;
-    if (this.waiting.size >= CATALOG_CACHE_MAX) this.waiting.delete(this.waiting.values().next().value!);
-    this.waiting.add(key);
+    this.waits.delete(key);
+    if (this.waits.size >= CATALOG_CACHE_MAX) this.waits.delete(this.waits.keys().next().value!);
+    this.waits.set(key, waits);
   }
 
   private readAutomation(scope: Scope, id: string, opts: { refresh?: boolean } = {}): Promise<CatalogResult<ReadAutomation | { missing: true }>> {
@@ -315,7 +342,8 @@ export class IntegrationCatalog {
   clear(): void {
     this.cache.clear();
     this.refreshes.clear();
-    this.waiting.clear();
+    this.waits.clear();
+    this.waitReads.clear();
   }
 
   private async cached<T>(

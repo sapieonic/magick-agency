@@ -73,8 +73,11 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
     // MV125: events flow for the account while its link's events sweep finishes passes.
     eventsFlowing: (tenantId, accountId) => agencyIntegrationLinkRepository.eventsFlowing({ tenantId, accountId, provider: MAGICKVOICE_PROVIDER },
       eventsFreshSeconds(config.agency.automations.eventsSweepSeconds)),
-    // MV172: what the editor's and the campaign page's reads already said; nothing is asked here.
-    knownToWait: (tenantId, accountId, automationId) => getIntegrationCatalog().knownToWait({ tenantId, accountId }, automationId),
+    // MV172: what the editor's and the campaign page's reads already said, else one read of its own.
+    automationWaits: {
+      known: (tenantId, accountId, automationId) => getIntegrationCatalog().hasWait({ tenantId, accountId }, automationId),
+      learn: (tenantId, accountId, automationId) => getIntegrationCatalog().learnWait({ tenantId, accountId }, automationId),
+    },
   };
 }
 

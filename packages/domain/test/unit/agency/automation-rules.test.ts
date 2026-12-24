@@ -215,7 +215,7 @@ describe('conditionHolds: contact fields (MV25)', () => {
 
   it.each([
     ['a leading zero', '007', '7'], ['a leading zero in the rule', '7', '007'], ['zeros of another length', '007', '07'],
-    ['a plus sign', '+919800000001', '919800000001'], ['16 digits, the last one different', '1234567890123456', '1234567890123457'],
+    ['a plus sign', '+919800000001', '919800000001'], ['16 digits, the last one different', '9007199254740992', '9007199254740993'],
     ['20 digits', '12345678901234567890', '12345678901234567891'], ['an exponent', '1e3', '1000'], ['hex', '0x10', '16'],
     ['a zero-padded amount', '₹0,500', '500'],
   ])('text that only looks like a number is text: %s, %s and %s (MV173)', (_what, roster, value) => {

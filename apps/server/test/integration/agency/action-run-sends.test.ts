@@ -29,6 +29,8 @@ const { IntegrationLinkService } = await import('../../../src/agency/integration
 const { agencyIntegrationLinkRepository } = await import('../../../src/db/repositories/agency.repository.js');
 const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
 const { randomBytes } = await import('node:crypto');
+const { IntegrationCatalog } = await import('../../../src/agency/integrations/integration-catalog.js');
+type ActionRunWorkerDeps = import('../../../src/agency/integrations/action-run-worker.js').ActionRunWorkerDeps;
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type Fake = InstanceType<typeof FakeIntegrationTransport>;
 
@@ -80,7 +82,8 @@ function fake(): Fake {
   return f;
 }
 
-const worker = (f: Fake) => new ActionRunWorker({
+const worker = (f: Fake, automationWaits?: ActionRunWorkerDeps['automationWaits']) => new ActionRunWorker({
+  ...(automationWaits ? { automationWaits } : {}),
   safety: CLEAR, transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }), isEnabled: async () => true, random: () => 0.5,
 });
 const statusCheck = (f: Fake, o: { now?: () => number; perAccount?: number } = {}) => new ActionRunStatusCheck(
@@ -610,6 +613,51 @@ describe('following a started automation (MV169, MV170)', () => {
     expect(await worker(f).tick()).toMatchObject({ sent: 1 });
     return only();
   }
+
+  it('an automation nobody has read since the restart: the start is written, its wait learned once, its first look brought to a minute (MV172)', async () => {
+    const f = fake();
+    f.setAutomations(KEY, [fakeDescribedAutomation({ id: 'auto_1' })]);
+    const catalog = new IntegrationCatalog({
+      linkRef: async () => ({ kind: 'ok', keyRef: 'link_1:1' }), openKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }), transport: () => f,
+    });
+    const waits = {
+      known: (tenantId: string, accountId: string, id: string) => catalog.hasWait({ tenantId, accountId }, id),
+      learn: (tenantId: string, accountId: string, id: string) => catalog.learnWait({ tenantId, accountId }, id),
+    };
+    const minutes = (run: { next_check_at: Date | null; sent_at: Date | null }) => (run.next_check_at!.getTime() - run.sent_at!.getTime()) / 60_000;
+    const reads = () => f.calls.filter((c) => c.method === 'getAutomation').length;
+    for (const expected of [1, 1]) {
+      await truncateAll();
+      await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+      expect(await worker(f, waits).tick()).toMatchObject({ sent: 1 });
+      await vi.waitFor(async () => expect(minutes(await only())).toBeLessThan(2));
+      expect(minutes(await only())).toBeGreaterThan(0.9);
+      expect(reads()).toBe(expected);
+    }
+    await checkDue();
+    const run = await only();
+    f.reportSteps(run.external_id!, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], new Date(Date.now() + 5 * DAY).toISOString());
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, unchanged: 1 });
+    expect(await lineOf(await only())).toMatch(/^WhatsApp sent\. Waiting until /);
+  });
+
+  it('a first look is brought forward only while it is still to come and later than asked (MV172)', async () => {
+    const f = fake();
+    const run = await startedRun(f);
+    const soon = new Date(Date.now() + 60_000);
+    const bring = async (change: string) => {
+      await q(`UPDATE agency_action_runs SET status = 'sent', checks = 0, waiting_until = NULL, next_check_at = now() + interval '15 minutes'`);
+      await q(`UPDATE agency_action_runs SET ${change}`);
+      const before = (await only()).next_check_at;
+      const moved = await actionRunRepository.bringFirstLookForward(run.id, soon);
+      expect((await only()).next_check_at).toEqual(moved ? soon : before);
+      return moved;
+    };
+    expect(await bring('checks = 0')).toBe(true);
+    for (const change of [
+      'checks = 1', `status = 'delivered'`, 'next_check_at = NULL', `next_check_at = now() + interval '5 seconds'`, `waiting_until = now() + interval '1 day'`,
+    ]) expect(await bring(change), change).toBe(false);
+  });
 
   it('a five-day wait: followed past 48 hours to its end, its steps kept, then one look after it finished finds the refused message', async () => {
     const f = fake();

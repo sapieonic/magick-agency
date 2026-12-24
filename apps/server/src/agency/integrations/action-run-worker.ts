@@ -349,6 +349,11 @@ export const ACTION_RUN_SEND_TIMEOUT_MS = deadlineAboveBudgetMs(25_000);
 /** How long `stop()` waits for the pass in flight before it returns; a run left `sending` lapses to its lease. */
 export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 
+/** Whether a started run's steps leave room for one not among them: they are its sends and webhooks alone, numbered as the automation's. */
+function stepsBetween(steps: readonly { index: number }[] | null | undefined): boolean {
+  return steps != null && steps.some((s) => s.index >= steps.length);
+}
+
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
   /** An account at a kind's pace has none of that kind claimed (MV54, MV164). */
@@ -360,6 +365,11 @@ export interface ActionRunWorkerRepo {
    * instead (`unclear_send_after_stop`, MV98), and nothing may be sent.
    */
   renewLease(id: string, tries: number, keyRef: string, afterStop?: { hours: number; detail: string }): Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'>;
+  /**
+   * A started automation's first look, still to come, brought forward to `at` (MV172); a run looked at, moved
+   * on, or due sooner already is left alone.
+   */
+  bringFirstLookForward(id: string, at: Date): Promise<boolean>;
   /**
    * MV98's sweep: cancel the waiting runs (pending, or sending with a lapsed lease) whose last send
    * is unclear and whose campaign stopped `hours` or more ago, a lease being `leaseMs` (the
@@ -404,11 +414,15 @@ export interface ActionRunWorkerDeps {
    */
   eventsFlowing?(tenantId: string, accountId: string): Promise<boolean>;
   /**
-   * Whether the automation is known to have a wait step (MV172, `IntegrationCatalog.knownToWait`):
-   * its first look is then about a minute after the start. What is already known only: a start never
-   * asks MagickVoice what the automation does. False or absent: the thinned fallback's first look.
+   * Whether an automation has a wait step (MV172, `IntegrationCatalog.hasWait` and `learnWait`): its
+   * first look is then about a minute after the start. `known` never asks MagickVoice (null: not
+   * known); `learn` may, once, and is only called once the start is written, with nothing waiting
+   * for it. False or absent: the thinned fallback's first look.
    */
-  knownToWait?(tenantId: string, accountId: string, automationId: string): boolean;
+  automationWaits?: {
+    known(tenantId: string, accountId: string, automationId: string): boolean | null;
+    learn(tenantId: string, accountId: string, automationId: string): Promise<boolean>;
+  };
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -742,10 +756,11 @@ export class ActionRunWorker {
       ? { at: lateLookAt(started.steps, dateOrNull(started.finished_at), now, 'read'), waitLooks: 0 }
       // MV127, MV170: followed on the thinned fallback, or just after the wait it is at, in case its finish never comes.
       : nextAutomationLook({ checks: 0, wait_looks: 0 }, now, now, waitingUntil);
-    // MV172: known to wait, and not at its wait yet: look once it should be, so the log says what went before it.
-    if (!finished && look.waitLooks === 0 && this.deps.knownToWait?.(run.tenant_id, run.account_id, request.automationId)) {
-      look.at = new Date(now + EARLY_LOOK_AFTER_MS);
-    }
+    // MV172: it has a wait and is not at it yet: look once it should be, so the log says what went before it.
+    const early = new Date(now + EARLY_LOOK_AFTER_MS);
+    const mayWait = !finished && look.waitLooks === 0;
+    const waits = mayWait ? this.deps.automationWaits?.known(run.tenant_id, run.account_id, request.automationId) ?? null : false;
+    if (waits) look.at = early;
     const written = await this.repo.markSent(run.id, run.tries, started.id, {
       requestId: result.requestId,
       // `succeeded` at once is the run's completed (`delivered`, MV116); otherwise started (`sent`).
@@ -755,7 +770,19 @@ export class ActionRunWorker {
       readAt: null,
       progress: { steps: storedSteps(started.steps), waitingUntil, waitLooks: look.waitLooks },
     });
+    // Not known: learned beside the pass, never before the start is written. Its own steps rule it
+    // out without a read when nothing stands between them (a wait or a branch is not among them).
+    if (written && waits === null && stepsBetween(started.steps)) void this.learnWait(run, request.automationId, early);
     return counted(written, 'sent', () => trackActionRunSent(action));
+  }
+
+  /** Brings the run's first look forward once its automation is found to have a wait (MV172). Any failure keeps the look it has. */
+  private async learnWait(run: ClaimedActionRun, automationId: string, early: Date): Promise<void> {
+    try {
+      if (await this.deps.automationWaits?.learn(run.tenant_id, run.account_id, automationId)) await this.repo.bringFirstLookForward(run.id, early);
+    } catch (err) {
+      log.warn({ err, runId: run.id }, 'Could not learn whether an automation waits; its run is looked at when it would have been');
+    }
   }
 
   /** A send or start that failed (MV37, MV38, MV68, MV76, MV81, MV96): classified, then retried, failed or (accepted unread) sent. */

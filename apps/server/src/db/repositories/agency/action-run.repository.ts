@@ -744,6 +744,20 @@ export class ActionRunRepository {
   }
 
   /**
+   * A started automation's first look brought forward to `at` (MV172), when it is still to come:
+   * nothing has looked at the run, it is at no known wait, and the look is due later than `at`.
+   */
+  async bringFirstLookForward(id: string, at: Date): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs SET next_check_at = $2::timestamptz, updated_at = now()
+        WHERE id = $1::uuid AND action_kind = 'run_automation' AND status = 'sent'
+          AND checks = 0 AND waiting_until IS NULL AND next_check_at > $2::timestamptz`,
+      [id, at],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
    * MagickVoice accepted the send but no try could read its answer (MV96): `sent`, its id unknown
    * (`external_id` NULL), not followed (`next_check_at` NULL), `reason` `unexpected_response` with
    * the server's line, the answer's request id kept. Counted sent for the pace and the cap

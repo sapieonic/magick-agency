@@ -218,8 +218,8 @@ describe('the answers (MV141, MV142)', () => {
   it('?refresh=true reads past the minute\'s cache, once in ten seconds; the one by id says what it does (MV167, MV168)', async () => {
     const url = `${PATH}/automations/auto_after`;
     fake.setAutomations(KEY_A, [fakeDescribedAutomation({ id: 'auto_after' })]);
-    const waits = () => defaultAutomationWorkerDeps().knownToWait!(floor.tenant, floor.account, 'auto_after');
-    expect(waits()).toBe(false);
+    const waits = () => defaultAutomationWorkerDeps().automationWaits!.known(floor.tenant, floor.account, 'auto_after');
+    expect(waits()).toBeNull();
     expect((await get(url)).json().automation.summary).toMatchObject({ state: 'ready', lines: [{ depth: 0 }, { text: 'Waits 2 days' }, { depth: 0 }] });
     // MV172: the worker knows it from this read, and asks nothing itself.
     expect(waits()).toBe(true);

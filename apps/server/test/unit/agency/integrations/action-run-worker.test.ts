@@ -193,6 +193,7 @@ function repo(runs: ClaimedActionRun[], written = true) {
       Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'> => (written ? 'renewed' : 'fenced')),
     cancelUnclearAfterStop: vi.fn(async (_hours: number, _detail: Record<'whatsapp_template' | 'run_automation', string>, _leaseMs: number) => 0),
     markSent: vi.fn(async () => written),
+    bringFirstLookForward: vi.fn(async (_id: string, _at: Date) => written),
     scheduleRetry: vi.fn(async () => written),
     markFailed: vi.fn(async () => written),
     markCancelled: vi.fn(async () => written),
@@ -237,13 +238,13 @@ function port(send: Send = async () => ({ externalId: 'x' })) {
 function worker(r: ActionRunWorkerRepo, send: Send, o: {
   key?: OpenedIntegrationKey; enabled?: boolean; maxTries?: number; safety?: ActionRunSendSafety; statusFirstCheckS?: number;
   eventsFlowing?: (tenantId: string, accountId: string) => Promise<boolean>;
-  knownToWait?: (tenantId: string, accountId: string, automationId: string) => boolean;
+  automationWaits?: { known: () => boolean | null; learn: () => Promise<boolean> };
 } = {}) {
   const transport = port(send);
   const resolveApiKey = vi.fn(async (_tenantId: string, _accountId: string): Promise<OpenedIntegrationKey> => o.key ?? { kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' });
   const isEnabled = vi.fn(async (_tenantId: string, _accountId: string) => o.enabled ?? true);
   const w = new ActionRunWorker({ safety: o.safety ?? CLEAR, transport, resolveApiKey, isEnabled, repo: r, random: () => 0.5, now: () => 1_000_000,
-    ...(o.eventsFlowing ? { eventsFlowing: o.eventsFlowing } : {}), ...(o.knownToWait ? { knownToWait: o.knownToWait } : {}) },
+    ...(o.eventsFlowing ? { eventsFlowing: o.eventsFlowing } : {}), ...(o.automationWaits ? { automationWaits: o.automationWaits } : {}) },
     { ...(o.maxTries === undefined ? {} : { maxTries: o.maxTries }), ...(o.statusFirstCheckS === undefined ? {} : { statusFirstCheckS: o.statusFirstCheckS }) });
   return { w, transport, resolveApiKey, isEnabled };
 }
@@ -520,26 +521,82 @@ describe('ActionRunWorker: one run (MV36–MV41)', () => {
       });
     });
 
-    it('an automation known to have a wait is first looked at a minute after its start; any other, or one not known, at 15 (MV172)', async () => {
-      const firstLook = async (waits: boolean | undefined, over: Record<string, unknown> = {}) => {
-        const knownToWait = vi.fn((_t: string, _a: string, _id: string) => waits!);
+    describe('the first look at an automation with a wait (MV172)', () => {
+      const EARLY = new Date(1_000_000 + 60_000);
+      const minutes = (at: Date | null) => (at === null ? null : (at.getTime() - 1_000_000) / 60_000);
+      const steps = (...indexes: number[]) => indexes.map((index) => ({ ...fakeStep, index }));
+      const fakeStep = { step_id: null, kind: 'send', channel: 'email', status: 'pending', error_code: null, blank: null, connection_name: null, template_name: null };
+      /** One start of an automation whose wait is `known`, or is learned as `learn` says. */
+      async function start(known: boolean | null, over: Record<string, unknown> = {}, learn: () => Promise<boolean> = async () => true) {
+        const waits = { known: vi.fn(() => known), learn: vi.fn(learn) };
         const r = repo([autoRun()]);
-        const { w, transport } = worker(r, async () => ({ externalId: 'x' }), waits === undefined ? {} : { knownToWait });
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { automationWaits: waits });
         const answer = started();
-        transport.runAutomation.mockResolvedValue({ ...answer, data: { ...answer.data, ...over } } as never);
+        transport.runAutomation.mockResolvedValue({ ...answer, data: { ...answer.data, steps: steps(0, 2), ...over } } as never);
+        const summary = await w.tick();
+        await new Promise((resolve) => setImmediate(resolve));
+        return { r, waits, transport, summary, first: minutes(((r.markSent.mock.calls[0] as unknown[])[3] as { nextCheckAt: Date | null }).nextCheckAt) };
+      }
+
+      it('known to wait: a minute after the start; known not to: 15; neither is asked about', async () => {
+        for (const [known, at] of [[true, 1], [false, 15]] as const) {
+          const t = await start(known);
+          expect(t.first).toBe(at);
+          expect(t.waits.known).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'auto_1');
+          expect(t.waits.learn).not.toHaveBeenCalled();
+          expect(t.r.bringFirstLookForward).not.toHaveBeenCalled();
+        }
+      });
+
+      it('at its wait, or finished, its own answer says when to look; nothing is asked', async () => {
+        for (const known of [true, null]) {
+          const waiting = await start(known, { waiting_until: new Date(1_000_000 + 120 * 60_000).toISOString() });
+          expect([waiting.first, waiting.waits.learn.mock.calls.length]).toEqual([121, 0]);
+          const finished = await start(known, { status: 'succeeded' });
+          expect([finished.first, finished.waits.learn.mock.calls.length]).toEqual([null, 0]);
+        }
+      });
+
+      it('not known: written with the 15 minutes, then learned, and the look brought forward when it waits', async () => {
+        const t = await start(null);
+        expect(t.first).toBe(15);
+        expect(t.waits.learn).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.any(String), 'auto_1');
+        expect(t.r.markSent.mock.invocationCallOrder[0]!).toBeLessThan(t.waits.learn.mock.invocationCallOrder[0]!);
+        expect(t.r.bringFirstLookForward).toHaveBeenCalledExactlyOnceWith(autoRun().id, EARLY);
+        const straight = await start(null, {}, async () => false);
+        expect(straight.r.bringFirstLookForward).not.toHaveBeenCalled();
+      });
+
+      it('nothing between its steps, or none reported (an older MagickVoice): no wait to ask about', async () => {
+        for (const over of [{ steps: steps(0) }, { steps: steps(0, 1) }, { steps: [] }, { steps: undefined }]) {
+          const t = await start(null, over);
+          expect([t.first, t.waits.learn.mock.calls.length]).toEqual([15, 0]);
+        }
+        // A wait before its only step.
+        expect((await start(null, { steps: steps(1) })).waits.learn).toHaveBeenCalledTimes(1);
+      });
+
+      it('a read that never answers holds up neither the start nor the pass; one that fails keeps the 15 minutes', async () => {
+        const hung = await start(null, {}, () => new Promise(() => {}));
+        expect(hung.summary).toMatchObject({ sent: 1 });
+        for (const learn of [async () => { throw new Error('no answer'); }, () => { throw new Error('no answer'); }]) {
+          const t = await start(null, {}, learn);
+          expect(t.summary).toMatchObject({ sent: 1 });
+          expect(t.first).toBe(15);
+          expect(t.r.bringFirstLookForward).not.toHaveBeenCalled();
+        }
+      });
+
+      it('a start fenced off by another claim learns nothing', async () => {
+        const waits = { known: () => null, learn: vi.fn(async () => true) };
+        const r = repo([autoRun()]);
+        r.markSent.mockResolvedValue(false);
+        const { w, transport } = worker(r, async () => ({ externalId: 'x' }), { automationWaits: waits });
+        const answer = started();
+        transport.runAutomation.mockResolvedValue({ ...answer, data: { ...answer.data, steps: steps(0, 2) } } as never);
         await w.tick();
-        if (waits !== undefined && Object.keys(over).length === 0) expect(knownToWait).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'auto_1');
-        // It asks for the start alone, never what the automation does.
-        expect(transport.getAutomation).not.toHaveBeenCalled();
-        const at = ((r.markSent.mock.calls[0] as unknown[])[3] as { nextCheckAt: Date | null }).nextCheckAt;
-        return at === null ? null : (at.getTime() - 1_000_000) / 60_000;
-      };
-      expect(await firstLook(true)).toBe(1);
-      expect(await firstLook(false)).toBe(15);
-      expect(await firstLook(undefined)).toBe(15);
-      // Already at its wait: just after the wait. Already finished, nothing sent: none.
-      expect(await firstLook(true, { waiting_until: new Date(1_000_000 + 120 * 60_000).toISOString() })).toBe(121);
-      expect(await firstLook(true, { status: 'succeeded' })).toBeNull();
+        expect(waits.learn).not.toHaveBeenCalled();
+      });
     });
 
     it('a run answered already finished is written as its event would write it', async () => {
