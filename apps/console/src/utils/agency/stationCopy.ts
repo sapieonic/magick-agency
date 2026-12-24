@@ -164,8 +164,6 @@ export const STATION_COPY = {
   onCallTitle: 'On call',
   callRecorded: 'Call is recorded',
   lastCalls: 'Last calls',
-  // Not "First call": a campaign may hide the history (What agents can see, AV4), which looks the same.
-  noLastCalls: 'No earlier calls to show.',
   lastCallsAll: (n: number) => `Show all ${n} calls`,
   lastCallsFewer: 'Show fewer',
   playRecording: 'Play recording',

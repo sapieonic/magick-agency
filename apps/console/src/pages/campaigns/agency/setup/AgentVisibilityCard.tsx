@@ -4,6 +4,7 @@ import {
   CUSTOMER_DETAILS_OPTIONS,
   NUMBER_SEARCH_OPTIONS,
   RECORDING_OPTIONS,
+  callHistoryHint,
   outcomeFilterError,
   recordingOffNote,
   type AgentVisibilityForm,
@@ -86,9 +87,7 @@ export function AgentVisibilityCard({
 
         <SwitchRow
           label="Call history with this customer"
-          hint={value.call_history === 'off'
-            ? 'Agents do not see earlier calls.'
-            : 'Each earlier call shows its date and time, its type, what happened and who called.'}
+          hint={callHistoryHint(value)}
           checked={value.call_history !== 'off'}
           onChange={() => {}}
           testId="visibility-history-row"

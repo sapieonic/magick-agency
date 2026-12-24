@@ -780,6 +780,21 @@ describe('Settings › Customers: What agents can see (AV)', () => {
     expect(sentBody()['agent_visibility']).toEqual({ outcome_filter: true, outcome_filter_codes: ['will_pay'] });
   });
 
+  it('"no earlier calls" says what agents still see: My calls, and "Search a number" only while it is on', async () => {
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ agent_visibility: { call_history: 'off' } }));
+    renderPage();
+    await screen.findByTestId('daily-target');
+    openTab('contacts');
+    const card = screen.getByTestId('agent-visibility');
+    const row = () => within(card).getByTestId('visibility-history-row').textContent;
+    expect(row()).toContain('Earlier calls do not show on the call screen. Agents can still see their own calls in My calls. They can also find earlier calls with “Search a number”, set below.');
+    fireEvent.change(within(card).getByTestId('visibility-search'), { target: { value: 'off' } });
+    expect(row()).toContain('still see their own calls in My calls.');
+    expect(row()).not.toContain('Search a number');
+    fireEvent.change(within(card).getByTestId('visibility-history'), { target: { value: 'last_3' } });
+    expect(row()).toContain('Each earlier call shows its date and time');
+  });
+
   it('points to Agents & timing for the customer\'s number', async () => {
     renderPage();
     await screen.findByTestId('daily-target');

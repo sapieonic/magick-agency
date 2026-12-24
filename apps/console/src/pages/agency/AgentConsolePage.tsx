@@ -1098,7 +1098,8 @@ function StationScreen({
       break;
     }
     case 'coming':
-      bodyClass = stationStyles.body2;
+      // Nothing for a second column (no opening line, no last calls): the card takes the width.
+      bodyClass = panelAttempt && !filledScript?.opening && lastCalls.length === 0 ? '' : stationStyles.body2;
       body = (
         <>
           {card ? <CustomerCardView card={card} /> : <section className={stationStyles.card} />}

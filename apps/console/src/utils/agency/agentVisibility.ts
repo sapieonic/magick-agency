@@ -75,6 +75,16 @@ export function sameAgentVisibility(a: AgentVisibilityForm, b: AgentVisibilityFo
   return JSON.stringify(agentVisibilityPayload(a)) === JSON.stringify(agentVisibilityPayload(b));
 }
 
+/**
+ * The line under "Call history with this customer" (AV4). The setting is the call screen's alone: an
+ * agent's own calls stay in My calls, and "Search a number" (AV9) finds earlier calls while it is on.
+ */
+export function callHistoryHint(form: Pick<AgentVisibilityForm, 'call_history' | 'number_search'>): string {
+  if (form.call_history !== 'off') return 'Each earlier call shows its date and time, its type, what happened and who called.';
+  const own = 'Earlier calls do not show on the call screen. Agents can still see their own calls in My calls.';
+  return form.number_search === 'off' ? own : `${own} They can also find earlier calls with “Search a number”, set below.`;
+}
+
 /** The note under "Play recordings" when nothing could be played (AV6), or null. */
 export function recordingOffNote(input: { campaignRecords: boolean; accountAllows: boolean }): string | null {
   if (!input.accountAllows) return 'Recording is turned off for this account, so agents cannot play any recording.';

@@ -542,11 +542,24 @@ describe('03 / 04 with typed facts and the campaign’s script (BE-4, BE-6, BE-8
     ]);
   });
 
+  it('with no earlier call sent, neither screen keeps an empty Last calls card; the note stays', async () => {
+    await mounted();
+    await coming({ ...TYPED, prior_attempts: [] });
+    expect(screen.getByTestId('customer-card')).toBeTruthy();
+    expect(screen.queryByTestId('last-calls')).toBeNull();
+    // Nothing beside the card: it takes the width, with no blank second column.
+    expect(screen.getByTestId('station-body').className).not.toContain('body2');
+    await frames({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-11-20T10:00:04.000Z' });
+    expect(screen.queryByTestId('last-calls')).toBeNull();
+    expect(screen.getByTestId('note-card')).toBeTruthy();
+  });
+
   it('without a script, 03 shows the last calls and 04 the last calls and the note (04c)', async () => {
     await mounted();
     await coming();
     expect(screen.queryByTestId('script-opening')).toBeNull();
     expect(screen.getByTestId('last-calls')).toBeTruthy();
+    expect(screen.getByTestId('station-body').className).toContain('body2');
     await frames({ event: 'bridged', attempt_id: 'att-1', bridged_at: '2026-11-20T10:00:04.000Z' });
     expect(screen.queryByTestId('script-steps')).toBeNull();
     expect(screen.getByTestId('last-calls')).toBeTruthy();
