@@ -1,12 +1,17 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
 
+const logged = vi.hoisted(() => [] as unknown[][]);
 vi.mock('@magick-agency/db', () => ({ getPool: () => getTestPool() }));
 vi.mock('@magick-agency/db/connection', () => ({ getPool: () => getTestPool() }));
 vi.mock('@magick-agency/observability', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@magick-agency/observability')>()),
-  createChildLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
+  createChildLogger: () => {
+    const log = (...line: unknown[]) => { logged.push(line); };
+    return { info: log, warn: log, error: log, debug: log };
+  },
 }));
 
 const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
@@ -20,6 +25,7 @@ const { toAutomationRunRow } = await import('../../../src/agency/integrations/au
 const { eraseCustomerRows } = await import('../../../src/agency/customer-erasure.js');
 const { dncRepository } = await import('../../../src/dnc/dnc.repository.js');
 const { FakeIntegrationTransport, fakeAutomation, fakeDescribedAutomation } = await import('../../../src/agency/integrations/fake-integration-transport.js');
+const { createMagickVoiceFetchTransport } = await import('../../../src/agency/integrations/magickvoice-fetch-transport.js');
 const { config } = await import('../../../src/config/index.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type Fake = InstanceType<typeof FakeIntegrationTransport>;
@@ -107,12 +113,13 @@ async function finish(f: Fake, status: 'succeeded' | 'failed' | 'cancelled', err
     { ...defaultLinkEventDeps(), claimEvent: async () => true, setEventResult: async () => {} },
   )).toBe('applied');
 }
-/** The run log's line, as the console reads it. */
-async function line() {
+/** The run log's row, as the console reads it. */
+async function wire() {
   const run = await last();
   const page = await actionRunLogRepository.listForCampaign({ tenantId: run.tenant_id, accountId: run.account_id, campaignId: run.campaign_id, filters: {}, limit: 10 });
-  return toAutomationRunRow(page.rows.find((r) => r.id === run.id)!).automation!.line;
+  return toAutomationRunRow(page.rows.find((r) => r.id === run.id)!);
 }
+const line = async () => (await wire()).automation!.line;
 
 describe('three calls of one contact in a row (MV162)', () => {
   it.each([
@@ -343,5 +350,41 @@ describe('the exact request (MV165)', () => {
       idempotencyKey: expect.any(String), automationId: 'auto_1', eventName: 'call.dispositioned', variables: { who: 'Ravi' },
       data: { ...ids, campaign_name: 'Diwali dues', outcome: 'connected', disposition_code: 'will_pay', trigger: 'call.dispositioned' },
     }]);
+  });
+});
+
+describe('nothing secret is kept or logged, whatever MagickVoice answers (MV15, MV169)', () => {
+  const CUSTOMER = [PHONE, 'a@example.com'];
+  /** MagickVoice, or something in front of it, saying the key and the customer back in every place it can. */
+  const echo = `Bearer ${KEY} for ${CUSTOMER.join(' ')}`;
+  const json = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'x-request-id': 'req_1' } });
+  const accepted = { id: 'mvrun_1', automation_id: 'auto_1', status: 'running', created_at: '2026-11-01T10:00:00.000Z' };
+  it.each<[string, () => Promise<Response>, string]>([
+    ['a refused connection', async () => { throw new TypeError(echo, { cause: Object.assign(new Error(echo), { code: 'ECONNREFUSED' }) }); }, 'pending'],
+    ['a page that is not JSON', async () => new Response(`<html>${echo}</html>`, { status: 502 }), 'pending'],
+    ['a code this build does not know', json(400, { error: { code: echo, message: echo, request_id: 'req_1' } }), 'failed'],
+    ['a refusal', json(422, { error: { code: 'validation_failed', message: echo, request_id: 'req_1', details: { reason: echo, variables: [echo] } } }), 'failed'],
+    ['a run that failed', json(202, { ...accepted, status: 'failed', finished_at: accepted.created_at, error: { code: echo.slice(0, 64), message: echo } }), 'failed'],
+    ['a run with a failed step', json(202, {
+      ...accepted, status: 'succeeded', finished_at: accepted.created_at,
+      steps: [{ index: 0, kind: 'send', channel: 'email', status: 'failed', error_code: 'recipient_invalid', error_message: echo, to: CUSTOMER[1] }],
+    }), 'delivered'],
+  ])('%s', async (_name, answer, status) => {
+    logged.length = 0;
+    const transport = createMagickVoiceFetchTransport({ baseUrl: 'https://magickvoice.example.com', timeoutMs: 5000, fetch: answer as typeof fetch });
+    const w = await world([rule({ frequency: ONCE })]);
+    await w.call();
+    await new ActionRunWorker({
+      ...link, transport, safety: createActionRunSendSafety(), paceLimit: () => config.agency.automations, random: () => 0.5,
+    }).tick();
+    expect(await last()).toMatchObject({ status });
+
+    const lines = inspect(logged, { depth: 12, maxStringLength: null, maxArrayLength: null, showHidden: true });
+    expect(logged.length).toBeGreaterThan(0);
+    const { rows } = await q('SELECT to_jsonb(r) AS run FROM agency_action_runs r');
+    const { reason, detail, automation } = await wire();
+    const shown = JSON.stringify({ reason, detail, automation });
+    for (const text of [lines, JSON.stringify(rows), shown]) expect(text).not.toContain(KEY);
+    for (const customer of CUSTOMER) for (const text of [lines, shown]) expect(text).not.toContain(customer);
   });
 });
