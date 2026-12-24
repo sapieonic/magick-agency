@@ -27,7 +27,8 @@ export interface MembershipRecord {
   resumed_at?: Date | null;
   /**
    * The invitation to a mobile number the seat was given with (MN6), which may be issued on another
-   * of the person's seats. Null: given without one, or to a person invited by email.
+   * of the person's seats. Null: given without one, or to a person invited by email, or turned back
+   * on after a pause, so that it holds the number whatever becomes of an invitation (MN13, MN14).
    */
   phone_invite_id?: string | null;
   invited_by: string | null;

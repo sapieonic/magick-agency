@@ -883,7 +883,7 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
 | `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 43 |
-| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, the member list; MN1, MN3, MN7–MN14, MN16) | 59 |
+| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, which paused seats a new link turns back on, the member list; MN1, MN3, MN7–MN14, MN16) | 71 |
 | `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
 | `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
 | `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0128: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
@@ -2112,7 +2112,7 @@ Also `cancel-backend.ts` (`cancelBackend`: `pg_cancel_backend` on a fresh unpool
 
 `person-label.ts` is what a query calls a person (docs/mobile-number-sign-in.md MN7): `personLabelSql` (the name, else the email address, else `Mobile ending 4821`) for colleagues, `personOutsideNameSql` (never the number's ending) for a message to a customer. Import-free too.
 
-Files: `cancel-backend.ts`, `cancellable-read.ts`, `person-label.ts`, `recording-request.ts`, `seat-status.ts` (active or paused seats, MN12), `single-flight.ts`, `sql-update.ts`, `transaction.ts`, `ttl-cache.ts`
+Files: `cancel-backend.ts`, `cancellable-read.ts`, `person-label.ts`, `recording-request.ts`, `seat-status.ts` (active or paused seats, in SQL and for a row, MN12), `single-flight.ts`, `sql-update.ts`, `transaction.ts`, `ttl-cache.ts`
 
 | Test file | Cases |
 |---|---|

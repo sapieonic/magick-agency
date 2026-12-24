@@ -5,12 +5,13 @@ import { accountRepository } from '@magick-agency/db/repositories/account.reposi
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/membership.model';
+import { isPausedSeat } from '@magick-agency/db/utils/seat-status';
 import { parseSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
 import { platformAuditLogger, type PlatformCreateAuditLogInput } from '../../../audit/platform/audit-logger.js';
 import { phoneSignInRules } from '../../../auth/phone-sign-in-rules.js';
 import { invalidateUserCache } from '../../../auth/session.middleware.js';
-import { inviteByPhone, resendPhoneInvite } from '../../../invites/phone-invite.js';
+import { inviteByPhone, resendPhoneInvite, type OnResumed } from '../../../invites/phone-invite.js';
 import { membershipAdded } from '../../../rbac/membership-changed.js';
 import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { isUuid } from '../../../utils/uuid.js';
@@ -56,6 +57,7 @@ export async function inviteToNumber(
 
   const result = await inviteByPhone({
     tenantId, phone: number.e164, name: body.name, accountIds, invitedBy: request.user?.id ?? null,
+    onResumed: auditResumed(request),
   });
   switch (result.status) {
     case 'limit':
@@ -97,7 +99,10 @@ export async function resendToNumber(
     tenantId: request.tenantId!,
     userId: membership.user_id,
     membershipId: membership.id,
+    // The route has refused a caller without a seat.
+    callerAccountId: request.membership!.account_id,
     invitedBy: request.user?.id ?? null,
+    onResumed: auditResumed(request),
   });
   switch (result.status) {
     case 'limit':
@@ -139,6 +144,20 @@ function auditSent(
   });
 }
 
+/** `user.access_resumed` for each seat turned back on (MN13), in the transaction that does it. */
+function auditResumed(request: FastifyRequest): OnResumed {
+  return (client, seats) => auditRepository.insertBatch(seats.map((m) => ({
+    tenant_id: m.tenant_id,
+    ...(m.account_id ? { account_id: m.account_id } : {}),
+    ...requestAuditActor(request),
+    action: 'user.access_resumed',
+    resource_type: 'membership',
+    resource_id: m.user_id,
+    details: { user_id: m.user_id, membership_id: m.id, account_id: m.account_id },
+    ip_address: request.ip,
+  } satisfies PlatformCreateAuditLogInput)), client);
+}
+
 export function registerUserResumeRoute(app: FastifyInstance): void {
   /**
    * POST /users/:id/resume — turn a member's paused seats back on (MN13).
@@ -158,7 +177,7 @@ export function registerUserResumeRoute(app: FastifyInstance): void {
 
     const callerAccountId = request.membership?.account_id ?? null;
     const paused = (await membershipRepository.findByUserAndTenant(userId, tenantId, { includePaused: true }))
-      .filter((m) => m.status === 'inactive' && (callerAccountId === null || m.account_id === callerAccountId));
+      .filter((m) => isPausedSeat(m) && (callerAccountId === null || m.account_id === callerAccountId));
     if (paused.length === 0) return notFound();
     // Fails closed without a membership rather than relying on `requirePermission` having run first.
     if (!request.membership || paused.some((m) => !canManageRole(request.membership!.role, m.role))) {
@@ -169,18 +188,7 @@ export function registerUserResumeRoute(app: FastifyInstance): void {
       tenantId,
       userId,
       paused.map((m) => ({ id: m.id, role: m.role })),
-      async (client, seats) => {
-        await auditRepository.insertBatch(seats.map((m) => ({
-          tenant_id: tenantId,
-          ...(m.account_id ? { account_id: m.account_id } : {}),
-          ...requestAuditActor(request),
-          action: 'user.access_resumed',
-          resource_type: 'membership',
-          resource_id: userId,
-          details: { user_id: userId, membership_id: m.id, account_id: m.account_id },
-          ip_address: request.ip,
-        } satisfies PlatformCreateAuditLogInput)), client);
-      },
+      auditResumed(request),
     );
     if (!result.ok) {
       if (result.reason === 'phone_released') return sendPhoneInviteRefusal(reply, 'phone_released');

@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
-import { insertAccount, insertMembership, insertTenant, insertUser } from '../setup/platform-factories.js';
+import { insertAccount, insertMembership, insertMembershipInvite, insertTenant, insertUser } from '../setup/platform-factories.js';
 
 /**
  * The membership writes for a person with only a mobile number, on real Postgres
@@ -28,7 +28,7 @@ describe('paused seats and agents-only people (integration)', () => {
   const seat = (overrides: Record<string, unknown> = {}) =>
     insertMembership({ user_id: userId, tenant_id: tenantId, role: 'agent', ...overrides }) as Promise<{ id: string }>;
   const statusOf = async (id: string) =>
-    (await getTestPool().query('SELECT status, role, paused_at, resumed_at FROM memberships WHERE id = $1', [id])).rows[0];
+    (await getTestPool().query('SELECT status, role, paused_at, resumed_at, phone_invite_id FROM memberships WHERE id = $1', [id])).rows[0];
 
   it('leaves a paused seat out of every lookup that does not ask for it, and never takes "inactive" for paused', async () => {
     const paused = await seat(PAUSED);
@@ -49,6 +49,10 @@ describe('paused seats and agents-only people (integration)', () => {
 
   it('resumes the seats judged, starting their clock, with the audit write in the same transaction', async () => {
     const paused = await seat(PAUSED);
+    const invitation = await insertMembershipInvite({
+      membership_id: paused.id, tenant_id: tenantId, email: null, phone_e164: '+919876543210',
+    });
+    await getTestPool().query('UPDATE memberships SET phone_invite_id = $2 WHERE id = $1', [paused.id, invitation.id]);
     const judged = [{ id: paused.id, role: 'agent' as const }];
 
     await expect(membershipRepository.resumeSeats(tenantId, userId, judged, async () => { throw new Error('audit down'); }))
@@ -56,7 +60,9 @@ describe('paused seats and agents-only people (integration)', () => {
     expect((await statusOf(paused.id)).status).toBe('inactive');
 
     expect(await membershipRepository.resumeSeats(tenantId, userId, judged)).toMatchObject({ ok: true, seats: [{ id: paused.id }] });
-    expect(await statusOf(paused.id)).toMatchObject({ status: 'active', paused_at: null, resumed_at: expect.any(Date) });
+    expect(await statusOf(paused.id)).toMatchObject({
+      status: 'active', paused_at: null, resumed_at: expect.any(Date), phone_invite_id: null,
+    });
     expect(await membershipRepository.resumeSeats(tenantId, userId, judged)).toEqual({ ok: false, reason: 'not_found' });
   });
 

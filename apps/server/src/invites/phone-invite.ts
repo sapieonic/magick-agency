@@ -1,7 +1,9 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
 import { isUniqueViolation } from '@magick-agency/db/pg-errors';
+import type { InTransaction } from '@magick-agency/db/repositories/membership.repository';
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { isPausedSeat } from '@magick-agency/db/utils/seat-status';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import type { MembershipRecord } from '@magick-agency/db/models/membership.model';
@@ -29,6 +31,9 @@ import { membershipAdded } from '../rbac/membership-changed.js';
  */
 
 const log = createChildLogger({ component: 'phone-invite' });
+
+/** Writes the audit rows of the paused seats turned back on, in the invitation's transaction (MN13). */
+export type OnResumed = InTransaction<[resumed: readonly MembershipRecord[]]>;
 
 /** The organisation reached its daily limit (MN10). */
 export interface LimitReached { status: 'limit'; retryAfterSeconds: number }
@@ -69,6 +74,7 @@ export async function inviteByPhone(input: {
   name: string;
   accountIds: ReadonlyArray<string | null>;
   invitedBy: string | null;
+  onResumed: OnResumed;
 }): Promise<InviteByPhoneResult> {
   const minted = await mintInviteToken();
   for (let attempt = 1; ; attempt += 1) {
@@ -92,7 +98,7 @@ async function writeInvitation(
   input: Parameters<typeof inviteByPhone>[0],
   minted: MintedInviteToken,
 ): Promise<{ result: Written; released: Released | null }> {
-  const { tenantId, phone, accountIds, invitedBy } = input;
+  const { tenantId, phone, accountIds, invitedBy, onResumed } = input;
   return withTransaction(async (client, tx) => {
     const refuse = async (result: Written) => {
       await tx.rollback();
@@ -127,15 +133,20 @@ async function writeInvitation(
     );
 
     const memberships: MembershipRecord[] = [];
+    const resumed: MembershipRecord[] = [];
+    const under: string[] = [];
     for (const accountId of accountIds) {
       const existing = seats.find((s) => s.account_id === accountId);
-      memberships.push(await phoneIdentityRepository.giveAgentSeat(client, {
+      const given = await phoneIdentityRepository.giveAgentSeat(client, {
         userId: user.id, tenantId, accountId, invitedBy, ...(existing ? { existingId: existing.id } : {}),
-      }));
+      });
+      memberships.push(given);
+      if (existing && isPausedSeat(existing)) resumed.push(given);
+      if (hangsOnInvitation(user, existing)) under.push(given.id);
     }
-    const inviteId = await issue(client, memberships, phone, minted, invitedBy);
-    const resumed = seats.some((s) => s.status === 'inactive' && accountIds.includes(s.account_id));
-    return { result: { status: 'invited', user, memberships, resumed, inviteId }, released };
+    await onResumed(client, resumed);
+    const inviteId = await issue(client, memberships[0]!, under, phone, minted, invitedBy);
+    return { result: { status: 'invited', user, memberships, resumed: resumed.length > 0, inviteId }, released };
   }, { pool: getPool() });
 }
 
@@ -147,16 +158,20 @@ export type ResendPhoneInviteResult =
   | { status: 'not_found' };
 
 /**
- * A new link for a person known by a number: the older one stops working, and a paused seat is turned
- * back on (MN13). It counts towards the daily limit as a first invitation does (MN10).
+ * A new link for a person known by a number: the older one stops working. When the seat is paused,
+ * every paused seat of theirs that the caller may manage is turned back on, as a resume does (MN13);
+ * `callerAccountId` is the caller's own account, null for the whole organisation. It counts towards
+ * the daily limit as a first invitation does (MN10).
  */
 export async function resendPhoneInvite(input: {
   tenantId: string;
   userId: string;
   membershipId: string;
+  callerAccountId: string | null;
   invitedBy: string | null;
+  onResumed: OnResumed;
 }): Promise<ResendPhoneInviteResult> {
-  const { tenantId, userId, membershipId, invitedBy } = input;
+  const { tenantId, userId, membershipId, callerAccountId, invitedBy, onResumed } = input;
   const minted = await mintInviteToken();
   const written = await withTransaction(async (client) => {
     const limit = await limitReached(client, tenantId);
@@ -166,17 +181,28 @@ export async function resendPhoneInvite(input: {
     const seat = seats.find((s) => s.id === membershipId);
     if (!user || !seat) return { status: 'not_found' as const };
     if (!user.phone_e164) return { status: 'released' as const };
-    // The new link takes the place of the one the seat came with, for every seat that came with it (AX10).
-    const together = seats.filter((s) => s.id !== seat.id && seat.phone_invite_id && s.phone_invite_id === seat.phone_invite_id);
-    if (seat.phone_invite_id) await phoneIdentityRepository.withdrawInvitation(client, seat.phone_invite_id);
-    const given = await phoneIdentityRepository.giveAgentSeat(client, {
-      userId, tenantId, accountId: seat.account_id, invitedBy, existingId: seat.id,
-    });
+    // The new link takes the older one's place for every seat that came with it (AX10), but turns on
+    // no paused one: that is for whoever may manage it.
+    const replaced = [seat.phone_invite_id, ...await phoneIdentityRepository.withdrawInvitationsOf(client, seat)];
+    const together = seats.filter((s) =>
+      s.id !== seat.id && !isPausedSeat(s) && s.phone_invite_id && replaced.includes(s.phone_invite_id));
+    // Their seats are all an agent's (MN3), so the route's check of the caller's role covers each.
+    const giving = isPausedSeat(seat)
+      ? seats.filter((s) => isPausedSeat(s) && (callerAccountId === null || s.account_id === callerAccountId))
+      : [seat];
+    const given: MembershipRecord[] = [];
+    for (const s of giving) {
+      given.push(await phoneIdentityRepository.giveAgentSeat(client, {
+        userId, tenantId, accountId: s.account_id, invitedBy, existingId: s.id,
+      }));
+    }
+    if (isPausedSeat(seat)) await onResumed(client, given);
+    const under = [...(hangsOnInvitation(user, seat) ? [seat] : []), ...together].map((s) => s.id);
     return {
       status: 'sent' as const,
       firebaseUid: user.firebase_uid,
       phone: user.phone_e164,
-      inviteId: await issue(client, [given, ...together], user.phone_e164, minted, invitedBy),
+      inviteId: await issue(client, given.find((s) => s.id === seat.id)!, under, user.phone_e164, minted, invitedBy),
     };
   }, { pool: getPool() });
   if (written.status !== 'sent') return written;
@@ -197,15 +223,27 @@ async function limitReached(client: PoolClient, tenantId: string): Promise<Limit
   return { status: 'limit', retryAfterSeconds: nextInSeconds };
 }
 
-/** One invitation for all of `seats`, issued on the first (AX10). */
+/**
+ * Whether a seat stands only with the invitation now sent, so that it does not hold the number once
+ * that ends unanswered (MN14). `before` is the seat as it was: none and removed do. Not a paused one
+ * turned back on, nor, for somebody who has signed in, an active one that came with no invitation:
+ * those hold the number for their whole pause period (MN13).
+ */
+function hangsOnInvitation(user: UserRecord, before: MembershipRecord | undefined): boolean {
+  if (before === undefined) return true;
+  if (isPausedSeat(before)) return false;
+  return before.status !== 'active' || !user.phone_verified_at || before.phone_invite_id != null;
+}
+
+/** One invitation, issued on `seat`, for the seats that hang on it, `under` (AX10). */
 async function issue(
   client: PoolClient,
-  seats: readonly MembershipRecord[],
+  seat: MembershipRecord,
+  under: readonly string[],
   phone: string,
   minted: MintedInviteToken,
   invitedBy: string | null,
 ): Promise<string> {
-  const seat = seats[0]!;
   const invite = await membershipInviteRepository.createSupersedingOutstanding({
     membership_id: seat.id,
     tenant_id: seat.tenant_id,
@@ -215,7 +253,7 @@ async function issue(
     expires_at: minted.expiresAt,
     invited_by: invitedBy,
   }, client);
-  await phoneIdentityRepository.putSeatsUnderInvitation(client, seats.map((s) => s.id), invite.id);
+  await phoneIdentityRepository.putSeatsUnderInvitation(client, under, invite.id);
   return invite.id;
 }
 

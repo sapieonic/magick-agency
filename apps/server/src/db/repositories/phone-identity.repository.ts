@@ -91,17 +91,23 @@ export class PhoneIdentityRepository {
     return rows;
   }
 
-  /** The seats now come with this invitation, which is issued on one of them (AX10). */
+  /** The seats now come with this invitation, which may be issued on another of the person's (AX10). */
   async putSeatsUnderInvitation(db: Queryable, membershipIds: readonly string[], inviteId: string): Promise<void> {
     await db.query('UPDATE memberships SET phone_invite_id = $2 WHERE id = ANY($1::uuid[])', [membershipIds, inviteId]);
   }
 
-  /** Withdraw an invitation nobody has taken up: a new link takes its place. */
-  async withdrawInvitation(db: Queryable, inviteId: string): Promise<void> {
-    await db.query(
-      'UPDATE membership_invites SET revoked_at = now() WHERE id = $1 AND claimed_at IS NULL AND revoked_at IS NULL',
-      [inviteId],
+  /**
+   * Withdraw the invitations a new link for this seat takes the place of, when nobody has taken them
+   * up: the one it came with, and one issued on it. Answers their ids: other seats may have come with them.
+   */
+  async withdrawInvitationsOf(db: Queryable, seat: MembershipRecord): Promise<string[]> {
+    const { rows } = await db.query<{ id: string }>(
+      `UPDATE membership_invites SET revoked_at = now()
+        WHERE (id = $1::uuid OR membership_id = $2::uuid) AND claimed_at IS NULL AND revoked_at IS NULL
+        RETURNING id`,
+      [seat.phone_invite_id ?? null, seat.id],
     );
+    return rows.map((r) => r.id);
   }
 
   /**
@@ -173,7 +179,8 @@ export class PhoneIdentityRepository {
    * Whether the number still belongs to this person as far as an invitation by `tenantId` goes (MN14).
    *
    * A seat another organisation turned back on, or gave, holds the number for its whole period (MN13),
-   * unless it came with an invitation nobody took up, which holds it only while it is open.
+   * unless it came with an invitation nobody took up, which holds it only while it is open. A seat
+   * turned back on after a pause comes with none (`phone_invite_id` NULL).
    */
   async isInUse(db: Queryable, userId: string, tenantId: string, pauseAfterDays: number): Promise<boolean> {
     const { rows } = await db.query<{ in_use: boolean }>(
@@ -265,8 +272,9 @@ export class PhoneIdentityRepository {
   /**
    * Give the person an agent seat in one account (null: organisation-wide): a new row, or the removed
    * or paused one turned back on, its leftover invitation withdrawn as every revival does.
-   * `resumed_at` is set either way, so the seat has a full pause period of its own (MN12, MN13), and
-   * a person who held no seat has their old sign-ins ended first (MN18).
+   * It forgets the invitation it was given with: the caller puts under the new one the seats that
+   * hang on it. `resumed_at` is set either way, so the seat has a full pause period of its own (MN12,
+   * MN13), and a person who held no seat has their old sign-ins ended first (MN18).
    */
   async giveAgentSeat(
     db: Pick<PoolClient, 'query'>,
@@ -288,7 +296,8 @@ export class PhoneIdentityRepository {
       [seat.existingId],
     );
     const { rows } = await db.query<MembershipRecord>(
-      `UPDATE memberships SET status = 'active', role = 'agent', paused_at = NULL, resumed_at = now()
+      `UPDATE memberships SET status = 'active', role = 'agent', paused_at = NULL, resumed_at = now(),
+              phone_invite_id = CASE WHEN status = 'active' THEN phone_invite_id END
         WHERE id = $1
         RETURNING *`,
       [seat.existingId],
