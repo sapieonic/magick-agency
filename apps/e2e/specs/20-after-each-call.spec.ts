@@ -158,3 +158,73 @@ test('an older MagickVoice does not say what an automation does: that is said, a
   // Every value is expected of a rule on one of these, as before: nothing is left out in silence.
   expect(rule!.action).toEqual({ kind: 'run_automation', automation_id: 'auto_plain', variables: { agent: { source: 'fact', fact: 'agent_name' } } });
 });
+
+test('a rule from before is saved as it was, beside a new one with a column still to pick', async ({ world, supervisorApi, newUserPage }, testInfo) => {
+  await linkAccount(supervisorApi, {
+    account: { id: 'acc_e2e_before', name: 'Collections before' },
+    automations: [afterCallAutomation(FOLLOW_UP.id, FOLLOW_UP.name)],
+  });
+  // As a rule was saved before "how often" and "leave out what has no value" existed: it says neither.
+  const before = {
+    id: 'rule_from_before', name: 'Old follow-up', enabled: true, call_types: ['campaign'],
+    trigger: { kind: 'call.dispositioned', codes: [DEFAULT_OUTCOMES[0]!.code] },
+    conditions: [{ fact: 'contact_field', field: 'city', op: 'neq', value: 'Goa' }],
+    action: { kind: 'run_automation', automation_id: FOLLOW_UP.id, variables: { customer_number: { source: 'fact', fact: 'customer_number' }, note: { source: 'literal', value: 'By phone' } } },
+  };
+  // Its list has no column for the customer's email.
+  const campaign = await supervisorApi.createCampaign(world, {
+    name: 'Rules from before', contacts: [{ name: 'Devika Menon', phone: phoneWithPersona('01'), city: 'Thane' }], agents: [world.agents[0]], start: false,
+    fields: { automation_rules: [before] },
+  });
+  const rulesNow = async () => (await supervisorApi.req<{ automation_rules: unknown[] }>('GET', `/proxy/agency/campaigns/${campaign.id}`)).automation_rules;
+  expect(await rulesNow()).toEqual([before]);
+
+  const sup = await newUserPage(world.supervisor);
+  const editor = await addRule(sup, world, campaign.id, FOLLOW_UP.name);
+  const warning = 'Choose the column that holds the customer’s email. Until you do, the email in step 2 is not sent.';
+  await expect(editor.getByText(warning).first()).toBeVisible();
+  await expect(editor.getByText('Needs attention', { exact: true })).toBeVisible();
+  await expect(editor.getByText('Ready to run', { exact: true })).toHaveCount(0);
+  // The old rule's own editor, opened too: opening writes nothing.
+  await sup.getByRole('button', { name: `Edit ${DEFAULT_OUTCOMES[0]!.label}`, exact: true }).click();
+  await expect(sup.getByRole('group', { name: `MagickVoice automation after ${DEFAULT_OUTCOMES[0]!.label}`, exact: true }).getByLabel('How often', { exact: true })).toHaveValue('every_call');
+
+  for (const theme of ['light', 'dark']) {
+    await sup.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+    // Every line of the editor stands out from what is behind it (WCAG AA, 4.5 to 1).
+    const faint = await editor.evaluate((root) => {
+      const rgba = (c: string) => (/rgba?\(([^)]+)\)/.exec(c)?.[1] ?? '0,0,0,0').split(/[ ,/]+/).filter(Boolean).map(Number);
+      const lum = (c: number[]) => {
+        const [r, g, b] = c.slice(0, 3).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const ground = (el: Element | null): number[] => {
+        if (!el) return [255, 255, 255];
+        const c = rgba(getComputedStyle(el).backgroundColor);
+        const a = c[3] ?? 1;
+        if (a === 1) return c;
+        const under = ground(el.parentElement);
+        return a === 0 ? under : [0, 1, 2].map((i) => c[i]! * a + under[i]! * (1 - a));
+      };
+      return Array.from(root.querySelectorAll('p, label, li, button, select, legend')).flatMap((el) => {
+        const own = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent!.trim() !== '');
+        if (!own || el.getClientRects().length === 0 || (el as HTMLButtonElement).disabled) return [];
+        const [a, b] = [lum(rgba(getComputedStyle(el).color)), lum(ground(el))];
+        const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        return ratio < 4.5 ? [`${ratio.toFixed(2)} ${el.textContent!.trim().slice(0, 60)}`] : [];
+      });
+    });
+    expect(faint, theme).toEqual([]);
+    await editor.screenshot({ path: testInfo.outputPath(`after-each-call-${theme}.png`) });
+  }
+
+  await saveSettings(sup);
+  expect(await rulesNow()).toEqual([before, expect.objectContaining({
+    trigger: { kind: 'call.finished' },
+    frequency: { mode: 'once_per_contact' },
+    action: {
+      kind: 'run_automation', automation_id: FOLLOW_UP.id, missing_values: 'leave_out',
+      variables: { customer_number: { source: 'fact', fact: 'customer_number' }, city: { source: 'contact_field', field: 'city' } },
+    },
+  })]);
+});
