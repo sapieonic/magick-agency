@@ -102,14 +102,19 @@ export function startAutomationWorker(
     return async () => {};
   }
   // MV84: each deadline sits above the transport's own budget for that call, so the transport answers first.
-  const worker = new ActionRunWorker(deps, {
+  // MV164: one worker for the WhatsApp messages, one for the automation starts, so neither waits for the other.
+  const workers = (['whatsapp_template', 'run_automation'] as const).map((actionKind) => new ActionRunWorker(deps, {
+    actionKind,
     ...(budgets ? { sendTimeoutMs: deadlineAboveBudgetMs(budgets.sendTimeoutMs) } : {}),
     // MV99: the status check's first look after a send, from the agency block's `automations` keys.
     ...(automations ? { statusFirstCheckS: automations.statusFirstCheckSeconds } : {}),
     // MV98's limit is not passed: the worker reads the key the send's judge reads (one source).
-  });
-  void worker.tick();
-  worker.start();
+  }));
+  for (const worker of workers) {
+    void worker.tick();
+    worker.start();
+  }
+  const stopWorkers = () => Promise.all(workers.map((worker) => worker.stop()));
   // MV74: the messages' status check, beside the worker with its injections (the port, the key, the
   // gate), so in the primary only. Its first pass waits for its interval: nothing it reads is urgent.
   const statusCheck = new ActionRunStatusCheck(
@@ -124,7 +129,7 @@ export function startAutomationWorker(
   if (automations?.eventsSweepSeconds === 0) {
     logger.info('Events sweep not started: AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS is 0');
     return async () => {
-      await Promise.all([worker.stop(), statusCheck.stop()]);
+      await Promise.all([stopWorkers(), statusCheck.stop()]);
     };
   }
   const eventSweep = new IntegrationEventSweep(
@@ -138,7 +143,7 @@ export function startAutomationWorker(
   );
   eventSweep.start();
   return async () => {
-    await Promise.all([worker.stop(), statusCheck.stop(), eventSweep.stop()]);
+    await Promise.all([stopWorkers(), statusCheck.stop(), eventSweep.stop()]);
   };
 }
 

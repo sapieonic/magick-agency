@@ -69,7 +69,7 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
     resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
     isEnabled: automationsEnabled,
     safety: createActionRunSendSafety(),
-    paceLimit: () => actionRunSafetyLimits().sendsPerMinute,
+    paceLimit: actionRunSafetyLimits,
     // MV125: events flow for the account while its link's events sweep finishes passes.
     eventsFlowing: (tenantId, accountId) => agencyIntegrationLinkRepository.eventsFlowing({ tenantId, accountId, provider: MAGICKVOICE_PROVIDER },
       eventsFreshSeconds(config.agency.automations.eventsSweepSeconds)),

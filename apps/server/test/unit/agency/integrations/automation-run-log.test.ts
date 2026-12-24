@@ -155,7 +155,7 @@ describe('the reasons the server writes', () => {
     '../../db/repositories/agency/action-run-cancel-sql.ts',
   ];
   /** The repository writes its own reasons in SQL only (MV98: the renewal's and the sweep's). */
-  const SQL_WRITERS = ['../../db/repositories/agency/action-run.repository.ts'];
+  const SQL_WRITERS = ['../../db/repositories/agency/action-run.repository.ts', '../../db/repositories/agency/automation-turn-sql.ts'];
   const source = (file: string) =>
     readFileSync(fileURLToPath(new URL(`../../../../src/agency/integrations/${file}`, import.meta.url)), 'utf8');
 

@@ -346,17 +346,19 @@ describe('ActionRunWorker: the safety checks before the send (MV49–MV55)', () 
 
   it('the claim is asked to keep the pace, read per pass; with none it keeps none (MV54)', async () => {
     const r = repo([]);
-    let pace = 7;
+    let pace = { sendsPerMinute: 7, startsPerMinute: 70 };
     const w = new ActionRunWorker({
       safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r, paceLimit: () => pace,
     });
     await w.tick();
-    pace = 3;
+    pace = { sendsPerMinute: 3, startsPerMinute: 30 };
     await w.tick();
-    expect(r.claimDue.mock.calls.map((c) => (c as unknown[])[2])).toEqual([{ paceLimit: 7 }, { paceLimit: 3 }]);
+    expect(r.claimDue.mock.calls.map((c) => (c as unknown[])[2])).toEqual([
+      { sendsPerMinute: 7, startsPerMinute: 70 }, { sendsPerMinute: 3, startsPerMinute: 30 },
+    ]);
     const bare = repo([]);
     await worker(bare, async () => ({ externalId: 'x' })).w.tick();
-    expect((bare.claimDue.mock.calls[0] as unknown[])[2]).toEqual({ paceLimit: null });
+    expect((bare.claimDue.mock.calls[0] as unknown[])[2]).toEqual({ sendsPerMinute: null, startsPerMinute: null });
   });
 
   it('asked after the gate: automations off cancel without a check', async () => {
@@ -1113,6 +1115,33 @@ describe('startAutomationWorker (bootstrap)', () => {
     const stop = startAutomationWorker({ safety: CLEAR, transport: port(), resolveApiKey: vi.fn(), isEnabled: vi.fn(), repo: r });
     await vi.waitFor(() => expect(r.claimDue).toHaveBeenCalled());
     await stop();
+  });
+
+  it('starts one worker per kind of run (MV164): a start that never answers holds up no message', async () => {
+    const due = (kind: 'whatsapp_template' | 'run_automation') => claimed({ id: kind, action_kind: kind, payload: kind === 'run_automation'
+      ? { kind, automationId: 'aut_1', eventName: 'call.finished', variables: {}, data: {} } : claimed().payload });
+    const r = repo([]);
+    r.claimDue.mockImplementation((async (_limit: number, _lease: number, o: { actionKind: 'whatsapp_template' | 'run_automation' }) => [due(o.actionKind)]) as never);
+    const transport = port(async () => ({ externalId: 'm_1' }));
+    transport.runAutomation = vi.fn(() => new Promise<never>(() => { /* never answers */ }));
+    vi.useFakeTimers();
+    try {
+      startAutomationWorker({
+        safety: CLEAR, transport, resolveApiKey: async () => ({ kind: 'key', apiKey: 'mv_key', keyRef: 'link_1:1' }), isEnabled: async () => true, repo: r,
+        paceLimit: () => ({ sendsPerMinute: 20, startsPerMinute: 480 }),
+      }, null, { statusFirstCheckSeconds: 60, eventsSweepSeconds: 0 });
+      await vi.advanceTimersByTimeAsync(15_100);
+      const claims = (kind: string) => r.claimDue.mock.calls.filter((c) => (c as unknown as [number, number, { actionKind: string }])[2].actionKind === kind);
+      expect(transport.runAutomation).toHaveBeenCalledTimes(1);
+      expect(claims('run_automation')).toHaveLength(1);
+      expect(transport.sendMessage).toHaveBeenCalledTimes(4);
+      // The starts' pass: up to 100 in all, 40 of one account (480 a minute, a pass every 5 seconds).
+      expect(claims('run_automation')[0]).toEqual([100, ACTION_RUN_LEASE_MS, { sendsPerMinute: 20, startsPerMinute: 480, actionKind: 'run_automation', perAccount: 40 }]);
+      expect(claims('whatsapp_template')[0]).toEqual([25, ACTION_RUN_LEASE_MS, { sendsPerMinute: 20, startsPerMinute: 480, actionKind: 'whatsapp_template' }]);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
   });
 
   it('hands the configured first status check to the worker (MV99)', async () => {

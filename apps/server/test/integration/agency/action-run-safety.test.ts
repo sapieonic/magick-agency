@@ -114,7 +114,7 @@ function sender() {
     isEnabled: async () => true,
     safety: createActionRunSendSafety(),
     // As production wires it (`defaultAutomationWorkerDeps`): the claim keeps the configured pace.
-    paceLimit: () => config.agency.automations.sendsPerMinute,
+    paceLimit: () => config.agency.automations,
     random: () => 0.5,
   });
   return { worker, sent };
@@ -345,7 +345,7 @@ describe('the pace per linked account (MV54)', () => {
     const w = await world({ calls: 1 });
     await enqueueRunsForAttempt(w.attempts[0]!);
     // Two sends another process made after this pass's claim took its room.
-    const [claimed] = await actionRunRepository.claimDue(10, 120_000, { paceLimit: 2 });
+    const [claimed] = await actionRunRepository.claimDue(10, 120_000, { sendsPerMinute: 2 });
     const other = await world({ calls: 2, campaign: { tenant_id: w.tenantId, account_id: w.accountId } });
     for (const a of other.attempts) await enqueueRunsForAttempt(a);
     await q(`UPDATE agency_action_runs SET status = 'sent', sent_at = now(), finished_at = now() WHERE attempt_id = ANY($1::uuid[])`, [other.attempts]);
@@ -386,6 +386,76 @@ describe('the pace per linked account (MV54)', () => {
     const w = await world({ calls: 3 });
     for (const a of w.attempts) await enqueueRunsForAttempt(a);
     expect((await runs()).map((r) => [r.status, r.reason])).toEqual([['pending', null], ['pending', null], ['pending', null]]);
+  });
+});
+
+describe('automation starts keep a pace of their own (MV164)', () => {
+  const START: AgencyAutomationRule['action'] = { kind: 'run_automation', automation_id: 'aut_1', variables: {} };
+  /** `n` runs of each kind due for one account, `sent` more of each sent ten seconds ago. */
+  async function lanes(o: { due: number; messagesSent?: number; startsSent?: number; campaign?: Record<string, unknown> }) {
+    const w = await world({ rules: [], ...(o.campaign ? { campaign: o.campaign } : {}) });
+    const insert = (kind: string, status: string, n: number) => q(
+      `INSERT INTO agency_action_runs (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
+         attempt_id, payload, status, next_attempt_at, claimed_at, sent_at, finished_at)
+       SELECT $1, $2, $3, 'r', '{}', 'call.finished', 'campaign', $4::varchar, gen_random_uuid(),
+              '{"to": "+919800000001", "templateName": "t"}', $5::varchar, now() - interval '5 minutes', now(),
+              CASE WHEN $5::varchar = 'sent' THEN now() - interval '10 seconds' END, CASE WHEN $5::varchar = 'sent' THEN now() END
+         FROM generate_series(1, $6::int)`, [w.tenantId, w.accountId, w.campaignId, kind, status, n]);
+    for (const kind of ['whatsapp_template', 'run_automation']) await insert(kind, 'pending', o.due);
+    await insert('whatsapp_template', 'sent', o.messagesSent ?? 0);
+    await insert('run_automation', 'sent', o.startsSent ?? 0);
+    return w;
+  }
+  const claimed = async (limit: number, opts: Parameters<typeof actionRunRepository.claimDue>[2]) => {
+    const rows = await actionRunRepository.claimDue(limit, 120_000, opts);
+    return rows.reduce<Record<string, number>>((n, r) => ({ ...n, [r.action_kind]: (n[r.action_kind] ?? 0) + 1 }), {});
+  };
+  const PACE = { sendsPerMinute: 20, startsPerMinute: 120 };
+
+  it('the account\'s 120 starts in the last minute take none of its WhatsApp room; no more starts are claimed', async () => {
+    await lanes({ due: 40, startsSent: 120 });
+    expect(await claimed(200, PACE)).toEqual({ whatsapp_template: 20 });
+  });
+
+  it('its 20 WhatsApp sends in the last minute take none of its starts\' room; no more messages are claimed', async () => {
+    await lanes({ due: 140, messagesSent: 20, startsSent: 5 });
+    expect(await claimed(200, PACE)).toEqual({ run_automation: 115 });
+  });
+
+  it('a worker of one kind claims that kind only', async () => {
+    await lanes({ due: 3 });
+    expect(await claimed(200, { ...PACE, actionKind: 'run_automation' })).toEqual({ run_automation: 3 });
+    expect(await claimed(200, { ...PACE, actionKind: 'whatsapp_template' })).toEqual({ whatsapp_template: 3 });
+  });
+
+  it('one account\'s many due starts leave room for another\'s in the same pass', async () => {
+    const a = await lanes({ due: 110 });
+    const b = await lanes({ due: 4, campaign: { account_id: randomUUID() } });
+    await q(`UPDATE agency_action_runs SET next_attempt_at = now() - interval '1 second' WHERE account_id = $1`, [b.accountId]);
+    const rows = await actionRunRepository.claimDue(100, 120_000, { ...PACE, actionKind: 'run_automation', perAccount: 25 });
+    expect(rows.filter((r) => r.account_id === a.accountId)).toHaveLength(25);
+    expect(rows.filter((r) => r.account_id === b.accountId)).toHaveLength(4);
+  });
+
+  it('send: the backstop counts a run\'s own kind only', async () => {
+    config.agency.automations.sendsPerMinute = 2;
+    config.agency.automations.startsPerMinute = 3;
+    config.agency.automations.contactCap = 20;
+    const w = await world({ calls: 1, rules: [rule(), rule({ id: 'start', action: START })] });
+    await enqueueRunsForAttempt(w.attempts[0]!);
+    const runsNow = await actionRunRepository.claimDue(10, 120_000);
+    const verdictOf = async (kind: string) => (await createActionRunSendSafety().beforeSend(runsNow.find((r) => r.action_kind === kind)!, new Date())).kind;
+    const sent = (kind: string, n: number) => q(
+      `INSERT INTO agency_action_runs (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind, attempt_id, payload, status, sent_at, finished_at)
+       SELECT $1, $2, $3, 'r', '{}', 'call.finished', 'campaign', $4, gen_random_uuid(), '{}', 'sent', now(), now() FROM generate_series(1, $5::int)`,
+      [w.tenantId, w.accountId, w.campaignId, kind, n]);
+    await sent('run_automation', 3);
+    expect(await verdictOf('run_automation')).toBe('defer');
+    expect(await verdictOf('whatsapp_template')).toBe('clear');
+    await q(`DELETE FROM agency_action_runs WHERE status = 'sent'`);
+    await sent('whatsapp_template', 2);
+    expect(await verdictOf('whatsapp_template')).toBe('defer');
+    expect(await verdictOf('run_automation')).toBe('clear');
   });
 });
 

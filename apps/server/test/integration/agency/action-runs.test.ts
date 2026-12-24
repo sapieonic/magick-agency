@@ -317,10 +317,10 @@ describe('the claim (MV36)', () => {
     const client = await getTestPool().connect();
     try {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`SET ${s} = off`);
-      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, null]);
+      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, null, null, null, null]);
       expect(rows).toHaveLength(3);
       // With the pace's anti-join too (MV54): still never more than the batch.
-      const { rows: paced } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, 20]);
+      const { rows: paced } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, 20, 120, null, null]);
       expect(paced).toHaveLength(3);
     } finally {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`RESET ${s}`);

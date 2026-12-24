@@ -7,11 +7,12 @@
  *
  * Per pass (`forPass`), the reads are made once for the batch: the runs' send facts in one query
  * (`readSendFactsMany`), one DNC read per scope (`findSuppressed` with every number of that scope),
- * and the account's recent sends once per account, the pass's own sends counted on locally
+ * and the account's recent sends once per account and kind, the pass's own sends counted on locally
  * (`noteSent`). The cap stays per run: it counts the other runs MagickVoice accepted, which a send
  * earlier in the pass changes.
  */
 import { createChildLogger } from '@magick-agency/observability';
+import type { AgencyAutomationActionKind } from '@magick-agency/contracts/agency';
 import type { ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { actionRunRepository } from '../../db/repositories/agency.repository.js';
 import { dncRepository } from '../../dnc/dnc.repository.js';
@@ -83,10 +84,11 @@ export function createActionRunSendSafety(opts: {
     };
     const recent = new Map<string, Promise<{ sent: number; oldest: Date | null }>>();
     const sentHere = new Map<string, number>();
-    const accountOf = (tenantId: string, accountId: string) => `${tenantId}:${accountId}`;
-    const recentSends = async (tenantId: string, accountId: string) => {
-      const key = accountOf(tenantId, accountId);
-      const read = await askOnce(recent, key, () => repo.recentSends(tenantId, accountId));
+    // Per account and per kind of run: messages and automation starts keep separate paces (MV164).
+    const laneOf = (tenantId: string, accountId: string, kind: AgencyAutomationActionKind) => `${tenantId}:${accountId}:${kind}`;
+    const recentSends = async (tenantId: string, accountId: string, kind: AgencyAutomationActionKind) => {
+      const key = laneOf(tenantId, accountId, kind);
+      const read = await askOnce(recent, key, () => repo.recentSends(tenantId, accountId, kind));
       return { sent: read.sent + (sentHere.get(key) ?? 0), oldest: read.oldest };
     };
     return {
@@ -118,7 +120,7 @@ export function createActionRunSendSafety(opts: {
           f.db_now instanceof Date ? f.db_now : now);
       },
       noteSent(run) {
-        const key = accountOf(run.tenant_id, run.account_id);
+        const key = laneOf(run.tenant_id, run.account_id, run.action_kind);
         sentHere.set(key, (sentHere.get(key) ?? 0) + 1);
       },
     };

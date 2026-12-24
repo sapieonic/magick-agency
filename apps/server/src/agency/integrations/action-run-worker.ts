@@ -7,7 +7,11 @@
  * account's room under its pace (`FOR UPDATE SKIP LOCKED`, so a second worker, a second process by
  * mistake, or a pass that overlaps a slow one, takes other rows), reads their safety facts once
  * for the batch (`safety.forPass`), and sends them account by account side by side, each account's
- * runs one after another in their claimed order.
+ * runs of one kind one after another in their claimed order.
+ *
+ * Two workers run, one per kind of run (MV164): one sends the WhatsApp messages, one starts the
+ * automations, each with its own pace, batch and pass, so neither's backlog or slow answers ever
+ * hold up the other. A worker given no kind (a test's) takes both.
  *
  * ── One run ──────────────────────────────────────────────────────────────────
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
@@ -80,14 +84,14 @@ import {
   type ActionRunActionLabel,
   type ActionRunFailureClass,
 } from '@magick-agency/observability/metrics/agency';
-import type { ActionRunAccepted, ActionRunTransportAnswer, ClaimedActionRun } from '../../db/repositories/agency.repository.js';
+import type { ActionRunAccepted, ActionRunClaimOptions, ActionRunTransportAnswer, ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
 import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
 import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, eventsFlowingOnce, PeriodicPass, withinOrThrow } from './pass-kit.js';
-import { actionRunSafetyLimits, unclearAfterStopDetail } from './action-run-safety.js';
+import { actionRunSafetyLimits, unclearAfterStopDetail, type ActionRunSafetyLimits } from './action-run-safety.js';
 import {
   IntegrationTransportError,
   type IntegrationRunAutomationRequest,
@@ -314,6 +318,16 @@ export const ACTION_RUN_WORKER_INTERVAL_MS = 5_000;
 /** At most this many runs per pass; the rest wait for the next. */
 export const ACTION_RUN_WORKER_BATCH = 25;
 
+/** At most this many automation starts per pass, over every account (MV164). */
+export const ACTION_RUN_STARTS_BATCH = 100;
+/**
+ * MV164: at most this many starts of one account per pass, sent one after another: enough for its
+ * pace at a pass every {@link ACTION_RUN_WORKER_INTERVAL_MS}, never fewer than the messages' batch,
+ * so one account with many due neither fills the batch nor makes the pass long for the others.
+ */
+export const startsPerAccountPerPass = (startsPerMinute: number): number =>
+  Math.max(ACTION_RUN_WORKER_BATCH, Math.ceil((startsPerMinute * ACTION_RUN_WORKER_INTERVAL_MS) / 60_000));
+
 /** How far the worker's per-send deadline sits above the transport's send budget (MV84). */
 export const ACTION_RUN_SEND_DEADLINE_MARGIN_MS = 5_000;
 
@@ -336,8 +350,8 @@ export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
-  /** `paceLimit`: the sends per account per minute; an account at it has none claimed (MV54). */
-  claimDue(limit: number, leaseMs: number, opts?: { paceLimit?: number | null }): Promise<ClaimedActionRun[]>;
+  /** An account at a kind's pace has none of that kind claimed (MV54, MV164). */
+  claimDue(limit: number, leaseMs: number, opts?: ActionRunClaimOptions): Promise<ClaimedActionRun[]>;
   /**
    * Renew the claim (`claimed_at = now()`), fenced: `fenced` when the run was claimed again.
    * `keyRef`: the key the send goes under (MV81), recorded with `send_unclear` set. With
@@ -376,11 +390,11 @@ export interface ActionRunWorkerDeps {
   /** The safety checks just before each send (MV49–MV55, `createActionRunSendSafety`). Required: no send skips them. */
   safety: ActionRunSendSafety;
   /**
-   * The sends per linked account per minute the claim keeps to (MV54: an account at its pace has
-   * no runs claimed), read per pass. Absent: the claim keeps no pace and the check before each send
-   * is the only one.
+   * The sends and the starts per linked account per minute the claim keeps to (MV54, MV164: an
+   * account at a kind's pace has no runs of it claimed), read per pass. Absent: the claim keeps no
+   * pace and the check before each send is the only one.
    */
-  paceLimit?: () => number;
+  paceLimit?: () => Pick<ActionRunSafetyLimits, 'sendsPerMinute' | 'startsPerMinute'>;
   /**
    * Whether MagickVoice's events are flowing for the account (MV125: its link's events sweep
    * finishing passes), read once per account per pass. True: a message's first status look is the
@@ -395,6 +409,8 @@ export interface ActionRunWorkerDeps {
 }
 
 export interface ActionRunWorkerOptions {
+  /** The one kind of run this worker takes (MV164); absent: both. */
+  actionKind?: ClaimedActionRun['action_kind'];
   batch?: number;
   leaseMs?: number;
   maxTries?: number;
@@ -432,6 +448,7 @@ export class ActionRunWorker {
   private readonly repo: ActionRunWorkerRepo;
   private readonly random: () => number;
   private readonly now: () => number;
+  private readonly actionKind: ClaimedActionRun['action_kind'] | undefined;
   private readonly batch: number;
   private readonly leaseMs: number;
   private readonly maxTries: number;
@@ -445,7 +462,8 @@ export class ActionRunWorker {
     this.repo = deps.repo ?? actionRunRepository;
     this.random = deps.random ?? Math.random;
     this.now = deps.now ?? Date.now;
-    this.batch = options.batch ?? ACTION_RUN_WORKER_BATCH;
+    this.actionKind = options.actionKind;
+    this.batch = options.batch ?? (options.actionKind === 'run_automation' ? ACTION_RUN_STARTS_BATCH : ACTION_RUN_WORKER_BATCH);
     this.leaseMs = options.leaseMs ?? ACTION_RUN_LEASE_MS;
     this.maxTries = options.maxTries ?? ACTION_RUN_MAX_TRIES;
     this.sendTimeoutMs = options.sendTimeoutMs ?? ACTION_RUN_SEND_TIMEOUT_MS;
@@ -487,7 +505,7 @@ export class ActionRunWorker {
     }
     let runs: ClaimedActionRun[];
     try {
-      runs = await this.repo.claimDue(this.batch, this.leaseMs, { paceLimit: this.deps.paceLimit?.() ?? null });
+      runs = await this.repo.claimDue(this.batch, this.leaseMs, this.claimOptions());
     } catch (err) {
       log.warn({ err }, 'Automation worker could not claim runs; the next pass will retry');
       return summary;
@@ -508,8 +526,8 @@ export class ActionRunWorker {
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<OpenedIntegrationKey>>();
     this.flowing = new Map();
-    // The accounts side by side, each account's runs in their claimed order (its pace, its fences).
-    await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}`, async (run) => {
+    // The accounts side by side, each account's runs of a kind in their claimed order (its pace, its fences).
+    await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}:${run.action_kind}`, async (run) => {
       emit(() => trackActionRunClaimed(Number(run.due_lag_seconds) || 0));
       let outcome: RunOutcome | 'fenced';
       try {
@@ -524,8 +542,19 @@ export class ActionRunWorker {
       else summary[outcome] += 1;
       if (outcome === 'sent') safety.noteSent?.(run);
     });
-    if (runs.length > 0) log.info(summary, 'Automation worker pass');
+    if (runs.length > 0) log.info({ ...summary, ...(this.actionKind ? { action: this.actionKind } : {}) }, 'Automation worker pass');
     return summary;
+  }
+
+  /** What this pass may claim: its kind, and the paces as they are set now. */
+  private claimOptions(): ActionRunClaimOptions {
+    const pace = this.deps.paceLimit?.();
+    return {
+      sendsPerMinute: pace?.sendsPerMinute ?? null,
+      startsPerMinute: pace?.startsPerMinute ?? null,
+      ...(this.actionKind ? { actionKind: this.actionKind } : {}),
+      ...(this.actionKind === 'run_automation' && pace ? { perAccount: startsPerAccountPerPass(pace.startsPerMinute) } : {}),
+    };
   }
 
   private async handle(

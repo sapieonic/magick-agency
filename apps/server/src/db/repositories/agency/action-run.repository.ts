@@ -307,6 +307,18 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
 const sentInTheLastMinute = (alias = '') => `${alias}sent_at > now() - interval '1 minute'`;
 const SENT_IN_THE_LAST_MINUTE = sentInTheLastMinute();
 
+/** What a pass claims, and how much of it (`claimDue`). */
+export interface ActionRunClaimOptions {
+  /** The WhatsApp sends per linked account per minute (MV54); null or absent: no pace. */
+  sendsPerMinute?: number | null;
+  /** The automations started per linked account per minute, counted apart (MV164); null or absent: no pace. */
+  startsPerMinute?: number | null;
+  /** Only runs of this kind; absent: both. */
+  actionKind?: AgencyAutomationActionKind;
+  /** At most this many runs of one account and kind in the pass; absent: the batch. */
+  perAccount?: number | null;
+}
+
 /** A run the claim may take: due `pending`, or `sending` whose lease (`$2`, ms) lapsed. */
 const CLAIMABLE = (alias: string) => `((${alias}.status = 'pending' AND ${alias}.next_attempt_at <= now())
         OR (${alias}.status = 'sending' AND ${leaseLapsedSql(`${alias}.`, '$2')}))`;
@@ -321,29 +333,34 @@ const stoppedPastSql = (alias: string, param: string): string =>
                  OR COALESCE(${alias}stopping_at, ${alias}ended_at) <= now() - make_interval(hours => ${param}::int))`;
 
 /**
- * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
- * linked account per minute, MV54; null: no pace). Per account with work due, as the status check's
- * claim is: at most its room, the pace less its sends in the last minute (`sentInTheLastMinute`,
- * the pace's own definition), of its due `pending` rows and lapsed leases, oldest due first; then
- * the batch's oldest of those. An account at its pace has none claimed, and one busy account never
- * takes another's turn (no claim, no deferral written back, every pass). The worker's own pace
- * check before each send stays a backstop: a second process claiming at the same moment.
+ * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace of the
+ * WhatsApp sends and `$4` of the automation starts (each per linked account per minute, MV54, MV164;
+ * null: no pace), `$5` the one kind of run to claim (null: both), `$6` the most runs of one account and
+ * kind (null: the batch). Per account AND KIND with work due, as the status check's claim is per
+ * account: at most its room, its kind's pace less its runs of that kind sent in the last minute
+ * (`sentInTheLastMinute`, the pace's own definition), of its due `pending` rows and lapsed leases,
+ * oldest due first; then the batch's oldest of those. An account at one pace has none of that kind
+ * claimed and the other kind goes on, and one busy account never takes another's turn (no claim, no
+ * deferral written back, every pass). The worker's own pace check before each send stays a backstop:
+ * a second process claiming at the same moment.
  */
 export const ACTION_RUN_CLAIM_SQL = `
   WITH due_accounts AS MATERIALIZED (
-    SELECT DISTINCT r.tenant_id, r.account_id FROM agency_action_runs r
-     WHERE ${CLAIMABLE('r')}
+    SELECT DISTINCT r.tenant_id, r.account_id, r.action_kind,
+           CASE WHEN r.action_kind = 'run_automation' THEN $4::int ELSE $3::int END AS pace
+      FROM agency_action_runs r
+     WHERE ${CLAIMABLE('r')} AND ($5::varchar IS NULL OR r.action_kind = $5::varchar)
   ), per_account AS MATERIALIZED (
     SELECT p.id, p.next_attempt_at FROM due_accounts a
      CROSS JOIN LATERAL (
-       SELECT CASE WHEN $3::int IS NULL THEN $1::int
-                   ELSE GREATEST(0, $3::int - (SELECT count(*)::int FROM agency_action_runs s
-                                                WHERE s.tenant_id = a.tenant_id AND s.account_id = a.account_id
-                                                  AND ${sentInTheLastMinute('s.')}))
-              END AS room) room
+       SELECT LEAST($6::int, CASE WHEN a.pace IS NULL THEN $1::int
+                   ELSE GREATEST(0, a.pace - (SELECT count(*)::int FROM agency_action_runs s
+                                               WHERE s.tenant_id = a.tenant_id AND s.account_id = a.account_id
+                                                 AND s.action_kind = a.action_kind AND ${sentInTheLastMinute('s.')}))
+              END) AS room) room
      CROSS JOIN LATERAL (
        SELECT r.id, r.next_attempt_at FROM agency_action_runs r
-        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id AND ${CLAIMABLE('r')}
+        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id AND r.action_kind = a.action_kind AND ${CLAIMABLE('r')}
         ORDER BY r.next_attempt_at, r.id
         LIMIT room.room
         FOR UPDATE OF r SKIP LOCKED) p
@@ -611,11 +628,12 @@ export class ActionRunRepository {
   }
 
   /**
-   * Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. With
-   * `paceLimit`, an account at its pace has none claimed (MV54).
+   * Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. An
+   * account at a kind's pace has none of that kind claimed (MV54, MV164).
    */
-  async claimDue(limit: number, leaseMs: number, opts: { client?: Queryable; paceLimit?: number | null } = {}): Promise<ClaimedActionRun[]> {
-    const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL, [limit, leaseMs, opts.paceLimit ?? null]);
+  async claimDue(limit: number, leaseMs: number, opts: ActionRunClaimOptions & { client?: Queryable } = {}): Promise<ClaimedActionRun[]> {
+    const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL,
+      [limit, leaseMs, opts.sendsPerMinute ?? null, opts.startsPerMinute ?? null, opts.actionKind ?? null, opts.perAccount ?? null]);
     return rows;
   }
 
@@ -969,14 +987,14 @@ export class ActionRunRepository {
   }
 
   /**
-   * The account's sends in the last minute and the oldest of them (MV54), `idx_agency_action_runs_pace`:
-   * at the pace, the next slot opens a minute after the oldest.
+   * The account's runs of one kind sent in the last minute and the oldest of them (MV54, MV164),
+   * `idx_agency_action_runs_pace`: at the pace, the next slot opens a minute after the oldest.
    */
-  async recentSends(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }> {
+  async recentSends(tenantId: string, accountId: string, actionKind: AgencyAutomationActionKind): Promise<{ sent: number; oldest: Date | null }> {
     const { rows } = await getPool().query<{ sent: number; oldest: Date | null }>(
       `SELECT count(*)::int AS sent, min(sent_at) AS oldest FROM agency_action_runs
-        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND ${SENT_IN_THE_LAST_MINUTE}`,
-      [tenantId, accountId],
+        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND action_kind = $3::varchar AND ${SENT_IN_THE_LAST_MINUTE}`,
+      [tenantId, accountId, actionKind],
     );
     return { sent: rows[0]?.sent ?? 0, oldest: rows[0]?.oldest ?? null };
   }

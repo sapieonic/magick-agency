@@ -195,9 +195,9 @@ and the integration port by `agency/integrations/` (no `callCore`). It adds the 
 block's one top-level key, so no top-level key; no bootstrap or seam is added. Every call to
 MagickVoice goes through the `IntegrationTransport` port; `agency/integrations/magickvoice-fetch-transport.ts`
 is the one file that calls it (MV15, MV16). The automations' safety limits are the block's `agency.automations` keys
-(`contactCap`, `contactCapHours`, `sendsPerMinute`; `AGENCY_AUTOMATION_CONTACT_CAP`,
-`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, `AGENCY_AUTOMATION_SENDS_PER_MINUTE`; docs/integrations.md MV53,
-MV54), with the status check's first look (`statusFirstCheckSeconds`,
+(`contactCap`, `contactCapHours`, `sendsPerMinute`, `startsPerMinute`; `AGENCY_AUTOMATION_CONTACT_CAP`,
+`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, `AGENCY_AUTOMATION_SENDS_PER_MINUTE`,
+`AGENCY_AUTOMATION_STARTS_PER_MINUTE`; docs/integrations.md MV53, MV54, MV164), with the status check's first look (`statusFirstCheckSeconds`,
 `AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, MV99) and the limit on an unclear send after a Stop
 (`unclearAfterStopHours`, `AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS`, MV98), under the same one top-level key; no seam is added: the outcome-save hooks are calls inside the
 agency area (`agency/integrations/outcome-hook.ts`), and so are the campaign-transition hooks
