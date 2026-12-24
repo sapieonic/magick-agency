@@ -74,8 +74,8 @@ export interface AutomationInputDrift {
  * How a saved rule's map differs from what its automation reads now (MV167). `inputs` null (an older
  * MagickVoice, which does not say): no difference can be told, so none. A detail a rule with this
  * `trigger` can never have (an agent's notes on an unanswered call, a customer on a campaign's own
- * trigger) is not one it lacks. With `forwardsAll` (an automation not made for Agency that calls a web
- * address, which may post on everything it was sent) an unread name is no difference.
+ * trigger) is not one it lacks. With `forwardsAll` (an automation not made for Agency calls, which
+ * may pass on everything it is sent) an unread name is no difference.
  */
 export function automationInputDrift(
   rule: { variables: Readonly<Record<string, unknown>>; trigger: string },
@@ -92,12 +92,16 @@ export function automationInputDrift(
   };
 }
 
-/** {@link automationInputDrift} in words, one problem per detail (MV167). `effect` is empty: the words say what to do. */
+/** {@link automationInputDrift} in words, one problem per detail (MV167). `effect` is empty: the words say what to do,
+ * and name the editor's button, since saving a rule as it is changes nothing in it (MV179). */
 export function driftProblems(drift: AutomationInputDrift): AgencyAutomationSummaryProblem[] {
   return [
-    ...drift.needs.map((i) => ({ text: `This automation now also needs ${i.label}. Open the rule and save it again.`, effect: '' })),
+    ...drift.needs.map((i) => ({
+      text: `This automation now also needs ${i.label}. ${i.fill === 'column' ? 'Choose its column in the rule, then save.' : 'Press “Update the rule” in the rule, then save.'}`,
+      effect: '',
+    })),
     ...drift.unused.map((name) => ({
-      text: `This automation no longer uses ${detailLabel(name)}. Save the rule again to stop sending it.`, effect: '',
+      text: `This automation no longer uses ${detailLabel(name)}. Press “Update the rule” in the rule, then save, to stop sending it.`, effect: '',
     })),
   ];
 }

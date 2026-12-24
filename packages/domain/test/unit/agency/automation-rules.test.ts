@@ -208,44 +208,90 @@ describe('conditionHolds: contact fields (MV25)', () => {
     expect(conditionHolds(cond({ field: 'amount', op, value }), call)).toBe(holds);
   });
 
-  // What the rule screen saves for a column is the text typed; a list or a number comes from the API.
   const on = (value: unknown) => ({ ...CALL, contact: { ref: value } });
-  const says = (roster: unknown, op: AgencyAutomationCondition['op'], value: unknown) =>
-    conditionHolds({ fact: 'contact_field', field: 'ref', op, value } as AgencyAutomationCondition, on(roster));
+  const column = (op: AgencyAutomationCondition['op'], value: unknown) => ({ fact: 'contact_field', field: 'ref', op, value }) as AgencyAutomationCondition;
+  /** Whether a rule with this one condition fires on each trigger: the two older ones, then `call.finished`. */
+  const answers = (roster: unknown, op: AgencyAutomationCondition['op'], value: unknown) => {
+    const call = { ...on(roster), disposition_code: 'will_pay', outcome: 'busy' as const };
+    const fires = (trigger: object, kind: string) => ruleFires(
+      { ...rule(), call_types: ['campaign'], conditions: [column(op, value)], trigger } as unknown as AgencyAutomationRule,
+      { kind, call: { ...call, call_type: 'campaign' } } as unknown as AutomationEvent);
+    return [
+      fires({ kind: 'call.dispositioned', codes: ['will_pay'] }, 'call.dispositioned'),
+      fires({ kind: 'call.unanswered', outcomes: ['busy'] }, 'call.unanswered'),
+      fires({ kind: 'call.finished' }, 'call.finished'),
+    ];
+  };
 
+  // The older triggers answer as they did before `call.finished`, right or wrong: saved rules send by it.
   it.each([
-    ['a leading zero', '007', '7'], ['a leading zero in the rule', '7', '007'], ['zeros of another length', '007', '07'],
-    ['a plus sign', '+919800000001', '919800000001'], ['16 digits, the last one different', '9007199254740992', '9007199254740993'],
-    ['20 digits', '12345678901234567890', '12345678901234567891'], ['an exponent', '1e3', '1000'], ['hex', '0x10', '16'],
-    ['a zero-padded amount', '₹0,500', '500'],
-  ])('text that only looks like a number is text: %s, %s and %s (MV173)', (_what, roster, value) => {
-    expect(says(roster, 'eq', value)).toBe(false);
-    expect(says(roster, 'neq', value)).toBe(true);
-    expect(says(roster, 'in', [value])).toBe(false);
-    expect(says(roster, 'eq', ` ${roster} `)).toBe(true);
-    expect(says(roster, 'neq', roster)).toBe(false);
-    expect(says(roster, 'in', [roster])).toBe(true);
+    ['007', 'eq', 7, true, false], ['007', 'eq', '7', true, false], ['007', 'neq', '7', false, true], ['7', 'eq', '007', true, false],
+    ['+919800000001', 'eq', '919800000001', true, false], ['+919800000001', 'neq', '919800000001', false, true],
+    ['9007199254740993', 'eq', '9007199254740992', true, false], ['9007199254740993', 'neq', '9007199254740992', false, true],
+    ['1234567890123456', 'eq', '1234567890123456', true, true], ['1234567890123456', 'eq', 1234567890123456, true, false],
+    ['1e3', 'eq', '1000', true, false], ['0x10', 'eq', '16', true, false], ['.5', 'eq', '0.5', true, false],
+    ['₹1,25,000', 'eq', 125000, true, false], ['₹ 05,000', 'eq', 5000, true, false], ['12,500/-', 'eq', '12500', true, false],
+    ['1,25,000', 'eq', 125000, true, true], ['125000', 'eq', '1,25,000', false, true], ['1,25,000', 'eq', '125,000', false, true],
+    ['₹1,25,000', 'in', [125000], false, false], ['1,25,000', 'in', [125000], false, true], ['2.0', 'in', [2], false, true], ['007', 'in', [7], false, false],
+    ['₹1,25,000', 'gte', 9000, true, false], ['12,500/-', 'lte', 20000, true, false],
+    ['1e5', 'gte', 50000, true, true], ['1234567890123456', 'gte', 1000, true, true], ['+919800000001', 'gte', 1, true, true],
+    ['05', 'gte', 3, true, true], ['007', 'lte', 7, true, true], ['1,25,000', 'gte', 9000, true, true], ['125000.50', 'gte', '125000', true, true],
+  ] as const)('%j %s %j: %s on the older triggers, as before; %s on call.finished (MV173)', (roster, op, value, before, now) => {
+    expect(answers(roster, op, value)).toEqual([before, before, now]);
+    expect(conditionHolds(column(op, value), on(roster))).toBe(before);
   });
 
-  it.each(['+919800000001', '+5', '9007199254740993', '1e3', '-1E3', 1e21])('%s has no order: neither at least nor at most anything (MV173)', (roster) => {
-    for (const value of [0, '1', 1e20]) expect([says(roster, 'gte', value), says(roster, 'lte', value)]).toEqual([false, false]);
-  });
-
-  it.each([['05', 5], ['007', 7], ['0,500', 500], ['₹05', 5], ['.5', 0.5], ['5.', 5], ['0x10', 16], ['12.123456789', 12.123456789]])(
-    'at least and at most read %s as %s, as they always did (MV173)', (roster, n) => {
-      expect([says(roster, 'gte', n), says(roster, 'gte', n + 1), says(roster, 'lte', n), says(roster, 'lte', n - 1)]).toEqual([true, false, true, false]);
+  // A `call.finished` rule and MagickVoice's own condition on the same detail decide alike.
+  it.each([
+    ['2', 'eq', 2, true], [2, 'eq', '2', true], ['2', 'eq', '2', true], [2, 'eq', 2, true], ['2', 'eq', 3, false], ['2.0', 'eq', 2, true],
+    ['2.50', 'eq', '2.5', true], ['0.5', 'eq', 0.5, true], ['0', 'eq', 0, true], ['-3', 'eq', -3, true], ['007', 'eq', 7, false],
+    ['007', 'eq', '007', true], ['007', 'eq', '7', false], ['00', 'eq', 0, false], ['.5', 'eq', 0.5, false], ['5.', 'eq', 5, false],
+    ['+7', 'eq', 7, false], ['1e3', 'eq', 1000, false], ['1,25,000', 'eq', 125000, true], ['1,25,000', 'eq', '1,25,000', true],
+    ['1,25,000', 'eq', '125000', true], ['123456789012345', 'eq', 123456789012345, true], ['1234567890123456', 'eq', 1234567890123456, false],
+    ['1234567890123456', 'eq', '1234567890123456', true], ['9007199254740993', 'eq', '9007199254740992', false],
+    ['0.123456789012345', 'eq', 0.123456789012345, true], ['+919000000010', 'eq', '+919000000010', true], ['+919000000010', 'eq', '919000000010', false],
+    ['+919000000010', 'eq', 919000000010, false], ['Will pay', 'eq', 'Will pay', true], ['Will pay', 'eq', 'will pay', false],
+    ['true', 'eq', 'true', true], [true, 'eq', 'true', true], ['false', 'eq', 'false', true], ['true', 'eq', 'false', false],
+    ['True', 'eq', 'true', false], ['TRUE', 'eq', 'true', false], ['yes', 'eq', 'true', false], ['1', 'eq', 'true', false], [1, 'eq', 'true', false],
+    ['2', 'in', [1, 2], true], ['2', 'in', [1, 3], false], ['2', 'in', ['2'], true], ['007', 'in', [7, 8], false], ['true', 'in', ['true'], true],
+    ['false', 'in', ['true'], false], ['1234567890123456', 'in', [1234567890123456], false], ['Will pay', 'in', ['Will pay', 'Paid'], true],
+    [125000, 'eq', '1,25,000', true], ['125,000', 'eq', 125000, true], ['1,25,000', 'eq', '125,000', true], ['12,500.50', 'eq', 12500.5, true],
+    ['-1,000', 'eq', -1000, true], ['1,25,000', 'eq', 125001, false], ['001,000', 'eq', 1000, false], ['+1,000', 'eq', 1000, false],
+    ['1,2', 'eq', 12, false], ['12,34', 'eq', 1234, false], ['99,999,999,999,999', 'eq', 99999999999999, true],
+    ['9,007,199,254,740,993', 'eq', 9007199254740992, false], ['9,007,199,254,740,993', 'eq', '9007199254740993', false],
+    ['1234567890123456', 'eq', '1234567890123457', false], ['9007199254740993', 'eq', '9007199254740993', true],
+    ['1,25,000', 'in', [100000, 125000], true], ['1,25,000', 'in', ['125000'], true], ['1,25,000', 'in', [100000], false],
+    ['1,25,000', 'gte', 100000, true], ['1,25,000', 'lte', 100000, false], ['1,25,000', 'gte', 125000, true], ['1,25,000', 'lte', 125000, true],
+    ['125,000', 'gte', 200000, false], ['125,000', 'lte', 200000, true], ['12,500.50', 'gte', 12500, true], ['12,500.50', 'lte', 12500, false],
+    ['-1,000', 'gte', 0, false], ['-1,000', 'lte', 0, true], ['1,23,45,678', 'gte', 1, true], ['1,23,45,678', 'lte', 1, false], ['1,2', 'gte', 1, false],
+    ['1,2', 'lte', 1, false], ['12,34', 'gte', 1, false], ['12,34', 'lte', 1, false], ['1,0000', 'gte', 1, false], ['1,0000', 'lte', 1, false],
+    [',100', 'gte', 1, false], [',100', 'lte', 1, false], ['1,000,', 'gte', 1, false], ['1,000,', 'lte', 1, false], ['1 000', 'gte', 1, false],
+    ['1 000', 'lte', 1, false], ['₹1,000', 'gte', 1, false], ['₹1,000', 'lte', 1, false], ['ten', 'gte', 1, false], ['ten', 'lte', 1, false],
+    ['75', 'gte', 60, true], ['75', 'lte', 60, false], [75, 'gte', 60, true], [75, 'lte', 60, false], ['007', 'gte', 6, true], ['007', 'lte', 6, false],
+    [true, 'gte', 0, false], [true, 'lte', 0, false],
+  ] as Array<[unknown, 'eq' | 'in' | 'gte' | 'lte', string | number | Array<string | number>, boolean]>)(
+    'call.finished compares as MagickVoice does: %j %s %j is %s (MV173)', (roster, op, value, holds) => {
+      expect(conditionHolds(column(op, value), on(roster), 'as_automation')).toBe(holds);
+      if (op === 'eq') expect(conditionHolds(column('neq', value), on(roster), 'as_automation')).toBe(!holds);
+      // The detail MagickVoice gets is trimmed, so spaces round it change nothing here either.
+      if (typeof roster === 'string') expect(conditionHolds(column(op, value), on(`  ${roster} `), 'as_automation')).toBe(holds);
     });
 
   it.each([undefined, null, '', '   ', '\u00a0', 'NA', '-'])('a column that is missing, blank or no number (%j) is never at least or at most anything', (roster) => {
-    for (const value of [0, -1, 5000, '5000']) expect([says(roster, 'lte', value), says(roster, 'gte', value)]).toEqual([false, false]);
-    expect(conditionHolds({ fact: 'contact_field', field: 'no_such_column', op: 'lte', value: 5000 }, on('1'))).toBe(false);
+    for (const value of [0, -1, 5000, '5000']) {
+      for (const op of ['lte', 'gte'] as const) expect(answers(roster, op, value)).toEqual([false, false, false]);
+    }
+    for (const compare of ['as_before', 'as_automation'] as const) {
+      expect(conditionHolds({ fact: 'contact_field', field: 'no_such_column', op: 'lte', value: 5000 }, on('1'), compare)).toBe(false);
+    }
   });
 
-  it.each([
-    ['125000', '1,25,000'], ['1,25,000', '125000'], ['₹1,25,000', '125,000'], ['125000.00', '1,25,000'], [125000, '1,25,000'], ['1,25,000', 125000],
-    ['0', '0.00'], ['0.5', '0.50'], ['.5', '0.5'], ['-.05', '-0.05'], [0.1 + 0.2, 0.30000000000000004], ['-5', '-5.0'], ['999999999999999', '99,99,99,99,99,99,999'],
-  ])('two amounts are the same however either is written: %j and %j (MV173)', (roster, value) => {
-    expect([says(roster, 'eq', value), says(roster, 'neq', value), says(roster, 'in', ['x', value])]).toEqual([true, false, true]);
+  it.each(['', '  ', '\u200b', 'NULL', '#N/A'])('a cell with nothing to send (%j) is a missing one on call.finished, a text on the older triggers (MV173)', (roster) => {
+    const text = roster.trim();
+    expect(answers(roster, 'eq', text)).toEqual([true, true, false]);
+    expect(answers(roster, 'neq', text)).toEqual([false, false, true]);
+    expect(answers(roster, 'in', [text])).toEqual([true, true, false]);
+    expect(answers(roster, 'exists', undefined)).toEqual([text !== '', text !== '', false]);
   });
 
   it('eq on text never reads as an amount when the condition\'s value is not a number', () => {

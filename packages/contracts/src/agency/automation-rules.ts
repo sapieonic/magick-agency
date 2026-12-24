@@ -123,9 +123,10 @@ export const AGENCY_AUTOMATION_CALLBACK_BOOKED_VALUES = ['yes', 'no'] as const;
 /**
  * How a condition compares (MV25). On a number fact: `eq`, `neq`, `gte`, `lte` take a number and
  * `in` a list of numbers; `exists` is refused (a number fact is always there). On a contact field
- * the value is compared as trimmed text (`eq`, `neq`, `in`), or as an amount when both sides read as
- * one (`007`, `+91…` and more than 15 digits are text, MV173); as a number (`gte`, `lte`: both sides
- * must read as numbers, or the condition fails); or `exists` (a non-blank value; no `value`).
+ * the value is compared as trimmed text or as the same number (`eq`, `neq`, `in`); as a number (`gte`,
+ * `lte`: both sides must read as numbers, or the condition fails); or `exists` (a non-blank value; no
+ * `value`). What reads as a number differs between `call.finished`, which compares as MagickVoice does,
+ * and the older triggers, whose saved rules compare as they always did (MV173).
  */
 export const AGENCY_AUTOMATION_CONDITION_OPS = ['eq', 'neq', 'in', 'gte', 'lte', 'exists'] as const;
 export type AgencyAutomationConditionOp = (typeof AGENCY_AUTOMATION_CONDITION_OPS)[number];

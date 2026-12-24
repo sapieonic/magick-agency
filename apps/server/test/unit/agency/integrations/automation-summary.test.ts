@@ -216,8 +216,8 @@ describe('a campaign\'s rule checked (MV168)', () => {
     expect(checkRule(rule({ ...less, agent_name: { source: 'fact', fact: 'agent_name' } }), reading(described()))).toMatchObject({
       state: 'needs_attention',
       problems: [
-        { text: 'This automation now also needs policy_number. Open the rule and save it again.' },
-        { text: 'This automation no longer uses Agent’s name. Save the rule again to stop sending it.' },
+        { text: 'This automation now also needs policy_number. Choose its column in the rule, then save.' },
+        { text: 'This automation no longer uses Agent’s name. Press “Update the rule” in the rule, then save, to stop sending it.' },
       ],
     });
   });
@@ -228,9 +228,11 @@ describe('a campaign\'s rule checked (MV168)', () => {
     expect(checkRule(rule({ any: {} }), reading(fakeAutomation()))).toMatchObject({ state: 'not_described', problems: [] });
   });
 
-  it('an unread name is no difference where a custom automation posts to a web address', () => {
+  it('an unread name is a difference only on an automation made for Agency calls, with a web address or without (MV167)', () => {
     const custom = described({ source: 'custom', steps: [step(0, { kind: 'webhook' })], inputs: [] });
-    expect(checkRule(rule({ anything: {} }), reading(custom)).state).toBe('ready');
+    for (const other of [custom, { ...custom, steps: [step(0)] }]) {
+      expect(checkRule(rule({ anything: {} }), reading(other))).toMatchObject({ state: 'ready', problems: [] });
+    }
     expect(checkRule(rule({ anything: {} }), reading({ ...custom, source: 'agency_call' })).state).toBe('needs_attention');
   });
 

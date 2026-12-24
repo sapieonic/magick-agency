@@ -174,10 +174,11 @@ export function summarizeAutomation(automation: IntegrationAutomation): AgencyAu
 
 /**
  * Whether a name the automation does not read may still matter there (MV167): one not made for Agency
- * that calls a web address may post on everything it was sent, so a rule's extra name is no difference.
+ * calls may pass on everything it is sent, so a rule's extra name is no difference. The rule's editor
+ * decides the same way.
  */
 export function forwardsAll(automation: IntegrationAutomation): boolean {
-  return automation.source !== 'agency_call' && (automation.steps ?? []).some((s) => s.kind === 'webhook');
+  return automation.source !== 'agency_call';
 }
 
 /** What a read of one automation says of it, for {@link checkRule}. */

@@ -150,7 +150,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * A number read from a rule's own value, or the call's promised amount, as a number or text: an amount as a roster writes it (`₹1,25,000`, `1,25,000`,
+ * A number read from a number or text: an amount as a roster writes it (`₹1,25,000`, `1,25,000`,
  * `125000.50`, Indian or western grouping, the domain's `parseMoneyFact`, MV25), else plain number
  * text (`-5`, `10.375`), else null. Blank text is not 0.
  */
@@ -163,36 +163,6 @@ function numberOf(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** The most digits a number holds exactly; a longer run of them is an account or a card number. */
-const EXACT_DIGITS = 15;
-const tooManyDigits = (text: string): boolean => text.replace(/\D/g, '').length > EXACT_DIGITS;
-
-/**
- * The amount a value reads as when it is compared for being the same (MV173), or null: it is text.
- * Text that only looks like a number is text: a leading zero (`007`), a plus sign (`+919800000001`),
- * an exponent, more digits than a number holds exactly. `₹1,25,000`, `125000.50` and `-5` are amounts.
- */
-function amountOf(value: unknown): number | null {
-  if (typeof value === 'number') return Math.abs(value) <= Number.MAX_SAFE_INTEGER ? value : null;
-  if (typeof value !== 'string') return null;
-  const text = value.trim();
-  if (/^(?!-?\.)\D*0[ ,]?\d/.test(text) || tooManyDigits(text)) return null;
-  const money = parseMoneyFact(text);
-  if (money !== null) return Number(money);
-  return /^-?(\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) : null;
-}
-
-/**
- * The number a roster value is put in order by (`gte`, `lte`), or null: it has no order. Read as
- * {@link numberOf} reads it, so a zero-padded count (`05`) is 5; never a phone number with its plus
- * sign, an exponent, or more digits than a number holds exactly (MV173).
- */
-function orderOf(value: unknown): number | null {
-  if (typeof value === 'number') return amountOf(value);
-  if (typeof value !== 'string' || value.includes('+') || /^\s*-?[\d.]+e/i.test(value) || tooManyDigits(value)) return null;
-  return numberOf(value);
-}
-
 /** A roster value as trimmed text: a string or a finite number; anything else (an object, null) is none. */
 function textOf(value: unknown): string | null {
   if (typeof value === 'string') return value.trim();
@@ -202,16 +172,44 @@ function textOf(value: unknown): string | null {
 }
 
 /**
- * Whether a roster value and a condition's value are the same: the same trimmed text, or the same
- * amount when both read as one ({@link amountOf}: `₹1,25,000` eq `125000`, either way round).
+ * Whether a roster value and a condition's value are the same: the same trimmed text, or, when the
+ * condition's value is a number (or plain number text), the same amount (`₹1,25,000` eq `125000`).
  */
-function sameValue(actual: unknown, value: unknown): boolean {
-  const text = textOf(actual);
-  const wanted = textOf(value);
-  if (text === null || wanted === null) return false;
-  if (text === wanted) return true;
-  const amount = amountOf(actual);
-  return amount !== null && amount === amountOf(value);
+function sameValue(text: string, value: string | number): boolean {
+  if (text === String(value).trim()) return true;
+  const wanted = typeof value === 'number' ? value : /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : null;
+  if (wanted === null) return false;
+  const actual = numberOf(text);
+  return actual !== null && actual === wanted;
+}
+
+/** An amount with grouping commas: `1,25,000`, `125,000`, `12,500.50`. No currency sign. */
+const GROUPED_NUMBER_RE = /^-?\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?$/;
+/** A number as a number prints. Not `007`, `+91…`, `1e3` or `.5`: those are text. */
+const PLAIN_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+/** With more digits than this, two different numbers may read as one: an account or a card number. */
+const EXACT_DIGITS = 15;
+
+/** The number `text` is when compared for being the same on a `call.finished` rule (MV173), or null: it is text. */
+function exactNumber(text: string): number | null {
+  const plain = GROUPED_NUMBER_RE.test(text) ? text.replaceAll(',', '') : text;
+  if (!PLAIN_NUMBER_RE.test(plain)) return null;
+  return plain.replace(/[-.]/g, '').replace(/^0+/, '').length <= EXACT_DIGITS ? Number(plain) : null;
+}
+
+/** {@link sameValue} on a `call.finished` rule (MV173): the same trimmed text, or the same {@link exactNumber}. */
+function sameAsAutomation(text: string, value: unknown): boolean {
+  if (typeof value !== 'string' && typeof value !== 'number') return false;
+  const wanted = String(value).trim();
+  if (typeof value === 'string' && text === wanted) return true;
+  const actual = exactNumber(text);
+  return actual !== null && actual === exactNumber(wanted);
+}
+
+/** The number a roster value is put in order by on a `call.finished` rule (MV173): grouped or any number text, else null. */
+function orderAsAutomation(text: string): number | null {
+  const n = Number(GROUPED_NUMBER_RE.test(text) ? text.replaceAll(',', '') : text);
+  return Number.isFinite(n) ? n : null;
 }
 
 const UNANSWERED: ReadonlySet<string> = new Set(AGENCY_AUTO_DISPOSITION_OUTCOMES);
@@ -271,13 +269,22 @@ function outcomeConditionHolds(fact: string, op: string, value: unknown, call: A
 }
 
 /**
- * What condition `condition` says of `call` (MV25). A number fact compares as a number; a contact
- * field as trimmed text (`eq`, `neq`, `in`; case kept), or as an amount when both sides read as one
- * (MV173), as a number (`gte`, `lte`: both sides must read as numbers, an Indian-formatted amount
- * included, {@link orderOf}, else false), or `exists` (a non-blank value). A contact field that is absent is
- * `neq` anything and fails every other op. A malformed condition is false.
+ * How a condition on a roster column compares (MV173). `as_automation`, a `call.finished` rule's: as
+ * MagickVoice compares the same detail in an automation made for Agency calls, so both decide alike.
+ * `as_before`, every older trigger's: as rules were compared before `call.finished`, kept as it was
+ * because saved rules send by it.
  */
-export function conditionHolds(condition: AgencyAutomationCondition, call: AutomationCallFacts): boolean {
+export type AutomationColumnCompare = 'as_before' | 'as_automation';
+
+/**
+ * What condition `condition` says of `call` (MV25). A number fact compares as a number; a contact
+ * field as trimmed text or as a number, by `compare` (MV173), or `exists` (a non-blank value). A
+ * contact field that is absent is `neq` anything and fails every other op. A malformed condition is
+ * false.
+ */
+export function conditionHolds(
+  condition: AgencyAutomationCondition, call: AutomationCallFacts, compare: AutomationColumnCompare = 'as_before',
+): boolean {
   if (!isRecord(condition)) return false;
   const { fact, op, value } = condition;
   if (fact === 'attempt_number' || fact === 'talk_seconds') {
@@ -294,15 +301,19 @@ export function conditionHolds(condition: AgencyAutomationCondition, call: Autom
   if (fact === 'outcome_code' || fact === 'promise_amount' || fact === 'callback_booked') return outcomeConditionHolds(fact, op, value, call);
   if (fact !== 'contact_field' || typeof condition.field !== 'string') return false;
   const raw = Object.hasOwn(call.contact, condition.field) ? call.contact[condition.field] : undefined;
-  const text = textOf(raw);
+  const cell = textOf(raw);
+  // A detail with nothing in it is never sent (MV165), so on `call.finished` a blank cell is a missing one.
+  const text = compare === 'as_automation' && cell !== null && !isMeaningfulValue(cell) ? null : cell;
+  const same = compare === 'as_before' ? sameValue : sameAsAutomation;
   switch (op) {
     case 'exists': return text !== null && text !== '';
-    case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && sameValue(raw, value);
-    case 'neq': return (typeof value === 'string' || typeof value === 'number') && (text === null || !sameValue(raw, value));
-    case 'in': return text !== null && Array.isArray(value) && value.some((v) => sameValue(raw, v));
+    case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && same(text, value);
+    case 'neq': return (typeof value === 'string' || typeof value === 'number') && (text === null || !same(text, value));
+    case 'in': return text !== null && Array.isArray(value)
+      && value.some((v) => (compare === 'as_before' ? String(v).trim() === text : same(text, v)));
     case 'gte':
     case 'lte': {
-      const a = orderOf(raw);
+      const a = compare === 'as_before' || text === null ? numberOf(text) : orderAsAutomation(text);
       const b = numberOf(value);
       if (a === null || b === null) return false;
       return op === 'gte' ? a >= b : a <= b;
@@ -335,7 +346,8 @@ export function ruleFires(rule: AgencyAutomationRule, event: AutomationEvent): b
     const outcomes = trigger['outcomes'];
     if (call.outcome === null || !Array.isArray(outcomes) || !outcomes.includes(call.outcome)) return false;
   }
-  return conditions.every((c) => conditionHolds(c as AgencyAutomationCondition, call));
+  const compare = event.kind === 'call.finished' ? 'as_automation' : 'as_before';
+  return conditions.every((c) => conditionHolds(c as AgencyAutomationCondition, call, compare));
 }
 
 /**

@@ -51,8 +51,8 @@ describe('what a rule sends against what its automation reads (MV167)', () => {
   it('a detail added or taken out, in words', () => {
     const drift = automationInputDrift({ variables: { customer_number: 1, talk_time: 1 }, trigger: 'call.finished' }, [number, policy]);
     expect(driftProblems(drift)).toEqual([
-      { text: 'This automation now also needs policy_number. Open the rule and save it again.', effect: '' },
-      { text: `This automation no longer uses ${detailLabel('talk_time')}. Save the rule again to stop sending it.`, effect: '' },
+      { text: 'This automation now also needs policy_number. Choose its column in the rule, then save.', effect: '' },
+      { text: `This automation no longer uses ${detailLabel('talk_time')}. Press “Update the rule” in the rule, then save, to stop sending it.`, effect: '' },
     ]);
   });
 

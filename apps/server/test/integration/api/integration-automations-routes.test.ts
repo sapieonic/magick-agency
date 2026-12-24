@@ -303,8 +303,8 @@ describe('a campaign\'s automation checks (MV168)', () => {
     const { rules } = res.json();
     expect(rules.map((r: { rule_id: string; state: string }) => [r.rule_id, r.state])).toEqual([['ok', 'ready'], ['drift', 'needs_attention'], ['gone', 'needs_attention']]);
     expect(rules[1].problems.map((p: { text: string }) => p.text)).toEqual([
-      'This automation now also needs Customer’s email. Open the rule and save it again.',
-      'This automation now also needs policy_number. Open the rule and save it again.',
+      'This automation now also needs Customer’s email. Choose its column in the rule, then save.',
+      'This automation now also needs policy_number. Choose its column in the rule, then save.',
     ]);
     await get(checksUrl());
     expect(reads()).toHaveLength(3);

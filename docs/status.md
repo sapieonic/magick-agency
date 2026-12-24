@@ -3271,7 +3271,9 @@ account (built to its v1 through the fake and the simulator), in a real browser.
 
 A campaign can start one MagickVoice automation after any call that finishes, once per contact, and
 the admin can see what that automation sends, from which sender, whether it can run now, and
-afterwards what it sent. Everything a rule may now say is optional, so saved rules are unchanged. The
+afterwards what it sent. Everything a rule may now say is optional and a rule on an older trigger
+compares as it always did, so saved rules are unchanged (MV173 lists the answers Manas may want
+corrected in them too). The
 test counts are in the PR.
 
 | Part | What |
