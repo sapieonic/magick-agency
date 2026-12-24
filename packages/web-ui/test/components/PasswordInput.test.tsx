@@ -90,6 +90,12 @@ describe('PasswordInput', () => {
     expect(ref.current?.id).toBe('other');
   });
 
+  it('switches off the field and its eye together', () => {
+    render(<PasswordInput aria-label="Off" disabled />);
+    expect((screen.getByLabelText('Off') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Show password' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('keeps a shown password away from the browser’s spelling check', () => {
     render(<Form />);
     fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
