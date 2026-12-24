@@ -65,9 +65,14 @@ describe('the run log\'s line (MV169)', () => {
     insufficient_credits: [[{}, 'WhatsApp not sent: not enough MagickVoice credits.']],
     template_missing: [[{ channel: 'email' }, 'Email not sent: the template was not found.']],
     template_not_approved: [[{ channel: 'whatsapp' }, 'WhatsApp not sent: the template is not approved yet.']],
-    capability_disabled: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
-    provider_rejected: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
-    delivery_failed: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
+    capability_disabled: [[{}, 'WhatsApp not sent: this kind of message is switched off on the MagickVoice account.']],
+    provider_rejected: [
+      [{}, 'WhatsApp not sent: WhatsApp refused the message.'], [{ channel: 'whatsapp' }, 'WhatsApp not sent: WhatsApp refused the message.'],
+      [{ channel: 'email' }, 'Email not sent: the email service refused the message.'], [{ channel: 'telegram' }, 'Telegram not sent: Telegram refused the message.'],
+      [{ channel: 'smoke' }, 'Message not sent: the messaging service refused the message.'],
+    ],
+    // Never "sent": a sender found logged out afterwards never let it go.
+    delivery_failed: [[{}, 'WhatsApp not delivered: it did not reach the contact.'], [{ channel: 'email' }, 'Email not delivered: it did not reach the contact.']],
     step_failed: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
   };
   it.each(Object.entries(WHY).flatMap(([code, said]) => said.map(([over, words]) => [code, over, words] as const)))('%s %j', (code, over, words) => {
@@ -75,9 +80,9 @@ describe('the run log\'s line (MV169)', () => {
   });
 
   it('every code has words of its own, or is one left to the general words on purpose', () => {
-    // Deliberately general: the line does not say whether the account, the channel's service or the
-    // delivery stopped it. A code taken off this list needs a case; one MagickVoice adds needs either.
-    const GENERAL: readonly string[] = ['capability_disabled', 'provider_rejected', 'delivery_failed', 'step_failed'];
+    // Deliberately general: MagickVoice's own catch-all, which says no more than that. A code it adds
+    // needs a case, or a place here with the reason.
+    const GENERAL: readonly string[] = ['step_failed'];
     expect([...INTEGRATION_AUTOMATION_STEP_ERROR_CODES].sort()).toEqual([
       'capability_disabled', 'connection_inactive', 'connection_missing', 'delivery_failed', 'insufficient_credits', 'provider_rejected',
       'recipient_invalid', 'recipient_missing', 'step_failed', 'template_missing', 'template_not_approved', 'unfilled_blank',
@@ -90,6 +95,14 @@ describe('the run log\'s line (MV169)', () => {
       const own = INTEGRATION_AUTOMATION_STEP_ERROR_CODES.filter((code) => !GENERAL.includes(code)).map(said);
       expect(new Set(own).size).toBe(own.length);
     }
+  });
+
+  it('a message not delivered is counted like one not sent; several failed the same way read as several', () => {
+    expect(done(step(), email({ status: 'failed', error_code: 'delivery_failed' }))).toBe('1 of 2 sent. Email not delivered: it did not reach the contact.');
+    expect(done(failed('delivery_failed'), failed('delivery_failed'))).toBe('0 of 2 sent. 2 WhatsApp messages not delivered: they did not reach the contact.');
+    expect(done(failed('provider_rejected'), failed('provider_rejected'))).toBe('0 of 2 sent. 2 WhatsApp messages not sent: WhatsApp refused the messages.');
+    expect(done(failed('delivery_failed'), failed('provider_rejected')))
+      .toBe('0 of 2 sent. WhatsApp not delivered: it did not reach the contact. WhatsApp not sent: WhatsApp refused the message.');
   });
 
   it('an unapproved template beside a personal WhatsApp message names WhatsApp Business', () => {

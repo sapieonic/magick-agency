@@ -61,8 +61,15 @@ function countBy<T>(items: readonly T[], key: (item: T) => string): Array<[strin
   return [...groups.values()];
 }
 
-/** Why a message was not sent. A code this build does not know, and the general ones, get the general words. */
-function whyNotSent(step: StoredRunStep): string {
+/** What became of a message that failed, after its channel's name; `n` messages at once. */
+function notSentWords(step: StoredRunStep, n: number): string {
+  // MagickVoice took it, then it failed: whether it ever left is not said, so neither is "sent".
+  if (step.error_code === 'delivery_failed') return `not delivered: ${n === 1 ? 'it' : 'they'} did not reach the contact`;
+  return `not sent: ${whyNotSent(step, n)}`;
+}
+
+/** Why a message was not sent. A code this build does not know, and MagickVoice's own general one, get the general words. */
+function whyNotSent(step: StoredRunStep, n: number): string {
   // A name MagickVoice gave no longer has one when its sender was deleted.
   const sender = step.connection_name ?? 'its sender';
   const reachedBy = step.channel === 'email' ? 'email address' : step.channel === 'whatsapp' || step.channel === 'whatsapp_personal' ? 'number' : 'address';
@@ -75,7 +82,20 @@ function whyNotSent(step: StoredRunStep): string {
     case 'insufficient_credits': return 'not enough MagickVoice credits';
     case 'template_missing': return 'the template was not found';
     case 'template_not_approved': return 'the template is not approved yet';
+    case 'capability_disabled': return 'this kind of message is switched off on the MagickVoice account';
+    case 'provider_rejected': return `${refusedBy(step.channel)} refused the ${n === 1 ? 'message' : 'messages'}`;
     default: return 'MagickVoice could not send it';
+  }
+}
+
+/** The service a channel's messages go through, which refuses one: never the MagickVoice in front of it. */
+function refusedBy(channel: string | null): string {
+  switch (channel) {
+    case 'whatsapp':
+    case 'whatsapp_personal': return 'WhatsApp';
+    case 'telegram': return 'Telegram';
+    case 'email': return 'the email service';
+    default: return 'the messaging service';
   }
 }
 
@@ -123,9 +143,9 @@ function stepsLine(run: RunLineFacts, now: Date): string | null {
     // A skipped step is not counted: its branch or condition did not apply (MV169).
     const all = sent.length + failed.length + toCome.length;
     if (all > 1) parts.push(`${sent.length} of ${all} sent.`);
-    for (const [why, n, s] of countBy(failed, (step) => `${words(step.channel).name}|${whyNotSent(step)}`)) {
+    for (const [, n, s] of countBy(failed, (step) => `${words(step.channel).name}|${notSentWords(step, 1)}`)) {
       const channel = words(s.channel);
-      parts.push(`${n === 1 ? capital(channel.name) : `${n} ${channel.many}`} not sent: ${why.slice(channel.name.length + 1)}.`);
+      parts.push(`${n === 1 ? capital(channel.name) : `${n} ${channel.many}`} ${notSentWords(s, n)}.`);
     }
   }
 
