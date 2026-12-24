@@ -183,9 +183,11 @@
   margin: 4px 0;
 }
 
+.theme,
 .signOut {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 12px;
   width: 100%;
   min-height: 48px;
@@ -193,7 +195,6 @@
   border: 0;
   border-radius: var(--radius-lg);
   background: transparent;
-  color: var(--st-problem-deep);
   font-family: var(--font-display);
   font-size: 16px;
   font-weight: 700;
@@ -201,6 +202,21 @@
   cursor: pointer;
 }
 
+.theme {
+  color: var(--text-primary);
+}
+
+.theme svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.signOut {
+  color: var(--st-problem-deep);
+}
+
+.theme:hover,
+.theme:focus-visible,
 .signOut:hover:not(:disabled),
 .signOut:focus-visible {
   background: var(--bg-tertiary);

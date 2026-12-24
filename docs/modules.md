@@ -2342,7 +2342,7 @@ Files: `apiErrorBody.ts`, `clientHeaders.ts`, `concurrency.ts`, `errors.ts`, `fo
 
 The 15 components both apps used as byte-identical copies, each with its CSS module, and `AppVersion`, the release version at the foot of every sidebar in both apps, and inline in the agent nav and the station header (B24).
 
-Files: `AppVersion.module.css`, `AppVersion.tsx`, `Breadcrumbs.module.css`, `Breadcrumbs.tsx`, `ConfirmDialog.module.css`, `ConfirmDialog.tsx`, `DataTable.module.css`, `DataTable.tsx`, `EmptyState.module.css`, `EmptyState.tsx`, `ErasureDncChoice.module.css`, `ErasureDncChoice.tsx`, `ErrorAlert.module.css`, `ErrorAlert.tsx`, `ErrorText.module.css`, `ErrorText.tsx`, `HelpTooltip.module.css`, `HelpTooltip.tsx`, `LiveDot.module.css`, `LiveDot.tsx`, `LoadingSpinner.module.css`, `LoadingSpinner.tsx`, `Modal.module.css`, `Modal.tsx`, `PageHeader.module.css`, `PageHeader.tsx`, `Pagination.module.css`, `Pagination.tsx`, `RequestId.module.css`, `RequestId.tsx`, `StatusBadge.module.css`, `StatusBadge.tsx`, `Toast.module.css`, `Toast.tsx`
+Files: `AppVersion.module.css`, `AppVersion.tsx`, `Breadcrumbs.module.css`, `Breadcrumbs.tsx`, `ConfirmDialog.module.css`, `ConfirmDialog.tsx`, `DataTable.module.css`, `DataTable.tsx`, `EmptyState.module.css`, `EmptyState.tsx`, `ErasureDncChoice.module.css`, `ErasureDncChoice.tsx`, `ErrorAlert.module.css`, `ErrorAlert.tsx`, `ErrorText.module.css`, `ErrorText.tsx`, `HelpTooltip.module.css`, `HelpTooltip.tsx`, `LiveDot.module.css`, `LiveDot.tsx`, `LoadingSpinner.module.css`, `LoadingSpinner.tsx`, `Modal.module.css`, `Modal.tsx`, `PageHeader.module.css`, `PageHeader.tsx`, `Pagination.module.css`, `Pagination.tsx`, `PasswordInput.module.css`, `PasswordInput.tsx` (a password field with an eye button that shows or hides it, hidden each time it mounts; every sign-in, invite and set or reset password field in both apps), `RequestId.module.css`, `RequestId.tsx`, `StatusBadge.module.css`, `StatusBadge.tsx`, `Toast.module.css`, `Toast.tsx`
 
 Agent station (BE-13): `TileIcon.tsx`, the tile pictures: one lucide icon and a plain name (`TILE_ICONS`, `TILE_ICON_LABELS`) for each key of the contract's `AGENCY_TILE_ICONS` (repeated as `TILE_ICON_KEYS`, since this package does not import the contracts; the console's `TileIconPicker.test.tsx` fails when the two lists differ), `isTileIconKey`, and `<TileIcon icon>` (decorative, nothing for an unknown key). Campaign Settings' picker draws from it; the console's station should too, so a supervisor picks the picture agents see.
 
@@ -2356,6 +2356,7 @@ Agent station (BE-13): `TileIcon.tsx`, the tile pictures: one lucide icon and a 
 | `packages/web-ui/test/components/ErrorText.test.tsx` | 4 |
 | `packages/web-ui/test/components/LiveDot.test.tsx` | 7 |
 | `packages/web-ui/test/components/Pagination.test.tsx` | 28 |
+| `packages/web-ui/test/components/PasswordInput.test.tsx` | — |
 | `packages/web-ui/test/components/StatusBadge.test.tsx` | 15 |
 | `packages/web-ui/test/components/Toast.test.tsx` | 4 |
 | `packages/web-ui/test/components/dataTableAlignCss.test.ts` | 5 |

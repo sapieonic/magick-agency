@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { ShieldCheck, ShieldOff, Plus, Trash2, Lock, Search, RotateCcw, KeyRound, Eye, EyeOff } from 'lucide-react';
+import { ShieldCheck, ShieldOff, Plus, Trash2, Lock, Search, RotateCcw, KeyRound } from 'lucide-react';
 import { useSuperAdmin } from '../../contexts/SuperAdminContext';
 import { useSuperAdminAdmins } from '../../hooks/useSuperAdminAdmins';
 import {
@@ -15,6 +15,7 @@ import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import type { Column } from '@magick-agency/web-ui/components/DataTable';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
+import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { saStatusColor, saStatusLabel } from '../../utils/saStatus';
 import styles from './SAAdminsPage.module.css';
 
@@ -35,7 +36,6 @@ export default function SAAdminsPage() {
   const [resetForm, setResetForm] = useState({ admin_password: '', new_password: '', confirm: '' });
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
-  const [showResetPw, setShowResetPw] = useState(false);
   const [mfaTarget, setMfaTarget] = useState<SuperAdmin | null>(null);
   const [mfaPassword, setMfaPassword] = useState('');
   const [resettingMfa, setResettingMfa] = useState(false);
@@ -200,7 +200,6 @@ export default function SAAdminsPage() {
                 setResetTarget(a);
                 setResetForm({ admin_password: '', new_password: '', confirm: '' });
                 setResetError(null);
-                setShowResetPw(false);
               }}
               title="Reset password"
               aria-label={`Reset password for ${a.name}`}
@@ -321,9 +320,8 @@ export default function SAAdminsPage() {
           </div>
           <div className={styles.field}>
             <label htmlFor="admin-password">Password</label>
-            <input
+            <PasswordInput
               id="admin-password"
-              type="password"
               value={form.password}
               onChange={e => setForm(f => ({ ...f, password: e.target.value }))}
               placeholder={`At least ${SUPER_ADMIN_PASSWORD_MIN} characters`}
@@ -384,9 +382,8 @@ export default function SAAdminsPage() {
         <form id="reset-password-form" onSubmit={handleResetPassword} className={styles.form}>
           <div className={styles.field}>
             <label htmlFor="reset-admin-password">Your password</label>
-            <input
+            <PasswordInput
               id="reset-admin-password"
-              type="password"
               value={resetForm.admin_password}
               onChange={e => setResetForm(f => ({ ...f, admin_password: e.target.value }))}
               placeholder="Confirm it's you"
@@ -395,9 +392,8 @@ export default function SAAdminsPage() {
           </div>
           <div className={styles.field}>
             <label htmlFor="reset-new-password">New password</label>
-            <input
+            <PasswordInput
               id="reset-new-password"
-              type={showResetPw ? 'text' : 'password'}
               value={resetForm.new_password}
               onChange={e => setResetForm(f => ({ ...f, new_password: e.target.value }))}
               placeholder={`At least ${SUPER_ADMIN_PASSWORD_MIN} characters`}
@@ -407,9 +403,8 @@ export default function SAAdminsPage() {
           </div>
           <div className={styles.field}>
             <label htmlFor="reset-confirm-password">Confirm new password</label>
-            <input
+            <PasswordInput
               id="reset-confirm-password"
-              type={showResetPw ? 'text' : 'password'}
               value={resetForm.confirm}
               onChange={e => setResetForm(f => ({ ...f, confirm: e.target.value }))}
               placeholder="Re-enter new password"
@@ -417,15 +412,6 @@ export default function SAAdminsPage() {
               required
             />
           </div>
-          <button
-            type="button"
-            className={styles.pwToggle}
-            onClick={() => setShowResetPw(v => !v)}
-            aria-label={showResetPw ? 'Hide passwords' : 'Show passwords'}
-          >
-            {showResetPw ? <EyeOff size={14} /> : <Eye size={14} />}
-            {showResetPw ? 'Hide passwords' : 'Show passwords'}
-          </button>
           {resetError && <ErrorText message={resetError} />}
         </form>
       </Modal>
@@ -454,9 +440,8 @@ export default function SAAdminsPage() {
           </p>
           <div className={styles.field}>
             <label htmlFor="reset-mfa-admin-password">Your password</label>
-            <input
+            <PasswordInput
               id="reset-mfa-admin-password"
-              type="password"
               value={mfaPassword}
               onChange={e => setMfaPassword(e.target.value)}
               placeholder="Confirm it's you"

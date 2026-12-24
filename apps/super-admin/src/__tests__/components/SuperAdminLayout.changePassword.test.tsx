@@ -55,3 +55,17 @@ describe('Change password: a wrong current password (SEC54)', () => {
     await waitFor(() => expect(container.querySelector('button[type="submit"]')?.textContent).toBe('Change Password'));
   });
 });
+
+describe('Change password: the eye on each field', () => {
+  it('shows one field at a time, and all three start hidden when the dialog opens again', () => {
+    const { container } = render(<MemoryRouter><SuperAdminLayout /></MemoryRouter>);
+    const types = () => [...container.querySelectorAll<HTMLInputElement>('form input')].map((i) => i.type);
+    fireEvent.click(screen.getByTitle('Change Password'));
+    expect(types()).toEqual(['password', 'password', 'password']);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show password' })[1]!);
+    expect(types()).toEqual(['password', 'text', 'password']);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByTitle('Change Password'));
+    expect(types()).toEqual(['password', 'password', 'password']);
+  });
+});

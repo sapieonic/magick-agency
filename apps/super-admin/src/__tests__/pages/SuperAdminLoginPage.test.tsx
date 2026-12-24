@@ -63,6 +63,13 @@ beforeEach(() => {
 });
 
 describe('step one: password', () => {
+  it('the eye shows the password without signing in', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect((screen.getByLabelText('Password') as HTMLInputElement).type).toBe('text');
+    expect(mocks.login).not.toHaveBeenCalled();
+  });
+
   it('a refused password shows one message for every reason, and stays on the step', async () => {
     mocks.login.mockRejectedValue(unauthorised());
     renderPage();

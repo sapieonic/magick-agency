@@ -146,6 +146,19 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+describe('the password field’s eye', () => {
+  it('shows the password being chosen without joining', async () => {
+    await renderInvitation();
+    await fillPassword('a-long-phrase-here');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    const field = screen.getByLabelText('Choose a password') as HTMLInputElement;
+    expect(field.type).toBe('text');
+    expect(field.value).toBe('a-long-phrase-here');
+    expect(field.getAttribute('autocomplete')).toBe('new-password');
+    expect(mocks.establishInviteCredential).not.toHaveBeenCalled();
+  });
+});
+
 describe('reading the invitation', () => {
   it('shows a skeleton rather than a guess while the lookup is in flight', async () => {
     // Never a flash of the wrong state: the invitation and all five outcomes

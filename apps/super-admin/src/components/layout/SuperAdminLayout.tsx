@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom';
 import { useSuperAdmin } from '../../contexts/SuperAdminContext';
 import { SuperAdminSidebar } from './SuperAdminSidebar';
 import { Menu, LogOut, KeyRound } from 'lucide-react';
+import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { changePassword, SUPER_ADMIN_PASSWORD_MIN } from '../../api/super-admin';
 import styles from './SuperAdminLayout.module.css';
 
@@ -105,8 +106,7 @@ export function SuperAdminLayout() {
               <form onSubmit={handleChangePw} className={styles.pwForm}>
                 <div className={styles.pwField}>
                   <label>Current Password</label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     value={pwForm.current}
                     onChange={e => setPwForm(f => ({ ...f, current: e.target.value }))}
                     required
@@ -115,8 +115,7 @@ export function SuperAdminLayout() {
                 </div>
                 <div className={styles.pwField}>
                   <label>New Password</label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     value={pwForm.newPw}
                     onChange={e => setPwForm(f => ({ ...f, newPw: e.target.value }))}
                     minLength={SUPER_ADMIN_PASSWORD_MIN}
@@ -127,8 +126,7 @@ export function SuperAdminLayout() {
                 </div>
                 <div className={styles.pwField}>
                   <label>Confirm New Password</label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     value={pwForm.confirm}
                     onChange={e => setPwForm(f => ({ ...f, confirm: e.target.value }))}
                     minLength={SUPER_ADMIN_PASSWORD_MIN}

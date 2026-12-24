@@ -11,6 +11,7 @@ import type {
   SuperAdminMfaEnrolStartResponse,
   SuperAdminSessionResponse,
 } from '@magick-agency/contracts/api/platform/super-admin';
+import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { brand } from '../../brand';
 import { Logo } from '../../components/common/Logo';
 import { MfaQrCode } from '../../components/auth/MfaQrCode';
@@ -198,7 +199,7 @@ export default function SuperAdminLoginPage() {
 
               <div className={styles.field}>
                 <label htmlFor="password">Password</label>
-                <input id="password" type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" required autoComplete="current-password" />
+                <PasswordInput id="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password" required autoComplete="current-password" />
               </div>
 
               {errorBox}

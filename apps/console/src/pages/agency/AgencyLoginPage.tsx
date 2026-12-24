@@ -13,6 +13,7 @@ import {
 import { SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE } from '../../utils/session';
 import { RETURN_PATH_PARAM, safeReturnPath } from '../../utils/returnPath';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
+import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { Logo } from '../../components/common/Logo';
 import { brand } from '../../brand';
 import { GoogleMark } from '../../components/agency/GoogleMark';
@@ -625,9 +626,8 @@ export default function AgencyLoginPage() {
 
             <div className={styles.field}>
               <label htmlFor="agency-password">Password</label>
-              <input
+              <PasswordInput
                 id="agency-password"
-                type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
