@@ -118,6 +118,21 @@ describe('IntegrationCatalog', () => {
       expect([c.hasWait(scope(), 'waits'), c.hasWait(scope(), 'straight')]).toEqual([true, false]);
     });
 
+    it('what it learned is not asked again the next day, a wait or none', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(0);
+        const { fake, c } = world();
+        for (const at of [0, 86_400_000]) {
+          vi.setSystemTime(at);
+          expect([await c.learnWait(scope(), 'waits'), await c.learnWait(scope(), 'straight')]).toEqual([true, false]);
+        }
+        expect(fake.calls).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('a failed read says false, never throws, and is made again only after fifteen minutes', async () => {
       let now = 0;
       const { fake, c } = world(() => now);
