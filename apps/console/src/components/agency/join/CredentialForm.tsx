@@ -67,7 +67,9 @@ export function CredentialForm({
         <label htmlFor="join-password">
           {existing ? 'Your password' : 'Choose a password'}
         </label>
+        {/* Keyed: when it becomes "Your password" it is a new field, so an eye left open on the last one does not show it. */}
         <PasswordInput
+          key={existing ? 'sign-in' : 'create'}
           id="join-password"
           ref={field}
           value={password}

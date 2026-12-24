@@ -678,6 +678,24 @@ describe('email and password', () => {
     });
   });
 
+  it('hides the password again when the form becomes a sign-in, and keeps focus in it', async () => {
+    // Shown while choosing a new password is not a choice to show the one they already have.
+    mocks.establishInviteCredential.mockRejectedValueOnce(
+      Object.assign(new Error('already in use'), { code: 'auth/email-already-in-use' }),
+    );
+    await renderInvitation();
+    await fillPassword('correct horse battery');
+    fireEvent.click(screen.getByRole('button', { name: 'Show password' }));
+    expect((screen.getByLabelText('Choose a password') as HTMLInputElement).type).toBe('text');
+    fireEvent.click(screen.getByRole('button', { name: 'Create my sign-in' }));
+
+    const field = (await screen.findByLabelText('Your password')) as HTMLInputElement;
+    expect(field.type).toBe('password');
+    expect(field.value).toBe('');
+    expect(screen.getByRole('button', { name: 'Show password' })).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+  });
+
   it('claims with the existing credential on the second attempt', async () => {
     mocks.establishInviteCredential.mockRejectedValueOnce(
       Object.assign(new Error('already in use'), { code: 'auth/email-already-in-use' }),
