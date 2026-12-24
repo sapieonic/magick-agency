@@ -15,7 +15,10 @@ vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: mocks.use
 vi.mock('../../contexts/TenantContext', () => ({
   useTenant: () => ({ tenantId: 't-1', accountId: 'a-1', activeTenant: { id: 't-1', name: 'Acme' }, accounts: [] }),
 }));
-vi.mock('../../contexts/ThemeContext', () => ({ useTheme: () => ({ theme: 'light', toggleTheme: vi.fn() }) }));
+vi.mock('../../contexts/ThemeContext', () => ({
+  useTheme: () => ({ theme: 'light', toggleTheme: vi.fn() }),
+  useOptionalTheme: () => null,
+}));
 
 import { ProfileMenu } from '../../components/layout/ProfileMenu';
 import { AgentAccountMenu } from '../../components/agency/AgentAccountMenu';
