@@ -70,7 +70,7 @@ describe('the run log\'s line (MV169)', () => {
     delivery_failed: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
     step_failed: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
   };
-  it.each(INTEGRATION_AUTOMATION_STEP_ERROR_CODES.flatMap((code) => WHY[code].map(([over, words]) => [code, over, words] as const)))('%s %j', (code, over, words) => {
+  it.each(Object.entries(WHY).flatMap(([code, said]) => said.map(([over, words]) => [code, over, words] as const)))('%s %j', (code, over, words) => {
     expect(done(failed(code, over))).toBe(words);
   });
 
