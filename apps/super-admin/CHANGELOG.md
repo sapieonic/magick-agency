@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.15.0](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.14.0...super-admin-v0.15.0) (2026-12-24)
+
+
+### Features
+
+* **console,super-admin,web-ui,server,db:** fix the erase timeout, show or hide passwords, light or dark on the agent's menu, and clearer call history ([#198](https://github.com/sapieonic/magick-agency/issues/198)) ([103a7c8](https://github.com/sapieonic/magick-agency/commit/103a7c8e63c1fa251a4cecabe1c785ba5701addb))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/web-ui bumped to 0.10.0
+
 ## [0.14.0](https://github.com/sapieonic/magick-agency/compare/super-admin-v0.13.1...super-admin-v0.14.0) (2026-12-22)
 
 
