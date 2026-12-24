@@ -318,6 +318,18 @@ describe('a campaign\'s automation checks (MV168)', () => {
     expect(fake.calls).toEqual([]);
   });
 
+  it('a campaign of another account of the same tenant is the missing one\'s 404, nothing asked', async () => {
+    const account = randomUUID();
+    const campaign = randomUUID();
+    await q(`INSERT INTO accounts (id, tenant_id, name, slug, settings, status) VALUES ($1, $2, 'South', $3, '{}'::jsonb, 'active')`, [account, floor.tenant, `south-${account.slice(0, 8)}`]);
+    await q(`INSERT INTO agency_campaigns (id, tenant_id, account_id, name, caller_ids, status, automation_rules) VALUES ($1, $2, $3, 'South', ARRAY['+919000000001'], 'draft', $4::jsonb)`,
+      [campaign, floor.tenant, account, JSON.stringify([rule('ok', 'auto_ok')])]);
+    const res = await get(`/campaigns/${campaign}/automation-checks`);
+    expect(res.statusCode, res.body).toBe(404);
+    expect(res.body).not.toContain('auto_ok');
+    expect(fake.calls).toEqual([]);
+  });
+
   it('the automations off: no rules, nothing asked; no link: not checked', async () => {
     await setFlag(floor, false);
     expect((await get(checksUrl())).json()).toEqual({ rules: [] });
