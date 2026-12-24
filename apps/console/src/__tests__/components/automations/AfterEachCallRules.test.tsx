@@ -234,7 +234,7 @@ describe('What it does: every state (MV167, MV179)', () => {
     expect(stateText()).toContain('Switched off in MagickVoice. Calls that finish now are not sent later.');
   });
 
-  it('an older MagickVoice: it cannot be checked, never "ready", and its values are named as before', async () => {
+  it('an automation of an older MagickVoice cannot be checked, is never "ready", and its values are named as before', async () => {
     summary = { state: 'not_described', lines: [], problems: [], inputs: null };
     await openStored();
     expect(stateText()).toContain('Agency cannot check this automation.');
@@ -254,7 +254,7 @@ describe('What it does: every state (MV167, MV179)', () => {
       statusCode: 503, details: { code: 'integration_unavailable', message: 'Could not reach MagickVoice. Try again in a minute.' },
     }));
     await openStored();
-    expect(section().getByText(/Could not check this automation\. Could not reach MagickVoice/)).toBeTruthy();
+    expect(section().getByText(/Could not check this automation\. Could not reach MagickVoice\b/)).toBeTruthy();
     expect(section().getByLabelText('How often')).toBeTruthy();
     expect(findings()).toEqual({});
     expect(latest.automationRules).toEqual([stored()]);
@@ -265,7 +265,7 @@ describe('What it does: every state (MV167, MV179)', () => {
       statusCode: 503, details: { code: 'integration_unavailable', message: 'Could not reach MagickVoice. Try again in a minute.' },
     }));
     await openStored();
-    expect(section().getAllByText(/Could not reach MagickVoice/).length).toBeGreaterThan(0);
+    expect(section().getAllByText(/Could not reach MagickVoice\b/).length).toBeGreaterThan(0);
     expect(section().queryByTestId('rule-automation-empty-0')).toBeNull();
     expect(findings()).toEqual({});
   });

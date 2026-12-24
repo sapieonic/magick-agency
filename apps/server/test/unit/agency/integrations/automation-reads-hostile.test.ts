@@ -70,7 +70,7 @@ function* wrongBodies(make: () => object): Generator<{ text: string; wire: Recor
 
 let answer = '';
 const transport = createMagickVoiceFetchTransport({
-  baseUrl: 'https://magickvoice.example.com', timeoutMs: 5000,
+  baseUrl: 'https://voice.example.com', timeoutMs: 5000,
   fetch: async () => new Response(answer, { status: 200, headers: { 'content-type': 'application/json' } }),
 });
 /** The body as Agency reads it, or null when it is refused as one it cannot read. */

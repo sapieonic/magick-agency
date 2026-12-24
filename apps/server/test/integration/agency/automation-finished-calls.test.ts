@@ -371,7 +371,7 @@ describe('nothing secret is kept or logged, whatever MagickVoice answers (MV15, 
     }), 'delivered'],
   ])('%s', async (_name, answer, status) => {
     logged.length = 0;
-    const transport = createMagickVoiceFetchTransport({ baseUrl: 'https://magickvoice.example.com', timeoutMs: 5000, fetch: answer as typeof fetch });
+    const transport = createMagickVoiceFetchTransport({ baseUrl: 'https://voice.example.com', timeoutMs: 5000, fetch: answer as typeof fetch });
     const w = await world([rule({ frequency: ONCE })]);
     await w.call();
     await new ActionRunWorker({

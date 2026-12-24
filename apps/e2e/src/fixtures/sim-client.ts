@@ -106,7 +106,7 @@ export const sim = {
   /** Add an automation (on `external.event`, `active` unless said) to the account behind `apiKey`. */
   addIntegrationAutomation: async (apiKey: string, automation: SimAutomationInput) =>
     (await call<{ automation: SimAutomation }>('POST', '/_sim/integrations/automations', { apiKey, ...automation })).automation,
-  /** An automation changed in MagickVoice: its name, status, or how it stands (`ready`, `problems`). */
+  /** An automation changed in MagickVoice (its name, status, or how it stands: `ready`, `problems`). */
   editIntegrationAutomation: async (apiKey: string, id: string, change: SimAutomationChange) =>
     (await call<{ automation: SimAutomation }>('PATCH', `/_sim/integrations/automations/${encodeURIComponent(id)}`, { apiKey, ...change })).automation,
   /** Where MagickVoice posts that account's events and the secret it signs them with (null: none). */
