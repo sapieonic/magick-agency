@@ -63,6 +63,16 @@ describe("a call's automation runs", () => {
     expect(within(section).queryByRole('columnheader', { name: 'Customer' })).toBeNull();
   });
 
+  it('says what an automation did after this call, in the server’s words (MV169)', async () => {
+    mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [{
+      ...RUN, action_kind: 'run_automation', trigger: 'call.finished', status: 'delivered', reason: null, detail: null, whatsapp: null,
+      automation: { automation_id: 'auto_1', line: '1 of 2 sent. Email not sent: no email address for this contact.', waiting_until: null },
+    }], next_cursor: null, limit: 100 });
+    await show();
+    expect(screen.getByTestId('automation-run-line').textContent).toBe('1 of 2 sent. Email not sent: no email address for this contact.');
+    expect(screen.getByTestId('automation-run-trigger').textContent).toBe('When any call finishes');
+  });
+
   it("moving to another call never shows the previous call's runs", async () => {
     let answer: (page: unknown) => void = () => undefined;
     mocks.getCampaignAutomationRuns

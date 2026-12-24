@@ -114,6 +114,8 @@ beforeEach(() => {
   mocks.getIntegrationConnections.mockResolvedValue({ connections: [] });
   mocks.getIntegrationTemplates.mockResolvedValue({ templates: [], variables: automationVariableCatalogue() });
   mocks.getIntegrationAutomations.mockResolvedValue({ automations: AUTOMATIONS, truncated: false, variables: automationVariableCatalogue() });
+  // The automation picked, read alone for what it does: here from a server that does not say (no `summary`).
+  mocks.getIntegrationAutomation.mockImplementation(async (id: string) => ({ automation: AUTOMATIONS.find((a) => a.id === id) ?? automation({ id }) }));
 });
 afterEach(cleanup);
 
@@ -200,7 +202,7 @@ describe('the picker (MV140, MV141)', () => {
     await act(async () => {});
     expect(picker().value).toBe('auto_paused');
     const why = screen.getByTestId('rule-automation-why-0');
-    expect(why.textContent).toContain('This automation is paused in MagickVoice, so it does not run until it is switched back on there.');
+    expect(why.textContent).toContain('Switch it on in MagickVoice so Agency can use it.');
     expect(picker().getAttribute('aria-describedby')).toContain(why.id);
     // Not a finding: MagickVoice may switch it back on.
     expect(validateConfig(latest, { automationRules: true })).toEqual({});
@@ -211,6 +213,7 @@ describe('the picker (MV140, MV141)', () => {
     rowEdit(0);
     await act(async () => {});
     expect(screen.getByTestId('rule-automation-missing-0').textContent).toContain('MagickVoice no longer lists this automation');
+    // The whole list was read and does not have it: reading it alone could say no more.
     expect(mocks.getIntegrationAutomation).not.toHaveBeenCalled();
     cleanup();
 
@@ -359,12 +362,14 @@ describe('by keyboard', () => {
       'Start this automation',
       'Name in the Automations log',
       'MagickVoice automation to start',
+      'Refresh',
       'customer_name',
       'Remove the value customer_name',
       'amount',
       'Remove the value amount',
       'Name of a new value',
       'Add value',
+      'How often',
       'Remove this automation',
     ]);
     // A value removed: the next row's source takes focus; the last one's, the new name's field.

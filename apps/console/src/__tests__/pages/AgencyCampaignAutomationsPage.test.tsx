@@ -143,6 +143,30 @@ describe('the Automations tab', () => {
     expect(within(rows[5]!).getByTestId('automation-run-trigger').textContent).toBe('When the campaign is stopped');
   });
 
+  it('an automation’s own line for the customer, in the server’s words, once (MV169)', async () => {
+    const auto = (line: string | null) => ({ action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line, waiting_until: null } });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto('WhatsApp and email sent'), status: 'delivered' }),
+        run({ id: 'a-2', ...auto('WhatsApp sent. Waiting until 26 Dec, 3:00 PM to send the email.'), status: 'sent' }),
+        run({ id: 'a-3', ...auto('1 of 2 sent. Email not sent: no email address for this contact.'), status: 'delivered' }),
+        run({ id: 'a-4', ...auto('Skipped. Already ran for this contact.'), status: 'skipped', reason: 'already_ran_for_contact', detail: 'Already ran for this contact' }),
+        run({ id: 'a-5', ...auto(null), status: 'skipped', reason: 'already_ran_for_contact', detail: null }),
+      ],
+      next_cursor: null,
+      limit: 50,
+    });
+    await renderPage();
+    const last = screen.getAllByTestId('automation-run-row').map((row) => row.lastElementChild!.textContent);
+    expect(last).toEqual([
+      'WhatsApp and email sent',
+      'WhatsApp sent. Waiting until 26 Dec, 3:00 PM to send the email.',
+      '1 of 2 sent. Email not sent: no email address for this contact.',
+      'Skipped. Already ran for this contact.',
+      'It already ran for this contact, or is waiting to.',
+    ]);
+  });
+
   it('every status chip carries its word and an icon, not colour alone', async () => {
     const statuses = ['pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled'] as const;
     mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: statuses.map((status, i) => run({ id: `r-${i}`, status })), next_cursor: null, limit: 50 });
@@ -156,7 +180,7 @@ describe('the Automations tab', () => {
     mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
     await renderPage();
     const table = screen.getByRole('table', { name: 'Automations' });
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Status', 'Rule', 'Customer', 'What it does', 'Why']);
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Status', 'Rule', 'Customer', 'What it does', 'Result']);
     expect(screen.getByRole('heading', { level: 2, name: 'Automations' })).toBeTruthy();
   });
 

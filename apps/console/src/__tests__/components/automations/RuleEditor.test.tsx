@@ -402,6 +402,7 @@ describe('the rule editor: the values per trigger (MV65)', () => {
       'Promised payment date',
       'Promised amount',
       'When the call ended',
+      'Customer’s number',
       'Agent’s name',
       'Campaign name',
       'Fixed text',

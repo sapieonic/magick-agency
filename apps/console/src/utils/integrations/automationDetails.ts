@@ -216,9 +216,8 @@ export function missingColumnWarning(input: AgencyAutomationSummaryInput, lines:
 
 /** The warning on a detail a rule on `trigger` never has. */
 export function unknownDetailWarning(input: AgencyAutomationSummaryInput, trigger: string, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
-  const when = isCallTrigger(trigger) ? 'when a call is not answered' : 'for a campaign’s own change, which has no customer';
-  const what = detailInSentence(input);
-  return `${what.charAt(0).toUpperCase()}${what.slice(1)} is not known ${when}, so ${consequence(input, lines, strict)}.`;
+  const when = isCallTrigger(trigger) ? 'when a call is not answered' : 'on a campaign’s own change, which has no customer';
+  return `There is no ‘${input.label}’ ${when}, so ${consequence(input, lines, strict)}.`;
 }
 
 /**

@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
   getIntegrationAutomations: vi.fn(),
+  getIntegrationAutomation: vi.fn(),
 }));
 vi.mock('../../api/integrations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/integrations')>()),
@@ -47,6 +48,7 @@ vi.mock('../../api/integrations', async (importOriginal) => ({
   getIntegrationConnections: mocks.getIntegrationConnections,
   getIntegrationTemplates: mocks.getIntegrationTemplates,
   getIntegrationAutomations: mocks.getIntegrationAutomations,
+  getIntegrationAutomation: mocks.getIntegrationAutomation,
 }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
   useFeatureFlags: () => ({ isEnabled: (flag: string) => mocks.flags.has(flag) }),
@@ -217,6 +219,9 @@ beforeEach(() => {
     truncated: false,
     variables: automationVariableCatalogue(),
   });
+  mocks.getIntegrationAutomation.mockImplementation(async (id: string) => ({
+    automation: { id, name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: ['customer_name'], updated_at: '2026-11-01T10:00:00.000Z' },
+  }));
   // Governance fails OPEN, so the default posture here is every capability on —
   // matching a tenant whose map simply doesn't mention these keys.
   mocks.isCapabilityEnabled.mockReturnValue(true);
@@ -297,6 +302,84 @@ describe('campaign settings — the rule editor', () => {
       { ...THANK, action: { ...THANK.action, variables: { 1: { source: 'contact_field', field: 'name' }, 2: { source: 'fact', fact: 'campaign_name' } } } },
       RUN_AUTOMATION,
     ]);
+  });
+
+  /*
+    The rules a campaign may hold from before "After each call" (MV162, MV165): none says how often,
+    or `leave_out`. Opened in the editor and the campaign saved for something else, each goes back
+    byte for byte: nothing here may start a rule running less often, or sending less, by itself.
+  */
+  it('rules saved before "how often" existed go back byte for byte, their editors opened, when something else is saved', async () => {
+    const old = (over: Partial<AgencyAutomationRule>): AgencyAutomationRule => ({
+      id: 'old_button', name: 'Old one', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['voicemail'] },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { customer_name: { source: 'contact_field', field: 'name' }, 'header.name': { source: 'literal', value: 'x' } } },
+      ...over,
+    });
+    const stored = [
+      old({}),
+      old({ id: 'old_unanswered', trigger: { kind: 'call.unanswered', outcomes: ['busy'] } }),
+      old({ id: 'old_finished', trigger: { kind: 'call.finished' }, conditions: [{ fact: 'attempt_number', op: 'in', value: [1, 2] }] }),
+      THANK,
+      RUN_AUTOMATION,
+    ];
+    const before = JSON.stringify(stored);
+    mocks.flags = new Set([AUTOMATIONS]);
+    // It reads details none of them sends, and was made for Agency: a difference to show, not to write.
+    mocks.getIntegrationAutomation.mockResolvedValue({
+      automation: {
+        id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+        source: 'agency_call',
+        summary: { state: 'ready', lines: [{ text: 'Sends WhatsApp from Sales phone', depth: 0 }], problems: [], inputs: [{ name: 'customer_number', label: 'Customer’s number', fill: 'auto', fact: 'customer_number', steps: [0] }] },
+      },
+    });
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: stored }));
+    renderPage();
+    await openPurpose();
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    fireEvent.click(purpose().getByRole('button', { name: 'Edit the rule Old one' }));
+    await act(async () => {});
+    expect(purpose().getAllByLabelText('How often').map((el) => (el as HTMLSelectElement).value)).toEqual(expect.arrayContaining(['every_call']));
+    expect(purpose().getAllByText(/This automation now also needs Customer’s number/).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText(/campaign name/i), { target: { value: 'Renamed' } });
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown }).automation_rules)).toBe(before);
+  });
+
+  /* Never a hold on the save (MV179): a column still to pick, a sender logged out, MagickVoice not answering. */
+  it.each([
+    ['a column still to pick and the sender logged out', () => mocks.getIntegrationAutomation.mockResolvedValue({
+      automation: {
+        id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: ['policy_number'], updated_at: '2026-11-01T10:00:00.000Z',
+        source: 'agency_call',
+        summary: {
+          state: 'needs_attention', lines: [{ text: 'Sends email “Your dues” from Accounts', depth: 0 }],
+          problems: [{ text: 'Accounts is not working. Check it in MagickVoice.', effect: 'Until then the email in step 1 is not sent.' }],
+          inputs: [{ name: 'policy_number', label: 'policy_number', fill: 'column', steps: [0] }],
+        },
+      },
+    }), 'Choose the column that holds ‘policy_number’. Until you do, the email in step 1 is not sent.'],
+    ['MagickVoice not answering about it', () => mocks.getIntegrationAutomation.mockRejectedValue(apiError(503, { code: 'integration_unavailable', message: 'Could not reach MagickVoice.' })), 'Could not check this automation. Could not reach MagickVoice. You can still save.'],
+  ])('a new "After each call" rule is saved with %s', async (_what, answer, warning) => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    mocks.getIntegrationAutomations.mockResolvedValue({
+      automations: [{ id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: ['policy_number'], updated_at: '2026-11-01T10:00:00.000Z', source: 'agency_call' }],
+      truncated: false, variables: automationVariableCatalogue(),
+    });
+    answer();
+    renderPage();
+    await openPurpose();
+    fireEvent.click(purpose().getByRole('button', { name: 'Add a rule after each call' }));
+    await act(async () => {});
+    fireEvent.change(purpose().getByLabelText('Then run'), { target: { value: 'auto_1' } });
+    await act(async () => {});
+    expect(purpose().getAllByText(warning).length).toBeGreaterThan(0);
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown[] }).automation_rules).toEqual([{
+      id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {}, missing_values: 'leave_out' }, frequency: { mode: 'once_per_contact' },
+    }]);
   });
 
   it('sends no rules with the flag off, and does not read the link', async () => {
@@ -408,6 +491,8 @@ describe('campaign settings — the rule editor', () => {
         kind: 'run_automation', automation_id: 'auto_1',
         variables: { customer_name: { source: 'contact_field', field: 'name' }, agent: { source: 'fact', fact: 'agent_name' } },
       },
+      // A new rule after a call runs once per contact (MV162).
+      frequency: { mode: 'once_per_contact' },
     }]);
   });
 

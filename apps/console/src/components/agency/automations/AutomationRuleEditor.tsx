@@ -195,7 +195,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
       ) : null}
       {list.some((a) => a.unselectable_reason === 'paused') && current?.unselectable_reason !== 'paused' ? (
         <p className={styles.note} data-testid={`rule-automation-greyed-${index}`}>
-          An automation in grey is switched off. {UNSELECTABLE_WORDS.paused}
+          For one marked ‘paused’: {UNSELECTABLE_WORDS.paused}
         </p>
       ) : null}
       <div className={styles.refreshRow}>
@@ -213,7 +213,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
         </button>
         {/* Plain help, not a link: nothing here opens MagickVoice (B17). */}
         <p className={styles.note}>
-          Create in MagickVoice: add an automation there that starts after a Magick Agency call, switch it on, then press Refresh here.
+          <strong>Create in MagickVoice</strong>: make the automation there, starting {campaignTrigger ? 'on an event from this app' : '‘After a Magick Agency call’'}. Switch it on, then press Refresh.
         </p>
       </div>
       {current && !current.selectable ? (
@@ -443,7 +443,10 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
         </>
       ) : null}
       {automationField}
-      <AutomationSummaryView detail={detail} warnings={warnings} headingId={heading('does')} testId={`rule-summary-${index}`} />
+      {/* A read alone that was refused is said under the picker, once. */}
+      {lookupNote ? null : (
+        <AutomationSummaryView detail={detail} warnings={warnings} headingId={heading('does')} testId={`rule-summary-${index}`} />
+      )}
       {drift.length > 0 && described && inputs ? (
         <div className={styles.actions}>
           <button
@@ -454,6 +457,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
           >
             Update the rule
           </button>
+          <span className={styles.note}>The rule then sends what the automation asks for now, once you save.</span>
         </div>
       ) : null}
       {rows ? (
