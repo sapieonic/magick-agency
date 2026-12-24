@@ -14,6 +14,9 @@ const { actionRunRepository } = await import('../../../src/db/repositories/agenc
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
 const { ActionRunWorker } = await import('../../../src/agency/integrations/action-run-worker.js');
 const { ActionRunStatusCheck } = await import('../../../src/agency/integrations/action-run-status-check.js');
+const { applyLinkEvent, defaultLinkEventDeps } = await import('../../../src/agency/integrations/integration-event-receiver.js');
+const { actionRunLogRepository } = await import('../../../src/db/repositories/agency/action-run-log.repository.js');
+const { toAutomationRunRow } = await import('../../../src/agency/integrations/automation-run-log.js');
 const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
 const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integrations/action-run-status.js');
 const {
@@ -644,6 +647,48 @@ describe('following a started automation (MV169, MV170)', () => {
     expect(after.delivered_at).toEqual(before.delivered_at);
     expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
   });
+
+  /** The run log's line, read as the console reads it. */
+  async function lineOf(run: Awaited<ReturnType<typeof only>>) {
+    const page = await actionRunLogRepository.listForCampaign({
+      tenantId: run.tenant_id, accountId: run.account_id, campaignId: run.campaign_id, filters: {}, limit: 10,
+    });
+    return toAutomationRunRow(page.rows[0]!).automation!.line;
+  }
+  /** The finished event as the receiver and the sweep apply it: MagickVoice's one snapshot, never sent again. */
+  async function finishByEvent(f: Fake, run: Awaited<ReturnType<typeof only>>) {
+    const event = f.finishRun(run.external_id!, 'succeeded')!;
+    const link = { id: randomUUID(), tenant_id: run.tenant_id, account_id: run.account_id, external_account_id: event.account_id };
+    expect(await applyLinkEvent(link, event, { ...defaultLinkEventDeps(), claimEvent: async () => true, setEventResult: async () => {} })).toBe('applied');
+  }
+
+  it.each([['at once', false], ['after a five-day wait step, past every ceiling a run without a wait has', true]] as const)(
+    'a message refused after the finished event is found by the one later look, and the line says so (%s)', async (_label, waited) => {
+      const f = fake();
+      const run = await startedRun(f);
+      if (waited) {
+        // As the days leave it: started five days ago, its wait followed and just over.
+        await q(`UPDATE agency_action_runs SET sent_at = now() - interval '5 days', checks = 4, wait_looks = 1, waiting_until = now() - interval '1 minute' WHERE id = $1`, [run.id]);
+      }
+      f.reportSteps(run.external_id!, [{ index: 0, status: 'sent' }, { index: 2, status: 'pending' }]);
+      await finishByEvent(f, run);
+      const finished = await only();
+      expect(finished).toMatchObject({ status: 'delivered', waiting_until: null });
+      expect(await lineOf(finished)).toBe('WhatsApp and email sent.');
+      const minutes = (finished.next_check_at!.getTime() - finished.finished_at!.getTime()) / 60_000;
+      expect(minutes).toBeGreaterThan(14);
+      expect(minutes).toBeLessThan(16);
+
+      // Refused within seconds: `delivery_failed` first, its own reason by the time of the look.
+      f.reportSteps(run.external_id!, [{ index: 0, status: 'failed', error_code: 'delivery_failed' }]);
+      expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+      f.reportSteps(run.external_id!, [{ index: 0, status: 'failed', error_code: 'connection_inactive' }]);
+      await checkDue();
+      expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
+      const after = await only();
+      expect(await lineOf(after)).toBe('1 of 2 sent. WhatsApp not sent: Sales phone is logged out.');
+      expect(after).toMatchObject({ status: 'delivered', next_check_at: null, finished_at: finished.finished_at });
+    });
 
   it('a look that raced the finish\'s event cannot take the run back to started', async () => {
     const f = fake();
