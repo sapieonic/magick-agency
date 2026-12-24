@@ -10,8 +10,18 @@
  * not taken from the server's verifier or its fake, so a fault in either shows against the other
  * (`test/integrations-events-sim.test.ts` checks it with the server's `verifyWebhook` and its
  * pinned vector).
+ *
+ * An automation added without a description answers as an older MagickVoice does, as every spec's did
+ * before MV166; one given `source`, `inputs`, `steps`, `ready` and `problems` answers them, and its runs
+ * say how each step went (MV169).
  */
 import { createHmac } from 'node:crypto';
+import type {
+  IntegrationAutomationInput,
+  IntegrationAutomationProblem,
+  IntegrationAutomationRunStep,
+  IntegrationAutomationStep,
+} from '../../../server/src/agency/integrations/integration-transport.js';
 
 /** The headers a delivery carries (lower case, as Node reads them). */
 export const SIM_TIMESTAMP_HEADER = 'x-magick-timestamp';
@@ -49,7 +59,28 @@ export interface SimAutomation {
   event_names: string[] | null;
   sample_payload: Record<string, unknown> | null;
   updated_at: string;
+  /** What it was made for: on the list too. This and all below absent from an older MagickVoice. */
+  source?: string;
+  /** What it does and needs, answered on the one automation's read only (MV166). */
+  inputs?: IntegrationAutomationInput[];
+  steps?: IntegrationAutomationStep[];
+  ready?: boolean | null;
+  problems?: IntegrationAutomationProblem[];
 }
+/** What a spec changes on one. */
+export type SimAutomationChange = Partial<Omit<SimAutomation, 'id'>>;
+/** The parts of an automation only `GET /automations/{id}` carries. */
+export const SIM_AUTOMATION_DETAIL_KEYS = ['inputs', 'steps', 'ready', 'problems'] as const;
+/** One step of a described automation as a spec writes it: only what differs from a plain send. */
+export type SimStepInput = { kind: string } & Partial<Omit<IntegrationAutomationStep, 'kind' | 'index'>>;
+/** A described automation, as a spec writes one: its steps in order, each filled in by the simulator. */
+export type SimAutomationDescription = Partial<{
+  source: string;
+  inputs: IntegrationAutomationInput[];
+  steps: SimStepInput[];
+  ready: boolean | null;
+  problems: IntegrationAutomationProblem[];
+}>;
 export type SimAutomationInput = { id: string; name: string } & Partial<{
   status: SimAutomationStatus;
   event_names: string[] | null;
@@ -60,7 +91,26 @@ export type SimAutomationInput = { id: string; name: string } & Partial<{
    * v1 automation does not carry it. Unless said, each one added is made a second after the one before.
    */
   created_at: string;
-}>;
+}> & SimAutomationDescription;
+
+/** A spec's steps, each with its place and what it left out: null, as MagickVoice answers it. */
+export const simSteps = (steps: readonly SimStepInput[]): IntegrationAutomationStep[] =>
+  steps.map((step, index) => ({
+    step_id: `step_${index}`, depth: 0, label: null, arm: null, conditional: false, channel: null, connection: null,
+    template: null, wait_seconds: null, reads: [], ...step, index,
+  }));
+
+/** A started run's steps: the automation's sends and webhooks, none reached yet. */
+export const simRunSteps = (steps: readonly IntegrationAutomationStep[]): SimRunStep[] =>
+  steps.filter((s) => s.kind === 'send' || s.kind === 'webhook').map((s) => ({
+    index: s.index, step_id: s.step_id, kind: s.kind, channel: s.channel, status: 'pending', error_code: null, blank: null,
+    connection_name: s.connection?.name ?? null, template_name: s.template?.name ?? null,
+  }));
+
+/** One step of a run and how it went (MV169). */
+export type SimRunStep = IntegrationAutomationRunStep;
+/** What a spec says of a run's step: its place, and what changed. */
+export type SimRunStepChange = Partial<SimRunStep> & { index: number };
 
 /**
  * The codes MagickVoice gives a run that ended `failed` or `cancelled` (`error.code`), a closed list,
@@ -96,6 +146,9 @@ export interface SimAutomationRun {
   error: { code: SimRunErrorCode; message: string } | null;
   created_at: string;
   finished_at: string | null;
+  /** How each send and webhook step went, on a run of a described automation; absent from an older MagickVoice. */
+  steps?: SimRunStep[];
+  waiting_until?: string | null;
 }
 
 export type SimEventType = 'message.sent' | 'message.delivered' | 'message.read' | 'message.failed' | 'automation_run.finished';

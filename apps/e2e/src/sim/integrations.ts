@@ -46,6 +46,7 @@ import {
   validateSendBody,
 } from './integrations-messaging.js';
 import {
+  SIM_AUTOMATION_DETAIL_KEYS,
   SIM_EVENT_NAME,
   SIM_MAX_DATA_BYTES,
   SIM_MAX_VARIABLE_LENGTH,
@@ -56,9 +57,13 @@ import {
   SIM_VARIABLE_NAME,
   simDeliveryHeaders,
   simPage,
+  simRunSteps,
+  simSteps,
   type SimAutomation,
+  type SimAutomationChange,
   type SimAutomationInput,
   type SimAutomationRun,
+  type SimRunStepChange,
   type SimDelivery,
   type SimEvent,
   type SimEventType,
@@ -378,6 +383,11 @@ export class IntegrationsApiSim {
       event_names: input.event_names && input.event_names.length > 0 ? [...input.event_names] : null,
       sample_payload: input.sample_payload && Object.keys(input.sample_payload).length > 0 ? structuredClone(input.sample_payload) : null,
       updated_at: input.updated_at ?? '2026-11-01T10:00:00.000Z',
+      ...(input.source === undefined ? {} : { source: input.source }),
+      ...(input.inputs === undefined ? {} : { inputs: structuredClone(input.inputs) }),
+      ...(input.steps === undefined ? {} : { steps: simSteps(input.steps) }),
+      ...(input.ready === undefined ? {} : { ready: input.ready }),
+      ...(input.problems === undefined ? {} : { problems: structuredClone(input.problems) }),
     };
     known.automations.push(automation);
     this.automationMade.set(automation, input.created_at ?? new Date(Date.UTC(2026, 10, 1) + this.automationsMade++ * 1000).toISOString());
@@ -385,10 +395,10 @@ export class IntegrationsApiSim {
   }
 
   /**
-   * An automation changed in MagickVoice (its name, status, event names or sample payload), its
+   * An automation changed in MagickVoice (its name, status, event names, sample payload or how it stands), its
    * `updated_at` moved on: it keeps its place in `GET /automations`, which is by when it was made.
    */
-  editAutomation(apiKey: string, id: string, change: Partial<Omit<SimAutomation, 'id'>>): SimAutomation {
+  editAutomation(apiKey: string, id: string, change: SimAutomationChange): SimAutomation {
     const found = this.known(apiKey).automations.find((a) => a.id === id);
     if (!found) throw new Error(`e2e sim: no automation ${id}`);
     Object.assign(found, change, { updated_at: change.updated_at ?? new Date().toISOString() });
@@ -445,7 +455,7 @@ export class IntegrationsApiSim {
    * always carries an error: a code of MagickVoice's six with MagickVoice's line for it, unless the
    * spec gives its own; unless said, `cancelled` for a cancelled run and `engine_error` for a failed one.
    */
-  finishRun(id: string, status: SimRunStatus, error?: { code: string; message?: string }): { run: SimAutomationRun; event: SimEvent } {
+  finishRun(id: string, status: SimRunStatus, error?: { code: string; message?: string }, steps?: readonly SimRunStepChange[]): { run: SimAutomationRun; event: SimEvent } {
     if (!SIM_RUN_FINISHED.includes(status)) throw new Error(`e2e sim: a run finishes succeeded, failed or cancelled, not ${String(status)}`);
     if (error && !(SIM_RUN_ERROR_CODES as string[]).includes(error.code)) {
       throw new Error(`e2e sim: a run's error code is one of ${SIM_RUN_ERROR_CODES.join(', ')}, not ${error.code}`);
@@ -454,6 +464,7 @@ export class IntegrationsApiSim {
       const stored = k.runs.get(id);
       if (!stored) continue;
       if (SIM_RUN_FINISHED.includes(stored.run.status)) throw new Error(`e2e sim: run ${id} has already finished`);
+      if (steps) this.moveSteps(stored.run, steps);
       const code = (error?.code ?? (status === 'cancelled' ? 'cancelled' : 'engine_error')) as SimRunErrorCode;
       return this.endRun(apiKey, stored, status, status === 'succeeded' ? null : { code, message: error?.message ?? SIM_RUN_ERROR_MESSAGES[code] });
     }
@@ -461,17 +472,51 @@ export class IntegrationsApiSim {
   }
 
   /**
+   * How run `id` of a described automation stands (MV169): each change on the step at its `index`, the
+   * run `running`, and `waitingUntil` when it is at a wait (null: at none). MagickVoice sends no event for it.
+   */
+  reportRunSteps(id: string, steps: readonly SimRunStepChange[], waitingUntil: string | null = null): SimAutomationRun {
+    for (const k of this.keys.values()) {
+      const run = k.runs.get(id)?.run;
+      if (!run) continue;
+      if (SIM_RUN_FINISHED.includes(run.status)) throw new Error(`e2e sim: run ${id} has already finished`);
+      this.moveSteps(run, steps);
+      run.status = 'running';
+      run.waiting_until = waitingUntil;
+      return structuredClone(run);
+    }
+    throw new Error(`e2e sim: no run ${id}`);
+  }
+
+  private moveSteps(run: SimAutomationRun, changes: readonly SimRunStepChange[]): void {
+    for (const change of changes) {
+      const step = run.steps?.find((s) => s.index === change.index);
+      if (!step) throw new Error(`e2e sim: run ${run.id} has no step ${change.index}`);
+      Object.assign(step, change);
+    }
+  }
+
+  /**
    * A run ended, and its `automation_run.finished` recorded: `data` is `{ id, automation_id, status,
-   * error, finished_at, event_name }`, `error` null when it succeeded, as MagickVoice sends it.
+   * error, finished_at, event_name }`, `error` null when it succeeded, as MagickVoice sends it. A
+   * described automation's also carries `steps` and `waiting_until`; a step not said to have gone some
+   * other way was sent when the run succeeded, else skipped.
    */
   private endRun(apiKey: string, stored: StoredRun, status: SimRunStatus, error: SimAutomationRun['error']): { run: SimAutomationRun; event: SimEvent } {
     const at = new Date().toISOString();
     stored.run.status = status;
     stored.run.finished_at = at;
     stored.run.error = error;
+    if (stored.run.steps) {
+      stored.run.waiting_until = null;
+      for (const step of stored.run.steps) {
+        if (step.status === 'pending' || step.status === 'waiting') step.status = status === 'succeeded' ? 'sent' : 'skipped';
+      }
+    }
     const { id, automation_id: automationId } = stored.run;
     const event = this.recordEvent(apiKey, 'automation_run.finished', stored.idempotencyKey, {
       id, automation_id: automationId, status, error, finished_at: at, event_name: stored.eventName,
+      ...(stored.run.steps ? { steps: stored.run.steps, waiting_until: null } : {}),
     });
     return { run: structuredClone(stored.run), event };
   }
@@ -749,7 +794,13 @@ export class IntegrationsApiSim {
         const made = (a: SimAutomation) => this.automationMade.get(a) ?? '';
         const newestFirst = [...known.automations].sort((a, b) =>
           (made(a) === made(b) ? (a.id < b.id ? 1 : -1) : (made(a) < made(b) ? 1 : -1)));
-        const page = badQuery(['cursor', 'limit']) ? null : simPage(newestFirst, query);
+        // What each does is on its own read only: the list says no more than what it was made for.
+        const listed = newestFirst.map((a) => {
+          const row = { ...a };
+          for (const field of SIM_AUTOMATION_DETAIL_KEYS) delete row[field];
+          return row;
+        });
+        const page = badQuery(['cursor', 'limit']) ? null : simPage(listed, query);
         return page ? answer(200, page) : refuse(400, 'invalid_request', 'The request is not valid.', { fields: ['cursor', 'limit'] });
       }
       case 'getAutomation': {
@@ -842,6 +893,7 @@ export class IntegrationsApiSim {
     const run: SimAutomationRun = {
       id: `run_sim_${this.runSeq}`, automation_id: automationId, status: 'queued', error: null,
       created_at: new Date().toISOString(), finished_at: null,
+      ...(automation!.steps ? { steps: simRunSteps(automation!.steps), waiting_until: null } : {}),
     };
     const kept: StoredRun = { run, idempotencyKey: idemKey, eventName };
     known.runs.set(run.id, kept);

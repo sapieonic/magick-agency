@@ -28,7 +28,7 @@ import { FakeS3 } from './s3.js';
 import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './vendors.js';
 import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
 import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplateInput } from './integrations-messaging.js';
-import type { SimAutomationInput, SimDelivery, SimEvent, SimRunStatus, SimTamper } from './integrations-events.js';
+import type { SimAutomationChange, SimAutomationInput, SimDelivery, SimEvent, SimRunStatus, SimRunStepChange, SimTamper } from './integrations-events.js';
 import { Cues, VoicelinkSim, sleep, type SimCall } from './voicelink.js';
 import { PLIVO_PREFIX, PlivoSim } from './plivo.js';
 import { PERSONA_BY_SUFFIX, PERSONA_NAMES, normaliseNumber, runSeed, type Persona, type PersonaName } from './personas.js';
@@ -322,6 +322,15 @@ export class Simulator {
         return json(400, { error: err instanceof Error ? err.message : String(err) });
       }
     }
+    const edited = /^\/_sim\/integrations\/automations\/([^/]+)$/.exec(path);
+    if (edited && method === 'PATCH') {
+      const { apiKey, ...change } = bodyJson();
+      try {
+        return json(200, { automation: this.integrations.editAutomation(String(apiKey), decodeURIComponent(edited[1]!), change as SimAutomationChange) });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
     if (path === '/_sim/integrations/webhook' && method === 'POST') {
       const b = bodyJson();
       try {
@@ -335,12 +344,24 @@ export class Simulator {
       const prefix = url.searchParams.get('keyPrefix');
       return json(200, { runs: this.integrations.runStarts.filter((r) => !prefix || r.keyPrefix === prefix) });
     }
-    const runPath = /^\/_sim\/integrations\/automation-runs\/([^/]+)(\/finish)?$/.exec(path);
+    const runPath = /^\/_sim\/integrations\/automation-runs\/([^/]+)(\/finish|\/steps)?$/.exec(path);
     if (runPath && !runPath[2] && method === 'GET') {
       const run = this.integrations.run(decodeURIComponent(runPath[1]!));
       return run ? json(200, { run }) : json(404, { error: 'no such run' });
     }
-    if (runPath && runPath[2] && method === 'POST') {
+    if (runPath && runPath[2] === '/steps' && method === 'POST') {
+      const b = bodyJson();
+      try {
+        return json(200, {
+          run: this.integrations.reportRunSteps(
+            decodeURIComponent(runPath[1]!), b['steps'] as SimRunStepChange[], (b['waiting_until'] ?? null) as string | null,
+          ),
+        });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    if (runPath && runPath[2] === '/finish' && method === 'POST') {
       const b = bodyJson();
       let finished: ReturnType<IntegrationsApiSim['finishRun']>;
       try {
@@ -348,6 +369,7 @@ export class Simulator {
           decodeURIComponent(runPath[1]!),
           String(b['status']) as SimRunStatus,
           b['error'] ? b['error'] as { code: string; message: string } : undefined,
+          b['steps'] as SimRunStepChange[] | undefined,
         );
       } catch (err) {
         return json(400, { error: err instanceof Error ? err.message : String(err) });
