@@ -167,6 +167,28 @@ describe('the Automations tab', () => {
     ]);
   });
 
+  it('a run that sent something, then failed or was cancelled, says what went and why it ended (MV169)', async () => {
+    const auto = { action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line: 'WhatsApp sent.', waiting_until: null } };
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto, status: 'failed', reason: 'automation_failed', detail: 'The MagickVoice automation failed (step_error)' }),
+        run({ id: 'a-2', ...auto, status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' }),
+      ],
+      next_cursor: null,
+      limit: 50,
+    });
+    await renderPage();
+    const rows = screen.getAllByTestId('automation-run-row');
+    expect(rows.map((row) => within(row).getByTestId('automation-run-status').textContent)).toEqual(['Failed', 'Cancelled']);
+    expect(rows.map((row) => within(row).getByTestId('automation-run-line').textContent)).toEqual(['WhatsApp sent.', 'WhatsApp sent.']);
+    expect(rows[0]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation failed.');
+    expect(rows[1]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation was cancelled on MagickVoice.');
+    expect(rows.map((row) => within(row).getByTestId('automation-run-detail').textContent)).toEqual([
+      'Details: The MagickVoice automation failed (step_error)',
+      'Details: The MagickVoice automation was cancelled on MagickVoice',
+    ]);
+  });
+
   it('every status chip carries its word and an icon, not colour alone', async () => {
     const statuses = ['pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled'] as const;
     mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: statuses.map((status, i) => run({ id: `r-${i}`, status })), next_cursor: null, limit: 50 });

@@ -255,10 +255,16 @@ function nextTryAt(run: Pick<AgencyAutomationRunRow, 'status' | 'tries' | 'next_
  * pending run's `next_attempt_at`, its first try included). A reason with no words reads as the
  * generic line. None for a run that went, or one with no reason. A reason whose words name a
  * message is said in an automation's words on a `run_automation` run. None where the server's own
- * line for the customer (`automationRunResultLine`, MV169) says what happened.
+ * line says the reason itself (`lineSaysReason`); beside any other line it stays: a run that sent a
+ * message and then failed says both (MV169).
  */
 export function automationRunReasonLine(run: ReasonRow): string | null {
-  return automationRunResultLine(run) !== null && !RETRYING.has(run.status) ? null : reasonLine(run);
+  return lineSaysReason(run) ? null : reasonLine(run);
+}
+
+/** Whether the server's line is itself the reason: only a run skipped for its contact's turn (MV169). */
+function lineSaysReason(run: Partial<Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'automation'>>): boolean {
+  return run.status === 'skipped' && run.reason === 'already_ran_for_contact' && automationRunResultLine(run) !== null;
 }
 
 type ReasonRow = Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'tries' | 'next_attempt_at' | 'action_kind'> & Partial<Pick<AgencyAutomationRunRow, 'automation'>>;
@@ -287,9 +293,14 @@ function reasonLine(run: ReasonRow): string | null {
   return words ?? AUTOMATION_RUN_UNKNOWN_FINAL;
 }
 
-/** The server's own line, when it sent one: shown muted under the reason, never instead of it. */
-export function automationRunDetailLine(run: Pick<AgencyAutomationRunRow, 'detail'>): string | null {
-  const line = run.detail?.trim();
+/**
+ * The server's own line about the reason, when it sent one: shown muted under the reason, never
+ * instead of it, and left out with it where `automation.line` already says it.
+ */
+export function automationRunDetailLine(
+  run: Pick<AgencyAutomationRunRow, 'detail'> & Partial<Pick<AgencyAutomationRunRow, 'status' | 'reason' | 'automation'>>,
+): string | null {
+  const line = lineSaysReason(run) ? null : run.detail?.trim();
   return line ? `Details: ${line}` : null;
 }
 

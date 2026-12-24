@@ -39,8 +39,8 @@ export function AutomationRunStatusChip({ status, actionKind }: { status: Agency
 
 /**
  * The runs as a table (`docs/integrations.md` §7, MV62): When · Status · Rule · Customer · What it
- * does · Result: what an automation did for this customer in the server's words (MV169), else why it
- * did not go. A caption names it for a screen reader. `showContact` is off on a call's own page,
+ * does · Result: what an automation did for this customer in the server's words (MV169), and why it
+ * did not go or ended early. A caption names it for a screen reader. `showContact` is off on a call's own page,
  * which already names its customer.
  */
 export function AutomationRunsTable({
@@ -71,8 +71,7 @@ export function AutomationRunsTable({
           {runs.map((run) => {
             const reason = automationRunReasonLine(run);
             const result = automationRunResultLine(run);
-            // The server's line says it all: its fixed line about the reason would say it twice.
-            const detail = result === null ? automationRunDetailLine(run) : null;
+            const detail = automationRunDetailLine(run);
             return (
               <tr key={run.id} data-testid="automation-run-row">
                 <td className={styles.when}>
