@@ -112,7 +112,7 @@ test('Do Not Call scopes: a campaign’s entry blocks that campaign alone; remov
   expect((await sim.calls(one)).length).toBe(1);
   expect(await sim.calls(all)).toHaveLength(0);
 
-  // Off the list, a new campaign rings them.
+  // Off the list, the number can be dialled.
   const agent = await ConsoleApi.as(world, world.agents[0]);
   expect((await agent.raw('DELETE', `/dnc/${wide.entry_id}`)).status).toBe(403);
   const sup = await newUserPage(world.supervisor);
@@ -123,7 +123,7 @@ test('Do Not Call scopes: a campaign’s entry blocks that campaign alone; remov
   await station.endCall();
   await station.expectWrapUp();
   await station.fileOutcome('Voicemail', 'break');
-  await openSoftPhone(page, world);
-  await dial(page, all);
+  await openSoftPhone(sup, world);
+  await dial(sup, all);
   await expect.poll(async () => (await sim.calls(all)).length, { timeout: 30_000 }).toBe(1);
 });
