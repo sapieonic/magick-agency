@@ -98,6 +98,7 @@ test('an outcome rule starts a MagickVoice automation, and its signed finish mar
     action: {
       kind: 'run_automation',
       automation_id: THANKS.id,
+      automation_name: THANKS.name,
       variables: {
         agent: { source: 'fact', fact: 'agent_name' },
         outcome: { source: 'fact', fact: 'disposition_label' },

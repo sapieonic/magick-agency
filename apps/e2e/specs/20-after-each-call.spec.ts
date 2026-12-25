@@ -82,6 +82,7 @@ test('a rule after each call starts a described automation, and the log says wha
     action: {
       kind: 'run_automation',
       automation_id: FOLLOW_UP.id,
+      automation_name: FOLLOW_UP.name,
       missing_values: 'leave_out',
       variables: {
         customer_number: { source: 'fact', fact: 'customer_number' },
@@ -119,7 +120,7 @@ test('a rule after each call starts a described automation, and the log says wha
   const { delivery } = await sim.finishIntegrationRun(start!.runId!, 'succeeded', { steps: [{ index: 1, status: 'failed', error_code: 'recipient_missing' }] });
   expect(delivery).toMatchObject({ status: 200 });
   const LINE = '1 of 2 sent. Email not sent: no email address for this contact.';
-  await expectRunInLog(sup, world, campaign.id, 'Partly sent', ['Anil Kumar', LINE], 15_000);
+  await expectRunInLog(sup, world, campaign.id, 'Partly sent', ['Anil Kumar', `MagickVoice automation ‘${FOLLOW_UP.name}’`, LINE], 15_000);
 
   await test.step('the call’s own page says the same', async () => {
     const attempt = (start!.body as { data: { attempt_id: string } }).data.attempt_id;
@@ -173,7 +174,7 @@ test('an older MagickVoice does not say what an automation does: that is said, a
   await saveSettings(sup);
   const { automation_rules: [rule] } = await supervisorApi.req<{ automation_rules: Array<{ action: unknown }> }>('GET', `/proxy/agency/campaigns/${campaign.id}`);
   // Every value is expected of a rule on one of these, as before: nothing is left out in silence.
-  expect(rule!.action).toEqual({ kind: 'run_automation', automation_id: 'auto_plain', variables: { agent: { source: 'fact', fact: 'agent_name' } } });
+  expect(rule!.action).toEqual({ kind: 'run_automation', automation_id: 'auto_plain', automation_name: 'Plain follow-up', variables: { agent: { source: 'fact', fact: 'agent_name' } } });
 });
 
 test('a rule from before is saved as it was, beside a new one with a column still to pick', async ({ world, supervisorApi, newUserPage }, testInfo) => {
@@ -242,7 +243,7 @@ test('a rule from before is saved as it was, beside a new one with a column stil
     trigger: { kind: 'call.finished' },
     frequency: { mode: 'once_per_contact' },
     action: {
-      kind: 'run_automation', automation_id: FOLLOW_UP.id, missing_values: 'leave_out',
+      kind: 'run_automation', automation_id: FOLLOW_UP.id, automation_name: FOLLOW_UP.name, missing_values: 'leave_out',
       variables: { customer_number: { source: 'fact', fact: 'customer_number' }, city: { source: 'contact_field', field: 'city' } },
     },
   })]);
