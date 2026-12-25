@@ -10,6 +10,12 @@ export const pausedSql = (alias = ''): string => `(${alias}status = 'inactive' A
 export const isPausedSeat = (seat: Pick<MembershipRecord, 'status' | 'paused_at'>): boolean =>
   seat.status === 'inactive' && seat.paused_at != null;
 
+/**
+ * What turning a seat back on sets (MN13): a pause clock of its own, and no invitation it hangs on,
+ * whose end unanswered would give the number away (MN14).
+ */
+export const TURN_SEAT_ON_SQL = `status = 'active', paused_at = NULL, resumed_at = now(), phone_invite_id = NULL`;
+
 /** Seats that count for a lookup with {@link SeatLookupOptions}. */
 export function seatStatusSql(options: SeatLookupOptions, alias = ''): string {
   return options.includePaused ? `(${alias}status = 'active' OR ${pausedSql(alias)})` : `${alias}status = 'active'`;

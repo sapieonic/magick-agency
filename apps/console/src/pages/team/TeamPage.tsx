@@ -4,7 +4,7 @@ import { useTeam } from '../../hooks/useTeam';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
 import { canManageRole, hasPermission } from '@magick-agency/contracts/rbac';
-import { formatSignInNumber, personSignIn } from '@magick-agency/domain/sign-in-number';
+import { personSignIn } from '@magick-agency/domain/sign-in-number';
 import { personMatches } from '@magick-agency/web-ui/personSearch';
 import { removeUserMembership, resumeMember, signOutMemberEverywhere } from '../../api/users';
 import { SIGN_OUT_SEATS_OUTSIDE_REACH } from '@magick-agency/contracts/api/platform/auth';
@@ -436,7 +436,7 @@ export default function TeamPage() {
                             {m.user.display_name || m.user.email?.split('@')[0] || memberName(m)}
                           </span>
                           <span className={m.user.email ? styles.email : styles.number}>
-                            {m.user.email ?? (m.user.phone_e164 && formatSignInNumber(m.user.phone_e164))}
+                            {personSignIn(m.user)}
                           </span>
                         </div>
                       </div>

@@ -37,6 +37,21 @@ enum InvitePhase {
 /// double-fires.
 enum InviteBusy { none, google, create, signIn, confirm, decline, claim }
 
+/// Where an invitation to a mobile number stands (docs/mobile-number-sign-in.md MN5).
+enum NumberStep {
+  /// "Accept invitation" at once, when somebody is signed in with a number that has the invited
+  /// ending; else the number is asked for.
+  offer,
+
+  /// A number is to be typed, whoever is signed in: the agent chose another, or the server refused
+  /// that one.
+  ask,
+
+  /// The invited number is proved and only the claim did not get through: it can be sent again
+  /// without another code.
+  proved,
+}
+
 @immutable
 class InviteState {
   const InviteState({
@@ -53,8 +68,7 @@ class InviteState {
     this.mismatch = false,
     this.addressRequired = false,
     this.addressRequiredSignedInAs,
-    this.phoneProved = false,
-    this.askNumber = false,
+    this.numberStep = NumberStep.offer,
   });
 
   final InvitePhase phase;
@@ -83,13 +97,7 @@ class InviteState {
   final bool addressRequired;
   final String? addressRequiredSignedInAs;
 
-  /// The invited number is proved and only the claim did not get through: it can be sent again
-  /// without another code.
-  final bool phoneProved;
-
-  /// A number is to be typed, though one with the invited ending is signed in: the agent chose
-  /// another, or the server refused that one.
-  final bool askNumber;
+  final NumberStep numberStep;
 
   InviteState copyWith({
     InvitePhase? phase,
@@ -105,8 +113,7 @@ class InviteState {
     String? Function()? mismatchEmail,
     bool? addressRequired,
     String? Function()? addressRequiredSignedInAs,
-    bool? phoneProved,
-    bool? askNumber,
+    NumberStep? numberStep,
   }) =>
       InviteState(
         phase: phase ?? this.phase,
@@ -123,8 +130,7 @@ class InviteState {
         addressRequired: addressRequired ?? this.addressRequired,
         addressRequiredSignedInAs:
             addressRequiredSignedInAs == null ? this.addressRequiredSignedInAs : addressRequiredSignedInAs(),
-        phoneProved: phoneProved ?? this.phoneProved,
-        askNumber: askNumber ?? this.askNumber,
+        numberStep: numberStep ?? this.numberStep,
       );
 
   @override
@@ -143,12 +149,11 @@ class InviteState {
       other.mismatchEmail == mismatchEmail &&
       other.addressRequired == addressRequired &&
       other.addressRequiredSignedInAs == addressRequiredSignedInAs &&
-      other.phoneProved == phoneProved &&
-      other.askNumber == askNumber;
+      other.numberStep == numberStep;
 
   @override
   int get hashCode => Object.hash(phase, invite, status, unreachableMessage, showPassword, existingPassword, busy, error,
-      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs, phoneProved, askNumber);
+      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs, numberStep);
 }
 
 /// The invite page's state machine, keyed by the token in the link.
@@ -274,7 +279,7 @@ class InviteController extends Notifier<InviteState> {
   Future<String?> submitPhone(PhoneProof proof) async {
     final invite = state.invite;
     if (invite == null) return null;
-    state = state.copyWith(busy: InviteBusy.claim, askNumber: true, error: () => null);
+    state = state.copyWith(busy: InviteBusy.claim, numberStep: NumberStep.ask, error: () => null);
     try {
       final user = await _establish(InviteViaPhone(proof));
       if (user == null) return null;
@@ -290,32 +295,31 @@ class InviteController extends Notifier<InviteState> {
   }
 
   /// "Use a different number". Whoever is signed in stays so until another number is proved.
-  void useAnotherNumber() => state = state.copyWith(askNumber: true, error: () => null);
+  void useAnotherNumber() => state = state.copyWith(numberStep: NumberStep.ask, error: () => null);
 
   /// Accepts as whoever is signed in with [number], which has the invited ending: no new code. When
   /// the server does not take it, the number is asked for, with the reason.
-  Future<void> acceptSignedIn(String number) async {
-    final invite = state.invite;
-    if (invite == null || state.busy != InviteBusy.none) return;
-    state = state.copyWith(busy: InviteBusy.claim, error: () => null);
-    final again = await _claimWithPhone(invite, provedNumber: number, signedIn: true);
-    if (again != null && ref.mounted) {
-      state = state.copyWith(busy: InviteBusy.none, askNumber: true, error: () => again);
-    }
-  }
+  Future<void> acceptSignedIn(String number) => _claimAgain(provedNumber: number);
 
   /// Sends the claim again with the number already proved.
   Future<void> retryClaim() async {
+    if (state.numberStep == NumberStep.proved) await _claimAgain();
+  }
+
+  /// Claims with a number proved before. When another is needed, asks for it, with the reason.
+  Future<void> _claimAgain({String? provedNumber}) async {
     final invite = state.invite;
-    if (invite == null || !state.phoneProved || state.busy != InviteBusy.none) return;
+    if (invite == null || state.busy != InviteBusy.none) return;
     state = state.copyWith(busy: InviteBusy.claim, error: () => null);
-    final again = await _claimWithPhone(invite);
+    final again = await _claimWithPhone(invite, provedNumber: provedNumber);
     if (again != null && ref.mounted) {
-      state = state.copyWith(busy: InviteBusy.none, phoneProved: false, error: () => again);
+      state = state.copyWith(busy: InviteBusy.none, numberStep: NumberStep.ask, error: () => again);
     }
   }
 
-  Future<String?> _claimWithPhone(AgencyInvite invite, {String? provedNumber, bool signedIn = false}) async {
+  Future<String?> _claimWithPhone(AgencyInvite invite, {String? provedNumber}) async {
+    // Nobody typed a number here: the claim is made as whoever was signed in already.
+    final signedIn = state.numberStep == NumberStep.offer;
     try {
       await _claim(invite);
     } on InviteClaimRefused catch (e) {
@@ -337,7 +341,7 @@ class InviteController extends Notifier<InviteState> {
       await (signedIn ? _gate.signOut() : _gate.abandonInvite());
       return e.code == SessionEndedCode.emailSignInRequired ? e.userMessage : PhoneCopy.provedTooLongAgo;
     } catch (e) {
-      if (ref.mounted && !signedIn) state = state.copyWith(phoneProved: true);
+      if (ref.mounted && !signedIn) state = state.copyWith(numberStep: NumberStep.proved);
       _fail(e);
     }
     return null;

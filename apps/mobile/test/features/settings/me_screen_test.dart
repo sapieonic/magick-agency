@@ -69,11 +69,7 @@ void main() {
       h.server.json(
         'POST',
         '/auth/session',
-        sessionJson(
-          tenants: [tenantJson('t1', 'Acme Collections')],
-          memberships: [membershipJson('t1', accountId: 'a1')],
-          user: phoneUserJson(name: name),
-        ),
+        phoneSessionJson(name: name),
       );
       final c = await started(tester);
       await pumpScreen(tester, c, const MeScreen());

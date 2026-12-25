@@ -220,7 +220,7 @@ class _InviteCard extends ConsumerWidget {
             child: const Text('Back to your station'),
           ),
         ] else if (last4 != null)
-          if (state.phoneProved)
+          if (state.numberStep == NumberStep.proved)
             _PhoneProved(state: state, onRetry: controller.retryClaim)
           else
             _NumberInvite(last4: last4, state: state, controller: controller)
@@ -310,7 +310,7 @@ class _NumberInvite extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final gate = ref.watch(appGateProvider);
-    if (!state.askNumber) {
+    if (state.numberStep == NumberStep.offer) {
       // Start-up has not said yet who is signed in; once it waits for the network, do not.
       if (gate is GateLoading && gate.notice == null) {
         return const Center(child: CircularProgressIndicator(semanticsLabel: PhoneCopy.checkingOffer));

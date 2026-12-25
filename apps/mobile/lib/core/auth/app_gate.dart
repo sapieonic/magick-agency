@@ -511,8 +511,7 @@ class AppGateNotifier extends Notifier<AppGate> {
     _accessSync.reset();
     _access.adopt(session.access);
     if (session.accessPaused) {
-      _scope.clear();
-      _access.enter(null);
+      _leaveAccount();
       state = GateAccessPaused(phone: session.user.phoneE164);
       return;
     }
@@ -524,13 +523,11 @@ class AppGateNotifier extends Notifier<AppGate> {
       case AccountPicked(:final choice):
         await _select(choice, choices, run);
       case AccountMustChoose():
-        _scope.clear();
-        _access.enter(null);
+        _leaveAccount();
         state = GateNeedsAccount(choices: choices);
       case AccountNone():
         _log.warn('Signed in with no account to work in');
-        _scope.clear();
-        _access.enter(null);
+        _leaveAccount();
         state = const GateNeedsAccount();
     }
   }
@@ -583,6 +580,12 @@ class AppGateNotifier extends Notifier<AppGate> {
       tenantName: choice.tenantName,
       accounts: choices,
     );
+  }
+
+  /// Signed in, and in no account.
+  void _leaveAccount() {
+    _scope.clear();
+    _access.enter(null);
   }
 
   void _signedInAs(AuthUser user) {
@@ -723,8 +726,7 @@ class AppGateNotifier extends Notifier<AppGate> {
     if (!_current(run)) return;
     final match = choices.firstWhereOrNull((c) => c.tenantId == choice.tenantId && c.accountId == choice.accountId);
     if (match == null) {
-      _scope.clear();
-      _access.enter(null);
+      _leaveAccount();
       state = GateNeedsAccount(choices: choices);
       return;
     }
@@ -931,9 +933,7 @@ class AppGateNotifier extends Notifier<AppGate> {
   Future<T> _runInviteStep<T>(Future<T> Function(Object step) run) async {
     final step = _inviteStep = Object();
     try {
-      while (_signOutRun != null) {
-        await _signOutRun!.future;
-      }
+      await _signOutSettled();
       _checkCurrent(step);
       return await run(step);
     } catch (_) {
@@ -941,6 +941,13 @@ class AppGateNotifier extends Notifier<AppGate> {
       rethrow;
     } finally {
       if (identical(_inviteStep, step)) _inviteStep = null;
+    }
+  }
+
+  /// Waits for the sign-out under way, and for any that starts as it ends.
+  Future<void> _signOutSettled() async {
+    while (_signOutRun != null) {
+      await _signOutRun!.future;
     }
   }
 
@@ -992,9 +999,7 @@ class AppGateNotifier extends Notifier<AppGate> {
   /// When [step] is over, [user] must not stay in Firebase behind whatever took its place.
   Future<void> _dropIfOver(Object step, AuthUser user) async {
     if (identical(_inviteStep, step)) return;
-    while (_signOutRun != null) {
-      await _signOutRun!.future;
-    }
+    await _signOutSettled();
     final now = _auth.currentUser?.uid;
     if (now == null || _uid == user.uid) {
       // Signed out already, or the same person has signed in by themselves.
@@ -1021,9 +1026,7 @@ class AppGateNotifier extends Notifier<AppGate> {
     _retryTimer?.cancel();
     // A call went live before the station could be left: the old session stays until it ends, then
     // both are signed out. The invitation is still open.
-    while (_signOutRun != null) {
-      await _signOutRun!.future;
-    }
+    await _signOutSettled();
     if (_uid != null && !await _signOutNow(replaced: true)) throw const InviteHeldByCall();
     return user;
   }

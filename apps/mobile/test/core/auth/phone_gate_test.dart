@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:agency_wire/agency_wire.dart';
 import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
@@ -10,7 +8,6 @@ import 'package:magick_agency_agent/app/providers.dart';
 import 'package:magick_agency_agent/core/api/api_error.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
-import 'package:magick_agency_agent/core/auth/fake_auth_service.dart';
 import 'package:magick_agency_agent/core/session/client_config.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
@@ -34,12 +31,6 @@ class _StoreClearing extends MemoryStore {
 }
 
 /// Firebase never answers a refresh.
-class _StalledRefresh extends FakeAuthService {
-  @override
-  Future<String?> idToken({bool forceRefresh = false}) =>
-      forceRefresh ? Completer<String?>().future : super.idToken();
-}
-
 /// A proved mobile number through the gate (docs/mobile-number-sign-in.md).
 void main() {
   late Harness h;
@@ -50,12 +41,7 @@ void main() {
   void session({String? name = 'Ravi K', bool? paused}) => h.server.json(
         'POST',
         '/auth/session',
-        sessionJson(
-          tenants: paused ?? false ? [] : [tenantJson('t1', 'Acme Collections')],
-          memberships: paused ?? false ? [] : [membershipJson('t1', accountId: 'a1')],
-          user: phoneUserJson(name: name),
-          accessPaused: paused,
-        ),
+        phoneSessionJson(name: name, paused: paused),
       );
 
   void refuse(String code, {List<Map<String, Object?>>? invitations}) => h.server.json(
@@ -334,11 +320,7 @@ void main() {
       h.server.json(
         'POST',
         '/invites/tok/claim',
-        sessionJson(
-          tenants: [tenantJson('t1', 'Acme Collections')],
-          memberships: [membershipJson('t1', accountId: 'a1')],
-          user: phoneUserJson(),
-        ),
+        phoneSessionJson(),
       );
       final claimed = <int>[];
       final answers = [false, true];
@@ -509,7 +491,7 @@ void main() {
 
     test('a refresh that never answers does not hold up the code', () {
       fakeAsync((async) {
-        h = Harness(auth: _StalledRefresh());
+        h = Harness(auth: StalledRefresh());
         h.auth.externalSignIn(old);
         final c = h.container(extra: [stationTeardownProvider.overrideWithValue(() async => false)]);
         c.listen(appGateProvider, (_, _) {});
@@ -527,7 +509,7 @@ void main() {
 
     test('nobody signed in: no token is waited for', () {
       fakeAsync((async) {
-        h = Harness(auth: _StalledRefresh());
+        h = Harness(auth: StalledRefresh());
         final c = h.container();
         c.listen(appGateProvider, (_, _) {});
         async.elapse(const Duration(seconds: 1));

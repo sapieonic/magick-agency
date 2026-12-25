@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:magick_agency_agent/app/providers.dart';
 import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
-import 'package:magick_agency_agent/core/auth/fake_auth_service.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
 import 'package:magick_agency_agent/core/telemetry/log.dart';
 import 'package:magick_agency_agent/features/join/invite_controller.dart';
@@ -17,12 +16,6 @@ import 'package:magick_agency_agent/features/join/invite_copy.dart';
 import '../../core/auth/support/harness.dart';
 
 /// Firebase never answers a refresh.
-class _StalledRefresh extends FakeAuthService {
-  @override
-  Future<String?> idToken({bool forceRefresh = false}) =>
-      forceRefresh ? Completer<String?>().future : super.idToken();
-}
-
 void main() {
   late Harness h;
   late ProviderContainer c;
@@ -364,20 +357,12 @@ void main() {
         fakeAsync((async) {
           h.server.on('POST', '/invites/$token/claim', (_) async {
             await Future<void>.delayed(const Duration(seconds: 2));
-            return jsonResponse(sessionJson(
-              tenants: [tenantJson('t1', 'Acme Collections')],
-              memberships: [membershipJson('t1', accountId: 'a1')],
-              user: phoneUserJson(),
-            ));
+            return jsonResponse(phoneSessionJson());
           });
           h.server.json(
             'POST',
             '/auth/session',
-            sessionJson(
-              tenants: [tenantJson('t1', 'Bharat Loans')],
-              memberships: [membershipJson('t1', accountId: 'a1')],
-              user: phoneUserJson(),
-            ),
+            phoneSessionJson(organisation: 'Bharat Loans'),
           );
           openHeld(async, h.auth.phoneUser, byNumber: true);
           live = false;
@@ -600,7 +585,7 @@ void main() {
 
     test('a claim whose token never comes: their own sign-out goes ahead; on the page it is the network', () {
       fakeAsync((async) {
-        h = Harness(auth: _StalledRefresh());
+        h = Harness(auth: StalledRefresh());
         start(async, h.auth.phoneUser);
         visit(async, 'tok', (ctl) => ctl.acceptSignedIn(ravisNumber));
         gate().signOut();

@@ -12,7 +12,7 @@ import { createChildLogger } from '@magick-agency/observability';
 import { phoneInviteLimitRefusalsTotal } from '@magick-agency/observability/metrics/platform';
 import { pendingStubUid } from '../auth/firebase-identity.js';
 import { phoneSignInRules } from '../auth/phone-sign-in-rules.js';
-import { afterSeatsPaused, auditPausedSeats, auditReleasedNumber } from '../auth/seat-pause.js';
+import { afterSeatsPaused, auditPausedSeats, auditReleasedNumber, pauseOverdueSeats } from '../auth/seat-pause.js';
 import { invalidateUserCache, invalidateUserCacheForRevocation } from '../auth/session.middleware.js';
 import { membershipInviteRepository } from '../db/repositories/membership-invite.repository.js';
 import { phoneIdentityRepository, type PausedSeat } from '../db/repositories/phone-identity.repository.js';
@@ -115,7 +115,7 @@ async function writeInvitation(
     if (user) {
       const { pauseAfterDays } = phoneSignInRules();
       if (await phoneIdentityRepository.isInUse(client, user.id, tenantId, pauseAfterDays)) {
-        overdue = await pauseOverdueSeats(client, user.id);
+        overdue = await pauseOverdueSeats(client, pauseAfterDays, user.id);
         seats = await phoneIdentityRepository.lockSeats(client, user.id, tenantId);
         if (seats.some((s) => s.status !== 'revoked' && s.role !== 'agent')) return refuse({ status: 'agents_only' });
         if (seats.some((s) => s.status === 'active' && accountIds.includes(s.account_id))) {
@@ -184,7 +184,7 @@ export async function resendPhoneInvite(input: {
     const limit = await limitReached(client, tenantId);
     if (limit) return refuse(limit);
     const user = await phoneIdentityRepository.lockById(client, userId);
-    const overdue = await pauseOverdueSeats(client, userId);
+    const overdue = await pauseOverdueSeats(client, phoneSignInRules().pauseAfterDays, userId);
     const seats = (await phoneIdentityRepository.lockSeats(client, userId, tenantId)).filter((s) => s.status !== 'revoked');
     const seat = seats.find((s) => s.id === membershipId);
     if (!user || !seat) return refuse({ status: 'not_found' as const });
@@ -211,7 +211,7 @@ export async function resendPhoneInvite(input: {
       overdue,
       firebaseUid: user.firebase_uid,
       phone: user.phone_e164,
-      inviteId: await issue(client, given.find((s) => s.id === seat.id)!, under, user.phone_e164, minted, invitedBy),
+      inviteId: await issue(client, seat, under, user.phone_e164, minted, invitedBy),
     };
   }, { pool: getPool() });
   if (written.status !== 'sent') return written;
@@ -220,16 +220,6 @@ export async function resendPhoneInvite(input: {
   await invalidateUserCache(userId, firebaseUid);
   await membershipAdded(tenantId, userId);
   return { ...sent, signInUrl: await joinUrl(minted.token) };
-}
-
-/**
- * Pause the person's seats that went unused too long before reading them (MN12): the hourly job may
- * not have come round yet, and such a seat is to be turned back on as a paused one is (MN13).
- */
-async function pauseOverdueSeats(client: PoolClient, userId: string): Promise<PausedSeat[]> {
-  const overdue = await phoneIdentityRepository.pauseUnusedSeats(client, phoneSignInRules().pauseAfterDays, userId);
-  await auditPausedSeats(client, overdue, 'unused');
-  return overdue;
 }
 
 /** The refusal when the organisation may issue no more today, else null. Holds its invitations until the transaction ends. */

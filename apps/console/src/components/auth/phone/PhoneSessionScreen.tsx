@@ -25,7 +25,7 @@ export function PhoneSessionScreen({
   refusal: SessionRefusalCode | null;
   invitations: readonly PendingPhoneInvitation[];
   /** Ask for the session again; `accept` takes the invitations. Rejects when it is refused again. */
-  onOpen: (options: { accept: boolean }) => Promise<unknown>;
+  onOpen: (accept: boolean) => Promise<unknown>;
   onSignOut: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState<'open' | 'sign_out' | null>(null);
@@ -46,7 +46,7 @@ export function PhoneSessionScreen({
       setBusy(null);
     }
   };
-  const open = (accept: boolean, refusedAgain?: string) => void act('open', () => onOpen({ accept }), refusedAgain);
+  const open = (accept: boolean, refusedAgain?: string) => void act('open', () => onOpen(accept), refusedAgain);
 
   const screen = ((): {
     title: string; body: ReactNode; primary: { label: string; busy: string; run: () => void }; out: string;

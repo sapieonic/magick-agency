@@ -24,11 +24,7 @@ void main() {
     h.server.json(
       'POST',
       '/auth/session',
-      sessionJson(
-        tenants: [tenantJson('t1', 'Acme Collections')],
-        memberships: [membershipJson('t1', accountId: 'a1')],
-        user: phoneUserJson(),
-      ),
+      phoneSessionJson(),
     );
   });
 
@@ -231,11 +227,7 @@ void main() {
     testWidgets('the phone reads the SMS by itself while the screen is open: the code is filled in', (tester) async {
       h.server.on('POST', '/auth/session', (_) async {
         await Future<void>.delayed(const Duration(seconds: 2));
-        return jsonResponse(sessionJson(
-          tenants: [tenantJson('t1', 'Acme Collections')],
-          memberships: [membershipJson('t1', accountId: 'a1')],
-          user: phoneUserJson(),
-        ));
+        return jsonResponse(phoneSessionJson());
       });
       await openPhoneApp(tester, h);
       await askForCode(tester);

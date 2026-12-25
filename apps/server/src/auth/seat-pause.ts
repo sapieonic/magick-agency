@@ -4,7 +4,7 @@ import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import { createChildLogger } from '@magick-agency/observability';
 import { seatsPausedTotal, type SeatPauseCause } from '@magick-agency/observability/metrics/platform';
-import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
+import { SYSTEM_AUDIT_ACTOR, type AuditActorFields } from '../audit/platform/audit-actor.js';
 import type { PlatformCreateAuditLogInput } from '../audit/platform/audit-logger.js';
 import { phoneIdentityRepository, type PausedSeat } from '../db/repositories/phone-identity.repository.js';
 import { membershipRevoked } from '../rbac/membership-changed.js';
@@ -19,18 +19,19 @@ import { invalidateUserCacheForRevocation } from './session.middleware.js';
 
 const log = createChildLogger({ component: 'seat-pause' });
 
-/** One row per seat, by the system, in the transaction of the change it records. */
-async function auditSeats(
+/** One row per seat, in the transaction of the change it records. `by`: who did it, the system unless said. */
+export async function auditSeats(
   client: Pick<PoolClient, 'query'>,
-  seats: readonly PausedSeat[],
-  action: 'user.access_paused' | 'user.phone_released',
-  detail: Record<string, unknown>,
+  seats: ReadonlyArray<Pick<PausedSeat, 'id' | 'user_id' | 'tenant_id' | 'account_id'>>,
+  action: 'user.access_paused' | 'user.access_resumed' | 'user.phone_released',
+  detail: Record<string, unknown> = {},
+  by: AuditActorFields & { ip_address?: string } = SYSTEM_AUDIT_ACTOR,
 ): Promise<void> {
   if (seats.length === 0) return;
   await auditRepository.insertBatch(seats.map((seat) => ({
     tenant_id: seat.tenant_id,
     ...(seat.account_id ? { account_id: seat.account_id } : {}),
-    ...SYSTEM_AUDIT_ACTOR,
+    ...by,
     action,
     resource_type: 'membership',
     resource_id: seat.user_id,
@@ -62,15 +63,22 @@ export async function afterSeatsPaused(seats: readonly PausedSeat[], cause: Seat
 }
 
 /**
+ * Pause the seats that went unused too long, everybody's or one person's, and record it. Whoever
+ * reads a person's seats does this first: the hourly job may not have come round yet. The caller
+ * follows its commit with {@link afterSeatsPaused}.
+ */
+export async function pauseOverdueSeats(client: PoolClient, pauseAfterDays: number, userId?: string): Promise<PausedSeat[]> {
+  const seats = await phoneIdentityRepository.pauseUnusedSeats(client, pauseAfterDays, userId);
+  await auditPausedSeats(client, seats, 'unused');
+  return seats;
+}
+
+/**
  * One run of the hourly job (MN12). It runs with the switch off too: people already signed in with a
  * number still can, so their seats must still be paused. Idempotent.
  */
 export async function pauseUnusedSeats(pauseAfterDays: number): Promise<number> {
-  const paused = await withTransaction(async (client) => {
-    const seats = await phoneIdentityRepository.pauseUnusedSeats(client, pauseAfterDays);
-    await auditPausedSeats(client, seats, 'unused');
-    return seats;
-  }, { pool: getPool() });
+  const paused = await withTransaction((client) => pauseOverdueSeats(client, pauseAfterDays), { pool: getPool() });
   await afterSeatsPaused(paused, 'unused');
   return paused.length;
 }

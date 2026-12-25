@@ -17,7 +17,7 @@ import { membershipAdded } from '../rbac/membership-changed.js';
 import type { DecodedFirebaseToken } from './firebase.js';
 import { adoptFirebaseIdentity, isFirebaseUidCollision, PENDING_UID_PREFIX } from './firebase-identity.js';
 import { phoneSignInRules } from './phone-sign-in-rules.js';
-import { afterSeatsPaused, auditPausedSeats } from './seat-pause.js';
+import { afterSeatsPaused, auditPausedSeats, pauseOverdueSeats } from './seat-pause.js';
 import { provenPhoneNumber } from './session-phone.js';
 import { sessionRefusal, staleProofRefusal, type SessionRefusal } from './session-rules.js';
 import { invalidateUserCache } from './session.middleware.js';
@@ -134,11 +134,14 @@ async function bindProvenNumber(
     await phoneIdentityRepository.claimInvitations(client, accepted.map((i) => i.id), user.id);
   }
   // Before the proof is recorded: it would make a long gap look like none (MN12).
-  const paused = firstSignIn
-    ? await phoneIdentityRepository.pauseSeatsNotInvited(client, user.id, accepted.map((i) => i.id))
-    : await phoneIdentityRepository.pauseUnusedSeats(client, phoneSignInRules().pauseAfterDays, user.id);
   const pauseCause = firstSignIn ? 'not_invited' : 'unused';
-  await auditPausedSeats(client, paused, pauseCause);
+  let paused: PausedSeat[];
+  if (firstSignIn) {
+    paused = await phoneIdentityRepository.pauseSeatsNotInvited(client, user.id, accepted.map((i) => i.id));
+    await auditPausedSeats(client, paused, pauseCause);
+  } else {
+    paused = await pauseOverdueSeats(client, phoneSignInRules().pauseAfterDays, user.id);
+  }
 
   const bound = await adoptFirebaseIdentity(client, user.id, { uid: decoded.uid });
   if (newAccount) await phoneIdentityRepository.endSignInsBefore(client, user.id, decoded.auth_time!);
@@ -150,13 +153,20 @@ async function bindProvenNumber(
  * A person already bound to this Firebase account and known by a number only signs in again: pause
  * what went unused (MN12), then record the proof, but only when the sign-in proved their OWN number
  * (MN17). False when the number was released meanwhile (MN14): the account is not theirs any more.
+ *
+ * `user` is the row as just read. Every reload and app start comes here, nearly always with a sign-in
+ * already on record: a proof inside the pause period leaves no seat overdue, so nothing is locked.
  */
 export async function refreshPhoneSignIn(user: UserRecord, decoded: DecodedFirebaseToken): Promise<boolean> {
+  const { pauseAfterDays } = phoneSignInRules();
+  const provedAt = new Date(user.phone_verified_at ?? 0).getTime();
+  const onRecord = decoded.auth_time !== undefined && provedAt >= decoded.auth_time * 1000;
+  if (onRecord && Date.now() - provedAt < pauseAfterDays * 86_400_000) return true;
+
   const paused = await withTransaction(async (client) => {
     const locked = await phoneIdentityRepository.lockById(client, user.id);
     if (locked?.firebase_uid !== decoded.uid) return null;
-    const seats = await phoneIdentityRepository.pauseUnusedSeats(client, phoneSignInRules().pauseAfterDays, user.id);
-    await auditPausedSeats(client, seats, 'unused');
+    const seats = await pauseOverdueSeats(client, pauseAfterDays, user.id);
     const proven = provenPhoneNumber(decoded);
     if (proven !== null && proven === locked.phone_e164) {
       await phoneIdentityRepository.recordProof(client, user.id, decoded.auth_time);

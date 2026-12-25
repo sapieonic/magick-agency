@@ -27,12 +27,7 @@ void main() {
   void letIn({bool paused = false}) => h.server.json(
         'POST',
         '/auth/session',
-        sessionJson(
-          tenants: paused ? [] : [tenantJson('t1', 'Acme Collections')],
-          memberships: paused ? [] : [membershipJson('t1', accountId: 'a1')],
-          user: phoneUserJson(),
-          accessPaused: paused,
-        ),
+        phoneSessionJson(paused: paused),
       );
 
   Future<void> signIn(WidgetTester tester, {double textScale = 1}) async {

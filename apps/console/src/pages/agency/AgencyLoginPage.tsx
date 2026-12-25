@@ -6,8 +6,8 @@ import { formatSignInNumber } from '@magick-agency/domain/sign-in-number';
 import { useAuth } from '../../contexts/AuthContext';
 import { sessionRefusalCode } from '../../utils/sessionRefusal';
 import { errorStatus } from '../../utils/agencyErrors';
+import { firebaseCode } from '../../utils/agencyInviteJoinCopy';
 import type { SessionResponse } from '../../types/auth';
-import { phoneAuthCode } from '../../components/auth/phone/phoneAuthErrors';
 import {
   trackAuthAttempted,
   trackAuthSucceeded,
@@ -432,7 +432,7 @@ export default function AgencyLoginPage() {
       trackAuthFailed({
         action: 'login',
         provider: 'phone',
-        reason: refusal === 'no_membership' ? 'unrecognised_account' : phoneAuthCode(err) ? 'auth_error' : 'session_error',
+        reason: refusal === 'no_membership' ? 'unrecognised_account' : firebaseCode(err).startsWith('auth/') ? 'auth_error' : 'session_error',
         door: 'agency',
       });
       if (errorStatus(err) === 401) setEndedCodes((n) => n + 1);
@@ -541,7 +541,7 @@ export default function AgencyLoginPage() {
             number={formatSignInNumber(provedNumber)}
             refusal={sessionRefusal}
             invitations={pendingInvitations}
-            onOpen={(options) => openByPhone(() => openPhoneSession(options))}
+            onOpen={(accept) => openByPhone(() => openPhoneSession(accept))}
             onSignOut={logout}
           />
         </div>

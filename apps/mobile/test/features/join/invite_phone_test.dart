@@ -29,11 +29,7 @@ void main() {
   void claims() => h.server.json(
         'POST',
         '/invites/tok/claim',
-        sessionJson(
-          tenants: [tenantJson('t1', 'Acme Collections')],
-          memberships: [membershipJson('t1', accountId: 'a1')],
-          user: phoneUserJson(),
-        ),
+        phoneSessionJson(),
       );
 
   void refuses(String status, {String message = 'Sign in with that number to accept it.', int http = 409}) => h.server.json(
@@ -303,11 +299,7 @@ void main() {
         h.server.json(
           'POST',
           '/auth/session',
-          sessionJson(
-            tenants: [tenantJson('t1', 'Bharat Loans')],
-            memberships: [membershipJson('t1', accountId: 'a1')],
-            user: phoneUserJson(),
-          ),
+          phoneSessionJson(organisation: 'Bharat Loans'),
         );
       }
       final c = await openPhoneApp(
@@ -413,11 +405,7 @@ void main() {
         h.server.json(
           'POST',
           '/auth/session',
-          sessionJson(
-            tenants: [tenantJson('t1', 'Bharat Loans')],
-            memberships: [membershipJson('t1', accountId: 'a1')],
-            user: phoneUserJson(),
-          ),
+          phoneSessionJson(organisation: 'Bharat Loans'),
         );
       }
       return openPhoneApp(tester, h, location: '/agency/join/tok', textScale: textScale);

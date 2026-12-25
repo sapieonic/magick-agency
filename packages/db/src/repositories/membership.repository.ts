@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
-import { pausedSql, seatStatusSql, type SeatLookupOptions } from '../utils/seat-status.js';
+import { pausedSql, seatStatusSql, type SeatLookupOptions, TURN_SEAT_ON_SQL } from '../utils/seat-status.js';
 import { withTransaction } from '../utils/transaction.js';
 import { roleAllowsPhoneOnly } from '@magick-agency/contracts/rbac';
 import type { MembershipRecord, CreateMembershipInput, MembershipRole } from '../models/membership.model.js';
@@ -929,10 +929,9 @@ export class MembershipRepository {
 
   /**
    * Turn a person's paused seats back on (docs/mobile-number-sign-in.md MN13): the ones the route
-   * judged (`expected`), in one transaction with `afterWrite` (its audit rows). `resumed_at` starts
-   * the pause clock again, and the seat no longer hangs on the invitation it was given with, whose
-   * end unanswered would give the number away (MN14). The user row is locked first, as every other seat write takes it, so a
-   * number being released (MN14) and a resume queue. The caller drops the cached user row after.
+   * judged (`expected`), in one transaction with `afterWrite` (its audit rows). The user row is
+   * locked first, as every other seat write takes it, so a number being released (MN14) and a resume
+   * queue. The caller drops the cached user row after.
    */
   async resumeSeats(
     tenantId: string,
@@ -965,7 +964,7 @@ export class MembershipRepository {
       }
       await endOldSignInsIfSeatless(client, userId);
       const resumed = await client.query<MembershipRecord>(
-        `UPDATE memberships SET status = 'active', paused_at = NULL, resumed_at = now(), phone_invite_id = NULL
+        `UPDATE memberships SET ${TURN_SEAT_ON_SQL}
           WHERE id = ANY($1::uuid[])
           RETURNING *`,
         [found.rows.map((r) => r.id)],

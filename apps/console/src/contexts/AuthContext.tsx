@@ -179,7 +179,7 @@ interface AuthContextValue extends AuthState {
    * code's (a code works once), or with `accept` to take the invitations of a `invite_pending`
    * refusal (MN6).
    */
-  openPhoneSession: (options?: { accept?: boolean }) => Promise<SessionResponse>;
+  openPhoneSession: (accept: boolean) => Promise<SessionResponse>;
   logout: () => Promise<void>;
   /**
    * Re-reads the session (`GET /auth/me`); never throws. False when the read failed. An answer that
@@ -540,7 +540,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [openSessionFor]);
 
-  const openPhoneSession = useCallback(async ({ accept = false }: { accept?: boolean } = {}) => {
+  const openPhoneSession = useCallback(async (accept: boolean) => {
     const fbUser = getFirebaseAuth().currentUser;
     if (!fbUser) throw new Error('No authenticated user');
     return openSessionFor(fbUser, accept);

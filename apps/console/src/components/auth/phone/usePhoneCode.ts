@@ -8,7 +8,8 @@ import {
 } from 'firebase/auth';
 import { parseSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { useMountedRef } from '../../../hooks/useMountedRef';
-import { phoneAuthCode, phoneAuthMessage, SEND_TIMED_OUT } from './phoneAuthErrors';
+import { firebaseCode } from '../../../utils/agencyInviteJoinCopy';
+import { phoneAuthMessage, SEND_TIMED_OUT } from './phoneAuthErrors';
 
 /** How long "Send again" waits after a code is sent. */
 const RESEND_AFTER_SECONDS = 30;
@@ -87,7 +88,7 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
     return () => clearInterval(timer);
   }, [sentCount]);
 
-  const send = useCallback(async (to: { e164: string; formatted: string }) => {
+  const send = async (to: { e164: string; formatted: string }) => {
     if (working.current) return;
     working.current = true;
     setBusy('sending');
@@ -112,9 +113,9 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
       working.current = false;
       if (mounted.current) setBusy(null);
     }
-  }, [dropVerifier]);
+  };
 
-  const sendCode = useCallback(() => {
+  const sendCode = () => {
     const parsed = parseSignInNumber(number, callingCode, callingCodes);
     if (!parsed.ok) {
       setError(parsed.message);
@@ -125,9 +126,9 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
       return;
     }
     void send(parsed);
-  }, [number, callingCode, callingCodes, expectedLast4, send]);
+  };
 
-  const check = useCallback(async (typed: string) => {
+  const check = async (typed: string) => {
     if (typed.length !== CODE_LENGTH) {
       setError('Enter the 6-digit code from the SMS.');
       return;
@@ -143,20 +144,20 @@ export function usePhoneCode({ callingCodes, expectedLast4 = null, onCode }: Pho
       if (!mounted.current) return;
       setError(phoneAuthMessage(err, 'check'));
       // A wrong or old code is of no more use; after a lost connection the same one still is.
-      if (phoneAuthCode(err) !== 'auth/network-request-failed') setCodeText('');
+      if (firebaseCode(err) !== 'auth/network-request-failed') setCodeText('');
     } finally {
       working.current = false;
       if (mounted.current) setBusy(null);
     }
-  }, [onCode]);
+  };
 
   /** Typed, pasted or filled in from the SMS; a full code is sent by itself. */
-  const setCode = useCallback((raw: string) => {
+  const setCode = (raw: string) => {
     const digits = raw.match(/\d{6}/)?.[0] ?? raw.replace(/\D/g, '').slice(0, CODE_LENGTH);
     setCodeText(digits);
     setError(null);
     if (digits.length === CODE_LENGTH && digits !== code) void check(digits);
-  }, [check, code]);
+  };
 
   return {
     /** Put on an empty element that stays mounted through both steps. */

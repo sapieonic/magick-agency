@@ -1,8 +1,4 @@
-/** A Firebase Auth error's code (`auth/…`), or null for anything else. */
-export function phoneAuthCode(err: unknown): string | null {
-  const code = (err as { code?: unknown } | null)?.code;
-  return typeof code === 'string' && code.startsWith('auth/') ? code : null;
-}
+import { firebaseCode } from '../../../utils/agencyInviteJoinCopy';
 
 /** Our own: the send never answered (`SEND_TIMEOUT_MS`). */
 export const SEND_TIMED_OUT = 'auth/x-send-timed-out';
@@ -44,7 +40,7 @@ const MESSAGES: Record<string, string> = {
 
 /** What to show for a failure while sending a code (`send`) or checking one (`check`). */
 export function phoneAuthMessage(err: unknown, step: 'send' | 'check'): string {
-  const known = MESSAGES[phoneAuthCode(err) ?? ''];
+  const known = MESSAGES[firebaseCode(err)];
   if (known) return known;
   return step === 'send'
     ? 'We could not send the code. Check your internet and try again.'

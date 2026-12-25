@@ -3,13 +3,13 @@ import { canManageRole, roleAllowsPhoneOnly } from '@magick-agency/contracts/rba
 import type { ResumeMemberResponse } from '@magick-agency/contracts/api/platform/team';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
-import { auditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/membership.model';
 import { isPausedSeat } from '@magick-agency/db/utils/seat-status';
 import { parseSignInNumber, signInNumberLast4 } from '@magick-agency/domain/sign-in-number';
 import { requestAuditActor } from '../../../audit/platform/audit-actor.js';
-import { platformAuditLogger, type PlatformCreateAuditLogInput } from '../../../audit/platform/audit-logger.js';
+import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { phoneSignInRules } from '../../../auth/phone-sign-in-rules.js';
+import { auditSeats } from '../../../auth/seat-pause.js';
 import { invalidateUserCache } from '../../../auth/session.middleware.js';
 import { inviteByPhone, resendPhoneInvite, type OnResumed } from '../../../invites/phone-invite.js';
 import { membershipAdded } from '../../../rbac/membership-changed.js';
@@ -48,10 +48,8 @@ export async function inviteToNumber(
 
   const tenantId = request.tenantId!;
   const accountIds = seats.map((s) => s.account_id);
-  const accounts = await Promise.all(accountIds
-    .filter((id): id is string => id !== null)
-    .map((id) => accountRepository.findByIdInTenant(id, tenantId)));
-  if (accounts.some((a) => !a)) {
+  const named = [...new Set(accountIds.filter((id) => id !== null))];
+  if ((await accountRepository.findByIds(named, tenantId)).length !== named.length) {
     return reply.code(400).send({ error: 'Bad Request', message: 'account_id does not belong to this organisation.' });
   }
 
@@ -146,16 +144,8 @@ function auditSent(
 
 /** `user.access_resumed` for each seat turned back on (MN13), in the transaction that does it. */
 function auditResumed(request: FastifyRequest): OnResumed {
-  return (client, seats) => auditRepository.insertBatch(seats.map((m) => ({
-    tenant_id: m.tenant_id,
-    ...(m.account_id ? { account_id: m.account_id } : {}),
-    ...requestAuditActor(request),
-    action: 'user.access_resumed',
-    resource_type: 'membership',
-    resource_id: m.user_id,
-    details: { user_id: m.user_id, membership_id: m.id, account_id: m.account_id },
-    ip_address: request.ip,
-  } satisfies PlatformCreateAuditLogInput)), client);
+  return (client, seats) =>
+    auditSeats(client, seats, 'user.access_resumed', {}, { ...requestAuditActor(request), ip_address: request.ip });
 }
 
 export function registerUserResumeRoute(app: FastifyInstance): void {

@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/membership.model';
 import { endOldSignInsIfSeatless } from '@magick-agency/db/repositories/membership.repository';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
+import { TURN_SEAT_ON_SQL } from '@magick-agency/db/utils/seat-status';
 import { PENDING_UID_PREFIX, pendingStubUid, type Queryable } from '../../auth/firebase-identity.js';
 
 /** A seat the pause just turned off, with the uid its person's cached row is keyed by. */
@@ -297,10 +298,7 @@ export class PhoneIdentityRepository {
       [seat.existingId],
     );
     const { rows } = await db.query<MembershipRecord>(
-      `UPDATE memberships SET status = 'active', role = 'agent', paused_at = NULL, resumed_at = now(),
-              phone_invite_id = CASE WHEN status = 'active' THEN phone_invite_id END
-        WHERE id = $1
-        RETURNING *`,
+      `UPDATE memberships SET ${TURN_SEAT_ON_SQL}, role = 'agent' WHERE id = $1 RETURNING *`,
       [seat.existingId],
     );
     return rows[0]!;

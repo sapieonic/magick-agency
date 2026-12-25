@@ -446,6 +446,19 @@ describe('the proof (MN17)', () => {
     expect(await version()).toBe(recorded);
   });
 
+  it('waits for no lock on the person when the sign-in is already on record', async () => {
+    const person = await insertPhonePerson({ provedDaysAgo: 5 });
+    await insertPhoneSeat(person, tenant.id, { invite: false });
+    const token = await decodeTestToken(phoneToken(person.phone_e164));
+    await refreshPhoneSignIn((await userRepository.findById(person.id))!, token);
+    const onRecord = (await userRepository.findById(person.id))!;
+    await withTransaction(async (client) => {
+      await phoneIdentityRepository.lockById(client, person.id);
+      const waited = new Promise((resolve) => { setTimeout(resolve, 1000, 'waited'); });
+      expect(await Promise.race([refreshPhoneSignIn(onRecord, token), waited])).toBe(true);
+    }, { pool: getPool() });
+  });
+
   it('is not recorded, nor the person signed in, when the number was released while they signed in (MN14)', async () => {
     const person = await insertPhonePerson({ provedDaysAgo: 5 });
     await insertPhoneSeat(person, tenant.id, { invite: false });

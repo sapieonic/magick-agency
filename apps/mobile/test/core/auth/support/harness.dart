@@ -172,6 +172,22 @@ Map<String, Object?> sessionJson({
       'access_paused': ?accessPaused,
     };
 
+/// The session of the person signed in with [ravisNumber]. [paused]: `access_paused` as sent, and with
+/// true no organisation.
+Map<String, Object?> phoneSessionJson({String organisation = 'Acme Collections', String? name = 'Ravi K', bool? paused}) => sessionJson(
+      tenants: [if (paused != true) tenantJson('t1', organisation)],
+      memberships: [if (paused != true) membershipJson('t1', accountId: 'a1')],
+      user: phoneUserJson(name: name),
+      accessPaused: paused,
+    );
+
+/// Firebase never answers a request for a fresh token.
+class StalledRefresh extends FakeAuthService {
+  @override
+  Future<String?> idToken({bool forceRefresh = false}) =>
+      forceRefresh ? Completer<String?>().future : super.idToken();
+}
+
 Map<String, Object?> inviteJson({
   String? email = 'meera.k@acmecollect.in',
   String? phoneLast4,
