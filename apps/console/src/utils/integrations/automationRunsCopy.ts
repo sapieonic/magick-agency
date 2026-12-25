@@ -1,4 +1,4 @@
-import type { AgencyActionRunReason, AgencyActionRunStatus, AgencyAutomationRunRow } from '../../types/automation-runs';
+import type { AgencyActionRunReason, AgencyActionRunStatus, AgencyAutomationRunRow, AgencyAutomationRunStatusFilter } from '../../types/automation-runs';
 import type { AgencyAutomationPauseReason, AgencyAutomationTriggerKind } from '@magick-agency/contracts/agency';
 import { formatCheckedAt } from './integrationsCopy';
 
@@ -51,14 +51,29 @@ export const AUTOMATION_RUN_AUTOMATION_STATUS_LABELS: Readonly<Partial<Record<Ag
   delivered: 'Completed',
 };
 
-/** The Status filter's words where one status reads two ways (a message's, an automation's). */
-export const AUTOMATION_RUN_FILTER_LABELS: Readonly<Partial<Record<AgencyActionRunStatus, string>>> = {
-  sent: 'Sent or started',
-  delivered: 'Delivered or completed',
+/** What a status alone does not say of an automation's run (MV184). */
+type AutomationRunShortfall = Exclude<AgencyAutomationRunStatusFilter, AgencyActionRunStatus>;
+
+const SHORTFALL_LABELS: Readonly<Record<AutomationRunShortfall, string>> = {
+  partly_sent: 'Partly sent',
+  not_sent: 'Not sent',
+  waiting: 'Waiting',
 };
 
-/** A run's status in words, by the kind of rule it is (MV62, MV115). */
-export function automationRunStatusLabel(status: AgencyActionRunStatus, actionKind?: AgencyAutomationRunRow['action_kind']): string {
+/**
+ * The one value of the Status filter a run is listed under, which its badge names (MV184): what the
+ * automation came to for the customer where its status does not say it, else its status. So a run
+ * whose messages did not go never reads "Completed", and the badge agrees with the Result beside it.
+ */
+export function automationRunShown(run: Pick<AgencyAutomationRunRow, 'status'> & Partial<Pick<AgencyAutomationRunRow, 'automation'>>): AgencyAutomationRunStatusFilter {
+  const result = run.automation?.result;
+  return result === 'partly_sent' || result === 'not_sent' || result === 'waiting' ? result : run.status;
+}
+
+/** What a run's badge says, by the kind of rule it is (MV62, MV115, MV184). */
+export function automationRunStatusLabel(shown: AgencyAutomationRunStatusFilter, actionKind?: AgencyAutomationRunRow['action_kind']): string {
+  if (Object.hasOwn(SHORTFALL_LABELS, shown)) return SHORTFALL_LABELS[shown as AutomationRunShortfall];
+  const status = shown as AgencyActionRunStatus;
   if (actionKind === 'run_automation') {
     const own = AUTOMATION_RUN_AUTOMATION_STATUS_LABELS[status];
     if (own) return own;
@@ -66,24 +81,45 @@ export function automationRunStatusLabel(status: AgencyActionRunStatus, actionKi
   return AUTOMATION_RUN_STATUS_LABELS[status] ?? status;
 }
 
-/** The chips' order in the Status filter: as a run moves, then the ways it can stop. */
-export const AUTOMATION_RUN_STATUS_ORDER: readonly AgencyActionRunStatus[] = [
-  'pending', 'sending', 'sent', 'delivered', 'read', 'failed', 'skipped', 'cancelled',
+/**
+ * The Status filter's choices, as a run moves, then the ways it can stop: each the badge's word, both
+ * words where a message's and an automation's differ, and what it asks the server for. "Waiting" is
+ * one word for two: waiting for its next try, and an automation at its own wait.
+ */
+export const AUTOMATION_RUN_STATUS_CHOICES: Array<{ value: string; label: string; statuses: readonly AgencyAutomationRunStatusFilter[] }> = [
+  { value: 'pending', label: 'Waiting', statuses: ['pending', 'waiting'] },
+  { value: 'sending', label: 'Sending', statuses: ['sending'] },
+  { value: 'sent', label: 'Sent or started', statuses: ['sent'] },
+  { value: 'delivered', label: 'Delivered or completed', statuses: ['delivered'] },
+  { value: 'read', label: 'Read', statuses: ['read'] },
+  { value: 'partly_sent', label: 'Partly sent', statuses: ['partly_sent'] },
+  { value: 'not_sent', label: 'Not sent', statuses: ['not_sent'] },
+  { value: 'failed', label: 'Failed', statuses: ['failed'] },
+  { value: 'skipped', label: 'Skipped', statuses: ['skipped'] },
+  { value: 'cancelled', label: 'Cancelled', statuses: ['cancelled'] },
 ];
 
-/** How a status chip looks: the word always says it, the tone only adds to it. */
-export type AutomationRunTone = 'neutral' | 'progress' | 'good' | 'bad' | 'muted';
+/** What the chosen values ask the server for. */
+export function statusesOf(chosen: readonly string[]): AgencyAutomationRunStatusFilter[] {
+  return AUTOMATION_RUN_STATUS_CHOICES.flatMap((c) => (chosen.includes(c.value) ? c.statuses : []));
+}
 
-export function automationRunTone(status: AgencyActionRunStatus): AutomationRunTone {
-  switch (status) {
+/** How a status chip looks: the word always says it, the tone only adds to it. `warn`: under way, or not all of it went. */
+export type AutomationRunTone = 'neutral' | 'warn' | 'good' | 'bad' | 'muted';
+
+export function automationRunTone(shown: AgencyAutomationRunStatusFilter): AutomationRunTone {
+  switch (shown) {
     case 'pending':
     case 'sending':
-      return 'progress';
+    case 'waiting':
+    case 'partly_sent':
+      return 'warn';
     case 'sent':
     case 'delivered':
     case 'read':
       return 'good';
     case 'failed':
+    case 'not_sent':
       return 'bad';
     case 'skipped':
     case 'cancelled':
@@ -234,6 +270,9 @@ function reasonWords(reason: string, actionKind: AgencyAutomationRunRow['action_
   return Object.hasOwn(REASON_WORDS, reason) ? REASON_WORDS[reason] : undefined;
 }
 
+/** An automation that failed, said beside the server's line of what it did (MV169). */
+const AUTOMATION_RUN_ENDED_EARLY = 'The MagickVoice automation did not finish.';
+
 /** The statuses a reason line is said on: a run waiting for another try, or one that stopped unsent. */
 const RETRYING: ReadonlySet<AgencyActionRunStatus> = new Set(['pending', 'sending']);
 const UNSENT: ReadonlySet<AgencyActionRunStatus> = new Set(['failed', 'skipped', 'cancelled']);
@@ -289,6 +328,8 @@ function reasonLine(run: ReasonRow): string | null {
     const next = at ? ` It will be tried again at ${formatCheckedAt(at)}.` : ' It will be tried again.';
     return words ? `${words}${next}` : (at ? `Something went wrong.${next}` : AUTOMATION_RUN_UNKNOWN_RETRYING);
   }
+  // Its own line says what was sent and what was not, and why (switched off, a message refused): this only that it ended early.
+  if (run.reason === 'automation_failed' && automationRunResultLine(run) !== null) return AUTOMATION_RUN_ENDED_EARLY;
   // The chip already says Failed, Skipped or Cancelled: the words say why.
   return words ?? AUTOMATION_RUN_UNKNOWN_FINAL;
 }

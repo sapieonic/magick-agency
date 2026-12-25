@@ -15,13 +15,12 @@ import { AutomationRunsTable } from '../../components/agency/automations/Automat
 import { AUTOMATIONS_FLAG } from '../../utils/integrations/automationsFlag';
 import {
   AUTOMATION_RUNS_COPY,
-  AUTOMATION_RUN_FILTER_LABELS,
-  AUTOMATION_RUN_STATUS_LABELS,
-  AUTOMATION_RUN_STATUS_ORDER,
+  AUTOMATION_RUN_STATUS_CHOICES,
+  statusesOf,
 } from '../../utils/integrations/automationRunsCopy';
 import { CampaignWorkspace } from './campaign-detail/CampaignWorkspace';
 import type { AgencyCampaign } from '../../types/agency-campaign';
-import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../types/automation-runs';
+import type { AgencyAutomationRunRow } from '../../types/automation-runs';
 import spine from '../../components/agency/SpineListLayout.module.css';
 
 /** Rows per read. */
@@ -44,7 +43,8 @@ export default function AgencyCampaignAutomationsPage() {
 }
 
 interface Filters {
-  statuses: AgencyActionRunStatus[];
+  /** Values of `AUTOMATION_RUN_STATUS_CHOICES`. */
+  statuses: string[];
   ruleId: string;
 }
 
@@ -78,7 +78,7 @@ function AutomationsSection({ campaignId, campaign }: { campaignId: string; camp
   const seq = useRef(0);
 
   const read = useCallback((active: Filters, after?: string) => getCampaignAutomationRuns(campaignId, {
-    statuses: active.statuses,
+    statuses: statusesOf(active.statuses),
     ...(active.ruleId ? { ruleId: active.ruleId } : {}),
     ...(after ? { cursor: after } : {}),
     limit: AUTOMATION_RUNS_PAGE_SIZE,
@@ -127,7 +127,6 @@ function AutomationsSection({ campaignId, campaign }: { campaignId: string; camp
   }, [cursor, loadingMore, read, filters]);
 
   const ruleOptions = useMemo(() => ruleFilterOptions(campaign, rows), [campaign, rows]);
-  const statusOptions = AUTOMATION_RUN_STATUS_ORDER.map((value) => ({ value, label: AUTOMATION_RUN_FILTER_LABELS[value] ?? AUTOMATION_RUN_STATUS_LABELS[value] }));
   const filtered = filters.statuses.length > 0 || filters.ruleId !== '';
   const activeCount = (filters.statuses.length > 0 ? 1 : 0) + (filters.ruleId ? 1 : 0);
 
@@ -161,13 +160,13 @@ function AutomationsSection({ campaignId, campaign }: { campaignId: string; camp
           <div className={spine.multiSelectRow}>
             <MultiSelectFilter
               label={AUTOMATION_RUNS_COPY.statusFilter}
-              options={statusOptions}
+              options={AUTOMATION_RUN_STATUS_CHOICES}
               selected={filters.statuses}
               onToggle={(value) => setFilters((f) => ({
                 ...f,
-                statuses: f.statuses.includes(value as AgencyActionRunStatus)
+                statuses: f.statuses.includes(value)
                   ? f.statuses.filter((s) => s !== value)
-                  : [...f.statuses, value as AgencyActionRunStatus],
+                  : [...f.statuses, value],
               }))}
               onClear={() => setFilters((f) => ({ ...f, statuses: [] }))}
             />

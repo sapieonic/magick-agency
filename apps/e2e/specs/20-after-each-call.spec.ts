@@ -119,7 +119,7 @@ test('a rule after each call starts a described automation, and the log says wha
   const { delivery } = await sim.finishIntegrationRun(start!.runId!, 'succeeded', { steps: [{ index: 1, status: 'failed', error_code: 'recipient_missing' }] });
   expect(delivery).toMatchObject({ status: 200 });
   const LINE = '1 of 2 sent. Email not sent: no email address for this contact.';
-  await expectRunInLog(sup, world, campaign.id, 'Completed', ['Anil Kumar', LINE], 15_000);
+  await expectRunInLog(sup, world, campaign.id, 'Partly sent', ['Anil Kumar', LINE], 15_000);
 
   await test.step('the call’s own page says the same', async () => {
     const attempt = (start!.body as { data: { attempt_id: string } }).data.attempt_id;
@@ -198,7 +198,7 @@ test('a rule from before is saved as it was, beside a new one with a column stil
 
   const sup = await newUserPage(world.supervisor);
   const editor = await addRule(sup, world, campaign.id, FOLLOW_UP.name);
-  const warning = 'Choose the column that holds the customer’s email. Until you do, the email in step 2 is not sent.';
+  const warning = 'Choose the column that holds the customer’s email. Until you do, the email “Your dues” is not sent.';
   await expect(editor.getByText(warning).first()).toBeVisible();
   await expect(editor.getByText('Needs attention', { exact: true })).toBeVisible();
   await expect(editor.getByText('Ready to run', { exact: true })).toHaveCount(0);

@@ -1,6 +1,6 @@
 import { API_BASE } from '../config';
 import { apiFetch } from './client';
-import type { AgencyActionRunStatus, AgencyAutomationRunsPage } from '../types/automation-runs';
+import type { AgencyAutomationRunStatusFilter, AgencyAutomationRunsPage } from '../types/automation-runs';
 import type { AgencyCampaignAutomationChecksResponse } from '../types/integrations';
 
 /**
@@ -13,7 +13,7 @@ import type { AgencyCampaignAutomationChecksResponse } from '../types/integratio
  */
 export interface AutomationRunsOptions {
   /** One or more statuses; none is every status. Sent repeated, as the spine lists send theirs. */
-  statuses?: readonly AgencyActionRunStatus[];
+  statuses?: readonly AgencyAutomationRunStatusFilter[];
   ruleId?: string;
   /** One call's runs (the attempt's Call page). */
   attemptId?: string;

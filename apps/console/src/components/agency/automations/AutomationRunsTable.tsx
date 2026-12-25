@@ -1,7 +1,8 @@
 import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
-import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../../types/automation-runs';
+import type { AgencyAutomationRunRow } from '../../../types/automation-runs';
 import {
   AUTOMATION_RUNS_COPY,
+  automationRunShown,
   automationRunStatusLabel,
   automationRunTriggerLine,
   automationActionLine,
@@ -17,22 +18,31 @@ import spine from '../SpineListLayout.module.css';
 import styles from './AutomationRunsTable.module.css';
 
 const TONE_COLOR: Readonly<Record<AutomationRunTone, string>> = {
-  progress: 'var(--warning)',
+  warn: 'var(--warning)',
   good: 'var(--success)',
   bad: 'var(--danger)',
   muted: 'var(--text-muted)',
   neutral: 'var(--text-secondary)',
 };
 
+/** The badge's icon for a word of the page's own. */
+const ICON_OF: Readonly<Record<string, string>> = { partly_sent: 'partially_failed', not_sent: 'failed', waiting: 'pending' };
+
 /**
- * A run's status as web-ui's badge: the word says it (Waiting, Sent, Failed, ...), its icon and
- * its tone only add to it, so it is never told by colour alone. No hover line: the word is the
- * page's own, and the badge's generic lines are about calls.
+ * A run's status as web-ui's badge: the word says it (Waiting, Sent, Partly sent, Failed, ...), its
+ * icon and its tone only add to it, so it is never told by colour alone. No hover line: the word is
+ * the page's own, and the badge's generic lines are about calls.
  */
-export function AutomationRunStatusChip({ status, actionKind }: { status: AgencyActionRunStatus; actionKind?: AgencyAutomationRunRow['action_kind'] }) {
+export function AutomationRunStatusChip({ run }: { run: AgencyAutomationRunRow }) {
+  const shown = automationRunShown(run);
   return (
-    <span data-testid="automation-run-status" data-status={status}>
-      <StatusBadge label={automationRunStatusLabel(status, actionKind)} status={status} color={TONE_COLOR[automationRunTone(status)]} tooltip="" />
+    <span data-testid="automation-run-status" data-status={shown}>
+      <StatusBadge
+        label={automationRunStatusLabel(shown, run.action_kind)}
+        status={ICON_OF[shown] ?? shown}
+        color={TONE_COLOR[automationRunTone(shown)]}
+        tooltip=""
+      />
     </span>
   );
 }
@@ -77,7 +87,7 @@ export function AutomationRunsTable({
                 <td className={styles.when}>
                   <time dateTime={run.created_at}>{formatRunWhen(run.created_at)}</time>
                 </td>
-                <td><AutomationRunStatusChip status={run.status} actionKind={run.action_kind} /></td>
+                <td><AutomationRunStatusChip run={run} /></td>
                 <td>
                   <span className={styles.primary}>{automationRuleLabel(run)}</span>
                   <span className={styles.secondary} data-testid="automation-run-trigger">{automationRunTriggerLine(run)}</span>

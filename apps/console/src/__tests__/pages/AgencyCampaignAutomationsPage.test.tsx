@@ -197,7 +197,7 @@ describe('the Automations tab', () => {
     const rows = screen.getAllByTestId('automation-run-row');
     expect(rows.map((row) => within(row).getByTestId('automation-run-status').textContent)).toEqual(['Failed', 'Cancelled']);
     expect(rows.map((row) => within(row).getByTestId('automation-run-line').textContent)).toEqual(['WhatsApp sent.', 'WhatsApp sent.']);
-    expect(rows[0]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation failed.');
+    expect(rows[0]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation did not finish.');
     expect(rows[1]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation was cancelled on MagickVoice.');
     expect(rows.map((row) => within(row).getByTestId('automation-run-detail').textContent)).toEqual([
       'Details: The MagickVoice automation failed (step_error)',
@@ -212,6 +212,30 @@ describe('the Automations tab', () => {
     const chips = screen.getAllByTestId('automation-run-status');
     expect(chips.map((c) => c.textContent)).toEqual(['Waiting', 'Sending', 'Sent', 'Delivered', 'Read', 'Failed', 'Skipped', 'Cancelled']);
     for (const chip of chips) expect(chip.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  });
+
+  it('the badge says what the automation came to, as the Result beside it does, and the filter lists by the badge (MV184)', async () => {
+    const auto = (result: 'partly_sent' | 'not_sent' | 'waiting' | 'sent', line: string) => ({
+      action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line, result, waiting_until: null },
+    });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto('not_sent', 'Email not sent: no email address for this contact.'), status: 'delivered' }),
+        run({ id: 'a-2', ...auto('partly_sent', '1 of 2 sent.'), status: 'delivered' }),
+        run({ id: 'a-3', ...auto('waiting', 'Waiting until 26 Dec, 3:00 PM.'), status: 'sent' }),
+        run({ id: 'a-4', ...auto('sent', 'WhatsApp sent.'), status: 'delivered' }),
+      ],
+      next_cursor: null, limit: 50,
+    });
+    await renderPage();
+    const chips = screen.getAllByTestId('automation-run-status');
+    expect(chips.map((c) => c.textContent)).toEqual(['Not sent', 'Partly sent', 'Waiting', 'Completed']);
+    for (const chip of chips) expect(chip.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Status/ }));
+    for (const [choice, statuses] of [['Not sent', ['not_sent']], ['Waiting', ['pending', 'waiting', 'not_sent']]] as const) {
+      await act(async () => { fireEvent.click(screen.getByLabelText(choice)); });
+      expect(lastCall()[1]).toMatchObject({ statuses });
+    }
   });
 
   it('a table with a caption and column headers', async () => {
