@@ -738,6 +738,8 @@ describe('any call that finishes (MV160)', () => {
         expect(ruleFires({ ...spoke, conditions: [spoke.conditions![0]!] }, finished(call)), outcome).toBe(true);
         // An outcome a person saved on it counts: somebody said how it ended.
         expect(ruleFires(spoke, finished({ ...call, disposition_code: 'will_pay' })), outcome).toBe(true);
+        // The automatic close is nobody's word.
+        expect(ruleFires({ ...spoke, conditions: [spoke.conditions![1]!] }, finished({ ...call, disposition_code: 'no_disposition' })), outcome).toBe(false);
       }
     });
 
