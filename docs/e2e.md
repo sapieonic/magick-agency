@@ -23,12 +23,13 @@ On GitHub, run the **E2E (golden)** workflow (`.github/workflows/e2e.yml`) from 
 `gh workflow run e2e.yml --ref <branch> -f grep="..."`. The HTML report, the traces and videos of
 failed specs and the server log are uploaded as an artifact; the run's summary has the counts.
 
-A full run takes about 4 minutes (timed 2026-11-30 with specs 17 and 18: the specs about 3¼,
-of which about 45 s is `16-whatsapp-after-outcome` waiting for the status check's first look, §2;
-17 and 18 together about 30 s, since their runs move on signed events, not looks).
-`19-predictive` adds about 2 to 3 minutes (timed 2026-12-07: 2.1 minutes alone with
-`--grep predictive`, of which its floor of random customers about 1; 3.3 minutes inside a whole
-run, which took 8.5 minutes with the UI builds on a machine shared with other work). Ports:
+A full run takes about 17 minutes (timed 2026-12-25: 151 tests in 16.5 minutes, UI builds and
+all, on a 4-core machine shared with other work for part of it). The longest: `22-inbound` about 2
+minutes, since its queue really waits; `19-predictive` about 1¾; `16-whatsapp-after-outcome` (it
+waits for the status check's first look, §2) and `25-station` about 1 each. While working on one
+area, run its spec alone (§5). A test marked as an expected failure (`test.fail`) names a product
+bug: it counts as passed while the bug is there, and fails the run once it is fixed, to be unmarked.
+Ports:
 server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 `E2E_<NAME>_PORT`), on the project's Postgres (5436, database `magick_agency_e2e`) and Redis
 (6383, db 15). The dev stack (3021, 5175, 5176) can stay up beside it.
