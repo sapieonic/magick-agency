@@ -126,7 +126,7 @@ test('a tampered or wrongly signed event is refused, and a replayed one changes 
   expect(await runsOf(supervisorApi, campaignId)).toEqual([done]);
 
   const sup = await newUserPage(world.supervisor);
-  await expectRunInLog(sup, world, campaignId, 'Completed', ['Deepa Nair', 'MagickVoice automation auto_follow'], 15_000);
+  await expectRunInLog(sup, world, campaignId, 'Completed', ['Deepa Nair', 'MagickVoice automation'], 15_000);
   expect((await sim.integrationDeliveries()).filter((d) => d.keyPrefix === prefix).map((d) => [d.kind, d.status]))
     .toEqual([['body', 401], ['wrong_secret', 401], ['signed', 200], ['replay', 200]]);
   expect(await sim.integrationRunStarts(prefix)).toHaveLength(1);

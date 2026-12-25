@@ -180,7 +180,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
         ))}
         {action.automation_id !== '' && !listed ? (
           <option value={action.automation_id}>
-            {current ? current.name : action.automation_id}{notFound ? ' (not found in MagickVoice)' : ''}
+            {current ? `${current.name}${notFound ? ' (not found in MagickVoice)' : ''}` : notFound ? 'Automation not found in MagickVoice' : 'MagickVoice automation'}
           </option>
         ) : null}
       </select>

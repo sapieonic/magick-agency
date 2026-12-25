@@ -136,7 +136,7 @@ describe('"Then run automation": who sees it (MV93, MV94)', () => {
     await act(async () => {});
     expect(screen.getAllByTestId('automation-gate-not-linked')[0]!.textContent).toContain('start an automation');
     expect(screen.queryByRole('button', { name: /Then run automation/ })).toBeNull();
-    expect(screen.getByTestId('button-whatsapp-0').textContent).toContain('Then starts the MagickVoice automation ‘auto_1’. It is kept as it is.');
+    expect(screen.getByTestId('button-whatsapp-0').textContent).toContain('Then starts a MagickVoice automation. It is kept as it is.');
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
 
@@ -213,6 +213,8 @@ describe('the picker (MV140, MV141)', () => {
     rowEdit(0);
     await act(async () => {});
     expect(screen.getByTestId('rule-automation-missing-0').textContent).toContain('MagickVoice no longer lists this automation');
+    expect(picker().value).toBe('auto_gone');
+    expect(picker().selectedOptions[0]!.textContent).toBe('Automation not found in MagickVoice');
     // The whole list was read and does not have it: reading it alone could say no more.
     expect(mocks.getIntegrationAutomation).not.toHaveBeenCalled();
     cleanup();

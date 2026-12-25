@@ -334,7 +334,7 @@ describe('who sees it, and the keyboard', () => {
   it('a reader who cannot edit sees each rule in words', () => {
     render(<AfterEachCallSummaries rules={[stored({ enabled: false })]} dispositions={[]} />);
     expect(screen.getByTestId('after-each-call-read-only').textContent)
-      .toBe('After each callFollow up (switched off)When any call finishes: run ‘auto_1’. Once per contact in this campaign.');
+      .toBe('After each callFollow up (switched off)When any call finishes: run a MagickVoice automation. Once per contact in this campaign.');
   });
 
   it('focus: a condition added, the next one on Remove, and Add after the rule is removed', async () => {

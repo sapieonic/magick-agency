@@ -107,7 +107,8 @@ describe('the Automations tab', () => {
     expect(within(waiting).queryByTestId('automation-run-detail')).toBeNull();
     expect(campaignRun.textContent).toContain('The campaign');
     expect(campaignRun.textContent).toContain('When the campaign is completed');
-    expect(campaignRun.textContent).toContain('MagickVoice automation auto_1');
+    expect(within(campaignRun).getByRole('cell', { name: 'MagickVoice automation' })).not.toBeNull();
+    expect(campaignRun.textContent).not.toContain('auto_1');
     expect(campaignRun.textContent).toContain('A value the message needs was missing for this customer.');
     expect(within(campaignRun).getByTestId('automation-run-status').textContent).toBe('Skipped');
   });
@@ -133,7 +134,8 @@ describe('the Automations tab', () => {
     const rows = screen.getAllByTestId('automation-run-row');
     const status = (i: number) => within(rows[i]!).getByTestId('automation-run-status').textContent;
     expect([0, 1, 2, 3, 4, 5].map(status)).toEqual(['Started', 'Completed', 'Failed', 'Cancelled', 'Started', 'Completed']);
-    expect(rows[0]!.textContent).toContain('MagickVoice automation auto_7');
+    expect(within(rows[0]!).getByRole('cell', { name: 'MagickVoice automation' })).not.toBeNull();
+    expect(screen.getByRole('table').textContent).not.toContain('auto_7');
     expect(rows[2]!.textContent).toContain('The MagickVoice automation failed.');
     expect(within(rows[2]!).getByTestId('automation-run-detail').textContent).toBe('Details: The MagickVoice automation failed (step_error)');
     expect(rows[3]!.textContent).toContain('The MagickVoice automation was cancelled on MagickVoice.');

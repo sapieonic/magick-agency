@@ -136,7 +136,7 @@ describe('an account template’s Automations section', () => {
     expect(screen.getByTestId('automation-gate-not-linked')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Then run automation/ })).toBeNull();
-    expect(screen.getByTestId('template-whatsapp-voicemail').textContent).toContain('Then starts the MagickVoice automation ‘auto_1’. It is kept as it is.');
+    expect(screen.getByTestId('template-whatsapp-voicemail').textContent).toContain('Then starts a MagickVoice automation. It is kept as it is.');
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
 

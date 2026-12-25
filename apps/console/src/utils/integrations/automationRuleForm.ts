@@ -857,13 +857,13 @@ export const UNSELECTABLE_SHORT: Readonly<Record<AgencyIntegrationAutomationUnse
 /**
  * What a rule does, in one line, for a button's summary: "Then sends WhatsApp ‘payment_thanks’",
  * "Then starts the MagickVoice automation ‘Thank payers’" (its name where the list was read,
- * `automationName`, else its id).
+ * `automationName`; else "a MagickVoice automation", since its id says nothing to a person).
  */
 export function ruleSummary(rule: AgencyAutomationRule, automationName?: (id: string) => string | null): string {
   if (rule.action.kind === 'run_automation') {
     const id = rule.action.automation_id;
-    const label = id ? (automationName?.(id) ?? id) : '';
-    const what = id ? `the MagickVoice automation ‘${label}’` : 'a MagickVoice automation (not set up yet)';
+    const name = id ? (automationName?.(id) ?? null) : null;
+    const what = name !== null ? `the MagickVoice automation ‘${name}’` : `a MagickVoice automation${id ? '' : ' (not set up yet)'}`;
     return rule.enabled ? `Then starts ${what}.` : `Would start ${what}, but it is switched off.`;
   }
   const a = whatsappAction(rule);
@@ -882,6 +882,7 @@ export function finishedRuleSentence(
 ): string {
   const { automation_id: id } = automationAction(rule);
   const only = conditionsWords(rule.conditions, dispositions);
-  const what = id ? `run ‘${automationName?.(id) ?? id}’` : 'run an automation (not picked yet)';
+  const name = id ? (automationName?.(id) ?? null) : null;
+  const what = name !== null ? `run ‘${name}’` : id ? 'run a MagickVoice automation' : 'run an automation (not picked yet)';
   return `When any call finishes${only ? `, if ${only}` : ''}: ${what}. ${frequencyWords(rule.frequency)}.`;
 }

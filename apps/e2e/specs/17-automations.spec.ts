@@ -130,7 +130,7 @@ test('an outcome rule starts a MagickVoice automation, and its signed finish mar
       outcome: 'connected', disposition_code: 'interested',
     },
   });
-  await expectRunInLog(sup, world, campaign.id, 'Started', ['Anil Kumar', `MagickVoice automation ${THANKS.id}`]);
+  await expectRunInLog(sup, world, campaign.id, 'Started', ['Anil Kumar', 'MagickVoice automation']);
 
   // MagickVoice finishes the run and posts its signed automation_run.finished to the receiver.
   const { delivery } = await sim.finishIntegrationRun(start!.runId!, 'succeeded');
@@ -183,7 +183,7 @@ test('pausing a campaign starts its own automation with the reason', async ({ wo
     variables: { reason: 'supervisor', campaign: name },
     data: expect.objectContaining({ campaign_id: campaign.id, campaign_name: name, trigger: 'campaign.paused', transition: 'paused', pause_reason: 'supervisor' }),
   });
-  await expectRunInLog(sup, world, campaign.id, 'Started', ['When the campaign is paused: paused by a supervisor', 'MagickVoice automation auto_paused']);
+  await expectRunInLog(sup, world, campaign.id, 'Started', ['When the campaign is paused: paused by a supervisor', 'MagickVoice automation']);
 
   const { delivery } = await sim.finishIntegrationRun(start!.runId!, 'failed', { error: { code: 'engine_error', message: 'The team lead has no number.' } });
   expect(delivery).toMatchObject({ status: 200 });

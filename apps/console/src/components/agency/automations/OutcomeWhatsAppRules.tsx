@@ -87,7 +87,7 @@ export function OutcomeWhatsAppRules({
       <div className={styles.block} data-testid={testId}>
         {/* A campaign's own changes say their gate once, in their own list (`CampaignAutomationRules`). */}
         {gateLine ? <GateLine gate={ctx.gate} /> : null}
-        {/* No link, so no list of automations to name them by: each by its id. */}
+        {/* No link, so no list of automations to name them by. */}
         {mine.map(({ rule }) => (
           <p key={rule.id} className={styles.note}>{ruleSummary(rule)} It is kept as it is.</p>
         ))}
@@ -222,7 +222,7 @@ export function OtherAutomationRules({ rules, dispositions, onRulesChange, live,
       <p className={styles.note}>These rules were set up outside this screen. They cannot be changed here, and are kept as they are when you save.</p>
       <ul className={styles.others}>
         {others.map(({ rule, index }) => {
-          const words = automationRuleWords(rule, dispositions);
+          const words = automationRuleWords(rule, dispositions, ctx.automationName);
           const at = ruleAt(index);
           const said = Object.entries(messages).filter(([path]) => isRulePath(path, index));
           const errorId = `${at}-errors`;

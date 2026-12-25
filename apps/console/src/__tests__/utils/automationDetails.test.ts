@@ -98,6 +98,8 @@ describe('an "After each call" rule (MV176)', () => {
     };
     expect(finishedRuleSentence(rule, BUTTONS, () => 'Dues follow-up'))
       .toBe('When any call finishes, if Outcome is ‘Will pay’ and Try number is at least 2: run ‘Dues follow-up’. Once per contact in this campaign.');
+    // With no name known, never the id.
+    expect(finishedRuleSentence(rule, BUTTONS, () => null)).toContain(': run a MagickVoice automation. ');
     expect(finishedRuleSentence({ ...fresh(), frequency: undefined }, BUTTONS))
       .toBe('When any call finishes: run an automation (not picked yet). Every call.');
   });

@@ -650,7 +650,7 @@ describe('campaign settings — the rule editor', () => {
     openAgentsAdvanced();
     const block = within(tabPanel('agents')).getByTestId('campaign-automations-read-only');
     expect(block.textContent).toContain('Tell the team');
-    expect(block.textContent).toContain('When this campaign is paused: Then starts the MagickVoice automation ‘auto_1’.');
+    expect(block.textContent).toContain('When this campaign is paused: Then starts a MagickVoice automation.');
     expect(within(block).queryByRole('combobox')).toBeNull();
     expect(within(block).queryByRole('button')).toBeNull();
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
