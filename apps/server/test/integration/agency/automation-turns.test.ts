@@ -10,7 +10,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
-const { NEVER_SENT_STEP_CODES } = await import('../../../src/db/repositories/agency/automation-steps-sql.js');
+const { INTEGRATION_AUTOMATION_STEP_ERROR_CODES } = await import('../../../src/agency/integrations/integration-transport.js');
 const { dncRepository } = await import('../../../src/dnc/dnc.repository.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type Frequency = AgencyAutomationRule['frequency'];
@@ -229,7 +229,8 @@ describe('a turn given back (MV163)', () => {
   });
 
   it.each<readonly [string, string]>([
-    ...NEVER_SENT_STEP_CODES.map((code) => [`its one message not sent, ${code}`, finishedWith([step('failed', code)])] as const),
+    // Every code MagickVoice has but the two that do not say the message never left.
+    ...INTEGRATION_AUTOMATION_STEP_ERROR_CODES.filter((code) => code !== 'delivery_failed' && code !== 'step_failed').map((code) => [`its one message not sent, ${code}`, finishedWith([step('failed', code)])] as const),
     ['two messages, neither sent', finishedWith([step('failed', 'recipient_missing'), step('failed', 'connection_inactive')])],
     ['one not sent, the other branch not taken', finishedWith([step('failed', 'unfilled_blank'), step('skipped')])],
     ['no step applied', finishedWith([step('skipped'), step('skipped', null, 'webhook')])],

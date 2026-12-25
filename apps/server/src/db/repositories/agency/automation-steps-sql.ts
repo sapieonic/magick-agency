@@ -40,7 +40,6 @@ const SKIPPED = '@.kind == "send" && @.status == "skipped"';
  * wait, or one cancelled before any message.
  */
 export const automationResultSql = (alias: string): string => `CASE
-    WHEN ${alias}action_kind <> 'run_automation' THEN NULL
     WHEN ${alias}status = 'sent' THEN CASE WHEN ${alias}waiting_until > now() THEN ${word('waiting')} END
     WHEN ${alias}status NOT IN ('delivered', 'read', 'failed', 'cancelled') THEN NULL
     WHEN ${anyStep(alias, SENT)} THEN CASE
