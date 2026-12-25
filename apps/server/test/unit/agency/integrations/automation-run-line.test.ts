@@ -200,6 +200,8 @@ describe('the run log\'s line (MV169)', () => {
     expect(done()).toBe('Nothing was sent: no step applied to this call.');
     expect(line({ steps: [step({ status: 'skipped' })], aboutCall: false })).toBe('Nothing was sent: no step applied.');
     expect(line({ steps: null })).toBe('Completed in MagickVoice. It did not say what was sent.');
+    // Kept apart as they come: no list is not an empty one.
+    expect([storedSteps(undefined), storedSteps(null), storedSteps([])]).toEqual([null, null, []]);
     // A step of a kind, or a status, this build does not know is never said to be sent, nor "nothing".
     expect(done(step({ kind: 'voice_call' }))).toBe('Completed in MagickVoice. It did not say what was sent.');
     expect(done(step({ status: 'handed_over' }))).toBe('Completed in MagickVoice. It did not say what was sent.');

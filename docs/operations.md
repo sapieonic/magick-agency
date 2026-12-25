@@ -1285,6 +1285,14 @@ no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (d
 To turn it off: Off for the tenant or account. The links stay as they are (their keys sealed);
 Disconnect, still offered, erases a key.
 
+### The server and the console go together
+
+The Agency server goes out before the console, or together with it, and the two are rolled back
+together. The console sends `automation_name` on every rule that starts an automation, and a server
+from before that field refuses it: saving a campaign with such a rule answers 400, "Unrecognized
+key(s) in object: 'automation_name'". An older console on a newer server works; it
+reads a run that is "Not confirmed" (MV184) as "Completed", its line still saying so.
+
 ### Rolling back past 2026-12-24
 
 What a server from before the "After each call" rules (MV160–MV175, MV184) does on a database the

@@ -180,20 +180,23 @@ export interface AgencyAutomationRunWhatsapp {
  *  - `not_sent`: it finished and no message reached the customer: each failed, or every step was skipped.
  *  - `waiting`: it is at a wait (`waiting_until`).
  *  - `failed`: the run failed (its `status`) and no message is known to be sent.
+ *  - `not_confirmed`: it finished, no message is known to be sent, and nobody can say whether a message
+ *    went or a web address was called (its `line` says "we could not confirm"). It wins over `not_sent`
+ *    when another message is known not to have gone.
  *
- * Null when that is not known, as when the only messages that failed are ones nobody can say were sent or
- * not (its `line` says "we could not confirm whether it was sent").
+ * Null when MagickVoice did not say, or the steps say nothing of the customer. A client reads a value it
+ * does not know as the run's own `status`.
  */
-export const AGENCY_AUTOMATION_RUN_RESULTS = ['sent', 'partly_sent', 'not_sent', 'waiting', 'failed'] as const;
+export const AGENCY_AUTOMATION_RUN_RESULTS = ['sent', 'partly_sent', 'not_sent', 'not_confirmed', 'waiting', 'failed'] as const;
 export type AgencyAutomationRunResult = (typeof AGENCY_AUTOMATION_RUN_RESULTS)[number];
 
 /**
  * What the `status` query takes (MV184): a run's own status, or a result its status does not show. Every
- * run is listed under exactly one: a run whose result is `partly_sent`, `not_sent` or `waiting` under
- * that alone, every other under its status.
+ * run is listed under exactly one: a run whose result is `partly_sent`, `not_sent`, `not_confirmed` or
+ * `waiting` under that alone, every other under its status.
  */
 export const AGENCY_AUTOMATION_RUN_STATUS_FILTERS = [
-  ...AGENCY_ACTION_RUN_STATUSES, 'partly_sent', 'not_sent', 'waiting',
+  ...AGENCY_ACTION_RUN_STATUSES, 'partly_sent', 'not_sent', 'not_confirmed', 'waiting',
 ] as const satisfies ReadonlyArray<AgencyActionRunStatus | AgencyAutomationRunResult>;
 export type AgencyAutomationRunStatusFilter = (typeof AGENCY_AUTOMATION_RUN_STATUS_FILTERS)[number];
 

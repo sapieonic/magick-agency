@@ -386,18 +386,29 @@ describe('the row (MV58, MV60)', () => {
       ['one of two', 'delivered', [SENT, NO_EMAIL], 'partly_sent', /^1 of 2 sent\. Email not sent/],
       ['one sent, the other undelivered later', 'delivered', [SENT, step('failed', 'delivery_failed')], 'partly_sent', /Email not delivered/],
       ['none', 'delivered', [NO_EMAIL], 'not_sent', /^Email not sent: no email address/],
-      ['one nobody can confirm', 'delivered', [step('failed', 'step_failed')], null, /^Email: we could not confirm whether it was sent\.$/],
-      ['one under a code not known', 'delivered', [step('failed', 'a_new_code')], null, /^Email: we could not confirm/],
-      ['one failed with no code', 'delivered', [step('failed')], null, /^Email: we could not confirm/],
-      ['one not sent, one nobody can confirm', 'delivered', [NO_EMAIL, step('failed', 'step_failed', 'send', 'whatsapp')], null, /WhatsApp: we could not confirm/],
+      ['one nobody can confirm', 'delivered', [step('failed', 'step_failed')], 'not_confirmed', /^Email: we could not confirm whether it was sent\.$/],
+      ['one under a code not known', 'delivered', [step('failed', 'a_new_code')], 'not_confirmed', /^Email: we could not confirm/],
+      ['one failed with no code', 'delivered', [step('failed')], 'not_confirmed', /^Email: we could not confirm/],
+      ['one not sent, one nobody can confirm', 'delivered', [NO_EMAIL, step('failed', 'step_failed', 'send', 'whatsapp')], 'not_confirmed', /WhatsApp: we could not confirm/],
       ['one sent, one nobody can confirm', 'delivered', [SENT, step('failed', 'step_failed')], 'partly_sent', /^WhatsApp sent\. Email: we could not confirm/],
       ['broke with one nobody can confirm', 'failed', [step('failed', 'step_failed')], 'failed', /^Email: we could not confirm/],
+      ['one undelivered, one nobody can confirm', 'delivered', [step('failed', 'delivery_failed'), step('failed', 'step_failed', 'send', 'whatsapp')], 'not_confirmed', /WhatsApp: we could not confirm/],
+      ['one nobody can confirm, the other branch not taken', 'delivered', [step('failed', 'step_failed'), SKIP], 'not_confirmed', /^Email: we could not confirm/],
+      ['cancelled after one nobody can confirm', 'cancelled', [step('failed', 'step_failed'), SKIP], null, /^Email: we could not confirm/],
+      ['a web address nobody can confirm, no message', 'delivered', [web('failed')], 'not_confirmed', /^Web address: we could not confirm the call\.$/],
+      ['one web address called, one nobody can confirm', 'delivered', [web('sent'), web('failed')], 'not_confirmed', /^Web address called\. Web address: we could not confirm/],
+      ['the message did not apply, a web address nobody can confirm', 'delivered', [SKIP, web('failed')], 'not_confirmed', /^Web address: we could not confirm/],
+      ['the message failed, a web address nobody can confirm', 'delivered', [NO_EMAIL, web('failed')], 'not_confirmed', /^Email not sent.*Web address: we could not confirm/],
+      ['the message sent, a web address nobody can confirm', 'delivered', [SENT, web('failed')], 'sent', /^WhatsApp sent\. Web address: we could not confirm/],
+      ['one of two messages, a web address nobody can confirm', 'delivered', [SENT, NO_EMAIL, web('failed')], 'partly_sent', /^1 of 2 sent/],
+      ['broke at a web address nobody can confirm', 'failed', [web('failed')], 'failed', /^Web address: we could not confirm/],
       ['handed over, not delivered', 'delivered', [step('failed', 'delivery_failed')], 'not_sent', /^Email not delivered/],
       ['no step applied', 'delivered', [SKIP, web('skipped')], 'not_sent', /^Nothing was sent/],
       ['the message failed, a web address called', 'delivered', [NO_EMAIL, web('sent')], 'not_sent', /^Email not sent.*Web address called\.$/],
       ['the message did not apply, a web address called', 'delivered', [SKIP, web('sent')], null, /^Web address called\.$/],
       ['no message at all', 'delivered', [web('sent')], null, /^Web address called\.$/],
-      ['no message, none applied', 'delivered', [web('skipped')], null, /^Nothing was sent/],
+      ['no message, none applied', 'delivered', [web('skipped')], null, /^Nothing was sent: no step applied to this call\.$/],
+      ['a list with no step in it', 'delivered', [], null, /^Nothing was sent: no step applied to this call\.$/],
       ['nothing said (an older MagickVoice)', 'delivered', null, null, /did not say what was sent/],
       ['a message left, then it broke', 'failed', [SENT, SKIP], 'partly_sent', /^WhatsApp sent\.$/],
       ['every message left, then a web address failed', 'failed', [SENT, web('failed')], 'sent', /^WhatsApp sent\. Web address: we could not confirm the call\.$/],
@@ -420,7 +431,7 @@ describe('the row (MV58, MV60)', () => {
       expect({ name, result: row.automation!.result, status: row.status }).toEqual({ name, result, status });
       if (line) expect(row.automation!.line, name).toMatch(line);
       else expect(row.automation!.line, name).toBeNull();
-      listedUnder.set(id, result === 'partly_sent' || result === 'not_sent' || result === 'waiting' ? result : status);
+      listedUnder.set(id, result !== null && ['partly_sent', 'not_sent', 'not_confirmed', 'waiting'].includes(result) ? result : status);
     }
     // A WhatsApp rule's run has no result: its own status lists it.
     listedUnder.set(await insertRun({ status: 'delivered' }), 'delivered');

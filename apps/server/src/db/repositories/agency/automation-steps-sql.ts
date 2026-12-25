@@ -37,8 +37,8 @@ export const automationDidNothingSql = (alias: string): string =>
      AND jsonb_array_length(${alias}steps) BETWEEN 1 AND ${STEPS_KEPT - 1}
      AND NOT ${anyStep(alias, `!(@.status == "skipped" || (${NEVER_SENT}))`)}, false)`;
 
-/** Nobody can say whether it was sent: the line says "we could not confirm" (`automationRunLine`). */
-const UNCONFIRMED = `@.kind == "send" && @.status == "failed" && !(${[...NEVER_SENT_STEP_CODES, 'delivery_failed'].map((c) => `@.error_code == "${c}"`).join(' || ')})`;
+/** Nobody can say whether the message went, or the web address was called: the line says "we could not confirm". */
+const UNCONFIRMED = `@.status == "failed" && (@.kind == "webhook" || @.kind == "send" && !(${[...NEVER_SENT_STEP_CODES, 'delivery_failed'].map((c) => `@.error_code == "${c}"`).join(' || ')}))`;
 const SENT = '@.kind == "send" && @.status == "sent"';
 const FAILED = '@.kind == "send" && @.status == "failed"';
 const SKIPPED = '@.kind == "send" && @.status == "skipped"';
@@ -46,8 +46,8 @@ const SKIPPED = '@.kind == "send" && @.status == "skipped"';
 /**
  * What a `run_automation` run came to for the customer (MV184), an {@link AgencyAutomationRunResult} or
  * NULL when the steps do not say: an older MagickVoice, no message step, a run still going and at no
- * wait, one cancelled before any message, or one that finished with no message known to be sent and one
- * nobody can confirm.
+ * wait, or one cancelled before any message. What nobody can confirm is never counted as not sent: with
+ * no message known to be sent the run is `not_confirmed`, whatever became of the others.
  */
 export const automationResultSql = (alias: string): string => `CASE
     WHEN ${alias}status = 'sent' THEN CASE WHEN ${alias}waiting_until > now() THEN ${word('waiting')} END
@@ -57,7 +57,7 @@ export const automationResultSql = (alias: string): string => `CASE
       ELSE ${word('sent')} END
     WHEN ${alias}status = 'failed' THEN ${word('failed')}
     WHEN ${alias}status = 'cancelled' THEN NULL
-    WHEN ${anyStep(alias, UNCONFIRMED)} THEN NULL
+    WHEN ${anyStep(alias, UNCONFIRMED)} THEN ${word('not_confirmed')}
     WHEN ${anyStep(alias, FAILED)} THEN ${word('not_sent')}
     WHEN ${anyStep(alias, SKIPPED)} AND NOT ${anyStep(alias, '@.status != "skipped"')} THEN ${word('not_sent')}
   END`;
@@ -67,7 +67,7 @@ export const automationResultSql = (alias: string): string => `CASE
  * stored status already says, else the stored status.
  */
 export const automationListedAsSql = (alias: string): string =>
-  `CASE WHEN ${automationResultSql(alias)} IN (${word('partly_sent')}, ${word('not_sent')}, ${word('waiting')})
+  `CASE WHEN ${automationResultSql(alias)} IN (${word('partly_sent')}, ${word('not_sent')}, ${word('not_confirmed')}, ${word('waiting')})
      THEN ${automationResultSql(alias)} ELSE ${alias}status END`;
 
 /** A result as an SQL literal, checked against the contract's list. */
