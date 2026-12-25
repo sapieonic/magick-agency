@@ -316,9 +316,31 @@ and without them each upload is refused as "could not be read as audio", which f
 | `29-listening-and-help` | Need help answered and taken back; a supervisor's typed message; a supervisor listens, stops, and the listening history says so; listening ends with the call |
 | `30-carriers` | (Plivo and Twilio) a power campaign on the tenant's own account; (VoiceLink, Plivo, Twilio) the carrier refusing dials, and calls going on once it recovers |
 | `31-assignment-and-connection` | each agent given only their own customers, from their own caller ID; every call must belong to a campaign; the station's connection dropped in the middle of a call |
-@@SHARDB@@
+| `40-super-admin-tenants` | members added, given another role, revoked and put out of the console; the last owner; a second account; an account's recording, analysis, call length and call capacity; the dialling limits; Users and the tenant search. Expected failure: a saved legacy total shows only after a reload |
+| `41-super-admin-numbers-and-credentials` | a number added, refused twice, assigned and taken away; a tenant's carrier account refused with a wrong secret, saved, disabled (its campaign pauses), enabled, rotated and revoked |
+| `42-super-admin-flags-usage-audit` | a flag off for one tenant and given back; risky and unknown flags; usage counts a call and its talk time; the audit log; a new super-admin's two-step sign-in, and their removal |
+| `43-tenant-hold` | a hold pauses campaigns, tells supervisors and agents, and is lifted; every change refused 423 while reading, exporting and pausing work; the call in progress finished and filed |
+| `44-security-and-data` | sign out of all devices, one's own and another's; a sign-in older than 30 days; the super-admin sign-in's one answer and its lock; upload limits; the retention period; erasing a number; one organisation reading nothing of another's |
+| `45-customer-history` | a history filtered, exported and erased; erasing waits for the call in progress; a number that is none, one never called, whose search it is |
+| `46-reports-performance` | Team performance, Compare agents, Analytics and Insights agree on what the agents did; what the reports refuse |
+| `47-report-exports` | the account report as PDF and workbook, mailed and downloaded; an agent review and a campaign report; a scheduled report made, run, paused and deleted; what is refused, and to whom |
+| `48-coaching` | a call read for talking style, shown on its page and in Coaching, and a plan; analysis off |
+| `49-flags-off` | each supervisor feature on, then off: its entry, its page and its API; live listening, automations and the dialler off |
+| `50-vendor-failures` | mail, storage, the identity provider and MagickVoice down: what is said, what is kept, and working again after |
+| `51-settings` | the theme; the report-ready mail off for one person; calls settings; a call summary setup; who sees Phone numbers |
 
-@@NOTCOVERED@@
+**Not covered**, and why:
+
+- the mobile app (`apps/mobile`): its own suites cover it; so ringing an agent's phone for an
+  inbound call is not covered either;
+- the answering-machine check (no carrier declares it yet), and the predictive brake's day and
+  burst rules (each needs 50 calls answered in the day first: the floor harness drives them with a
+  clock of its own, docs/predictive.md §11);
+- predictive dialling on Twilio, and inbound calls on VoiceLink (it has none);
+- what only time brings: a retention sweep deleting old rows, a scheduled report's own day, a
+  summary retried after a vendor's rate limit, the automations' events sweep;
+- the real carriers' and vendors' own behaviour: the simulator answers as the server's test mocks
+  do. Twilio's staging check (`twilio.md` TW30) still stands.
 
 ## 5. Adding a spec
 

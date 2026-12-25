@@ -169,7 +169,8 @@ test('a forged ring changes nothing', async ({ world, supervisorApi }) => {
 
   const phone = phoneWithPersona('01');
   const forged = await fetch(`${urls.server}/api/v1/webhooks/plivo/inbound-answer/${carrier.credentialId}?token=made-up`, {
-    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-plivo-signature-v3': 'bWFkZS11cA==', 'x-plivo-signature-v3-nonce': 'made-up' },
     body: new URLSearchParams({ From: `91${phone}`, To: line.number.slice(1), CallUUID: 'e2e-forged', Direction: 'inbound', CallStatus: 'ringing' }),
   });
   const answer = await forged.text();
