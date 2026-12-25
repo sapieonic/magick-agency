@@ -720,6 +720,41 @@ describe('any call that finishes (MV160)', () => {
     expect(ruleFires({ ...any, conditions: [{ fact: 'talk_seconds', op: 'gte', value: 100 }] }, finished())).toBe(false);
   });
 
+  describe('only when somebody spoke to the customer: what a new rule starts with (MV175)', () => {
+    const spoke = { ...any, conditions: [{ fact: 'outcome_code', op: 'in', value: ['will_pay', 'callback'] }, { fact: 'talk_seconds', op: 'gte', value: 1 }] } as AgencyAutomationRule;
+
+    it('a conversation with one of the outcomes fires; the others, the automatic close and an unanswered call do not', () => {
+      expect(ruleFires(spoke, finished())).toBe(true);
+      expect(ruleFires(spoke, finished({ disposition_code: 'no_one_spoke' }))).toBe(false);
+      expect(ruleFires(spoke, finished({ disposition_code: 'no_disposition' }))).toBe(false);
+      for (const outcome of UNANSWERED) expect(ruleFires(spoke, finished({ outcome, disposition_code: null, talk_seconds: 0 })), outcome).toBe(false);
+    });
+
+    it('nor an unanswered call given one of the outcomes automatically, whatever seconds it was stored with', () => {
+      for (const outcome of UNANSWERED) {
+        const call = { outcome, disposition_code: null, auto_disposition_code: 'callback', talk_seconds: 12 };
+        expect(ruleFires(spoke, finished(call)), outcome).toBe(false);
+        // The talk time is what holds it: the outcome alone names the button.
+        expect(ruleFires({ ...spoke, conditions: [spoke.conditions![0]!] }, finished(call)), outcome).toBe(true);
+        // An outcome a person saved on it counts: somebody said how it ended.
+        expect(ruleFires(spoke, finished({ ...call, disposition_code: 'will_pay' })), outcome).toBe(true);
+      }
+    });
+
+    it('nor a call whose talk time is not known', () => {
+      for (const talk_seconds of [null, undefined, Number.NaN]) {
+        expect(ruleFires(spoke, finished({ talk_seconds: talk_seconds as never })), String(talk_seconds)).toBe(false);
+      }
+    });
+
+    it('the older triggers read the stored seconds, as their saved rules always did; the detail sent is never changed', () => {
+      const old = rule({ trigger: { kind: 'call.unanswered', outcomes: ['abandoned'] }, conditions: [{ fact: 'talk_seconds', op: 'gte', value: 1 }] });
+      const call = { outcome: 'abandoned', disposition_code: null, talk_seconds: 12 };
+      expect(ruleFires(old, unanswered(call))).toBe(true);
+      expect(factValue('talk_seconds', finished(call))).toBe('12');
+    });
+  });
+
   it('the gate opens for any outcome a call can finish with, and not for one it cannot', () => {
     expect(rulesMayFire([any], { code: 'will_pay' })).toBe(true);
     expect(rulesMayFire([any], { code: null, outcome: 'busy' })).toBe(true);

@@ -337,6 +337,17 @@ export function conditionHolds(
 }
 
 /**
+ * A finished call as a `call.finished` rule's conditions read it (MV175): a call that ended with an
+ * unanswered outcome, and on which nobody saved one, has no talk time. Its stored seconds count from the
+ * customer's pick-up, so a call abandoned with no agent free, or answered by a machine, has some though
+ * nobody talked. The older triggers read the stored seconds, as their saved rules always did.
+ */
+function asFinishedCall(call: AutomationCallFacts): AutomationCallFacts {
+  const saved = call.disposition_code !== null && call.disposition_code !== AGENCY_AUTOMATION_NO_DISPOSITION_CODE;
+  return !saved && call.outcome !== null && UNANSWERED.has(call.outcome) ? { ...call, talk_seconds: 0 } : call;
+}
+
+/**
  * Whether `rule` fires for `event` (MV22–MV25): it is on, its trigger is the event's kind (a
  * `call.dispositioned` rule naming the call's code, a `call.unanswered` rule its outcome, a
  * `call.finished` rule any call: the event itself is made only of a finished one,
@@ -351,7 +362,7 @@ export function ruleFires(rule: AgencyAutomationRule, event: AutomationEvent): b
   if (!Array.isArray(conditions)) return false;
   if (!('call' in event)) return conditions.length === 0;
 
-  const { call } = event;
+  const call = event.kind === 'call.finished' ? asFinishedCall(event.call) : event.call;
   if (!Array.isArray(rule.call_types) || !rule.call_types.includes(call.call_type)) return false;
   if (event.kind === 'call.dispositioned') {
     const codes = trigger['codes'];
