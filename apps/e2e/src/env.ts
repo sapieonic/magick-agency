@@ -185,8 +185,13 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     GEMINI_API_KEY: 'e2e-gemini-key',
     GOOGLE_GEMINI_BASE_URL: `${sim}/gemini`,
     // A spec's calls last seconds: transcribed from 2 s of talk and analysed from 3 (10 and 30 by default).
+    DIALER_ANALYSIS_ENABLED: 'true',
     DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS: '2',
     DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '3',
+    // The simulated recording is whole at once; a real carrier's is given 15 s. One try a job, so a failure shows at once.
+    DIALER_ANALYSIS_SETTLE_SECONDS: '1',
+    DIALER_ANALYSIS_POLL_INTERVAL_MS: '1000',
+    DIALER_ANALYSIS_MAX_ATTEMPTS: '1',
 
     // MagickVoice through the real fetch transport, against the simulator's v1 API (`src/sim/integrations.ts`,
     // docs/integrations.md §3); http is allowed for a loopback base URL.
