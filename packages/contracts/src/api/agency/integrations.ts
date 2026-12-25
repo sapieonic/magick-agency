@@ -464,11 +464,23 @@ export interface AgencyAutomationSummaryInput {
   steps: number[];
 }
 
+/** One message an automation sends, as {@link AgencyAutomationSummary}'s `messages` names it. */
+export interface AgencyAutomationSummaryMessage {
+  step: number;
+  name: string;
+}
+
 /** What an automation does, whether it can run now, and what it needs (MV167). */
 export interface AgencyAutomationSummary {
   state: AgencyAutomationSummaryState;
   lines: AgencyAutomationSummaryLine[];
   problems: AgencyAutomationSummaryProblem[];
+  /**
+   * Each message by its step (0-based, as an input's `steps` names it) and how a sentence names it (MV167):
+   * "the email “payment_promise”", "the WhatsApp message from Sales phone", no two alike. Never a step's
+   * number: MagickVoice's builder counts its steps another way. Absent from an older server.
+   */
+  messages?: AgencyAutomationSummaryMessage[];
   /** Null when MagickVoice does not list them (an older one): the editor then shows the sample's names. */
   inputs: AgencyAutomationSummaryInput[] | null;
 }

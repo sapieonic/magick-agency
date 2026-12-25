@@ -239,11 +239,26 @@ export function lateLookAt(steps: ReadonlyArray<{ status: string }> | null | und
 /** A MagickVoice error code as a run's line may carry it: its own closed-looking shape only. */
 const ERROR_CODE = /^[a-z0-9_.-]{1,64}$/i;
 
+/** MagickVoice's codes for a run it ended because somebody switched its automation off or deleted it while the run was going: the run's line, and why its messages were not sent. */
+const AUTOMATION_STOPPED = {
+  automation_paused: { detail: 'The MagickVoice automation was switched off before this run finished', why: 'the automation was switched off in MagickVoice' },
+  automation_deleted: { detail: 'The MagickVoice automation was deleted before this run finished', why: 'the automation was deleted in MagickVoice' },
+} as const;
+
+const isStoppedCode = (code: string | null): code is keyof typeof AUTOMATION_STOPPED => code !== null && Object.hasOwn(AUTOMATION_STOPPED, code);
+
+/** Why a failed run's messages still to come were not sent (MV169), told by its stored `detail`; null when the automation itself broke. */
+export function automationStoppedWords(reason: string | null, detail: string | null): string | null {
+  if (reason !== 'automation_failed') return null;
+  return Object.values(AUTOMATION_STOPPED).find((s) => s.detail === detail)?.why ?? null;
+}
+
 /**
  * What a finished MagickVoice automation run does to its `run_automation` run (MV116), by its final
  * status and error code (its `automation_run.finished`, a look, or a start answered already
  * finished): `succeeded` is the run's `delivered` (the console's "Completed", MV115); `failed` is
- * `failed` (`automation_failed`, the error's code in the server's line, never its message);
+ * `failed` (`automation_failed`, the error's code in the server's line, never its message;
+ * words of its own when the automation was switched off or deleted meanwhile, MV169);
  * `cancelled` is `cancelled`: `automation_event_not_accepted` or `automation_conditions_not_met`
  * when MagickVoice's code says the automation chose to do nothing (MV149), else `automation_cancelled`.
  */
@@ -263,7 +278,8 @@ export function automationRunOutcomeOf(status: 'succeeded' | 'failed' | 'cancell
     default:
       return {
         status: 'failed', reason: 'automation_failed',
-        detail: `The MagickVoice automation failed${errorCode && ERROR_CODE.test(errorCode) ? ` (${errorCode})` : ''}`,
+        detail: isStoppedCode(errorCode) ? AUTOMATION_STOPPED[errorCode].detail
+          : `The MagickVoice automation failed${errorCode && ERROR_CODE.test(errorCode) ? ` (${errorCode})` : ''}`,
       };
   }
 }

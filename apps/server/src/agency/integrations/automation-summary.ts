@@ -19,12 +19,13 @@ import type {
   AgencyAutomationSummary,
   AgencyAutomationSummaryInput,
   AgencyAutomationSummaryLine,
+  AgencyAutomationSummaryMessage,
   AgencyAutomationSummaryProblem,
   AgencyAutomationSummaryState,
   AgencyCampaignAutomationCheck,
 } from '@magick-agency/contracts/api/agency/integrations';
 import { automationInputDrift, driftProblems } from '@magick-agency/domain/automation-inputs';
-import { capital, channelWordsFor, detailWords, plainName, type ChannelWords } from './automation-channel-words.js';
+import { capital, channelWordsFor, plainName, type ChannelWords } from './automation-channel-words.js';
 import type { IntegrationAutomation, IntegrationAutomationProblem, IntegrationAutomationStep } from './integration-transport.js';
 
 type Words = (channel: string | null) => ChannelWords;
@@ -90,19 +91,57 @@ export function automationLines(steps: readonly IntegrationAutomationStep[]): Ag
   return lines;
 }
 
+const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+
+/**
+ * How a sentence names each message (MV167), by its step: an email by its template, any other message by
+ * its sender ("the email “payment_promise”", "the WhatsApp message from Sales phone"). Two that would be
+ * named alike have both said ("the email “reminder” from dues@example.com"); two still alike, or one with
+ * nothing to name it among others of its channel, go by their order ("the second WhatsApp message"). Never
+ * a step's number: MagickVoice's builder counts its steps another way (a wait is none).
+ */
+export function messageNames(steps: readonly IntegrationAutomationStep[]): AgencyAutomationSummaryMessage[] {
+  const words = wordsOf(steps);
+  const messages = steps.filter((s) => s.kind === 'send').map((step) => {
+    const { one } = words(step.channel);
+    const template = plainName(step.template?.name);
+    const sender = plainName(step.connection?.name);
+    const by = template === null ? '' : ` ${quoted(template)}`;
+    const from = sender === null ? '' : ` from ${sender}`;
+    return { step: step.index, one, short: (step.channel === 'email' ? by || from : from || by), long: `${by}${from}` };
+  });
+  const shared = (key: 'short' | 'long', m: (typeof messages)[number]): boolean => messages.some((o) => o !== m && o.one === m.one && o[key] === m[key]);
+  return messages.map((m) => {
+    const alone = messages.every((o) => o === m || o.one !== m.one);
+    const said = !shared('short', m) ? m.short : !shared('long', m) ? m.long : '';
+    if (alone || said !== '') return { step: m.step, name: `the ${m.one}${said}` };
+    const n = messages.filter((o) => o.one === m.one).indexOf(m);
+    return { step: m.step, name: `the ${ORDINALS[n] ?? `${n + 1}th`} ${m.one}` };
+  });
+}
+
 const wordsOf = (steps: readonly IntegrationAutomationStep[]): Words => channelWordsFor(steps.filter((s) => s.kind === 'send').map((s) => s.channel));
 
-function problemText(problem: IntegrationAutomationProblem, step: IntegrationAutomationStep | undefined, words: Words): string {
-  const n = problem.step + 1;
+/** A step that sends no message, as a problem names it: "a step that calls a web address". */
+function otherStepWords(step: IntegrationAutomationStep | undefined): string {
+  switch (step?.kind) {
+    case 'webhook': return 'a step that calls a web address';
+    case 'wait': return 'a step that waits';
+    case 'branch': return 'a step that chooses what happens next';
+    default: return 'one of its steps';
+  }
+}
+
+function problemText(problem: IntegrationAutomationProblem, step: IntegrationAutomationStep | undefined, words: Words, name: string): string {
   const sender = capital(plainName(step?.connection?.name) ?? 'its sender');
   const named = plainName(step?.template?.name);
-  const template = named === null ? `The template of step ${n}` : `The template ${quoted(named)}`;
+  const template = named === null ? `The template of ${name}` : `The template ${quoted(named)}`;
   switch (problem.code) {
     case 'connection_inactive':
       return step?.channel === 'whatsapp_personal'
         ? `${sender} is logged out. Link it again in MagickVoice.`
         : `${sender} is not working. Check it in MagickVoice.`;
-    case 'connection_missing': return `The sender of step ${n} is no longer available. Choose another in MagickVoice.`;
+    case 'connection_missing': return `The sender of ${name} is no longer available. Choose another in MagickVoice.`;
     case 'template_missing': return `${template} was not found in MagickVoice.`;
     case 'template_not_approved': return `${template} is not approved yet.`;
     case 'capability_disabled': {
@@ -113,12 +152,12 @@ function problemText(problem: IntegrationAutomationProblem, step: IntegrationAut
       const blank = plainName(problem.blank);
       return `${template} has a blank${blank === null ? '' : `, ${blank},`} with no value. Fix the step in MagickVoice.`;
     }
-    default: return `Step ${n} has a problem. Check it in MagickVoice.`;
+    default: return `${capital(name)} has a problem. Check it in MagickVoice.`;
   }
 }
 
 /** Which message stops and which still go; `stopped` every step with a problem. Empty for a step that sends nothing. */
-function problemEffect(problem: IntegrationAutomationProblem, steps: readonly IntegrationAutomationStep[], stopped: ReadonlySet<number>, words: Words): string {
+function problemEffect(problem: IntegrationAutomationProblem, steps: readonly IntegrationAutomationStep[], stopped: ReadonlySet<number>, name: string): string {
   const step = steps.find((s) => s.index === problem.step);
   if (step?.kind !== 'send') return '';
   const others = steps.filter((s) => s.kind === 'send' && s.index !== step.index);
@@ -126,7 +165,7 @@ function problemEffect(problem: IntegrationAutomationProblem, steps: readonly In
     : others.some((s) => !stopped.has(s.index)) ? ' The other messages still go.'
     // Every other message is stopped too: its own problem says so.
     : '';
-  return `Until then the ${words(step.channel).one} in step ${problem.step + 1} is not sent.${rest}`;
+  return `Until then ${name} is not sent.${rest}`;
 }
 
 /** The problems MagickVoice lists, in words. */
@@ -135,10 +174,12 @@ export function automationProblems(
 ): AgencyAutomationSummaryProblem[] {
   const words = wordsOf(steps);
   const stopped = new Set(problems.map((p) => p.step));
-  return problems.map((p) => ({
-    text: problemText(p, steps.find((s) => s.index === p.step), words),
-    effect: problemEffect(p, steps, stopped, words),
-  }));
+  const names = new Map(messageNames(steps).map((m) => [m.step, m.name]));
+  return problems.map((p) => {
+    const step = steps.find((s) => s.index === p.step);
+    const name = names.get(p.step) ?? otherStepWords(step);
+    return { text: problemText(p, step, words, name), effect: problemEffect(p, steps, stopped, name) };
+  });
 }
 
 /** MagickVoice says it is not ready and names nothing this build can read. */
@@ -170,7 +211,7 @@ export function summarizeAutomation(automation: IntegrationAutomation): AgencyAu
   const steps = automation.steps ?? [];
   const listed = automationProblems(automation.problems ?? [], steps);
   const problems = automation.ready === false && listed.length === 0 ? [UNSAID_PROBLEM] : listed;
-  return { state: stateOf(automation, problems), lines: automationLines(steps), problems, inputs: summaryInputs(automation) };
+  return { state: stateOf(automation, problems), lines: automationLines(steps), problems, messages: messageNames(steps), inputs: summaryInputs(automation) };
 }
 
 /**

@@ -11,7 +11,8 @@
  */
 import type { AgencyActionRunStatus } from '@magick-agency/contracts/agency';
 import { formatDayMonthTime } from '@magick-agency/domain/automation-values';
-import { capital, channelWordsFor, detailWords, plainName, type ChannelWords } from './automation-channel-words.js';
+import { automationStoppedWords } from './action-run-status.js';
+import { blankWords, capital, channelWordsFor, plainName, type ChannelWords } from './automation-channel-words.js';
 import type { IntegrationAutomationRunStep } from './integration-transport.js';
 
 /** One step as `agency_action_runs.steps` keeps it: only what the line reads. */
@@ -78,7 +79,7 @@ function whyNotSent(step: StoredRunStep, n: number): string {
     case 'recipient_invalid': return `the contact’s ${reachedBy} is not valid`;
     case 'connection_inactive': return step.channel === 'whatsapp_personal' ? `${sender} is logged out` : `${sender} is not working`;
     case 'connection_missing': return 'the sender is no longer available';
-    case 'unfilled_blank': return step.blank === null ? 'one of its details has no value' : `no value for ${detailWords(step.blank)}`;
+    case 'unfilled_blank': return step.blank === null ? 'one of its details has no value' : `no value for ${blankWords(step.blank, step.template_name)}`;
     case 'insufficient_credits': return 'not enough MagickVoice credits';
     case 'template_missing': return 'the template was not found';
     case 'template_not_approved': return 'the template is not approved yet';
@@ -108,10 +109,27 @@ export function automationRunLine(run: RunLineFacts, now: Date): string | null {
         ? `Nothing was sent: no step applied${run.aboutCall ? ' to this call' : ''}.`
         : 'Completed in MagickVoice. It did not say what was sent.');
     // Ended early: what it did before then, beside the reason.
-    case 'failed':
+    case 'failed': return [stepsLine(run, now), stoppedLine(run)].filter((l) => l !== null).join(' ') || null;
     case 'cancelled': return stepsLine(run, now);
     default: return null;
   }
+}
+
+/**
+ * A run ended because its automation was switched off or deleted while it waited (MV169): what was still
+ * to come was not sent, and why. MagickVoice reports a message it never reached as `skipped`, the same as
+ * one on a branch not taken, so one alone is named and several are not counted.
+ */
+function stoppedLine(run: RunLineFacts): string | null {
+  const why = automationStoppedWords(run.reason, run.detail);
+  if (why === null) return null;
+  const messages = (run.steps ?? []).filter(isMessage);
+  const left = messages.filter((s) => s.status === 'skipped');
+  if (left.length === 0) return `${capital(why)} before it finished.`;
+  const words = channelWordsFor(messages.map((s) => s.channel));
+  const who = left.length === 1 ? capital(words(left[0]!.channel).name)
+    : left.length === messages.length ? 'Its messages' : 'Its other messages';
+  return `${who} ${left.length === 1 ? '' : 'were '}not sent: ${why}.`;
 }
 
 const isMessage = (s: StoredRunStep): boolean => s.kind === 'send';

@@ -5,6 +5,7 @@ import {
   automationLines,
   checkRule,
   forwardsAll,
+  messageNames,
   summarizeAutomation,
   waitWords,
 } from '../../../../src/agency/integrations/automation-summary.js';
@@ -35,6 +36,7 @@ describe('what it does (MV167)', () => {
         { text: 'Sends email “Policy details” from hello@example.com', depth: 0 },
       ],
       problems: [],
+      messages: [{ step: 0, name: 'the WhatsApp message from Sales phone' }, { step: 2, name: 'the email “Policy details”' }],
       inputs: [
         { name: 'customer_number', label: 'Customer’s number', fill: 'auto', fact: 'customer_number', steps: [0] },
         { name: 'customer_email', label: 'Customer’s email', fill: 'column', steps: [2] },
@@ -130,14 +132,14 @@ describe('what it does (MV167)', () => {
 });
 
 describe('its problems (MV167)', () => {
-  const WA = 'Until then the WhatsApp message in step 1 is not sent. The other messages still go.';
-  const MAIL = 'Until then the email in step 3 is not sent. The other messages still go.';
+  const WA = 'Until then the WhatsApp message from Sales phone is not sent. The other messages still go.';
+  const MAIL = 'Until then the email “Policy details” is not sent. The other messages still go.';
   const CASES: Record<(typeof INTEGRATION_AUTOMATION_PROBLEM_CODES)[number], Array<[IntegrationAutomationProblem, string, string]>> = {
     connection_inactive: [
       [{ step: 0, code: 'connection_inactive' }, 'Sales phone is logged out. Link it again in MagickVoice.', WA],
       [{ step: 2, code: 'connection_inactive' }, 'Acme mail is not working. Check it in MagickVoice.', MAIL],
     ],
-    connection_missing: [[{ step: 0, code: 'connection_missing' }, 'The sender of step 1 is no longer available. Choose another in MagickVoice.', WA]],
+    connection_missing: [[{ step: 0, code: 'connection_missing' }, 'The sender of the WhatsApp message from Sales phone is no longer available. Choose another in MagickVoice.', WA]],
     template_missing: [[{ step: 2, code: 'template_missing' }, 'The template “Policy details” was not found in MagickVoice.', MAIL]],
     template_not_approved: [[{ step: 2, code: 'template_not_approved' }, 'The template “Policy details” is not approved yet.', MAIL]],
     capability_disabled: [
@@ -152,8 +154,8 @@ describe('its problems (MV167)', () => {
   });
 
   it('a code or a step this build cannot place gets the general words, and never "ready"', () => {
-    expect(withProblems({ step: 2, code: 'quota_hold' })).toEqual([{ text: 'Step 3 has a problem. Check it in MagickVoice.', effect: MAIL }]);
-    expect(withProblems({ step: 8, code: 'quota_hold' })).toEqual([{ text: 'Step 9 has a problem. Check it in MagickVoice.', effect: '' }]);
+    expect(withProblems({ step: 2, code: 'quota_hold' })).toEqual([{ text: 'The email “Policy details” has a problem. Check it in MagickVoice.', effect: MAIL }]);
+    expect(withProblems({ step: 8, code: 'quota_hold' })).toEqual([{ text: 'One of its steps has a problem. Check it in MagickVoice.', effect: '' }]);
     // A problem beside ready: true, and not ready with none named: both need attention.
     expect(summarizeAutomation(described({ ready: true, problems: [{ step: 0, code: 'x' }] })).state).toBe('needs_attention');
     expect(summarizeAutomation(described({ ready: false, problems: [] }))).toMatchObject({
@@ -161,23 +163,74 @@ describe('its problems (MV167)', () => {
     });
   });
 
-  it('names missing: "its sender", "the template of step n"', () => {
-    const steps = [step(0, { connection: null }), step(1, { channel: 'email', template: null })];
+  it('names missing: "its sender", "the template of the email"', () => {
+    const steps = [step(0, { connection: null }), step(1, { channel: 'email', template: null, connection: null })];
     const s = summarizeAutomation(described({ steps, ready: false, problems: [{ step: 0, code: 'connection_inactive' }, { step: 1, code: 'template_missing' }] }));
-    expect(s.problems.map((p) => p.text)).toEqual(['Its sender is logged out. Link it again in MagickVoice.', 'The template of step 2 was not found in MagickVoice.']);
+    expect(s.problems.map((p) => p.text)).toEqual(['Its sender is logged out. Link it again in MagickVoice.', 'The template of the email was not found in MagickVoice.']);
   });
 
   it('the effect: nothing else affected with one message; never "the others still go" when they are stopped too', () => {
     expect(summarizeAutomation(described({ steps: [step(0)], ready: false, problems: [{ step: 0, code: 'connection_inactive' }] })).problems[0]!.effect)
-      .toBe('Until then the WhatsApp message in step 1 is not sent. Nothing else is affected.');
+      .toBe('Until then the WhatsApp message from Sales phone is not sent. Nothing else is affected.');
     expect(withProblems({ step: 0, code: 'connection_inactive' }, { step: 2, code: 'template_missing' }).map((p) => p.effect))
-      .toEqual(['Until then the WhatsApp message in step 1 is not sent.', 'Until then the email in step 3 is not sent.']);
+      .toEqual(['Until then the WhatsApp message from Sales phone is not sent.', 'Until then the email “Policy details” is not sent.']);
   });
 });
 
+describe('how a message is named: never by a step\'s number (MV167)', () => {
+  const from = (name: string) => ({ connection: { id: name, name, address: null, status: 'active' as const } });
+  const by = (name: string) => ({ template: { name, status: 'active' } });
+  const mail = (i: number, sender: string, template: string | null) => step(i, { channel: 'email', ...from(sender), ...(template === null ? { template: null } : by(template)) });
+  const names = (...steps: ReturnType<typeof step>[]) => messageNames(steps).map((m) => m.name);
+
+  it('an email by its template, a WhatsApp message by its sender, each by its own step; a wait, a branch and a web address are none', () => {
+    expect(messageNames([
+      step(0, from('Sales phone')), step(1, { kind: 'wait' }), step(2, { kind: 'webhook' }), step(3, { kind: 'branch' }), mail(4, 'Acme mail', 'payment_promise'),
+    ])).toEqual([{ step: 0, name: 'the WhatsApp message from Sales phone' }, { step: 4, name: 'the email “payment_promise”' }]);
+  });
+
+  it('two that would be named alike: sender and template together, else first and second', () => {
+    // Another sender, another template.
+    expect(names(step(0, from('Sales phone')), step(1, from('Dues phone')))).toEqual(['the WhatsApp message from Sales phone', 'the WhatsApp message from Dues phone']);
+    // One template from two senders.
+    expect(names(mail(0, 'Acme mail', 'reminder'), mail(1, 'Dues mail', 'reminder'))).toEqual(['the email “reminder” from Acme mail', 'the email “reminder” from Dues mail']);
+    // One sender, two templates.
+    expect(names(step(0, { ...from('Sales phone'), ...by('offer') }), step(1, { ...from('Sales phone'), ...by('thanks') })))
+      .toEqual(['the WhatsApp message “offer” from Sales phone', 'the WhatsApp message “thanks” from Sales phone']);
+    // All the same; the third is told apart by its sender alone.
+    expect(names(step(0, from('Sales phone')), step(1, { kind: 'wait' }), step(2, from('Sales phone')), step(3, from('Dues phone'))))
+      .toEqual(['the first WhatsApp message', 'the second WhatsApp message', 'the WhatsApp message from Dues phone']);
+    expect(names(mail(0, 'Acme mail', 'reminder'), mail(1, 'Acme mail', 'reminder'))).toEqual(['the first email', 'the second email']);
+  });
+
+  it('nothing to name it: the kind alone, or its place among its kind; twelve alike are twelve names', () => {
+    expect(names(step(0, { connection: null }), mail(1, 'Acme mail', null))).toEqual(['the WhatsApp message', 'the email from Acme mail']);
+    expect(names(step(0, { connection: null }), step(1, from('Sales phone')))).toEqual(['the first WhatsApp message', 'the WhatsApp message from Sales phone']);
+    const many = names(...Array.from({ length: 12 }, (_, i) => step(i, from('Sales phone'))));
+    expect(new Set(many).size).toBe(12);
+    expect(many.slice(9)).toEqual(['the tenth WhatsApp message', 'the 11th WhatsApp message', 'the 12th WhatsApp message']);
+  });
+
+  it('every problem on every step: no words carry a step\'s number', () => {
+    const steps = [step(0, from('Sales phone')), step(1, { kind: 'wait' }), step(2, { kind: 'webhook' }), step(3, { kind: 'branch' }),
+      step(4, { depth: 1, arm: { id: 'a', label: 'Paid' }, ...from('Sales phone') }), mail(5, 'Acme mail', null), step(6, { kind: 'later' })];
+    for (const code of [...INTEGRATION_AUTOMATION_PROBLEM_CODES, 'quota_hold']) {
+      const { problems } = summarizeAutomation(described({ steps, ready: false, problems: [0, 1, 2, 3, 4, 5, 6, 9].map((n) => ({ step: n, code, blank: 'policy_no' })) }));
+      for (const p of problems) expect(`${p.text} ${p.effect}`, code).not.toMatch(/step \d|\bstep of|\d/i);
+    }
+    const said = (n: number) => withStepProblem(steps, n);
+    expect([1, 2, 3, 6].map(said)).toEqual(['A step that waits', 'A step that calls a web address', 'A step that chooses what happens next', 'One of its steps']
+      .map((w) => ({ text: `${w} has a problem. Check it in MagickVoice.`, effect: '' })));
+  });
+});
+
+/** The one problem an unknown code gives on step `n` of `steps`. */
+const withStepProblem = (steps: ReturnType<typeof step>[], n: number) =>
+  summarizeAutomation(described({ steps, ready: false, problems: [{ step: n, code: 'quota_hold' }] })).problems[0];
+
 describe('its state (MV167)', () => {
   it('an older MagickVoice, which says nothing: not_described, no details, never ready', () => {
-    expect(summarizeAutomation(fakeAutomation())).toEqual({ state: 'not_described', lines: [], problems: [], inputs: null });
+    expect(summarizeAutomation(fakeAutomation())).toEqual({ state: 'not_described', lines: [], problems: [], messages: [], inputs: null });
     // Steps, but nothing on whether it can run.
     expect(summarizeAutomation(described({ ready: undefined })).state).toBe('not_described');
   });

@@ -47,7 +47,20 @@ export function plainName(name: string | null | undefined): string | null {
 
 export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-/** What people call the detail `name` (MV166): the standard one's label, else the name as MagickVoice sent it. */
-export function detailWords(name: string): string {
-  return AGENCY_AUTOMATION_STANDARD_DETAILS.find((d) => d.name === name)?.label ?? plainName(name) ?? 'one of its details';
+/**
+ * What people call the detail a message had no value for (MV169): the standard one's label; a numbered
+ * blank of the message's own template as "blank 2 of the template “payment_reminder”", whether
+ * MagickVoice names it by its place ("2") or by the detail it made for it ("payment_reminder_2"); else
+ * the name as MagickVoice sent it.
+ */
+export function blankWords(name: string, template: string | null): string {
+  const standard = AGENCY_AUTOMATION_STANDARD_DETAILS.find((d) => d.name === name)?.label;
+  if (standard !== undefined) return standard;
+  const of = template === null ? '' : ` of the template “${template}”`;
+  if (/^\d+$/.test(name)) return `blank ${name}${of}`;
+  const [, made, part, number] = /^(.+?)(_header)?_(\d+)$/.exec(name) ?? [];
+  // The detail MagickVoice's editor makes for a numbered blank: the template's name as a variable's, then the number.
+  const base = template?.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+  if (base && (made === base || made === `template_${base}`)) return `blank ${number}${part ? ' (header)' : ''}${of}`;
+  return plainName(name) ?? 'one of its details';
 }

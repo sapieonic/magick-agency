@@ -222,6 +222,21 @@ describe('a run that finished with nothing sent (MV163)', () => {
     await w.call();
     expect(await last()).toMatchObject({ status: 'skipped', reason: 'already_ran_for_contact' });
   });
+
+  it('switched off in MagickVoice while it waited: the log says why the email was not sent, and the turn is used, since the WhatsApp message went', async () => {
+    const f = fake();
+    const w = await world([rule({ frequency: ONCE })]);
+    await w.call();
+    await tick(f);
+    f.reportSteps((await last()).external_id, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], '2099-01-01T00:00:00.000Z');
+    await finish(f, 'failed', { code: 'automation_paused', message: 'MagickVoice text' });
+    expect(await wire()).toMatchObject({
+      status: 'failed', detail: 'The MagickVoice automation was switched off before this run finished',
+      automation: { result: 'partly_sent', line: 'WhatsApp sent. Email not sent: the automation was switched off in MagickVoice.' },
+    });
+    await w.call();
+    expect(await last()).toMatchObject({ status: 'skipped', reason: 'already_ran_for_contact' });
+  });
 });
 
 describe('only when somebody spoke to the customer: what a new rule starts with (MV175)', () => {

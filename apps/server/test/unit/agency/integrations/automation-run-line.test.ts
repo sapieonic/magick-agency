@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { automationRunLine, storedSteps, type RunLineFacts, type StoredRunStep } from '../../../../src/agency/integrations/automation-run-line.js';
+import { automationRunOutcomeOf } from '../../../../src/agency/integrations/action-run-status.js';
 import { INTEGRATION_AUTOMATION_STEP_ERROR_CODES } from '../../../../src/agency/integrations/integration-transport.js';
 
 /** What a started automation did, as the run log says it (docs/integrations.md MV169). */
@@ -14,6 +15,56 @@ const line = (over: Partial<RunLineFacts>) => automationRunLine(
   { status: 'delivered', reason: null, detail: null, steps: null, waitingUntil: null, timezone: 'Asia/Kolkata', aboutCall: true, ...over }, NOW);
 const done = (...steps: StoredRunStep[]) => line({ steps });
 const failed = (error_code: string | null, over: Partial<StoredRunStep> = {}) => step({ status: 'failed', error_code, ...over });
+
+describe('a run ended because its automation was switched off while it waited (MV169)', () => {
+  const stopped = (code: string, ...steps: StoredRunStep[]) => {
+    const { status, reason, detail } = automationRunOutcomeOf('failed', code);
+    return line({ status, reason, detail, steps });
+  };
+  const left = email({ status: 'skipped' });
+
+  it('its message was not sent, and why, in plain words beside what did go', () => {
+    expect(stopped('automation_paused', step(), left)).toBe('WhatsApp sent. Email not sent: the automation was switched off in MagickVoice.');
+    expect(stopped('automation_paused', left)).toBe('Email not sent: the automation was switched off in MagickVoice.');
+    expect(stopped('automation_deleted', step(), left)).toBe('WhatsApp sent. Email not sent: the automation was deleted in MagickVoice.');
+  });
+
+  it('several left, some or all; none left; no steps said', () => {
+    expect(stopped('automation_paused', step(), left, left)).toBe('WhatsApp sent. Its other messages were not sent: the automation was switched off in MagickVoice.');
+    expect(stopped('automation_paused', left, left)).toBe('Its messages were not sent: the automation was switched off in MagickVoice.');
+    expect(stopped('automation_paused', step(), hook('skipped'))).toBe('WhatsApp sent. The automation was switched off in MagickVoice before it finished.');
+    const { status, reason, detail } = automationRunOutcomeOf('failed', 'automation_paused');
+    expect(line({ status, reason, detail, steps: null })).toBe('The automation was switched off in MagickVoice before it finished.');
+    expect(detail).toBe('The MagickVoice automation was switched off before this run finished');
+  });
+
+  it('an automation that broke says no such thing, and neither does another reason', () => {
+    expect(stopped('engine_error', step(), left)).toBe('WhatsApp sent.');
+    expect(line({ status: 'failed', reason: 'tries_exhausted', detail: automationRunOutcomeOf('failed', 'automation_paused').detail, steps: [left] })).toBeNull();
+  });
+});
+
+describe('the detail a message had no value for, in words (MV169)', () => {
+  const said = (blank: string, template_name: string | null) =>
+    /no value for (.*)\.$/.exec(done(failed('unfilled_blank', { channel: 'email', blank, template_name })) ?? '')![1];
+
+  it('a numbered blank of its own template is said so, by its place or by the detail made for it', () => {
+    expect(said('2', 'payment_reminder')).toBe('blank 2 of the template “payment_reminder”');
+    expect(said('payment_reminder_2', 'payment_reminder')).toBe('blank 2 of the template “payment_reminder”');
+    expect(said('thanks_header_1', 'thanks')).toBe('blank 1 (header) of the template “thanks”');
+    expect(said('Diwali_offer_2026_3', 'Diwali offer - 2026!')).toBe('blank 3 of the template “Diwali offer - 2026!”');
+    expect(said('template_2024_offer_1', '2024_offer')).toBe('blank 1 of the template “2024_offer”');
+    expect(said('2', null)).toBe('blank 2');
+  });
+
+  it('a standard detail by its label; any other name as MagickVoice sent it', () => {
+    expect(said('customer_name', 'payment_reminder')).toBe('Customer’s name');
+    // Looks like one, of another template or of none.
+    expect(said('payment_reminder_2', 'thanks')).toBe('payment_reminder_2');
+    expect(said('payment_reminder_2', null)).toBe('payment_reminder_2');
+    expect(said('due_amount', 'payment_reminder')).toBe('due_amount');
+  });
+});
 
 describe('the run log\'s line (MV169)', () => {
   it('started: no result yet, with no steps or none done', () => {
