@@ -30,8 +30,12 @@ pnpm lint
   them.
 - After each test every simulated call still live is hung up (`endLiveCalls` in
   `fixtures/test.ts`); still, end and file the calls a spec starts, as an agent would.
+- A product bug a spec finds stays in the suite as `test.fail(true, '<the bug>')`; when it is fixed
+  the run says so ("Expected to fail, but passed"): take the line out.
+- Break a vendor with `sim.failVendor` / `sim.failDials`; faults are cleared after each test.
 - The carriers are the server's test mocks (`apps/server/test/mocks/voicelink`, and
-  `apps/server/test/mocks/plivo` behind `/plivo`, one account per tenant credential), imported, so a
+  `apps/server/test/mocks/{plivo,twilio}` behind `/plivo` and `/twilio`, one account per tenant
+  credential), imported, so a
   change there reaches this package's lint (CI runs it with the server's scope).
 - Ports 3031 / 5185 / 5186 / 3041, database `magick_agency_e2e`, Redis db 15; `assertSafeTargets`
   refuses anything else, and a run holds a lock on its database (a second one refuses to start).

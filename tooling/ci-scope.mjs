@@ -72,6 +72,8 @@ export const READ_BY = [
   { prefix: 'apps/console/brands/', packages: ['apps/super-admin'] },
   // The brand guards' one statement of the allowed MagickVoice forms (B17, amended 2026-11-28).
   { prefix: 'tooling/brand-allowance.', packages: ['apps/server', 'apps/console', 'packages/web-ui'] },
+  // The e2e stack compiles the server's in-process report renderer from source (tsconfig.stack.json).
+  { prefix: 'apps/report-renderer/src/', packages: ['apps/e2e'] },
   // The brand guards' walkers skip what git ignores (one question to git per root).
   { prefix: 'tooling/git-ignored.', packages: ['apps/server', 'apps/console', 'apps/super-admin', 'packages/web-ui'] },
 ];
