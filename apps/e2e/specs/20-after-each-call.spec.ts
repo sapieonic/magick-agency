@@ -104,7 +104,7 @@ test('a rule after each call starts a described automation, and the log says wha
   await station.startWork();
   await station.expectOnCallWith('Anil Kumar');
   // Someone is spoken to: at least a second of talk, counted in whole seconds.
-  await page.waitForTimeout(2_000);
+  await expect(page.getByTestId('talk-timer')).toHaveText(/:(0[2-9]|[1-5]\d)$/);
   await station.endCall();
   await station.expectWrapUp();
   await station.fileOutcome(WILL_PAY.label, 'break');
@@ -206,6 +206,24 @@ test('a rule from before is saved as it was, beside a new one with a column stil
   // The old rule's own editor, opened too: opening writes nothing.
   await sup.getByRole('button', { name: `Edit ${DEFAULT_OUTCOMES[0]!.label}`, exact: true }).click();
   await expect(sup.getByRole('group', { name: `MagickVoice automation after ${DEFAULT_OUTCOMES[0]!.label}`, exact: true }).getByLabel('How often', { exact: true })).toHaveValue('every_call');
+
+  // The outcomes to tick, which every new rule opens on: each box beside its own words, none over another's.
+  const ticks = editor.getByRole('group', { name: 'Condition 1: the value', exact: true });
+  const badTicks = await ticks.evaluate((root) => {
+    const labels = Array.from(root.querySelectorAll('label'));
+    const at = labels.map((el) => el.getBoundingClientRect());
+    return labels.flatMap((el, i) => {
+      const box = el.querySelector('input')!.getBoundingClientRect();
+      const words = document.createRange();
+      words.selectNodeContents(el);
+      words.setStartAfter(el.querySelector('input')!);
+      const text = words.getBoundingClientRect();
+      const mine = at[i]!;
+      const over = at.some((o, n) => n !== i && o.left < mine.right - 1 && mine.left < o.right - 1 && o.top < mine.bottom - 1 && mine.top < o.bottom - 1);
+      return box.width > 24 || box.right > text.left || text.right > mine.right + 1 || over ? [el.textContent] : [];
+    });
+  });
+  expect(badTicks).toEqual([]);
 
   for (const theme of ['light', 'dark']) {
     await sup.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);

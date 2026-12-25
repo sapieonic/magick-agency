@@ -3,12 +3,13 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Two things the Automations tab got wrong on a real screen. happy-dom applies no stylesheet, so
+ * Three things the automation screens got wrong on a real screen. happy-dom applies no stylesheet, so
  * this reads the sheets.
  *
  *  - The Rule filter lost its arrow: the filter's `background` shorthand took away the one web-ui's
  *    global.css draws as a `background-image`, and its left padding was made for an icon it has not.
  *  - A phone number broke in its middle in a narrow Customer column.
+ *  - A rule's outcomes to tick: each box was stretched as a text field is, over its own words.
  */
 const sheet = (file: string): string => readFileSync(resolve(__dirname, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
@@ -36,5 +37,11 @@ describe('the Automations tab on a real screen', () => {
 
   it('a phone number stays on one line', () => {
     expect(rule(sheet('../../components/agency/automations/AutomationRunsTable.module.css'), '.numeric')).toMatch(/white-space:\s*nowrap/);
+  });
+
+  it('a rule’s tick boxes are not stretched as its text fields are', () => {
+    const css = sheet('../../components/agency/automations/AutomationRules.module.css');
+    expect(css).not.toMatch(/\.field input\s*[,{]/);
+    expect(css).toMatch(/\.field input:where\(:not\(\[type='checkbox'\]\)\)\s*\{/);
   });
 });

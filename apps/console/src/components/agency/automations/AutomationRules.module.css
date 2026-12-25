@@ -68,9 +68,14 @@
 }
 
 .field select,
-.field input {
+.field input:where(:not([type='checkbox'])) {
   width: 100%;
   min-width: 0;
+}
+
+/* Beside the outcomes to tick, which take several lines, the row's other fields stay at the top. */
+.row:has(.ticks) {
+  align-items: flex-start;
 }
 
 .check {
