@@ -9,6 +9,7 @@ import {
 } from '@magick-agency/contracts/agency';
 import type { AgencyDispositionEntry } from '../../../types/agency-campaign';
 import {
+  areSpokenToConditions,
   CONDITION_FACT_LABELS,
   conditionOps,
   conditionProblem,
@@ -65,26 +66,33 @@ export function RuleConditionsEditor({ conditions, onChange, dispositions, colum
       {conditions.length === 0 ? (
         <p className={styles.note}>Nothing is checked, so it runs after every finished call.</p>
       ) : (
-        <ul className={styles.vars} ref={listRef}>
-          {conditions.map((condition, i) => (
-            <ConditionLine
-              // By place: a line has no id of its own, and two may say the same thing.
-              key={i}
-              condition={condition}
-              line={i}
-              dispositions={dispositions}
-              columns={columns}
-              index={index}
-              fields={fields}
-              onChange={(next) => onChange(conditions.map((c, at) => (at === i ? next : c)))}
-              onRemove={() => {
-                const left = conditions.filter((_, at) => at !== i);
-                setFocus(left.length === 0 ? 'add' : Math.min(i, left.length - 1));
-                onChange(left.length === 0 ? undefined : left);
-              }}
-            />
-          ))}
-        </ul>
+        <>
+          {areSpokenToConditions(conditions, dispositions) ? (
+            <p className={styles.note} data-testid={`rule-conditions-start-${index}`}>
+              For calls where someone was spoken to. Change or remove these if you want other calls.
+            </p>
+          ) : null}
+          <ul className={styles.vars} ref={listRef}>
+            {conditions.map((condition, i) => (
+              <ConditionLine
+                // By place: a line has no id of its own, and two may say the same thing.
+                key={i}
+                condition={condition}
+                line={i}
+                dispositions={dispositions}
+                columns={columns}
+                index={index}
+                fields={fields}
+                onChange={(next) => onChange(conditions.map((c, at) => (at === i ? next : c)))}
+                onRemove={() => {
+                  const left = conditions.filter((_, at) => at !== i);
+                  setFocus(left.length === 0 ? 'add' : Math.min(i, left.length - 1));
+                  onChange(left.length === 0 ? undefined : left);
+                }}
+              />
+            ))}
+          </ul>
+        </>
       )}
       {conditions.length > 1 ? <p className={styles.note}>All of these must be true.</p> : null}
       <button

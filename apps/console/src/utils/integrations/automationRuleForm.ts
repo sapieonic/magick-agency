@@ -20,7 +20,7 @@ import type {
 } from '../../types/integrations';
 import { rowAfterEdit, type CatalogEdit } from '../agencyCampaignConfigForm';
 import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
-import { CONDITION_COPY, conditionFindings, conditionsWords } from './automationConditions';
+import { areSpokenToConditions, CONDITION_COPY, conditionFindings, conditionsWords, spokenToConditions } from './automationConditions';
 import { automationNameOf, withAutomationId } from './automationName';
 import { firstDetails, frequencyProblem, isAgencyCallAutomation, NEW_RULE_FREQUENCY, type DetailColumns } from './automationDetails';
 import { frequencyWords } from '@magick-agency/domain/automation-inputs';
@@ -189,6 +189,11 @@ export function newAutomationRule(target: RuleTarget, what: string, id: string =
     action: { kind: 'run_automation', automation_id: '', variables: {} },
     ...(target.kind === 'campaign' ? {} : { frequency: NEW_RULE_FREQUENCY }),
   };
+}
+
+/** A new "After each call" rule: it starts on the calls where someone was spoken to (MV182). */
+export function newFinishedRule(dispositions: readonly AgencyDispositionEntry[]): AgencyAutomationRule {
+  return { ...newAutomationRule(FINISHED_TARGET, ''), conditions: spokenToConditions(dispositions) };
 }
 
 /** The action of an automation rule (the automation editor is only ever given one). */
@@ -449,18 +454,23 @@ function followConditionCodes(
 
 /**
  * The rules once the buttons were replaced whole (a starting point, MV90): the editable rules
- * whose button is gone are dropped with it; the rest are kept as they are.
+ * whose button is gone are dropped with it; the rest are kept as they are. A rule still on the
+ * conditions a new one starts with (MV182) starts again on the new buttons, so it is not held for
+ * outcomes nobody chose by hand.
  */
 export function rulesAfterButtonsReplaced(
   rules: readonly AgencyAutomationRule[],
   before: readonly AgencyDispositionEntry[],
   after: readonly AgencyDispositionEntry[],
 ): AgencyAutomationRule[] {
-  return rules.filter((rule) => {
+  const kept = rules.filter((rule) => {
     if (!isEditableRule(rule, before)) return true;
     const code = codeOf(rule);
     return code === null || after.some((d) => d.code === code);
   });
+  return kept.map((rule) => (isFinishedRule(rule) && areSpokenToConditions(rule.conditions, before)
+    ? { ...rule, conditions: spokenToConditions(after) }
+    : rule));
 }
 
 /**

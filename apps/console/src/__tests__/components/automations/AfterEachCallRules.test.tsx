@@ -70,9 +70,10 @@ const LISTED: AgencyIntegrationAutomation[] = [
 let summary: AgencyAutomationSummary | undefined;
 let columns: string[] | null;
 let latest: CampaignConfigState;
+let attention: ((rule: AgencyAutomationRule) => string | null) | undefined;
 
 function Page({ rules }: { rules: AgencyAutomationRule[] }) {
-  const editor = useAutomationEditor({ columns, nameColumn: 'name' });
+  const editor = useAutomationEditor({ columns, nameColumn: 'name', attention });
   const [config, setConfig] = useState<CampaignConfigState>(() => ({
     ...emptyCampaignConfig(),
     dispositions: [{ code: 'will_pay', label: 'Will pay' }, { code: 'callback', label: 'Callback', requires_datetime: true }],
@@ -128,6 +129,7 @@ beforeEach(() => {
   mocks.role = 'account_admin';
   mocks.flags = new Set(['agency_automations_enabled']);
   summary = SUMMARY;
+  attention = undefined;
   columns = ['name', 'Email', 'city'];
   mocks.getIntegrationLink.mockResolvedValue({ link: { id: 'l-1', provider: 'magickvoice', status: 'connected' } });
   mocks.getIntegrationAutomations.mockResolvedValue({ automations: LISTED, truncated: false, variables: automationVariableCatalogue() });
@@ -142,6 +144,16 @@ describe('making a rule (MV176, MV178)', () => {
     await renderPage();
     await addRule();
     expect(section().getByText(/^Any call finishes/)).toBeTruthy();
+    // It starts on the calls where someone was spoken to (MV182); with both lines removed, on every call.
+    expect(section().getByTestId('rule-conditions-start-0').textContent).toBe('For calls where someone was spoken to. Change or remove these if you want other calls.');
+    expect(section().getByTestId('after-call-sentence-0').textContent)
+      .toBe('When any call finishes, if Outcome is any of ‘Will pay’ or ‘Callback’ and Talk time is at least 1 second: run an automation (not picked yet). Once per contact in this campaign.');
+    expect(section().queryByText('Nothing is checked, so it runs after every finished call.')).toBeNull();
+    fireEvent.click(section().getByRole('button', { name: /^Remove the condition: Outcome/ }));
+    expect(section().queryByTestId('rule-conditions-start-0')).toBeNull();
+    expect(only().conditions).toEqual([{ fact: 'talk_seconds', op: 'gte', value: 1 }]);
+    fireEvent.click(section().getByRole('button', { name: /^Remove the condition: Talk time/ }));
+    expect('conditions' in only()).toBe(false);
     expect(section().getByText('Nothing is checked, so it runs after every finished call.')).toBeTruthy();
     fireEvent.click(section().getByRole('button', { name: 'Add a condition' }));
     fireEvent.change(section().getByLabelText('Condition 1: the value'), { target: { value: 'will_pay' } });
@@ -343,13 +355,85 @@ describe('who sees it, and the keyboard', () => {
     expect(document.activeElement).toBe(section().getByLabelText('Then run'));
     const add = section().getByTestId('rule-condition-add-0');
     fireEvent.click(add);
+    expect(document.activeElement).toBe(section().getByLabelText('Condition 3: what to check'));
+    fireEvent.click(section().getAllByRole('button', { name: /^Remove the condition/ })[0]!);
     expect(document.activeElement).toBe(section().getByLabelText('Condition 1: what to check'));
+    fireEvent.click(section().getAllByRole('button', { name: /^Remove the condition/ })[0]!);
     fireEvent.click(section().getByRole('button', { name: /^Remove the condition/ }));
     expect(document.activeElement).toBe(section().getByTestId('rule-condition-add-0'));
     expect('conditions' in only()).toBe(false);
     fireEvent.click(section().getByRole('button', { name: 'Remove this rule' }));
     expect(latest.automationRules).toEqual([]);
     expect(document.activeElement).toBe(section().getByRole('button', { name: 'Add a rule after each call' }));
+  });
+
+  it('a rule just added shows no error and asks for no values, until the person leaves it (MV182)', async () => {
+    await renderPage();
+    await addRule();
+    const PICK = 'Pick the MagickVoice automation to start.';
+    const row = () => section().getByTestId('after-call-rule-0');
+    // The save is held all the same.
+    expect(findings()).toEqual({ 'automation_rules[0].action.automation_id': PICK });
+    const quiet = () => {
+      expect(section().queryByText(PICK)).toBeNull();
+      expect(row().hasAttribute('data-invalid')).toBe(false);
+      expect(section().getByLabelText('Then run').hasAttribute('aria-invalid')).toBe(false);
+    };
+    quiet();
+    expect(section().queryByText('Values the automation gets')).toBeNull();
+    expect(section().queryByLabelText('Name of a new value')).toBeNull();
+    // From one of its controls to another, or to another window: still in the rule.
+    fireEvent.blur(section().getByLabelText('Then run'), { relatedTarget: section().getByTestId('rule-condition-add-0') });
+    section().getByLabelText('Then run').focus();
+    fireEvent.blur(section().getByLabelText('Then run'), { relatedTarget: null });
+    quiet();
+    fireEvent.blur(section().getByLabelText('Then run'), { relatedTarget: section().getByRole('button', { name: 'Add a rule after each call' }) });
+    expect(section().getByText(PICK)).toBeTruthy();
+    expect(row().hasAttribute('data-invalid')).toBe(true);
+    // Left once, it stays said; and one opened later says it from the start.
+    section().getByLabelText('Then run').focus();
+    expect(section().getByText(PICK)).toBeTruthy();
+  });
+
+  it('a rule just added and closed with nothing picked says what is missing on its row', async () => {
+    await renderPage();
+    await addRule();
+    fireEvent.click(section().getByRole('button', { name: /^Close the rule/ }));
+    expect(section().getByTestId('after-call-rule-0').textContent).toContain('Pick the MagickVoice automation to start.');
+  });
+
+  it('opening a rule from before adds no condition, and says nothing about a start', async () => {
+    const rule = stored();
+    await openStored(rule);
+    expect(only()).toEqual(rule);
+    expect(section().queryByTestId('rule-conditions-start-0')).toBeNull();
+    expect(section().getByText('Nothing is checked, so it runs after every finished call.')).toBeTruthy();
+  });
+
+  it('a detail only some of the rule’s calls have is said beside the details, and changes nothing else (MV183)', async () => {
+    summary = { ...SUMMARY, inputs: [{ name: 'callback_at', label: 'Call-back time', fill: 'auto', fact: 'callback_at', steps: [2] }] };
+    const { action } = stored();
+    await openStored(stored({ action: { ...action, variables: { callback_at: { source: 'fact', fact: 'callback_at' } } } as AgencyAutomationRunAction }));
+    expect(section().getByTestId('rule-details-sometimes-0').textContent)
+      .toBe('Only ‘Callback’ asks for the call-back time. After any other outcome, the email in step 3 is not sent.');
+    expect(section().getByTestId('rule-summary-0-state').textContent).toContain('Ready to run');
+    expect(findings()).toEqual({});
+    fireEvent.click(section().getByRole('button', { name: 'Add a condition' }));
+    fireEvent.change(section().getByLabelText('Condition 1: the value'), { target: { value: 'callback' } });
+    expect(section().queryByTestId('rule-details-sometimes-0')).toBeNull();
+  });
+
+  it('closed, a rule whose automation needs attention says why; open, "What it does" says it (MV180)', async () => {
+    attention = (rule) => (rule.id === 'after' ? 'Needs attention: Sales phone is logged out.' : null);
+    await renderPage([stored(), stored({ id: 'other', name: 'Other' })]);
+    const edit = section().getByRole('button', { name: 'Edit the rule Follow up' });
+    const line = section().getByTestId('after-call-attention-0');
+    expect(line.textContent).toContain('Needs attention: Sales phone is logged out.');
+    expect(edit.getAttribute('aria-describedby')).toBe(line.id);
+    expect(section().queryByTestId('after-call-attention-1')).toBeNull();
+    fireEvent.click(edit);
+    await settle();
+    expect(section().queryByTestId('after-call-attention-0')).toBeNull();
   });
 
   it('closed, a rule that needs fixing says so on its row, and Edit names it', async () => {

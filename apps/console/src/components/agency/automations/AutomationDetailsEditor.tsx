@@ -11,8 +11,10 @@ import styles from './AutomationRules.module.css';
  * those it fills from the call. A row with no column says what is not sent until one is picked, and
  * holds nothing.
  */
-export function AutomationDetailsEditor({ rows, lines, strict, columns, onPick, index, idBase, fields }: {
+export function AutomationDetailsEditor({ rows, notes, lines, strict, columns, onPick, index, idBase, fields }: {
   rows: DetailRows;
+  /** What some of the rule's calls never have, a line each (MV183). */
+  notes: readonly string[];
   /** "What it does", to say which message a detail is for. */
   lines: readonly AgencyAutomationSummaryLine[];
   /** A step with an empty detail is not sent (an automation made for Agency). */
@@ -70,6 +72,7 @@ export function AutomationDetailsEditor({ rows, lines, strict, columns, onPick, 
           Agency fills in from the call: {rows.auto.map((input) => input.label).join(', ')}.
         </p>
       ) : null}
+      {notes.map((note) => <p key={note} className={styles.note} data-testid={`rule-details-sometimes-${index}`}>{note}</p>)}
       {rows.columns.length === 0 && rows.auto.length === 0 ? (
         <p className={styles.note}>This automation needs nothing from this campaign.</p>
       ) : null}

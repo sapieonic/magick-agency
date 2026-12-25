@@ -1,6 +1,7 @@
 import {
   AGENCY_AUTOMATION_LIMITS,
   AGENCY_AUTOMATION_VALUE_NAME_RE,
+  type AgencyAutomationCondition,
   type AgencyAutomationFrequency,
   type AgencyAutomationFrequencyMode,
   type AgencyAutomationRule,
@@ -17,6 +18,8 @@ import type {
   AgencyAutomationSummaryProblem,
   AgencyIntegrationAutomation,
 } from '../../types/integrations';
+import type { AgencyDispositionEntry } from '../../types/agency-campaign';
+import { outcomeChoices } from './automationConditions';
 
 /**
  * "This campaign’s details", "What it does" and "How often" of a `run_automation` rule
@@ -202,7 +205,7 @@ function detailInSentence(input: Pick<AgencyAutomationSummaryInput, 'name' | 'la
 }
 
 /** What does not go while `input` has no value: "the email in step 3 is not sent". */
-function consequence(input: AgencyAutomationSummaryInput, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
+function consequence(input: Pick<AgencyAutomationSummaryInput, 'steps'>, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
   const messages = strict ? messagesIn(input.steps, lines) : [];
   return messages.length === 0
     ? 'the automation starts without it'
@@ -218,6 +221,54 @@ export function missingColumnWarning(input: AgencyAutomationSummaryInput, lines:
 export function unknownDetailWarning(input: AgencyAutomationSummaryInput, trigger: string, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
   const when = isCallTrigger(trigger) ? 'when a call is not answered' : 'on a campaign’s own change, which has no customer';
   return `There is no ‘${input.label}’ ${when}, so ${consequence(input, lines, strict)}.`;
+}
+
+/** The details only some buttons ask an agent for, and the buttons that do (PT1, PT2). */
+const ASKED_FOR: ReadonlyArray<{ facts: readonly string[]; askedBy: (d: AgencyDispositionEntry) => boolean; sure: (c: AgencyAutomationCondition) => boolean }> = [
+  {
+    facts: ['promise_date', 'promise_amount'],
+    askedBy: (d) => d.requires_promise === true,
+    // Every op on the amount fails with no promise, so the calls that pass have one.
+    sure: (c) => c.fact === 'promise_amount',
+  },
+  {
+    facts: ['callback_at'],
+    askedBy: (d) => d.requires_datetime === true || (d.requires_promise === true && d.promise_follow_up_days !== undefined),
+    sure: (c) => c.fact === 'callback_booked' && c.value === 'yes',
+  },
+];
+
+/**
+ * One line for each detail that some of an "After each call" rule's calls never have (MV183): the
+ * promise and the call-back time are asked for by some buttons only. Read from the rule's own "Only
+ * if", so a rule kept to the buttons that ask says nothing. A note: it holds no save, and the
+ * automation is still ready.
+ */
+export function sometimesUnknownNotes(
+  inputs: readonly AgencyAutomationSummaryInput[],
+  conditions: readonly AgencyAutomationCondition[],
+  dispositions: readonly AgencyDispositionEntry[],
+  lines: readonly AgencyAutomationSummaryLine[],
+  strict: boolean,
+): string[] {
+  const { buttons, others } = outcomeChoices(dispositions);
+  const covered = [...buttons, ...others].filter(({ code }) => conditions.every((c) => {
+    if (c.fact !== 'outcome_code' || c.value === undefined) return true;
+    const named = (Array.isArray(c.value) ? c.value : [c.value]).map(String).includes(code);
+    return c.op === 'neq' ? !named : named;
+  }));
+  return ASKED_FOR.flatMap(({ facts, askedBy, sure }) => {
+    const needed = inputs.filter((i) => i.fact !== undefined && facts.includes(i.fact));
+    if (needed.length === 0 || conditions.some(sure)) return [];
+    const asks = covered.filter(({ code }) => dispositions.some((d) => d.code === code && askedBy(d)));
+    if (asks.length === covered.length) return [];
+    const what = joinAnd(needed.map(detailInSentence));
+    const steps = [...new Set(needed.flatMap((i) => i.steps))].sort((a, b) => a - b);
+    const then = consequence({ steps }, lines, strict);
+    return [asks.length === 0
+      ? `None of this rule’s outcomes asks for ${what}, so ${then}.`
+      : `Only ${joinAnd(asks.map(({ label }) => `‘${label}’`))} ${asks.length === 1 ? 'asks' : 'ask'} for ${what}. After any other outcome, ${then}.`];
+  });
 }
 
 /**

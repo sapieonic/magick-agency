@@ -461,7 +461,7 @@ export function PurposeButtonsStep({
                 return {
                   fields: rowRuleFields(index),
                   summaries: rulesListed
-                    ? rulesFor(rules, { kind: 'code', code: entry.code }).map(({ rule }) => ruleSummary(rule, automation?.automationName))
+                    ? rulesFor(rules, { kind: 'code', code: entry.code }).map(({ rule }) => [ruleSummary(rule, automation?.automationName), automation?.attention?.(rule)].filter(Boolean).join(' '))
                     : [],
                   messagesOnRemove: rulesListed && dispositions.filter((d) => d.code === entry.code).length === 1
                     ? messagesAfter(rules, dispositions, entry.code)

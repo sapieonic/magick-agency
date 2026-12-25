@@ -15,6 +15,7 @@ vi.mock('../../../contexts/FeatureFlagsContext', () => ({ useFeatureFlags: () =>
 vi.mock('../../../api/automationRuns', () => ({ getCampaignAutomationChecks: mocks.getCampaignAutomationChecks }));
 
 import { AutomationsNeedAttention } from '../../../components/agency/automations/AutomationsNeedAttention';
+import { ruleAttention } from '../../../components/agency/automations/useAutomationChecks';
 
 const RULE: AgencyAutomationRule = {
   id: 'r-1', name: 'Follow up', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
@@ -96,5 +97,24 @@ describe('Needs attention (MV180)', () => {
     rerender(view({ asOf: new Date() }));
     await act(async () => {});
     expect(mocks.getCampaignAutomationChecks).toHaveBeenCalledTimes(2);
+  });
+
+  it('is read again as soon as the rules were saved, however recent the last read', async () => {
+    const { rerender } = await show({ asOf: new Date() });
+    const renamed = { ...CAMPAIGN, automation_rules: [{ ...RULE, name: 'Renamed' }] };
+    rerender(view({ campaign: renamed, asOf: new Date() }));
+    await act(async () => {});
+    expect(mocks.getCampaignAutomationChecks).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('one rule’s own words, for its closed row in Settings (MV180)', () => {
+  const WRONG = [check({ state: 'needs_attention', problems: [LOGGED_OUT] })];
+  it('what is wrong with it, while it is on and starts the automation that was checked', () => {
+    expect(ruleAttention(RULE, WRONG)).toBe(`Needs attention: ${LOGGED_OUT.text} ${LOGGED_OUT.effect}`);
+    expect(ruleAttention({ ...RULE, enabled: false }, WRONG)).toBeNull();
+    expect(ruleAttention({ ...RULE, id: 'r-9' }, WRONG)).toBeNull();
+    expect(ruleAttention({ ...RULE, action: { kind: 'run_automation', automation_id: 'auto_2', variables: {} } }, WRONG)).toBeNull();
+    expect(ruleAttention(RULE, [check({ state: 'not_checked' })])).toBeNull();
   });
 });

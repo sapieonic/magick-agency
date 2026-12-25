@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Plus } from 'lucide-react';
 import { AGENCY_AUTOMATION_LIMITS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { AgencyDispositionEntry } from '../../../types/agency-campaign';
 import { SetupSection, Switch } from '../../campaign-setup';
@@ -7,7 +7,7 @@ import {
   FINISHED_TARGET,
   finishedRuleSentence,
   isFinishedRule,
-  newAutomationRule,
+  newFinishedRule,
   RULE_COPY,
   rulesFor,
 } from '../../../utils/integrations/automationRuleForm';
@@ -42,6 +42,8 @@ export function AfterEachCallRules({ rules, onRulesChange, dispositions, live, s
   const ctx = useAutomationEditorContext();
   const [open, setOpen] = useState<string | null>(null);
   const [added, setAdded] = useState<string | null>(null);
+  /** The rule just added, until the person leaves it: what is still to pick is not called wrong yet (MV182). */
+  const [untouched, setUntouched] = useState<string | null>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const [focusAdd, setFocusAdd] = useState(false);
   const idBase = useId();
@@ -77,12 +79,15 @@ export function AfterEachCallRules({ rules, onRulesChange, dispositions, live, s
               index={index}
               dispositions={dispositions}
               automationName={ctx.automationName}
+              attention={ctx.attention?.(rule) ?? null}
               live={live}
               server={server}
               open={open === rule.id}
               onOpen={(next) => setOpen(next ? rule.id : null)}
               autoFocus={added === rule.id}
               onAutoFocused={() => setAdded(null)}
+              untouched={untouched === rule.id}
+              onLeft={() => setUntouched(null)}
               onChange={(next) => onRulesChange(rules.map((r, i) => (i === index ? next : r)))}
               onRemove={() => {
                 setOpen(null);
@@ -106,9 +111,10 @@ export function AfterEachCallRules({ rules, onRulesChange, dispositions, live, s
           disabled={full}
           aria-describedby={full ? `${idBase}-full` : undefined}
           onClick={() => {
-            const rule = newAutomationRule(FINISHED_TARGET, '');
+            const rule = newFinishedRule(dispositions);
             setOpen(rule.id);
             setAdded(rule.id);
+            setUntouched(rule.id);
             onRulesChange([...rules, rule]);
           }}
           data-testid="after-each-call-add"
@@ -123,28 +129,48 @@ export function AfterEachCallRules({ rules, onRulesChange, dispositions, live, s
 
 const ruleName = (rule: AgencyAutomationRule): string => rule.name?.trim() || 'Rule with no name';
 
-function AfterCallRow({ rule, index, dispositions, automationName, live, server, open, onOpen, autoFocus, onAutoFocused, onChange, onRemove }: {
+function AfterCallRow({ rule, index, dispositions, automationName, attention, live: findings, server, open, onOpen, autoFocus, onAutoFocused, untouched, onLeft, onChange, onRemove }: {
   rule: AgencyAutomationRule;
   index: number;
   dispositions: readonly AgencyDispositionEntry[];
   automationName: (id: string) => string | null;
+  /** What is wrong with its automation now, said while the row is closed; open, "What it does" says it. */
+  attention: string | null;
   live: Readonly<Record<string, string>>;
   server: Readonly<Record<string, string>>;
   open: boolean;
   onOpen: (open: boolean) => void;
   autoFocus: boolean;
   onAutoFocused: () => void;
+  /** Just added and not left yet: the automation still to pick is not said as an error. */
+  untouched: boolean;
+  onLeft: () => void;
   onChange: (rule: AgencyAutomationRule) => void;
   onRemove: () => void;
 }) {
   const id = useId();
   const name = ruleName(rule);
+  const live = useMemo(() => {
+    const toPick = `automation_rules[${index}].action.automation_id`;
+    return untouched && open && toPick in findings
+      ? Object.fromEntries(Object.entries(findings).filter(([field]) => field !== toPick))
+      : findings;
+  }, [findings, untouched, open, index]);
   // Closed, the row says every finding of the rule as one: its editor says each on its field.
   const { keys, merged, errors } = useRuleFieldErrors(live, server, index, []);
   const said = [...new Set([keys.rule, ...Object.keys(merged)])];
   const wrong = Object.keys(merged).length > 0;
   return (
-    <li className={styles.ruleRow} data-invalid={wrong || undefined} data-testid={`after-call-rule-${index}`}>
+    <li
+      className={styles.ruleRow}
+      data-invalid={wrong || undefined}
+      data-testid={`after-call-rule-${index}`}
+      onBlur={untouched ? (e) => {
+        // Another window taking the focus leaves it on the same control here.
+        const to = e.relatedTarget ?? document.activeElement;
+        if (!e.currentTarget.contains(to)) onLeft();
+      } : undefined}
+    >
       <div className={styles.ruleHead}>
         <span className={styles.ruleText}>
           <span className={styles.otherName}>{name}</span>
@@ -169,13 +195,18 @@ function AfterCallRow({ rule, index, dispositions, automationName, live, server,
           aria-controls={open ? `${id}-editor` : undefined}
           aria-label={`${open ? 'Close' : 'Edit'} the rule ${name}`}
           // Closed, "Show me" and "Go to" land here, the way to the fix.
-          aria-describedby={open ? undefined : errors.describedBy(...said)}
+          aria-describedby={open ? undefined : [errors.describedBy(...said), attention ? `${id}-attention` : null].filter(Boolean).join(' ') || undefined}
           onClick={() => onOpen(!open)}
           data-testid={`after-call-edit-${index}`}
         >
           {open ? 'Close' : 'Edit'}
         </button>
       </div>
+      {!open && attention ? (
+        <p className={styles.warn} id={`${id}-attention`} data-testid={`after-call-attention-${index}`}>
+          <AlertTriangle size={14} aria-hidden="true" /> {attention}
+        </p>
+      ) : null}
       {open ? (
         <div id={`${id}-editor`}>
           <AutomationRuleEditor

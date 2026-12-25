@@ -69,6 +69,33 @@ export function newCondition(fact: AgencyAutomationConditionFact, field?: string
   }
 }
 
+/** Buttons that say nobody was spoken to, or that the customer should not hear from us: not ticked on a new rule. */
+const NOT_SPOKEN_TO: ReadonlySet<string> = new Set(['no_one_spoke', 'voicemail', 'wrong_number', 'do_not_call']);
+
+/**
+ * What a new "After each call" rule starts with (MV182): the calls where someone was spoken to. Two
+ * lines, both the person's to change or remove: one of this campaign's buttons but the four above,
+ * and at least a second of talk, since an unanswered call can be given a button by itself. With no
+ * button to tick, the talk time alone.
+ */
+export function spokenToConditions(dispositions: readonly AgencyDispositionEntry[]): AgencyAutomationCondition[] {
+  const codes = outcomeChoices(dispositions).buttons.map((b) => b.code).filter((code) => !NOT_SPOKEN_TO.has(code));
+  return [
+    ...(codes.length > 0 ? [{ fact: 'outcome_code' as const, op: 'in' as const, value: codes }] : []),
+    { fact: 'talk_seconds', op: 'gte', value: 1 },
+  ];
+}
+
+/** Whether `conditions` are still the ones a new rule starts with on these buttons, in whatever order they are ticked. */
+export function areSpokenToConditions(
+  conditions: readonly AgencyAutomationCondition[] | undefined,
+  dispositions: readonly AgencyDispositionEntry[],
+): boolean {
+  const plain = (list: readonly AgencyAutomationCondition[]) =>
+    JSON.stringify(list.map(({ fact, op, value }) => [fact, op, Array.isArray(value) ? value.map(String).sort() : value]));
+  return conditions !== undefined && plain(conditions) === plain(spokenToConditions(dispositions));
+}
+
 /** `condition` comparing by `op`, keeping its value where it still fits. */
 export function withConditionOp(condition: AgencyAutomationCondition, op: AgencyAutomationConditionOp): AgencyAutomationCondition {
   const { value, ...rest } = condition;

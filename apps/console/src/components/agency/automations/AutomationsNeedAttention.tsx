@@ -1,31 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle } from 'lucide-react';
-import { AGENCY_AUTOMATION_SUMMARY_STATE_WORDS } from '@magick-agency/contracts/api/agency/integrations';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
-import type { AgencyCampaignAutomationCheck } from '../../../types/integrations';
 import type { Role } from '../../../types/auth';
-import { getCampaignAutomationChecks } from '../../../api/automationRuns';
-import { useTenant } from '../../../contexts/TenantContext';
-import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
-import { AUTOMATIONS_FLAG } from '../../../utils/integrations/automationsFlag';
-import { isTerminalCampaignStatus } from '../../../utils/agencyCampaignControls';
 import { hasPermission } from '../../../utils/permissions';
-import { problemWords } from './AutomationSummaryView';
+import { attentionWords, useAutomationChecks } from './useAutomationChecks';
 import strip from '../CampaignHealthStrip.module.css';
-
-/** The server's answer is up to a minute old, so asking sooner learns nothing (MV168). */
-const REREAD_MS = 60_000;
-
-/**
- * What one check says, in the server's words, or nothing: only a problem found, or an automation
- * switched off, needs attention. One MagickVoice did not describe, or that could not be checked just
- * now, is no problem of the campaign's.
- */
-export function attentionWords(check: AgencyCampaignAutomationCheck): string[] {
-  const problems = check.problems.map(problemWords);
-  return check.state === 'paused' ? [AGENCY_AUTOMATION_SUMMARY_STATE_WORDS.paused, ...problems] : problems;
-}
 
 /**
  * "Needs attention" on a campaign's pages (`docs/integrations.md` MV180): the automations its rules
@@ -40,25 +19,8 @@ export function AutomationsNeedAttention({ campaign, role, asOf }: {
   /** When the page last read the campaign: a new time may read the checks again. */
   asOf: Date | null;
 }) {
-  const { tenantId, accountId } = useTenant();
-  const flagOn = useFeatureFlagEnabled(AUTOMATIONS_FLAG);
-  const [answer, setAnswer] = useState<{ campaignId: string; checks: AgencyCampaignAutomationCheck[] } | null>(null);
-  const last = useRef<{ campaignId: string; at: number } | null>(null);
+  const checks = useAutomationChecks(campaign, role, asOf);
   const { id } = campaign;
-  const wanted = flagOn && hasPermission(role, 'agency.supervise') && !isTerminalCampaignStatus(campaign.status)
-    && (campaign.automation_rules ?? []).some((rule) => rule.enabled && rule.action.kind === 'run_automation');
-
-  useEffect(() => {
-    if (!wanted || !tenantId || !accountId) return;
-    if (last.current?.campaignId === id && Date.now() - last.current.at < REREAD_MS) return;
-    const mine = { campaignId: id, at: Date.now() };
-    last.current = mine;
-    getCampaignAutomationChecks(id, tenantId, accountId)
-      .then((res) => { if (last.current === mine) setAnswer({ campaignId: id, checks: res.rules }); })
-      .catch(() => { /* Nothing to say: the next read may answer. */ });
-  }, [wanted, id, tenantId, accountId, asOf]);
-
-  const checks = wanted && answer?.campaignId === id ? answer.checks : [];
   const wrong = checks.map((check) => ({ check, words: attentionWords(check) })).filter(({ words }) => words.length > 0);
   if (wrong.length === 0) return null;
   const ruleName = (ruleId: string) => campaign.automation_rules?.find((rule) => rule.id === ruleId)?.name?.trim();

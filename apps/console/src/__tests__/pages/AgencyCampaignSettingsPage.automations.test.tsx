@@ -41,7 +41,9 @@ const mocks = vi.hoisted(() => ({
   getIntegrationTemplates: vi.fn(),
   getIntegrationAutomations: vi.fn(),
   getIntegrationAutomation: vi.fn(),
+  getCampaignAutomationChecks: vi.fn(),
 }));
+vi.mock('../../api/automationRuns', () => ({ getCampaignAutomationChecks: mocks.getCampaignAutomationChecks }));
 vi.mock('../../api/integrations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/integrations')>()),
   getIntegrationLink: mocks.getIntegrationLink,
@@ -198,6 +200,7 @@ beforeEach(() => {
   mocks.unassignAgent.mockResolvedValue(undefined);
   // The bar's badge counts are shared for 30 s; each test reads its own.
   resetCampaignTabBadgesForTests();
+  mocks.getCampaignAutomationChecks.mockResolvedValue({ rules: [] });
   mocks.getIntegrationLink.mockResolvedValue({ link: { id: 'l-1', provider: 'magickvoice', status: 'connected' } });
   mocks.getIntegrationConnections.mockResolvedValue({ connections: [
     { id: 'conn_1', name: 'Collections', channel: 'whatsapp', status: 'active', active: true, phone_number: '+919800000001' },
@@ -416,7 +419,27 @@ describe('campaign settings — the rule editor', () => {
     expect((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown[] }).automation_rules).toEqual([{
       id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
       action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {}, missing_values: 'leave_out' }, frequency: { mode: 'once_per_contact' },
+      conditions: [{ fact: 'outcome_code', op: 'in', value: ['callback'] }, { fact: 'talk_seconds', op: 'gte', value: 1 }],
     }]);
+  });
+
+  it('"Open the rules" leads to rules that say what is wrong, still closed: after each call, and on a button (MV180)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const rule = (id: string, over: Partial<AgencyAutomationRule>): AgencyAutomationRule => ({
+      id, name: id, enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} }, ...over,
+    });
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [
+      rule('after', {}), rule('on_button', { trigger: { kind: 'call.dispositioned', codes: ['callback'] } }),
+    ] }));
+    const wrong = { automation_id: 'auto_1', automation_name: 'Dues flow', state: 'needs_attention', problems: [{ text: 'Sales phone is logged out.', effect: 'Nothing is sent.' }] };
+    mocks.getCampaignAutomationChecks.mockResolvedValue({ rules: [{ rule_id: 'after', ...wrong }, { rule_id: 'on_button', ...wrong }] });
+    renderPage();
+    await openPurpose();
+    expect(mocks.getCampaignAutomationChecks).toHaveBeenCalledTimes(1);
+    const WORDS = 'Needs attention: Sales phone is logged out. Nothing is sent.';
+    expect(purpose().getByTestId('after-call-attention-0').textContent).toContain(WORDS);
+    expect(purpose().getByTestId('button-whatsapp-summary-1').textContent).toBe(`Then starts the MagickVoice automation ‘Dues flow’. ${WORDS}`);
   });
 
   it('sends no rules with the flag off, and does not read the link', async () => {

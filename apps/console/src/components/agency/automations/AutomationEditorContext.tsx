@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import {
@@ -77,6 +78,11 @@ export interface AutomationEditorValue {
   shown: boolean;
   /** The rules are listed (the flag on, linked or not): a save sends them whole (MV93). */
   listed: boolean;
+  /**
+   * What is wrong with a rule's automation now, in the server's words, or null (MV180): given by
+   * campaign Settings alone, since a new campaign or a template has nothing checked yet.
+   */
+  attention?: (rule: AgencyAutomationRule) => string | null;
   /** What a page checks its form with: the rules where the editor is shown, against the templates read. */
   checks: ConfigCheckOptions;
 }
@@ -146,7 +152,13 @@ export function useAutomationEditor({
   enabled = true,
   columns = null,
   nameColumn = null,
-}: { enabled?: boolean; columns?: readonly string[] | null; nameColumn?: string | null } = {}): AutomationEditorValue {
+  attention,
+}: {
+  enabled?: boolean;
+  columns?: readonly string[] | null;
+  nameColumn?: string | null;
+  attention?: AutomationEditorValue['attention'];
+} = {}): AutomationEditorValue {
   const { tenantId, accountId, role } = useTenant();
   const flagOn = useFeatureFlagEnabled(AUTOMATIONS_FLAG);
   const on = enabled && flagOn;
@@ -215,8 +227,8 @@ export function useAutomationEditor({
   return useMemo(
     () => ({
       gate, connections, templates, load, automations, loadAutomations, refreshAutomations, automationName,
-      columns, nameColumn, shown: ready, listed: listedBy(gate), checks,
+      columns, nameColumn, shown: ready, listed: listedBy(gate), checks, attention,
     }),
-    [gate, connections, templates, load, automations, loadAutomations, refreshAutomations, automationName, columns, nameColumn, ready, checks],
+    [gate, connections, templates, load, automations, loadAutomations, refreshAutomations, automationName, columns, nameColumn, ready, checks, attention],
   );
 }

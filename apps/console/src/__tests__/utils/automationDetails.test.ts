@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AgencyAutomationRule, AgencyAutomationRunAction } from '@magick-agency/contracts/agency';
+import type { AgencyAutomationCondition, AgencyAutomationRule, AgencyAutomationRunAction } from '@magick-agency/contracts/agency';
+import { ruleFires, type AutomationCallFacts } from '@magick-agency/domain/automation-rules';
 import type { AgencyAutomationSummary, AgencyAutomationSummaryInput } from '../../types/integrations';
 import {
   detailRows,
@@ -9,6 +10,7 @@ import {
   numberedLines,
   ruleDrift,
   shownState,
+  sometimesUnknownNotes,
   unknownDetailWarning,
   withDetails,
   withFrequencyMode,
@@ -21,6 +23,7 @@ import {
   followCatalogEditRuleRows,
   isFinishedRule,
   newAutomationRule,
+  newFinishedRule,
   otherRules,
   ruleFieldKeys,
   ruleFieldMessages,
@@ -28,7 +31,7 @@ import {
   targetOf,
   withAutomation,
 } from '../../utils/integrations/automationRuleForm';
-import { conditionFindings, conditionWords, isEditableCondition, newCondition, outcomeChoices, withConditionOp, withConditionValue } from '../../utils/integrations/automationConditions';
+import { areSpokenToConditions, conditionFindings, conditionWords, isEditableCondition, newCondition, outcomeChoices, withConditionOp, withConditionValue } from '../../utils/integrations/automationConditions';
 import { editCatalog } from '../../utils/agencyCampaignConfigForm';
 import type { AgencyDispositionEntry } from '../../types/agency-campaign';
 
@@ -102,6 +105,105 @@ describe('an "After each call" rule (MV176)', () => {
     expect(finishedRuleSentence(rule, BUTTONS, () => null)).toContain(': run a MagickVoice automation. ');
     expect(finishedRuleSentence({ ...fresh(), frequency: undefined }, BUTTONS))
       .toBe('When any call finishes: run an automation (not picked yet). Every call.');
+  });
+});
+
+describe('a new rule after each call starts where someone was spoken to (MV182)', () => {
+  const ALL: AgencyDispositionEntry[] = [
+    ...BUTTONS,
+    { code: 'ours', label: 'One of ours' },
+    { code: 'no_one_spoke', label: 'No one spoke' },
+    { code: 'voicemail', label: 'Voicemail' },
+    { code: 'wrong_number', label: 'Wrong number' },
+    { code: 'do_not_call', label: 'Do not call' },
+  ];
+  const TALKED = { fact: 'talk_seconds', op: 'gte', value: 1 };
+  const spoken = [...BUTTONS.map((b) => b.code), 'ours'];
+  const call = (over: Partial<AutomationCallFacts>): AutomationCallFacts => ({
+    call_type: 'campaign', campaign_name: 'Dues', outcome: 'connected', disposition_code: 'will_pay', auto_disposition_code: null,
+    attempt_number: 1, talk_seconds: 40, agent_name: 'Asha', customer_number: '+910000000001', contact: {}, ...over,
+  });
+
+  it('every button but the four that say nobody was, or wants no more; and a second of talk', () => {
+    expect(newFinishedRule(ALL).conditions).toEqual([{ fact: 'outcome_code', op: 'in', value: spoken }, TALKED]);
+    expect(newFinishedRule([]).conditions).toEqual([TALKED]);
+    expect(newFinishedRule(ALL.slice(-4)).conditions).toEqual([TALKED]);
+    // Only a rule after each call: one on a button is as before.
+    expect('conditions' in newAutomationRule({ kind: 'code', code: 'will_pay' }, 'Will pay')).toBe(false);
+  });
+
+  it.each<[string, Partial<AutomationCallFacts>, boolean]>([
+    ['a call someone spoke on', {}, true],
+    ['one of the campaign’s own buttons', { disposition_code: 'ours' }, true],
+    ['an unanswered call given a button by itself', { outcome: 'no_answer', disposition_code: null, auto_disposition_code: 'will_pay', talk_seconds: 0 }, false],
+    ['a call whose talk time is not known, which the server reads as 0', { talk_seconds: 0 }, false],
+    ['No one spoke, saved after a connected call', { disposition_code: 'no_one_spoke' }, false],
+    ['the time to save an outcome ran out', { disposition_code: 'no_disposition' }, false],
+  ])('%s: runs %s', (_what, over, runs) => {
+    const rule = newFinishedRule(ALL);
+    expect(ruleFires(rule, { kind: 'call.finished', call: call(over) })).toBe(runs);
+    const { conditions: _conditions, ...everyCall } = rule;
+    void _conditions;
+    expect(ruleFires(everyCall, { kind: 'call.finished', call: call(over) })).toBe(true);
+  });
+
+  it('is told apart from conditions the person set, whatever the order ticked', () => {
+    const [outcome, talk] = newFinishedRule(ALL).conditions!;
+    expect(areSpokenToConditions([{ ...outcome!, value: [...spoken].reverse() }, talk!], ALL)).toBe(true);
+    expect(areSpokenToConditions([outcome!, { ...talk!, value: 30 }], ALL)).toBe(false);
+    expect(areSpokenToConditions([outcome!], ALL)).toBe(false);
+    expect(areSpokenToConditions(undefined, [])).toBe(false);
+  });
+
+  it('a starting point picked after it starts it again on the new buttons; conditions of the person’s own stay', () => {
+    const after: AgencyDispositionEntry[] = [{ code: 'booked', label: 'Booked' }, { code: 'voicemail', label: 'Voicemail' }];
+    const own = { ...fresh(), id: 'own', conditions: [{ fact: 'outcome_code' as const, op: 'eq' as const, value: 'will_pay' }] };
+    const [started, kept, none] = rulesAfterButtonsReplaced([newFinishedRule(ALL), own, fresh()], ALL, after);
+    expect(started!.conditions).toEqual([{ fact: 'outcome_code', op: 'in', value: ['booked'] }, TALKED]);
+    expect(kept).toEqual(own);
+    expect(none).toEqual(fresh());
+  });
+});
+
+describe('a detail only some of the rule’s calls have (MV183)', () => {
+  const LINES = [{ text: 'Sends WhatsApp from Sales phone', depth: 0 }, { text: 'Sends email “Dues” from Accounts', depth: 0 }];
+  const ASKING: AgencyDispositionEntry[] = [
+    { code: 'promise', label: 'Promise to pay', requires_promise: true }, { code: 'part', label: 'Part payment', requires_promise: true, promise_follow_up_days: 1 },
+    { code: 'callback', label: 'Callback', requires_datetime: true }, { code: 'no', label: 'Not interested' },
+  ];
+  const PROMISE_DATE = { name: 'promise_date', label: 'Promised date', fill: 'auto' as const, fact: 'promise_date' as const, steps: [1] };
+  const PROMISE_AMOUNT = { name: 'promise_amount', label: 'Promised amount', fill: 'auto' as const, fact: 'promise_amount' as const, steps: [0, 1] };
+  const CALLBACK_AT = { name: 'callback_at', label: 'Call-back time', fill: 'auto' as const, fact: 'callback_at' as const, steps: [] };
+  const OUTCOME = { name: 'outcome', label: 'Outcome', fill: 'auto' as const, fact: 'disposition_label' as const, steps: [0] };
+  const one = (value: string | string[]): AgencyAutomationCondition => ({ fact: 'outcome_code', op: Array.isArray(value) ? 'in' : 'eq', value });
+  const notes = (inputs: Parameters<typeof sometimesUnknownNotes>[0], conditions: AgencyAutomationCondition[] = [], strict = true) =>
+    sometimesUnknownNotes(inputs, conditions, ASKING, LINES, strict);
+
+  it('names the buttons that ask, and what is not sent after the others', () => {
+    expect(notes([PROMISE_DATE, OUTCOME]))
+      .toEqual(['Only ‘Promise to pay’ and ‘Part payment’ ask for the promised date. After any other outcome, the email in step 2 is not sent.']);
+    expect(notes([PROMISE_DATE, PROMISE_AMOUNT], [one(['promise', 'no'])]))
+      .toEqual(['Only ‘Promise to pay’ asks for the promised date and the promised amount. After any other outcome, the WhatsApp message in step 1 and the email in step 2 are not sent.']);
+    expect(notes([CALLBACK_AT], [], false))
+      .toEqual(['Only ‘Part payment’ and ‘Callback’ ask for the call-back time. After any other outcome, the automation starts without it.']);
+  });
+
+  it('a rule kept to outcomes that never ask says so', () => {
+    expect(notes([PROMISE_DATE], [one('no')])).toEqual(['None of this rule’s outcomes asks for the promised date, so the email in step 2 is not sent.']);
+  });
+
+  it.each<[string, AgencyAutomationCondition[]]>([
+    ['the buttons that ask', [one(['promise', 'part'])]],
+    ['one of them', [one('promise')]],
+    ['a promised amount', [{ fact: 'promise_amount', op: 'exists' }]],
+  ])('says nothing for a rule kept to %s', (_what, conditions) => {
+    expect(notes([PROMISE_DATE], conditions)).toEqual([]);
+  });
+
+  it('says nothing of a booked call-back’s time, or with no such detail', () => {
+    expect(notes([CALLBACK_AT], [{ fact: 'callback_booked', op: 'eq', value: 'yes' }])).toEqual([]);
+    expect(notes([CALLBACK_AT], [{ fact: 'callback_booked', op: 'eq', value: 'no' }])).toHaveLength(1);
+    expect(notes([OUTCOME])).toEqual([]);
   });
 });
 

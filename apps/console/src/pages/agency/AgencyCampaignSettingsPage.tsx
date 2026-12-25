@@ -142,6 +142,7 @@ import { CampaignHistory } from './campaign-detail/insights/CampaignFacts';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { CampaignWorkspaceFrame } from './campaign-detail/CampaignWorkspace';
+import { useRuleAttention } from '../../components/agency/automations/useAutomationChecks';
 import { useCampaignChrome } from './campaign-detail/useCampaignChrome';
 import type { AgencyCampaign } from '../../types/agency-campaign';
 import styles from './AgencyCampaignSettingsPage.module.css';
@@ -451,7 +452,10 @@ export function AgencyCampaignSettingsPage() {
     are sent whenever they are listed (the flag on, linked or not, MV93), so a rule removed under
     "Other automation rules" without a link stays removed.
   */
+  // "Open the rules" on the campaign's other pages leads here: a closed rule says what is wrong with it (MV180).
+  const ruleAttention = useRuleAttention(canEdit ? campaign : null, role, campaignReadAt);
   const automationEditor = useAutomationEditor({
+    attention: ruleAttention,
     enabled: canEdit,
     columns: imported.ready ? imported.columns : null,
     nameColumn: station ? nameColumnOf(station.facts, selectColumns, hidden) ?? null : null,

@@ -1,9 +1,10 @@
 /**
- * Rules after each call and what an automation does (docs/integrations.md MV162–MV169, MV176–MV180):
+ * Rules after each call and what an automation does (docs/integrations.md MV162–MV169, MV176–MV183):
  *
  *  - a supervisor adds a rule under "After each call" (campaign Settings › Purpose & buttons) on an
  *    automation MagickVoice describes: its steps numbered, Ready to run, the list's columns picked
- *    for its details, "Once per contact in this campaign"; the agent's call ends and the outcome is saved:
+ *    for its details, "Once per contact in this campaign", and only the calls where someone was
+ *    spoken to until the person says otherwise; the agent's call ends and the outcome is saved:
  *    MagickVoice receives one start for `call.finished` with only the details this customer has (no
  *    email address: left out, not a failed run); once MagickVoice says how each step went, the
  *    Automations tab and the call's own page say it for this customer, in one line;
@@ -20,6 +21,8 @@ import type { World } from '../src/fixtures/world.js';
 import { afterCallAutomation, connectWebhook, expectRunInLog, linkAccount, runsOf } from '../src/fixtures/automations.js';
 import { Station } from '../src/pages/station.js';
 
+/** An outcome of a call where someone was spoken to: a new rule starts with it ticked (MV182). */
+const WILL_PAY = { code: 'will_pay', label: 'Will pay' };
 const FOLLOW_UP = { id: 'auto_follow_up', name: 'Follow up after a call' };
 
 /** Settings › Purpose & buttons › After each call: a new rule on `automation`, its editor open. */
@@ -28,6 +31,10 @@ async function addRule(page: Page, world: World, campaignId: string, automation:
   await page.getByRole('tab', { name: /^Purpose & buttons/ }).click();
   await page.getByRole('button', { name: 'Add a rule after each call' }).click();
   const editor = page.getByTestId('after-each-call');
+  // Nothing is called wrong, and no value is asked for, before the person has done anything (MV182).
+  await expect(editor.getByText('For calls where someone was spoken to. Change or remove these if you want other calls.')).toBeVisible();
+  await expect(editor.getByText('Pick the MagickVoice automation to start.')).toHaveCount(0);
+  await expect(editor.getByLabel('Name of a new value', { exact: true })).toHaveCount(0);
   await editor.getByLabel('Then run', { exact: true }).selectOption({ label: automation });
   return editor;
 }
@@ -48,6 +55,7 @@ test('a rule after each call starts a described automation, and the log says wha
   const phone = phoneWithPersona('01');
   const campaign = await supervisorApi.createCampaign(world, {
     name: 'Dues follow-up', contacts: [{ name: 'Anil Kumar', phone, city: 'Pune', email: '' }], agents: [world.agents[0]], start: false,
+    outcomes: [WILL_PAY, ...DEFAULT_OUTCOMES],
   });
   const sup = await newUserPage(world.supervisor);
 
@@ -82,6 +90,11 @@ test('a rule after each call starts a described automation, and the log says wha
       },
     },
     frequency: { mode: 'once_per_contact' },
+    // What a new rule starts with: a button for someone spoken to, and some talk (MV182).
+    conditions: [
+      { fact: 'outcome_code', op: 'in', value: ['will_pay', 'callback'] },
+      { fact: 'talk_seconds', op: 'gte', value: 1 },
+    ],
   })]);
 
   await supervisorApi.req('POST', `/proxy/agency/campaigns/${campaign.id}/start`);
@@ -89,9 +102,11 @@ test('a rule after each call starts a described automation, and the log says wha
   await signIn(page, world.agents[0]);
   await station.startWork();
   await station.expectOnCallWith('Anil Kumar');
+  // Someone is spoken to: at least a second of talk, counted in whole seconds.
+  await page.waitForTimeout(2_000);
   await station.endCall();
   await station.expectWrapUp();
-  await station.fileOutcome(DEFAULT_OUTCOMES[0]!.label, 'break');
+  await station.fileOutcome(WILL_PAY.label, 'break');
 
   await expect.poll(async () => (await sim.integrationRunStarts(prefix)).length, { timeout: 30_000 }).toBe(1);
   const [start] = await sim.integrationRunStarts(prefix);
@@ -132,6 +147,8 @@ test('a sender logged out is said where the rule is made and on the campaign, an
   await expect(attention).toContainText(FOLLOW_UP.name);
   await expect(attention).toContainText('Sales phone is logged out.');
   await attention.getByRole('link', { name: 'Open the rules' }).click();
+  // The closed rule says it, before anything is opened (MV180).
+  await expect(sup.getByTestId('after-call-attention-0')).toContainText('Needs attention: Sales phone is logged out.');
   await sup.getByTestId('after-call-edit-0').click();
   await expect(sup.getByTestId('after-each-call').getByText('Needs attention', { exact: true })).toBeVisible();
 

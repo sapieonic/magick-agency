@@ -8,6 +8,7 @@ import {
   isAgencyCallAutomation,
   missingColumnWarning,
   ruleDrift,
+  sometimesUnknownNotes,
   unknownDetailWarning,
   withDetails,
 } from '../../../utils/integrations/automationDetails';
@@ -414,6 +415,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const label = afterEachCall ? 'Rule' : `MagickVoice automation ${what}`;
   /** What the automation needs is still being read: nothing to ask for yet. */
   const waiting = strict || isAgencyCallAutomation(current) ? detail.status === 'loading' && summary === undefined : false;
+  const nothingPicked = action.automation_id === '' && variableKeys.length === 0;
   return (
     <RuleEditorShell
       rule={rule} index={index} idBase={idBase} legend={label} testId={`automation-rule-editor-${index}`}
@@ -463,13 +465,16 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
       ) : null}
       {rows ? (
         <AutomationDetailsEditor
-          rows={rows} lines={lines} strict={strict} columns={from.columns} index={index} idBase={idBase} fields={fields}
+          rows={rows}
+          notes={afterEachCall ? sometimesUnknownNotes(rows.auto, rule.conditions ?? [], afterEachCall.dispositions, lines, strict) : []}
+          lines={lines} strict={strict} columns={from.columns} index={index} idBase={idBase} fields={fields}
           onPick={(name, source) => (source === null
             ? set(withAutomationAction(rule, { variables: withoutVariable(action.variables, name) }))
             : setVariable(name, source))}
         />
       ) : null}
-      {waiting || (rows && strict && listedNames.length === 0) ? null : variablesBlock}
+      {/* Nothing is asked for before an automation is picked (MV182). */}
+      {waiting || nothingPicked || (rows && strict && listedNames.length === 0) ? null : variablesBlock}
       {repeats ? <HowOftenField rule={rule} onChange={set} index={index} idBase={idBase} fields={fields} /> : null}
     </RuleEditorShell>
   );
