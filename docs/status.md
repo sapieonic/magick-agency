@@ -3267,7 +3267,7 @@ account (built to its v1 through the fake and the simulator), in a real browser.
   recording link (MV66), 402 retried for an hour (MV76), and the assumptions MagickVoice has not
   stated (an events retention of at least 7 days, MV122; a redelivery window of days, MV114).
 
-### MagickVoice automations that say what they do 2026-12-24 (MV160–MV173, [`integrations.md`](integrations.md) §14)
+### MagickVoice automations that say what they do 2026-12-24 (MV160–MV174, [`integrations.md`](integrations.md) §14)
 
 A campaign can start one MagickVoice automation after any call that finishes, once per contact, and
 the admin can see what that automation sends, from which sender, whether it can run now, and
@@ -3285,7 +3285,7 @@ test counts are in the PR.
 
 Not verified: against a real MagickVoice account. Until MagickVoice's account runs a version that
 describes its automations, every automation reads "not described" and a finished run says MagickVoice
-did not say what was sent. Open for Manas: MV160–MV173 themselves, among them that a run MagickVoice
+did not say what was sent. Open for Manas: MV160–MV174 themselves, among them that a run MagickVoice
 accepted uses the contact's turn even when no message was sent (MV163), and the 30-day bound on
 following a wait (MV170).
 

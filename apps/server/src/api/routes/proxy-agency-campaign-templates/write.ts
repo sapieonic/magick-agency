@@ -118,7 +118,7 @@ async function contentRefused(
     sendTemplateRefusal(reply, 'campaign_template_invalid', { details: shape });
     return null;
   }
-  const sections = storedTemplateSections(content.sections as AgencyCampaignTemplateSections);
+  const sections = storedTemplateSections(content.sections as AgencyCampaignTemplateSections, kept);
 
   if (accountId === null) {
     if (content.based_on_template_id !== null) {

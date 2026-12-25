@@ -76,6 +76,8 @@ export interface ActionRunLogRow {
   language: string | null;
   connection_id: string | null;
   automation_id: string | null;
+  /** The automation's name, from the run's copy of the rule (MV174). */
+  automation_name: string | null;
   /** A rendered `campaign.paused` run's pause reason, picked from its `data` by key (MV144). */
   pause_reason: string | null;
   /** What a started automation last reported, and the zones its times are written in (MV169, MV170). */
@@ -103,6 +105,7 @@ const RUN_LOG_COLUMNS = `r.id::text AS id, r.rule_id, NULLIF(btrim(r.rule->>'nam
        THEN COALESCE(r.payload->>'connectionId', r.rule#>>'{action,connection_id}') END AS connection_id,
   CASE WHEN r.action_kind = 'run_automation'
        THEN COALESCE(r.payload->>'automationId', r.rule#>>'{action,automation_id}') END AS automation_id,
+  CASE WHEN r.action_kind = 'run_automation' THEN r.rule#>>'{action,automation_name}' END AS automation_name,
   r.steps, r.waiting_until,
   CASE WHEN r.trigger = 'campaign.paused' THEN r.payload#>>'{data,pause_reason}' END AS pause_reason`;
 

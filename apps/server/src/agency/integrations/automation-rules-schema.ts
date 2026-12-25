@@ -197,6 +197,8 @@ const actionSchema = unionOf('kind', AGENCY_AUTOMATION_ACTION_KINDS, [
   z.object({
     kind: z.literal('run_automation'),
     automation_id: externalId,
+    // MV174: a label, optional; `storedAutomationRules` tidies it and decides which rules keep it.
+    automation_name: z.string({ errorMap: () => ({ message: 'must be text' }) }).max(L.automation_name_chars, `must be at most ${L.automation_name_chars} characters`).optional(),
     variables: variablesSchema,
     // MV165.
     missing_values: oneOf(AGENCY_AUTOMATION_MISSING_VALUES).optional(),

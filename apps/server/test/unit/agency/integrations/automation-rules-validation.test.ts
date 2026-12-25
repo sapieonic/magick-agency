@@ -186,6 +186,17 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
       .toEqual(['automation_rules[0].action']);
   });
 
+  it('an automation\'s name is optional text, at most 200 characters, on a rule that starts one only (MV174)', () => {
+    const run = { kind: 'run_automation', automation_id: 'a', variables: {} };
+    expect(issues([rule({ action: run })])).toEqual([]);
+    expect(issues([rule({ action: { ...run, automation_name: 'x'.repeat(AGENCY_AUTOMATION_LIMITS.automation_name_chars) } })])).toEqual([]);
+    for (const automation_name of ['x'.repeat(AGENCY_AUTOMATION_LIMITS.automation_name_chars + 1), 7, null, { a: 1 }]) {
+      expect(fields([rule({ action: { ...run, automation_name } })])).toEqual(['automation_rules[0].action.automation_name']);
+    }
+    expect(fields([rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {}, automation_name: 'x' } })]))
+      .toEqual(['automation_rules[0].action']);
+  });
+
   it('too many variables', () => {
     const variables = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`v${i}`, { source: 'literal', value: 'x' }]));
     expect(fields([rule({ action: { kind: 'run_automation', automation_id: 'a', variables } })])).toEqual(['automation_rules[0].action.variables']);

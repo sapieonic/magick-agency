@@ -173,6 +173,12 @@ export interface AgencyAutomationRunWhatsapp {
 export interface AgencyAutomationRunAutomation {
   automation_id: string | null;
   /**
+   * The automation's name as the rule held it when it fired (MV174), from the run's own copy of the
+   * rule: a rule renamed, changed or removed since does not change it. Null when the rule held none
+   * (the console says "MagickVoice automation"). Absent from an older server.
+   */
+  automation_name?: string | null;
+  /**
    * What the automation did for this customer, in the server's own words (MV169): "WhatsApp and email
    * sent", "1 of 2 sent. Email not sent: no email address for this contact.", "Started. No result
    * yet.", "Skipped. Already ran for this contact.". Built from the steps MagickVoice reported, and

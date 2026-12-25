@@ -346,14 +346,17 @@ describe('the row (MV58, MV60)', () => {
     const [row] = (await page()).rows;
     expect(row).toMatchObject({
       rule_name: 'Start the flow', trigger: 'campaign.completed', attempt_id: null, transition_at: '2026-11-20T12:00:00.000Z',
-      contact: null, whatsapp: null, automation: { automation_id: 'auto_sent' },
+      contact: null, whatsapp: null, automation: { automation_id: 'auto_sent', automation_name: null },
     });
   });
 
   it('a started automation says what it did, in the zone of the contact, never its steps (MV169, MV170)', async () => {
     const { contactId, attemptId } = await insertCall({ name: 'Meera' });
     await q(`UPDATE agency_contacts SET timezone = 'Asia/Dubai' WHERE id = $1`, [contactId]);
-    const rule = { ...automationRule, id: 'after_call', trigger: { kind: 'call.finished' } };
+    const rule = {
+      ...automationRule, id: 'after_call', trigger: { kind: 'call.finished' },
+      action: { ...automationRule.action, automation_name: 'Send details' },
+    };
     const id = await insertRun({ rule, trigger: 'call.finished', attemptId, payload: { kind: 'run_automation', automationId: 'auto_sent' } });
     const steps = [
       { index: 0, kind: 'send', channel: 'whatsapp_personal', status: 'sent', error_code: null, blank: null, connection_name: 'Sales phone', template_name: null },
@@ -362,7 +365,7 @@ describe('the row (MV58, MV60)', () => {
     await q(`UPDATE agency_action_runs SET steps = $2::jsonb, waiting_until = '2099-12-26T09:30:00Z' WHERE id = $1`, [id, JSON.stringify(steps)]);
     const row = (await page(`attempt_id=${attemptId}`)).rows[0]!;
     expect(row.automation).toEqual({
-      automation_id: 'auto_sent', line: 'WhatsApp sent. Waiting until 26 Dec, 1:30 PM to send the email.', waiting_until: '2099-12-26T09:30:00.000Z',
+      automation_id: 'auto_sent', automation_name: 'Send details', line: 'WhatsApp sent. Waiting until 26 Dec, 1:30 PM to send the email.', waiting_until: '2099-12-26T09:30:00.000Z',
     });
     expect(JSON.stringify(row)).not.toContain('Sales phone');
   });

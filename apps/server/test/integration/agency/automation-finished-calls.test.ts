@@ -343,6 +343,35 @@ describe('the exact request (MV165)', () => {
     }]);
   });
 
+  it('the automation\'s name is the run\'s own: never sent, and the same whatever becomes of the rule (MV174)', async () => {
+    const f = fake();
+    const w = await world([rule()]);
+    await w.call();
+    // Renamed on the rule before the start, then the rule removed: the run was written under the first.
+    await q('UPDATE agency_campaigns SET automation_rules = $2::jsonb WHERE id = $1', [w.campaignId, JSON.stringify([rule({}, { automation_name: 'Send policy' })])]);
+    await tick(f);
+    expect((await wire()).automation).toMatchObject({ automation_id: 'auto_1', automation_name: 'Send details' });
+    await q(`UPDATE agency_campaigns SET automation_rules = '[]'::jsonb WHERE id = $1`, [w.campaignId]);
+    expect((await wire()).automation!.automation_name).toBe('Send details');
+    expect(starts(f)).toHaveLength(1);
+    expect(JSON.stringify(f.calls)).not.toMatch(/Send details|Send policy|automation_name/);
+  });
+
+  it('every run carries its rule as it fired, a skipped one too, and one with no name says none (MV174)', async () => {
+    const w = await world([rule({ frequency: ONCE }), rule({ id: 'r2' }, { missing_values: undefined, variables: { x: { source: 'contact_field', field: 'Nope' } } }), rule({ id: 'r3' }, { automation_name: undefined })]);
+    await w.call();
+    await w.call();
+    const { rows } = await q(`SELECT rule_id, status, reason, rule#>>'{action,automation_name}' AS name FROM agency_action_runs ORDER BY rule_id, created_at`);
+    expect(rows).toEqual([
+      { rule_id: 'r1', status: 'pending', reason: null, name: 'Send details' },
+      { rule_id: 'r1', status: 'skipped', reason: 'already_ran_for_contact', name: 'Send details' },
+      { rule_id: 'r2', status: 'skipped', reason: 'variable_unavailable', name: 'Send details' },
+      { rule_id: 'r2', status: 'skipped', reason: 'variable_unavailable', name: 'Send details' },
+      { rule_id: 'r3', status: 'pending', reason: null, name: null },
+      { rule_id: 'r3', status: 'pending', reason: null, name: null },
+    ]);
+  });
+
   it('a rule saved before this: its own event, and the data it always sent', async () => {
     const old = rule({ trigger: { kind: 'call.dispositioned', codes: ['will_pay'] } }, { missing_values: undefined, variables: { who: { source: 'contact_field', field: 'name' } } });
     const { sent, ids } = await request(old, { name: 'Ravi' });

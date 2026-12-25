@@ -9,10 +9,10 @@
  * (`run_automation`); both take a variable map that says where each of the template's or
  * automation's variables comes from (a closed list of sources, {@link AGENCY_AUTOMATION_FACTS}).
  *
- * Added on 2026-12-24 (MV160–MV172): the `call.finished` trigger (any call that finishes), conditions on
+ * Added on 2026-12-24 (MV160–MV174): the `call.finished` trigger (any call that finishes), conditions on
  * the outcome, a promise and a call-back, how often a rule may start an automation for one contact
  * ({@link AgencyAutomationFrequency}) and what a value a call does not have does to an automation's
- * start (`missing_values`). Every one is optional: a rule saved before them means what it meant.
+ * start (`missing_values`), and the automation's name (`automation_name`). Every one is optional: a rule saved before them means what it meant.
  *
  * Phase 1 stores, checks and copies the rules; the run log (`agency_action_runs`, 0080) and its
  * worker send what a run holds. Nothing evaluates a rule at a call's end until phase 2 hooks the
@@ -308,6 +308,13 @@ export interface AgencyAutomationWhatsappAction {
 export interface AgencyAutomationRunAction {
   kind: 'run_automation';
   automation_id: string;
+  /**
+   * The automation's name when the rule was saved (MV174), so a run can be named without asking
+   * MagickVoice. For people to read, never to decide anything. The console sends it always; the
+   * server tidies it to one line and keeps it only on a rule that has `frequency`, `missing_values`
+   * or the `call.finished` trigger. Absent: no name known, as on every rule before this field.
+   */
+  automation_name?: string;
   variables: AgencyAutomationVariableMap;
   /**
    * What a value this call does not have does (MV165). Absent: the whole run is skipped
@@ -385,6 +392,8 @@ export const AGENCY_AUTOMATION_LIMITS = {
   variable_value_chars: 1024,
   /** A MagickVoice id (connection, automation). */
   external_id_chars: 128,
+  /** The longest `automation_name` a save takes (MV174); a longer one is cut before it is sent. */
+  automation_name_chars: 200,
   template_name_chars: 512,
   /** The most hours a `once_in_hours` frequency waits (30 days), MV162. */
   frequency_hours: 720,

@@ -25,6 +25,7 @@ import { multiParam, parseFilterDate, singleParam, validateEnum, type FilterIssu
 import { matchName } from '../inbound/match-name.js';
 import { UUID_RE } from '../../utils/uuid.js';
 import { automationZone } from '@magick-agency/domain/automation-values';
+import { plainName } from './automation-channel-words.js';
 import { automationRunLine, openWait, type RunLineFacts } from './automation-run-line.js';
 import { AUTOMATION_RULE_ID_RE } from './automation-rules-schema.js';
 
@@ -95,7 +96,10 @@ function automationOf(row: ActionRunLogRow, now: Date): NonNullable<AgencyAutoma
     steps: row.steps, waitingUntil: row.waiting_until,
     timezone: automationZone(row.contact_timezone, row.campaign_timezone), aboutCall: row.attempt_id !== null,
   };
-  return { automation_id: row.automation_id, line: automationRunLine(facts, now), waiting_until: iso(openWait(facts, now)) };
+  return {
+    automation_id: row.automation_id, automation_name: plainName(row.automation_name),
+    line: automationRunLine(facts, now), waiting_until: iso(openWait(facts, now)),
+  };
 }
 
 export function toAutomationRunRow(row: ActionRunLogRow, now: Date = new Date()): AgencyAutomationRunRow {

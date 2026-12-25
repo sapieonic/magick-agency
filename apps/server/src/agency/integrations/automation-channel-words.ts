@@ -35,11 +35,14 @@ export function channelWordsFor(channels: ReadonlyArray<string | null>): (channe
 /** The most of a name MagickVoice gave (a sender, a template, a detail) one line says. */
 const NAME_CHARS = 80;
 
-/** A name as a line says it: one line of text, trimmed and cut, or null when there is none. */
+/**
+ * A name as a line says it: one line of text, trimmed and cut, or null when there is none. Never half
+ * an emoji (a lone surrogate): Postgres refuses one in JSON, and the write that carries it.
+ */
 export function plainName(name: string | null | undefined): string | null {
-  const line = (name ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const line = (name ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\p{Cs}/gu, '').replace(/\s+/g, ' ').trim();
   if (line === '') return null;
-  return line.length > NAME_CHARS ? `${line.slice(0, NAME_CHARS - 1)}…` : line;
+  return line.length > NAME_CHARS ? `${line.slice(0, NAME_CHARS - 1).replace(/\p{Cs}$/u, '')}…` : line;
 }
 
 export const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

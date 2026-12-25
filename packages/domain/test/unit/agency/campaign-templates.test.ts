@@ -449,6 +449,30 @@ describe('diffSections', () => {
   });
 });
 
+describe('an automation\'s name on a rule is a label, never a change (MV174)', () => {
+  const rules = (automation_name?: string, automation_id = 'auto_1') => [{
+    id: 'r1', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+    action: { kind: 'run_automation', automation_id, ...(automation_name === undefined ? {} : { automation_name }), variables: {} },
+  }] as AgencyCampaign['automation_rules'];
+  const sections = (r: AgencyCampaign['automation_rules']): AgencyCampaignTemplateSections => ({ automations: { automation_rules: r } });
+
+  it('gained, changed or gone: nothing differs; the rule itself still does', () => {
+    for (const [a, b] of [[undefined, 'Send details'], ['Send details', 'Send policy'], ['Send details', undefined]] as const) {
+      expect(diffSections(sections(rules(a)), sections(rules(b)))).toEqual([]);
+    }
+    const changed = [{ section: 'automations', change: 'changed', fields: ['automation_rules'] }];
+    expect(diffSections(sections(rules('Send details')), sections(rules('Send details', 'auto_2')))).toEqual(changed);
+    expect(diffSections(sections(rules()), sections([...rules()!, ...rules()!]))).toEqual(changed);
+  });
+
+  it('a campaign made with a newer name is still the template\'s, and the template keeps its own', () => {
+    const resolved = resolve(account(sections(rules('Send details'))));
+    expect(resolved.config.automation_rules).toEqual(rules('Send details'));
+    expect(sectionSourcesForCreate({ automation_rules: rules('Send policy') }, resolved).automations).toBe('account');
+    expect(sectionSourcesForCreate({ automation_rules: rules('Send details', 'auto_2') }, resolved).automations).toBe('campaign');
+  });
+});
+
 describe('sectionSourcesForCreate (CT9)', () => {
   const resolved = resolve(account(only(ACCOUNT_VALUES, 'hours', 'outcomes')), only(ORG_VALUES, 'wrapup'));
 
