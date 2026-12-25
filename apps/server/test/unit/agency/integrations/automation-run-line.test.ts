@@ -38,6 +38,13 @@ describe('a run ended because its automation was switched off while it waited (M
     expect(detail).toBe('The MagickVoice automation was switched off before this run finished');
   });
 
+  it('a message tried and never settled before then: not confirmed; only what was never tried is not sent', () => {
+    const unsure = failed('step_failed');
+    expect(stopped('automation_paused', unsure)).toBe('WhatsApp: we could not confirm whether it was sent. The automation was switched off in MagickVoice before it finished.');
+    expect(stopped('automation_deleted', unsure, left))
+      .toBe('WhatsApp: we could not confirm whether it was sent. Email not sent: the automation was deleted in MagickVoice.');
+  });
+
   it('an automation that broke says no such thing, and neither does another reason', () => {
     expect(stopped('engine_error', step(), left)).toBe('WhatsApp sent.');
     expect(line({ status: 'failed', reason: 'tries_exhausted', detail: automationRunOutcomeOf('failed', 'automation_paused').detail, steps: [left] })).toBeNull();
@@ -96,9 +103,11 @@ describe('the run log\'s line (MV169)', () => {
     expect(done(step(), email({ status: 'failed', error_code: 'recipient_missing' }), step({ status: 'skipped' }), hook('sent')))
       .toBe('1 of 2 sent. Email not sent: no email address for this contact. Web address called.');
     expect(line({ status: 'sent', steps: [failed('step_failed'), step({ status: 'waiting' }), email({ status: 'pending' })] }))
-      .toBe('0 of 3 sent. WhatsApp not sent: MagickVoice could not send it.');
+      .toBe('WhatsApp: we could not confirm whether it was sent.');
+    expect(line({ status: 'sent', steps: [failed('recipient_missing'), step({ status: 'waiting' }), email({ status: 'pending' })] }))
+      .toBe('0 of 3 sent. WhatsApp not sent: no number for this contact.');
     // Finished, a step left pending is not still to come.
-    expect(done(failed('step_failed'), step({ status: 'pending' }))).toBe('WhatsApp not sent: MagickVoice could not send it.');
+    expect(done(failed('recipient_missing'), step({ status: 'pending' }))).toBe('WhatsApp not sent: no number for this contact.');
   });
 
   const WHY: Record<(typeof INTEGRATION_AUTOMATION_STEP_ERROR_CODES)[number], Array<[Partial<StoredRunStep>, string]>> = {
@@ -123,7 +132,8 @@ describe('the run log\'s line (MV169)', () => {
     ],
     // Never "sent": a sender found logged out afterwards never let it go.
     delivery_failed: [[{}, 'WhatsApp not delivered: it did not reach the contact.'], [{ channel: 'email' }, 'Email not delivered: it did not reach the contact.']],
-    step_failed: [[{}, 'WhatsApp not sent: MagickVoice could not send it.']],
+    // Never "not sent": also a send MagickVoice tried and never heard back on.
+    step_failed: [[{}, 'WhatsApp: we could not confirm whether it was sent.'], [{ channel: 'email' }, 'Email: we could not confirm whether it was sent.']],
   };
   it.each(Object.entries(WHY).flatMap(([code, said]) => said.map(([over, words]) => [code, over, words] as const)))('%s %j', (code, over, words) => {
     expect(done(failed(code, over))).toBe(words);
@@ -161,15 +171,28 @@ describe('the run log\'s line (MV169)', () => {
   });
 
   it('a code this build does not know, or none, gets the general words; the same failure twice is said once', () => {
-    for (const code of ['new_code', null]) expect(done(failed(code))).toBe('WhatsApp not sent: MagickVoice could not send it.');
+    for (const code of ['new_code', null]) expect(done(failed(code))).toBe('WhatsApp: we could not confirm whether it was sent.');
     expect(done(failed('insufficient_credits'), failed('insufficient_credits'), email()))
       .toBe('1 of 3 sent. 2 WhatsApp messages not sent: not enough MagickVoice credits.');
   });
 
+  it('a message nobody can confirm: never "not sent", in words or in a count, whatever is beside it', () => {
+    const unsure = failed('step_failed');
+    expect(done(unsure, unsure)).toBe('2 WhatsApp messages: we could not confirm whether they were sent.');
+    expect(done(email(), unsure)).toBe('Email sent. WhatsApp: we could not confirm whether it was sent.');
+    expect(done(email({ status: 'failed', error_code: 'recipient_missing' }), unsure))
+      .toBe('Email not sent: no email address for this contact. WhatsApp: we could not confirm whether it was sent.');
+    for (const code of ['engine_error', 'automation_paused', 'automation_deleted']) {
+      const { status, reason, detail } = automationRunOutcomeOf('failed', code);
+      expect(line({ status, reason, detail, steps: [unsure] }), code).not.toMatch(/not sent|of \d+ sent/);
+    }
+  });
+
   it('web addresses have their own words and are never messages', () => {
     expect(done(hook('sent'))).toBe('Web address called.');
-    expect(done(hook('failed'))).toBe('Web address not reached.');
-    expect(done(hook('sent'), hook('sent'), hook('failed'))).toBe('2 web addresses called. Web address not reached.');
+    expect(done(hook('failed'))).toBe('Web address: we could not confirm the call.');
+    expect(done(hook('sent'), hook('sent'), hook('failed'))).toBe('2 web addresses called. Web address: we could not confirm the call.');
+    expect(done(hook('failed'), hook('failed'))).toBe('2 web addresses: we could not confirm the calls.');
   });
 
   it('finished and nothing done: no step applied; no steps reported (an older MagickVoice): it did not say, never "sent"', () => {

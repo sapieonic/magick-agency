@@ -15,7 +15,7 @@ type Queryable = Pick<PoolClient, 'query'>;
  *  - it ended here before MagickVoice accepted it: skipped, cancelled, or failed;
  *  - MagickVoice took it and the automation chose to do nothing: its conditions did not match, or
  *    it does not listen for the event;
- *  - it finished there and certainly did nothing for the customer ({@link automationDidNothingSql}).
+ *  - it finished there and did nothing for the customer ({@link automationDidNothingSql}).
  * Kept: any other run MagickVoice accepted, and a run whose last start is unclear (`send_unclear`),
  * which may have reached the customer.
  */

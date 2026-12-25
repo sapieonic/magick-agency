@@ -10,6 +10,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
+const { automationRunOutcomeOf } = await import('../../../src/agency/integrations/action-run-status.js');
 const { INTEGRATION_AUTOMATION_STEP_ERROR_CODES } = await import('../../../src/agency/integrations/integration-transport.js');
 const { dncRepository } = await import('../../../src/dnc/dnc.repository.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
@@ -244,7 +245,11 @@ describe('a turn given back (MV163)', () => {
     ['its message sent', finishedWith([step('sent')])],
     ['one of two sent', finishedWith([step('failed', 'recipient_missing'), step('sent')])],
     ['handed over, reported undelivered later', finishedWith([step('failed', 'delivery_failed')])],
-    ['not sent for a reason nobody can name', finishedWith([step('failed', 'step_failed')])],
+    ['nobody can say whether it was sent', finishedWith([step('failed', 'step_failed')])],
+    ...['automation_paused', 'automation_deleted', 'engine_error'].map((code) => [
+      `tried and never settled before the run ended, ${code}`,
+      `${finishedWith([step('failed', 'step_failed'), step('skipped')], 'failed')}, reason = 'automation_failed', detail = '${automationRunOutcomeOf('failed', code).detail}'`,
+    ]),
     ['a code this build does not know', finishedWith([step('failed', 'a_new_code')])],
     ['failed with no code', finishedWith([step('failed')])],
     ['a web address called, no message sent', finishedWith([step('failed', 'recipient_missing'), step('sent', null, 'webhook')])],

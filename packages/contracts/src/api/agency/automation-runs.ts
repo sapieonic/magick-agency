@@ -179,7 +179,10 @@ export interface AgencyAutomationRunWhatsapp {
  *    before every message was reached.
  *  - `not_sent`: it finished and no message reached the customer: each failed, or every step was skipped.
  *  - `waiting`: it is at a wait (`waiting_until`).
- *  - `failed`: the run failed (its `status`) and no message was sent.
+ *  - `failed`: the run failed (its `status`) and no message is known to be sent.
+ *
+ * Null when that is not known, as when the only messages that failed are ones nobody can say were sent or
+ * not (its `line` says "we could not confirm whether it was sent").
  */
 export const AGENCY_AUTOMATION_RUN_RESULTS = ['sent', 'partly_sent', 'not_sent', 'waiting', 'failed'] as const;
 export type AgencyAutomationRunResult = (typeof AGENCY_AUTOMATION_RUN_RESULTS)[number];

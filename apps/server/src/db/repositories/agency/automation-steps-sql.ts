@@ -8,8 +8,14 @@ import type { AgencyAutomationRunResult } from '@magick-agency/contracts/api/age
 import { STEPS_KEPT } from '../../../agency/integrations/automation-run-line.js';
 
 /**
- * The codes of a message that certainly never left MagickVoice. `delivery_failed` is not one (it was
- * handed over first), nor is `step_failed` or a code this build does not know (nobody can say).
+ * The codes of a message that did not reach the customer, so the contact's turn is given back (MV163).
+ *  - Most say it was refused before it went.
+ *  - `connection_inactive`, `connection_missing`, `template_missing` and `template_not_approved` can also
+ *    follow a message that was accepted and failed later: MagickVoice puts them in place of
+ *    `delivery_failed` when the sender or the template is wrong at that moment. The turn is then given
+ *    back because the provider reported that the message failed.
+ * `delivery_failed` itself is not one, nor is `step_failed` or a code this build does not know: a send
+ * MagickVoice tried and never heard back on is `step_failed`, so nobody can say whether it went.
  */
 export const NEVER_SENT_STEP_CODES = [
   'connection_inactive', 'connection_missing', 'template_missing', 'template_not_approved', 'recipient_missing',
@@ -20,16 +26,19 @@ const anyStep = (alias: string, test: string): string => `jsonb_path_exists(${al
 const NEVER_SENT = `@.kind == "send" && @.status == "failed" && (${NEVER_SENT_STEP_CODES.map((c) => `@.error_code == "${c}"`).join(' || ')})`;
 
 /**
- * Whether the automation finished and certainly did nothing for the customer (MV163): every step it
- * reported was skipped, or is a message that never left. False where that is not certain: no step
- * reported (an older MagickVoice), a list that was cut, a message handed over whatever became of it, a
- * step still to come, or a web address, which may have been reached even when it failed.
+ * Whether the automation finished and did nothing for the customer (MV163): every step it reported was
+ * skipped, or is a message that did not reach the customer ({@link NEVER_SENT_STEP_CODES}). False where
+ * that is not certain: no step reported (an older MagickVoice), a list that was cut, a message handed over
+ * that failed with no reason named (`delivery_failed`), one nobody can say was sent or not (`step_failed`),
+ * a step still to come, or a web address, which may have been reached even when it failed.
  */
 export const automationDidNothingSql = (alias: string): string =>
   `COALESCE(${alias}status IN ('delivered', 'read', 'failed', 'cancelled')
      AND jsonb_array_length(${alias}steps) BETWEEN 1 AND ${STEPS_KEPT - 1}
      AND NOT ${anyStep(alias, `!(@.status == "skipped" || (${NEVER_SENT}))`)}, false)`;
 
+/** Nobody can say whether it was sent: the line says "we could not confirm" (`automationRunLine`). */
+const UNCONFIRMED = `@.kind == "send" && @.status == "failed" && !(${[...NEVER_SENT_STEP_CODES, 'delivery_failed'].map((c) => `@.error_code == "${c}"`).join(' || ')})`;
 const SENT = '@.kind == "send" && @.status == "sent"';
 const FAILED = '@.kind == "send" && @.status == "failed"';
 const SKIPPED = '@.kind == "send" && @.status == "skipped"';
@@ -37,7 +46,8 @@ const SKIPPED = '@.kind == "send" && @.status == "skipped"';
 /**
  * What a `run_automation` run came to for the customer (MV184), an {@link AgencyAutomationRunResult} or
  * NULL when the steps do not say: an older MagickVoice, no message step, a run still going and at no
- * wait, or one cancelled before any message.
+ * wait, one cancelled before any message, or one that finished with no message known to be sent and one
+ * nobody can confirm.
  */
 export const automationResultSql = (alias: string): string => `CASE
     WHEN ${alias}status = 'sent' THEN CASE WHEN ${alias}waiting_until > now() THEN ${word('waiting')} END
@@ -47,6 +57,7 @@ export const automationResultSql = (alias: string): string => `CASE
       ELSE ${word('sent')} END
     WHEN ${alias}status = 'failed' THEN ${word('failed')}
     WHEN ${alias}status = 'cancelled' THEN NULL
+    WHEN ${anyStep(alias, UNCONFIRMED)} THEN NULL
     WHEN ${anyStep(alias, FAILED)} THEN ${word('not_sent')}
     WHEN ${anyStep(alias, SKIPPED)} AND NOT ${anyStep(alias, '@.status != "skipped"')} THEN ${word('not_sent')}
   END`;

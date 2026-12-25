@@ -66,11 +66,16 @@ function countBy<T>(items: readonly T[], key: (item: T) => string): Array<[strin
 function notSentWords(step: StoredRunStep, n: number): string {
   // MagickVoice took it, then it failed: whether it ever left is not said, so neither is "sent".
   if (step.error_code === 'delivery_failed') return `not delivered: ${n === 1 ? 'it' : 'they'} did not reach the contact`;
-  return `not sent: ${whyNotSent(step, n)}`;
+  const why = whyNotSent(step, n);
+  // Nobody can say whether it went, so it is never called not sent.
+  return why === null ? `we could not confirm whether ${n === 1 ? 'it was' : 'they were'} sent` : `not sent: ${why}`;
 }
 
-/** Why a message was not sent. A code this build does not know, and MagickVoice's own general one, get the general words. */
-function whyNotSent(step: StoredRunStep, n: number): string {
+/**
+ * Why a message was not sent, or null when that is not certain: MagickVoice's general `step_failed`, which
+ * also stands for a send it tried and never heard back on, and a code this build does not know.
+ */
+function whyNotSent(step: StoredRunStep, n: number): string | null {
   // A name MagickVoice gave no longer has one when its sender was deleted.
   const sender = step.connection_name ?? 'its sender';
   const reachedBy = step.channel === 'email' ? 'email address' : step.channel === 'whatsapp' || step.channel === 'whatsapp_personal' ? 'number' : 'address';
@@ -86,7 +91,7 @@ function whyNotSent(step: StoredRunStep, n: number): string {
     case 'capability_disabled': return 'this kind of message is switched off on the MagickVoice account';
     // Not by whom: MagickVoice's own checks refuse a message too, before WhatsApp or the email service sees it.
     case 'provider_rejected': return n === 1 ? 'the message was refused' : 'the messages were refused';
-    default: return 'MagickVoice could not send it';
+    default: return null;
   }
 }
 
@@ -133,6 +138,8 @@ function stoppedLine(run: RunLineFacts): string | null {
 }
 
 const isMessage = (s: StoredRunStep): boolean => s.kind === 'send';
+/** A failed message nobody can say was sent or not. */
+const isUnconfirmed = (s: StoredRunStep): boolean => s.error_code !== 'delivery_failed' && whyNotSent(s, 1) === null;
 const isWebhook = (s: StoredRunStep): boolean => s.kind === 'webhook';
 
 /** What the steps did and what the run waits for, or null when no step has done anything and it waits for none. */
@@ -148,19 +155,23 @@ function stepsLine(run: RunLineFacts, now: Date): string | null {
   if (failed.length === 0) {
     if (sent.length > 0) parts.push(sentWords(sent, words));
   } else {
-    // A skipped step is not counted: its branch or condition did not apply (MV169).
+    // A skipped step is not counted: its branch or condition did not apply (MV169). Nothing is counted
+    // beside a message nobody can say was sent or not.
     const all = sent.length + failed.length + toCome.length;
-    if (all > 1) parts.push(`${sent.length} of ${all} sent.`);
+    if (failed.some(isUnconfirmed)) {
+      if (sent.length > 0) parts.push(sentWords(sent, words));
+    } else if (all > 1) parts.push(`${sent.length} of ${all} sent.`);
     for (const [, n, s] of countBy(failed, (step) => `${words(step.channel).name}|${notSentWords(step, 1)}`)) {
       const channel = words(s.channel);
-      parts.push(`${n === 1 ? capital(channel.name) : `${n} ${channel.many}`} ${notSentWords(s, n)}.`);
+      parts.push(`${n === 1 ? capital(channel.name) : `${n} ${channel.many}`}${isUnconfirmed(s) ? ':' : ''} ${notSentWords(s, n)}.`);
     }
   }
 
   const webhooks = steps.filter(isWebhook);
-  for (const [status, words2] of [['sent', 'called'], ['failed', 'not reached']] as const) {
+  // A failed one may have been reached: its answer was an error, or never came.
+  for (const [status, one, many] of [['sent', ' called', ' called'], ['failed', ': we could not confirm the call', ': we could not confirm the calls']] as const) {
     const n = webhooks.filter((s) => s.status === status).length;
-    if (n > 0) parts.push(`${n === 1 ? 'Web address' : `${n} web addresses`} ${words2}.`);
+    if (n > 0) parts.push(`${n === 1 ? `Web address${one}` : `${n} web addresses${many}`}.`);
   }
 
   const until = openWait(run, now);
