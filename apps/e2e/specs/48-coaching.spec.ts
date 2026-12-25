@@ -94,8 +94,8 @@ test('a call of 30 seconds is read for talking style, shown on its page and in C
     const facets = ((await style()).json['moments'] as Array<{ facet: string; turn_index: number }>);
     expect(facets.length).toBeGreaterThan(0);
     const path = `/proxy/agency/coaching/calls/${long.webrtc_call_id}/feedback`;
-    expect(await supervisorApi.raw('POST', path, { facet: facets[0]!.facet, turn_index: 99, verdict: 'not_right' })).toMatchObject({ status: 400, json: { code: 'coaching_moment_invalid' } });
-    expect((await supervisorApi.raw('POST', path, { facet: facets[0]!.facet, turn_index: facets[0]!.turn_index, verdict: 'not_right' })).status).toBeLessThan(300);
+    expect(await supervisorApi.raw('POST', path, { facet: facets[0]!.facet, turn_index: 99, verdict: 'did_not_happen' })).toMatchObject({ status: 400, json: { code: 'coaching_moment_invalid' } });
+    expect((await supervisorApi.raw('POST', path, { facet: facets[0]!.facet, turn_index: facets[0]!.turn_index, verdict: 'did_not_happen' })).status).toBeLessThan(300);
     expect((await style()).json['my_feedback']).toHaveLength(1);
   });
 });
