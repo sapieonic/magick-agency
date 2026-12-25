@@ -156,6 +156,56 @@ describe('enqueueRunsForAttempt (MV30, MV31)', () => {
     expect(rows[0].payload).toEqual({});
   });
 
+  it.each([
+    ['an older trigger, as before', { kind: 'call.dispositioned', codes: ['will_pay'] }, 0],
+    ['call.finished, as MagickVoice', { kind: 'call.finished' }, 1],
+  ] as const)('conditions on numbers and on text that looks like one, as Postgres holds them: %s (MV161, MV173)', async (_name, trigger, at) => {
+    const column = (field: string, op: string, value: string | string[]) => ({ fact: 'contact_field', field, op, value });
+    const call = (fact: string, op: string, value: number) => ({ fact, op, value });
+    /** The rule, its condition, and whether it fires on an older trigger and on `call.finished`. */
+    const cases: Array<[string, object, readonly [boolean, boolean]]> = [
+      ['try_eq', call('attempt_number', 'eq', 10), [true, true]], ['try_neq', call('attempt_number', 'neq', 10), [false, false]],
+      ['try_gte', call('attempt_number', 'gte', 9), [true, true]], ['try_lte', call('attempt_number', 'lte', 9), [false, false]],
+      ['talk_eq', call('talk_seconds', 'eq', 100), [true, true]], ['talk_neq', call('talk_seconds', 'neq', 100), [false, false]],
+      ['talk_gte', call('talk_seconds', 'gte', 20), [true, true]], ['talk_lte', call('talk_seconds', 'lte', 20), [false, false]],
+      ['promise_eq', call('promise_amount', 'eq', 125000), [true, true]], ['promise_eq_not', call('promise_amount', 'eq', 125000.5), [false, false]],
+      ['promise_gte', call('promise_amount', 'gte', 9000), [true, true]], ['promise_lte', call('promise_amount', 'lte', 9000), [false, false]],
+      ['due_eq', column('due', 'eq', '125000'), [true, true]], ['due_eq_grouped', column('due', 'eq', '125,000'), [false, true]],
+      ['due_in', column('due', 'in', ['125000']), [false, true]],
+      ['due_gte', column('due', 'gte', '9000'), [true, true]], ['due_lte', column('due', 'lte', '9000'), [false, false]],
+      ['rupees_eq', column('rupees', 'eq', '125000'), [true, true]], ['rupees_gte', column('rupees', 'gte', '9000'), [true, true]],
+      ['rupees_in', column('rupees', 'in', ['125000']), [false, true]],
+      ['ref_eq', column('ref', 'eq', '7'), [true, false]], ['ref_same', column('ref', 'eq', '007'), [true, true]],
+      ['ref_neq', column('ref', 'neq', '7'), [false, true]], ['ref_gte', column('ref', 'gte', '7'), [true, true]], ['ref_lte', column('ref', 'lte', '6'), [false, false]],
+      ['account_eq', column('account', 'eq', '9007199254740992'), [true, false]], ['account_same', column('account', 'eq', '9007199254740993'), [true, true]],
+      ['account_neq', column('account', 'neq', '9007199254740992'), [false, true]],
+      ['blank_lte', column('blank', 'lte', '5000'), [false, false]], ['spaces_lte', column('spaces', 'lte', '5000'), [false, false]],
+      ['absent_lte', column('absent', 'lte', '5000'), [false, false]],
+      ['phone_eq', column('phone', 'eq', '919800000001'), [true, false]], ['phone_same', column('phone', 'eq', '+919800000001'), [true, true]],
+    ];
+    // A campaign holds 20 rules, so two campaigns.
+    for (const some of [cases.slice(0, 16), cases.slice(16)]) {
+      await truncateAll();
+      const w = await world(some.map(([id, condition]) => rule({ id, trigger: trigger as unknown as AgencyAutomationRule['trigger'], conditions: [condition] as AgencyAutomationRule['conditions'] })), {
+        attempt_number: 10, talk_seconds: 100, promise_date: '2026-11-25', promise_amount: '125000',
+      });
+      await q(`UPDATE agency_contacts SET context = $1`, [JSON.stringify({
+        name: 'Ravi', due: '1,25,000', rupees: '₹1,25,000', ref: '007', account: '9007199254740993', phone: '+919800000001', blank: '', spaces: '  ',
+      })]);
+      await enqueueRunsForAttempt(w.attemptId);
+      expect((await runs()).map((r) => r.rule_id).sort()).toEqual(some.filter(([, , fires]) => fires[at]).map(([id]) => id).sort());
+    }
+  });
+
+  it('a promise at most an amount does not fire on a call with no promise (MV161)', async () => {
+    const atMost: AgencyAutomationRule['conditions'] = [{ fact: 'promise_amount', op: 'lte', value: 5000 }];
+    const none = await world([rule({ conditions: atMost })]);
+    expect(await enqueueRunsForAttempt(none.attemptId)).toEqual({ pending: 0, skipped: 0, duplicates: 0 });
+    await truncateAll();
+    const small = await world([rule({ conditions: atMost })], { promise_date: '2026-11-25', promise_amount: '0' });
+    expect(await enqueueRunsForAttempt(small.attemptId)).toMatchObject({ pending: 1 });
+  });
+
   it('fires on the automatic no_disposition close (decision 5) and on an unanswered call', async () => {
     const lapsed = await world([rule({ trigger: { kind: 'call.dispositioned', codes: ['no_disposition'] } })],
       { disposition_code: 'no_disposition' });
@@ -224,6 +274,15 @@ describe('enqueueRunsForTransition (MV30, MV31)', () => {
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: new Date('2026-11-28T11:00:00Z') });
     await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'completed', transitionAt: at });
     expect((await runs()).map((r) => r.rule_id)).toEqual(['stopped', 'stopped']);
+  });
+
+  it("with leave_out a transition's data is the campaign's id and the trigger (MV165)", async () => {
+    const w = await world([{ ...stopped, action: { ...stopped.action, missing_values: 'leave_out' } as AgencyAutomationRule['action'] }]);
+    await enqueueRunsForTransition({ campaignId: w.campaignId, status: 'stopped', transitionAt: new Date('2026-11-28T10:00:00Z') });
+    expect((await runs())[0]!.payload).toStrictEqual({
+      kind: 'run_automation', automationId: 'auto_9', eventName: 'campaign.stopped', variables: { c: expect.any(String), t: 'stopped' },
+      data: { campaign_id: w.campaignId, trigger: 'campaign.stopped' },
+    });
   });
 });
 
@@ -317,10 +376,10 @@ describe('the claim (MV36)', () => {
     const client = await getTestPool().connect();
     try {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`SET ${s} = off`);
-      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, null]);
+      const { rows } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, null, null, null, null]);
       expect(rows).toHaveLength(3);
       // With the pace's anti-join too (MV54): still never more than the batch.
-      const { rows: paced } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, 20]);
+      const { rows: paced } = await client.query(ACTION_RUN_CLAIM_SQL, [3, 60_000, 20, 120, null, null]);
       expect(paced).toHaveLength(3);
     } finally {
       for (const s of ['enable_hashjoin', 'enable_mergejoin', 'enable_hashagg', 'enable_material']) await client.query(`RESET ${s}`);

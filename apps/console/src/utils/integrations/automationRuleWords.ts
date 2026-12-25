@@ -1,3 +1,4 @@
+import { automationNameOf } from './automationName';
 import { AGENCY_AUTOMATION_NO_DISPOSITION_CODE, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { AgencyDispositionEntry } from '../../types/agency-campaign';
 import { OUTCOME_LABELS, joinAnd } from '../agencyCampaignConfigForm';
@@ -12,11 +13,13 @@ export const RUN_AUTOMATION_KEPT =
 
 /**
  * A rule the editor does not edit, in plain words (MV86): when it fires and what it does, and, for
- * a `run_automation`, that it is kept as it came (MV86).
+ * a `run_automation`, that it is kept as it came (MV86). It names the automation by a list read
+ * on the page (`automationName`), else as the rule keeps it, and never says its id (MV181).
  */
 export function automationRuleWords(
   rule: AgencyAutomationRule,
   dispositions: readonly AgencyDispositionEntry[],
+  automationName?: (id: string) => string | null,
 ): { what: string; note: string | null } {
   const t = rule.trigger;
   let when: string;
@@ -35,7 +38,8 @@ export function automationRuleWords(
   const conditions = rule.conditions?.length ?? 0;
   const iff = conditions > 0 ? `, if ${conditions === 1 ? 'its condition holds' : `its ${conditions} conditions hold`}` : '';
   if (rule.action.kind === 'run_automation') {
-    return { what: `${when}${iff}: start the MagickVoice automation ‘${rule.action.automation_id}’.`, note: RUN_AUTOMATION_KEPT };
+    const name = automationNameOf(rule.action, automationName);
+    return { what: `${when}${iff}: start ${name === null ? 'a MagickVoice automation' : `the MagickVoice automation ‘${name}’`}.`, note: RUN_AUTOMATION_KEPT };
   }
   return { what: `${when}${iff}: send WhatsApp ‘${rule.action.template_name}’.`, note: null };
 }

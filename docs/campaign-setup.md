@@ -59,6 +59,7 @@ aim for; the content, limits and wording follow what this repo supports.
 | CS47 | **The message picker says what a good message is and offers what the server takes.** Under the picker's line, in either place (CS39): "Say who is calling and that you will call back. Keep it under 10 seconds." The file picker offers the contract's types (`ABANDON_CLIP_ACCEPT`: .wav, .mp3, .ogg), not `audio/*`. An upload refused with a code the console does not know says "The clip couldn’t be uploaded. Try again in a moment.", never the server's sentence (AS15) | **Default, pending Manas** |
 | CS48 | **The template editor's section is "How to dial"**, as the steps name it (it was "Dialling mode"); everywhere a section's name is shown (the editor, its history, Apply to drafts, the diff list). Its key stays `dialling` | **Default, pending Manas** |
 | CS49 | **The duplicates chip names the rule and leads to it.** Step 2's duplicates chip says what the rows repeated: "15 rows repeat the phone number of an earlier row" on the phone check, "… the Loan No of an earlier row" (or "the Loan No and Branch") on the chosen columns, and "… an earlier row" otherwise (a job that names no key). Columns are joined in words, as the mapper's note joins them ("Loan No and Branch"); Details keeps its "Loan No + Branch". On a check, while the mapping can still change, the chip has **Change** ("Change what counts as a duplicate"), beside the download when it has one: it opens the column mapper scrolled to "Check duplicates on", with that select focused. Like Change columns, it sets the check aside: the file is checked again from the mapper. Change columns still opens the mapper at the top. No Change once the customers are added (CS8). The step never opens the mapper by itself for duplicates: dropping a repeated number is the right default for most lists, and CS8 checks a sure file straight away. Choosing the rule is not fixing rows, so CS6 stands | **Decided** (Manas, 2026-12-12) |
+| CS50 | **After each call.** Purpose & buttons has a section between the buttons and Advanced: the rules that start a MagickVoice automation when any call finishes, whatever the outcome or only for the calls chosen (`integrations.md` MV176–MV183). Each is one sentence with its On/Off and Edit; "Then run automation" on an outcome and on the unanswered calls has the same What it does, This campaign’s details and How often. Shown where the rule editor is (CS22–CS25); in Settings someone who cannot edit sees the sentences only. An automation that cannot send, or a column still to pick, is a warning and never holds the save. A new rule starts with the calls where someone was spoken to, in two lines of "Only if" to change or remove (MV182); a closed rule whose automation needs attention says why |
 
 ## 2. Shared parts
 
@@ -122,6 +123,10 @@ campaign, then Settings.
   `OutcomeWhatsAppRules.tsx` beside "Then send WhatsApp"; the campaign's own changes are
   `CampaignAutomationRules.tsx`, under `AgentsTimingStep`'s Advanced (both pages give it the editor's
   context, as they do Purpose & buttons).
+- **After each call** (CS50, `integrations.md` MV176–MV183): built (2026-12-24).
+  `components/agency/automations/AfterEachCallRules.tsx`, over the same `AutomationRuleEditor.tsx`,
+  between the buttons and Advanced in `PurposeButtonsStep`; the read-only sentences are
+  `AfterEachCallSummaries` in the same file.
 - **How to dial** (CS27–CS38, `predictive.md` §3): built (2026-12-07). The rules (cards' copy, why
   Predictive cannot be chosen, PD4 both ways, the team-size fact, the bounds, what a save sends and
   each refusal's words) are `utils/agency/dialling.ts`; the form holds them as `config.dialling`

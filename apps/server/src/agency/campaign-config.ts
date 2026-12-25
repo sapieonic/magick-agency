@@ -1002,7 +1002,7 @@ export function validateOutcomeDispositions(
  * model, its limits, ids unique, what a campaign trigger may hold). Then the cross-field rule
  * (MV24, MV29), whenever the body carries the rules or the catalog, on the EFFECTIVE pair (the body
  * over `base`), as {@link validateOutcomeDispositions} does for the automatic outcomes: every code a
- * `call.dispositioned` rule names is in the outcome list (`rulesWithMissingCodes`, the domain's
+ * `call.dispositioned` rule, or an `outcome_code` condition, names is in the outcome list (`rulesWithMissingCodes`, the domain's
  * rule, the template fill-in's too), `no_disposition` always accepted (decision 5: the automatic
  * close fires rules). The catalog side is what refuses an edit that takes away a code a rule fires
  * on, keyed on the rule so the operator sees which one; a rule switched off counts too.
@@ -1035,12 +1035,13 @@ export function validateAutomationRules(
   // Unknown (no base), or a malformed catalog: that is the catalog validator's refusal.
   if (rules === undefined || !Array.isArray(catalog)) return [];
   const list = rules as unknown[];
-  return rulesWithMissingCodes(rules, catalog).map(({ index, id, codes }) => {
+  return rulesWithMissingCodes(rules, catalog).map(({ index, id, codes, condition }) => {
     const named = codes.map((c) => `'${c}'`).join(', ');
     const rule = list[index] as { name?: unknown } | undefined;
     const label = typeof rule?.name === 'string' && rule.name.trim() !== '' ? `“${rule.name.trim()}” (${id})` : `'${id}'`;
     return {
-      field: `automation_rules[${index}].trigger.codes`,
+      // MV161: an `outcome_code` condition's code is keyed on the condition.
+      field: condition === undefined ? `automation_rules[${index}].trigger.codes` : `automation_rules[${index}].conditions[${condition}].value`,
       // Worded for the edit that caused it: rules naming a missing code, or a catalog edit that took
       // one away. MV29, MV95: the catalog refusal says where the console changes the rules.
       message: hasRules

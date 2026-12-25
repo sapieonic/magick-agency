@@ -4,6 +4,7 @@ import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import { useTenant } from '../../../contexts/TenantContext';
 import { hasPermission } from '../../../utils/permissions';
 import { CampaignHealthStrip } from '../../../components/agency/CampaignHealthStrip';
+import { AutomationsNeedAttention } from '../../../components/agency/automations/AutomationsNeedAttention';
 import { AgencyRetryDialog } from '../../../components/agency/AgencyRetryDialog';
 import { DEFAULT_RETRY_SELECTOR, retryCreatedToast } from '../../../utils/agencyRetrySelector';
 import type { CampaignTabId } from '../../../utils/agencyCampaignTabs';
@@ -186,7 +187,10 @@ export function useCampaignChrome({
     would be invisible to the supervisor who opened another one first.
   */
   const strip = campaign && readsStats ? (
-    <CampaignHealthStrip stats={stats} campaignId={campaign.id} campaignStatus={campaign.status} role={role} />
+    <>
+      <CampaignHealthStrip stats={stats} campaignId={campaign.id} campaignStatus={campaign.status} role={role} />
+      <AutomationsNeedAttention campaign={campaign} role={role} asOf={lastUpdatedAt} />
+    </>
   ) : null;
 
   const dialogs = (

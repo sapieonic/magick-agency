@@ -180,8 +180,11 @@ predictive settings `dialling_mode?`, `predictive_ceiling?`, `predictive_target_
 contract's `AgencyDiallingMode` and `AgencyNoAgentAction`, `agency/predictive.ts`, not copied;
 `docs/predictive.md` §5),
 `automation_rules?` (the campaign's automation rules, typed by the dialer contract's
-`AgencyAutomationRule`, `agency/automation-rules.ts`, not copied; `docs/integrations.md` §6, MV20–MV39;
-an account template's `automations` section holds it), and `pause_reason?`
+`AgencyAutomationRule`, `agency/automation-rules.ts`, not copied; `docs/integrations.md` §6, MV20–MV39 and
+MV160–MV165; an account template's `automations` section holds it), what an automation does and
+whether it can run (`AgencyAutomationSummary*`, `AgencyCampaignAutomationCheck*` in
+`integrations.ts`, MV166–MV168; the public layer owns them outright, worded by the server, with a
+`fact` typed by the dialer contract's `AgencyAutomationFact`), and `pause_reason?`
 (`AgencyCampaignPauseReason`), `paused_at?` and `pause_abandonment_rate_pct?`, row columns always
 served and typed for the console's Resume warning, decisions AW1–AW3; the internal
 handlers serialise it in `apps/server/src/api/responses/agency-campaign.response.ts`), the carriers a

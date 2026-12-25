@@ -15,6 +15,7 @@
  * does not fire, and a variable with no value is said so rather than sent blank.
  */
 import {
+  AGENCY_AUTO_DISPOSITION_OUTCOMES,
   AGENCY_AUTOMATION_CAMPAIGN_FACTS,
   AGENCY_AUTOMATION_CALL_TRIGGER_KINDS,
   AGENCY_AUTOMATION_DISPOSITIONED_FACTS,
@@ -23,6 +24,10 @@ import {
   AGENCY_AUTOMATION_PAUSED_FACTS,
   AGENCY_AUTOMATION_TRIGGER_KINDS,
   AGENCY_AUTOMATION_VARIABLE_CATALOGUE,
+  AGENCY_INBOUND_TOOK_OVER_DISPOSITION_CODE,
+  AGENCY_REDIALED_DISPOSITION_CODE,
+  type AgencyAttemptOutcome,
+  type AgencyAutoDispositionOutcome,
   type AgencyAutomationCallTriggerKind,
   type AgencyAutomationCallType,
   type AgencyAutomationCampaignTriggerKind,
@@ -107,14 +112,15 @@ export function isPausedFact(fact: string): boolean {
  * Whether a variable may take `fact` on a rule with trigger `trigger` (MV27, MV65, MV132):
  * `transition` on a campaign trigger only, `pause_reason` on `campaign.paused` only; every call
  * fact on a call trigger only, the outcome's own (notes, call-back, promise) on
- * `call.dispositioned` only; `campaign_name` on every trigger. The save's check (the server's
- * schema) and the catalogue's `triggers` read this one rule.
+ * `call.dispositioned` and (MV160: some of its calls have one) `call.finished`; `campaign_name` on
+ * every trigger. The save's check (the server's schema) and the catalogue's `triggers` read this
+ * one rule.
  */
 export function factAllowedOn(fact: string, trigger: string): boolean {
   if (fact === 'campaign_name') return true;
   if (!isCallTrigger(trigger)) return isCampaignFact(fact) && (!PAUSED_FACTS.has(fact) || trigger === 'campaign.paused');
   if (isCampaignFact(fact)) return false;
-  return trigger === 'call.dispositioned' || !DISPOSITIONED_FACTS.has(fact);
+  return trigger !== 'call.unanswered' || !DISPOSITIONED_FACTS.has(fact);
 }
 
 /** One entry of the variable catalogue (MV64), with the triggers it is valid on. */
@@ -177,14 +183,122 @@ function sameValue(text: string, value: string | number): boolean {
   return actual !== null && actual === wanted;
 }
 
+/** An amount with grouping commas: `1,25,000`, `125,000`, `12,500.50`. */
+const GROUPED_NUMBER_RE = /^-?\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?$/;
+/** A number as a number prints. Not `007`, `+91…`, `1e3` or `.5`: those are text. */
+const PLAIN_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+/** What people write round an amount: `₹1,25,000`, `Rs. 5,000/-`, `INR 500`. */
+const CURRENCY_RE = /^(?:₹|rs\.?|inr)\s?/i;
+const RUPEES_ONLY_RE = /\/-$/;
+/** With more digits than this, two different numbers may read as one: an account or a card number. */
+const EXACT_DIGITS = 15;
+
+/**
+ * `text` as digits on a `call.finished` rule (MV173): one currency sign before it and one `/-` after
+ * it dropped, then its grouping commas. Only when what is left is a grouped or a plain number: `₹007`
+ * and `INR code 5` stay as they are, text.
+ */
+function amountDigits(text: string): string {
+  const bare = text.replace(CURRENCY_RE, '').replace(RUPEES_ONLY_RE, '');
+  const amount = GROUPED_NUMBER_RE.test(bare) || PLAIN_NUMBER_RE.test(bare) ? bare : text;
+  return GROUPED_NUMBER_RE.test(amount) ? amount.replaceAll(',', '') : amount;
+}
+
+/** The number `text` is when compared for being the same on a `call.finished` rule (MV173), or null: it is text. */
+function exactNumber(text: string): number | null {
+  const plain = amountDigits(text);
+  if (!PLAIN_NUMBER_RE.test(plain)) return null;
+  return plain.replace(/[-.]/g, '').replace(/^0+/, '').length <= EXACT_DIGITS ? Number(plain) : null;
+}
+
+/** {@link sameValue} on a `call.finished` rule (MV173): the same trimmed text, or the same {@link exactNumber}. */
+function sameAsAutomation(text: string, value: unknown): boolean {
+  if (typeof value !== 'string' && typeof value !== 'number') return false;
+  const wanted = String(value).trim();
+  if (typeof value === 'string' && text === wanted) return true;
+  const actual = exactNumber(text);
+  return actual !== null && actual === exactNumber(wanted);
+}
+
+/** The number a roster value is put in order by on a `call.finished` rule (MV173): an amount or any number text, else null. */
+function orderAsAutomation(text: string): number | null {
+  const n = Number(amountDigits(text));
+  return Number.isFinite(n) ? n : null;
+}
+
+const UNANSWERED: ReadonlySet<string> = new Set(AGENCY_AUTO_DISPOSITION_OUTCOMES);
+
+/**
+ * The codes that name how `call` ended, for an `outcome_code` condition (MV161): the outcome a
+ * person saved (or `no_disposition`) alone; else, for a call that was not answered, its own outcome
+ * and the button's code the campaign stamps on it (OD1), either of which names it.
+ */
+export function callOutcomeCodes(call: Pick<AutomationCallFacts, 'outcome' | 'disposition_code' | 'auto_disposition_code'>): string[] {
+  if (call.disposition_code !== null) return [call.disposition_code];
+  const codes = call.outcome !== null && UNANSWERED.has(call.outcome) ? [call.outcome] : [];
+  if (call.auto_disposition_code !== null && !codes.includes(call.auto_disposition_code)) codes.push(call.auto_disposition_code);
+  return codes;
+}
+
+/** The outcomes a call ends with when our side ended it: never `call.finished` on their own (MV160). */
+const OUR_FAULT: ReadonlySet<string> = new Set(['agent_disconnected', 'orphaned', 'canceled'] satisfies AgencyAttemptOutcome[]);
+/** The codes the dialler itself writes on a call that goes on elsewhere (MV46): not an outcome. */
+const SYSTEM_CODES: ReadonlySet<string> = new Set([AGENCY_REDIALED_DISPOSITION_CODE, AGENCY_INBOUND_TOOK_OVER_DISPOSITION_CODE]);
+
+/**
+ * The events a call is to its campaign's rules, as it stands (MV30, MV160): with an outcome code (a
+ * person's, or `no_disposition`) it is `call.dispositioned`; ended with an unanswered outcome it is
+ * `call.unanswered`. Beside either it is `call.finished`, once: an outcome a person saved, the
+ * automatic close, or an unanswered call that settled. A call still live or connected with no code
+ * yet is none, and never `call.finished`: a call the dialler redialled or an inbound call took over
+ * ({@link SYSTEM_CODES}), nor one our side ended ({@link OUR_FAULT}) that nobody saved an outcome on.
+ */
+export function callEventKinds(
+  call: Pick<AutomationCallFacts, 'outcome' | 'disposition_code'> & { ended: boolean },
+): AgencyAutomationCallTriggerKind[] {
+  const kinds: AgencyAutomationCallTriggerKind[] = [];
+  if (call.disposition_code !== null) kinds.push('call.dispositioned');
+  if (call.ended && call.outcome !== null && UNANSWERED.has(call.outcome)) kinds.push('call.unanswered');
+  const code = call.disposition_code;
+  const closedByUs = code === AGENCY_AUTOMATION_NO_DISPOSITION_CODE && call.outcome !== null && OUR_FAULT.has(call.outcome);
+  if (kinds.length > 0 && (code === null || (!SYSTEM_CODES.has(code) && !closedByUs))) kinds.push('call.finished');
+  return kinds;
+}
+
+/** One of the three conditions about what the call ended with (MV161). A malformed one is false. */
+function outcomeConditionHolds(fact: string, op: string, value: unknown, call: AutomationCallFacts): boolean {
+  if (fact === 'outcome_code') {
+    const codes = callOutcomeCodes(call);
+    if (op === 'in') return Array.isArray(value) && codes.some((c) => value.includes(c));
+    if (typeof value !== 'string' || codes.length === 0) return false;
+    return op === 'eq' ? codes.includes(value) : op === 'neq' ? !codes.includes(value) : false;
+  }
+  if (fact === 'callback_booked') return op === 'eq' && value === (call.callback_at ? 'yes' : 'no');
+  const amount = numberOf(call.promise_amount);
+  if (amount === null) return false;
+  if (op === 'exists') return true;
+  const wanted = numberOf(value);
+  if (wanted === null) return false;
+  return op === 'gte' ? amount >= wanted : op === 'lte' ? amount <= wanted : op === 'eq' ? amount === wanted : false;
+}
+
+/**
+ * How a condition on a roster column compares (MV173). `as_automation`, a `call.finished` rule's: as
+ * MagickVoice compares the same detail in an automation made for Agency calls, so both decide alike.
+ * `as_before`, every older trigger's: as rules were compared before `call.finished`, kept as it was
+ * because saved rules send by it.
+ */
+export type AutomationColumnCompare = 'as_before' | 'as_automation';
+
 /**
  * What condition `condition` says of `call` (MV25). A number fact compares as a number; a contact
- * field as trimmed text (`eq`, `neq`, `in`; case kept; `eq` and `neq` also as an amount when the
- * condition's value is a number), as a number (`gte`, `lte`: both sides must read as numbers, an
- * Indian-formatted amount included, else false), or `exists` (a non-blank value). A contact field that is absent is
- * `neq` anything and fails every other op. A malformed condition is false.
+ * field as trimmed text or as a number, by `compare` (MV173), or `exists` (a non-blank value). A
+ * contact field that is absent is `neq` anything and fails every other op. A malformed condition is
+ * false.
  */
-export function conditionHolds(condition: AgencyAutomationCondition, call: AutomationCallFacts): boolean {
+export function conditionHolds(
+  condition: AgencyAutomationCondition, call: AutomationCallFacts, compare: AutomationColumnCompare = 'as_before',
+): boolean {
   if (!isRecord(condition)) return false;
   const { fact, op, value } = condition;
   if (fact === 'attempt_number' || fact === 'talk_seconds') {
@@ -198,17 +312,22 @@ export function conditionHolds(condition: AgencyAutomationCondition, call: Autom
       default: return false;
     }
   }
+  if (fact === 'outcome_code' || fact === 'promise_amount' || fact === 'callback_booked') return outcomeConditionHolds(fact, op, value, call);
   if (fact !== 'contact_field' || typeof condition.field !== 'string') return false;
   const raw = Object.hasOwn(call.contact, condition.field) ? call.contact[condition.field] : undefined;
-  const text = textOf(raw);
+  const cell = textOf(raw);
+  // A detail with nothing in it is never sent (MV165), so on `call.finished` a blank cell is a missing one.
+  const text = compare === 'as_automation' && cell !== null && !isMeaningfulValue(cell) ? null : cell;
+  const same = compare === 'as_before' ? sameValue : sameAsAutomation;
   switch (op) {
     case 'exists': return text !== null && text !== '';
-    case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && sameValue(text, value);
-    case 'neq': return (typeof value === 'string' || typeof value === 'number') && (text === null || !sameValue(text, value));
-    case 'in': return text !== null && Array.isArray(value) && value.some((v) => String(v).trim() === text);
+    case 'eq': return text !== null && (typeof value === 'string' || typeof value === 'number') && same(text, value);
+    case 'neq': return (typeof value === 'string' || typeof value === 'number') && (text === null || !same(text, value));
+    case 'in': return text !== null && Array.isArray(value)
+      && value.some((v) => (compare === 'as_before' ? String(v).trim() === text : same(text, v)));
     case 'gte':
     case 'lte': {
-      const a = numberOf(text);
+      const a = compare === 'as_before' || text === null ? numberOf(text) : orderAsAutomation(text);
       const b = numberOf(value);
       if (a === null || b === null) return false;
       return op === 'gte' ? a >= b : a <= b;
@@ -218,9 +337,21 @@ export function conditionHolds(condition: AgencyAutomationCondition, call: Autom
 }
 
 /**
+ * A finished call as a `call.finished` rule's conditions read it (MV175): a call that ended with an
+ * unanswered outcome, and on which nobody saved one, has no talk time. Its stored seconds count from the
+ * customer's pick-up, so a call abandoned with no agent free, or answered by a machine, has some though
+ * nobody talked. The older triggers read the stored seconds, as their saved rules always did.
+ */
+function asFinishedCall(call: AutomationCallFacts): AutomationCallFacts {
+  const saved = call.disposition_code !== null && call.disposition_code !== AGENCY_AUTOMATION_NO_DISPOSITION_CODE;
+  return !saved && call.outcome !== null && UNANSWERED.has(call.outcome) ? { ...call, talk_seconds: 0 } : call;
+}
+
+/**
  * Whether `rule` fires for `event` (MV22–MV25): it is on, its trigger is the event's kind (a
- * `call.dispositioned` rule naming the call's code, a `call.unanswered` rule its outcome), a call
- * event's call type is one of the rule's, and every condition holds. A campaign event has no call,
+ * `call.dispositioned` rule naming the call's code, a `call.unanswered` rule its outcome, a
+ * `call.finished` rule any call: the event itself is made only of a finished one,
+ * {@link callEventKinds}), a call event's call type is one of the rule's, and every condition holds. A campaign event has no call,
  * so a campaign rule with a condition never fires (the save refuses one).
  */
 export function ruleFires(rule: AgencyAutomationRule, event: AutomationEvent): boolean {
@@ -231,21 +362,23 @@ export function ruleFires(rule: AgencyAutomationRule, event: AutomationEvent): b
   if (!Array.isArray(conditions)) return false;
   if (!('call' in event)) return conditions.length === 0;
 
-  const { call } = event;
+  const call = event.kind === 'call.finished' ? asFinishedCall(event.call) : event.call;
   if (!Array.isArray(rule.call_types) || !rule.call_types.includes(call.call_type)) return false;
   if (event.kind === 'call.dispositioned') {
     const codes = trigger['codes'];
     if (call.disposition_code === null || !Array.isArray(codes) || !codes.includes(call.disposition_code)) return false;
-  } else {
+  } else if (event.kind === 'call.unanswered') {
     const outcomes = trigger['outcomes'];
     if (call.outcome === null || !Array.isArray(outcomes) || !outcomes.includes(call.outcome)) return false;
   }
-  return conditions.every((c) => conditionHolds(c as AgencyAutomationCondition, call));
+  const compare = event.kind === 'call.finished' ? 'as_automation' : 'as_before';
+  return conditions.every((c) => conditionHolds(c as AgencyAutomationCondition, call, compare));
 }
 
 /**
  * Whether any of `rules` could fire on a call event with this outcome: an enabled rule for campaign
- * calls whose trigger names `code` (`call.dispositioned`) or `outcome` (`call.unanswered`). The
+ * calls whose trigger names `code` (`call.dispositioned`) or `outcome` (`call.unanswered`), or is
+ * `call.finished` (any code, or any unanswered outcome). The
  * trigger tests of {@link ruleFires} only, its conditions left out, so it never says no where
  * `ruleFires` would say yes: a save site that gets false skips the hook altogether (no flag read, no
  * transaction, no savepoint), on the dialer's hottest paths. Anything not a list of rules is none.
@@ -260,6 +393,7 @@ export function rulesMayFire(rules: unknown, event: { code?: string | null; outc
     const trigger = rule['trigger'];
     if (trigger['kind'] === 'call.dispositioned') return code !== null && Array.isArray(trigger['codes']) && trigger['codes'].includes(code);
     if (trigger['kind'] === 'call.unanswered') return outcome !== null && Array.isArray(trigger['outcomes']) && trigger['outcomes'].includes(outcome);
+    if (trigger['kind'] === 'call.finished') return code !== null || (outcome !== null && UNANSWERED.has(outcome));
     return false;
   });
 }
@@ -276,7 +410,35 @@ export function rulesMayFireOnTransition(rules: unknown, status: string): boolea
   return rules.some((rule: unknown) => isRecord(rule) && rule['enabled'] === true && isRecord(rule['trigger']) && rule['trigger']['kind'] === kind);
 }
 
-/** The value of `fact` for `event` as text, or null when the event has none (MV27). */
+/** An unanswered call's outcome in words a customer may read, for `call.finished` (MV160). */
+const UNANSWERED_WORDS: Readonly<Record<AgencyAutoDispositionOutcome, string>> = {
+  no_answer: 'No answer',
+  busy: 'Busy',
+  unreachable: 'Switched off or not reachable',
+  failed: 'Call failed',
+  invalid: 'Invalid number',
+  abandoned: 'Abandoned',
+  machine: 'Answering machine',
+};
+/** What the outcome of a call closed with none saved reads as, on `call.finished` (MV160). */
+export const NO_OUTCOME_WORDS = 'No outcome saved';
+
+/**
+ * The outcome of a finished call, which is never empty on `call.finished` (MV160): the outcome
+ * list's label, else the unanswered outcome in words, else the code as it is (one the list no longer
+ * has), else {@link NO_OUTCOME_WORDS}.
+ */
+function finishedOutcome(call: AutomationCallFacts): string {
+  const label = trimmedOrNull(call.disposition_label);
+  if (label !== null) return label;
+  if (call.disposition_code !== null) return call.disposition_code === AGENCY_AUTOMATION_NO_DISPOSITION_CODE ? NO_OUTCOME_WORDS : call.disposition_code;
+  return UNANSWERED_WORDS[call.outcome as AgencyAutoDispositionOutcome] ?? NO_OUTCOME_WORDS;
+}
+
+/**
+ * The value of `fact` for `event` as text, or null when the event has none (MV27). On
+ * `call.finished` the outcome and its code always have one (MV160).
+ */
 export function factValue(fact: AgencyAutomationFact, event: AutomationEvent): string | null {
   if (!('call' in event)) {
     if (fact === 'campaign_name') return event.campaign_name;
@@ -289,12 +451,16 @@ export function factValue(fact: AgencyAutomationFact, event: AutomationEvent): s
   switch (fact) {
     case 'campaign_name': return call.campaign_name;
     case 'outcome': return call.outcome;
-    case 'disposition_code': return call.disposition_code ?? call.auto_disposition_code;
+    case 'disposition_code': {
+      const code = call.disposition_code ?? call.auto_disposition_code;
+      if (code !== null || event.kind !== 'call.finished') return code;
+      return call.outcome !== null && UNANSWERED.has(call.outcome) ? call.outcome : AGENCY_AUTOMATION_NO_DISPOSITION_CODE;
+    }
     case 'talk_seconds': return String(Math.max(0, Math.round(call.talk_seconds)));
     case 'attempt_number': return String(call.attempt_number);
     case 'agent_name': return call.agent_name;
     case 'customer_number': return call.customer_number;
-    case 'disposition_label': return trimmedOrNull(call.disposition_label);
+    case 'disposition_label': return event.kind === 'call.finished' ? finishedOutcome(call) : trimmedOrNull(call.disposition_label);
     case 'notes': return trimmedOrNull(call.notes);
     case 'callback_at': return call.callback_at ? formatDayMonthTime(call.callback_at, call.timezone ?? 'UTC') : null;
     case 'ended_at': return call.ended_at ? formatDayMonthTime(call.ended_at, call.timezone ?? 'UTC') : null;
@@ -353,10 +519,14 @@ export function isMeaningfulValue(value: string): boolean {
   return visible !== '' && !PLACEHOLDERS.has(visible.toLowerCase());
 }
 
-/** Each variable's value, or the name of the first one that has none (or one too long to send, MV67). */
+/**
+ * Each variable's value, or the name of the first one that has none (or one too long to send, MV67).
+ * With `leaveOut` (MV165) one that has none is left out instead; one too long still refuses.
+ */
 function renderVariables(
   map: unknown,
   event: AutomationEvent,
+  leaveOut: boolean,
 ): { ok: true; values: Record<string, string> } | { ok: false; variable: string; tooLong?: true } | null {
   if (!isRecord(map)) return null;
   const values: Record<string, string> = {};
@@ -376,7 +546,10 @@ function renderVariables(
     }
     // MV27, MV83: never blank, and never a placeholder a spreadsheet or an export left in a cell.
     // A literal is the operator's own text and is taken as typed.
-    if (value === null || (source.source === 'literal' ? value.trim() === '' : !isMeaningfulValue(value))) return { ok: false, variable: name };
+    if (value === null || (source.source === 'literal' ? value.trim() === '' : !isMeaningfulValue(value))) {
+      if (leaveOut) continue;
+      return { ok: false, variable: name };
+    }
     if (value.length > AGENCY_AUTOMATION_LIMITS.variable_value_chars) return { ok: false, variable: name, tooLong: true };
     values[name] = value;
   }
@@ -388,12 +561,14 @@ function renderVariables(
  * source has no value for this event (a blank roster column, a call with no agent) is not sent
  * blank: the answer says which, and the run is stored `skipped`. A WhatsApp message goes to the
  * number the call dialled; a campaign event has no customer, so one is `rule_invalid` (the save
- * refuses it). A `run_automation` is sent with the trigger as its event name.
+ * refuses it). A `run_automation` is sent with the trigger as its event name, and with
+ * `missing_values: 'leave_out'` (MV165) it is sent without the names that have no value for this call
+ * rather than skipped.
  */
 export function renderRuleAction(rule: AgencyAutomationRule, event: AutomationEvent): AutomationRenderResult {
   const action = isRecord(rule) && isRecord(rule.action) ? rule.action : null;
   if (!action) return { ok: false, reason: 'rule_invalid', detail: 'the rule has no action' };
-  const rendered = renderVariables(action.variables, event);
+  const rendered = renderVariables(action.variables, event, action.kind === 'run_automation' && action.missing_values === 'leave_out');
   if (rendered === null) return { ok: false, reason: 'rule_invalid', detail: 'the variable map is malformed' };
   if (!rendered.ok) {
     return {
@@ -432,16 +607,27 @@ function catalogHas(catalog: unknown, code: string): boolean {
   return Array.isArray(catalog) && catalog.some((e) => isRecord(e) && e['code'] === code);
 }
 
-/** One rule that names codes a catalog lacks: its position, its id, and the codes. */
+/** One place a rule names codes a catalog lacks: the rule's position, its id, and the codes. */
 export interface AutomationRuleMissingCodes {
   index: number;
   id: string;
   codes: string[];
+  /** The `outcome_code` condition that names them (its position, MV161); absent: the trigger does. */
+  condition?: number;
+}
+
+/** The codes an `outcome_code` condition names, or none for any other condition (MV161). */
+function conditionCodes(condition: unknown): string[] {
+  if (!isRecord(condition) || condition['fact'] !== 'outcome_code') return [];
+  const value = condition['value'];
+  return (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === 'string');
 }
 
 /**
  * The `call.dispositioned` rules of `rules` that name a code `catalog` does not list (MV24, MV29):
- * each with the codes missing. `no_disposition` is never missing: the server writes it on the
+ * each with the codes missing; and the rules with an `outcome_code` condition that names one, one
+ * entry per condition (MV161; an unanswered outcome, which is no button's, is never missing there).
+ * `no_disposition` is never missing: the server writes it on the
  * automatic close. Disabled rules count too, so a rule switched off cannot be left naming a code
  * that is gone. The save refuses these; a template's fill-in leaves them out (MV35).
  */
@@ -451,11 +637,19 @@ export function rulesWithMissingCodes(rules: unknown, catalog: unknown): Automat
   rules.forEach((rule, index) => {
     if (!isRecord(rule) || !isRecord(rule['trigger'])) return;
     const trigger = rule['trigger'];
-    if (trigger['kind'] !== 'call.dispositioned' || !Array.isArray(trigger['codes'])) return;
-    const codes = (trigger['codes'] as unknown[]).filter(
+    const id = typeof rule['id'] === 'string' ? rule['id'] : '';
+    const missing = (codes: unknown[]) => codes.filter(
       (c): c is string => typeof c === 'string' && c !== AGENCY_AUTOMATION_NO_DISPOSITION_CODE && !catalogHas(catalog, c),
     );
-    if (codes.length > 0) out.push({ index, id: typeof rule['id'] === 'string' ? rule['id'] : '', codes });
+    if (trigger['kind'] === 'call.dispositioned' && Array.isArray(trigger['codes'])) {
+      const codes = missing(trigger['codes'] as unknown[]);
+      if (codes.length > 0) out.push({ index, id, codes });
+    }
+    if (!Array.isArray(rule['conditions'])) return;
+    (rule['conditions'] as unknown[]).forEach((c, condition) => {
+      const codes = missing(conditionCodes(c)).filter((code) => !UNANSWERED.has(code));
+      if (codes.length > 0) out.push({ index, id, codes, condition });
+    });
   });
   return out;
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   FakeIntegrationTransport,
   fakeAutomation,
+  fakeDescribedAutomation,
   signedDelivery,
 } from '../../../../src/agency/integrations/fake-integration-transport.js';
 import { verifyWebhook } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
@@ -177,5 +178,47 @@ describe('the fake: automations, runs and events (MV105)', () => {
     expect(d.headers['x-magick-delivery-id']).toMatch(/^dlv_/);
     expect(d.rawBody).not.toContain('"kind"');
     expect(verifyWebhook(d.rawBody, d.headers, secret)).toEqual(event);
+  });
+});
+
+describe('the fake: what an automation does and how its run went (MV166, MV169)', () => {
+  const described = fakeDescribedAutomation({ id: 'auto_fake_1' });
+
+  it('gives the steps, details and problems on the get, the source alone on the list, and none scripted without them', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, [described, fakeAutomation({ id: 'auto_old' })]);
+    expect((await fake.getAutomation(KEY, 'auto_fake_1')).data).toMatchObject({ source: 'agency_call', ready: true, problems: [], steps: [{ kind: 'send' }, { kind: 'wait' }, { channel: 'email' }] });
+    const [first, second] = (await fake.listAutomations(KEY)).data;
+    expect(first).toMatchObject({ source: 'agency_call' });
+    for (const key of ['inputs', 'steps', 'ready', 'problems']) expect(first, key).not.toHaveProperty(key);
+    expect(second).not.toHaveProperty('source');
+    expect((await fake.getAutomation(KEY, 'auto_old')).data).not.toHaveProperty('steps');
+  });
+
+  it('a run carries its sends, moves as told, and its finished event ends what was left', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, [described]);
+    const run = await fake.runAutomation(KEY, RUN);
+    expect(run.data.steps?.map((s) => [s.index, s.channel, s.status])).toEqual([[0, 'whatsapp_personal', 'pending'], [2, 'email', 'pending']]);
+    fake.reportSteps(run.data.id, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], '2026-11-22T10:00:00.000Z');
+    expect((await fake.getAutomationRun(KEY, run.data.id)).data).toMatchObject({
+      status: 'running', waiting_until: '2026-11-22T10:00:00.000Z', steps: [{ status: 'sent' }, { status: 'waiting' }],
+    });
+    const event = fake.finishRun(run.data.id, 'succeeded');
+    expect(event!.data).toMatchObject({ waiting_until: null, steps: [{ status: 'sent' }, { status: 'sent' }] });
+    expect(() => fake.reportSteps(run.data.id, [{ index: 9 }])).toThrow(/no step 9/);
+  });
+
+  it('answers as an older MagickVoice when told: none of the later fields anywhere', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, [described]);
+    fake.answerAsOlder();
+    const got = (await fake.getAutomation(KEY, 'auto_fake_1')).data;
+    for (const key of ['source', 'inputs', 'steps', 'ready', 'problems']) expect(got, key).not.toHaveProperty(key);
+    expect((await fake.listAutomations(KEY)).data[0]).not.toHaveProperty('source');
+    const run = await fake.runAutomation(KEY, RUN);
+    expect(run.data).not.toHaveProperty('steps');
+    expect((await fake.getAutomationRun(KEY, run.data.id)).data).not.toHaveProperty('waiting_until');
+    expect(fake.finishRun(run.data.id, 'succeeded')!.data).not.toHaveProperty('steps');
   });
 });

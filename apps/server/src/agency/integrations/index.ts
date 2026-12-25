@@ -69,10 +69,15 @@ export function defaultAutomationWorkerDeps(): ActionRunWorkerDeps {
     resolveApiKey: (tenantId, accountId) => getIntegrationLinkService().openKey({ tenantId, accountId }),
     isEnabled: automationsEnabled,
     safety: createActionRunSendSafety(),
-    paceLimit: () => actionRunSafetyLimits().sendsPerMinute,
+    paceLimit: actionRunSafetyLimits,
     // MV125: events flow for the account while its link's events sweep finishes passes.
     eventsFlowing: (tenantId, accountId) => agencyIntegrationLinkRepository.eventsFlowing({ tenantId, accountId, provider: MAGICKVOICE_PROVIDER },
       eventsFreshSeconds(config.agency.automations.eventsSweepSeconds)),
+    // MV172: what the editor's and the campaign page's reads already said, else one read of its own.
+    automationWaits: {
+      known: (tenantId, accountId, automationId) => getIntegrationCatalog().hasWait({ tenantId, accountId }, automationId),
+      learn: (tenantId, accountId, automationId) => getIntegrationCatalog().learnWait({ tenantId, accountId }, automationId),
+    },
   };
 }
 
@@ -106,6 +111,8 @@ export {
   FAKE_CAPABILITIES,
   FakeIntegrationTransport,
   fakeAutomation,
+  fakeAutomationStep,
+  fakeDescribedAutomation,
   fakeBodyParameter,
   fakeConnection,
   fakeIdentity,

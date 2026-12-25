@@ -292,11 +292,22 @@ export function sameTemplateValue(a: unknown, b: unknown): boolean {
   return canonical(a) === canonical(b);
 }
 
+/**
+ * `value` of `field` as it is compared: an automation's name on a rule (`automation_name`, MV174) is
+ * a label the rule carries, not a setting, so gaining or changing one is not a change.
+ */
+function comparable(field: string, value: unknown): unknown {
+  if (field !== 'automation_rules' || !Array.isArray(value)) return value;
+  return value.map((rule: { action?: unknown } | null) => (rule !== null && typeof rule === 'object' && rule.action !== null && typeof rule.action === 'object'
+    ? { ...rule, action: { ...rule.action, automation_name: undefined } }
+    : rule));
+}
+
 /** The fields of section `key` whose normalised values differ. */
 function changedFields<K extends Key>(key: K, a: unknown, b: unknown): AgencyCampaignTemplateSectionField<K>[] {
   const na = normaliseSection(key, a as AgencyCampaignTemplateSectionValues<K>) as Record<string, unknown>;
   const nb = normaliseSection(key, b as AgencyCampaignTemplateSectionValues<K>) as Record<string, unknown>;
-  return fieldsOf(key).filter((f) => !sameTemplateValue(na[f], nb[f]));
+  return fieldsOf(key).filter((f) => !sameTemplateValue(comparable(f, na[f]), comparable(f, nb[f])));
 }
 
 // ── Filling in a template (CT2, CT5) ─────────────────────────────────────────
@@ -411,7 +422,7 @@ export function resolveTemplateSections(input: {
     }
   }
   // MV35: the automations section is won whole like any other (CT2), but its `call.dispositioned`
-  // rules name outcome codes, and the outcomes may have come from another level of the chain (or
+  // rules (and any rule's `outcome_code` condition, MV161) name outcome codes, and the outcomes may have come from another level of the chain (or
   // the built-in list). A rule naming a code the filled-in catalog lacks would make the create
   // refuse the whole campaign, so it is left out here, with a note naming it; the rest stay.
   const rules = sections.automations!.automation_rules;
@@ -419,7 +430,7 @@ export function resolveTemplateSections(input: {
   if (Array.isArray(rules) && missing.length > 0) {
     const dropped = new Set(missing.map((m) => m.index));
     sections.automations!.automation_rules = rules.filter((_, i) => !dropped.has(i));
-    notes.push({ code: 'automation_codes_missing', section: 'automations', rules: missing.map((m) => m.id) });
+    notes.push({ code: 'automation_codes_missing', section: 'automations', rules: [...new Set(missing.map((m) => m.id))] });
   }
   if (sections.recording!.record_calls === true && !can.record) {
     sections.recording!.record_calls = false;

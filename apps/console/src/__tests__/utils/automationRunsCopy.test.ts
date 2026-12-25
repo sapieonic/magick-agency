@@ -2,11 +2,13 @@ import { describe, it, expect } from 'vitest';
 import {
   AGENCY_ACTION_RUN_REASONS,
   AGENCY_ACTION_RUN_DETAIL_REASONS,
+  AGENCY_AUTOMATION_RUN_STATUS_FILTERS,
+  type AgencyAutomationRunRow,
 } from '@magick-agency/contracts/api/agency/automation-runs';
-import { AGENCY_AUTOMATION_PAUSE_REASONS, AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
+import { AGENCY_AUTOMATION_PAUSE_REASONS, AGENCY_AUTOMATION_TRIGGER_KINDS, type AgencyActionRunStatus, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import {
   AUTOMATION_PAUSE_REASON_WORDS,
-  AUTOMATION_RUN_FILTER_LABELS,
+  AUTOMATION_RUN_STATUS_CHOICES,
   AUTOMATION_RUN_REASON_WORDS,
   AUTOMATION_RUN_AUTOMATION_REASON_WORDS,
   AUTOMATION_RUN_UNKNOWN_FINAL,
@@ -14,7 +16,10 @@ import {
   AUTOMATION_TRIGGER_LABELS,
   automationRunDetailLine,
   automationRunReasonLine,
+  automationRunShown,
+  automationRunTone,
   automationRunStatusLabel,
+  statusesOf,
   automationRunTriggerLine,
   formatRunWhen,
 } from '../../utils/integrations/automationRunsCopy';
@@ -138,13 +143,74 @@ describe('an automation run in its own words (MV115, MV116)', () => {
     expect(automationRunStatusLabel('failed', 'run_automation')).toBe('Failed');
     expect(automationRunStatusLabel('sent', 'whatsapp_template')).toBe('Sent');
     expect(automationRunStatusLabel('delivered')).toBe('Delivered');
-    expect(AUTOMATION_RUN_FILTER_LABELS).toEqual({ sent: 'Sent or started', delivered: 'Delivered or completed' });
   });
 
   it('says why an automation failed or was cancelled, on the run that stopped', () => {
     expect(automationRunReasonLine({ status: 'failed', reason: 'automation_failed', tries: 1, next_attempt_at: '', action_kind: 'run_automation' })).toBe('The MagickVoice automation failed.');
     expect(automationRunReasonLine({ status: 'cancelled', reason: 'automation_cancelled', tries: 1, next_attempt_at: '', action_kind: 'run_automation' }))
       .toBe('The MagickVoice automation was cancelled on MagickVoice.');
+  });
+});
+
+describe('what a run came to for the customer (MV184)', () => {
+  type Result = NonNullable<AgencyAutomationRunRow['automation']>['result'];
+  const shown = (status: AgencyActionRunStatus, result?: Result) =>
+    automationRunShown({ status, automation: { automation_id: 'auto_1', ...(result === undefined ? {} : { result }) } });
+
+  it.each<[AgencyActionRunStatus, Result, string, string]>([
+    ['delivered', 'sent', 'delivered', 'Completed'],
+    ['delivered', 'partly_sent', 'partly_sent', 'Partly sent'],
+    ['delivered', 'not_sent', 'not_sent', 'Not sent'],
+    ['delivered', 'not_confirmed', 'not_confirmed', 'Not confirmed'],
+    ['delivered', null, 'delivered', 'Completed'],
+    ['delivered', undefined, 'delivered', 'Completed'],
+    ['sent', 'waiting', 'waiting', 'Waiting'],
+    ['sent', null, 'sent', 'Started'],
+    ['failed', 'failed', 'failed', 'Failed'],
+    ['failed', 'partly_sent', 'partly_sent', 'Partly sent'],
+    ['failed', 'sent', 'failed', 'Failed'],
+    ['cancelled', null, 'cancelled', 'Cancelled'],
+  ])('%s with the result %s is listed as %s and reads %s', (status, result, value, word) => {
+    expect(shown(status, result)).toBe(value);
+    expect(automationRunStatusLabel(shown(status, result), 'run_automation')).toBe(word);
+  });
+
+  it('a result this build does not know reads as the run’s status', () => {
+    expect(shown('delivered', 'something_new' as Result)).toBe('delivered');
+  });
+
+  it.each([
+    ['partly_sent', 'warn'], ['not_confirmed', 'warn'], ['waiting', 'warn'], ['not_sent', 'bad'], ['failed', 'bad'], ['delivered', 'good'],
+  ] as const)('%s looks %s', (value, tone) => {
+    expect(automationRunTone(value)).toBe(tone);
+  });
+
+  it('a WhatsApp message’s run is by its status alone', () => {
+    expect(automationRunShown({ status: 'delivered', automation: null })).toBe('delivered');
+  });
+
+  it('every value the server lists runs by is in exactly one choice, whose words are the badge’s', () => {
+    const asked = AUTOMATION_RUN_STATUS_CHOICES.flatMap((c) => c.statuses);
+    expect([...asked].sort()).toEqual([...AGENCY_AUTOMATION_RUN_STATUS_FILTERS].sort());
+    for (const choice of AUTOMATION_RUN_STATUS_CHOICES) {
+      for (const value of choice.statuses) {
+        for (const kind of ['whatsapp_template', 'run_automation'] as const) {
+          expect(choice.label.toLowerCase().split(' or '), `${value} ${kind}`).toContain(automationRunStatusLabel(value, kind).toLowerCase());
+        }
+      }
+    }
+  });
+
+  it('"Waiting" asks for both kinds of wait', () => {
+    expect(statusesOf(['failed', 'pending'])).toEqual(['pending', 'waiting', 'failed']);
+    expect(statusesOf([])).toEqual([]);
+  });
+
+  it('an automation that failed after its line said what went does not say "failed" a second time', () => {
+    const run = { status: 'failed' as const, reason: 'automation_failed' as const, tries: 1, next_attempt_at: '', action_kind: 'run_automation' as const };
+    const line = 'WhatsApp sent. Email not sent: the automation was switched off in MagickVoice.';
+    expect(automationRunReasonLine({ ...run, automation: { automation_id: 'auto_1', line } })).toBe('The MagickVoice automation did not finish.');
+    expect(automationRunReasonLine({ ...run, automation: { automation_id: 'auto_1', line: null } })).toBe('The MagickVoice automation failed.');
   });
 });
 

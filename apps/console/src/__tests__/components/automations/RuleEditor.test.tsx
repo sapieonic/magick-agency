@@ -402,6 +402,7 @@ describe('the rule editor: the values per trigger (MV65)', () => {
       'Promised payment date',
       'Promised amount',
       'When the call ended',
+      'Customer’s number',
       'Agent’s name',
       'Campaign name',
       'Fixed text',
@@ -517,7 +518,7 @@ describe('the rule editor: a run_automation rule over several outcomes (MV86)', 
     await renderPage(withRules([RUN_AUTOMATION, thankRule()]));
     const other = screen.getByTestId('other-rule-0');
     expect(other.textContent).toContain('Start the dues flow');
-    expect(other.textContent).toContain('After ‘Will pay’ and ‘Callback’: start the MagickVoice automation ‘auto_42’.');
+    expect(other.textContent).toContain('After ‘Will pay’ and ‘Callback’: start a MagickVoice automation.');
     expect(screen.getByTestId('other-rule-note-0').textContent).toBe(
       'Starts the MagickVoice automation when it fires. It is not changed here, and is kept as it is.',
     );

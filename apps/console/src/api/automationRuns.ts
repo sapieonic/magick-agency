@@ -1,6 +1,7 @@
 import { API_BASE } from '../config';
 import { apiFetch } from './client';
-import type { AgencyActionRunStatus, AgencyAutomationRunsPage } from '../types/automation-runs';
+import type { AgencyAutomationRunStatusFilter, AgencyAutomationRunsPage } from '../types/automation-runs';
+import type { AgencyCampaignAutomationChecksResponse } from '../types/integrations';
 
 /**
  * A campaign's automation run log (`docs/integrations.md` §7, "Routes and wire", MV56–MV63).
@@ -12,7 +13,7 @@ import type { AgencyActionRunStatus, AgencyAutomationRunsPage } from '../types/a
  */
 export interface AutomationRunsOptions {
   /** One or more statuses; none is every status. Sent repeated, as the spine lists send theirs. */
-  statuses?: readonly AgencyActionRunStatus[];
+  statuses?: readonly AgencyAutomationRunStatusFilter[];
   ruleId?: string;
   /** One call's runs (the attempt's Call page). */
   attemptId?: string;
@@ -35,6 +36,21 @@ export function getCampaignAutomationRuns(
   const text = qs.toString();
   return apiFetch<AgencyAutomationRunsPage>(
     `${API_BASE}/proxy/agency/campaigns/${encodeURIComponent(campaignId)}/automation-runs${text ? `?${text}` : ''}`,
+    {},
+    tenantId,
+    accountId,
+  );
+}
+
+/**
+ * Each enabled automation rule of a campaign, checked (MV168): whether what it starts can run now,
+ * and whether the rule still matches it. At most a minute old; empty with the flag off.
+ *
+ *   GET /proxy/agency/campaigns/:id/automation-checks → AgencyCampaignAutomationChecksResponse
+ */
+export function getCampaignAutomationChecks(campaignId: string, tenantId?: string, accountId?: string): Promise<AgencyCampaignAutomationChecksResponse> {
+  return apiFetch<AgencyCampaignAutomationChecksResponse>(
+    `${API_BASE}/proxy/agency/campaigns/${encodeURIComponent(campaignId)}/automation-checks`,
     {},
     tenantId,
     accountId,

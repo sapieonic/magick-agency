@@ -46,7 +46,9 @@ import {
   type AgencyIntegrationLinkRecord,
   type IntegrationEventResult,
 } from '../../db/repositories/agency.repository.js';
-import { MESSAGE_FAILURE_DETAIL, automationRunOutcomeOf, failureReasonOf } from './action-run-status.js';
+import { MESSAGE_FAILURE_DETAIL, automationRunOutcomeOf, failureReasonOf, lateLookAt } from './action-run-status.js';
+import { storedSteps } from './automation-run-line.js';
+import { dateOrNull } from './pass-kit.js';
 
 export { automationRunOutcomeOf };
 import { IntegrationWebhookSignatureError, type IntegrationEvent } from './integration-transport.js';
@@ -263,5 +265,8 @@ function apply(
   }
   return deps.applyAutomationRunEvent(client, {
     ...scope, automationRunId: event.data.id, ...automationRunOutcome(event), occurredAt: event.occurred_at,
+    // MV169, MV170: what it did, and one more look for a message its provider refused after this was written.
+    steps: storedSteps(event.data.steps),
+    lateLookAt: lateLookAt(event.data.steps, dateOrNull(event.data.finished_at) ?? dateOrNull(event.occurred_at), Date.now(), 'event'),
   });
 }

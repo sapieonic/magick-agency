@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import { useAsyncResource } from '@magick-agency/web-ui/hooks/useAsyncResource';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { useTenant } from '../../../contexts/TenantContext';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import {
@@ -62,6 +63,8 @@ export interface AutomationEditorValue {
    */
   automations: EditorRead<AgencyIntegrationAutomationsResponse>;
   loadAutomations: () => void;
+  /** Read the list again past the server's cache ("Refresh", MV168); the last list stays until it answers. */
+  refreshAutomations: () => void;
   /** An automation's name by its id, once the list was read; null when it is not listed (yet). */
   automationName: (id: string) => string | null;
   /**
@@ -69,10 +72,17 @@ export interface AutomationEditorValue {
    * template has no roster, and a column is typed).
    */
   columns: readonly string[] | null;
+  /** The column the campaign reads the customer's name from, when known (MV166). */
+  nameColumn: string | null;
   /** The editor is on screen (the flag on and a link): the rules are checked as typed (MV93). */
   shown: boolean;
   /** The rules are listed (the flag on, linked or not): a save sends them whole (MV93). */
   listed: boolean;
+  /**
+   * What is wrong with a rule's automation now, in the server's words, or null (MV180): given by
+   * campaign Settings alone, since a new campaign or a template has nothing checked yet.
+   */
+  attention?: (rule: AgencyAutomationRule) => string | null;
   /** What a page checks its form with: the rules where the editor is shown, against the templates read. */
   checks: ConfigCheckOptions;
 }
@@ -141,7 +151,14 @@ function useEditorRead<R extends object, D>(read: () => Promise<R>, pick: (answe
 export function useAutomationEditor({
   enabled = true,
   columns = null,
-}: { enabled?: boolean; columns?: readonly string[] | null } = {}): AutomationEditorValue {
+  nameColumn = null,
+  attention,
+}: {
+  enabled?: boolean;
+  columns?: readonly string[] | null;
+  nameColumn?: string | null;
+  attention?: AutomationEditorValue['attention'];
+} = {}): AutomationEditorValue {
   const { tenantId, accountId, role } = useTenant();
   const flagOn = useFeatureFlagEnabled(AUTOMATIONS_FLAG);
   const on = enabled && flagOn;
@@ -180,11 +197,22 @@ export function useAutomationEditor({
   const load = useCallback(() => {
     if (ready) setAsked(true);
   }, [ready]);
-  const readAutomations = useCallback(() => getIntegrationAutomations(tenant, account), [tenant, account]);
+  /** Set by "Refresh" for the one read it starts. */
+  const refreshNext = useRef(false);
+  const readAutomations = useCallback(() => {
+    const refresh = refreshNext.current;
+    refreshNext.current = false;
+    return refresh ? getIntegrationAutomations(tenant, account, { refresh }) : getIntegrationAutomations(tenant, account);
+  }, [tenant, account]);
   const automations = useEditorRead(readAutomations, (res) => res, ready && askedAutomations);
   const loadAutomations = useCallback(() => {
     if (ready) setAskedAutomations(true);
   }, [ready]);
+  const rereadAutomations = automations.retry;
+  const refreshAutomations = useCallback(() => {
+    refreshNext.current = true;
+    rereadAutomations();
+  }, [rereadAutomations]);
   const automationList = automations.data?.automations;
   const automationName = useCallback(
     (id: string) => automationList?.find((a) => a.id === id)?.name ?? null,
@@ -198,9 +226,9 @@ export function useAutomationEditor({
   );
   return useMemo(
     () => ({
-      gate, connections, templates, load, automations, loadAutomations, automationName,
-      columns, shown: ready, listed: listedBy(gate), checks,
+      gate, connections, templates, load, automations, loadAutomations, refreshAutomations, automationName,
+      columns, nameColumn, shown: ready, listed: listedBy(gate), checks, attention,
     }),
-    [gate, connections, templates, load, automations, loadAutomations, automationName, columns, ready, checks],
+    [gate, connections, templates, load, automations, loadAutomations, refreshAutomations, automationName, columns, nameColumn, ready, checks, attention],
   );
 }

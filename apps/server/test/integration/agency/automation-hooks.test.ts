@@ -15,6 +15,7 @@ const {
 const { AgencyReaper } = await import('../../../src/agency/reaper.js');
 const { settleContact } = await import('../../../src/agency/dialer/contact-settlement.js');
 const { actionRunRepository, agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
+const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
 const { getFeatureFlagService, FLAGS } = await import('../../../src/feature-flags/index.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 
@@ -28,6 +29,8 @@ type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAuto
  *  - the reaper's `no_disposition` close of a lapsed wrap-up (`sweepLapsedWrapups`, MV44);
  *  - the settle of an unanswered call, after its automatic outcome is stamped (`settleContact`,
  *    MV45), and nothing for a wrap-up redial's own unanswered end (MV46);
+ *  - `call.finished` (MV160): once per call whichever of the ways it ended, never for a call our side
+ *    ended or that went on elsewhere;
  *  - the savepoint: an enqueue that throws leaves the outcome written and no run (MV47); a flag read
  *    that throws enqueues anyway (fail open, MV47);
  *  - Stop (`transitionStatus` to `stopping`, then `stopped`) cancels the campaign's waiting call runs
@@ -224,6 +227,88 @@ describe('the settle of an unanswered call (MV45)', () => {
     await setFlag(w.tenantId, true);
     await settleContact(w.cmd, 'no_answer', true, null);
     expect(await runs()).toEqual([]);
+  });
+});
+
+describe('any call finishes (MV160): once per call, whichever way it ended', () => {
+  const FINISHED = { kind: 'call.finished' } as const;
+  const finishedRule = (id = 'done'): AgencyAutomationRule => ({
+    id, enabled: true, call_types: ['campaign'], trigger: FINISHED,
+    action: { kind: 'run_automation', automation_id: 'auto_1', variables: { result: { source: 'fact', fact: 'disposition_label' }, code: { source: 'fact', fact: 'disposition_code' } } },
+  });
+
+  async function campaignWith(rules: unknown[], over: Record<string, unknown> = {}) {
+    const campaign = await insertAgencyCampaign({
+      status: 'running', disposition_catalog: JSON.stringify(CATALOG), automation_rules: JSON.stringify(rules), ...over,
+    });
+    const contact = await insertAgencyContact(campaign.id as string, { state: 'connected', attempt_count: 1 });
+    await setFlag(campaign.tenant_id as string, true);
+    return { campaignId: campaign.id as string, contactId: contact.id as string };
+  }
+
+  /**
+   * A call left in its wrap-up past the limit, ended with `outcome`; the reaper's sweep closes it.
+   * With `redial`, it is a wrap-up redial, which owes the conversation's outcome whatever its own end.
+   */
+  async function lapse(outcome: string, redial = false) {
+    const w = await campaignWith([finishedRule()], redial ? { allow_wrapup_redial: true } : {});
+    const first = redial
+      ? await insertAgencyAttempt(w.campaignId, w.contactId, { state: 'ended', outcome: 'connected', attempt_number: 1, disposition_code: 'redialed', wrapup_resolution: 'redialed' })
+      : null;
+    const attempt = await insertAgencyAttempt(w.campaignId, w.contactId, {
+      state: 'ended', outcome, wrapup_seconds: 30, attempt_number: first ? 2 : 1,
+      ...(first ? { redial_of_attempt_id: first.id, redial_number: 1 } : {}),
+    });
+    await q(`UPDATE agency_call_attempts SET bridged_at = now() - interval '305 seconds', ended_at = now() - interval '300 seconds' WHERE id = $1`, [attempt.id]);
+    expect(await new AgencyReaper({ ...noLiveAttempts() }).sweepLapsedWrapups()).toBe(1);
+    expect(await attemptRow(attempt.id as string)).toMatchObject({ disposition_code: 'no_disposition' });
+    return attempt.id as string;
+  }
+
+  it('the time to save an outcome ran out: one run, its outcome said in words', async () => {
+    const attemptId = await lapse('connected');
+    expect(await runs()).toEqual([expect.objectContaining({
+      rule_id: 'done', trigger: 'call.finished', status: 'pending', attempt_id: attemptId,
+      payload: expect.objectContaining({ eventName: 'call.finished', variables: { result: 'No outcome saved', code: 'no_disposition' } }),
+    })]);
+  });
+
+  it.each(['agent_disconnected', 'orphaned', 'canceled'])('closed with no outcome after our side ended the call (%s): nothing', async (outcome) => {
+    await lapse(outcome, true);
+    expect(await runs()).toEqual([]);
+  });
+
+  it.each([
+    ['no_answer', 'No answer'], ['busy', 'Busy'], ['unreachable', 'Switched off or not reachable'], ['failed', 'Call failed'],
+    ['invalid', 'Invalid number'], ['abandoned', 'Abandoned'], ['machine', 'Answering machine'],
+  ] as const)('not answered and settled (%s): one run, the unanswered outcome in words', async (outcome, words) => {
+    const w = await campaignWith([finishedRule()]);
+    const session = await insertAgentSession(w.campaignId);
+    const attempt = await insertAgencyAttempt(w.campaignId, w.contactId, { state: 'ended', outcome, attempt_number: 1, reserved_agent_id: session.id });
+    const cmd = await dialCommandFor({
+      campaignId: w.campaignId, contactId: w.contactId, attemptId: attempt.id as string, sessionId: session.id as string, attemptNumber: 1,
+    }, {});
+    await settleContact(cmd, outcome, false, null);
+    await settleContact(cmd, outcome, false, null);
+    expect(await runs()).toEqual([expect.objectContaining({
+      trigger: 'call.finished', status: 'pending', attempt_id: attempt.id,
+      payload: expect.objectContaining({ variables: { result: words, code: outcome } }),
+    })]);
+  });
+
+  it('an outcome saved after the automatic close, and a call with a rule of each kind: one run for each rule', async () => {
+    const w = await campaignWith([finishedRule(), rule({ kind: 'call.dispositioned', codes: ['will_pay'] }, 'paid')]);
+    const attempt = await insertAgencyAttempt(w.campaignId, w.contactId, { state: 'ended', outcome: 'connected', attempt_number: 1, disposition_code: 'no_disposition' });
+    expect(await enqueueRunsForAttempt(attempt.id as string)).toEqual({ pending: 1, skipped: 0, duplicates: 0 });
+    await q(`UPDATE agency_call_attempts SET disposition_code = 'will_pay' WHERE id = $1`, [attempt.id]);
+    expect(await enqueueRunsForAttempt(attempt.id as string)).toEqual({ pending: 1, skipped: 0, duplicates: 1 });
+    expect((await runs()).map((r) => [r.rule_id, r.trigger])).toEqual([['done', 'call.finished'], ['paid', 'call.dispositioned']]);
+  });
+
+  it.each(['redialed', 'inbound_call'])('a call that goes on elsewhere (%s): nothing', async (code) => {
+    const w = await campaignWith([finishedRule()]);
+    const attempt = await insertAgencyAttempt(w.campaignId, w.contactId, { state: 'ended', outcome: 'connected', attempt_number: 1, disposition_code: code });
+    expect(await enqueueRunsForAttempt(attempt.id as string)).toEqual({ pending: 0, skipped: 0, duplicates: 0 });
   });
 });
 

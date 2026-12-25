@@ -25,6 +25,9 @@
  *    write it `skipped` with their reason and line; outside the contact's calling hours it is written
  *    `pending`, due at the window's next opening. The worker judges it again before the send. Their
  *    reads run on `client` too, so a DNC entry the same transaction wrote is seen.
+ *  - **How often (MV162):** a pending run of a rule that runs once per contact, or once in so many
+ *    hours, takes the contact's turn as it is written; one that finds the turn held is written
+ *    `skipped` (`already_ran_for_contact`). A run the checks above skipped never asks for one.
  *
  * The call type (MV21): every `agency_call_attempts` row is a paced call of its campaign, so its
  * runs are `campaign`. The soft phone's and inbound calls get their own entry points when the call
@@ -33,13 +36,13 @@
 import { createChildLogger } from '@magick-agency/observability';
 import { trackActionRunEnqueued } from '@magick-agency/observability/metrics/agency';
 import {
-  AGENCY_AUTO_DISPOSITION_OUTCOMES,
   AGENCY_AUTOMATION_ACTION_KINDS,
   type AgencyAutomationCampaignTriggerKind,
   type AgencyAutomationRule,
   type AgencyAutomationTriggerKind,
 } from '@magick-agency/contracts/agency';
 import {
+  callEventKinds,
   renderRuleAction,
   ruleFires,
   type AutomationCallFacts,
@@ -90,7 +93,6 @@ const TRANSITION_TRIGGER: Record<AutomationTransitionStatus, AgencyAutomationCam
   completed: 'campaign.completed',
 };
 
-const UNANSWERED: ReadonlySet<string> = new Set(AGENCY_AUTO_DISPOSITION_OUTCOMES);
 const ACTION_KINDS: ReadonlySet<string> = new Set(AGENCY_AUTOMATION_ACTION_KINDS);
 
 interface Subject {
@@ -99,6 +101,18 @@ interface Subject {
   campaign_id: string;
   attempt_id: string | null;
   transition_at: Date | string | null;
+}
+
+/**
+ * MV162: the contact's turn a rule's run needs, or none: a rule with no `frequency` (every rule saved
+ * before it) or `every_call` runs after every call. A stored frequency this build cannot read is held
+ * to once per contact, the choice that sends less.
+ */
+function turnOf(rule: AgencyAutomationRule, contactId: string | null): ActionRunInsert['turn'] {
+  const frequency = rule.frequency as { mode?: unknown; hours?: unknown } | null | undefined;
+  if (contactId === null || frequency === undefined || frequency === null || frequency.mode === 'every_call') return undefined;
+  const { hours } = frequency;
+  return { contact_id: contactId, hours: frequency.mode === 'once_in_hours' && typeof hours === 'number' && Number.isInteger(hours) && hours > 0 ? hours : null };
 }
 
 /** A safety verdict on a run about to be written, counted once its row is (a duplicate writes nothing). */
@@ -115,9 +129,25 @@ type Screen = (runs: ActionRunInsert[], verdicts: Map<string, Verdict>) => Promi
  * ids and names only, never a secret, and nothing its variables could not already say. A call's:
  * the campaign, the call and its contact (Agency's ids), the outcome; a transition's: the campaign,
  * the status reached and when, and a pause's reason. `trigger` is the run's event name. Stored in
- * the payload at the enqueue, so every try sends the same bytes (MV32).
+ * the payload at the enqueue, so every try sends the same bytes (MV32). A rule that leaves out what
+ * has no value (`missing_values`, MV165) sends the ids alone ({@link dataFor}).
  */
 export type AutomationRunData = Record<string, string | null>;
+
+/** The names of `data` that leave with a rule made for an automation that says what it needs (MV165). */
+const NEEDED_DATA = ['campaign_id', 'attempt_id', 'contact_id'] as const;
+
+/**
+ * What of `data` leaves with `rule`'s run (MV165): only what is needed. A `missing_values: 'leave_out'`
+ * rule is one made for an automation that says which values it uses, so whatever it needs is in
+ * `variables`, and `data` carries the ids that tell the runs apart. Every other rule's is unchanged: a
+ * MagickVoice automation it starts may read a name from it.
+ */
+function dataFor(rule: AgencyAutomationRule, data: AutomationRunData, trigger: AgencyAutomationTriggerKind): AutomationRunData {
+  const leaveOut = rule.action.kind === 'run_automation' && rule.action.missing_values === 'leave_out';
+  const kept = leaveOut ? Object.fromEntries(NEEDED_DATA.flatMap((name) => (data[name] === undefined ? [] : [[name, data[name]]]))) : data;
+  return { ...kept, trigger };
+}
 
 /** An instant as ISO-8601, or the text as given when it does not parse here (a row's own spelling). */
 function isoOrText(at: Date | string): string {
@@ -133,6 +163,7 @@ async function enqueue(
   client: Queryable | undefined,
   screen?: Screen,
   automationData: AutomationRunData = {},
+  contactId: string | null = null,
 ): Promise<ActionRunEnqueueSummary> {
   const summary: ActionRunEnqueueSummary = { pending: 0, skipped: 0, duplicates: 0 };
   if (!Array.isArray(rules) || rules.length === 0 || events.length === 0) return summary;
@@ -152,7 +183,7 @@ async function enqueue(
       // judged by the same safety checks (a campaign trigger's meets the pace only, MV49), its
       // payload the rendered action and the event's `data`.
       const payload = !rendered.ok ? {}
-        : rendered.action.kind === 'run_automation' ? { ...rendered.action, data: { ...automationData, trigger: event.kind } }
+        : rendered.action.kind === 'run_automation' ? { ...rendered.action, data: dataFor(rule, automationData, event.kind) }
         : rendered.action;
       runs.push({
         ...subject,
@@ -164,6 +195,7 @@ async function enqueue(
         status: rendered.ok ? 'pending' : 'skipped',
         reason: rendered.ok ? null : rendered.reason,
         detail: rendered.ok ? null : rendered.detail,
+        turn: turnOf(rule, contactId),
       });
     }
   }
@@ -178,7 +210,8 @@ async function enqueue(
     trackActionRunEnqueued(row.trigger, row.status);
     // A safety check's verdict, counted once the row is written (a duplicate wrote nothing).
     const verdict = verdicts.get(runKey(row));
-    if (verdict?.kind === 'skip') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', verdict.reason));
+    if (row.reason === 'already_ran_for_contact') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', 'already_ran_for_contact'));
+    else if (verdict?.kind === 'skip') safeEmit('agency-action-run-enqueue', () => trackActionRunSkipped('enqueue', verdict.reason));
     else if (verdict?.kind === 'defer') safeEmit('agency-action-run-enqueue', () => trackActionRunDeferred('enqueue', verdict.reason));
   }
   for (const [trigger, duplicates] of asked) {
@@ -190,10 +223,11 @@ async function enqueue(
 
 /**
  * The runs of the call `attemptId` (MV30): its campaign's rules judged against the call as it
- * stands. A call with an outcome code (a person's, or `no_disposition`) is a `call.dispositioned`
- * event; one that ended with an unanswered outcome (`AGENCY_AUTO_DISPOSITION_OUTCOMES`) a
- * `call.unanswered` event. A call that is neither (still live, connected with no code yet) fires
- * nothing. Unknown attempt: nothing. `attemptId` is a UUID (validated by the caller).
+ * stands, as the events the domain's `callEventKinds` says it is: `call.dispositioned` with an
+ * outcome code (a person's, or `no_disposition`), `call.unanswered` ended with an unanswered
+ * outcome, and beside either `call.finished` (MV160), except for a call our side ended or that went
+ * on elsewhere. A call that is none of them (still live, connected with no code yet) fires nothing.
+ * Unknown attempt: nothing. `attemptId` is a UUID (validated by the caller).
  */
 export async function enqueueRunsForAttempt(
   attemptId: string,
@@ -221,9 +255,8 @@ export async function enqueueRunsForAttempt(
     ended_at: facts.ended_at,
     timezone: automationZone(facts.contact_timezone, facts.default_timezone),
   };
-  const events: AutomationEvent[] = [];
-  if (facts.disposition_code !== null) events.push({ kind: 'call.dispositioned', call });
-  if (facts.state === 'ended' && facts.outcome !== null && UNANSWERED.has(facts.outcome)) events.push({ kind: 'call.unanswered', call });
+  const events: AutomationEvent[] = callEventKinds({ outcome: facts.outcome, disposition_code: facts.disposition_code, ended: facts.state === 'ended' })
+    .map((kind) => ({ kind, call }));
   return enqueue(facts.automation_rules, events, {
     tenant_id: facts.tenant_id,
     account_id: facts.account_id,
@@ -233,7 +266,7 @@ export async function enqueueRunsForAttempt(
   }, opts.client, (runs, verdicts) => screenAttemptRuns(runs, verdicts, facts, opts.client), {
     campaign_id: facts.campaign_id, campaign_name: facts.campaign_name, attempt_id: facts.attempt_id, contact_id: facts.contact_id,
     outcome: facts.outcome, disposition_code: facts.disposition_code ?? facts.auto_disposition_code,
-  });
+  }, facts.contact_id);
 }
 
 /**

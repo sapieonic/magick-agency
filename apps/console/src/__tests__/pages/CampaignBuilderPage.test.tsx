@@ -167,7 +167,8 @@ describe('the check that starts by itself, and Add N customers (CS8, IM2)', () =
     expect(screen.getByTestId('dry-run-note')).toBeTruthy();
     expect(mocks.createAgencyCampaign).not.toHaveBeenCalled();
     expect(footerButton('Add 3 customers')).toBeTruthy();
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('Add N customers creates the draft, imports the checked file into it, and moves on once it is in', async () => {
     await reachCheck();

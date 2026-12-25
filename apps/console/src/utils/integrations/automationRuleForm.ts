@@ -20,6 +20,10 @@ import type {
 } from '../../types/integrations';
 import { rowAfterEdit, type CatalogEdit } from '../agencyCampaignConfigForm';
 import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
+import { areSpokenToConditions, CONDITION_COPY, conditionFindings, conditionsWords, spokenToConditions } from './automationConditions';
+import { automationNameOf, withAutomationId } from './automationName';
+import { firstDetails, frequencyProblem, isAgencyCallAutomation, NEW_RULE_FREQUENCY, type DetailColumns } from './automationDetails';
+import { frequencyWords } from '@magick-agency/domain/automation-inputs';
 
 /**
  * The rule editor's form rules (`docs/integrations.md` MV85–MV94, `docs/campaign-setup.md`
@@ -30,19 +34,25 @@ import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/auto
  * The editor writes the existing model (MV20–MV27) and nothing else: one rule per message or
  * automation, its trigger naming ONE outcome (a button's code, or one unanswered outcome) with a
  * `whatsapp_template` or a `run_automation` action, or one campaign trigger with a `run_automation`
- * action (MV140, MV145: a campaign trigger has no WhatsApp, MV26). Every other rule (a rule over
+ * action (MV140, MV145: a campaign trigger has no WhatsApp, MV26), or any finished call with a
+ * `run_automation` action and its "Only if" conditions (MV176). Every other rule (a rule over
  * several outcomes; a WhatsApp rule on a campaign trigger; a code no button has) is shown as it is
  * and saved as it is.
  */
 
 /**
- * What one editable rule is about: a button (by its code), one outcome of an unanswered call, or
- * one of the campaign's own transitions (MV145: paused, stopped, completed).
+ * What one editable rule is about: a button (by its code), one outcome of an unanswered call, any
+ * finished call ("After each call", MV176), or one of the campaign's own transitions (MV145:
+ * paused, stopped, completed).
  */
 export type RuleTarget =
   | { kind: 'code'; code: string }
   | { kind: 'unanswered'; outcome: AgencyAutoDispositionOutcome }
+  | { kind: 'finished' }
   | { kind: 'campaign'; trigger: AgencyAutomationCampaignTriggerKind };
+
+/** Any finished call: what an "After each call" rule is about (MV176). */
+export const FINISHED_TARGET: RuleTarget = Object.freeze({ kind: 'finished' });
 
 /** Whether `kind` is one of the campaign's own triggers (paused, stopped, completed). */
 export function isCampaignTriggerKind(kind: string): kind is AgencyAutomationCampaignTriggerKind {
@@ -64,6 +74,8 @@ export function targetOf(rule: AgencyAutomationRule): RuleTarget | null {
   const t = rule.trigger;
   if (isCampaignTriggerKind(t.kind)) return rule.action.kind === 'run_automation' ? { kind: 'campaign', trigger: t.kind } : null;
   if (rule.action.kind !== 'whatsapp_template' && rule.action.kind !== 'run_automation') return null;
+  // A WhatsApp message on any finished call is not one this editor makes: shown, and kept (MV86).
+  if (t.kind === 'call.finished') return rule.action.kind === 'run_automation' ? FINISHED_TARGET : null;
   if (t.kind === 'call.dispositioned') return t.codes.length === 1 ? { kind: 'code', code: t.codes[0]! } : null;
   if (t.kind === 'call.unanswered') return t.outcomes.length === 1 ? { kind: 'unanswered', outcome: t.outcomes[0]! } : null;
   return null;
@@ -72,6 +84,11 @@ export function targetOf(rule: AgencyAutomationRule): RuleTarget | null {
 /** Whether `rule` is on one of the campaign's own triggers (step 4's Advanced, MV145). */
 export function isCampaignRule(rule: AgencyAutomationRule | undefined): boolean {
   return rule !== undefined && isCampaignTriggerKind(rule.trigger.kind);
+}
+
+/** Whether `rule` is an "After each call" rule: an automation on any finished call (MV176). */
+export function isFinishedRule(rule: AgencyAutomationRule): boolean {
+  return targetOf(rule)?.kind === 'finished';
 }
 
 /**
@@ -96,7 +113,7 @@ function sameTarget(a: RuleTarget, b: RuleTarget): boolean {
   if (a.kind === 'code' && b.kind === 'code') return a.code === b.code;
   if (a.kind === 'unanswered' && b.kind === 'unanswered') return a.outcome === b.outcome;
   if (a.kind === 'campaign' && b.kind === 'campaign') return a.trigger === b.trigger;
-  return false;
+  return a.kind === 'finished' && b.kind === 'finished';
 }
 
 /** The rules about `target`, in list order, each with its index. */
@@ -130,7 +147,7 @@ function defaultRuleName(what: string): string {
 }
 
 /** A new, empty WhatsApp rule about `target`: on, a campaign call, nothing picked yet (MV87). A campaign's own change sends no WhatsApp (MV26). */
-export function newWhatsappRule(target: Exclude<RuleTarget, { kind: 'campaign' }>, what: string, id: string = newRuleId()): AgencyAutomationRule {
+export function newWhatsappRule(target: Extract<RuleTarget, { kind: 'code' | 'unanswered' }>, what: string, id: string = newRuleId()): AgencyAutomationRule {
   return {
     id,
     name: defaultRuleName(what),
@@ -145,13 +162,16 @@ export function newWhatsappRule(target: Exclude<RuleTarget, { kind: 'campaign' }
 
 /** "Automation after Will pay", "Automation when the campaign is paused": at most 80 characters. */
 function defaultAutomationRuleName(target: RuleTarget, what: string): string {
-  const name = target.kind === 'campaign' ? `Automation ${what.trim()}` : `Automation after ${what.trim() || 'this outcome'}`;
+  const name = target.kind === 'campaign' ? `Automation ${what.trim()}`
+    : `Automation after ${what.trim() || (target.kind === 'finished' ? 'each call' : 'this outcome')}`;
   return name.slice(0, AGENCY_AUTOMATION_LIMITS.rule_name_chars);
 }
 
 /**
  * A new, empty "run automation" rule about `target` (MV140, MV145): on, a campaign call, no
- * automation picked yet and no values, its id made once as a message's is (MV87).
+ * automation picked yet and no values, its id made once as a message's is (MV87). After a call it
+ * runs once per contact unless the person says otherwise (MV162); a campaign's own change has no
+ * contact to count, so it says nothing.
  */
 export function newAutomationRule(target: RuleTarget, what: string, id: string = newRuleId()): AgencyAutomationRule {
   return {
@@ -163,9 +183,17 @@ export function newAutomationRule(target: RuleTarget, what: string, id: string =
       ? { kind: 'call.dispositioned', codes: [target.code] }
       : target.kind === 'unanswered'
         ? { kind: 'call.unanswered', outcomes: [target.outcome] }
-        : { kind: target.trigger },
+        : target.kind === 'finished'
+          ? { kind: 'call.finished' }
+          : { kind: target.trigger },
     action: { kind: 'run_automation', automation_id: '', variables: {} },
+    ...(target.kind === 'campaign' ? {} : { frequency: NEW_RULE_FREQUENCY }),
   };
+}
+
+/** A new "After each call" rule: it starts on the calls where someone was spoken to (MV182). */
+export function newFinishedRule(dispositions: readonly AgencyDispositionEntry[]): AgencyAutomationRule {
+  return { ...newAutomationRule(FINISHED_TARGET, ''), conditions: spokenToConditions(dispositions) };
 }
 
 /** The action of an automation rule (the automation editor is only ever given one). */
@@ -180,15 +208,28 @@ export function withAutomationAction(rule: AgencyAutomationRule, patch: Partial<
 }
 
 /**
- * `rule` starting `automation` (MV142): its id, the map kept as it was; a map still empty takes the
+ * `rule` starting `automation` (MV142): its id and name (MV181), the map kept as it was; a map still empty takes the
  * names the automation's sample declares, each not mapped yet, so the admin sees what it expects.
+ * One made for "after a Magick Agency call" (MV178) takes the details Agency can fill at once, and
+ * is written `leave_out` (MV165): a value one call does not have stops only the step that needs it.
  */
-export function withAutomation(rule: AgencyAutomationRule, automation: Pick<AgencyIntegrationAutomation, 'id' | 'variable_keys'>): AgencyAutomationRule {
-  const before = automationAction(rule).variables;
+export function withAutomation(
+  rule: AgencyAutomationRule,
+  automation: Pick<AgencyIntegrationAutomation, 'id' | 'name' | 'variable_keys' | 'source'>,
+  from: DetailColumns = { columns: null },
+): AgencyAutomationRule {
+  const { missing_values: _missing, ...rest } = automationAction(rule);
+  void _missing;
+  const action = withAutomationId(rest, automation.id, automation.name);
+  const before = action.variables;
+  if (isAgencyCallAutomation(automation)) {
+    const variables = firstDetails(automation, before, rule.trigger.kind, from);
+    return { ...rule, action: { ...action, variables, missing_values: 'leave_out' } };
+  }
   const variables = Object.keys(before).length > 0
     ? before
     : Object.fromEntries(automation.variable_keys.map((key) => [key, UNMAPPED]));
-  return withAutomationAction(rule, { automation_id: automation.id, variables });
+  return { ...rule, action: { ...action, variables } };
 }
 
 /**
@@ -305,6 +346,11 @@ export type RuleRows = Readonly<Record<string, number>>;
  * automation after one outcome (MV146), and both follow their row. Every other rule (one over
  * several outcomes, MV86) is left exactly as it is: when its outcome goes, the save is held on it,
  * and the supervisor removes it or puts the button back.
+ *
+ * An "After each call" rule's `outcome_code` conditions name buttons too (MV177): each code follows
+ * its button's row the same way. A button removed is taken off a list that still names another
+ * outcome; the last one named stays, and holds the save until another is picked, because a condition
+ * dropped with it would run the rule after every call.
  */
 export function followCatalogEditRuleRows(
   rules: readonly AgencyAutomationRule[],
@@ -320,6 +366,12 @@ export function followCatalogEditRuleRows(
   const next: AgencyAutomationRule[] = [];
   for (const rule of rules) {
     const target = targetOf(rule);
+    if (target?.kind === 'finished') {
+      const followed = followConditionCodes(rule, before, after, edit, rows, nextRows);
+      if (followed !== rule) changed = true;
+      next.push(followed);
+      continue;
+    }
     if (target === null || target.kind !== 'code') {
       next.push(rule);
       continue;
@@ -357,20 +409,68 @@ export function followCatalogEditRuleRows(
   return { rules: changed ? next : (rules as AgencyAutomationRule[]), rows: nextRows };
 }
 
+/** The buttons' codes named in `rule`'s `outcome_code` conditions, following their rows through `edit` (MV177). */
+function followConditionCodes(
+  rule: AgencyAutomationRule,
+  before: readonly AgencyDispositionEntry[],
+  after: readonly AgencyDispositionEntry[],
+  edit: CatalogEdit,
+  rows: RuleRows,
+  nextRows: Record<string, number>,
+): AgencyAutomationRule {
+  let changed = false;
+  const has = (code: string) => after.some((d) => d.code === code);
+  /** What `code` is now and the row it follows (null: no button's), or null when its button is gone. */
+  const follow = (code: string, key: string): { code: string; row: number | null } | null => {
+    const held = Object.hasOwn(rows, key) ? rows[key] : undefined;
+    const known = held !== undefined && before[held]?.code === code;
+    const row = known ? held : before.findIndex((d) => d.code === code);
+    if (row === -1) return { code, row: null }; // An unanswered call's own outcome, or no outcome saved.
+    const moved = rowAfterEdit(row, edit);
+    if (moved === null) return has(code) ? { code, row: after.findIndex((d) => d.code === code) } : null;
+    const entry = after[moved];
+    if (!entry || (!known && entry.code !== code && has(code))) return { code, row: null };
+    return { code: entry.code, row: moved };
+  };
+  const conditions = (rule.conditions ?? []).map((condition, c) => {
+    if (condition.fact !== 'outcome_code' || condition.value === undefined) return condition;
+    // Followed by its place in the list, so a name typed past another button's never merges the two.
+    const at = `${rule.id}#${c}`;
+    const codes = (Array.isArray(condition.value) ? condition.value : [condition.value]).map(String);
+    const followed = codes.map((code, i) => follow(code, `${at}#${i}`));
+    const left = followed.filter((f) => f !== null);
+    // The last outcome named stays though its button went: the condition holds the save (see above).
+    const now = left.length > 0 ? left : codes.map((code) => ({ code, row: null }));
+    now.forEach(({ row }, i) => {
+      if (row !== null) nextRows[`${at}#${i}`] = row;
+    });
+    const value = now.map(({ code }) => code);
+    if (value.length === codes.length && value.every((code, i) => code === codes[i])) return condition;
+    changed = true;
+    return { ...condition, value: Array.isArray(condition.value) ? value : value[0]! };
+  });
+  return changed ? { ...rule, conditions } : rule;
+}
+
 /**
  * The rules once the buttons were replaced whole (a starting point, MV90): the editable rules
- * whose button is gone are dropped with it; the rest are kept as they are.
+ * whose button is gone are dropped with it; the rest are kept as they are. A rule still on the
+ * conditions a new one starts with (MV182) starts again on the new buttons, so it is not held for
+ * outcomes nobody chose by hand.
  */
 export function rulesAfterButtonsReplaced(
   rules: readonly AgencyAutomationRule[],
   before: readonly AgencyDispositionEntry[],
   after: readonly AgencyDispositionEntry[],
 ): AgencyAutomationRule[] {
-  return rules.filter((rule) => {
+  const kept = rules.filter((rule) => {
     if (!isEditableRule(rule, before)) return true;
     const code = codeOf(rule);
     return code === null || after.some((d) => d.code === code);
   });
+  return kept.map((rule) => (isFinishedRule(rule) && areSpokenToConditions(rule.conditions, before)
+    ? { ...rule, conditions: spokenToConditions(after) }
+    : rule));
 }
 
 /**
@@ -503,14 +603,18 @@ export function automationRuleFindings(
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   if (rules.length > AGENCY_AUTOMATION_LIMITS.rules_per_campaign) errors['automation_rules'] = RULE_COPY.tooMany;
-  for (const { index, codes } of rulesWithMissingCodes(rules, dispositions)) {
-    errors[`${ruleAt(index)}.trigger.codes`] = missingCodesMessage(codes, dispositions);
+  for (const { index, codes, condition } of rulesWithMissingCodes(rules, dispositions)) {
+    if (condition === undefined) errors[`${ruleAt(index)}.trigger.codes`] = missingCodesMessage(codes, dispositions);
+    else errors[`${ruleAt(index)}.conditions[${condition}].value`] = CONDITION_COPY.gone(codes);
   }
   rules.forEach((rule, index) => {
     if (!isEditableRule(rule, dispositions)) return;
     const at = ruleAt(index);
     if (rule.action.kind === 'run_automation') {
       automationFindings(rule, rule.action, at, errors);
+      if (isFinishedRule(rule)) {
+        for (const [field, message] of Object.entries(conditionFindings(rule.conditions, at))) errors[field] ??= message;
+      }
       return;
     }
     const action = whatsappAction(rule);
@@ -572,6 +676,8 @@ function automationFindings(
     const problem = sourceProblem(source, rule.trigger.kind);
     if (problem) errors[field] = problem;
   }
+  const often = frequencyProblem(rule.frequency);
+  if (often) errors[`${at}.frequency.hours`] = often;
 }
 
 function missingCodesMessage(codes: readonly string[], dispositions: readonly AgencyDispositionEntry[]): string {
@@ -592,6 +698,8 @@ export interface RuleFieldKeys {
   variable: (key: string) => string;
   enabled: string;
   name: string;
+  frequency: string;
+  condition: (index: number) => string;
 }
 
 export function ruleFieldKeys(index: number): RuleFieldKeys {
@@ -605,6 +713,8 @@ export function ruleFieldKeys(index: number): RuleFieldKeys {
     variable: (key) => `${at}.action.variables.${key}`,
     enabled: `${at}.enabled`,
     name: `${at}.name`,
+    frequency: `${at}.frequency`,
+    condition: (i) => `${at}.conditions[${i}]`,
   };
 }
 
@@ -613,13 +723,15 @@ export function ruleFieldKeys(index: number): RuleFieldKeys {
  * the field of its editor that fixes it (MV92): a variable's (`…variables.header.name.fact`) on its
  * parameter's row, the longest key that matches; the template's name and its language on the
  * template; the trigger's on the rule's outcome line; the name and the switch on theirs; anything
- * else (the id, the call types, a condition, the action's kind) on the rule as a whole. Two
- * messages for one field are joined.
+ * else (the id, the call types, the action's kind) on the rule as a whole. A condition's lands on its
+ * line, and how often on its choice, where the editor shows them (`shown`); on the rule elsewhere.
+ * Two messages for one field are joined.
  */
 export function ruleFieldMessages(
   messages: Readonly<Record<string, string>>,
   index: number,
   variableKeys: readonly string[],
+  shown: { conditions?: number; frequency?: boolean } = {},
 ): Record<string, string> {
   const at = ruleAt(index);
   const keys = ruleFieldKeys(index);
@@ -643,7 +755,12 @@ export function ruleFieldMessages(
     else if (rest.startsWith('.trigger')) put(keys.trigger, message);
     else if (rest === '.enabled') put(keys.enabled, message);
     else if (rest === '.name') put(keys.name, message);
-    else put(keys.rule, message);
+    else if (rest.startsWith('.frequency') && shown.frequency) put(keys.frequency, message);
+    else {
+      const condition = /^\.conditions\[(\d+)\]/.exec(rest);
+      const line = condition ? Number(condition[1]) : null;
+      put(line !== null && line < (shown.conditions ?? 0) ? keys.condition(line) : keys.rule, message);
+    }
   }
   return out;
 }
@@ -735,7 +852,7 @@ export function connectionLabel(c: AgencyIntegrationConnection): string {
 
 /** Why an automation cannot be picked, in plain words (MV141). */
 export const UNSELECTABLE_WORDS: Readonly<Record<AgencyIntegrationAutomationUnselectableReason, string>> = {
-  paused: 'This automation is paused in MagickVoice, so it does not run until it is switched back on there.',
+  paused: 'Switch it on in MagickVoice so Agency can use it.',
   draft: 'This automation is still a draft in MagickVoice, so it does not run until it is published there.',
   not_active: 'This automation is not active in MagickVoice, so it does not run until it is.',
   invalid_id: 'This automation’s id has characters a rule cannot use, so it cannot be started from here. Ask MagickVoice about it.',
@@ -752,16 +869,31 @@ export const UNSELECTABLE_SHORT: Readonly<Record<AgencyIntegrationAutomationUnse
 /**
  * What a rule does, in one line, for a button's summary: "Then sends WhatsApp ‘payment_thanks’",
  * "Then starts the MagickVoice automation ‘Thank payers’" (its name where the list was read,
- * `automationName`, else its id).
+ * `automationName`, else the one the rule keeps; with neither, "a MagickVoice automation", MV181).
  */
 export function ruleSummary(rule: AgencyAutomationRule, automationName?: (id: string) => string | null): string {
   if (rule.action.kind === 'run_automation') {
-    const id = rule.action.automation_id;
-    const label = id ? (automationName?.(id) ?? id) : '';
-    const what = id ? `the MagickVoice automation ‘${label}’` : 'a MagickVoice automation (not set up yet)';
+    const name = automationNameOf(rule.action, automationName);
+    const what = name !== null ? `the MagickVoice automation ‘${name}’` : `a MagickVoice automation${rule.action.automation_id ? '' : ' (not set up yet)'}`;
     return rule.enabled ? `Then starts ${what}.` : `Would start ${what}, but it is switched off.`;
   }
   const a = whatsappAction(rule);
   const what = a.template_name ? `WhatsApp ‘${a.template_name}’` : 'a WhatsApp message (not set up yet)';
   return rule.enabled ? `Then sends ${what}.` : `Would send ${what}, but it is switched off.`;
+}
+
+/**
+ * An "After each call" rule as one sentence (MV176): "When any call finishes, if Outcome is ‘Will
+ * pay’ and Try number is at least 2: run ‘Dues follow-up’. Once per contact in this campaign."
+ */
+export function finishedRuleSentence(
+  rule: AgencyAutomationRule,
+  dispositions: readonly AgencyDispositionEntry[],
+  automationName?: (id: string) => string | null,
+): string {
+  const action = automationAction(rule);
+  const only = conditionsWords(rule.conditions, dispositions);
+  const name = automationNameOf(action, automationName);
+  const what = name !== null ? `run ‘${name}’` : action.automation_id ? 'run a MagickVoice automation' : 'run an automation (not picked yet)';
+  return `When any call finishes${only ? `, if ${only}` : ''}: ${what}. ${frequencyWords(rule.frequency)}.`;
 }

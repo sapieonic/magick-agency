@@ -3202,7 +3202,7 @@ is rendered in the house style; a recording link is left out (MV66). The rule ed
 | Server | the port's messaging surface on the fetch adapter and the fake; `automation-values.ts` (domain); the worker's send; `action-run-status.ts`, `action-run-status-check.ts`; `integration-catalog.ts` and the two routes |
 | Console | the new reasons' words; a sent run whose delivery checks stopped says so |
 
-Not built: the SDK swap (one file, once `@magickvoice/sdk` 0.2 is published), the campaign triggers
+Not built: the SDK swap (one file; built 2026-12-24, MV171), the campaign triggers
 and `run_automation` (phase 3), MagickVoice's delivery events (phase 3), other call types; the e2e
 simulator answers `/me` only. Review fixes (MV81–MV84): a send never repeated under a replaced key after an unclear outcome, a status claim fair across accounts with a thinned schedule, the editor's cache keyed by the link, placeholders never sent, longer transport and send timeouts. Not verified: a send through the real
 MagickVoice API. Open for Manas: a safe, expiring recording link (MV66); 402 retried for an hour
@@ -3250,8 +3250,8 @@ cursor). The test counts are in the PR.
 | Console | Settings › Integrations' "Delivery updates from MagickVoice" (the receiver URL, the signing secret); "Then run automation" on each outcome; "When this campaign is paused / stopped / completed" under Agents & timing's Advanced and in an account template's Automations section; the run log's automation results and a pause's reason |
 | E2E | the simulator's automations, runs, events and signed deliveries; specs 17 and 18 |
 
-Not built: the SDK swap (one file, `magickvoice-fetch-transport.ts`, once `@magickvoice/sdk` can be
-installed), conditions in the editor, other call types. Not verified: against a real MagickVoice
+Not built: the SDK swap (one file, `magickvoice-fetch-transport.ts`; built 2026-12-24, MV171),
+conditions in the editor, other call types. Not verified: against a real MagickVoice
 account (built to its v1 through the fake and the simulator), in a real browser. Open for Manas:
 
 - **The capability gate is inert.** MagickVoice does not enforce the `integrations` capability on
@@ -3266,6 +3266,28 @@ account (built to its v1 through the fake and the simulator), in a real browser.
 - Still open from earlier: the MV rulings themselves (this build's, to confirm), a safe, expiring
   recording link (MV66), 402 retried for an hour (MV76), and the assumptions MagickVoice has not
   stated (an events retention of at least 7 days, MV122; a redelivery window of days, MV114).
+
+### MagickVoice automations that say what they do 2026-12-24 (MV160–MV175, MV184, [`integrations.md`](integrations.md) §14)
+
+A campaign can start one MagickVoice automation after any call that finishes, once per contact, and
+the admin can see what that automation sends, from which sender, whether it can run now, and
+afterwards what it sent. Everything a rule may now say is optional and a rule on an older trigger
+compares as it always did, so saved rules are unchanged (MV173 lists the answers Manas may want
+corrected in them too). The
+test counts are in the PR.
+
+| Part | What |
+|---|---|
+| Wire | `call.finished`, the conditions `outcome_code`, `promise_amount` and `callback_booked`, `frequency` and `missing_values` on a rule; an automation's `source` and `summary`; the campaign's automation checks; the run row's `automation.line` and `waiting_until` |
+| Data | 0123 and 0124 `call.finished` on the run log's CHECKs; 0125 `agency_automation_turns`; 0126 and 0127 the run log's `steps`, `waiting_until` and `wait_looks` |
+| Server | the turn taken on the enqueue's transaction and given back (MV162, MV163); automation starts at their own pace, 120 a minute per linked account (MV164); only the needed details sent (MV165); what an automation does and whether it can run (MV166–MV168); what it sent, its waits, and one later look for a refused message, an early one when the automation waits (MV169, MV170, MV172); the published SDK behind the port (MV171) |
+| Console | "After each call" in New campaign, campaign Settings and an account template (MV176, MV177); what an automation does, its state, this campaign's details and how often, there and in the outcome editors (MV178, MV179); the run log's line, and "Needs attention" on the campaign (MV180) |
+
+Not verified: against a real MagickVoice account. Until MagickVoice's account runs a version that
+describes its automations, every automation reads "not described" and a finished run says MagickVoice
+did not say what was sent. Open for Manas: MV160–MV175 and MV184 themselves, among them that a run which finished with no
+message sent gives the contact's turn back, so the next call tries again (MV163), and the 30-day bound on
+following a wait (MV170).
 
 ### Complete recordings failed as truncated, 2026-12-07 (TR2, [`decisions.md`](decisions.md) "Truncated recordings (TR)")
 

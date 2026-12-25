@@ -193,6 +193,47 @@ describe('the simulated automations and runs, as the fetch transport reads them'
     await expect(transport().getAutomation(k, 'auto_9')).rejects.toMatchObject({ code: 'not_found', status: 404 });
   });
 
+  it('a described automation: only `source` on the list, what it does on its own read, its run’s steps as they went and on its event', async () => {
+    const k = key('d1');
+    sim.register(k, {
+      scopes: SCOPES,
+      automations: [{
+        id: 'auto_d', name: 'Follow up', source: 'agency_call', ready: false,
+        inputs: [{ name: 'customer_number', label: 'Customer’s number', steps: [0] }],
+        steps: [
+          { kind: 'send', channel: 'whatsapp_personal', connection: { id: 'conn_1', name: 'Sales phone', address: null, status: 'inactive' }, reads: ['customer_number'] },
+          { kind: 'wait', wait_seconds: 3600 },
+          { kind: 'send', channel: 'email' },
+        ],
+        problems: [{ step: 0, code: 'connection_inactive' }],
+      }, { id: 'auto_old', name: 'Old' }],
+    });
+    const listed = (await transport().listAutomations(k)).data;
+    expect(listed.map((a) => [a.id, a.source])).toEqual([['auto_old', undefined], ['auto_d', 'agency_call']]);
+    for (const a of listed) for (const field of ['inputs', 'steps', 'ready', 'problems']) expect(a).not.toHaveProperty(field);
+    const read = (await transport().getAutomation(k, 'auto_d')).data;
+    expect(read).toMatchObject({ ready: false, problems: [{ step: 0, code: 'connection_inactive' }], inputs: [{ name: 'customer_number', steps: [0] }] });
+    expect(read.steps!.map((s) => [s.index, s.kind, s.channel, s.wait_seconds])).toEqual([[0, 'send', 'whatsapp_personal', null], [1, 'wait', null, 3600], [2, 'send', 'email', null]]);
+    // Linked again: MagickVoice says so on the next read, and nothing else moved.
+    sim.editAutomation(k, 'auto_d', { ready: true, problems: [] });
+    expect((await transport().getAutomation(k, 'auto_d')).data).toMatchObject({ ready: true, problems: [], source: 'agency_call' });
+
+    const run = (await transport().runAutomation(k, { ...RUN_REQUEST, automationId: 'auto_d', eventName: 'call.finished' })).data;
+    expect(run.steps!.map((s) => [s.index, s.status, s.connection_name])).toEqual([[0, 'pending', 'Sales phone'], [2, 'pending', null]]);
+    sim.reportRunSteps(run.id, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], '2026-12-26T09:30:00.000Z');
+    expect((await transport().getAutomationRun(k, run.id)).data).toMatchObject({ status: 'running', waiting_until: '2026-12-26T09:30:00.000Z', steps: [{ status: 'sent' }, { status: 'waiting' }] });
+    const { event } = sim.finishRun(run.id, 'succeeded', undefined, [{ index: 2, status: 'failed', error_code: 'recipient_missing' }]);
+    expect(event.data).toMatchObject({ status: 'succeeded', waiting_until: null, steps: [{ index: 0, status: 'sent' }, { index: 2, status: 'failed', error_code: 'recipient_missing' }] });
+    expect(parseIntegrationEvent(JSON.parse(JSON.stringify(event)))).toMatchObject({ data: { steps: [{ status: 'sent' }, { status: 'failed' }] } });
+    expect(() => sim.reportRunSteps(run.id, [])).toThrow(/already finished/);
+
+    // One not described answers as an older MagickVoice, its runs and their events too.
+    const old = (await transport().runAutomation(k, { ...RUN_REQUEST, automationId: 'auto_old', idempotencyKey: 'run_old' })).data;
+    expect(old).not.toHaveProperty('steps');
+    expect(() => sim.reportRunSteps(old.id, [{ index: 0, status: 'sent' }])).toThrow(/no step 0/);
+    expect(sim.finishRun(old.id, 'succeeded').event.data).not.toHaveProperty('steps');
+  });
+
   it('pages by when each was made: an automation edited between pages keeps its place, none skipped or served twice', async () => {
     const k = key('a7');
     sim.register(k, {

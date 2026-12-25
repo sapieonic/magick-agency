@@ -9,21 +9,24 @@
  *    so a column added to the read cannot reach the console by being forgotten here (MV59).
  */
 import {
-  AGENCY_ACTION_RUN_STATUSES,
   AGENCY_AUTOMATION_LIMITS,
   AGENCY_AUTOMATION_PAUSE_REASONS,
-  type AgencyActionRunStatus,
   type AgencyAutomationPauseReason,
 } from '@magick-agency/contracts/agency';
 import {
   AGENCY_ACTION_RUN_DETAIL_MAX,
   AGENCY_ACTION_RUN_DETAIL_REASONS,
+  AGENCY_AUTOMATION_RUN_STATUS_FILTERS,
+  type AgencyAutomationRunStatusFilter,
   type AgencyAutomationRunRow,
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { ActionRunLogFilters, ActionRunLogRow } from '../../db/repositories/agency.repository.js';
 import { multiParam, parseFilterDate, singleParam, validateEnum, type FilterIssue } from '../spine-filters.js';
 import { matchName } from '../inbound/match-name.js';
 import { UUID_RE } from '../../utils/uuid.js';
+import { automationZone } from '@magick-agency/domain/automation-values';
+import { plainName } from './automation-channel-words.js';
+import { automationRunLine, openWait, type RunLineFacts } from './automation-run-line.js';
 import { AUTOMATION_RULE_ID_RE } from './automation-rules-schema.js';
 
 
@@ -32,7 +35,7 @@ export function parseAutomationRunsQuery(
   query: Record<string, unknown>,
 ): { ok: true; filters: ActionRunLogFilters } | { ok: false; issues: FilterIssue[] } {
   const issues: FilterIssue[] = [];
-  const statuses = validateEnum<AgencyActionRunStatus>('status', multiParam(query['status']), AGENCY_ACTION_RUN_STATUSES, issues);
+  const statuses = validateEnum<AgencyAutomationRunStatusFilter>('status', multiParam(query['status']), AGENCY_AUTOMATION_RUN_STATUS_FILTERS, issues);
   const ruleId = singleParam(query['rule_id']);
   // A rule id as the rules allow one (MV20), the rules' own pattern.
   if (ruleId !== undefined && !AUTOMATION_RULE_ID_RE.test(ruleId)) {
@@ -86,7 +89,20 @@ function pauseReasonOf(value: string | null): AgencyAutomationPauseReason | null
     : null;
 }
 
-export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow {
+/** The automation a run started and what it did (MV169, MV170). Its steps themselves are never on the wire. */
+function automationOf(row: ActionRunLogRow, now: Date): NonNullable<AgencyAutomationRunRow['automation']> {
+  const facts: RunLineFacts = {
+    status: row.status, reason: row.reason, detail: wireRunDetail(row.reason, row.detail),
+    steps: row.steps, waitingUntil: row.waiting_until,
+    timezone: automationZone(row.contact_timezone, row.campaign_timezone), aboutCall: row.attempt_id !== null,
+  };
+  return {
+    automation_id: row.automation_id, automation_name: plainName(row.automation_name), result: row.automation_result,
+    line: automationRunLine(facts, now), waiting_until: iso(openWait(facts, now)),
+  };
+}
+
+export function toAutomationRunRow(row: ActionRunLogRow, now: Date = new Date()): AgencyAutomationRunRow {
   return {
     id: row.id,
     rule_id: row.rule_id,
@@ -112,6 +128,6 @@ export function toAutomationRunRow(row: ActionRunLogRow): AgencyAutomationRunRow
     whatsapp: row.action_kind === 'whatsapp_template'
       ? { template_name: row.template_name, language: row.language, connection_id: row.connection_id }
       : null,
-    automation: row.action_kind === 'run_automation' ? { automation_id: row.automation_id } : null,
+    automation: row.action_kind === 'run_automation' ? automationOf(row, now) : null,
   };
 }

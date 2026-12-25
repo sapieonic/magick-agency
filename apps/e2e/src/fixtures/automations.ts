@@ -11,6 +11,7 @@ import { sim } from './sim-client.js';
 import type { ConsoleApi } from './console-api.js';
 import type { World } from './world.js';
 import type { SimIdentityInput } from '../sim/integrations.js';
+import type { SimAutomationInput } from '../sim/integrations-events.js';
 
 export const newIntegrationKey = (): string => `mvk_live_${randomBytes(20).toString('hex')}`;
 /** A signing secret as MagickVoice shows one: 24 to 256 printable characters, no spaces (MV108). */
@@ -26,11 +27,38 @@ export interface AutomationRunRow {
   action_kind: string;
   external_id?: string | null;
   pause_reason?: string | null;
+  /** What the automation did for this customer, in the server's words (MV169). */
+  automation?: { automation_id: string; line?: string | null } | null;
 }
 
 export interface AgencyLinkWire {
   id: string;
   webhook: { receiver_url: string | null; secret: { fingerprint: string } | null };
+}
+
+const SALES_PHONE = { id: 'conn_sales', name: 'Sales phone', address: null };
+
+/**
+ * An automation made in MagickVoice for "after a Magick Agency call", described as MagickVoice
+ * describes one (MV166): a WhatsApp from Sales phone to the customer's number, then an email from
+ * Accounts that also needs `city`, a column of the campaign's list. `loggedOut`: Sales phone is not linked.
+ */
+export function afterCallAutomation(id: string, name: string, opts: { loggedOut?: boolean } = {}): SimAutomationInput {
+  return {
+    id, name, source: 'agency_call', event_names: null,
+    sample_payload: { variables: { customer_number: '+919000000001', customer_email: 'asha@example.com', city: '' } },
+    inputs: [
+      { name: 'customer_number', label: 'Customer’s number', steps: [0] },
+      { name: 'customer_email', label: 'Customer’s email', steps: [1] },
+      { name: 'city', label: 'City', steps: [1] },
+    ],
+    steps: [
+      { kind: 'send', channel: 'whatsapp_personal', connection: { ...SALES_PHONE, status: opts.loggedOut ? 'inactive' : 'active' }, reads: ['customer_number'] },
+      { kind: 'send', channel: 'email', connection: { id: 'conn_mail', name: 'Accounts', address: 'accounts@example.com', status: 'active' }, template: { name: 'Your dues', status: 'approved' }, reads: ['customer_email', 'city'] },
+    ],
+    ready: !opts.loggedOut,
+    problems: opts.loggedOut ? [{ step: 0, code: 'connection_inactive' }] : [],
+  };
 }
 
 /** The account's MagickVoice link, made through the console API as Settings › Integrations makes it (15 drives the page). */

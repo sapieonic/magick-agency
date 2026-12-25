@@ -26,8 +26,9 @@
  *     zone, else the campaign's) the run waits for the window's next opening, its due time moved
  *     there, not counted as a try. A window with no opening at all → `skipped`.
  *  6. **The pace** (MV54, just before the send only: the enqueue sends nothing):
- *     `AGENCY_AUTOMATION_SENDS_PER_MINUTE` sends per linked account in any minute; past it the run
- *     waits until the oldest of them is a minute old, not counted as a try.
+ *     `AGENCY_AUTOMATION_SENDS_PER_MINUTE` WhatsApp sends, and apart from them
+ *     `AGENCY_AUTOMATION_STARTS_PER_MINUTE` automation starts (MV164), per linked account in any
+ *     minute; past it the run waits until the oldest of its kind is a minute old, not counted as a try.
  *
  * 1–5 are about the customer and apply to a call's run only; a campaign trigger's run has no
  * customer and meets only the pace. Every skip carries a reason code (a closed list,
@@ -38,6 +39,7 @@ import type {
   ActionRunSafetyStage,
   ActionRunSkipReason,
 } from '@magick-agency/observability/metrics/agency';
+import type { AgencyAutomationActionKind } from '@magick-agency/contracts/agency';
 import { outcomeSuppresses } from '@magick-agency/domain/auto-disposition';
 import { config } from '../../config/index.js';
 import { callingWindowState, nextWindowOpen, resolveCallingWindow, type CallingWindow } from '../calling-hours.js';
@@ -47,9 +49,17 @@ import type { DncCheck, DncCheckScope } from '../dnc-registry.js';
 export interface ActionRunSafetyLimits {
   contactCap: number;
   contactCapHours: number;
+  /** WhatsApp messages per linked account in any minute (MV54). */
   sendsPerMinute: number;
+  /** Automations started per linked account in any minute, counted apart (MV164). */
+  startsPerMinute: number;
   /** MV98: how long after the Stop a run whose last send is unclear may still be sent again. */
   unclearAfterStopHours: number;
+}
+
+/** A run's own pace: a message's sends or an automation's starts per account per minute (MV54, MV164). */
+export function pacePerMinute(limits: Pick<ActionRunSafetyLimits, 'sendsPerMinute' | 'startsPerMinute'>, actionKind: AgencyAutomationActionKind): number {
+  return actionKind === 'run_automation' ? limits.startsPerMinute : limits.sendsPerMinute;
 }
 
 /** The configured limits, read per call so a test can change them. */
@@ -86,8 +96,8 @@ export interface ActionRunSafetySubject {
    * record, so the limit counts as passed.
    */
   stoppedAt?: Date | null;
-  /** The run's action, for the words of a line about it (a message's send, an automation's start). Absent: a message. */
-  actionKind?: 'whatsapp_template' | 'run_automation';
+  /** The run's action, for its own pace (MV164) and the words of a line about it (a message's send, an automation's start). Absent: a message. */
+  actionKind?: AgencyAutomationActionKind;
 }
 
 /** What the checks decided. */
@@ -105,9 +115,9 @@ export interface ActionRunSafetyReads {
   capCount(subject: ActionRunSafetySubject & { cap: { to: string; templateName: string } }, windowHours: number): Promise<number>;
 }
 
-/** Just before a send, the pace's read too (MV54): the account's sends in the last minute. */
+/** Just before a send, the pace's read too (MV54, MV164): the account's runs of the run's kind sent in the last minute. */
 export interface ActionRunSendSafetyReads extends ActionRunSafetyReads {
-  recentSends(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }>;
+  recentSends(tenantId: string, accountId: string, actionKind: AgencyAutomationActionKind): Promise<{ sent: number; oldest: Date | null }>;
 }
 
 /** The reads a stage makes: the send's include the pace's. */
@@ -251,8 +261,9 @@ export async function judgeActionRun<S extends ActionRunSafetyStage>(
     }
   }
   if (stage === 'send') {
-    const recent = await (reads as ActionRunSendSafetyReads).recentSends(subject.tenantId, subject.accountId);
-    if (recent.sent >= limits.sendsPerMinute) {
+    const { actionKind = 'whatsapp_template' } = subject;
+    const recent = await (reads as ActionRunSendSafetyReads).recentSends(subject.tenantId, subject.accountId, actionKind);
+    if (recent.sent >= pacePerMinute(limits, actionKind)) {
       const base = recent.oldest ? recent.oldest.getTime() : now.getTime();
       const until = new Date(Math.max(base + 60_000, now.getTime() + 1_000));
       return { kind: 'defer', reason: 'pace_limited', until, detail: ACTION_RUN_SAFETY_DETAIL.pace_limited };

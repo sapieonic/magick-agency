@@ -31,7 +31,7 @@ import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
  * `x-mgkvc-*` header names do not match the pattern and are out of scope.
  *
  * Amended 2026-11-28 (Manas): MagickVoice may be named as an integration and as a dependency
- * (Settings › Integrations, the link's server code, `@magickvoice/sdk`). The scan masks exactly
+ * (Settings › Integrations, the link's server code, `@magick-comms/sdk`). The scan masks exactly
  * the forms `tooling/brand-allowance.mjs` lists before it looks; every other spelling, link,
  * host or address of that name is still refused.
  */

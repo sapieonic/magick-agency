@@ -23,12 +23,20 @@
  *  - **The automations** (MV140–MV143): the account's `external.event` automations, each with
  *    whether a rule can pick it (`active` only), the event names it declares and the variable names
  *    its sample payload declares, with the variable catalogue; and one by id, `not_found` refused as
- *    `404 integration_automation_not_found`.
+ *    `404 integration_automation_not_found`. Each says what it was made for (`source`); the one read
+ *    by id also says what it does and whether it can run now (`summary`, `automation-summary.ts`,
+ *    MV167), which the list never asks MagickVoice for.
+ *  - **A campaign's rules checked** (`checkRules`, MV168): each enabled rule that starts an
+ *    automation, from the same one-automation reads, so at most a minute old.
+ *  - **Refresh** (MV168): reads past the minute's cache, at most once every
+ *    {@link CATALOG_REFRESH_EVERY_MS} for one automation (or the list); sooner, it is answered with
+ *    what that refresh read, a refusal included, so a press never asks MagickVoice more often.
  *  - **The templates** are answered with each parameter's `variable` key and a label for people,
  *    whether a rule can send it (approved, every parameter text), and the variable catalogue
  *    (`automationVariableCatalogue`, MV64) so the editor maps from the server's own list.
  */
 import type {
+  AgencyCampaignAutomationCheck,
   AgencyIntegrationAutomation,
   AgencyIntegrationAutomationResponse,
   AgencyIntegrationAutomationsResponse,
@@ -38,8 +46,9 @@ import type {
   AgencyIntegrationTemplateParameter,
   AgencyIntegrationTemplatesResponse,
 } from '@magick-agency/contracts/api/agency/integrations';
-import { AGENCY_AUTOMATION_EXTERNAL_ID_RE, AGENCY_AUTOMATION_LIMITS, AGENCY_AUTOMATION_VALUE_NAME_RE } from '@magick-agency/contracts/agency';
+import { AGENCY_AUTOMATION_EXTERNAL_ID_RE, AGENCY_AUTOMATION_LIMITS, AGENCY_AUTOMATION_VALUE_NAME_RE, type AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import { automationVariableCatalogue } from '@magick-agency/domain/automation-rules';
+import { checkRule, forwardsAll, summarizeAutomation, type AutomationReading } from './automation-summary.js';
 import { integrationCheckMessage, isRetryableCheckCode } from './integration-messages.js';
 import {
   IntegrationTransportError,
@@ -57,6 +66,10 @@ export const CATALOG_PAGE_SIZE = 20;
 export const CATALOG_MAX_PAGES = 10;
 export const CATALOG_CACHE_TTL_MS = 60_000;
 export const CATALOG_CACHE_MAX = 500;
+/** The least time between two refreshes of one automation, or of the list (MV168). */
+export const CATALOG_REFRESH_EVERY_MS = 10_000;
+/** How many automations a campaign's check asks MagickVoice for at once (MV168); a campaign holds at most 20 rules. */
+export const CATALOG_CHECKS_AT_ONCE = 5;
 
 export type CatalogResult<T> = { ok: true; value: T } | { ok: false; refusal: IntegrationRefusal };
 
@@ -67,7 +80,13 @@ export interface IntegrationCatalogDeps {
   transport(): IntegrationTransport;
 }
 
+/** The most automations of one account the worker's starts may ask about in a minute (MV172). */
+export const WAIT_READS_PER_MINUTE = 20;
+/** How long an automation that could not be read is not asked about again: the first look it would have sped up. */
+export const WAIT_READ_RETRY_MS = 15 * 60_000;
+
 type Scope = { tenantId: string; accountId: string };
+const waitKey = (scope: Scope, id: string): string => `${scope.tenantId}:${scope.accountId}:${id}`;
 
 const LINK_FAILED: IntegrationRefusal = {
   code: 'integration_key_refused',
@@ -140,8 +159,21 @@ export function toWireAutomation(a: IntegrationAutomation): AgencyIntegrationAut
     event_names: a.event_names ? [...a.event_names] : null,
     variable_keys: sampleVariableKeys(a.sample_payload),
     updated_at: a.updated_at,
+    // MV166: null when MagickVoice does not say (an older one), or says a word this build does not know.
+    source: a.source === 'agency_call' || a.source === 'custom' ? a.source : null,
   };
 }
+
+/** One automation as the cache keeps it: its wire form with the summary, and what only the checks read. */
+interface ReadAutomation {
+  automation: AgencyIntegrationAutomation;
+  forwardsAll: boolean;
+}
+
+/** An enabled rule that starts an automation: what a campaign's checks are of (MV168). */
+type StartingRule = AgencyAutomationRule & { action: { kind: 'run_automation' } };
+const startsAutomation = (rule: AgencyAutomationRule): rule is StartingRule =>
+  rule?.enabled === true && rule.action?.kind === 'run_automation' && typeof rule.action.automation_id === 'string';
 
 const AUTOMATION_NOT_FOUND: IntegrationRefusal = {
   code: 'integration_automation_not_found',
@@ -180,7 +212,15 @@ export class IntegrationCatalog {
   /** Single flight: callers asking for one key at once share its one read. */
   private readonly cache = new TtlCache<unknown>({ ttlMs: CATALOG_CACHE_TTL_MS, maxEntries: CATALOG_CACHE_MAX, name: 'integration-catalog' });
 
-  constructor(private readonly deps: IntegrationCatalogDeps) {}
+  /** The refreshes of the last {@link CATALOG_REFRESH_EVERY_MS} and what each answered, by the cache's key. */
+  private readonly refreshes = new Map<string, { at: number; answer: Promise<CatalogResult<unknown>> }>();
+
+  /** Whether each automation's last read had a wait step (MV172), at most {@link CATALOG_CACHE_MAX}, the oldest let go first. */
+  private readonly waits = new Map<string, boolean>();
+  /** {@link learnWait}'s reads of the last {@link WAIT_READ_RETRY_MS}: one per automation, whoever asks. */
+  private readonly waitReads = new Map<string, { account: string; at: number; answer: Promise<boolean> }>();
+
+  constructor(private readonly deps: IntegrationCatalogDeps, private readonly now: () => number = Date.now) {}
 
   /** The account's WhatsApp Business numbers. */
   connections(scope: Scope): Promise<CatalogResult<AgencyIntegrationConnectionsResponse>> {
@@ -201,11 +241,11 @@ export class IntegrationCatalog {
   }
 
   /** The account's `external.event` automations, and the variable catalogue (MV140). */
-  automations(scope: Scope): Promise<CatalogResult<AgencyIntegrationAutomationsResponse>> {
+  automations(scope: Scope, opts: { refresh?: boolean } = {}): Promise<CatalogResult<AgencyIntegrationAutomationsResponse>> {
     return this.cached(scope, 'automations', async (t, key) => {
       const all = await allPages((cursor) => t.listAutomations(key, { limit: CATALOG_PAGE_SIZE, ...(cursor ? { cursor } : {}) }));
       return { automations: all.items.map(toWireAutomation), truncated: all.truncated, variables: automationVariableCatalogue() };
-    });
+    }, opts);
   }
 
   /**
@@ -214,30 +254,119 @@ export class IntegrationCatalog {
    * missing id each time a page opens, and MagickVoice is asked once a minute at most. Any other
    * failure is never kept.
    */
-  async automation(scope: Scope, id: string): Promise<CatalogResult<AgencyIntegrationAutomationResponse>> {
-    const result = await this.cached<AgencyIntegrationAutomationResponse | { missing: true }>(scope, `automation:${id}`, async (t, key) => {
+  async automation(scope: Scope, id: string, opts: { refresh?: boolean } = {}): Promise<CatalogResult<AgencyIntegrationAutomationResponse>> {
+    const result = await this.readAutomation(scope, id, opts);
+    if (!result.ok) return result;
+    return 'missing' in result.value ? { ok: false, refusal: AUTOMATION_NOT_FOUND } : { ok: true, value: { automation: result.value.automation } };
+  }
+
+  /**
+   * A campaign's enabled rules that start an automation, checked in their order (MV168), each
+   * automation read once however many rules start it. One that cannot be asked about is
+   * `not_checked`, and once the link itself refuses, the rest are not asked: the same answer waits
+   * for each. Never a refusal: the checks are a hint beside the campaign.
+   */
+  async checkRules(scope: Scope, rules: unknown): Promise<AgencyCampaignAutomationCheck[]> {
+    const starting = Array.isArray(rules) ? (rules as AgencyAutomationRule[]).filter(startsAutomation) : [];
+    const ids = [...new Set(starting.map((r) => r.action.automation_id))];
+    const readings = new Map<string, AutomationReading>();
+    let refused = false;
+    for (let i = 0; i < ids.length && !refused; i += CATALOG_CHECKS_AT_ONCE) {
+      await Promise.all(ids.slice(i, i + CATALOG_CHECKS_AT_ONCE).map(async (id) => {
+        const result = await this.readAutomation(scope, id);
+        if (!result.ok) refused = true;
+        else if ('missing' in result.value) readings.set(id, { kind: 'missing' });
+        else {
+          const { automation, forwardsAll: forwards } = result.value;
+          readings.set(id, { kind: 'read', name: automation.name, summary: automation.summary!, forwardsAll: forwards });
+        }
+      }));
+    }
+    return starting.map((rule) => checkRule(rule, readings.get(rule.action.automation_id) ?? { kind: 'unknown' }));
+  }
+
+  /**
+   * Whether the automation has a wait step (MV172), as its last read here said; null when it has not
+   * been read since the server started. Kept past the cache's minute, since the calls that start it
+   * come at any time after somebody looked. Never asks MagickVoice.
+   */
+  hasWait(scope: Scope, id: string): boolean | null {
+    return this.waits.get(waitKey(scope, id)) ?? null;
+  }
+
+  /**
+   * {@link hasWait}, read once from MagickVoice when it is not known (MV172): whoever asks meanwhile
+   * shares the read, a failed one is not made again for {@link WAIT_READ_RETRY_MS}, and an account
+   * makes at most {@link WAIT_READS_PER_MINUTE}. False when it could not be learned. Never throws.
+   */
+  async learnWait(scope: Scope, id: string): Promise<boolean> {
+    const known = this.hasWait(scope, id);
+    if (known !== null) return known;
+    const key = waitKey(scope, id);
+    const now = this.now();
+    for (const [k, { at }] of this.waitReads) if (now - at >= WAIT_READ_RETRY_MS) this.waitReads.delete(k);
+    const asked = this.waitReads.get(key);
+    if (asked) return asked.answer;
+    const account = `${scope.tenantId}:${scope.accountId}`;
+    const lately = [...this.waitReads.values()].filter((r) => r.account === account && now - r.at < 60_000).length;
+    if (lately >= WAIT_READS_PER_MINUTE) return false;
+    const answer = this.readAutomation(scope, id).then(() => this.hasWait(scope, id) ?? false, () => false);
+    this.waitReads.set(key, { account, at: now, answer });
+    return answer;
+  }
+
+  private noteWait(scope: Scope, id: string, waits: boolean): void {
+    const key = waitKey(scope, id);
+    this.waits.delete(key);
+    if (this.waits.size >= CATALOG_CACHE_MAX) this.waits.delete(this.waits.keys().next().value!);
+    this.waits.set(key, waits);
+  }
+
+  private readAutomation(scope: Scope, id: string, opts: { refresh?: boolean } = {}): Promise<CatalogResult<ReadAutomation | { missing: true }>> {
+    return this.cached<ReadAutomation | { missing: true }>(scope, `automation:${id}`, async (t, key) => {
       try {
-        return { automation: toWireAutomation((await t.getAutomation(key, id)).data) };
+        const automation = (await t.getAutomation(key, id)).data;
+        this.noteWait(scope, id, automation.steps?.some((s) => s.kind === 'wait') ?? false);
+        return { automation: { ...toWireAutomation(automation), summary: summarizeAutomation(automation) }, forwardsAll: forwardsAll(automation) };
       } catch (err) {
-        if (err instanceof IntegrationTransportError && err.code === 'not_found') return { missing: true };
+        if (err instanceof IntegrationTransportError && err.code === 'not_found') {
+          this.noteWait(scope, id, false);
+          return { missing: true };
+        }
         throw err;
       }
-    });
-    if (!result.ok) return result;
-    return 'missing' in result.value ? { ok: false, refusal: AUTOMATION_NOT_FOUND } : { ok: true, value: result.value };
+    }, opts);
   }
 
   /** Tests. */
   clear(): void {
     this.cache.clear();
+    this.refreshes.clear();
+    this.waits.clear();
+    this.waitReads.clear();
   }
 
-  private async cached<T>(scope: Scope, what: string, read: (t: IntegrationTransport, apiKey: string) => Promise<T>): Promise<CatalogResult<T>> {
+  private async cached<T>(
+    scope: Scope, what: string, read: (t: IntegrationTransport, apiKey: string) => Promise<T>, opts: { refresh?: boolean } = {},
+  ): Promise<CatalogResult<T>> {
     const ref = await this.deps.linkRef(scope);
     if (ref.kind !== 'ok') return { ok: false, refusal: LINK_REFUSALS[ref.kind] };
     // Keyed by the live link and its key version: after a disconnect, a reconnect or a Replace key
     // the old answer is never served (MV80).
     const cacheKey = `${scope.tenantId}:${scope.accountId}:${ref.keyRef}:${what}`;
+    if (!opts.refresh) return this.load(scope, cacheKey, read);
+    const now = this.now();
+    for (const [key, { at }] of this.refreshes) if (now - at >= CATALOG_REFRESH_EVERY_MS) this.refreshes.delete(key);
+    const last = this.refreshes.get(cacheKey);
+    if (last) return last.answer as Promise<CatalogResult<T>>;
+    this.cache.invalidate(cacheKey);
+    const answer = this.load(scope, cacheKey, read);
+    this.refreshes.set(cacheKey, { at: now, answer });
+    return answer;
+  }
+
+  /** The kept answer under `cacheKey`, or a read of MagickVoice kept there. */
+  private async load<T>(scope: Scope, cacheKey: string, read: (t: IntegrationTransport, apiKey: string) => Promise<T>): Promise<CatalogResult<T>> {
     try {
       const value = await this.cache.getOrLoad(cacheKey, async () => {
         const opened = await this.deps.openKey(scope);

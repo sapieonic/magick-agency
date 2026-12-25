@@ -3005,6 +3005,13 @@
     },
     {
       "method": "GET",
+      "path": "/proxy/agency/campaigns/:id/automation-checks",
+      "source": "apps/console/src/api/automationRuns.ts",
+      "status": "served",
+      "reason": "whether each automation a campaign’s rules start can run now (the campaign’s warning, the Automations tab), served by the public API layer at the console path (docs/integrations.md MV168, decision B16)"
+    },
+    {
+      "method": "GET",
       "path": "/proxy/agency/calls",
       "source": "apps/console/src/api/agencySpine.ts",
       "status": "served",

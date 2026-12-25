@@ -15,7 +15,7 @@ import type { DncCheck } from '../../../../src/agency/dnc-registry.js';
 // pace's next slot. Their reads on real Postgres: test/integration/agency/action-run-safety.test.ts.
 
 const NOW = new Date('2026-11-30T06:00:00.000Z'); // a Monday, 11:30 in Kolkata
-const LIMITS = { contactCap: 1, contactCapHours: 24, sendsPerMinute: 2, unclearAfterStopHours: 24 };
+const LIMITS = { contactCap: 1, contactCapHours: 24, sendsPerMinute: 2, startsPerMinute: 4, unclearAfterStopHours: 24 };
 const OPEN = { start: '00:00:00', end: '24:00:00', days: [1, 2, 3, 4, 5, 6, 7], timezone: 'Asia/Kolkata' };
 
 function subject(over: Partial<ActionRunSafetySubject> = {}): ActionRunSafetySubject {

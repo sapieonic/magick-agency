@@ -9,7 +9,7 @@ import type { ActionRunSendFacts, ClaimedActionRun } from '../../../../src/db/re
  */
 
 const NOW = new Date('2026-11-30T06:00:00.000Z');
-const LIMITS = { contactCap: 5, contactCapHours: 24, sendsPerMinute: 2, unclearAfterStopHours: 24 };
+const LIMITS = { contactCap: 5, contactCapHours: 24, sendsPerMinute: 2, startsPerMinute: 4, unclearAfterStopHours: 24 };
 
 function run(id: string, account = 'a1'): ClaimedActionRun {
   return {

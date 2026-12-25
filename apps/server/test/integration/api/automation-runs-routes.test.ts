@@ -33,7 +33,9 @@ import {
 } from '../load/load-harness.js';
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { actionRunLogStatement } from '../../../src/db/repositories/agency.repository.js';
-import type { AgencyAutomationRunRow, AgencyAutomationRunsPage } from '@magick-agency/contracts/api/agency/automation-runs';
+import {
+  AGENCY_AUTOMATION_RUN_STATUS_FILTERS, type AgencyAutomationRunRow, type AgencyAutomationRunsPage,
+} from '@magick-agency/contracts/api/agency/automation-runs';
 
 const q = (sql: string, values: unknown[] = []) => getTestPool().query(sql, values);
 
@@ -346,8 +348,100 @@ describe('the row (MV58, MV60)', () => {
     const [row] = (await page()).rows;
     expect(row).toMatchObject({
       rule_name: 'Start the flow', trigger: 'campaign.completed', attempt_id: null, transition_at: '2026-11-20T12:00:00.000Z',
-      contact: null, whatsapp: null, automation: { automation_id: 'auto_sent' },
+      contact: null, whatsapp: null, automation: { automation_id: 'auto_sent', automation_name: null },
     });
+  });
+
+  it('a started automation says what it did, in the zone of the contact, never its steps (MV169, MV170)', async () => {
+    const { contactId, attemptId } = await insertCall({ name: 'Meera' });
+    await q(`UPDATE agency_contacts SET timezone = 'Asia/Dubai' WHERE id = $1`, [contactId]);
+    const rule = {
+      ...automationRule, id: 'after_call', trigger: { kind: 'call.finished' },
+      action: { ...automationRule.action, automation_name: 'Send details' },
+    };
+    const id = await insertRun({ rule, trigger: 'call.finished', attemptId, payload: { kind: 'run_automation', automationId: 'auto_sent' } });
+    const steps = [
+      { index: 0, kind: 'send', channel: 'whatsapp_personal', status: 'sent', error_code: null, blank: null, connection_name: 'Sales phone', template_name: null },
+      { index: 2, kind: 'send', channel: 'email', status: 'waiting', error_code: null, blank: null, connection_name: 'Acme mail', template_name: null },
+    ];
+    await q(`UPDATE agency_action_runs SET steps = $2::jsonb, waiting_until = '2099-12-26T09:30:00Z' WHERE id = $1`, [id, JSON.stringify(steps)]);
+    const row = (await page(`attempt_id=${attemptId}`)).rows[0]!;
+    expect(row.automation).toEqual({
+      automation_id: 'auto_sent', automation_name: 'Send details', result: 'waiting', line: 'WhatsApp sent. Waiting until 26 Dec, 1:30 PM to send the email.', waiting_until: '2099-12-26T09:30:00.000Z',
+    });
+    expect(JSON.stringify(row)).not.toContain('Sales phone');
+  });
+
+  it('what it came to for the customer: the badge, the line and the one Status filter it is listed under agree (MV184)', async () => {
+    const step = (status: string, error_code: string | null = null, kind = 'send', channel: string | null = 'email') =>
+      ({ index: 0, kind, channel: kind === 'webhook' ? null : channel, status, error_code, blank: null, connection_name: 'Acme mail', template_name: null });
+    const web = (status: string) => step(status, status === 'failed' ? 'step_failed' : null, 'webhook');
+    const SENT = step('sent', null, 'send', 'whatsapp');
+    const NO_EMAIL = step('failed', 'recipient_missing');
+    const SKIP = step('skipped');
+    type Case = [name: string, status: string, steps: unknown[] | null, result: string | null, line: RegExp | null, over?: string];
+    const cases: Case[] = [
+      ['every message sent', 'delivered', [SENT, step('sent')], 'sent', /^WhatsApp and email sent\.$/],
+      ['one sent, the other branch not taken', 'delivered', [SENT, SKIP], 'sent', /^WhatsApp sent\.$/],
+      ['one of two', 'delivered', [SENT, NO_EMAIL], 'partly_sent', /^1 of 2 sent\. Email not sent/],
+      ['one sent, the other undelivered later', 'delivered', [SENT, step('failed', 'delivery_failed')], 'partly_sent', /Email not delivered/],
+      ['none', 'delivered', [NO_EMAIL], 'not_sent', /^Email not sent: no email address/],
+      ['one nobody can confirm', 'delivered', [step('failed', 'step_failed')], 'not_confirmed', /^Email: we could not confirm whether it was sent\.$/],
+      ['one under a code not known', 'delivered', [step('failed', 'a_new_code')], 'not_confirmed', /^Email: we could not confirm/],
+      ['one failed with no code', 'delivered', [step('failed')], 'not_confirmed', /^Email: we could not confirm/],
+      ['one not sent, one nobody can confirm', 'delivered', [NO_EMAIL, step('failed', 'step_failed', 'send', 'whatsapp')], 'not_confirmed', /WhatsApp: we could not confirm/],
+      ['one sent, one nobody can confirm', 'delivered', [SENT, step('failed', 'step_failed')], 'partly_sent', /^WhatsApp sent\. Email: we could not confirm/],
+      ['broke with one nobody can confirm', 'failed', [step('failed', 'step_failed')], 'failed', /^Email: we could not confirm/],
+      ['one undelivered, one nobody can confirm', 'delivered', [step('failed', 'delivery_failed'), step('failed', 'step_failed', 'send', 'whatsapp')], 'not_confirmed', /WhatsApp: we could not confirm/],
+      ['one nobody can confirm, the other branch not taken', 'delivered', [step('failed', 'step_failed'), SKIP], 'not_confirmed', /^Email: we could not confirm/],
+      ['cancelled after one nobody can confirm', 'cancelled', [step('failed', 'step_failed'), SKIP], null, /^Email: we could not confirm/],
+      ['a web address nobody can confirm, no message', 'delivered', [web('failed')], 'not_confirmed', /^Web address: we could not confirm the call\.$/],
+      ['one web address called, one nobody can confirm', 'delivered', [web('sent'), web('failed')], 'not_confirmed', /^Web address called\. Web address: we could not confirm/],
+      ['the message did not apply, a web address nobody can confirm', 'delivered', [SKIP, web('failed')], 'not_confirmed', /^Web address: we could not confirm/],
+      ['the message failed, a web address nobody can confirm', 'delivered', [NO_EMAIL, web('failed')], 'not_confirmed', /^Email not sent.*Web address: we could not confirm/],
+      ['the message sent, a web address nobody can confirm', 'delivered', [SENT, web('failed')], 'sent', /^WhatsApp sent\. Web address: we could not confirm/],
+      ['one of two messages, a web address nobody can confirm', 'delivered', [SENT, NO_EMAIL, web('failed')], 'partly_sent', /^1 of 2 sent/],
+      ['broke at a web address nobody can confirm', 'failed', [web('failed')], 'failed', /^Web address: we could not confirm/],
+      ['handed over, not delivered', 'delivered', [step('failed', 'delivery_failed')], 'not_sent', /^Email not delivered/],
+      ['no step applied', 'delivered', [SKIP, web('skipped')], 'not_sent', /^Nothing was sent/],
+      ['the message failed, a web address called', 'delivered', [NO_EMAIL, web('sent')], 'not_sent', /^Email not sent.*Web address called\.$/],
+      ['the message did not apply, a web address called', 'delivered', [SKIP, web('sent')], null, /^Web address called\.$/],
+      ['no message at all', 'delivered', [web('sent')], null, /^Web address called\.$/],
+      ['no message, none applied', 'delivered', [web('skipped')], null, /^Nothing was sent: no step applied to this call\.$/],
+      ['a list with no step in it', 'delivered', [], null, /^Nothing was sent: no step applied to this call\.$/],
+      ['nothing said (an older MagickVoice)', 'delivered', null, null, /did not say what was sent/],
+      ['a message left, then it broke', 'failed', [SENT, SKIP], 'partly_sent', /^WhatsApp sent\.$/],
+      ['every message left, then a web address failed', 'failed', [SENT, web('failed')], 'sent', /^WhatsApp sent\. Web address: we could not confirm the call\.$/],
+      ['broke before any message', 'failed', [SKIP], 'failed', null],
+      ['never started', 'failed', null, 'failed', null],
+      ['a message left, then cancelled', 'cancelled', [SENT, SKIP], 'partly_sent', /^WhatsApp sent\.$/],
+      ['cancelled before any message', 'cancelled', [SKIP], null, null],
+      ['at a wait', 'sent', [SENT, step('waiting')], 'waiting', /Waiting until/, `waiting_until = '2099-01-01T00:00:00Z'`],
+      ['its wait over', 'sent', [SENT, step('waiting')], null, /^WhatsApp sent\.$/, `waiting_until = now() - interval '1 minute'`],
+      ['started', 'sent', null, null, /^Started\. No result yet\.$/],
+      ['to start', 'pending', null, null, null],
+      ['skipped here', 'skipped', null, null, null],
+    ];
+    const rule = { ...automationRule, id: 'after_call', trigger: { kind: 'call.finished' } };
+    const listedUnder = new Map<string, string>();
+    for (const [name, status, steps, result, line, over] of cases) {
+      const id = await insertRun({ rule, trigger: 'call.finished', status, payload: { kind: 'run_automation', automationId: 'auto_sent' } });
+      await q(`UPDATE agency_action_runs SET steps = $2::jsonb${over ? `, ${over}` : ''} WHERE id = $1`, [id, steps && JSON.stringify(steps)]);
+      const row = (await page('limit=500')).rows.find((r) => r.id === id)!;
+      expect({ name, result: row.automation!.result, status: row.status }).toEqual({ name, result, status });
+      if (line) expect(row.automation!.line, name).toMatch(line);
+      else expect(row.automation!.line, name).toBeNull();
+      listedUnder.set(id, result !== null && ['partly_sent', 'not_sent', 'not_confirmed', 'waiting'].includes(result) ? result : status);
+    }
+    // A WhatsApp rule's run has no result: its own status lists it.
+    listedUnder.set(await insertRun({ status: 'delivered' }), 'delivered');
+    // Each value lists its own runs and no other's, so each run is under exactly one.
+    for (const value of AGENCY_AUTOMATION_RUN_STATUS_FILTERS) {
+      const wanted = [...listedUnder].filter(([, v]) => v === value).map(([id]) => id).sort();
+      expect((await page(`limit=500&status=${value}`)).rows.map((r) => r.id).sort(), value).toEqual(wanted);
+    }
+    expect((await page('limit=500&status=not_sent,failed')).rows.map((r) => r.id).sort())
+      .toEqual([...listedUnder].filter(([, v]) => v === 'not_sent' || v === 'failed').map(([id]) => id).sort());
   });
 
   it("a pause's run carries the pause's reason from its data, picked by key; a skipped one and a stop's none (MV144)", async () => {
@@ -444,6 +538,7 @@ describe('the plans (MV61)', () => {
     const base = { tenantId: floor.tenant, accountId: floor.account, campaignId: campaign(), limit: 50 };
     expect(await indexesOf({ ...base, filters: {} })).toContain('idx_agency_action_runs_campaign');
     expect(await indexesOf({ ...base, filters: { statuses: ['failed', 'skipped'] } })).toContain('idx_agency_action_runs_campaign');
+    expect(await indexesOf({ ...base, filters: { statuses: ['not_sent', 'waiting'] } })).toContain('idx_agency_action_runs_campaign');
     expect(await indexesOf({ ...base, filters: { attemptId: one.attempt_id } })).toContain('idx_agency_action_runs_attempt_created');
   });
 });

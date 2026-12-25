@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { forwardAllowedQuery, unknownQueryParamsError } from '../../agency/agency-spine.js';
 import {
   AGENCY_INTEGRATION_ERROR_STATUS,
+  AGENCY_INTEGRATION_AUTOMATIONS_QUERY_PARAMS,
   AGENCY_INTEGRATION_TEMPLATES_QUERY_PARAMS,
   type AgencyIntegrationAutomationResponse,
   type AgencyIntegrationAutomationsResponse,
@@ -63,8 +64,9 @@ import { sendRefusal, STATUS_TITLES } from './helpers/refusal.js';
  *    account scope and the flag; they ask MagickVoice with the stored key, which never leaves.
  *  - `GET    /integrations/magickvoice/automations`: the linked account's `external.event`
  *    automations, read live, for the rule editor's "Then run automation" (MV140–MV143), and
- *  - `GET    /integrations/magickvoice/automations/:id`: one of them. Both with the
- *    connections' and templates' guards; neither takes a query.
+ *  - `GET    /integrations/magickvoice/automations/:id`: one of them, with what it does and whether
+ *    it can run now (MV167). Both with the connections' and templates' guards; both take
+ *    `?refresh=true` alone, a read past the minute's cache (MV168).
  *
  * Every write is scoped by tenant and account in its own statement (the repository), so a link of
  * another tenant or account is the same 404 as none. Every write is audited (`agency_integration.*`,
@@ -118,6 +120,20 @@ const automationParamsSchema = z.object({
 const templatesQuerySchema = z.object({
   language: z.string().regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, 'must be a language code such as en, en_US or hi').optional(),
 });
+
+/** `?refresh=true` (MV168), the automation reads' one key. */
+const refreshQuerySchema = z.object({ refresh: z.enum(['true', 'false'], { errorMap: () => ({ message: 'must be true or false' }) }).optional() });
+
+/** Whether the request asks for a refresh, or null once a 400 was sent for a query it may not send. */
+function refreshAsked(request: FastifyRequest, reply: FastifyReply): { refresh: boolean } | null {
+  const forwarded = forwardAllowedQuery(request.query, AGENCY_INTEGRATION_AUTOMATIONS_QUERY_PARAMS);
+  if (!forwarded.ok) {
+    void reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    return null;
+  }
+  const parsed = parseOr400(refreshQuerySchema, forwarded.query, reply, 'agency');
+  return parsed ? { refresh: parsed.data.refresh === 'true' } : null;
+}
 
 function sendIntegrationRefusal(reply: FastifyReply, refusal: IntegrationRefusal): FastifyReply {
   const status = AGENCY_INTEGRATION_ERROR_STATUS[refusal.code];
@@ -260,21 +276,20 @@ export async function proxyAgencyIntegrationsRoutes(app: FastifyInstance): Promi
   });
 
   app.get(`${path}/automations`, editorGuards, async (request, reply) => {
-    // No query keys: any key is refused as every proxy route refuses an unknown one.
-    const forwarded = forwardAllowedQuery(request.query, []);
-    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
-    const result = await getIntegrationCatalog().automations({ tenantId: request.tenantId!, accountId: request.accountId! });
+    const asked = refreshAsked(request, reply);
+    if (!asked) return reply;
+    const result = await getIntegrationCatalog().automations({ tenantId: request.tenantId!, accountId: request.accountId! }, asked);
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     const body: AgencyIntegrationAutomationsResponse = result.value;
     return reply.send(body);
   });
 
   app.get(`${path}/automations/:id`, editorGuards, async (request, reply) => {
-    const forwarded = forwardAllowedQuery(request.query, []);
-    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const asked = refreshAsked(request, reply);
+    if (!asked) return reply;
     const params = parseOr400(automationParamsSchema, request.params, reply, 'agency');
     if (!params) return reply;
-    const result = await getIntegrationCatalog().automation({ tenantId: request.tenantId!, accountId: request.accountId! }, params.data.id);
+    const result = await getIntegrationCatalog().automation({ tenantId: request.tenantId!, accountId: request.accountId! }, params.data.id, asked);
     if (!result.ok) return sendIntegrationRefusal(reply, result.refusal);
     const body: AgencyIntegrationAutomationResponse = result.value;
     return reply.send(body);

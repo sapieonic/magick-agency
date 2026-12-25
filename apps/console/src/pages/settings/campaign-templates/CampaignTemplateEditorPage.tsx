@@ -64,7 +64,7 @@ export default function CampaignTemplateEditorPage({ scope }: { scope: AgencyCam
     () => ({ ...automationEditor.checks, maxAbandonmentCeilingPct }),
     [automationEditor.checks, maxAbandonmentCeilingPct],
   );
-  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, checks });
+  const editor = useTemplateEditor({ scope, id, enabled: allowed, start, visible, checks, automationName: automationEditor.automationName });
   const { template } = editor.data;
   const { readOnly, ownScope } = editor;
   /** The cards shown: those of the template's own scope. */

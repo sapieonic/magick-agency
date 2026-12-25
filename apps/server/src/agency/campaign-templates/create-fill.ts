@@ -124,7 +124,7 @@ export async function fillCreateFromTemplate(scope: TemplateAccountScope, raw: u
   if (!found.ok) return found;
   const { wire, resolved } = found.effective;
   const sent = withoutTemplateKeys(record) as Record<string, unknown>;
-  const fireable = withFireableTemplateRules(sent, storedSettingValues(filledCreateBody(sent, resolved.config)));
+  const fireable = withFireableTemplateRules(sent, storedSettingValues(filledCreateBody(sent, resolved.config), resolved.config));
   const body = fireable.body;
   const refs = { template: wire.template, based_on: wire.based_on };
   // The fill-in just made is of these very versions, so it is passed, never read again; the rules

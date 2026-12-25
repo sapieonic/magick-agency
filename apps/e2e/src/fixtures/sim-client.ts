@@ -8,7 +8,9 @@ import type { Persona, PersonaName } from '../sim/personas.js';
 import type { SimPlivoAccount, SimPlivoRequest } from '../sim/plivo.js';
 import type { SentMail } from '../sim/vendors.js';
 import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimRunStart, SimSend } from '../sim/integrations.js';
-import type { SimAutomation, SimAutomationInput, SimAutomationRun, SimDelivery, SimEvent, SimRunStatus, SimTamper } from '../sim/integrations-events.js';
+import type {
+  SimAutomation, SimAutomationChange, SimAutomationInput, SimAutomationRun, SimDelivery, SimEvent, SimRunStatus, SimRunStepChange, SimTamper,
+} from '../sim/integrations-events.js';
 import type {
   SimConnection, SimConnectionInput, SimMessage, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplate, SimTemplateInput,
 } from '../sim/integrations-messaging.js';
@@ -104,6 +106,9 @@ export const sim = {
   /** Add an automation (on `external.event`, `active` unless said) to the account behind `apiKey`. */
   addIntegrationAutomation: async (apiKey: string, automation: SimAutomationInput) =>
     (await call<{ automation: SimAutomation }>('POST', '/_sim/integrations/automations', { apiKey, ...automation })).automation,
+  /** An automation changed in MagickVoice (its name, status, or how it stands: `ready`, `problems`). */
+  editIntegrationAutomation: async (apiKey: string, id: string, change: SimAutomationChange) =>
+    (await call<{ automation: SimAutomation }>('PATCH', `/_sim/integrations/automations/${encodeURIComponent(id)}`, { apiKey, ...change })).automation,
   /** Where MagickVoice posts that account's events and the secret it signs them with (null: none). */
   setIntegrationWebhook: (apiKey: string, webhook: { url: string; secret: string } | null) =>
     call<{ ok: true }>('POST', '/_sim/integrations/webhook', webhook === null ? { apiKey, url: null } : { apiKey, ...webhook }),
@@ -112,8 +117,12 @@ export const sim = {
     (await call<{ runs: SimRunStart[] }>('GET', `/_sim/integrations/runs${keyPrefix ? `?keyPrefix=${encodeURIComponent(keyPrefix)}` : ''}`)).runs,
   integrationRun: async (id: string) =>
     (await call<{ run?: SimAutomationRun }>('GET', `/_sim/integrations/automation-runs/${encodeURIComponent(id)}`)).run ?? null,
+  /** How a run of a described automation stands: its steps, and until when it waits. No event is sent for it. */
+  reportIntegrationRunSteps: async (id: string, steps: SimRunStepChange[], waitingUntil: string | null = null) =>
+    (await call<{ run: SimAutomationRun }>(
+      'POST', `/_sim/integrations/automation-runs/${encodeURIComponent(id)}/steps`, { steps, waiting_until: waitingUntil })).run,
   /** End a run and record its `automation_run.finished`; delivered as a message's event is. */
-  finishIntegrationRun: (id: string, status: SimRunStatus, opts: { error?: { code: string; message: string }; deliver?: boolean } = {}) =>
+  finishIntegrationRun: (id: string, status: SimRunStatus, opts: { error?: { code: string; message: string }; steps?: SimRunStepChange[]; deliver?: boolean } = {}) =>
     call<{ run: SimAutomationRun; event: SimEvent; delivery: SimDelivery | null }>(
       'POST', `/_sim/integrations/automation-runs/${encodeURIComponent(id)}/finish`, { status, ...opts }),
   integrationEvents: async () => (await call<{ events: SimEvent[] }>('GET', '/_sim/integrations/events')).events,

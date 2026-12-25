@@ -11,6 +11,11 @@
  * must not hide what was sent. Served from SQL (`ActionRunLogRepository`, no `callCore`). Its hooks:
  * the session, the tenant context and `Cache-Control: no-store` (the rows name customers).
  *
+ * And beside it `GET /proxy/agency/campaigns/:id/automation-checks` (MV168): whether each of the
+ * campaign's enabled rules that start an automation can run for the next call, for whoever may read
+ * the log, with the log's guards. It asks MagickVoice (at most once a minute per automation), so with
+ * the account's automations off it asks nothing and answers no rules. It takes no query.
+ *
  * A row is built field by field (`toAutomationRunRow`): never the rendered payload, the rule's
  * conditions or variable map, or the idempotency key (MV59).
  */
@@ -22,6 +27,9 @@ import {
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
+import { automationsEnabled } from '../../agency/integrations/gate.js';
+import { getIntegrationCatalog } from '../../agency/integrations/index.js';
+import type { AgencyCampaignAutomationCheck, AgencyCampaignAutomationChecksResponse } from '@magick-agency/contracts/api/agency/integrations';
 import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
 import {
   actionRunLogRepository,
@@ -44,12 +52,16 @@ export interface AutomationRunsRouteDeps {
   campaign(campaignId: string): Promise<AgencyCampaignRecord | null>;
   runs(input: ActionRunLogInput): Promise<AgencyKeysetPage<ActionRunLogRow>>;
   dialerEnabled(request: FastifyRequest, reply: FastifyReply): Promise<boolean>;
+  automationsEnabled(tenantId: string, accountId: string): Promise<boolean>;
+  checkRules(scope: { tenantId: string; accountId: string }, rules: unknown): Promise<AgencyCampaignAutomationCheck[]>;
 }
 
 const defaultDeps: AutomationRunsRouteDeps = {
   campaign: (id) => agencyCampaignRepository.findById(id),
   runs: (input) => actionRunLogRepository.listForCampaign(input),
   dialerEnabled,
+  automationsEnabled,
+  checkRules: (scope, rules) => getIntegrationCatalog().checkRules(scope, rules),
 };
 
 export interface ProxyAgencyAutomationRunsOptions {
@@ -91,10 +103,30 @@ export async function proxyAgencyAutomationRunsRoutes(
       ...(cursor ? { after: cursor } : {}),
       limit: clampLimit(forwarded.query['limit']),
     });
+    const now = new Date();
     const body: AgencyAutomationRunsPage = {
-      rows: page.rows.map(toAutomationRunRow),
+      rows: page.rows.map((row) => toAutomationRunRow(row, now)),
       next_cursor: page.next_cursor,
       limit: page.limit,
+    };
+    return reply.send(body);
+  });
+
+  app.get<{ Params: { id: string } }>('/campaigns/:id/automation-checks', {
+    preHandler: requirePermission('agency.supervise'),
+  }, async (request, reply) => {
+    const accountId = accountOrRefuse(request.accountId, reply);
+    if (!accountId) return reply;
+    if (!(await deps.dialerEnabled(request, reply))) return reply;
+    const forwarded = forwardAllowedQuery(request.query, []);
+    if (!forwarded.ok) return reply.code(400).send(unknownQueryParamsError(forwarded.unknown));
+    const tenantId = request.tenantId!;
+    const campaign = await accountCampaignOrRefuse(reply, deps.campaign, request.params.id, tenantId, accountId);
+    if (!campaign) return reply;
+    // A flag that cannot be read asks MagickVoice nothing, as the link's routes do.
+    const on = await deps.automationsEnabled(tenantId, accountId).catch(() => false);
+    const body: AgencyCampaignAutomationChecksResponse = {
+      rules: on ? await deps.checkRules({ tenantId, accountId }, campaign.automation_rules) : [],
     };
     return reply.send(body);
   });

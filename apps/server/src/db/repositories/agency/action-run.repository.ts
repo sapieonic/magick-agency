@@ -32,13 +32,17 @@
  * One multi-row statement per enqueue (`jsonb_to_recordset`), `ON CONFLICT DO NOTHING` on every
  * unique key, the two de-dup keys among them (`uq_agency_action_runs_attempt`,
  * `uq_agency_action_runs_transition`): a second enqueue of the same rule for the same call or
- * transition writes nothing, and the answer leaves it out.
+ * transition writes nothing, and the answer leaves it out. A run of a rule that runs once per contact
+ * then takes the contact's turn in the same transaction (`automation-turn-sql.ts`, MV162).
  *
  * Every id is bound as a parameter and cast once; callers validate ids at the edge (`22P02`).
  */
 import { getPool } from '@magick-agency/db';
+import { withTransaction } from '@magick-agency/db/utils/transaction';
+import { takeTurns } from './automation-turn-sql.js';
 import { ACTION_RUN_LEASE_MS, leaseHeldSql, leaseLapsedSql } from './action-run-cancel-sql.js';
 import type { PoolClient } from 'pg';
+import type { StoredRunStep } from '../../../agency/integrations/automation-run-line.js';
 import type {
   AgencyActionRunStatus,
   AgencyAutomationActionKind,
@@ -91,6 +95,10 @@ export interface ActionRunRecord {
   /** The key the last send went under, `<link id>:<key version>`, and whether its outcome is unclear (MV81). */
   key_ref: string | null;
   send_unclear: boolean;
+  /** What a started automation last reported (0126, MV169, MV170): its steps, the wait it is at, and the looks a wait gave it. */
+  steps: StoredRunStep[] | null;
+  waiting_until: Date | null;
+  wait_looks: number;
 }
 
 /**
@@ -126,6 +134,16 @@ export interface ActionRunAccepted {
   nextCheckAt: Date | null;
   deliveredAt: Date | null;
   readAt: Date | null;
+  /** A started automation's steps and wait, when its answer says them (MV169, MV170). */
+  progress?: AutomationRunProgress;
+}
+
+/** What a started automation reports of itself (MV169, MV170), and the looks its waits have used. */
+export interface AutomationRunProgress {
+  /** Null: not reported; what the run already holds is kept. */
+  steps: StoredRunStep[] | null;
+  waitingUntil: Date | null;
+  waitLooks: number;
 }
 
 /** A run the status check claimed (MV74): what it reads to ask MagickVoice and to fence its write. */
@@ -140,6 +158,9 @@ export interface ClaimedStatusCheck {
   sent_at: Date;
   /** The status reads made, this one included: the fence. */
   checks: number;
+  /** The looks a wait gave it beyond the schedule's, and when the wait it last said it is at ends (MV170). */
+  wait_looks: number;
+  waiting_until: Date | null;
 }
 
 /** What one status check writes (MV72, MV73): never a move backwards (the SQL holds it too). */
@@ -207,6 +228,11 @@ export interface ActionRunInsert {
    * calling hours is due at the window's next opening (MV52).
    */
   next_attempt_at?: Date | null;
+  /**
+   * The contact whose turn a pending run needs, on a rule that runs once per contact (`hours` null)
+   * or once in so many hours (MV162); absent: the rule runs after every call.
+   */
+  turn?: { contact_id: string; hours: number | null };
 }
 
 /** A run {@link ActionRunRepository.insertMany} wrote. */
@@ -219,6 +245,12 @@ export interface InsertedActionRun {
   reason: string | null;
 }
 
+/** `steps` as the JSONB parameter takes it: text, since `pg` would send a JS array as a Postgres one. */
+const stepsParam = (steps: StoredRunStep[] | null | undefined): string | null => (steps ? JSON.stringify(steps) : null);
+/** {@link AutomationRunProgress}'s three parameters: `steps`, `waiting_until`, `wait_looks`. */
+const progressParams = (p: AutomationRunProgress | undefined): [string | null, Date | null, number] =>
+  [stepsParam(p?.steps), p?.waitingUntil ?? null, p?.waitLooks ?? 0];
+
 /** `reason` / `detail` as the columns hold them (64 and 500 characters). */
 function clip(value: string | null | undefined, max: number): string | null {
   return value == null ? null : value.slice(0, max);
@@ -230,7 +262,7 @@ export const ACTION_RUN_COLUMNS = `r.id::text AS id, r.tenant_id::text AS tenant
   r.attempt_id::text AS attempt_id, r.transition_at, r.payload, r.status, r.reason, r.detail, r.tries,
   r.next_attempt_at, r.claimed_at, r.external_id, r.idempotency_key, r.sent_at, r.finished_at, r.created_at,
   r.updated_at, r.request_id, r.error_code, r.retryable, r.delivered_at, r.read_at, r.next_check_at,
-  r.checks, r.key_ref, r.send_unclear`;
+  r.checks, r.key_ref, r.send_unclear, r.steps, r.waiting_until, r.wait_looks`;
 
 /**
  * The most claims a followed run takes (the `checks` column's CHECK, 0083). The status check stops
@@ -289,7 +321,7 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
     FROM picked
    WHERE r.id = picked.id
   RETURNING r.id::text AS id, r.tenant_id::text AS tenant_id, r.account_id::text AS account_id, r.external_id, r.action_kind,
-            r.status, r.sent_at, r.checks`;
+            r.status, r.sent_at, r.checks, r.wait_looks, r.waiting_until`;
 
 /**
  * "A send in the last minute" (MV54), the one definition the claim's room and the pace's read
@@ -298,6 +330,18 @@ export const ACTION_RUN_STATUS_CLAIM_SQL = `
  */
 const sentInTheLastMinute = (alias = '') => `${alias}sent_at > now() - interval '1 minute'`;
 const SENT_IN_THE_LAST_MINUTE = sentInTheLastMinute();
+
+/** What a pass claims, and how much of it (`claimDue`). */
+export interface ActionRunClaimOptions {
+  /** The WhatsApp sends per linked account per minute (MV54); null or absent: no pace. */
+  sendsPerMinute?: number | null;
+  /** The automations started per linked account per minute, counted apart (MV164); null or absent: no pace. */
+  startsPerMinute?: number | null;
+  /** Only runs of this kind; absent: both. */
+  actionKind?: AgencyAutomationActionKind;
+  /** At most this many runs of one account and kind in the pass; absent: the batch. */
+  perAccount?: number | null;
+}
 
 /** A run the claim may take: due `pending`, or `sending` whose lease (`$2`, ms) lapsed. */
 const CLAIMABLE = (alias: string) => `((${alias}.status = 'pending' AND ${alias}.next_attempt_at <= now())
@@ -313,29 +357,34 @@ const stoppedPastSql = (alias: string, param: string): string =>
                  OR COALESCE(${alias}stopping_at, ${alias}ended_at) <= now() - make_interval(hours => ${param}::int))`;
 
 /**
- * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace (sends per
- * linked account per minute, MV54; null: no pace). Per account with work due, as the status check's
- * claim is: at most its room, the pace less its sends in the last minute (`sentInTheLastMinute`,
- * the pace's own definition), of its due `pending` rows and lapsed leases, oldest due first; then
- * the batch's oldest of those. An account at its pace has none claimed, and one busy account never
- * takes another's turn (no claim, no deferral written back, every pass). The worker's own pace
- * check before each send stays a backstop: a second process claiming at the same moment.
+ * The claim (module note). `$1` the batch, `$2` the lease in milliseconds, `$3` the pace of the
+ * WhatsApp sends and `$4` of the automation starts (each per linked account per minute, MV54, MV164;
+ * null: no pace), `$5` the one kind of run to claim (null: both), `$6` the most runs of one account and
+ * kind (null: the batch). Per account AND KIND with work due, as the status check's claim is per
+ * account: at most its room, its kind's pace less its runs of that kind sent in the last minute
+ * (`sentInTheLastMinute`, the pace's own definition), of its due `pending` rows and lapsed leases,
+ * oldest due first; then the batch's oldest of those. An account at one pace has none of that kind
+ * claimed and the other kind goes on, and one busy account never takes another's turn (no claim, no
+ * deferral written back, every pass). The worker's own pace check before each send stays a backstop:
+ * a second process claiming at the same moment.
  */
 export const ACTION_RUN_CLAIM_SQL = `
   WITH due_accounts AS MATERIALIZED (
-    SELECT DISTINCT r.tenant_id, r.account_id FROM agency_action_runs r
-     WHERE ${CLAIMABLE('r')}
+    SELECT DISTINCT r.tenant_id, r.account_id, r.action_kind,
+           CASE WHEN r.action_kind = 'run_automation' THEN $4::int ELSE $3::int END AS pace
+      FROM agency_action_runs r
+     WHERE ${CLAIMABLE('r')} AND ($5::varchar IS NULL OR r.action_kind = $5::varchar)
   ), per_account AS MATERIALIZED (
     SELECT p.id, p.next_attempt_at FROM due_accounts a
      CROSS JOIN LATERAL (
-       SELECT CASE WHEN $3::int IS NULL THEN $1::int
-                   ELSE GREATEST(0, $3::int - (SELECT count(*)::int FROM agency_action_runs s
-                                                WHERE s.tenant_id = a.tenant_id AND s.account_id = a.account_id
-                                                  AND ${sentInTheLastMinute('s.')}))
-              END AS room) room
+       SELECT LEAST($6::int, CASE WHEN a.pace IS NULL THEN $1::int
+                   ELSE GREATEST(0, a.pace - (SELECT count(*)::int FROM agency_action_runs s
+                                               WHERE s.tenant_id = a.tenant_id AND s.account_id = a.account_id
+                                                 AND s.action_kind = a.action_kind AND ${sentInTheLastMinute('s.')}))
+              END) AS room) room
      CROSS JOIN LATERAL (
        SELECT r.id, r.next_attempt_at FROM agency_action_runs r
-        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id AND ${CLAIMABLE('r')}
+        WHERE r.tenant_id = a.tenant_id AND r.account_id = a.account_id AND r.action_kind = a.action_kind AND ${CLAIMABLE('r')}
         ORDER BY r.next_attempt_at, r.id
         LIMIT room.room
         FOR UPDATE OF r SKIP LOCKED) p
@@ -466,6 +515,7 @@ export interface AutomationRunCheckWrite {
   detail: string | null;
   nextCheckAt: Date | null;
   requestId: string | null;
+  progress: AutomationRunProgress;
 }
 
 /**
@@ -552,8 +602,30 @@ export class ActionRunRepository {
    * holds (or a repeat within `runs`) writes nothing and is missing from the answer, so the
    * duplicates are `runs.length` less the rows answered. With `client`, on the caller's
    * transaction (phase 2's save sites write the runs with the outcome).
+   *
+   * A pending run with a `turn` (MV162) then takes its contact's turn of the rule, in the same
+   * transaction; one that finds it held is written `skipped` (`already_ran_for_contact`) and answered
+   * so. Without `client` such an insert opens a transaction of its own.
    */
   async insertMany(runs: readonly ActionRunInsert[], opts: { client?: Queryable } = {}): Promise<InsertedActionRun[]> {
+    const turns = new Map(runs.flatMap((run) => (run.turn && run.status === 'pending' ? [[run.rule.id, run]] : [])));
+    if (turns.size === 0) return this.insertRows(runs, opts.client ?? getPool());
+    const { client } = opts;
+    if (!client) return withTransaction((tx) => this.insertMany(runs, { client: tx }), { pool: getPool() });
+    const inserted = await this.insertRows(runs, client);
+    // Only a run this call wrote asks for a turn: a duplicate's was asked for when it was written.
+    const held = await takeTurns(client, inserted.flatMap((row) => {
+      const run = row.status === 'pending' ? turns.get(row.rule_id) : undefined;
+      return run?.turn ? [{
+        runId: row.id, ruleId: row.rule_id, contactId: run.turn.contact_id, hours: run.turn.hours,
+        campaignId: run.campaign_id, tenantId: run.tenant_id, accountId: run.account_id,
+      }] : [];
+    }));
+    return inserted.map((row) => (held.has(row.id) ? { ...row, status: 'skipped', reason: 'already_ran_for_contact' } : row));
+  }
+
+  /** {@link insertMany}'s one insert, on `db`. */
+  private async insertRows(runs: readonly ActionRunInsert[], db: Queryable): Promise<InsertedActionRun[]> {
     if (runs.length === 0) return [];
     const rows = runs.map((run) => ({
       tenant_id: run.tenant_id, account_id: run.account_id, campaign_id: run.campaign_id, rule_id: run.rule.id, rule: run.rule,
@@ -562,7 +634,7 @@ export class ActionRunRepository {
       payload: run.payload, status: run.status, reason: clip(run.reason, 64), detail: clip(run.detail, 500),
       next_attempt_at: run.next_attempt_at ? run.next_attempt_at.toISOString() : null,
     }));
-    const { rows: inserted } = await (opts.client ?? getPool()).query<InsertedActionRun>(
+    const { rows: inserted } = await db.query<InsertedActionRun>(
       `INSERT INTO agency_action_runs AS r
          (tenant_id, account_id, campaign_id, rule_id, rule, trigger, call_type, action_kind,
           attempt_id, transition_at, payload, status, reason, detail, finished_at, next_attempt_at)
@@ -581,11 +653,12 @@ export class ActionRunRepository {
   }
 
   /**
-   * Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. With
-   * `paceLimit`, an account at its pace has none claimed (MV54).
+   * Claim up to `limit` due runs (module note): each comes back `sending`, its `tries` bumped. An
+   * account at a kind's pace has none of that kind claimed (MV54, MV164).
    */
-  async claimDue(limit: number, leaseMs: number, opts: { client?: Queryable; paceLimit?: number | null } = {}): Promise<ClaimedActionRun[]> {
-    const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL, [limit, leaseMs, opts.paceLimit ?? null]);
+  async claimDue(limit: number, leaseMs: number, opts: ActionRunClaimOptions & { client?: Queryable } = {}): Promise<ClaimedActionRun[]> {
+    const { rows } = await (opts.client ?? getPool()).query<ClaimedActionRun>(ACTION_RUN_CLAIM_SQL,
+      [limit, leaseMs, opts.sendsPerMinute ?? null, opts.startsPerMinute ?? null, opts.actionKind ?? null, opts.perAccount ?? null]);
     return rows;
   }
 
@@ -661,10 +734,25 @@ export class ActionRunRepository {
       `UPDATE agency_action_runs
           SET status = $4, external_id = $3, reason = NULL, detail = NULL, error_code = NULL, retryable = NULL, send_unclear = false,
               request_id = $5, next_check_at = $6::timestamptz, delivered_at = $7::timestamptz,
-              read_at = $8::timestamptz, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
+              read_at = $8::timestamptz, steps = $9::jsonb, waiting_until = $10::timestamptz, wait_looks = $11::smallint, checks = 0, sent_at = now(), finished_at = now(), updated_at = now()
         WHERE ${FENCE}`,
       [id, tries, externalId.slice(0, 128), accepted?.status ?? 'sent', clip(accepted?.requestId, 128),
-        accepted?.nextCheckAt ?? null, accepted?.deliveredAt ?? null, accepted?.readAt ?? null],
+        accepted?.nextCheckAt ?? null, accepted?.deliveredAt ?? null, accepted?.readAt ?? null,
+        ...progressParams(accepted?.progress)],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+
+  /**
+   * A started automation's first look brought forward to `at` (MV172), when it is still to come:
+   * nothing has looked at the run, it is at no known wait, and the look is due later than `at`.
+   */
+  async bringFirstLookForward(id: string, at: Date): Promise<boolean> {
+    const { rowCount } = await getPool().query(
+      `UPDATE agency_action_runs SET next_check_at = $2::timestamptz, updated_at = now()
+        WHERE id = $1::uuid AND action_kind = 'run_automation' AND status = 'sent'
+          AND checks = 0 AND waiting_until IS NULL AND next_check_at > $2::timestamptz`,
+      [id, at],
     );
     return (rowCount ?? 0) > 0;
   }
@@ -738,18 +826,23 @@ export class ActionRunRepository {
    * A started automation's look (MV127), fenced as {@link recordStatusCheck} is on its claim's
    * `checks` and on the run still followed: still running, `sent` looked at again at `nextCheckAt`
    * (null: the checks stop, the run left "Started"); finished, its outcome as its
-   * `automation_run.finished` would write it (MV116), from `sent` only. False when fenced or refused.
+   * `automation_run.finished` would write it (MV116), from `sent` only. The one look after it finished
+   * (MV170) writes `delivered` over `delivered`: its steps move, its times and its outcome do not.
+   * Steps not reported leave those kept. False when fenced or refused.
    */
   async recordAutomationRunCheck(id: string, checks: number, look: AutomationRunCheckWrite): Promise<boolean> {
     const { rowCount } = await getPool().query(
       `UPDATE agency_action_runs
           SET status = $3::varchar, reason = $4, detail = $5,
-              delivered_at = CASE WHEN $3::varchar = 'delivered' THEN now() ELSE delivered_at END,
+              delivered_at = CASE WHEN $3::varchar = 'delivered' THEN COALESCE(delivered_at, now()) ELSE delivered_at END,
               next_check_at = $6::timestamptz, request_id = COALESCE($7, request_id),
-              finished_at = CASE WHEN $3::varchar = 'sent' THEN finished_at ELSE now() END, updated_at = now()
-        WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL AND status = 'sent'
+              steps = COALESCE($8::jsonb, steps), waiting_until = $9::timestamptz, wait_looks = $10::smallint,
+              finished_at = CASE WHEN $3::varchar = 'sent' OR status = 'delivered' THEN finished_at ELSE now() END, updated_at = now()
+        WHERE id = $1::uuid AND checks = $2::smallint AND next_check_at IS NOT NULL
+          AND (status = 'sent' OR (status = 'delivered' AND $3::varchar = 'delivered'))
           AND action_kind = 'run_automation'`,
-      [id, checks, look.status, clip(look.reason, 64), clip(look.detail, 500), look.nextCheckAt, clip(look.requestId, 128)],
+      [id, checks, look.status, clip(look.reason, 64), clip(look.detail, 500), look.nextCheckAt, clip(look.requestId, 128),
+        ...progressParams(look.progress)],
     );
     return (rowCount ?? 0) > 0;
   }
@@ -866,14 +959,20 @@ export class ActionRunRepository {
    * An `automation_run.finished` event (MV116), on the receiver's transaction: a `run_automation`
    * run `sent` (started) becomes `delivered` (the console's "Completed") on `succeeded`, `failed`
    * (`automation_failed`) or `cancelled` (`automation_cancelled`) with its line; from `sent` only,
-   * so a second event never moves it again.
+   * so a second event never moves it again. It takes the steps the event carries (MV169), is at no
+   * wait any more, and is looked at once more at `lateLookAt` when that is set (MV170, a
+   * `delivered` run only).
    */
   async applyAutomationRunEvent(client: Queryable, input: {
     tenantId: string; accountId: string; runId: string; automationRunId: string;
     status: 'delivered' | 'failed' | 'cancelled'; reason: string | null; detail: string | null;
     /** The event's `occurred_at`: a landed start's times (MV113 amended). */
     occurredAt?: string | null;
+    steps?: StoredRunStep[] | null;
+    lateLookAt?: Date | null;
   }): Promise<ActionRunEventResult> {
+    const steps = stepsParam(input.steps);
+    const lateLook = input.status === 'delivered' ? input.lateLookAt ?? null : null;
     const run = await this.lockEventRun(client, { ...input, actionKind: 'run_automation', externalId: input.automationRunId });
     if (!run || run.stage === 'never_sent') return 'unknown_run';
     if (run.stage === 'in_flight') return 'not_ready';
@@ -881,17 +980,19 @@ export class ActionRunRepository {
       // The automation started under the run's key and has finished: its outcome, directly.
       const landed = await this.recordLanded(client, input.runId, input.automationRunId, input.occurredAt,
         `status = $5::varchar, reason = $6, detail = $7,
-              delivered_at = CASE WHEN $5::varchar = 'delivered' THEN ${LANDED_AT} ELSE NULL END, read_at = NULL, next_check_at = NULL`,
-        [input.status, clip(input.reason, 64), clip(input.detail, 500)]);
+              delivered_at = CASE WHEN $5::varchar = 'delivered' THEN ${LANDED_AT} ELSE NULL END, read_at = NULL,
+              steps = $8::jsonb, waiting_until = NULL, next_check_at = $9::timestamptz`,
+        [input.status, clip(input.reason, 64), clip(input.detail, 500), steps, lateLook]);
       return landed ? 'applied' : 'unchanged';
     }
     const { rowCount } = await client.query(
       `UPDATE agency_action_runs
           SET status = $2::varchar, external_id = COALESCE(external_id, $3), reason = $4, detail = $5,
               delivered_at = CASE WHEN $2::varchar = 'delivered' THEN now() ELSE delivered_at END,
-              next_check_at = NULL, finished_at = now(), updated_at = now()
+              steps = COALESCE($6::jsonb, steps), waiting_until = NULL, next_check_at = $7::timestamptz,
+              finished_at = now(), updated_at = now()
         WHERE id = $1::uuid AND status = 'sent'`,
-      [input.runId, input.status, input.automationRunId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500)],
+      [input.runId, input.status, input.automationRunId.slice(0, 128), clip(input.reason, 64), clip(input.detail, 500), steps, lateLook],
     );
     return (rowCount ?? 0) > 0 ? 'applied' : 'unchanged';
   }
@@ -939,14 +1040,14 @@ export class ActionRunRepository {
   }
 
   /**
-   * The account's sends in the last minute and the oldest of them (MV54), `idx_agency_action_runs_pace`:
-   * at the pace, the next slot opens a minute after the oldest.
+   * The account's runs of one kind sent in the last minute and the oldest of them (MV54, MV164),
+   * `idx_agency_action_runs_pace`: at the pace, the next slot opens a minute after the oldest.
    */
-  async recentSends(tenantId: string, accountId: string): Promise<{ sent: number; oldest: Date | null }> {
+  async recentSends(tenantId: string, accountId: string, actionKind: AgencyAutomationActionKind): Promise<{ sent: number; oldest: Date | null }> {
     const { rows } = await getPool().query<{ sent: number; oldest: Date | null }>(
       `SELECT count(*)::int AS sent, min(sent_at) AS oldest FROM agency_action_runs
-        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND ${SENT_IN_THE_LAST_MINUTE}`,
-      [tenantId, accountId],
+        WHERE tenant_id = $1::uuid AND account_id = $2::uuid AND action_kind = $3::varchar AND ${SENT_IN_THE_LAST_MINUTE}`,
+      [tenantId, accountId, actionKind],
     );
     return { sent: rows[0]?.sent ?? 0, oldest: rows[0]?.oldest ?? null };
   }

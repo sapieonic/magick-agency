@@ -1,13 +1,15 @@
 import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
-import type { AgencyActionRunStatus, AgencyAutomationRunRow } from '../../../types/automation-runs';
+import type { AgencyAutomationRunRow } from '../../../types/automation-runs';
 import {
   AUTOMATION_RUNS_COPY,
+  automationRunShown,
   automationRunStatusLabel,
   automationRunTriggerLine,
   automationActionLine,
   automationRuleLabel,
   automationRunDetailLine,
   automationRunReasonLine,
+  automationRunResultLine,
   automationRunTone,
   formatRunWhen,
   type AutomationRunTone,
@@ -16,29 +18,44 @@ import spine from '../SpineListLayout.module.css';
 import styles from './AutomationRunsTable.module.css';
 
 const TONE_COLOR: Readonly<Record<AutomationRunTone, string>> = {
-  progress: 'var(--warning)',
+  warn: 'var(--warning)',
   good: 'var(--success)',
   bad: 'var(--danger)',
   muted: 'var(--text-muted)',
   neutral: 'var(--text-secondary)',
 };
 
+/** The badge's icon for a word of the page's own. */
+const ICON_OF: Readonly<Record<string, string>> = {
+  partly_sent: 'partially_failed',
+  not_sent: 'failed',
+  not_confirmed: 'partially_failed',
+  waiting: 'pending',
+};
+
 /**
- * A run's status as web-ui's badge: the word says it (Waiting, Sent, Failed, ...), its icon and
- * its tone only add to it, so it is never told by colour alone. No hover line: the word is the
- * page's own, and the badge's generic lines are about calls.
+ * A run's status as web-ui's badge: the word says it (Waiting, Sent, Partly sent, Failed, ...), its
+ * icon and its tone only add to it, so it is never told by colour alone. No hover line: the word is
+ * the page's own, and the badge's generic lines are about calls.
  */
-export function AutomationRunStatusChip({ status, actionKind }: { status: AgencyActionRunStatus; actionKind?: AgencyAutomationRunRow['action_kind'] }) {
+export function AutomationRunStatusChip({ run }: { run: AgencyAutomationRunRow }) {
+  const shown = automationRunShown(run);
   return (
-    <span data-testid="automation-run-status" data-status={status}>
-      <StatusBadge label={automationRunStatusLabel(status, actionKind)} status={status} color={TONE_COLOR[automationRunTone(status)]} tooltip="" />
+    <span data-testid="automation-run-status" data-status={shown}>
+      <StatusBadge
+        label={automationRunStatusLabel(shown, run.action_kind)}
+        status={ICON_OF[shown] ?? shown}
+        color={TONE_COLOR[automationRunTone(shown)]}
+        tooltip=""
+      />
     </span>
   );
 }
 
 /**
  * The runs as a table (`docs/integrations.md` §7, MV62): When · Status · Rule · Customer · What it
- * does · Why. A caption names it for a screen reader. `showContact` is off on a call's own page,
+ * does · Result: what an automation did for this customer in the server's words (MV169), and why it
+ * did not go or ended early. A caption names it for a screen reader. `showContact` is off on a call's own page,
  * which already names its customer.
  */
 export function AutomationRunsTable({
@@ -68,13 +85,14 @@ export function AutomationRunsTable({
         <tbody>
           {runs.map((run) => {
             const reason = automationRunReasonLine(run);
+            const result = automationRunResultLine(run);
             const detail = automationRunDetailLine(run);
             return (
               <tr key={run.id} data-testid="automation-run-row">
                 <td className={styles.when}>
                   <time dateTime={run.created_at}>{formatRunWhen(run.created_at)}</time>
                 </td>
-                <td><AutomationRunStatusChip status={run.status} actionKind={run.action_kind} /></td>
+                <td><AutomationRunStatusChip run={run} /></td>
                 <td>
                   <span className={styles.primary}>{automationRuleLabel(run)}</span>
                   <span className={styles.secondary} data-testid="automation-run-trigger">{automationRunTriggerLine(run)}</span>
@@ -82,7 +100,9 @@ export function AutomationRunsTable({
                 {showContact && <td><RunSubject run={run} /></td>}
                 <td>{automationActionLine(run)}</td>
                 <td className={styles.reason}>
-                  {reason ?? <span className={styles.muted}>—</span>}
+                  {result && <span className={styles.primary} data-testid="automation-run-line">{result}</span>}
+                  {result && reason ? ' ' : null}
+                  {reason ?? (result ? null : <span className={styles.muted}>—</span>)}
                   {detail && <span className={styles.secondary} data-testid="automation-run-detail">{detail}</span>}
                 </td>
               </tr>

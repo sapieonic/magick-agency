@@ -42,7 +42,7 @@ import {
   PREDICTIVE_CONDITION_FIELDS, makesPredictive, predictiveConditionsRefusal, predictiveViewAfter, type PredictiveRefusal,
 } from '../../../agency/predictive/conditions.js';
 import { normalizeAgentScript } from '../../../agency/agent-script.js';
-import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
+import { storedAutomationRules, trimCallerIds } from '../../../agency/campaign-stored-values.js';
 import {
   DEFAULT_CAMPAIGN_PROVIDER,
   serviceCallerIdsJudged,
@@ -333,7 +333,7 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       // Automatic outcomes (0022). Omitted ⇒ `{}`; checked against the catalog by `configRejected`.
       outcome_dispositions: body?.outcome_dispositions,
       // Automation rules (0079, MV33). Omitted ⇒ `[]`; shape and codes checked by `configRejected`.
-      automation_rules: body?.automation_rules,
+      automation_rules: storedAutomationRules(body?.automation_rules),
       // Inbound sticky routing (0024). Omitted ⇒ `true`; shape-checked by `configRejected`.
       inbound_sticky_enabled: body?.inbound_sticky_enabled as boolean | undefined,
       // The agent station's settings (0056), each shape-checked by `configRejected`: the daily
@@ -515,6 +515,8 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     if (await contextColumnsRejected(reply, body, campaign)) return reply;
     // BE-8: the script is stored with its texts trimmed (the rules counted them trimmed).
     if ('agent_script' in body) body.agent_script = normalizeAgentScript(body.agent_script);
+    // MV174: the automations' names as stored, a rule that sends none keeping its own.
+    if ('automation_rules' in body) body.automation_rules = storedAutomationRules(body.automation_rules, campaign.automation_rules);
 
     // After the shape check, so a malformed mode is the 400 that names the field.
     if (assignmentModeChangeRefused(reply, body, campaign)) return reply;

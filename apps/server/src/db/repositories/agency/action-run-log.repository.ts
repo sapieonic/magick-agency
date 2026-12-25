@@ -10,6 +10,10 @@
  * (`attemptId`) walk `idx_agency_action_runs_attempt_created` (0081, MV61). The page is cut
  * first (`page` CTE, MATERIALIZED) and only its rows are joined to their call and contact.
  *
+ * ── The Status filter reads the result (MV184) ───────────────────────────────
+ * The filter compares the value a run is listed under (`automationListedAsSql`), which the badge names
+ * too, on the campaign's rows as the page walks them: the stored `status` is not enough.
+ *
  * ── What is never read (MV59) ──────────────────────────────────────────────
  * `payload` and `rule` are never selected whole: the payload's variables are the customer's
  * roster fields and number, and the rule's conditions and variable map name roster columns. The
@@ -21,6 +25,7 @@
  */
 import { getPool } from '@magick-agency/db';
 import { keysetAtSql, type AgencyKeysetPosition } from '@magick-agency/domain/keyset-cursor';
+import type { StoredRunStep } from '../../../agency/integrations/automation-run-line.js';
 import type { CustomerNameDisplay } from '@magick-agency/domain/customer-name';
 import type {
   AgencyActionRunStatus,
@@ -29,12 +34,14 @@ import type {
   AgencyAutomationTriggerKind,
   AgencyKeysetPage,
 } from '@magick-agency/contracts/agency';
+import type { AgencyAutomationRunResult, AgencyAutomationRunStatusFilter } from '@magick-agency/contracts/api/agency/automation-runs';
+import { automationListedAsSql, automationResultSql } from './automation-steps-sql.js';
 import { keysetCondition, params, toKeysetPage } from './query-builders.js';
 import { contactNameContextSql } from './sql-fragments.js';
 
 /** The run log's filters, parsed at the edge (`parseAutomationRunsQuery`). */
 export interface ActionRunLogFilters {
-  statuses?: AgencyActionRunStatus[];
+  statuses?: AgencyAutomationRunStatusFilter[];
   ruleId?: string;
   /** Inclusive bounds on `created_at`, the call log's convention. */
   from?: Date;
@@ -75,8 +82,17 @@ export interface ActionRunLogRow {
   language: string | null;
   connection_id: string | null;
   automation_id: string | null;
+  /** The automation's name, from the run's copy of the rule (MV174). */
+  automation_name: string | null;
   /** A rendered `campaign.paused` run's pause reason, picked from its `data` by key (MV144). */
   pause_reason: string | null;
+  /** What a started automation last reported, and the zones its times are written in (MV169, MV170). */
+  steps: StoredRunStep[] | null;
+  /** What it came to for the customer (MV184). */
+  automation_result: AgencyAutomationRunResult | null;
+  waiting_until: Date | null;
+  contact_timezone: string | null;
+  campaign_timezone: string | null;
   /** The call's roster contact, when the call and the contact are still there. */
   contact_id: string | null;
   phone_e164: string | null;
@@ -97,6 +113,8 @@ const RUN_LOG_COLUMNS = `r.id::text AS id, r.rule_id, NULLIF(btrim(r.rule->>'nam
        THEN COALESCE(r.payload->>'connectionId', r.rule#>>'{action,connection_id}') END AS connection_id,
   CASE WHEN r.action_kind = 'run_automation'
        THEN COALESCE(r.payload->>'automationId', r.rule#>>'{action,automation_id}') END AS automation_id,
+  CASE WHEN r.action_kind = 'run_automation' THEN r.rule#>>'{action,automation_name}' END AS automation_name,
+  r.steps, r.waiting_until, ${automationResultSql('r.')} AS automation_result,
   CASE WHEN r.trigger = 'campaign.paused' THEN r.payload#>>'{data,pause_reason}' END AS pause_reason`;
 
 /**
@@ -112,7 +130,7 @@ export function actionRunLogStatement(input: ActionRunLogInput): { text: string;
   ];
   const f = input.filters;
   if (f.attemptId) where.push(`r.attempt_id = ${bind.add(f.attemptId)}::uuid`);
-  if (f.statuses && f.statuses.length > 0) where.push(`r.status = ANY(${bind.add(f.statuses)}::text[])`);
+  if (f.statuses && f.statuses.length > 0) where.push(`${automationListedAsSql('r.')} = ANY(${bind.add(f.statuses)}::text[])`);
   if (f.ruleId) where.push(`r.rule_id = ${bind.add(f.ruleId)}`);
   if (f.from) where.push(`r.created_at >= ${bind.add(f.from)}::timestamptz`);
   if (f.to) where.push(`r.created_at <= ${bind.add(f.to)}::timestamptz`);
@@ -128,7 +146,7 @@ export function actionRunLogStatement(input: ActionRunLogInput): { text: string;
         LIMIT ${limit}
      )
      SELECT ${RUN_LOG_COLUMNS}, p.cursor_at,
-            ct.id::text AS contact_id, ct.phone_e164,
+            ct.id::text AS contact_id, ct.phone_e164, ct.timezone AS contact_timezone, cam.default_timezone AS campaign_timezone,
             ${contactNameContextSql('ct', 'cam')} AS contact_context, cam.context_display AS name_display
        FROM page p
        JOIN agency_action_runs r ON r.id = p.id

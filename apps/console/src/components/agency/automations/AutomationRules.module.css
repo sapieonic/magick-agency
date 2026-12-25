@@ -16,6 +16,7 @@
 .note {
   margin: 0;
   font-size: 13px;
+  font-weight: 400;
   line-height: 1.45;
   color: var(--text-muted);
 }
@@ -61,10 +62,20 @@
   color: var(--text-secondary);
 }
 
+/* On a line of its own, a field is as tall as what it holds: its basis is a width. */
+.rule > .field {
+  flex: none;
+}
+
 .field select,
-.field input {
+.field input:where(:not([type='checkbox'])) {
   width: 100%;
   min-width: 0;
+}
+
+/* Beside the outcomes to tick, which take several lines, the row's other fields stay at the top. */
+.row:has(.ticks) {
+  align-items: flex-start;
 }
 
 .check {
@@ -228,4 +239,108 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* "What it does" (MV167): the steps by number, a branch's arms one level in. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: flex;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.stepNumber {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.problems {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 18px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.refreshRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-weight: 400;
+}
+
+.refreshRow > .note {
+  flex: 1 1 16rem;
+}
+
+.ticks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.unit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* An "After each call" rule: its sentence, on or off, and Edit; its editor opens under it. */
+.ruleRow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ruleRow[data-invalid] {
+  border-color: var(--danger);
+}
+
+.ruleHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ruleText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ruleSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
 }

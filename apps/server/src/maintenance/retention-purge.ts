@@ -17,6 +17,7 @@ import {
   perTenantCutoffSql,
   type RetentionPeriods,
 } from './retention-periods.js';
+import { turnGivenBackSql } from '../db/repositories/agency/automation-turn-sql.js';
 import { purgeTenantRows } from './retention-tenant-rows.js';
 import { ABANDONED_UPLOAD_GRACE_DAYS, purgeAbandonedRosterUploads } from './retention-abandoned-uploads.js';
 
@@ -663,14 +664,24 @@ const FINISHED_RUN_STATUSES_SQL = `('sent', 'delivered', 'read', 'failed', 'skip
  * run log's own window), `$5` batch size. Finished runs by when they finished, on
  * `idx_agency_action_runs_finished` (0080), bounded by `$1`, picked `MATERIALIZED … FOR UPDATE SKIP
  * LOCKED` as the messages step's.
+ *
+ * The contact's turn of a rule that runs once per contact outlives the run that took it (MV163,
+ * `agency_automation_turns`): the turn of a run that gave it back goes with the run, since a turn
+ * whose run is gone reads as used; any other is kept, its time moved on to when the run was sent, so
+ * "once in N hours" still counts from the start.
  */
 export const DELETE_OLD_ACTION_RUNS_SQL = `WITH old_runs AS MATERIALIZED (
-         SELECT id FROM agency_action_runs x
+         SELECT id, sent_at, ${turnGivenBackSql('x.')} AS turn_given_back FROM agency_action_runs x
           WHERE x.status IN ${FINISHED_RUN_STATUSES_SQL} AND x.finished_at < $1
             AND ${tenantCutoff('x', 'finished_at')}
           ORDER BY x.finished_at
           LIMIT $5
           FOR UPDATE SKIP LOCKED
+       ), turns_back AS (
+         DELETE FROM agency_automation_turns t USING old_runs WHERE t.run_id = old_runs.id AND old_runs.turn_given_back
+       ), turns_kept AS (
+         UPDATE agency_automation_turns t SET used_at = old_runs.sent_at
+           FROM old_runs WHERE t.run_id = old_runs.id AND NOT old_runs.turn_given_back AND old_runs.sent_at > t.used_at
        )
        DELETE FROM agency_action_runs r USING old_runs WHERE r.id = old_runs.id`;
 

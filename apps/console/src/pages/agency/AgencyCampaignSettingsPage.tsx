@@ -79,6 +79,7 @@ import {
   factsReordered,
   hiddenColumns,
   isLegacyDisplay,
+  nameColumnOf,
   newFact,
   putBack,
   removedFactsInUse,
@@ -113,6 +114,7 @@ import { CampaignTabs } from '../../components/agency/CampaignTabs';
 import { SetupCard, StepCards } from '../../components/campaign-setup';
 import { NameNumberStep } from '../campaigns/agency/setup/NameNumberStep';
 import { useCallerIdStanding } from '../../hooks/useCallerIdStanding';
+import { AfterEachCallSummaries } from '../../components/agency/automations/AfterEachCallRules';
 import { PurposeButtonsStep } from '../campaigns/agency/setup/PurposeButtonsStep';
 import {
   AutomationEditorContext,
@@ -140,6 +142,7 @@ import { CampaignHistory } from './campaign-detail/insights/CampaignFacts';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { CampaignWorkspaceFrame } from './campaign-detail/CampaignWorkspace';
+import { useRuleAttention } from '../../components/agency/automations/useAutomationChecks';
 import { useCampaignChrome } from './campaign-detail/useCampaignChrome';
 import type { AgencyCampaign } from '../../types/agency-campaign';
 import styles from './AgencyCampaignSettingsPage.module.css';
@@ -449,7 +452,14 @@ export function AgencyCampaignSettingsPage() {
     are sent whenever they are listed (the flag on, linked or not, MV93), so a rule removed under
     "Other automation rules" without a link stays removed.
   */
-  const automationEditor = useAutomationEditor({ enabled: canEdit, columns: imported.ready ? imported.columns : null });
+  // "Open the rules" on the campaign's other pages leads here: a closed rule says what is wrong with it (MV180).
+  const ruleAttention = useRuleAttention(canEdit ? campaign : null, role, campaignReadAt);
+  const automationEditor = useAutomationEditor({
+    attention: ruleAttention,
+    enabled: canEdit,
+    columns: imported.ready ? imported.columns : null,
+    nameColumn: station ? nameColumnOf(station.facts, selectColumns, hidden) ?? null : null,
+  });
   /*
     What the form is checked with: the rules where their editor is shown (MV93), and how it dials
     where the flag is on, a predictive campaign without its message for when no agent is free a
@@ -699,7 +709,9 @@ export function AgencyCampaignSettingsPage() {
       const updated = await updateAgencyCampaign(
         id,
         {
-          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesListed, dialling: diallingScope }),
+          ...buildConfigPayload(config, assignmentScope, {
+            automationRules: rulesListed, automationName: automationEditor.automationName, dialling: diallingScope,
+          }),
           ...recordingFields,
           ...(sendName ? { name: trimmedName } : {}),
           ...(sendBreakReasons ? { break_reasons: breakReasonsPayload(breakReasons) } : {}),
@@ -1162,6 +1174,7 @@ export function AgencyCampaignSettingsPage() {
                   }}
                 />
               </AutomationEditorContext.Provider>
+              {canEdit ? null : <AfterEachCallSummaries rules={config.automationRules} dispositions={config.dispositions} />}
             </div>
             <SetupCard
               id="script"

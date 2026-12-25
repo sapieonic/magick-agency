@@ -70,6 +70,15 @@ vi.mock('../../api/campaignTemplates', () => ({
   getEffectiveCampaignTemplate: mocks.getEffectiveCampaignTemplate,
   applyCampaignTemplate: mocks.applyCampaignTemplate,
 }));
+vi.mock('../../api/integrations', async (importOriginal) => {
+  const automation = { id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' };
+  return {
+    ...(await importOriginal<typeof import('../../api/integrations')>()),
+    getIntegrationLink: async () => ({ link: { id: 'l-1', provider: 'magickvoice', status: 'connected' } }),
+    getIntegrationAutomations: async () => ({ automations: [automation], truncated: false, variables: [] }),
+    getIntegrationAutomation: async () => ({ automation }),
+  };
+});
 vi.mock('../../api/agencyCampaigns', () => ({
   listAgencyCampaigns: mocks.listAgencyCampaigns,
   getAgencyCampaign: mocks.getAgencyCampaign,
@@ -402,6 +411,26 @@ describe('the editor', () => {
     expect(body.sections.wrapup).toEqual({ wrapup_seconds: 45, wrapup_auto_return: true, allow_wrapup_redial: false });
     expect(mocks.showToast).toHaveBeenCalledWith('“Pune collections” saved as version 5.', 'success');
     expect(mocks.track).toHaveBeenCalledWith('saved', { scope: 'account', created: false, sections_set: 1, version: 5 });
+  });
+
+  it('saves a rule with its automation’s name once the list was read, and opening the rule alone asks for no save (MV181)', async () => {
+    mocks.flags = { agency_campaign_templates_enabled: true, agency_automations_enabled: true };
+    const rule = {
+      id: 'r-1', name: 'Dues', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' }, frequency: { mode: 'every_call' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    mocks.getCampaignTemplate.mockResolvedValue({ ...DETAIL, sections: { automations: { automation_rules: [rule] } } });
+    await renderAt('/settings/campaign-templates/acc-1');
+    openTab('Purpose & buttons');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the rule Dues' }));
+    await act(async () => {});
+    expect((screen.getByLabelText('Then run') as HTMLSelectElement).selectedOptions[0]!.textContent).toBe('Dues flow');
+    expect((screen.getByRole('button', { name: 'Save template' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: 'For Pune' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save template' }));
+    await act(async () => {});
+    expect(mocks.replaceCampaignTemplate.mock.calls[0]![2].sections.automations.automation_rules)
+      .toEqual([{ ...rule, action: { ...rule.action, automation_name: 'Dues flow' } }]);
   });
 
   it('offers “Reload the latest version” when someone saved in between', async () => {

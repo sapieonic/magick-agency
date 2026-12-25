@@ -41,6 +41,13 @@
  *    `event_not_accepted` at once (MV149). `finishRun(id, status, error?)` ends a run, forward only,
  *    an error on every run that did not succeed (unless said, `cancelled` when cancelled, `engine_error`
  *    when failed); `getAutomationRun` reads it.
+ *  - What an automation does and how a run went (MV166, MV169): an automation scripted with
+ *    `source`, `inputs`, `steps`, `ready` and `problems` ({@link fakeDescribedAutomation} is one of
+ *    each) answers them on `getAutomation`, and `source` alone on the list. A run of one with `steps`
+ *    carries its send and webhook steps, `pending` until `reportSteps(id, changes, waitingUntil)`
+ *    moves them; `finishRun` then ends what is left: `sent` when it succeeded, else `skipped`. An
+ *    automation scripted without them (the default) answers as an older MagickVoice, and
+ *    `answerAsOlder()` leaves them out of every answer and event, whatever was scripted.
  *  - Events: every move of a message (`moveMessage`, and an `acceptAs` past `queued`) and every
  *    `finishRun` records MagickVoice's event (`message.*`, `automation_run.finished`) with the
  *    account's id and the send's idempotency key, kept for the integration of the key that sent it;
@@ -62,6 +69,8 @@ import {
   IntegrationTransportError,
   type IntegrationAutomation,
   type IntegrationAutomationRun,
+  type IntegrationAutomationRunStep,
+  type IntegrationAutomationStep,
   type IntegrationAutomationsPage,
   type IntegrationEvent,
   type IntegrationEventsPage,
@@ -271,6 +280,45 @@ export function fakeAutomation(overrides: Partial<IntegrationAutomation> = {}): 
   };
 }
 
+/** A step of a described automation: a WhatsApp send from a working personal number by default. */
+export function fakeAutomationStep(index: number, overrides: Partial<IntegrationAutomationStep> = {}): IntegrationAutomationStep {
+  const kind = overrides.kind ?? 'send';
+  const send = kind === 'send';
+  return {
+    index, step_id: `step_${index}`, kind, depth: 0, label: null, arm: null, conditional: false,
+    channel: send ? 'whatsapp_personal' : null,
+    connection: send ? { id: 'conn_fake_1', name: 'Sales phone', address: '+919000000099', status: 'active' } : null,
+    template: null, wait_seconds: kind === 'wait' ? 172_800 : null, reads: [],
+    ...overrides,
+  };
+}
+
+/**
+ * An automation made for "after a Magick Agency call" as MagickVoice describes one (MV166): a
+ * WhatsApp to the customer's number, a two-day wait, then an email that needs a policy number.
+ */
+export function fakeDescribedAutomation(overrides: Partial<IntegrationAutomation> = {}): IntegrationAutomation {
+  return fakeAutomation({
+    id: 'auto_fake_described', name: 'After a call', source: 'agency_call',
+    sample_payload: { variables: { customer_number: '+919000000001', customer_email: 'asha@example.com', policy_number: '' } },
+    inputs: [
+      { name: 'customer_number', label: "Customer's number", steps: [0] },
+      { name: 'customer_email', label: "Customer's email", steps: [2] },
+      { name: 'policy_number', label: 'policy_number', steps: [2] },
+    ],
+    steps: [
+      fakeAutomationStep(0, { reads: ['customer_number'] }),
+      fakeAutomationStep(1, { kind: 'wait' }),
+      fakeAutomationStep(2, {
+        channel: 'email', connection: { id: 'conn_fake_2', name: 'Acme mail', address: 'hello@example.com', status: 'active' },
+        template: { name: 'Policy details', status: 'approved' }, reads: ['customer_email', 'policy_number'],
+      }),
+    ],
+    ready: true, problems: [],
+    ...overrides,
+  });
+}
+
 /** A signed delivery of `body`: its raw bytes and the headers MagickVoice sends with it. */
 export interface FakeSignedDelivery {
   rawBody: string;
@@ -352,6 +400,48 @@ export class FakeIntegrationTransport implements IntegrationTransport {
    */
   private readonly eventIntegrations = new Map<string, string>();
   private eventCount = 0;
+  private older = false;
+
+  /** Answer as a MagickVoice from before MV166: none of its later fields, whatever was scripted. */
+  answerAsOlder(on = true): void {
+    this.older = on;
+  }
+
+  /**
+   * How run `id` stands: each change is on the step at its `index`; `waitingUntil` when the run is at a
+   * wait (null: at none). Null when there is no such run or it carries no steps.
+   */
+  reportSteps(
+    id: string,
+    changes: ReadonlyArray<Partial<IntegrationAutomationRunStep> & { index: number }>,
+    waitingUntil: string | null = null,
+  ): IntegrationAutomationRun | null {
+    const run = this.runOf(id)?.run;
+    if (!run?.steps) return null;
+    for (const change of changes) {
+      const step = run.steps.find((s) => s.index === change.index);
+      if (!step) throw new Error(`fake: run ${id} has no step ${change.index}`);
+      Object.assign(step, change);
+    }
+    run.waiting_until = waitingUntil;
+    if (run.status === 'queued') run.status = 'running';
+    return structuredClone(run);
+  }
+
+  private runOf(id: string): StoredRun | undefined {
+    const key = this.runIds.get(id);
+    return key === undefined ? undefined : this.runsByKey.get(key);
+  }
+
+  /** `run` as answered: without its steps where this answers as an older MagickVoice. */
+  private wireRun(run: IntegrationAutomationRun): IntegrationAutomationRun {
+    const out = structuredClone(run);
+    if (this.older) {
+      delete out.steps;
+      delete out.waiting_until;
+    }
+    return out;
+  }
 
   /** The automations this key's account has. */
   setAutomations(apiKey: string, automations: IntegrationAutomation[]): void {
@@ -419,9 +509,14 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     run.status = status;
     run.finished_at = at;
     run.error = error;
+    if (run.steps) {
+      run.waiting_until = null;
+      for (const step of run.steps) if (step.status === 'pending' || step.status === 'waiting') step.status = status === 'succeeded' ? 'sent' : 'skipped';
+    }
+    const progress = run.steps && !this.older ? { steps: structuredClone(run.steps), waiting_until: null } : {};
     return this.recordEvent(stored.apiKey, key, {
       kind: 'automation_run', type: 'automation_run.finished', version: 1,
-      data: { id: run.id, automation_id: run.automation_id, status, error, finished_at: at },
+      data: { id: run.id, automation_id: run.automation_id, status, error, finished_at: at, ...progress },
     });
   }
 
@@ -584,6 +679,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.runsByKey.clear();
     this.runIds.clear();
     this.runCount = 0;
+    this.older = false;
     this.eventLog.length = 0;
     this.eventIntegrations.clear();
     this.eventCount = 0;
@@ -686,7 +782,9 @@ export class FakeIntegrationTransport implements IntegrationTransport {
   async listAutomations(apiKey: string, query: IntegrationPageQuery = {}): Promise<IntegrationAutomationsPage> {
     this.record({ method: 'listAutomations', keyPrefix: prefixOf(apiKey), query: { ...query } });
     this.throwIfScripted(apiKey, 'listAutomations');
-    const page = paged(this.automationsOf(apiKey), query);
+    // As MagickVoice's list: what an automation was made for, never what it does (MV166).
+    const page = paged(this.automationsOf(apiKey).map(({ inputs: _i, steps: _s, ready: _r, problems: _p, source, ...rest }) =>
+      (source === undefined || this.older ? rest : { ...rest, source })), query);
     return { ...page, has_more: page.next_cursor !== null };
   }
 
@@ -695,7 +793,9 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     this.throwIfScripted(apiKey, 'getAutomation');
     const found = this.automationsOf(apiKey).find((a) => a.id === id);
     if (!found) throw fakeTransportError('not_found');
-    return { data: structuredClone(found), requestId: 'req_fake' };
+    const data = structuredClone(found);
+    if (this.older) for (const key of ['source', 'inputs', 'steps', 'ready', 'problems'] as const) delete data[key];
+    return { data, requestId: 'req_fake' };
   }
 
   /**
@@ -717,7 +817,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     if (stored && stored.apiKey === apiKey) {
       if (stored.fingerprint !== fingerprint) throw fakeTransportError('idempotency_key_reused');
       if (stored.error) throw stored.error;
-      return { data: structuredClone(stored.run!), requestId: 'req_fake_original', replayed: true };
+      return { data: this.wireRun(stored.run!), requestId: 'req_fake_original', replayed: true };
     }
     const scripted = this.automations.get(apiKey) ?? (this.defaultAutomations.length > 0 ? this.defaultAutomations : null);
     let listens = true;
@@ -736,6 +836,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     const run: IntegrationAutomationRun = {
       id: `fake_run_${this.runCount}`, automation_id: request.automationId, status: 'queued', error: null,
       created_at: new Date().toISOString(), finished_at: null,
+      ...runStepsOf(scripted?.find((a) => a.id === request.automationId)),
     };
     const entry: StoredRun = { apiKey, fingerprint, run, error: null };
     this.storeRun(request.idempotencyKey, entry);
@@ -745,7 +846,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
         code: 'event_not_accepted', message: 'The automation does not listen for this event name, so it did nothing.',
       });
     }
-    return { data: structuredClone(run), requestId: `req_fake_run_${this.runCount}`, replayed: false };
+    return { data: this.wireRun(run), requestId: `req_fake_run_${this.runCount}`, replayed: false };
   }
 
   async getAutomationRun(apiKey: string, id: string): Promise<IntegrationResponse<IntegrationAutomationRun>> {
@@ -757,7 +858,7 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     // it (a replaced key included); another integration's key, even on the same account, does not.
     if (!stored?.run || this.integrationOf(stored.apiKey) !== this.integrationOf(apiKey)
       || this.accountOf(stored.apiKey) !== this.accountOf(apiKey)) throw fakeTransportError('not_found');
-    return { data: structuredClone(stored.run), requestId: 'req_fake' };
+    return { data: this.wireRun(stored.run), requestId: 'req_fake' };
   }
 
   /**
@@ -868,6 +969,18 @@ export class FakeIntegrationTransport implements IntegrationTransport {
     const keyError = this.keyErrors.get(apiKey);
     if (keyError) throw keyError;
   }
+}
+
+/** A new run's steps (MV169): the automation's sends and webhooks, not reached yet; none where it is not described. */
+function runStepsOf(automation: IntegrationAutomation | undefined): Pick<IntegrationAutomationRun, 'steps' | 'waiting_until'> {
+  if (!automation?.steps) return {};
+  return {
+    steps: automation.steps.filter((s) => s.kind === 'send' || s.kind === 'webhook').map((s) => ({
+      index: s.index, step_id: s.step_id, kind: s.kind, channel: s.channel, status: 'pending', error_code: null, blank: null,
+      connection_name: s.connection?.name ?? null, template_name: s.template?.name ?? null,
+    })),
+    waiting_until: null,
+  };
 }
 
 const prefixOf = (apiKey: string) => apiKey.slice(0, MAGICKVOICE_KEY_PREFIX_LENGTH);

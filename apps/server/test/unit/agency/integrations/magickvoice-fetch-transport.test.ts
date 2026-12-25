@@ -1,16 +1,18 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { ERROR_CODES, parseRetryAfter } from '@magick-comms/sdk';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { summarizeAutomation } from '../../../../src/agency/integrations/automation-summary.js';
 import { IntegrationCatalog } from '../../../../src/agency/integrations/integration-catalog.js';
 import { IntegrationEventSweep } from '../../../../src/agency/integrations/integration-event-sweep.js';
 import {
   createMagickVoiceFetchTransport,
   AUTOMATIONS_PAGE_MAX_BODY_BYTES,
+  AUTOMATION_MAX_BODY_BYTES,
   EVENTS_PAGE_MAX_BODY_BYTES,
   MAX_BODY_BYTES,
   MAX_NAME_LENGTH,
   neverSent,
-  parseRetryAfter,
 } from '../../../../src/agency/integrations/magickvoice-fetch-transport.js';
 import {
   IntegrationTransportError,
@@ -90,26 +92,9 @@ async function failure(promise: Promise<unknown>): Promise<IntegrationTransportE
   throw new Error('expected a failure');
 }
 
-/**
- * Each v1 code's status and `retryable` as `@magickvoice/sdk` marks it, copied as data (not
- * imported: Agency does not depend on the SDK in phase 1), with `conflict` (409) retryable
- * (docs/integrations.md MV16, MV38). Phase 2 swaps the SDK in; until then the adapter must answer
- * exactly this for every code.
- */
-const SDK_ERROR_CODES: Record<(typeof MAGICKVOICE_API_ERROR_CODES)[number], { status: number; retryable: boolean }> = {
-  invalid_request: { status: 400, retryable: false },
-  unauthenticated: { status: 401, retryable: false },
-  insufficient_credits: { status: 402, retryable: false },
-  permission_denied: { status: 403, retryable: false },
-  capability_disabled: { status: 403, retryable: false },
-  not_found: { status: 404, retryable: false },
-  conflict: { status: 409, retryable: true },
-  idempotency_key_reused: { status: 409, retryable: false },
-  validation_failed: { status: 422, retryable: false },
-  rate_limited: { status: 429, retryable: true },
-  internal_error: { status: 500, retryable: true },
-  service_unavailable: { status: 503, retryable: true },
-};
+/** Each v1 code's status and `retryable`, as the SDK marks it (docs/integrations.md MV16, MV38). */
+const SDK_ERROR_CODES = ERROR_CODES;
+
 describe('the MagickVoice fetch adapter: me()', () => {
   it('sends GET /integrations/v1/me with the key as a bearer token and returns the identity', async () => {
     handler = reply(200, ME);
@@ -618,11 +603,35 @@ describe('the MagickVoice fetch adapter: the pages that are larger than one answ
     expect(worstBytes).toBeLessThan(AUTOMATIONS_PAGE_MAX_BODY_BYTES);
     handler = reply(200, worst);
     expect((await transport().listAutomations(KEY, { limit: 20 })).data).toHaveLength(20);
-    // Every other answer keeps 64 KiB: one automation, or `/me`.
+    // One automation has its own cap (MV171): its sample and its steps.
     handler = reply(200, { ...AUTOMATION, sample_payload: sample });
     expect((await transport().getAutomation(KEY, 'auto_1')).data.id).toBe('auto_1');
-    handler = reply(200, JSON.stringify({ ...AUTOMATION, sample_payload: { big: 'x'.repeat(MAX_BODY_BYTES) } }));
+    handler = reply(200, JSON.stringify(AUTOMATION).padEnd(AUTOMATION_MAX_BODY_BYTES, ' '));
+    expect((await transport().getAutomation(KEY, 'auto_1')).data.id).toBe('auto_1');
+    handler = reply(200, JSON.stringify(AUTOMATION).padEnd(AUTOMATION_MAX_BODY_BYTES + 1, ' '));
     expect(await failure(transport().getAutomation(KEY, 'auto_1'))).toMatchObject({ code: 'unexpected_response' });
+    // Every other answer keeps 64 KiB: a run, or `/me`.
+    handler = reply(200, JSON.stringify(AUTOMATION_RUN).padEnd(MAX_BODY_BYTES + 1, ' '));
+    expect(await failure(transport().getAutomationRun(KEY, 'mvrun_1'))).toMatchObject({ code: 'unexpected_response', status: 200, retryable: false });
+  });
+
+  it('the worst page of 100 finished events, each a run of 20 sends, is under the events cap (MV171)', async () => {
+    const steps = Array.from({ length: 20 }, (_, i) => ({
+      index: i, step_id: `step_${'a'.repeat(30)}_${i}`, kind: 'send', channel: 'whatsapp_personal', status: 'failed',
+      error_code: 'template_not_approved', blank: null, connection_name: 'c'.repeat(60), template_name: 't'.repeat(60),
+    }));
+    const page = {
+      data: Array.from({ length: 100 }, (_, i) => ({
+        ...WIRE_EVENT, id: `evt_${i}`, type: 'automation_run.finished', idempotency_key: 'k'.repeat(64),
+        data: { id: `mvrun_${i}`, automation_id: 'auto_1', status: 'failed', error: { code: 'step_failed', message: 'm'.repeat(200) }, finished_at: '2026-11-30T10:00:00.000Z', steps, waiting_until: null },
+      })),
+      next_cursor: 'evt_99', has_more: false,
+    };
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeGreaterThan(512 * 1024);
+    handler = reply(200, page);
+    const read = await transport().listEvents(KEY);
+    expect([read.data.length, read.unreadable.length]).toEqual([100, 0]);
+    expect(read.data[0]).toMatchObject({ kind: 'automation_run', data: { steps: { length: 20 } } });
   });
 });
 
@@ -805,5 +814,103 @@ describe('the MagickVoice fetch adapter: every operation as the SDK raises it (M
   it('a send that is not answered in time is a timeout, retryable, maybe sent', async () => {
     handler = () => { /* never answers */ };
     expect(await failure(transport(50).sendMessage(KEY, SEND))).toMatchObject({ code: 'timeout', retryable: true, requestSent: null });
+  });
+});
+
+describe('through the SDK (MV171)', () => {
+  it('a list asks for the page it was asked for and never the next, though there is one', async () => {
+    const c = capture(200, { data: [WIRE_EVENT], next_cursor: 'evt_1', has_more: true });
+    handler = c.handler;
+    expect((await transport().listEvents(KEY, { limit: 1 })).data).toHaveLength(1);
+    handler = (req, res) => { c.got.push({ method: req.method, url: req.url, headers: req.headers, body: '' }); reply(200, { data: [AUTOMATION], next_cursor: 'c2', has_more: true })(req, res); };
+    expect((await transport().listAutomations(KEY, { limit: 1 })).next_cursor).toBe('c2');
+    expect(c.got.map((g) => g.url)).toEqual(['/integrations/v1/events?limit=1', '/integrations/v1/automations?limit=1']);
+  });
+
+  it('a send answered 503 is asked once: the worker owns the retries, a Retry-After included', async () => {
+    const c = capture(503, envelope('service_unavailable'), { 'retry-after': '0' });
+    handler = c.handler;
+    expect(await failure(transport().runAutomation(KEY, RUN))).toMatchObject({ code: 'service_unavailable', retryable: true, retryAfterSeconds: 0 });
+    expect(c.got).toHaveLength(1);
+  });
+
+  it('a failed fetch keeps no trace of the request: not its cause, not the key', async () => {
+    const boom = Object.assign(new TypeError(`fetch failed for Bearer ${KEY}`), { cause: { code: 'ECONNRESET' } });
+    const err = await failure(createMagickVoiceFetchTransport({ baseUrl, timeoutMs: 1000, fetch: () => Promise.reject(boom) }).me(KEY));
+    expect(err).toMatchObject({ code: 'connection_error', requestSent: null });
+    expect(err.cause).toBeUndefined();
+    expect(`${err.message}${err.stack ?? ''}${JSON.stringify(err)}`).not.toContain(KEY);
+  });
+
+  it('what the SDK will not ask for was never sent, and says nothing of the key', async () => {
+    const err = await failure(transport().me('mvk_live_short'));
+    expect(err).toMatchObject({ code: 'invalid_request', retryable: false, requestSent: false });
+    expect(err.message).not.toContain('mvk_live_short');
+    expect(await failure(transport().getAutomation(KEY, '..'))).toMatchObject({ code: 'invalid_request', requestSent: false });
+    expect(seen).toEqual([]);
+  });
+
+  it('a list without its cursor is a last page, as before the SDK (MV96, MV158)', async () => {
+    handler = reply(200, { data: [CONNECTION] });
+    expect(await transport().listConnections(KEY)).toMatchObject({ data: [CONNECTION], next_cursor: null });
+    handler = reply(200, { data: [WIRE_EVENT], next_cursor: 'evt_1' });
+    expect((await transport().listEvents(KEY)).has_more).toBeUndefined();
+  });
+});
+
+describe('what an automation does and how its run went (MV166, MV169)', () => {
+  const STEP = {
+    index: 0, step_id: 's1', kind: 'send', depth: 0, label: null, arm: null, conditional: false, channel: 'email',
+    connection: { id: 'c1', name: 'Acme mail', address: 'hello@example.com', status: 'active' },
+    template: { name: 'Details', status: 'approved' }, wait_seconds: null, reads: ['customer_email'],
+  };
+  const described = {
+    ...AUTOMATION, source: 'agency_call', inputs: [{ name: 'customer_email', label: "Customer's email", steps: [0] }],
+    steps: [STEP], ready: false, problems: [{ step: 0, code: 'unfilled_blank', blank: 'policy_number' }],
+  };
+  const get = async (body: unknown) => {
+    handler = reply(200, body);
+    return (await transport().getAutomation(KEY, 'auto_1')).data;
+  };
+
+  it('reads them as they are, words it does not know too, and leaves them out where MagickVoice does', async () => {
+    expect(await get(described)).toEqual(described);
+    expect(await get({ ...described, steps: [{ ...STEP, kind: 'call', channel: 'fax', later: 1 }] }))
+      .toEqual({ ...described, steps: [{ ...STEP, kind: 'call', channel: 'fax' }] });
+    expect(await get(AUTOMATION)).toEqual(AUTOMATION);
+    expect((await get({ ...described, ready: null })).ready).toBeNull();
+  });
+
+  it('one that cannot be read is no description, never an unreadable automation', async () => {
+    expect(await get({ ...described, steps: [{ index: 'first' }] })).toMatchObject({ id: 'auto_1', steps: null, inputs: described.inputs });
+    expect(await get({ ...described, steps: Array.from({ length: 201 }, () => STEP) })).toMatchObject({ steps: null });
+    expect(await get({ ...described, inputs: 'none', problems: 3, ready: 'yes', source: 7 }))
+      .toMatchObject({ id: 'auto_1', inputs: null, problems: null, ready: null, source: null });
+  });
+
+  it('a list of problems with one entry that cannot be read is never "ready"; an absent or an empty one is (MV167)', async () => {
+    const good = described.problems[0]!;
+    const { problems: _none, ...silent } = { ...described, ready: true };
+    const state = async (body: unknown) => summarizeAutomation(await get(body)).state;
+    for (const problems of [[good, { step: 'first', code: 'x' }], [{}], 'none', {}, Array.from({ length: 201 }, () => good)]) {
+      expect(await state({ ...silent, problems }), JSON.stringify(problems).slice(0, 80)).toBe('not_checked');
+      expect(await state({ ...silent, ready: false, problems })).toBe('needs_attention');
+    }
+    expect(await state({ ...silent, problems: [good] })).toBe('needs_attention');
+    expect([await state(silent), await state({ ...silent, problems: [] })]).toEqual(['ready', 'ready']);
+  });
+
+  it("a run's steps and wait, on the start, the read and the finished event; absent from an older one", async () => {
+    const steps = [{ index: 0, step_id: 's1', kind: 'send', channel: 'email', status: 'waiting', error_code: null, blank: null, connection_name: 'Acme mail', template_name: null }];
+    const progress = { steps, waiting_until: '2026-12-02T10:00:00.000Z' };
+    handler = reply(202, { ...AUTOMATION_RUN, ...progress });
+    expect((await transport().runAutomation(KEY, RUN)).data).toEqual({ ...AUTOMATION_RUN, ...progress });
+    expect((await transport().getAutomationRun(KEY, 'mvrun_1')).data).toEqual({ ...AUTOMATION_RUN, ...progress });
+    handler = reply(200, { ...AUTOMATION_RUN, steps: 'x', waiting_until: 'tomorrow' });
+    expect((await transport().getAutomationRun(KEY, 'mvrun_1')).data).toEqual({ ...AUTOMATION_RUN, steps: null, waiting_until: null });
+    const finished = { id: 'mvrun_1', automation_id: 'auto_1', status: 'succeeded', error: null, finished_at: '2026-11-30T10:00:00.000Z' };
+    const event = (data: object) => ({ ...WIRE_EVENT, type: 'automation_run.finished', data });
+    handler = reply(200, { data: [event({ ...finished, ...progress }), event(finished)], next_cursor: null, has_more: false });
+    expect((await transport().listEvents(KEY)).data.map((e) => e.data)).toEqual([{ ...finished, ...progress }, finished]);
   });
 });

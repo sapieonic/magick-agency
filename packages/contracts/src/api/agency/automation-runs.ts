@@ -1,9 +1,10 @@
-import type {
-  AgencyActionRunStatus,
-  AgencyAutomationActionKind,
-  AgencyAutomationCallType,
-  AgencyAutomationPauseReason,
-  AgencyAutomationTriggerKind,
+import {
+  AGENCY_ACTION_RUN_STATUSES,
+  type AgencyActionRunStatus,
+  type AgencyAutomationActionKind,
+  type AgencyAutomationCallType,
+  type AgencyAutomationPauseReason,
+  type AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
 import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, INTEGRATION_VALIDATION_REASONS } from './integrations';
@@ -16,7 +17,7 @@ import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, INTEGRATIO
  *
  * The campaign Call log's floor and scope (`agency.supervise`, the account scope, the dialer's
  * flag; another tenant's or account's campaign is a 404), whatever `agency_automations_enabled`
- * says (MV57). The query: `status` (one or more of `AGENCY_ACTION_RUN_STATUSES`, repeated or
+ * says (MV57). The query: `status` (one or more of {@link AGENCY_AUTOMATION_RUN_STATUS_FILTERS}, repeated or
  * comma-separated), `rule_id`, `from` and `to` (inclusive, on when the run was written), `attempt_id`
  * (one call's runs: what the call's own page reads, MV61), `cursor`, `limit`. An unknown key or
  * value is a 400.
@@ -72,6 +73,9 @@ export const AGENCY_ACTION_RUN_SERVER_REASONS = [
   'automation_conditions_not_met',
   // docs/tenant-access.md TA10: a queued run cancelled because the tenant's account is on hold.
   'account_on_hold',
+  // MV162: the rule runs once per contact (or once in so many hours) and it already did, or an
+  // earlier run of it has not finished.
+  'already_ran_for_contact',
 ] as const;
 
 /**
@@ -144,6 +148,7 @@ export const AGENCY_ACTION_RUN_DETAIL_REASONS = [
   'automation_event_not_accepted',
   'automation_conditions_not_met',
   'account_on_hold',
+  'already_ran_for_contact',
   // MagickVoice's 422 reasons and delivery failures: the worker writes its own fixed line for each
   // (MV68, MV71), never MagickVoice's message.
   ...INTEGRATION_VALIDATION_REASONS,
@@ -165,9 +170,61 @@ export interface AgencyAutomationRunWhatsapp {
   connection_id: string | null;
 }
 
+/**
+ * What a started automation came to for the customer (MV184), beside the run's own `status`, which says
+ * how far the run got. Derived on read from the steps its `line` is written from; never stored.
+ *
+ *  - `sent`: a message was sent, and none failed.
+ *  - `partly_sent`: a message was sent and another failed, or the automation broke or was cancelled
+ *    before every message was reached.
+ *  - `not_sent`: it finished and no message reached the customer: each failed, or every step was skipped.
+ *  - `waiting`: it is at a wait (`waiting_until`).
+ *  - `failed`: the run failed (its `status`) and no message is known to be sent.
+ *  - `not_confirmed`: it finished, no message is known to be sent, and nobody can say whether a message
+ *    went or a web address was called (its `line` says "we could not confirm"). It wins over `not_sent`
+ *    when another message is known not to have gone.
+ *
+ * Null when MagickVoice did not say, or the steps say nothing of the customer. A client reads a value it
+ * does not know as the run's own `status`.
+ */
+export const AGENCY_AUTOMATION_RUN_RESULTS = ['sent', 'partly_sent', 'not_sent', 'not_confirmed', 'waiting', 'failed'] as const;
+export type AgencyAutomationRunResult = (typeof AGENCY_AUTOMATION_RUN_RESULTS)[number];
+
+/**
+ * What the `status` query takes (MV184): a run's own status, or a result its status does not show. Every
+ * run is listed under exactly one: a run whose result is `partly_sent`, `not_sent`, `not_confirmed` or
+ * `waiting` under that alone, every other under its status.
+ */
+export const AGENCY_AUTOMATION_RUN_STATUS_FILTERS = [
+  ...AGENCY_ACTION_RUN_STATUSES, 'partly_sent', 'not_sent', 'not_confirmed', 'waiting',
+] as const satisfies ReadonlyArray<AgencyActionRunStatus | AgencyAutomationRunResult>;
+export type AgencyAutomationRunStatusFilter = (typeof AGENCY_AUTOMATION_RUN_STATUS_FILTERS)[number];
+
 /** The MagickVoice automation a `run_automation` run starts. */
 export interface AgencyAutomationRunAutomation {
   automation_id: string | null;
+  /**
+   * The automation's name as the rule held it when it fired (MV174), from the run's own copy of the
+   * rule: a rule renamed, changed or removed since does not change it. Null when the rule held none
+   * (the console says "MagickVoice automation"). Absent from an older server.
+   */
+  automation_name?: string | null;
+  /**
+   * What the automation did for this customer, in the server's own words (MV169): "WhatsApp and email
+   * sent", "1 of 2 sent. Email not sent: no email address for this contact.", "Started. No result
+   * yet.", "Skipped. Already ran for this contact.". Built from the steps MagickVoice reported, and
+   * says so when it reported none. Never a customer's name, number or address. Null while the run
+   * has not started, and when its `reason` says all there is. Absent from an older server.
+   */
+  line?: string | null;
+  /**
+   * What it came to for the customer (MV184). Null when MagickVoice did not say, the automation has no
+   * message, or the run is still going or was cancelled before any message: `status` says it then. Absent
+   * from an older server.
+   */
+  result?: AgencyAutomationRunResult | null;
+  /** ISO-8601: when the automation's present wait ends, while it is at one; else null (MV170). */
+  waiting_until?: string | null;
 }
 
 /**

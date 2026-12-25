@@ -193,9 +193,9 @@ export function sectionNullIssues(sections: AgencyCampaignTemplateSections): Rec
  * trimmed), so a campaign made from the template compares equal to it (CT9). Pure; `sections` is
  * not changed.
  */
-export function storedTemplateSections(sections: AgencyCampaignTemplateSections): AgencyCampaignTemplateSections {
+export function storedTemplateSections(sections: AgencyCampaignTemplateSections, kept?: AgencyCampaignTemplateSections): AgencyCampaignTemplateSections {
   const out: Record<string, unknown> = {};
-  for (const [key, values] of Object.entries(sections)) out[key] = storedSettingValues(values as Record<string, unknown>);
+  for (const [key, values] of Object.entries(sections)) out[key] = storedSettingValues(values as Record<string, unknown>, (kept as Record<string, Record<string, unknown> | undefined> | undefined)?.[key]);
   return out as AgencyCampaignTemplateSections;
 }
 

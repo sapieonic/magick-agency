@@ -25,6 +25,8 @@
   overflow-wrap: anywhere;
 }
 
+/* A phone number, never broken in its middle. */
 .numeric {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

@@ -4,6 +4,7 @@ import { TENANT_ACCESS_REFUSAL_MESSAGE } from '@magick-agency/contracts/api/plat
 import { errorBody, errorCode, errorStatus } from '../utils/agencyErrors';
 import { finalRefusalMessage, finalRefusalOf, type FinalRefusal } from '../utils/integrations/integrationsCopy';
 import {
+  AGENCY_INTEGRATION_AUTOMATIONS_QUERY_PARAMS,
   AGENCY_INTEGRATION_ERROR_CODES,
   type AgencyIntegrationErrorCode,
   type AgencyIntegrationAutomationResponse,
@@ -32,6 +33,7 @@ import {
  *   GET    /proxy/agency/integrations/magickvoice/templates          → AgencyIntegrationTemplatesResponse
  *   GET    /proxy/agency/integrations/magickvoice/automations        → AgencyIntegrationAutomationsResponse
  *   GET    /proxy/agency/integrations/magickvoice/automations/:id    → AgencyIntegrationAutomationResponse
+ *          (both with `?refresh=true` past the server's one-minute cache, MV168)
  *
  * The read throws like the rest of the console's clients (its failure is a page state). The
  * writes resolve to a result: a refused key is something the admin acts on, so it is a value the
@@ -123,14 +125,22 @@ export function getIntegrationTemplates(tenantId?: string, accountId?: string): 
   return apiFetch<AgencyIntegrationTemplatesResponse>(`${LINK}/templates`, {}, tenantId, accountId);
 }
 
-/** The linked account's automations that start on an event from Agency, with the variable catalogue (MV140). Throws on a refusal. */
-export function getIntegrationAutomations(tenantId?: string, accountId?: string): Promise<AgencyIntegrationAutomationsResponse> {
-  return apiFetch<AgencyIntegrationAutomationsResponse>(`${LINK}/automations`, {}, tenantId, accountId);
+/** `refresh`: read past the server's one-minute cache (MV168), at most once every 10 seconds there. */
+export interface AutomationReadOptions {
+  refresh?: boolean;
 }
 
-/** One automation of the linked account by id (MV140): a rule's that a cut list does not show. Throws on a refusal. */
-export function getIntegrationAutomation(id: string, tenantId?: string, accountId?: string): Promise<AgencyIntegrationAutomationResponse> {
-  return apiFetch<AgencyIntegrationAutomationResponse>(`${LINK}/automations/${encodeURIComponent(id)}`, {}, tenantId, accountId);
+const refreshQuery = (options: AutomationReadOptions | undefined): string =>
+  options?.refresh ? `?${AGENCY_INTEGRATION_AUTOMATIONS_QUERY_PARAMS[0]}=true` : '';
+
+/** The linked account's automations that start on an event from Agency, with the variable catalogue (MV140). Throws on a refusal. */
+export function getIntegrationAutomations(tenantId?: string, accountId?: string, options?: AutomationReadOptions): Promise<AgencyIntegrationAutomationsResponse> {
+  return apiFetch<AgencyIntegrationAutomationsResponse>(`${LINK}/automations${refreshQuery(options)}`, {}, tenantId, accountId);
+}
+
+/** One automation of the linked account by id, with what it does and whether it can run now (MV140, MV167). Throws on a refusal. */
+export function getIntegrationAutomation(id: string, tenantId?: string, accountId?: string, options?: AutomationReadOptions): Promise<AgencyIntegrationAutomationResponse> {
+  return apiFetch<AgencyIntegrationAutomationResponse>(`${LINK}/automations/${encodeURIComponent(id)}${refreshQuery(options)}`, {}, tenantId, accountId);
 }
 
 /** A read's refusal in the server's words (MV80), or the fallback. */

@@ -71,7 +71,7 @@ export function CampaignAutomationRules({
 
 /**
  * The campaign's own changes for a reader who cannot edit the campaign (MV145): each rule in words,
- * read-only ("When this campaign is paused: Then starts the MagickVoice automation ‘auto_1’."), with
+ * read-only ("When this campaign is paused: Then starts the MagickVoice automation ‘Tell the team’."), with
  * the automations flag on. Nothing is read: the editor's reads are for whoever edits (MV77).
  */
 export function CampaignAutomationSummaries({ rules }: { rules: readonly AgencyAutomationRule[] }) {

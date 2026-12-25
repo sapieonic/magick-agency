@@ -49,6 +49,7 @@ import { resetAgencyRuntimeForTests } from '../../../src/bootstrap/agency.js';
 import { resetVoiceEngineForTests } from '../../../src/bootstrap/voice.js';
 import { getFeatureFlagService } from '../../../src/feature-flags/index.js';
 import { actionRunRepository } from '../../../src/db/repositories/agency.repository.js';
+import { FakeIntegrationTransport, setIntegrationTransportForTests } from '../../../src/agency/integrations/index.js';
 import { dncRepository } from '../../../src/dnc/dnc.repository.js';
 import { FLAGS } from '../../../src/feature-flags/index.js';
 import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
@@ -203,6 +204,48 @@ describe('the agent\'s outcome (MV42)', () => {
     }
     expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'will_pay' });
     expect(await runs()).toEqual([]);
+  });
+});
+
+describe('any call finishes (MV160)', () => {
+  const FINISHED = [{ ...RULES[0]!, id: 'done', trigger: { kind: 'call.finished' } }];
+
+  it('an outcome the agent saves: one run whatever the outcome, and none more on a replay', async () => {
+    await setFlag(true);
+    const c = await parked({ rules: FINISHED });
+    for (let i = 0; i < 2; i++) {
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+    }
+    expect(await runs()).toEqual([expect.objectContaining({
+      rule_id: 'done', trigger: 'call.finished', status: 'pending', attempt_id: c.attempt, payload: expect.objectContaining({ variables: { '1': 'not_interested' } }),
+    })]);
+  });
+
+  it('the save asks MagickVoice nothing, whatever the agent\'s rules: its run is left for the worker', async () => {
+    await setFlag(true);
+    const fake = new FakeIntegrationTransport();
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    setIntegrationTransportForTests(fake);
+    try {
+      const c = await parked({ rules: [{
+        ...FINISHED[0]!, frequency: { mode: 'once_per_contact' },
+        action: { kind: 'run_automation', automation_id: 'auto_1', variables: { customer_number: { source: 'fact', fact: 'customer_number' } }, missing_values: 'leave_out' },
+      }] });
+      expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+      expect(await runs()).toEqual([expect.objectContaining({ status: 'pending', trigger: 'call.finished' })]);
+      expect(fake.calls).toEqual([]);
+      expect(fetched).not.toHaveBeenCalled();
+    } finally {
+      setIntegrationTransportForTests(null);
+      fetched.mockRestore();
+    }
+  });
+
+  it('an outcome saved with a DNC mark: one run, skipped as listed', async () => {
+    await setFlag(true);
+    const c = await parked({ rules: FINISHED });
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/dnc`, agent, { disposition_code: 'will_pay' })).statusCode).toBe(200);
+    expect(await runs()).toEqual([expect.objectContaining({ trigger: 'call.finished', status: 'skipped', reason: 'dnc_listed' })]);
   });
 });
 

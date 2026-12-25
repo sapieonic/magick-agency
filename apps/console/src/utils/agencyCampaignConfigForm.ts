@@ -15,6 +15,7 @@ import { ASSIGNMENT_MODE_COPY } from './agencyAssignmentCopy';
 import { DEFAULT_DIALLING_CONFIG, diallingFromCampaign, diallingPayload, type DiallingPayloadScope } from './agency/dialling';
 import { DEFAULT_ABANDONMENT_CEILING_PCT } from './agency/abandonmentCeiling';
 import { DEFAULT_ABANDONMENT_GRACE_MS } from './agency/abandonmentGrace';
+import { withAutomationNames, type AutomationNameOf } from './integrations/automationName';
 import { dispositionLabel } from './agencySpineCopy';
 import {
   type AssignmentConfigState,
@@ -776,7 +777,12 @@ function assignmentPayload(
 export function buildConfigPayload(
   state: CampaignConfigState,
   scope: AssignmentPayloadScope = 'all',
-  opts: { automationRules?: boolean; dialling?: DiallingPayloadScope } = {},
+  opts: {
+    automationRules?: boolean;
+    /** The automations' names read on the page, which the rules sent take (MV181). */
+    automationName?: AutomationNameOf;
+    dialling?: DiallingPayloadScope;
+  } = {},
 ): Partial<AgencyCampaign> {
   const retryPolicy = { ...state.retryPolicy };
   for (const key of NEVER_SENT_RETRY_OUTCOMES) delete retryPolicy[key];
@@ -819,7 +825,7 @@ export function buildConfigPayload(
       replaces the list, MV33): a rule the editor does not edit goes back as it came (MV86). Hidden
       (the flag off, the account not linked), they are not sent, so the stored rules stand.
     */
-    ...(opts.automationRules ? { automation_rules: copyRules(state.automationRules) } : {}),
+    ...(opts.automationRules ? { automation_rules: withAutomationNames(copyRules(state.automationRules), opts.automationName ?? (() => null)) } : {}),
     /*
       How it dials only where `agency_predictive_enabled` is on (docs/predictive.md §3): with it off
       nothing predictive is sent, so a campaign keeps what it stores (PD10). The mode not while it

@@ -42,7 +42,7 @@ describe('the contract and the server agree', () => {
     for (const kind of AGENCY_AUTOMATION_TRIGGER_KINDS) {
       const r = (AGENCY_AUTOMATION_CAMPAIGN_TRIGGER_KINDS as readonly string[]).includes(kind)
         ? campaignRule({ trigger: { kind } })
-        : rule({ trigger: kind === 'call.unanswered' ? { kind, outcomes: ['busy'] } : { kind, codes: ['will_pay'] } });
+        : rule({ trigger: kind === 'call.finished' ? { kind } : kind === 'call.unanswered' ? { kind, outcomes: ['busy'] } : { kind, codes: ['will_pay'] } });
       expect(issues([r]), kind).toEqual([]);
     }
     expect(fields([rule({ trigger: { kind: 'call.ended' } })])).toEqual(['automation_rules[0].trigger.kind']);
@@ -123,6 +123,78 @@ describe('automationRulesShapeIssues: the model (MV20–MV28)', () => {
     ['transition on a call trigger', { action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'fact', fact: 'transition' } } } }, 'automation_rules[0].action.variables.v.fact'],
   ] as const)('refuses %s, keyed by its path', (_label, over, field) => {
     expect(fields([rule(over)])).toContain(field);
+  });
+
+  it('any call that finishes: taken with the outcome\'s own facts and with conditions on what it ended with (MV160, MV161)', () => {
+    const finished = { trigger: { kind: 'call.finished' } };
+    expect(issues([rule(finished)])).toEqual([]);
+    expect(fields([rule({ trigger: { kind: 'call.finished', codes: ['x'] } })])).toEqual(['automation_rules[0].trigger']);
+    for (const fact of ['notes', 'callback_at', 'promise_date', 'promise_amount']) {
+      expect(issues([rule({ ...finished, action: { kind: 'run_automation', automation_id: 'a', variables: { v: { source: 'fact', fact } } } })]), fact).toEqual([]);
+    }
+    for (const c of [
+      { fact: 'outcome_code', op: 'in', value: ['no_disposition', 'busy'] },
+      { fact: 'outcome_code', op: 'eq', value: 'no_disposition' },
+      { fact: 'outcome_code', op: 'neq', value: 'busy' },
+      { fact: 'promise_amount', op: 'gte', value: 5000 },
+      { fact: 'promise_amount', op: 'lte', value: '5000.50' },
+      { fact: 'promise_amount', op: 'eq', value: 1 },
+      { fact: 'promise_amount', op: 'exists' },
+      { fact: 'callback_booked', op: 'eq', value: 'yes' },
+      { fact: 'callback_booked', op: 'eq', value: 'no' },
+    ]) expect(issues([rule({ ...finished, conditions: [c] })]), JSON.stringify(c)).toEqual([]);
+  });
+
+  it.each([
+    [{ fact: 'outcome_code', op: 'gte', value: 'busy' }, 'op'],
+    [{ fact: 'outcome_code', op: 'exists' }, 'op'],
+    [{ fact: 'outcome_code', op: 'eq', value: ['busy'] }, 'value'],
+    [{ fact: 'outcome_code', op: 'in', value: 'busy' }, 'value'],
+    [{ fact: 'outcome_code', op: 'in', value: ['busy', 'busy'] }, 'value'],
+    [{ fact: 'outcome_code', op: 'in', value: ['Not A Code'] }, 'value'],
+    [{ fact: 'outcome_code', field: 'x', op: 'eq', value: 'busy' }, 'field'],
+    [{ fact: 'promise_amount', op: 'in', value: [1] }, 'op'],
+    [{ fact: 'promise_amount', op: 'gte', value: '1,25,000' }, 'value'],
+    [{ fact: 'promise_amount', op: 'exists', value: 1 }, 'value'],
+    [{ fact: 'callback_booked', op: 'neq', value: 'yes' }, 'op'],
+    [{ fact: 'callback_booked', op: 'eq', value: true }, 'value'],
+  ])('refuses the condition %j, keyed on its %s (MV161)', (condition, part) => {
+    expect(fields([rule({ conditions: [condition] })])).toContain(`automation_rules[0].conditions[0].${part}`);
+  });
+
+  it('how often a rule starts its automation (MV162)', () => {
+    const run = { action: { kind: 'run_automation', automation_id: 'a', variables: {} } };
+    for (const frequency of [{ mode: 'every_call' }, { mode: 'once_per_contact' }, { mode: 'once_in_hours', hours: 1 }, { mode: 'once_in_hours', hours: 720 }]) {
+      expect(issues([rule({ ...run, frequency })]), JSON.stringify(frequency)).toEqual([]);
+    }
+    for (const hours of [0, 721, 1.5, '24', undefined]) {
+      expect(fields([rule({ ...run, frequency: { mode: 'once_in_hours', hours } })]), String(hours)).toEqual(['automation_rules[0].frequency.hours']);
+    }
+    expect(fields([rule({ ...run, frequency: { mode: 'weekly' } })])).toEqual(['automation_rules[0].frequency.mode']);
+    expect(fields([rule({ ...run, frequency: { mode: 'once_per_contact', hours: 3 } })])).toEqual(['automation_rules[0].frequency']);
+    // Only a rule that starts an automation after a call has a contact and a turn.
+    expect(fields([campaignRule({ frequency: { mode: 'once_per_contact' } })])).toEqual(['automation_rules[0].frequency']);
+    const wa = { action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} } };
+    expect(fields([rule({ ...wa, frequency: { mode: 'once_per_contact' } })])).toEqual(['automation_rules[0].frequency']);
+  });
+
+  it('a detail with no value may be left out, on a rule that starts an automation only (MV165)', () => {
+    const run = { kind: 'run_automation', automation_id: 'a', variables: {} };
+    expect(issues([rule({ action: { ...run, missing_values: 'leave_out' } })])).toEqual([]);
+    expect(fields([rule({ action: { ...run, missing_values: 'skip' } })])).toEqual(['automation_rules[0].action.missing_values']);
+    expect(fields([rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {}, missing_values: 'leave_out' } })]))
+      .toEqual(['automation_rules[0].action']);
+  });
+
+  it('an automation\'s name is optional text, at most 200 characters, on a rule that starts one only (MV174)', () => {
+    const run = { kind: 'run_automation', automation_id: 'a', variables: {} };
+    expect(issues([rule({ action: run })])).toEqual([]);
+    expect(issues([rule({ action: { ...run, automation_name: 'x'.repeat(AGENCY_AUTOMATION_LIMITS.automation_name_chars) } })])).toEqual([]);
+    for (const automation_name of ['x'.repeat(AGENCY_AUTOMATION_LIMITS.automation_name_chars + 1), 7, null, { a: 1 }]) {
+      expect(fields([rule({ action: { ...run, automation_name } })])).toEqual(['automation_rules[0].action.automation_name']);
+    }
+    expect(fields([rule({ action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {}, automation_name: 'x' } })]))
+      .toEqual(['automation_rules[0].action']);
   });
 
   it('too many variables', () => {

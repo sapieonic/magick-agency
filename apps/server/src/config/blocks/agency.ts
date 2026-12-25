@@ -323,7 +323,9 @@ const magickvoiceSchema = z.object({
  *  - `contactCapHours` (`AGENCY_AUTOMATION_CONTACT_CAP_HOURS`, default 24, 1–720): that window.
  *  - `sendsPerMinute` (`AGENCY_AUTOMATION_SENDS_PER_MINUTE`, default 20, 1–600): sends the worker
  *    makes per linked account in any minute. A run past it waits (`pace_limited`, its due time
- *    moved on, not a try); it is never skipped.
+ *    moved on, not a try); it is never skipped. WhatsApp messages only.
+ *  - `startsPerMinute` (`AGENCY_AUTOMATION_STARTS_PER_MINUTE`, default 120, 1–600, MV164): the same
+ *    for the automations it starts, counted apart, so neither takes the other's room.
  *  - `statusFirstCheckSeconds` (`AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS`, default 60, 5–600,
  *    MV99): how long after a send MagickVoice accepted the status check first looks at it. Every
  *    later look is timed from the send (`STATUS_CHECK_AFTER_S`, MV73), so this moves the first look
@@ -346,6 +348,7 @@ const automationsSchema = z.object({
   contactCap: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(20).default(1)),
   contactCapHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(720).default(24)),
   sendsPerMinute: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(600).default(20)),
+  startsPerMinute: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(600).default(120)),
   statusFirstCheckSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(600).default(60)),
   unclearAfterStopHours: z.preprocess(blankAsUnset, z.coerce.number().int().min(1).max(168).default(24)),
   eventsSweepSeconds: z.preprocess(blankAsUnset, z.coerce.number().int()
@@ -424,6 +427,7 @@ export function readAgencyEnv(env: Env): Record<string, unknown> {
         contactCap: env['AGENCY_AUTOMATION_CONTACT_CAP'],
         contactCapHours: env['AGENCY_AUTOMATION_CONTACT_CAP_HOURS'],
         sendsPerMinute: env['AGENCY_AUTOMATION_SENDS_PER_MINUTE'],
+        startsPerMinute: env['AGENCY_AUTOMATION_STARTS_PER_MINUTE'],
         statusFirstCheckSeconds: env['AGENCY_AUTOMATION_STATUS_FIRST_CHECK_SECONDS'],
         unclearAfterStopHours: env['AGENCY_AUTOMATION_UNCLEAR_AFTER_STOP_HOURS'],
         eventsSweepSeconds: env['AGENCY_AUTOMATION_EVENTS_SWEEP_SECONDS'],

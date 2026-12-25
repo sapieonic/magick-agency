@@ -2,8 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CATALOG_CACHE_MAX,
   CATALOG_CACHE_TTL_MS,
+  CATALOG_CHECKS_AT_ONCE,
   CATALOG_MAX_PAGES,
+  CATALOG_REFRESH_EVERY_MS,
   IntegrationCatalog,
+  WAIT_READS_PER_MINUTE,
+  WAIT_READ_RETRY_MS,
   parameterLabel,
   refusalOf,
   sampleVariableKeys,
@@ -12,6 +16,7 @@ import {
 import {
   FakeIntegrationTransport,
   fakeAutomation,
+  fakeDescribedAutomation,
   fakeTemplate,
   fakeTransportError,
 } from '../../../../src/agency/integrations/fake-integration-transport.js';
@@ -24,12 +29,12 @@ import {
 const KEY = `mvk_live_${'ab'.repeat(20)}`;
 const scope = (n = 0) => ({ tenantId: `t${n}`, accountId: 'a' });
 
-function catalog(fake: FakeIntegrationTransport, ref = { current: 'link_1:1' as string | null }) {
+function catalog(fake: FakeIntegrationTransport, ref = { current: 'link_1:1' as string | null }, now?: () => number) {
   return new IntegrationCatalog({
     linkRef: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'ok', keyRef: ref.current }),
     openKey: async () => (ref.current === null ? { kind: 'not_linked' } : { kind: 'key', apiKey: KEY, keyRef: ref.current }),
     transport: () => fake,
-  });
+  }, now);
 }
 
 describe('IntegrationCatalog', () => {
@@ -52,6 +57,105 @@ describe('IntegrationCatalog', () => {
     fake.setTemplates(KEY, [fakeTemplate()]);
     const fits = await catalog(fake).templates(scope(1));
     expect(fits.ok && fits.value.truncated).toBe(false);
+  });
+
+  it('remembers which automations have a wait step, past the minute, and never asks to find out (MV172)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(0);
+      const fake = new FakeIntegrationTransport();
+      const described = fakeDescribedAutomation({ id: 'waits' });
+      const straight = fakeDescribedAutomation({ id: 'straight', steps: described.steps!.filter((s) => s.kind !== 'wait') });
+      fake.setAutomations(KEY, [described, straight, fakeAutomation({ id: 'older' })]);
+      const c = catalog(fake);
+      expect(c.hasWait(scope(), 'waits')).toBeNull();
+      expect(fake.calls).toHaveLength(0);
+      for (const id of ['waits', 'straight', 'older']) await c.automation(scope(), id);
+      vi.setSystemTime(CATALOG_CACHE_TTL_MS * 600);
+      expect(['waits', 'straight', 'older', 'never_read'].map((id) => c.hasWait(scope(), id))).toEqual([true, false, false, null]);
+      // Another account's is its own.
+      expect(c.hasWait(scope(1), 'waits')).toBeNull();
+      expect(fake.calls).toHaveLength(3);
+      // The last read wins: the wait taken out there, or the automation gone.
+      fake.setAutomations(KEY, [{ ...straight, id: 'waits' }]);
+      await c.automation(scope(), 'waits');
+      expect(c.hasWait(scope(), 'waits')).toBe(false);
+      fake.setAutomations(KEY, [described]);
+      await c.automation(scope(), 'waits', { refresh: true });
+      expect(c.hasWait(scope(), 'waits')).toBe(true);
+      fake.setAutomations(KEY, []);
+      vi.setSystemTime(CATALOG_CACHE_TTL_MS * 700);
+      await c.automation(scope(), 'waits');
+      expect(c.hasWait(scope(), 'waits')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps no more of them than its bound, the oldest let go first (MV172)', async () => {
+    const fake = new FakeIntegrationTransport();
+    fake.setAutomations(KEY, Array.from({ length: CATALOG_CACHE_MAX + 1 }, (_, i) => fakeDescribedAutomation({ id: `w${i}` })));
+    const c = catalog(fake);
+    for (let i = 0; i <= CATALOG_CACHE_MAX; i++) await c.automation(scope(), `w${i}`);
+    expect([0, 1, CATALOG_CACHE_MAX].map((i) => c.hasWait(scope(), `w${i}`))).toEqual([null, true, true]);
+  });
+
+  describe('an automation nobody has read, asked about by a start (MV172)', () => {
+    const world = (now?: () => number) => {
+      const fake = new FakeIntegrationTransport();
+      const waits = fakeDescribedAutomation({ id: 'waits' });
+      fake.setAutomations(KEY, [waits, fakeDescribedAutomation({ id: 'straight', steps: waits.steps!.filter((s) => s.kind !== 'wait') }),
+        ...Array.from({ length: 30 }, (_, i) => fakeDescribedAutomation({ id: `w${i}` }))]);
+      return { fake, c: catalog(fake, undefined, now) };
+    };
+
+    it('one read however many starts ask at once or later, whichever way it goes', async () => {
+      const { fake, c } = world();
+      expect(await Promise.all(Array.from({ length: 50 }, () => c.learnWait(scope(), 'waits')))).toEqual(Array(50).fill(true));
+      expect(await c.learnWait(scope(), 'straight')).toBe(false);
+      for (const id of ['waits', 'straight']) await c.learnWait(scope(), id);
+      expect(fake.calls).toHaveLength(2);
+      expect([c.hasWait(scope(), 'waits'), c.hasWait(scope(), 'straight')]).toEqual([true, false]);
+    });
+
+    it('what it learned is not asked again the next day, a wait or none', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(0);
+        const { fake, c } = world();
+        for (const at of [0, 86_400_000]) {
+          vi.setSystemTime(at);
+          expect([await c.learnWait(scope(), 'waits'), await c.learnWait(scope(), 'straight')]).toEqual([true, false]);
+        }
+        expect(fake.calls).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('a failed read says false, never throws, and is made again only after fifteen minutes', async () => {
+      let now = 0;
+      const { fake, c } = world(() => now);
+      fake.failNext('service_unavailable', 'getAutomation');
+      expect(await c.learnWait(scope(), 'waits')).toBe(false);
+      now = WAIT_READ_RETRY_MS - 1;
+      expect(await c.learnWait(scope(), 'waits')).toBe(false);
+      expect(fake.calls).toHaveLength(1);
+      now = WAIT_READ_RETRY_MS;
+      expect(await c.learnWait(scope(), 'waits')).toBe(true);
+      expect(fake.calls).toHaveLength(2);
+    });
+
+    it('at most twenty of an account in a minute; one past it is asked about by a later start', async () => {
+      let now = 0;
+      const { fake, c } = world(() => now);
+      const asked = await Promise.all(Array.from({ length: 30 }, (_, i) => c.learnWait(scope(), `w${i}`)));
+      expect(asked.filter(Boolean)).toHaveLength(WAIT_READS_PER_MINUTE);
+      expect(fake.calls).toHaveLength(WAIT_READS_PER_MINUTE);
+      expect(await c.learnWait(scope(1), 'waits')).toBe(true);
+      now = 60_000;
+      expect(await c.learnWait(scope(), 'w29')).toBe(true);
+    });
   });
 
   it('a minute\'s cache: answered from it within the minute, asked again after it', async () => {
@@ -138,8 +242,10 @@ describe('IntegrationCatalog', () => {
     it('answers each automation as the picker needs it: only an active one selectable, with why not', () => {
       expect(toWireAutomation(fakeAutomation({ id: 'a1', name: 'Payers', status: 'active', event_names: ['call.dispositioned'] }))).toEqual({
         id: 'a1', name: 'Payers', status: 'active', selectable: true, unselectable_reason: null,
-        event_names: ['call.dispositioned'], variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+        event_names: ['call.dispositioned'], variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z', source: null,
       });
+      expect(['agency_call', 'custom', 'later_word', null].map((source) => toWireAutomation(fakeAutomation({ source })).source))
+        .toEqual(['agency_call', 'custom', null, null]);
       expect(toWireAutomation(fakeAutomation({ status: 'paused' }))).toMatchObject({ selectable: false, unselectable_reason: 'paused' });
       expect(toWireAutomation(fakeAutomation({ status: 'draft' }))).toMatchObject({ selectable: false, unselectable_reason: 'draft' });
       expect(toWireAutomation(fakeAutomation({ status: 'archived' }))).toMatchObject({ selectable: false, unselectable_reason: 'not_active' });
@@ -218,6 +324,105 @@ describe('IntegrationCatalog', () => {
       ref.current = null;
       expect(await c.automations(scope())).toMatchObject({ ok: false, refusal: { code: 'integration_not_found' } });
       expect(fake.calls).toHaveLength(2);
+    });
+
+    it('one by id says what it does and whether it can run (MV167); the list does not', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeDescribedAutomation({ id: 'a1' })]);
+      const c = catalog(fake);
+      const one = await c.automation(scope(), 'a1');
+      expect(one.ok && one.value.automation).toMatchObject({ id: 'a1', source: 'agency_call', summary: { state: 'ready', lines: [{}, {}, {}] } });
+      expect(one.ok && Object.keys(one.value)).toEqual(['automation']);
+      const list = await c.automations(scope());
+      expect(list.ok && list.value.automations[0]).toMatchObject({ source: 'agency_call' });
+      expect(list.ok && 'summary' in list.value.automations[0]!).toBe(false);
+    });
+  });
+
+  describe('refresh (MV168)', () => {
+    const asked = (fake: FakeIntegrationTransport) => fake.calls.filter((call) => call.method === 'getAutomation').length;
+
+    it('reads past the minute\'s cache and keeps what it read; at most once per ten seconds for one automation', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'active' }), fakeAutomation({ id: 'a2' })]);
+      let at = 0;
+      const c = catalog(fake, undefined, () => at);
+      const status = async (refresh: boolean) => {
+        const res = await c.automation(scope(), 'a1', { refresh });
+        return res.ok ? res.value.automation.status : res.refusal.code;
+      };
+      expect(await status(false)).toBe('active');
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'paused' }), fakeAutomation({ id: 'a2' })]);
+      expect(await status(false)).toBe('active');
+      expect(await status(true)).toBe('paused');
+      expect(await status(false)).toBe('paused');
+      expect(asked(fake)).toBe(2);
+
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1', status: 'active' }), fakeAutomation({ id: 'a2' })]);
+      at = CATALOG_REFRESH_EVERY_MS - 1;
+      expect(await status(true)).toBe('paused');
+      expect(asked(fake)).toBe(2);
+      // Another automation, and another account's, have a turn of their own.
+      await c.automation(scope(), 'a2', { refresh: true });
+      await c.automation(scope(1), 'a1', { refresh: true });
+      expect(asked(fake)).toBe(4);
+      at = CATALOG_REFRESH_EVERY_MS;
+      expect(await status(true)).toBe('active');
+      expect(asked(fake)).toBe(5);
+    });
+
+    it('a refresh that failed is answered again for its ten seconds, never asked again; presses at once are one read', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeAutomation({ id: 'a1' })]);
+      let at = 0;
+      const c = catalog(fake, undefined, () => at);
+      fake.failNext('timeout');
+      const answers = await Promise.all([1, 2, 3].map(() => c.automation(scope(), 'a1', { refresh: true })));
+      expect(answers.every((a) => !a.ok && a.refusal.code === 'integration_unavailable')).toBe(true);
+      expect(await c.automation(scope(), 'a1', { refresh: true })).toMatchObject({ ok: false });
+      expect(asked(fake)).toBe(1);
+      at = CATALOG_REFRESH_EVERY_MS;
+      expect(await c.automation(scope(), 'a1', { refresh: true })).toMatchObject({ ok: true });
+    });
+
+    it('the list has its own', async () => {
+      const fake = new FakeIntegrationTransport();
+      const c = catalog(fake, undefined, () => 0);
+      for (let i = 0; i < 3; i++) await c.automations(scope(), { refresh: true });
+      expect(fake.calls).toHaveLength(1);
+    });
+  });
+
+  describe('a campaign\'s rules checked (MV168)', () => {
+    const rule = (id: string, automationId: string, over: Record<string, unknown> = {}) => ({
+      id, enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+      action: { kind: 'run_automation', automation_id: automationId, variables: {} }, ...over,
+    });
+
+    it('each enabled rule that starts an automation, in order, from the minute\'s cache, one read each', async () => {
+      const fake = new FakeIntegrationTransport();
+      fake.setAutomations(KEY, [fakeDescribedAutomation({ id: 'a1', inputs: [] }), fakeDescribedAutomation({ id: 'a2', status: 'paused', inputs: [] })]);
+      const c = catalog(fake);
+      const rules = [
+        rule('r1', 'a1'), rule('r2', 'a2'), rule('r3', 'gone'), rule('r4', 'a1'), rule('off', 'a1', { enabled: false }),
+        rule('wa', 'x', { action: { kind: 'whatsapp_template', connection_id: 'c', template_name: 't', language: 'en', variables: {} } }),
+      ];
+      const checks = await c.checkRules(scope(), rules);
+      expect(checks.map((r) => [r.rule_id, r.state, r.automation_name])).toEqual([
+        ['r1', 'ready', 'After a call'], ['r2', 'paused', 'After a call'], ['r3', 'needs_attention', null], ['r4', 'ready', 'After a call'],
+      ]);
+      await c.checkRules(scope(), rules);
+      expect(fake.calls).toHaveLength(3);
+      expect(await c.checkRules(scope(), null)).toEqual([]);
+    });
+
+    it('MagickVoice not answering: not checked, and no more than one round is asked', async () => {
+      const fake = new FakeIntegrationTransport();
+      vi.spyOn(fake, 'getAutomation').mockRejectedValue(fakeTransportError('timeout'));
+      const checks = await catalog(fake).checkRules(scope(), Array.from({ length: 20 }, (_, i) => rule(`r${i}`, `a${i}`)));
+      expect(checks).toHaveLength(20);
+      expect(checks.every((r) => r.state === 'not_checked')).toBe(true);
+      expect(fake.getAutomation).toHaveBeenCalledTimes(CATALOG_CHECKS_AT_ONCE);
     });
   });
 });

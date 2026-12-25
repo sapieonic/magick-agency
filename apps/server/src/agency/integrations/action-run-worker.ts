@@ -7,7 +7,11 @@
  * account's room under its pace (`FOR UPDATE SKIP LOCKED`, so a second worker, a second process by
  * mistake, or a pass that overlaps a slow one, takes other rows), reads their safety facts once
  * for the batch (`safety.forPass`), and sends them account by account side by side, each account's
- * runs one after another in their claimed order.
+ * runs of one kind one after another in their claimed order.
+ *
+ * Two workers run, one per kind of run (MV164): one sends the WhatsApp messages, one starts the
+ * automations, each with its own pace, batch and pass, so neither's backlog or slow answers ever
+ * hold up the other. A worker given no kind (a test's) takes both.
  *
  * ── One run ──────────────────────────────────────────────────────────────────
  *  1. A run claimed past {@link ACTION_RUN_MAX_TRIES} (its last send's worker died mid-send, the
@@ -80,14 +84,15 @@ import {
   type ActionRunActionLabel,
   type ActionRunFailureClass,
 } from '@magick-agency/observability/metrics/agency';
-import type { ActionRunAccepted, ActionRunTransportAnswer, ClaimedActionRun } from '../../db/repositories/agency.repository.js';
+import type { ActionRunAccepted, ActionRunClaimOptions, ActionRunTransportAnswer, ClaimedActionRun } from '../../db/repositories/agency.repository.js';
 import { ACTION_RUN_LEASE_MS, actionRunRepository } from '../../db/repositories/agency.repository.js';
 import type { ActionRunPassSafety, ActionRunSendSafety } from './action-run-send-safety.js';
 import { ACTION_RUN_MAX_TRIES, classifySendError, retryDelayMs, type ActionRunFailure } from './action-run-backoff.js';
-import { MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, runStatusOf } from './action-run-status.js';
+import { EARLY_LOOK_AFTER_MS, MESSAGE_FAILURE_DETAIL, STATUS_CHECK_FIRST_S, automationRunOutcomeOf, failureReasonOf, firstFallbackCheckAt, lateLookAt, nextAutomationLook, runStatusOf } from './action-run-status.js';
+import { storedSteps } from './automation-run-line.js';
 import { safeEmit } from '../../utils/safe-emit.js';
 import { askOnce, dateOrNull, eachByGroup, eventsFlowingOnce, PeriodicPass, withinOrThrow } from './pass-kit.js';
-import { actionRunSafetyLimits, unclearAfterStopDetail } from './action-run-safety.js';
+import { actionRunSafetyLimits, unclearAfterStopDetail, type ActionRunSafetyLimits } from './action-run-safety.js';
 import {
   IntegrationTransportError,
   type IntegrationRunAutomationRequest,
@@ -314,6 +319,16 @@ export const ACTION_RUN_WORKER_INTERVAL_MS = 5_000;
 /** At most this many runs per pass; the rest wait for the next. */
 export const ACTION_RUN_WORKER_BATCH = 25;
 
+/** At most this many automation starts per pass, over every account (MV164). */
+export const ACTION_RUN_STARTS_BATCH = 100;
+/**
+ * MV164: at most this many starts of one account per pass, sent one after another: enough for its
+ * pace at a pass every {@link ACTION_RUN_WORKER_INTERVAL_MS}, never fewer than the messages' batch,
+ * so one account with many due neither fills the batch nor makes the pass long for the others.
+ */
+export const startsPerAccountPerPass = (startsPerMinute: number): number =>
+  Math.max(ACTION_RUN_WORKER_BATCH, Math.ceil((startsPerMinute * ACTION_RUN_WORKER_INTERVAL_MS) / 60_000));
+
 /** How far the worker's per-send deadline sits above the transport's send budget (MV84). */
 export const ACTION_RUN_SEND_DEADLINE_MARGIN_MS = 5_000;
 
@@ -334,10 +349,15 @@ export const ACTION_RUN_SEND_TIMEOUT_MS = deadlineAboveBudgetMs(25_000);
 /** How long `stop()` waits for the pass in flight before it returns; a run left `sending` lapses to its lease. */
 export const ACTION_RUN_STOP_WAIT_MS = 10_000;
 
+/** Whether a started run's steps leave room for one not among them: they are its sends and webhooks alone, numbered as the automation's. */
+function stepsBetween(steps: readonly { index: number }[] | null | undefined): boolean {
+  return steps != null && steps.some((s) => s.index >= steps.length);
+}
+
 /** The statements the worker runs (the repository; a double in unit tests). */
 export interface ActionRunWorkerRepo {
-  /** `paceLimit`: the sends per account per minute; an account at it has none claimed (MV54). */
-  claimDue(limit: number, leaseMs: number, opts?: { paceLimit?: number | null }): Promise<ClaimedActionRun[]>;
+  /** An account at a kind's pace has none of that kind claimed (MV54, MV164). */
+  claimDue(limit: number, leaseMs: number, opts?: ActionRunClaimOptions): Promise<ClaimedActionRun[]>;
   /**
    * Renew the claim (`claimed_at = now()`), fenced: `fenced` when the run was claimed again.
    * `keyRef`: the key the send goes under (MV81), recorded with `send_unclear` set. With
@@ -345,6 +365,11 @@ export interface ActionRunWorkerRepo {
    * instead (`unclear_send_after_stop`, MV98), and nothing may be sent.
    */
   renewLease(id: string, tries: number, keyRef: string, afterStop?: { hours: number; detail: string }): Promise<'renewed' | 'fenced' | 'unclear_send_after_stop'>;
+  /**
+   * A started automation's first look, still to come, brought forward to `at` (MV172); a run looked at, moved
+   * on, or due sooner already is left alone.
+   */
+  bringFirstLookForward(id: string, at: Date): Promise<boolean>;
   /**
    * MV98's sweep: cancel the waiting runs (pending, or sending with a lapsed lease) whose last send
    * is unclear and whose campaign stopped `hours` or more ago, a lease being `leaseMs` (the
@@ -376,11 +401,11 @@ export interface ActionRunWorkerDeps {
   /** The safety checks just before each send (MV49–MV55, `createActionRunSendSafety`). Required: no send skips them. */
   safety: ActionRunSendSafety;
   /**
-   * The sends per linked account per minute the claim keeps to (MV54: an account at its pace has
-   * no runs claimed), read per pass. Absent: the claim keeps no pace and the check before each send
-   * is the only one.
+   * The sends and the starts per linked account per minute the claim keeps to (MV54, MV164: an
+   * account at a kind's pace has no runs of it claimed), read per pass. Absent: the claim keeps no
+   * pace and the check before each send is the only one.
    */
-  paceLimit?: () => number;
+  paceLimit?: () => Pick<ActionRunSafetyLimits, 'sendsPerMinute' | 'startsPerMinute'>;
   /**
    * Whether MagickVoice's events are flowing for the account (MV125: its link's events sweep
    * finishing passes), read once per account per pass. True: a message's first status look is the
@@ -388,6 +413,16 @@ export interface ActionRunWorkerDeps {
    * fails: the full schedule's (`statusFirstCheckS`).
    */
   eventsFlowing?(tenantId: string, accountId: string): Promise<boolean>;
+  /**
+   * Whether an automation has a wait step (MV172, `IntegrationCatalog.hasWait` and `learnWait`): its
+   * first look is then about a minute after the start. `known` never asks MagickVoice (null: not
+   * known); `learn` may, once, and is only called once the start is written, with nothing waiting
+   * for it. False or absent: the thinned fallback's first look.
+   */
+  automationWaits?: {
+    known(tenantId: string, accountId: string, automationId: string): boolean | null;
+    learn(tenantId: string, accountId: string, automationId: string): Promise<boolean>;
+  };
   repo?: ActionRunWorkerRepo;
   /** `Math.random`'s, for the backoff's jitter. */
   random?: () => number;
@@ -395,6 +430,8 @@ export interface ActionRunWorkerDeps {
 }
 
 export interface ActionRunWorkerOptions {
+  /** The one kind of run this worker takes (MV164); absent: both. */
+  actionKind?: ClaimedActionRun['action_kind'];
   batch?: number;
   leaseMs?: number;
   maxTries?: number;
@@ -432,6 +469,7 @@ export class ActionRunWorker {
   private readonly repo: ActionRunWorkerRepo;
   private readonly random: () => number;
   private readonly now: () => number;
+  private readonly actionKind: ClaimedActionRun['action_kind'] | undefined;
   private readonly batch: number;
   private readonly leaseMs: number;
   private readonly maxTries: number;
@@ -445,7 +483,8 @@ export class ActionRunWorker {
     this.repo = deps.repo ?? actionRunRepository;
     this.random = deps.random ?? Math.random;
     this.now = deps.now ?? Date.now;
-    this.batch = options.batch ?? ACTION_RUN_WORKER_BATCH;
+    this.actionKind = options.actionKind;
+    this.batch = options.batch ?? (options.actionKind === 'run_automation' ? ACTION_RUN_STARTS_BATCH : ACTION_RUN_WORKER_BATCH);
     this.leaseMs = options.leaseMs ?? ACTION_RUN_LEASE_MS;
     this.maxTries = options.maxTries ?? ACTION_RUN_MAX_TRIES;
     this.sendTimeoutMs = options.sendTimeoutMs ?? ACTION_RUN_SEND_TIMEOUT_MS;
@@ -487,7 +526,7 @@ export class ActionRunWorker {
     }
     let runs: ClaimedActionRun[];
     try {
-      runs = await this.repo.claimDue(this.batch, this.leaseMs, { paceLimit: this.deps.paceLimit?.() ?? null });
+      runs = await this.repo.claimDue(this.batch, this.leaseMs, this.claimOptions());
     } catch (err) {
       log.warn({ err }, 'Automation worker could not claim runs; the next pass will retry');
       return summary;
@@ -508,8 +547,8 @@ export class ActionRunWorker {
     const enabled = new Map<string, Promise<boolean>>();
     const keys = new Map<string, Promise<OpenedIntegrationKey>>();
     this.flowing = new Map();
-    // The accounts side by side, each account's runs in their claimed order (its pace, its fences).
-    await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}`, async (run) => {
+    // The accounts side by side, each account's runs of a kind in their claimed order (its pace, its fences).
+    await eachByGroup(runs, (run) => `${run.tenant_id}:${run.account_id}:${run.action_kind}`, async (run) => {
       emit(() => trackActionRunClaimed(Number(run.due_lag_seconds) || 0));
       let outcome: RunOutcome | 'fenced';
       try {
@@ -524,8 +563,19 @@ export class ActionRunWorker {
       else summary[outcome] += 1;
       if (outcome === 'sent') safety.noteSent?.(run);
     });
-    if (runs.length > 0) log.info(summary, 'Automation worker pass');
+    if (runs.length > 0) log.info({ ...summary, ...(this.actionKind ? { action: this.actionKind } : {}) }, 'Automation worker pass');
     return summary;
+  }
+
+  /** What this pass may claim: its kind, and the paces as they are set now. */
+  private claimOptions(): ActionRunClaimOptions {
+    const pace = this.deps.paceLimit?.();
+    return {
+      sendsPerMinute: pace?.sendsPerMinute ?? null,
+      startsPerMinute: pace?.startsPerMinute ?? null,
+      ...(this.actionKind ? { actionKind: this.actionKind } : {}),
+      ...(this.actionKind === 'run_automation' && pace ? { perAccount: startsPerAccountPerPass(pace.startsPerMinute) } : {}),
+    };
   }
 
   private async handle(
@@ -698,16 +748,41 @@ export class ActionRunWorker {
       return counted(await write, started.status === 'failed' ? 'failed' : 'cancelled',
         () => (started.status === 'failed' ? trackActionRunFailed(action, 'client_error') : trackActionRunSent(action)));
     }
+    const now = this.now();
+    const finished = started.status === 'succeeded';
+    const waitingUntil = finished ? null : dateOrNull(started.waiting_until);
+    const look = finished
+      // MV170: one more look, when it already said it sent something.
+      ? { at: lateLookAt(started.steps, dateOrNull(started.finished_at), now, 'read'), waitLooks: 0 }
+      // MV127, MV170: followed on the thinned fallback, or just after the wait it is at, in case its finish never comes.
+      : nextAutomationLook({ checks: 0, wait_looks: 0 }, now, now, waitingUntil);
+    // MV172: it has a wait and is not at it yet: look once it should be, so the log says what went before it.
+    const early = new Date(now + EARLY_LOOK_AFTER_MS);
+    const mayWait = !finished && look.waitLooks === 0;
+    const waits = mayWait ? this.deps.automationWaits?.known(run.tenant_id, run.account_id, request.automationId) ?? null : false;
+    if (waits) look.at = early;
     const written = await this.repo.markSent(run.id, run.tries, started.id, {
       requestId: result.requestId,
       // `succeeded` at once is the run's completed (`delivered`, MV116); otherwise started (`sent`).
-      status: started.status === 'succeeded' ? 'delivered' : 'sent',
-      // MV127: a started automation is followed on the thinned fallback, in case its finish never comes.
-      nextCheckAt: started.status === 'succeeded' ? null : firstFallbackCheckAt(this.now()),
-      deliveredAt: started.status === 'succeeded' ? new Date(this.now()) : null,
+      status: finished ? 'delivered' : 'sent',
+      nextCheckAt: look.at,
+      deliveredAt: finished ? new Date(now) : null,
       readAt: null,
+      progress: { steps: storedSteps(started.steps), waitingUntil, waitLooks: look.waitLooks },
     });
+    // Not known: learned beside the pass, never before the start is written. Its own steps rule it
+    // out without a read when nothing stands between them (a wait or a branch is not among them).
+    if (written && waits === null && stepsBetween(started.steps)) void this.learnWait(run, request.automationId, early);
     return counted(written, 'sent', () => trackActionRunSent(action));
+  }
+
+  /** Brings the run's first look forward once its automation is found to have a wait (MV172). Any failure keeps the look it has. */
+  private async learnWait(run: ClaimedActionRun, automationId: string, early: Date): Promise<void> {
+    try {
+      if (await this.deps.automationWaits?.learn(run.tenant_id, run.account_id, automationId)) await this.repo.bringFirstLookForward(run.id, early);
+    } catch (err) {
+      log.warn({ err, runId: run.id }, 'Could not learn whether an automation waits; its run is looked at when it would have been');
+    }
   }
 
   /** A send or start that failed (MV37, MV38, MV68, MV76, MV81, MV96): classified, then retried, failed or (accepted unread) sent. */

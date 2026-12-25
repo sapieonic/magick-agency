@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
   getIntegrationAutomations: vi.fn(),
+  getIntegrationAutomation: vi.fn(),
 }));
 
 vi.mock('../../../contexts/TenantContext', () => ({
@@ -31,6 +32,7 @@ vi.mock('../../../api/integrations', async (importOriginal) => ({
   getIntegrationConnections: mocks.getIntegrationConnections,
   getIntegrationTemplates: mocks.getIntegrationTemplates,
   getIntegrationAutomations: mocks.getIntegrationAutomations,
+  getIntegrationAutomation: mocks.getIntegrationAutomation,
 }));
 
 import { TemplateSectionEditors } from '../../../components/agency/campaignTemplates/TemplateSectionEditors';
@@ -81,10 +83,24 @@ beforeEach(() => {
     automations: [{ id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' }],
     truncated: false, variables: automationVariableCatalogue(),
   });
+  mocks.getIntegrationAutomation.mockResolvedValue({ automation: { id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' } });
 });
 afterEach(cleanup);
 
 describe('an account template’s Automations section', () => {
+  it('has After each call too: a rule made there is the template’s, its stored rules untouched (MV176)', async () => {
+    await renderSection();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a rule after each call' }));
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText('Then run'), { target: { value: 'auto_1' } });
+    await act(async () => {});
+    expect(latest.config.automationRules).toEqual([RUN, {
+      id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {} }, frequency: { mode: 'once_per_contact' },
+      conditions: [{ fact: 'outcome_code', op: 'in', value: ['callback'] }, { fact: 'talk_seconds', op: 'gte', value: 1 }],
+    }]);
+  });
+
   it('offers a WhatsApp message and an automation after each of the template’s outcomes, and edits a stored automation in place (MV140)', async () => {
     await renderSection();
     expect(screen.getByRole('button', { name: 'Then send WhatsApp after Voicemail' })).toBeTruthy();
@@ -121,7 +137,7 @@ describe('an account template’s Automations section', () => {
     expect(screen.getByTestId('automation-gate-not-linked')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Then send WhatsApp/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Then run automation/ })).toBeNull();
-    expect(screen.getByTestId('template-whatsapp-voicemail').textContent).toContain('Then starts the MagickVoice automation ‘auto_1’. It is kept as it is.');
+    expect(screen.getByTestId('template-whatsapp-voicemail').textContent).toContain('Then starts a MagickVoice automation. It is kept as it is.');
     expect(mocks.getIntegrationAutomations).not.toHaveBeenCalled();
   });
 

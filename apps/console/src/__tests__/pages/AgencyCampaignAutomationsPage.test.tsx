@@ -107,9 +107,24 @@ describe('the Automations tab', () => {
     expect(within(waiting).queryByTestId('automation-run-detail')).toBeNull();
     expect(campaignRun.textContent).toContain('The campaign');
     expect(campaignRun.textContent).toContain('When the campaign is completed');
-    expect(campaignRun.textContent).toContain('MagickVoice automation auto_1');
+    expect(within(campaignRun).getByRole('cell', { name: 'MagickVoice automation' })).not.toBeNull();
+    expect(campaignRun.textContent).not.toContain('auto_1');
     expect(campaignRun.textContent).toContain('A value the message needs was missing for this customer.');
     expect(within(campaignRun).getByTestId('automation-run-status').textContent).toBe('Skipped');
+  });
+
+  it('an automation is named as its run kept it; with no name kept, plain words and never its id (MV181)', async () => {
+    const auto = (automation_name?: string | null) => ({
+      action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', ...(automation_name === undefined ? {} : { automation_name }) },
+    });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [run({ id: 'n-1', ...auto('Dues follow-up') }), run({ id: 'n-2', ...auto(null) }), run({ id: 'n-3', ...auto() })], next_cursor: null, limit: 50,
+    });
+    await renderPage();
+    const rows = screen.getAllByTestId('automation-run-row');
+    expect(within(rows[0]!).getByRole('cell', { name: 'MagickVoice automation ‘Dues follow-up’' })).not.toBeNull();
+    for (const row of rows.slice(1)) expect(within(row).getByRole('cell', { name: 'MagickVoice automation' })).not.toBeNull();
+    expect(screen.getByRole('table').textContent).not.toContain('auto_7');
   });
 
   it('an automation’s runs: Started and Completed, its failure in words, and a pause’s run with the pause’s reason (MV115, MV116, MV144)', async () => {
@@ -133,7 +148,8 @@ describe('the Automations tab', () => {
     const rows = screen.getAllByTestId('automation-run-row');
     const status = (i: number) => within(rows[i]!).getByTestId('automation-run-status').textContent;
     expect([0, 1, 2, 3, 4, 5].map(status)).toEqual(['Started', 'Completed', 'Failed', 'Cancelled', 'Started', 'Completed']);
-    expect(rows[0]!.textContent).toContain('MagickVoice automation auto_7');
+    expect(within(rows[0]!).getByRole('cell', { name: 'MagickVoice automation' })).not.toBeNull();
+    expect(screen.getByRole('table').textContent).not.toContain('auto_7');
     expect(rows[2]!.textContent).toContain('The MagickVoice automation failed.');
     expect(within(rows[2]!).getByTestId('automation-run-detail').textContent).toBe('Details: The MagickVoice automation failed (step_error)');
     expect(rows[3]!.textContent).toContain('The MagickVoice automation was cancelled on MagickVoice.');
@@ -141,6 +157,52 @@ describe('the Automations tab', () => {
       .toBe('When the campaign is paused: paused because too many calls were abandoned');
     expect(rows[4]!.textContent).toContain('The campaign');
     expect(within(rows[5]!).getByTestId('automation-run-trigger').textContent).toBe('When the campaign is stopped');
+  });
+
+  it('an automation’s own line for the customer, in the server’s words, once (MV169)', async () => {
+    const auto = (line: string | null) => ({ action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line, waiting_until: null } });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto('WhatsApp and email sent'), status: 'delivered' }),
+        run({ id: 'a-2', ...auto('WhatsApp sent. Waiting until 26 Dec, 3:00 PM to send the email.'), status: 'sent' }),
+        run({ id: 'a-3', ...auto('1 of 2 sent. Email not sent: no email address for this contact.'), status: 'delivered' }),
+        run({ id: 'a-4', ...auto('Skipped. Already ran for this contact.'), status: 'skipped', reason: 'already_ran_for_contact', detail: 'Already ran for this contact' }),
+        run({ id: 'a-5', ...auto(null), status: 'skipped', reason: 'already_ran_for_contact', detail: null }),
+      ],
+      next_cursor: null,
+      limit: 50,
+    });
+    await renderPage();
+    const last = screen.getAllByTestId('automation-run-row').map((row) => row.lastElementChild!.textContent);
+    expect(last).toEqual([
+      'WhatsApp and email sent',
+      'WhatsApp sent. Waiting until 26 Dec, 3:00 PM to send the email.',
+      '1 of 2 sent. Email not sent: no email address for this contact.',
+      'Skipped. Already ran for this contact.',
+      'It already ran for this contact, or is waiting to.',
+    ]);
+  });
+
+  it('a run that sent something, then failed or was cancelled, says what went and why it ended (MV169)', async () => {
+    const auto = { action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line: 'WhatsApp sent.', waiting_until: null } };
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto, status: 'failed', reason: 'automation_failed', detail: 'The MagickVoice automation failed (step_error)' }),
+        run({ id: 'a-2', ...auto, status: 'cancelled', reason: 'automation_cancelled', detail: 'The MagickVoice automation was cancelled on MagickVoice' }),
+      ],
+      next_cursor: null,
+      limit: 50,
+    });
+    await renderPage();
+    const rows = screen.getAllByTestId('automation-run-row');
+    expect(rows.map((row) => within(row).getByTestId('automation-run-status').textContent)).toEqual(['Failed', 'Cancelled']);
+    expect(rows.map((row) => within(row).getByTestId('automation-run-line').textContent)).toEqual(['WhatsApp sent.', 'WhatsApp sent.']);
+    expect(rows[0]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation did not finish.');
+    expect(rows[1]!.lastElementChild!.textContent).toContain('WhatsApp sent. The MagickVoice automation was cancelled on MagickVoice.');
+    expect(rows.map((row) => within(row).getByTestId('automation-run-detail').textContent)).toEqual([
+      'Details: The MagickVoice automation failed (step_error)',
+      'Details: The MagickVoice automation was cancelled on MagickVoice',
+    ]);
   });
 
   it('every status chip carries its word and an icon, not colour alone', async () => {
@@ -152,11 +214,64 @@ describe('the Automations tab', () => {
     for (const chip of chips) expect(chip.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
   });
 
+  it('the badge says what the automation came to, as the Result beside it does, and the filter lists by the badge (MV184)', async () => {
+    const auto = (result: 'partly_sent' | 'not_sent' | 'waiting' | 'sent', line: string) => ({
+      action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line, result, waiting_until: null },
+    });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'a-1', ...auto('not_sent', 'Email not sent: no email address for this contact.'), status: 'delivered' }),
+        run({ id: 'a-2', ...auto('partly_sent', '1 of 2 sent.'), status: 'delivered' }),
+        run({ id: 'a-3', ...auto('waiting', 'Waiting until 26 Dec, 3:00 PM.'), status: 'sent' }),
+        run({ id: 'a-4', ...auto('sent', 'WhatsApp sent.'), status: 'delivered' }),
+      ],
+      next_cursor: null, limit: 50,
+    });
+    await renderPage();
+    const chips = screen.getAllByTestId('automation-run-status');
+    expect(chips.map((c) => c.textContent)).toEqual(['Not sent', 'Partly sent', 'Waiting', 'Completed']);
+    for (const chip of chips) expect(chip.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Status/ }));
+    for (const [choice, statuses] of [['Not sent', ['not_sent']], ['Waiting', ['pending', 'waiting', 'not_sent']]] as const) {
+      await act(async () => { fireEvent.click(screen.getByLabelText(choice)); });
+      expect(lastCall()[1]).toMatchObject({ statuses });
+    }
+  });
+
+  it('one nobody can confirm says so in amber with a warning sign, never Completed or Not sent, and is listed by itself (MV184, MV185)', async () => {
+    const auto = (result: 'partly_sent' | 'not_confirmed' | 'sent' | 'failed' | null, line: string | null) => ({
+      action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line, result, waiting_until: null },
+    });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'c-1', ...auto('not_confirmed', 'WhatsApp: we could not confirm whether it was sent.'), status: 'delivered' }),
+        run({ id: 'c-2', ...auto('not_confirmed', 'Email not sent: no email address for this contact. WhatsApp: we could not confirm whether it was sent.'), status: 'delivered' }),
+        run({ id: 'c-3', ...auto('not_confirmed', 'Web address: we could not confirm the call.'), status: 'delivered' }),
+        run({ id: 'c-4', ...auto('partly_sent', 'Email sent. WhatsApp: we could not confirm whether it was sent.'), status: 'delivered' }),
+        run({ id: 'c-5', ...auto('sent', 'WhatsApp sent. Web address: we could not confirm the call.'), status: 'delivered' }),
+        run({ id: 'c-6', ...auto('failed', 'WhatsApp: we could not confirm whether it was sent.'), status: 'failed', reason: 'automation_failed' }),
+        run({ id: 'c-7', ...auto(null, 'WhatsApp: we could not confirm whether it was sent.'), status: 'cancelled', reason: 'automation_cancelled' }),
+        run({ id: 'c-8', ...auto(null, null), status: 'delivered' }),
+      ],
+      next_cursor: null, limit: 50,
+    });
+    await renderPage();
+    const chips = screen.getAllByTestId('automation-run-status');
+    expect(chips.map((c) => c.textContent)).toEqual([
+      'Not confirmed', 'Not confirmed', 'Not confirmed', 'Partly sent', 'Completed', 'Failed', 'Cancelled', 'Completed',
+    ]);
+    expect(chips[0]!.querySelector('svg')!.getAttribute('class')).toContain('lucide-triangle-alert');
+    expect((chips[0]!.firstElementChild as HTMLElement).style.color).toBe('var(--warning)');
+    fireEvent.click(screen.getByRole('button', { name: /Status/ }));
+    await act(async () => { fireEvent.click(screen.getByLabelText('Not confirmed')); });
+    expect(lastCall()[1]).toMatchObject({ statuses: ['not_confirmed'] });
+  });
+
   it('a table with a caption and column headers', async () => {
     mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
     await renderPage();
     const table = screen.getByRole('table', { name: 'Automations' });
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Status', 'Rule', 'Customer', 'What it does', 'Why']);
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['When', 'Status', 'Rule', 'Customer', 'What it does', 'Result']);
     expect(screen.getByRole('heading', { level: 2, name: 'Automations' })).toBeTruthy();
   });
 

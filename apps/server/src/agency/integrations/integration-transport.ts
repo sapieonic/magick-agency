@@ -6,7 +6,7 @@
  *
  *  - the fake (`fake-integration-transport.ts`), used by tests and the e2e simulator;
  *  - the fetch adapter (`magickvoice-fetch-transport.ts`), the only file that talks to
- *    MagickVoice's public v1 API. The swap to `@magickvoice/sdk` changes only that file (§9).
+ *    MagickVoice's public v1 API. It calls it through `@magick-comms/sdk` (MV171).
  *
  * The surface mirrors the v1 API's operations and the SDK 0.2's methods: `me`, `listConnections`,
  * `getConnection`, `listTemplates`, `getTemplate`, `sendMessage` and `getMessage` (the SDK 0.3's
@@ -249,6 +249,102 @@ export interface IntegrationAutomation {
   /** An example `data` it expects, when it gives one. */
   sample_payload: Record<string, unknown> | null;
   updated_at: string;
+  // What it was made for and what it does (MV166). Every one is absent from an older MagickVoice; all
+  // but `source` also from the list.
+  /** `agency_call`, `custom`, or a later word. */
+  source?: string | null;
+  /** Every name it reads from the event's `variables`, first use first. */
+  inputs?: IntegrationAutomationInput[] | null;
+  /** Its steps, in walk order. */
+  steps?: IntegrationAutomationStep[] | null;
+  /** Whether it could run now. Null: MagickVoice could not check just now; absent: it does not say. */
+  ready?: boolean | null;
+  /** What is wrong. Null: a list this build could not read, which may name something; absent: it does not say. */
+  problems?: IntegrationAutomationProblem[] | null;
+}
+
+/** One name an automation reads: a standard detail (MV166) or one of its own, and the steps that read it. */
+export interface IntegrationAutomationInput {
+  name: string;
+  label: string;
+  steps: number[];
+}
+
+/** One step of an automation, as MagickVoice describes it. Words it may add to are kept as text. */
+export interface IntegrationAutomationStep {
+  /** 0-based, the step's place in the list. */
+  index: number;
+  step_id: string | null;
+  /** `send`, `wait`, `branch`, `webhook`, or a later word. */
+  kind: string;
+  /** 0 on the trunk, one more inside each branch arm. */
+  depth: number;
+  label: string | null;
+  /** The branch arm it sits in, `otherwise` for the otherwise path; null on the trunk. */
+  arm: { id: string; label: string | null } | null;
+  /** It has a condition of its own, so it may be skipped. */
+  conditional: boolean;
+  /** `whatsapp`, `whatsapp_personal`, `email`, `telegram`, or a later word; on a send. */
+  channel: string | null;
+  /** The sender: `active`, `inactive`, `missing`, `unknown`, or a later word. */
+  connection: { id: string; name: string; address: string | null; status: string } | null;
+  /** The template: `approved`, `pending`, `rejected`, `disabled`, `draft`, `missing`, `unknown`, or a later word. */
+  template: { name: string; status: string } | null;
+  wait_seconds: number | null;
+  reads: string[];
+}
+
+/** One thing that stops a step (MV166). `code` one of {@link INTEGRATION_AUTOMATION_PROBLEM_CODES}, or a later word. */
+export interface IntegrationAutomationProblem {
+  step: number;
+  code: string;
+  /** The template's blank with no value, on `unfilled_blank`. */
+  blank?: string | null;
+}
+
+/** Why a step cannot run, as MagickVoice's v1 lists it today. A code not here gets the general words. */
+export const INTEGRATION_AUTOMATION_PROBLEM_CODES = [
+  'connection_inactive', 'connection_missing', 'template_missing', 'template_not_approved', 'capability_disabled', 'unfilled_blank',
+] as const;
+export type IntegrationAutomationProblemCode = (typeof INTEGRATION_AUTOMATION_PROBLEM_CODES)[number];
+
+/** One send or webhook step of a run and how it went (MV169). */
+export interface IntegrationAutomationRunStep {
+  /** The step's place in {@link IntegrationAutomation}'s `steps`. */
+  index: number;
+  step_id: string | null;
+  /** `send`, `webhook`, or a later word. */
+  kind: string;
+  channel: string | null;
+  /** One of {@link INTEGRATION_AUTOMATION_RUN_STEP_STATUSES}, or a later word. */
+  status: string;
+  /** Why it failed: a problem code, or one of {@link INTEGRATION_AUTOMATION_STEP_ERROR_CODES}, or a later word. */
+  error_code: string | null;
+  /** The detail or the blank with no value, on `unfilled_blank`. */
+  blank: string | null;
+  connection_name: string | null;
+  template_name: string | null;
+}
+
+/**
+ * How a run's step stands. `pending`: not reached. `waiting`: the run is at a wait just before it.
+ * `skipped`: its condition was false, its branch was not taken, or the run ended before it.
+ */
+export const INTEGRATION_AUTOMATION_RUN_STEP_STATUSES = ['pending', 'waiting', 'sent', 'failed', 'skipped'] as const;
+export type IntegrationAutomationRunStepStatus = (typeof INTEGRATION_AUTOMATION_RUN_STEP_STATUSES)[number];
+
+/** Why a run's step failed, as MagickVoice's v1 lists it today; `step_failed` is its general one. */
+export const INTEGRATION_AUTOMATION_STEP_ERROR_CODES = [
+  ...INTEGRATION_AUTOMATION_PROBLEM_CODES,
+  'recipient_missing', 'recipient_invalid', 'insufficient_credits', 'provider_rejected', 'delivery_failed', 'step_failed',
+] as const;
+export type IntegrationAutomationStepErrorCode = (typeof INTEGRATION_AUTOMATION_STEP_ERROR_CODES)[number];
+
+/** What a run says of its steps (MV169): both absent from an older MagickVoice. */
+export interface IntegrationAutomationRunProgress {
+  steps?: IntegrationAutomationRunStep[] | null;
+  /** ISO-8601: when the run's present wait ends; null when it is at none. */
+  waiting_until?: string | null;
 }
 
 /**
@@ -260,7 +356,7 @@ export interface IntegrationAutomationsPage extends IntegrationPage<IntegrationA
 }
 
 /** One run of an automation (`queued → running → succeeded | failed | cancelled`). */
-export interface IntegrationAutomationRun {
+export interface IntegrationAutomationRun extends IntegrationAutomationRunProgress {
   id: string;
   automation_id: string;
   /** One of `INTEGRATION_AUTOMATION_RUN_STATUSES`, or a later word as MagickVoice spells it. */
@@ -331,7 +427,7 @@ export interface IntegrationAutomationRunFinishedEvent extends IntegrationEventB
     status: Extract<IntegrationAutomationRunStatus, 'succeeded' | 'failed' | 'cancelled'>;
     error: { code: string; message: string } | null;
     finished_at: string | null;
-  };
+  } & IntegrationAutomationRunProgress;
 }
 
 /** An event of a type or version this build does not know: accepted (signed, de-duplicated) and ignored. */

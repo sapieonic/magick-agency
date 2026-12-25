@@ -32,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   getIntegrationConnections: vi.fn(),
   getIntegrationTemplates: vi.fn(),
   getIntegrationAutomations: vi.fn(),
+  getIntegrationAutomation: vi.fn(),
   uploadCustomerFile: vi.fn(),
   analyzeRosterColumns: vi.fn(),
 }));
@@ -44,6 +45,7 @@ vi.mock('../../api/integrations', async (importOriginal) => ({
   getIntegrationConnections: mocks.getIntegrationConnections,
   getIntegrationTemplates: mocks.getIntegrationTemplates,
   getIntegrationAutomations: mocks.getIntegrationAutomations,
+  getIntegrationAutomation: mocks.getIntegrationAutomation,
 }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
@@ -125,6 +127,9 @@ beforeEach(() => {
   mocks.getIntegrationAutomations.mockResolvedValue({ automations: [
     { id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z' },
   ], truncated: false, variables: automationVariableCatalogue() });
+  mocks.getIntegrationAutomation.mockResolvedValue({ automation: {
+    id: 'auto_1', name: 'Dues flow', status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+  } });
 });
 
 afterEach(() => {
@@ -156,6 +161,22 @@ describe('New campaign’s rule editor', () => {
       trigger: { kind: 'call.dispositioned', codes: ['voicemail'] },
       action: { kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en', variables: { 1: { source: 'fact', fact: 'agent_name' } } },
     });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
+
+  it('adds a rule after each call, once per contact, and Save as draft sends it (MV176)', async () => {
+    await openPurpose();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a rule after each call' }));
+    await act(async () => {});
+    fireEvent.change(screen.getByLabelText('Then run'), { target: { value: 'auto_1' } });
+    await act(async () => {});
+    save();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(sent().automation_rules).toEqual([{
+      id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {} }, frequency: { mode: 'once_per_contact' },
+      conditions: [{ fact: 'outcome_code', op: 'in', value: ['callback'] }, { fact: 'talk_seconds', op: 'gte', value: 1 }],
+    }]);
   });
 
   it('holds Save as draft while a new message has no template', async () => {
@@ -227,7 +248,7 @@ describe('New campaign’s rule editor', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sent().automation_rules).toEqual([expect.objectContaining({
       trigger: { kind: 'campaign.completed' },
-      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { what: { source: 'fact', fact: 'transition' } } },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: { what: { source: 'fact', fact: 'transition' } } },
     })]);
   });
 });

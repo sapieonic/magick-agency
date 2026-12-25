@@ -409,6 +409,7 @@ export default function CampaignBuilderPage() {
   const template = useBuilderTemplate({
     checks: ruleChecks,
     sendAutomationRules: rulesListed,
+    automationName: automationGate.automationName,
     campaignId,
     config,
     recording,
@@ -588,7 +589,13 @@ export default function CampaignBuilderPage() {
     () => (rosterHeaders ? keptRosterColumns(rosterHeaders, rosterRoles) : null),
     [rosterHeaders, rosterRoles],
   );
-  const automationEditor = useMemo(() => ({ ...automationGate, columns: rosterColumns }), [automationGate, rosterColumns]);
+  /** The column agents see as the customer's name, as the import will save it (AS19). */
+  const rosterMapping = rosterIngest.mapping;
+  const nameColumn = useMemo(() => (rosterMapping ? buildContextDisplay(rosterMapping).roles?.name ?? null : null), [rosterMapping]);
+  const automationEditor = useMemo(
+    () => ({ ...automationGate, columns: rosterColumns, nameColumn }),
+    [automationGate, rosterColumns, nameColumn],
+  );
   const dailyTargetFinding = dailyTargetError(agentScreen.dailyTarget);
   const breakErrors = useMemo(() => breakReasonsErrors(breakReasons), [breakReasons]);
   const breakLimitsInvalid = Object.keys(breakErrors).length > 0;
@@ -661,6 +668,7 @@ export default function CampaignBuilderPage() {
           {
             ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', {
               automationRules: rulesListed,
+              automationName: automationGate.automationName,
               // A draft: the mode may change (§3).
               dialling: predictiveEnabled ? 'all' : 'none',
             }),

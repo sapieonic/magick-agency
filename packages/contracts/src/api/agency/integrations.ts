@@ -1,4 +1,5 @@
 import type { AgencyIntegrationErrorCode } from '../../errors';
+import type { AgencyAutomationFact } from '../../agency/automation-rules';
 
 export {
   AGENCY_INTEGRATION_ERROR_CODES,
@@ -73,7 +74,7 @@ export type MagickVoiceErrorCode = MagickVoiceApiErrorCode | MagickVoiceClientEr
 /**
  * Each code's HTTP status and whether a later try may cure it: the one statement of both, read by
  * the fetch transport, the fake, the link's words and the automation worker's backoff
- * (docs/integrations.md MV16, MV38). The API codes are as `@magickvoice/sdk` marks them, with `conflict` retryable (the same idempotent request is still in flight) and
+ * (docs/integrations.md MV16, MV38). The API codes are as `@magick-comms/sdk` marks them, with `conflict` retryable (the same idempotent request is still in flight) and
  * `idempotency_key_reused` final. The client's codes have no status: no answer (`connection_error`,
  * `timeout`) tries again; `unexpected_response` is not retryable by its code, because its answer
  * can carry any status: the fetch transport marks it by that status (429 and 5xx try again), and
@@ -399,6 +400,119 @@ export interface AgencyIntegrationAutomation {
   variable_keys: string[];
   /** ISO-8601, as MagickVoice sent it. */
   updated_at: string;
+  /**
+   * What the automation was made for (MV166): `agency_call`, "After a Magick Agency call" there, or
+   * `custom`, any other. Null when MagickVoice does not say (an older one). A rule on an
+   * `agency_call` automation is written with `missing_values: 'leave_out'` (MV165).
+   */
+  source?: AgencyIntegrationAutomationSource | null;
+  /**
+   * What it does and whether it can run now (MV167): on the one-automation read only. Absent from
+   * the list, which does not ask MagickVoice for it.
+   */
+  summary?: AgencyAutomationSummary;
+}
+
+/** What a MagickVoice automation was made for (MV166). */
+export const AGENCY_INTEGRATION_AUTOMATION_SOURCES = ['agency_call', 'custom'] as const;
+export type AgencyIntegrationAutomationSource = (typeof AGENCY_INTEGRATION_AUTOMATION_SOURCES)[number];
+
+/**
+ * Whether an automation can run for the next call (MV167). `not_described`: MagickVoice did not say
+ * what it does (an older one). `not_checked`: it said, but could not check the senders and templates
+ * just now. Neither is ever shown as ready.
+ */
+export const AGENCY_AUTOMATION_SUMMARY_STATES = ['ready', 'needs_attention', 'paused', 'not_described', 'not_checked'] as const;
+export type AgencyAutomationSummaryState = (typeof AGENCY_AUTOMATION_SUMMARY_STATES)[number];
+
+/** Each state's sentence, the words both the server and the console show (MV167). */
+export const AGENCY_AUTOMATION_SUMMARY_STATE_WORDS: Readonly<Record<AgencyAutomationSummaryState, string>> = {
+  ready: 'Ready to run',
+  needs_attention: 'Needs attention',
+  paused: 'Switched off in MagickVoice. Calls that finish now are not sent later.',
+  not_described: 'Agency cannot check this automation. MagickVoice did not say what it sends, so check it in MagickVoice.',
+  not_checked: 'Agency could not check this automation just now. Press Refresh in a minute.',
+};
+
+/** One line of "What it does", the server's words; `depth` 0 on the trunk, one more inside each branch arm. */
+export interface AgencyAutomationSummaryLine {
+  text: string;
+  depth: number;
+}
+
+/**
+ * One thing wrong, the server's words: what it is, and which messages stop and which still go
+ * (`effect`, empty when `text` says it all, as a difference between a rule and its automation does).
+ */
+export interface AgencyAutomationSummaryProblem {
+  text: string;
+  effect: string;
+}
+
+/**
+ * One detail the automation reads (MV166). `auto`: Agency fills it from `fact`. `column`: the person
+ * setting the rule chooses the column of the campaign's list that holds it (`customer_name`,
+ * `customer_email`, and every name that is not a standard one).
+ */
+export interface AgencyAutomationSummaryInput {
+  name: string;
+  label: string;
+  fill: 'auto' | 'column';
+  /** The fact it is filled from, on `auto` only. */
+  fact?: AgencyAutomationFact;
+  /** The steps that read it, by their 0-based place in the automation; empty when only its own conditions do. */
+  steps: number[];
+}
+
+/** One message an automation sends, as {@link AgencyAutomationSummary}'s `messages` names it. */
+export interface AgencyAutomationSummaryMessage {
+  step: number;
+  name: string;
+}
+
+/** What an automation does, whether it can run now, and what it needs (MV167). */
+export interface AgencyAutomationSummary {
+  state: AgencyAutomationSummaryState;
+  lines: AgencyAutomationSummaryLine[];
+  problems: AgencyAutomationSummaryProblem[];
+  /**
+   * Each message by its step (0-based, as an input's `steps` names it) and how a sentence names it (MV167):
+   * "the email “payment_promise”", "the WhatsApp message from Sales phone", no two alike. Never a step's
+   * number: MagickVoice's builder counts its steps another way. Absent from an older server.
+   */
+  messages?: AgencyAutomationSummaryMessage[];
+  /** Null when MagickVoice does not list them (an older one): the editor then shows the sample's names. */
+  inputs: AgencyAutomationSummaryInput[] | null;
+}
+
+/**
+ * The query key the two automation reads take (MV168): `refresh=true` reads past the server's
+ * one-minute cache, at most once every 10 seconds for one automation (and one list); sooner, it is
+ * answered with what was read then.
+ */
+export const AGENCY_INTEGRATION_AUTOMATIONS_QUERY_PARAMS = ['refresh'] as const;
+
+/**
+ * One enabled `run_automation` rule of a campaign, checked (MV168): the automation it starts, as
+ * {@link AgencyAutomationSummary}'s state and problems, and any difference between what the rule sends
+ * and what the automation now asks for.
+ */
+export interface AgencyCampaignAutomationCheck {
+  rule_id: string;
+  automation_id: string;
+  /** Null when the automation could not be read. */
+  automation_name: string | null;
+  state: AgencyAutomationSummaryState;
+  problems: AgencyAutomationSummaryProblem[];
+}
+
+/**
+ * `GET /proxy/agency/campaigns/:id/automation-checks` (MV168): whoever may read the campaign's
+ * automation run log (`agency.supervise`). At most a minute old. `rules` is empty when the campaign
+ * has no such rule or the account's automations are off.
+ */
+export interface AgencyCampaignAutomationChecksResponse {
+  rules: AgencyCampaignAutomationCheck[];
 }
 
 export interface AgencyIntegrationAutomationsResponse {

@@ -37,6 +37,7 @@ import {
 import { unknownPlaceholdersIn } from '@magick-agency/domain/fact-fields';
 import { sameTemplateValue } from '@magick-agency/domain/campaign-templates';
 import { BUILT_IN_START, useStartFrom } from './useStartFrom';
+import type { AutomationNameOf } from '../../../utils/integrations/automationName';
 import { rulesTheCatalogCanFire } from '../../../utils/integrations/automationRuleForm';
 import type { ConfigCheckOptions } from '../../../utils/agency/config/configValidate';
 
@@ -88,6 +89,8 @@ export interface BuilderTemplateInput extends BuilderTemplateValues {
    * the template's (leaving out any its outcomes cannot fire, MV35).
    */
   sendAutomationRules?: boolean;
+  /** The automations' names read on the page, which the rules sent take (MV181). */
+  automationName?: AutomationNameOf;
   /**
    * Put values on the form. `baseline` is set when they are what a template fills in, the
    * starting point rather than an edit (the page's unsaved-input baseline and its analytics);
@@ -113,6 +116,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     campaignId, config, recording, callerIds, carrier, breakReasons, agentScreen, recordingEnabled, analyticsEnabled, assignmentEnabled,
     checks = NO_CHECKS,
     sendAutomationRules = false,
+    automationName,
     predictiveEnabled = false,
   } = input;
   const inputRef = useRef(input);
@@ -185,6 +189,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
       template_id: startFrom.template?.id ?? null,
       ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', {
         automationRules: sendAutomationRules,
+        automationName,
         dialling: predictiveEnabled ? 'all' : 'none',
       }),
       ...(wholeRecording ? recordingFields : {}),
@@ -196,7 +201,7 @@ export function useBuilderTemplate(input: BuilderTemplateInput) {
     };
   }, [
     startFrom, builderFields, config, breakReasons, agentScreen, scriptNow, recordingEnabled, analyticsEnabled, recording, assignmentEnabled,
-    checks, sendAutomationRules, predictiveEnabled,
+    checks, sendAutomationRules, automationName, predictiveEnabled,
   ]);
 
   /**

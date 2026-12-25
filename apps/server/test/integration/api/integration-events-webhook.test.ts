@@ -475,6 +475,25 @@ describe('the receiver (MV111–MV116)', () => {
     expect(await runRow(third)).toMatchObject({ status: 'sent' });
   });
 
+  it("an automation's finish takes its steps, and is looked at once more only when it sent something (MV169, MV170)", async () => {
+    const linkId = await linked();
+    const step = { index: 0, step_id: 's', kind: 'send', channel: 'email', status: 'sent', error_code: null, blank: null, connection_name: 'Acme mail', template_name: null };
+    const finished = async (n: number, status: string, steps: unknown) => {
+      const id = await run(floor, { action: 'run_automation', externalId: `mvrun_${n}` });
+      await q(`UPDATE agency_action_runs SET waiting_until = now() + interval '1 day', wait_looks = 1 WHERE id = $1`, [id]);
+      expect((await deliver(linkId, event(id, {
+        type: 'automation_run.finished',
+        data: { id: `mvrun_${n}`, automation_id: 'auto_1', status, error: null, finished_at: new Date().toISOString(), ...(steps === undefined ? {} : { steps, waiting_until: null }) },
+      }))).statusCode).toBe(200);
+      return (await q(`SELECT status, steps, waiting_until, round(extract(epoch FROM next_check_at - now()) / 60)::int AS look_in FROM agency_action_runs WHERE id = $1`, [id])).rows[0];
+    };
+    expect(await finished(21, 'succeeded', [step])).toMatchObject({ status: 'delivered', steps: [{ index: 0, status: 'sent' }], waiting_until: null, look_in: 15 });
+    expect(await finished(22, 'succeeded', [{ ...step, status: 'failed', error_code: 'recipient_missing' }])).toMatchObject({ status: 'delivered', look_in: null });
+    expect(await finished(23, 'succeeded', undefined)).toMatchObject({ status: 'delivered', steps: null, waiting_until: null, look_in: null });
+    // Only a completed run may be followed (0083's CHECK): one that failed is not, whatever it sent.
+    expect(await finished(24, 'failed', [step])).toMatchObject({ status: 'failed', steps: [{ status: 'sent' }], look_in: null });
+  });
+
   it('a second Replace inside the grace keeps only the secret it replaced: the first is refused at once (MV110 amended)', async () => {
     const linkId = await linked();
     await putSecret(NEXT);

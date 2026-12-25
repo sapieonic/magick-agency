@@ -398,7 +398,7 @@ section (`TemplateSectionEditors`):
 |---|---|
 | `numbers` | Name & number's carrier and numbers as cards (`CallerNumbersBlock`) |
 | `outcomes` | Purpose & buttons whole: the starting points, the buttons as sentences, the agent's view, and under Advanced the full editor and the unanswered calls (`PurposeButtonsStep` with `framed={false}`, its rule editor off: CT25) |
-| `automations` | The rule editor (`TemplateAutomationsSection`, CT24): "Then send WhatsApp" per outcome, the unanswered outcomes, the other rules read-only |
+| `automations` | The rule editor (`TemplateAutomationsSection`, CT24): "Then send WhatsApp" per outcome, the unanswered outcomes, After each call (`integrations.md` MV176), the other rules read-only |
 | `agent_screen` | The number display and daily target rows (`AgentScreenRows`), then the Script, on the legacy six keys (CT22) |
 | `hours` | The hour presets or Custom, and the day pills (`CallingHoursBlock`) |
 | `retries` | The one "doesn't pick up" sentence (`UnansweredRuleBlock`), with the full table right below it |

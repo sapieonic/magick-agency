@@ -119,7 +119,8 @@ describe('a finding on Purpose & buttons', () => {
     expect(finding!.getAttribute('role')).toBeNull();
     expect(saveDraftButton().disabled).toBe(true);
     expect(screen.getByTestId('config-block').textContent).toBe('Fix the highlighted field to save. Show me');
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('“Show me” on the same step takes focus to a field with the finding, wherever it has been scrolled', async () => {
     await openPurpose();

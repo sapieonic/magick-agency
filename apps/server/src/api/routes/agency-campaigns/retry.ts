@@ -33,7 +33,7 @@ import { serviceCallerIdsJudged, servicePinnedRefusalLocked } from '../../../age
 import { serviceCallerIdsRefused } from '../../../agency/service-caller-ids.js';
 import { ACTOR_NAME_MAX, ACTOR_USER_ID_MAX } from './lifecycle.js';
 import { UUID_RE } from '../../../utils/uuid.js';
-import { trimCallerIds } from '../../../agency/campaign-stored-values.js';
+import { storedAutomationRules, trimCallerIds } from '../../../agency/campaign-stored-values.js';
 
 const log = createChildLogger({ component: 'agency-campaign-routes' });
 
@@ -342,6 +342,8 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
     // for the same reason `PATCH` guards: a request that does not mention the
     // profile must not 403 over it.
     if (await configRejected(request, reply, overrides, parent)) return reply;
+    // MV174: the automations' names as a PATCH stores them.
+    if ('automation_rules' in overrides) overrides['automation_rules'] = storedAutomationRules(overrides['automation_rules'], parent.automation_rules);
     // BE-6, AS19: an override's roles, types and facts against the customer list, as a PATCH's
     // are. The child's contacts are the parent's, so the parent's lineage names the columns.
     if (await contextColumnsRejected(reply, overrides, parent)) return reply;

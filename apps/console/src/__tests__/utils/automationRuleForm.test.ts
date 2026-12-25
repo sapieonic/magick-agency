@@ -110,15 +110,15 @@ describe('a new automation rule, and an automation picked (MV140, MV142)', () =>
 
   it('picking an automation keeps the id and the map; an empty map takes the names its sample declares, unmapped', () => {
     const fresh = newAutomationRule({ kind: 'code', code: 'will_pay' }, 'Will pay', 'r1');
-    const picked = withAutomation(fresh, { id: 'auto_9', variable_keys: ['customer_name', 'amount'] });
+    const picked = withAutomation(fresh, { id: 'auto_9', name: 'Dues flow', variable_keys: ['customer_name', 'amount'] });
     expect(picked.id).toBe('r1');
     expect(picked.action).toEqual({
-      kind: 'run_automation', automation_id: 'auto_9',
+      kind: 'run_automation', automation_id: 'auto_9', automation_name: 'Dues flow',
       variables: { customer_name: { source: 'literal', value: '' }, amount: { source: 'literal', value: '' } },
     });
-    const none = withAutomation(RUN, { id: 'auto_2', variable_keys: [] });
-    expect(none.action).toEqual({ kind: 'run_automation', automation_id: 'auto_2', variables: {} });
-    const mapped = withAutomation(ON_PAUSE, { id: 'auto_2', variable_keys: ['x'] });
+    const none = withAutomation(RUN, { id: 'auto_2', name: 'Second flow', variable_keys: [] });
+    expect(none.action).toEqual({ kind: 'run_automation', automation_id: 'auto_2', automation_name: 'Second flow', variables: {} });
+    const mapped = withAutomation(ON_PAUSE, { id: 'auto_2', name: 'Second flow', variable_keys: ['x'] });
     expect(mapped.action).toMatchObject({ variables: { why: { source: 'fact', fact: 'pause_reason' } } });
   });
 
@@ -131,8 +131,9 @@ describe('a new automation rule, and an automation picked (MV140, MV142)', () =>
     expect(automationVariableNameProblem('ok', {})).toBeNull();
   });
 
-  it('says what it starts, by name where the list was read', () => {
-    expect(ruleSummary(RUN)).toBe('Then starts the MagickVoice automation ‘auto_1’.');
+  it('says what it starts, by name where the list was read, and never by its id', () => {
+    expect(ruleSummary(RUN)).toBe('Then starts a MagickVoice automation.');
+    expect(ruleSummary({ ...RUN, enabled: false }, () => null)).toBe('Would start a MagickVoice automation, but it is switched off.');
     expect(ruleSummary(RUN, (id) => (id === 'auto_1' ? 'Thank payers' : null))).toBe('Then starts the MagickVoice automation ‘Thank payers’.');
     expect(ruleSummary({ ...RUN, enabled: false, action: { kind: 'run_automation', automation_id: '', variables: {} } }))
       .toBe('Would start a MagickVoice automation (not set up yet), but it is switched off.');
@@ -410,11 +411,12 @@ describe('the rules on the wire (MV93)', () => {
 describe('a rule the editor does not edit, in words (MV86, MV75)', () => {
   it('says when it fires and what it does, and that an automation rule is kept as it came', () => {
     expect(automationRuleWords(RUN_MULTI, BUTTONS)).toEqual({
-      what: 'After ‘Will pay’ and ‘Callback’: start the MagickVoice automation ‘auto_1’.',
+      what: 'After ‘Will pay’ and ‘Callback’: start a MagickVoice automation.',
       note: 'Starts the MagickVoice automation when it fires. It is not changed here, and is kept as it is.',
     });
     expect(automationRuleWords(wa('b', ['will_pay', 'no_disposition', 'gone'], { conditions: [{ fact: 'talk_seconds', op: 'gte', value: 1 }] }), BUTTONS).what)
       .toBe('After ‘Will pay’, no outcome saved (the wrap-up ran out) and ‘gone’ (no button has it), if its condition holds: send WhatsApp ‘t’.');
-    expect(automationRuleWords({ ...RUN, trigger: { kind: 'campaign.paused' } }, BUTTONS).what).toBe('When the campaign is paused: start the MagickVoice automation ‘auto_1’.');
+    expect(automationRuleWords({ ...RUN, trigger: { kind: 'campaign.paused' } }, BUTTONS).what).toBe('When the campaign is paused: start a MagickVoice automation.');
+    expect(automationRuleWords(RUN_MULTI, BUTTONS, () => 'Thank payers').what).toBe('After ‘Will pay’ and ‘Callback’: start the MagickVoice automation ‘Thank payers’.');
   });
 });

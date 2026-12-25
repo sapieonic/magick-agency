@@ -94,6 +94,8 @@ const EXPECTED_TABLES = [
   'agency_integration_links',
   // the automation rules' run log and outbox (0080, docs/integrations.md §7)
   'agency_action_runs',
+  // which run holds a contact's turn of an automation rule that runs once per contact (0125, MV162)
+  'agency_automation_turns',
   // the webhook receiver's de-dup of MagickVoice's events (0087, docs/integrations.md MV111)
   'agency_integration_events',
   // talking style coaching: each call's reading, the coaching plans, "Not right?" and the facets it

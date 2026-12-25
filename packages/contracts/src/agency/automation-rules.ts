@@ -9,6 +9,11 @@
  * (`run_automation`); both take a variable map that says where each of the template's or
  * automation's variables comes from (a closed list of sources, {@link AGENCY_AUTOMATION_FACTS}).
  *
+ * Added on 2026-12-24 (MV160–MV174): the `call.finished` trigger (any call that finishes), conditions on
+ * the outcome, a promise and a call-back, how often a rule may start an automation for one contact
+ * ({@link AgencyAutomationFrequency}) and what a value a call does not have does to an automation's
+ * start (`missing_values`), and the automation's name (`automation_name`). Every one is optional: a rule saved before them means what it meant.
+ *
  * Phase 1 stores, checks and copies the rules; the run log (`agency_action_runs`, 0080) and its
  * worker send what a run holds. Nothing evaluates a rule at a call's end until phase 2 hooks the
  * outcome-save sites and the campaign's transitions (§9).
@@ -28,6 +33,7 @@ import type { AgencyAutoDispositionOutcome } from './outcome-dispositions';
 export const AGENCY_AUTOMATION_TRIGGER_KINDS = [
   'call.dispositioned',
   'call.unanswered',
+  'call.finished',
   'campaign.paused',
   'campaign.stopped',
   'campaign.completed',
@@ -35,7 +41,7 @@ export const AGENCY_AUTOMATION_TRIGGER_KINDS = [
 export type AgencyAutomationTriggerKind = (typeof AGENCY_AUTOMATION_TRIGGER_KINDS)[number];
 
 /** The triggers about one call: their runs name the attempt. */
-export const AGENCY_AUTOMATION_CALL_TRIGGER_KINDS = ['call.dispositioned', 'call.unanswered'] as const satisfies readonly AgencyAutomationTriggerKind[];
+export const AGENCY_AUTOMATION_CALL_TRIGGER_KINDS = ['call.dispositioned', 'call.unanswered', 'call.finished'] as const satisfies readonly AgencyAutomationTriggerKind[];
 export type AgencyAutomationCallTriggerKind = (typeof AGENCY_AUTOMATION_CALL_TRIGGER_KINDS)[number];
 
 /** The triggers about the campaign: their runs name the transition's time. */
@@ -72,6 +78,16 @@ export interface AgencyAutomationUnansweredTrigger {
   outcomes: AgencyAutoDispositionOutcome[];
 }
 
+/**
+ * Any call finished (MV160): an agent saved an outcome, the time to save one ran out (the automatic
+ * `no_disposition` close), or the call was not answered and has settled. Once per call, whichever
+ * comes first; never for a call that failed on our side. What it is about is narrowed by the rule's
+ * conditions ({@link AGENCY_AUTOMATION_CONDITION_FACTS}, `outcome_code` first).
+ */
+export interface AgencyAutomationFinishedTrigger {
+  kind: 'call.finished';
+}
+
 /** The campaign reached a status. */
 export interface AgencyAutomationCampaignTrigger {
   kind: AgencyAutomationCampaignTriggerKind;
@@ -80,17 +96,37 @@ export interface AgencyAutomationCampaignTrigger {
 export type AgencyAutomationTrigger =
   | AgencyAutomationDispositionedTrigger
   | AgencyAutomationUnansweredTrigger
+  | AgencyAutomationFinishedTrigger
   | AgencyAutomationCampaignTrigger;
 
-/** What a condition reads (MV25): two facts of the call, or a column of the customer's roster row. */
-export const AGENCY_AUTOMATION_CONDITION_FACTS = ['attempt_number', 'talk_seconds', 'contact_field'] as const;
+/**
+ * What a condition reads (MV25): two facts of the call, or a column of the customer's roster row;
+ * and (MV161) what the call ended with:
+ *
+ *  - `outcome_code`: the outcome (`in`, `eq`, `neq`), named by a code of the campaign's outcome
+ *    list, one of `AGENCY_AUTO_DISPOSITION_OUTCOMES` for a call that was not answered, or
+ *    `no_disposition` for one closed with no outcome saved. An unanswered call the campaign gives an
+ *    automatic outcome has two: its own (`no_answer`) and that button's code, and either names it.
+ *    A code the outcome list no longer has is refused at the save as a trigger's is (MV24, MV29).
+ *  - `promise_amount`: the amount promised on this call (`gte`, `lte`, `eq` a number; `exists`). A
+ *    call with no promise fails every one.
+ *  - `callback_booked`: whether the agent booked a call-back on this call (`eq` "yes" or "no").
+ */
+export const AGENCY_AUTOMATION_CONDITION_FACTS = [
+  'attempt_number', 'talk_seconds', 'contact_field', 'outcome_code', 'promise_amount', 'callback_booked',
+] as const;
 export type AgencyAutomationConditionFact = (typeof AGENCY_AUTOMATION_CONDITION_FACTS)[number];
+
+/** The values a `callback_booked` condition takes (MV161). */
+export const AGENCY_AUTOMATION_CALLBACK_BOOKED_VALUES = ['yes', 'no'] as const;
 
 /**
  * How a condition compares (MV25). On a number fact: `eq`, `neq`, `gte`, `lte` take a number and
  * `in` a list of numbers; `exists` is refused (a number fact is always there). On a contact field
- * the value is compared as trimmed text (`eq`, `neq`, `in`), as a number (`gte`, `lte`: both sides
- * must read as numbers, or the condition fails), or `exists` (a non-blank value; no `value`).
+ * the value is compared as trimmed text or as the same number (`eq`, `neq`, `in`); as a number (`gte`,
+ * `lte`: both sides must read as numbers, or the condition fails); or `exists` (a non-blank value; no
+ * `value`). What reads as a number differs between `call.finished`, which compares as MagickVoice does,
+ * and the older triggers, whose saved rules compare as they always did (MV173).
  */
 export const AGENCY_AUTOMATION_CONDITION_OPS = ['eq', 'neq', 'in', 'gte', 'lte', 'exists'] as const;
 export type AgencyAutomationConditionOp = (typeof AGENCY_AUTOMATION_CONDITION_OPS)[number];
@@ -207,6 +243,7 @@ export const AGENCY_AUTOMATION_VARIABLE_CATALOGUE = [
   { key: 'call.promise_date', label: 'Promised payment date', source: 'fact', fact: 'promise_date', example: '20 Nov' },
   { key: 'call.promise_amount', label: 'Promised amount', source: 'fact', fact: 'promise_amount', example: '1,25,000' },
   { key: 'call.ended_at', label: 'When the call ended', source: 'fact', fact: 'ended_at', example: '20 Nov, 3:00 PM' },
+  { key: 'customer.number', label: 'Customer’s number', source: 'fact', fact: 'customer_number', example: '+919000000001' },
   { key: 'agent.name', label: 'Agent’s name', source: 'fact', fact: 'agent_name', example: 'Asha Rao' },
   { key: 'campaign.name', label: 'Campaign name', source: 'fact', fact: 'campaign_name', example: 'Diwali dues' },
   { key: 'campaign.transition', label: 'What the campaign did (paused, stopped or completed)', source: 'fact', fact: 'transition', example: 'paused' },
@@ -218,6 +255,31 @@ export const AGENCY_AUTOMATION_VARIABLE_CATALOGUE = [
   fact: AgencyAutomationFact | null;
   example: string;
 }>;
+
+/**
+ * The details of a call a MagickVoice automation made for "after a Magick Agency call" may ask for by
+ * these names (`{{variables.<name>}}` there), and what Agency fills each with (MV166): a fact, or, for
+ * `customer_name` and `customer_email`, a column of the campaign's list the person setting the rule
+ * chooses (`fact` null). Any other name an automation reads is the campaign's own and is asked for the
+ * same way. The names are MagickVoice's public contract; the labels are what both sides show.
+ */
+export const AGENCY_AUTOMATION_STANDARD_DETAILS = [
+  { name: 'customer_name', label: 'Customer’s name', fact: null, sample: 'Asha Rao' },
+  { name: 'customer_number', label: 'Customer’s number', fact: 'customer_number', sample: '+919000000001' },
+  { name: 'customer_email', label: 'Customer’s email', fact: null, sample: 'asha@example.com' },
+  { name: 'outcome', label: 'Outcome', fact: 'disposition_label', sample: 'Will pay' },
+  { name: 'outcome_code', label: 'Outcome code', fact: 'disposition_code', sample: 'will_pay' },
+  { name: 'agent_name', label: 'Agent’s name', fact: 'agent_name', sample: 'Ravi Kumar' },
+  { name: 'notes', label: 'Agent’s notes', fact: 'notes', sample: 'Will pay after salary' },
+  { name: 'callback_at', label: 'Call-back time', fact: 'callback_at', sample: '20 Nov, 3:00 PM' },
+  { name: 'promise_date', label: 'Promised date', fact: 'promise_date', sample: '20 Nov' },
+  { name: 'promise_amount', label: 'Promised amount', fact: 'promise_amount', sample: '1,25,000' },
+  { name: 'campaign_name', label: 'Campaign name', fact: 'campaign_name', sample: 'Diwali dues' },
+  { name: 'talk_seconds', label: 'Talk time in seconds', fact: 'talk_seconds', sample: '75' },
+  { name: 'attempt_number', label: 'Try number', fact: 'attempt_number', sample: '2' },
+  { name: 'ended_at', label: 'When the call ended', fact: 'ended_at', sample: '20 Nov, 3:00 PM' },
+] as const satisfies ReadonlyArray<{ name: string; label: string; fact: AgencyAutomationFact | null; sample: string }>;
+export type AgencyAutomationStandardDetailName = (typeof AGENCY_AUTOMATION_STANDARD_DETAILS)[number]['name'];
 
 /** Where one variable's value comes from (MV27). */
 export type AgencyAutomationVariableSource =
@@ -246,8 +308,40 @@ export interface AgencyAutomationWhatsappAction {
 export interface AgencyAutomationRunAction {
   kind: 'run_automation';
   automation_id: string;
+  /**
+   * The automation's name when the rule was saved (MV174), so a run can be named without asking
+   * MagickVoice. For people to read, never to decide anything. The console sends it always; the
+   * server tidies it to one line and keeps it only on a rule that has `frequency`, `missing_values`
+   * or the `call.finished` trigger. Absent: no name known, as on every rule before this field.
+   */
+  automation_name?: string;
   variables: AgencyAutomationVariableMap;
+  /**
+   * What a value this call does not have does (MV165). Absent: the whole run is skipped
+   * (`variable_unavailable`, MV30), as every rule before this field. `leave_out`: that one name is
+   * left out and the automation starts, so MagickVoice stops only the step that needs it. The
+   * console writes it for an automation whose `source` is `agency_call`.
+   */
+  missing_values?: AgencyAutomationMissingValues;
 }
+
+/** The values `missing_values` takes (MV165). */
+export const AGENCY_AUTOMATION_MISSING_VALUES = ['leave_out'] as const;
+export type AgencyAutomationMissingValues = (typeof AGENCY_AUTOMATION_MISSING_VALUES)[number];
+
+/**
+ * How often a rule may start its automation for one contact of the campaign (MV162), on a call
+ * trigger with a `run_automation` action only. Absent: every call, as every rule before this field.
+ * `once_in_hours` counts from the start of the last run that used the contact's turn, `hours` whole,
+ * 1 to {@link AGENCY_AUTOMATION_LIMITS}.frequency_hours.
+ */
+export type AgencyAutomationFrequency =
+  | { mode: 'every_call' }
+  | { mode: 'once_per_contact' }
+  | { mode: 'once_in_hours'; hours: number };
+
+export const AGENCY_AUTOMATION_FREQUENCY_MODES = ['every_call', 'once_per_contact', 'once_in_hours'] as const;
+export type AgencyAutomationFrequencyMode = (typeof AGENCY_AUTOMATION_FREQUENCY_MODES)[number];
 
 export type AgencyAutomationAction = AgencyAutomationWhatsappAction | AgencyAutomationRunAction;
 
@@ -274,6 +368,8 @@ export interface AgencyAutomationRule {
   /** All must hold. Empty on a campaign trigger (it has no call to read). */
   conditions?: AgencyAutomationCondition[];
   action: AgencyAutomationAction;
+  /** How often for one contact (MV162); absent: every call. On a call trigger's `run_automation` only. */
+  frequency?: AgencyAutomationFrequency;
 }
 
 /** The bounds a save is checked against (MV28). */
@@ -296,7 +392,11 @@ export const AGENCY_AUTOMATION_LIMITS = {
   variable_value_chars: 1024,
   /** A MagickVoice id (connection, automation). */
   external_id_chars: 128,
+  /** The longest `automation_name` a save takes (MV174); a longer one is cut before it is sent. */
+  automation_name_chars: 200,
   template_name_chars: 512,
+  /** The most hours a `once_in_hours` frequency waits (30 days), MV162. */
+  frequency_hours: 720,
 } as const;
 
 /**
@@ -345,4 +445,5 @@ const _sourcesListed: AllListed<AgencyAutomationVariableSource['source'], typeof
 // The pause reasons are the campaign row's (`AgencyCampaignPauseReason`), both ways (MV132).
 const _pauseReasonsListed: AllListed<AgencyCampaignPauseReason, typeof AGENCY_AUTOMATION_PAUSE_REASONS> = true;
 const _pauseReasonsKnown: AllListed<AgencyAutomationPauseReason, readonly AgencyCampaignPauseReason[]> = true;
-void [_triggerKindsListed, _triggerKindsSplit, _actionKindsListed, _sourcesListed, _pauseReasonsListed, _pauseReasonsKnown];
+const _frequencyModesListed: AllListed<AgencyAutomationFrequency['mode'], typeof AGENCY_AUTOMATION_FREQUENCY_MODES> = true;
+void [_frequencyModesListed, _triggerKindsListed, _triggerKindsSplit, _actionKindsListed, _sourcesListed, _pauseReasonsListed, _pauseReasonsKnown];

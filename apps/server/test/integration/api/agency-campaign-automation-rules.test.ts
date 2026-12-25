@@ -208,6 +208,76 @@ describe('PATCH /proxy/agency/campaigns/:id — automation_rules and the outcome
   });
 });
 
+describe('an automation\'s name on a rule (MV174)', () => {
+  const starting = (automation_id: string, automation_name?: string, over: Partial<AgencyAutomationRule> = {}) => rule({
+    id: 'after_call', trigger: { kind: 'call.finished' }, conditions: [],
+    action: { kind: 'run_automation', automation_id, ...(automation_name === undefined ? {} : { automation_name }), variables: {} }, ...over,
+  });
+  const older = { trigger: { kind: 'call.dispositioned' as const, codes: ['will_pay'] } };
+  const made = async (rules: AgencyAutomationRule[]): Promise<string> => {
+    const res = await create({ automation_rules: rules });
+    expect(res.statusCode, res.body).toBe(201);
+    return res.json().id;
+  };
+  const patched = async (id: string, sent: AgencyAutomationRule[]) => {
+    const res = await call('PATCH', `/campaigns/${id}`, { automation_rules: sent });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().automation_rules).toEqual((await stored(id)).rules);
+    return res.json().automation_rules;
+  };
+
+  it('a create stores it tidied, and drops it from a rule an earlier server could still save', async () => {
+    const id = await made([starting('auto_1', '  Send\ndetails '), starting('auto_1', 'Send details', { id: 'older', ...older })]);
+    expect((await stored(id)).rules).toEqual([starting('auto_1', 'Send details'), starting('auto_1', undefined, { id: 'older', ...older })]);
+  });
+
+  it('a console open since before it, saving without the name: the same automation keeps it, another has none', async () => {
+    const id = await made([starting('auto_1', 'Send details')]);
+    expect(await patched(id, [starting('auto_1', undefined, { enabled: false })])).toEqual([starting('auto_1', 'Send details', { enabled: false })]);
+    // Such a console carries what it does not know from one automation to the next.
+    expect(await patched(id, [starting('auto_2', 'Send details')])).toEqual([starting('auto_2')]);
+    expect(await patched(id, [starting('auto_2', 'Send policy')])).toEqual([starting('auto_2', 'Send policy')]);
+    expect(await patched(id, [starting('auto_3')])).toEqual([starting('auto_3')]);
+  });
+
+  it('an emoji cut in half, or half of one as sent, is stored without it, not refused by Postgres', async () => {
+    const id = await made([starting('auto_1', `${'x'.repeat(78)}😀 and more`)]);
+    expect((await stored(id)).rules).toEqual([starting('auto_1', `${'x'.repeat(78)}…`)]);
+  });
+
+  it('too long is refused, naming the field, and nothing is written', async () => {
+    const res = await create({ automation_rules: [starting('auto_1', 'x'.repeat(201))] });
+    expect(res.statusCode).toBe(400);
+    expect(Object.keys(res.json().details)).toEqual(['automation_rules[0].action.automation_name']);
+    expect(await campaignCount()).toBe(0);
+  });
+
+  it('a template carries it to the campaign made from it, and the section still reads as the template\'s; a replace without it keeps it', async () => {
+    await setFlag('agency_campaign_templates_enabled', true);
+    const saved = await call('POST', '/campaign-templates', {
+      scope: 'account', name: 'Collections', make_default: true,
+      sections: { outcomes: { disposition_catalog: CATALOG }, automations: { automation_rules: [starting('auto_1', ' Send details')] } },
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().sections.automations.automation_rules).toEqual([starting('auto_1', 'Send details')]);
+
+    // New campaign in a console that does not send the name, then in one that sends a newer one.
+    for (const [sent, name] of [[undefined, 'Send details'], ['Send policy', 'Send policy']] as const) {
+      const created = await call('POST', '/campaigns', { name: 'From the template', caller_ids: ['+919000000001'], automation_rules: [starting('auto_1', sent)] });
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json().automation_rules).toEqual([starting('auto_1', name)]);
+      expect(created.json().template_source.sections.automations).toBe('account');
+    }
+
+    const replaced = await call('PUT', `/campaign-templates/${saved.json().id}`, {
+      name: 'Collections', description: null, based_on_template_id: null, expected_version: saved.json().version,
+      sections: { outcomes: { disposition_catalog: CATALOG }, automations: { automation_rules: [starting('auto_1', undefined, { enabled: false })] } },
+    });
+    expect(replaced.statusCode, replaced.body).toBe(200);
+    expect(replaced.json().sections.automations.automation_rules).toEqual([starting('auto_1', 'Send details', { enabled: false })]);
+  });
+});
+
 describe('retry campaigns inherit the rules (MV33)', () => {
   it('a retry of a campaign with rules has them', async () => {
     const rules = [rule()];
@@ -223,6 +293,28 @@ describe('retry campaigns inherit the rules (MV33)', () => {
     expect(res.statusCode, res.body).toBe(201);
     const child = (res.json() as { campaign: { id: string } }).campaign.id;
     expect((await stored(child)).rules).toEqual(rules);
+  });
+
+  it('an automation\'s name is inherited with its rule, and an override\'s is stored as a save\'s (MV174)', async () => {
+    const named = (automation_name?: string) => rule({
+      trigger: { kind: 'call.finished' }, conditions: [],
+      action: { kind: 'run_automation', automation_id: 'auto_1', ...(automation_name === undefined ? {} : { automation_name }), variables: {} },
+    });
+    const parent = (await insertAgencyCampaign({
+      tenant_id: w.tenant, account_id: w.account, status: 'completed',
+      disposition_catalog: JSON.stringify(CATALOG), automation_rules: JSON.stringify([named('Send details')]),
+    })).id as string;
+    await insertAgencyContact(parent, {
+      tenant_id: w.tenant, account_id: w.account, phone_e164: '+919000000002', state: 'completed', last_outcome: 'no_answer', attempt_count: 1,
+    });
+    const child = async (config_overrides?: Record<string, unknown>) => {
+      const res = await call('POST', `/campaigns/${parent}/retry`, { selector: { last_outcome: ['no_answer'] }, ...(config_overrides ? { config_overrides } : {}) });
+      expect(res.statusCode, res.body).toBe(201);
+      return (await stored(res.json().campaign.id)).rules;
+    };
+    expect(await child()).toEqual([named('Send details')]);
+    expect(await child({ automation_rules: [named(' Send\npolicy ')] })).toEqual([named('Send policy')]);
+    expect(await child({ automation_rules: [named()] })).toEqual([named('Send details')]);
   });
 });
 

@@ -2662,6 +2662,42 @@ own statement is planned on it, 50 contacts deleted with no scan, every foreign 
 erasure or the purge deletes from has an index, the invalid-index refusal, down → up) and the down →
 up suite in `baseline-down-up.test.ts`.
 
+### 0123, 0124 — `migrations/0123_action_runs_call_finished.sql`, `0124_action_runs_call_finished_validate.sql`
+
+The run log takes the "any call finishes" trigger (docs/integrations.md MV160).
+`ck_agency_action_runs_trigger` (0080) gains `call.finished`, replaced NOT VALID by 0123 (no scan)
+and validated by 0124 under SHARE UPDATE EXCLUSIVE, each after `SET LOCAL lock_timeout = '10s'`.
+0080's subject CHECK reads `trigger LIKE 'call.%'`, so such a run names its call, and its de-dup key
+holds one run per rule per call. **Down** (0123) rewrites a `call.finished` run to
+`call.dispositioned`, so the older server can still send a waiting one, and puts 0080's list back NOT
+VALID. **Tests**: `test/integration/db/action-runs-call-finished-migration.test.ts` and the down → up
+suite in `baseline-down-up.test.ts`. There is no 0122 here.
+
+### 0125 — `migrations/0125_automation_turns.sql`
+
+`agency_automation_turns`: the contact's turn of an automation rule that runs once per contact, or
+once in so many hours (docs/integrations.md MV162, MV163). One row per `(contact_id, rule_id)`, its
+primary key: a contact belongs to one campaign and a rule id is unique in it. `run_id` names the run
+that holds the turn, with no foreign key, since a finished run is purged and its turn is not; whether
+that run gave the turn back is read off the run, never stored. `contact_id` cascades, so an erasure and
+the purge take a contact's turns with it. `idx_agency_automation_turns_run` serves the run purge. Ids
+and times only. A new empty table: its foreign key locks `agency_contacts` against writes for the
+moment the transaction lasts, after `SET LOCAL lock_timeout = '10s'`. **Down** drops it, and which
+contacts a rule already ran for is forgotten. **Tests**:
+`test/integration/db/automation-turns-migration.test.ts`; the server's
+`agency/automation-turns.test.ts` and `maintenance/automation-turns-purge.test.ts` for how it is used.
+
+### 0126, 0127 — `migrations/0126_action_runs_steps.sql`, `0127_action_runs_steps_validate.sql`
+
+What a started MagickVoice automation did, and how a run waiting inside it is followed
+(docs/integrations.md MV169, MV170). `agency_action_runs` gains **`steps`** (JSONB, NULL or an array:
+the automation's send and webhook steps as last reported, no customer data), **`waiting_until`**
+(TIMESTAMPTZ, NULL) and **`wait_looks`** (SMALLINT, 0 to 8: the status checks a wait gave the run
+beyond 0083's schedule). Catalogue-only ADD COLUMNs with the two CHECKs NOT VALID, validated by 0127
+under SHARE UPDATE EXCLUSIVE, each after `SET LOCAL lock_timeout = '10s'`. **Down** (0126) drops the
+columns. **Tests**: `test/integration/db/action-runs-steps-migration.test.ts` and the down → up suite
+in `baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

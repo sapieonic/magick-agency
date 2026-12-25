@@ -14,10 +14,13 @@ const { actionRunRepository } = await import('../../../src/db/repositories/agenc
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
 const { ActionRunWorker } = await import('../../../src/agency/integrations/action-run-worker.js');
 const { ActionRunStatusCheck } = await import('../../../src/agency/integrations/action-run-status-check.js');
+const { applyLinkEvent, defaultLinkEventDeps } = await import('../../../src/agency/integrations/integration-event-receiver.js');
+const { actionRunLogRepository } = await import('../../../src/db/repositories/agency/action-run-log.repository.js');
+const { toAutomationRunRow } = await import('../../../src/agency/integrations/automation-run-log.js');
 const { ACTION_RUN_MAX_TRIES } = await import('../../../src/agency/integrations/action-run-backoff.js');
 const { STATUS_CHECK_CEILING_MS } = await import('../../../src/agency/integrations/action-run-status.js');
 const {
-  FakeIntegrationTransport, fakeAutomation, fakeConnection, fakeTemplate, fakeTransportError,
+  FakeIntegrationTransport, fakeAutomation, fakeConnection, fakeDescribedAutomation, fakeTemplate, fakeTransportError,
 } = await import('../../../src/agency/integrations/fake-integration-transport.js');
 const { createActionRunSendSafety } = await import('../../../src/agency/integrations/action-run-send-safety.js');
 const { agencyCampaignRepository } = await import('../../../src/db/repositories/agency.repository.js');
@@ -26,6 +29,8 @@ const { IntegrationLinkService } = await import('../../../src/agency/integration
 const { agencyIntegrationLinkRepository } = await import('../../../src/db/repositories/agency.repository.js');
 const { CredentialSealer, EnvKeyringWrapper } = await import('../../../src/telephony/credentials/credential-sealer.js');
 const { randomBytes } = await import('node:crypto');
+const { IntegrationCatalog } = await import('../../../src/agency/integrations/integration-catalog.js');
+type ActionRunWorkerDeps = import('../../../src/agency/integrations/action-run-worker.js').ActionRunWorkerDeps;
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type Fake = InstanceType<typeof FakeIntegrationTransport>;
 
@@ -58,13 +63,15 @@ function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
 }
 
 let phones = 0;
-async function world(rules: AgencyAutomationRule[] = [rule()], account?: { tenant_id: string; account_id: string }) {
+async function world(
+  rules: AgencyAutomationRule[] = [rule()], account?: { tenant_id: string; account_id: string }, context: Record<string, unknown> = { name: 'Ravi' },
+) {
   phones += 1;
   const campaign = await insertAgencyCampaign({
     status: 'running', name: 'Diwali dues', ...(account ?? {}),
     disposition_catalog: JSON.stringify([{ code: 'will_pay', label: 'Will pay' }]), automation_rules: JSON.stringify(rules),
   });
-  const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198000${String(phones).padStart(5, '0')}`, context: JSON.stringify({ name: 'Ravi' }), ...(account ?? {}) });
+  const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198000${String(phones).padStart(5, '0')}`, context: JSON.stringify(context), ...(account ?? {}) });
   const attempt = await insertAgencyAttempt(campaign.id as string, contact.id as string, { state: 'ended', outcome: 'connected', disposition_code: 'will_pay', ...(account ?? {}) });
   await enqueueRunsForAttempt(attempt.id as string);
   return { tenant_id: campaign.tenant_id as string, account_id: campaign.account_id as string };
@@ -77,7 +84,8 @@ function fake(): Fake {
   return f;
 }
 
-const worker = (f: Fake) => new ActionRunWorker({
+const worker = (f: Fake, automationWaits?: ActionRunWorkerDeps['automationWaits']) => new ActionRunWorker({
+  ...(automationWaits ? { automationWaits } : {}),
   safety: CLEAR, transport: f, resolveApiKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }), isEnabled: async () => true, random: () => 0.5,
 });
 const statusCheck = (f: Fake, o: { now?: () => number; perAccount?: number } = {}) => new ActionRunStatusCheck(
@@ -319,6 +327,50 @@ describe('the send through the port (MV68–MV70, MV76)', () => {
     expect(sent.next_check_at!.getTime() - sent.sent_at!.getTime()).toBeGreaterThan(14 * 60_000);
     expect(sent.next_check_at!.getTime() - sent.sent_at!.getTime()).toBeLessThan(16 * 60_000);
     expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+  });
+
+  it('only what is needed leaves: exactly the names a rule maps, and with leave_out the ids alone, an empty name left out (MV165)', async () => {
+    const variables = {
+      who: { source: 'contact_field', field: 'name' }, email: { source: 'contact_field', field: 'email' }, promise: { source: 'fact', fact: 'promise_date' },
+    } as const;
+    await world([
+      rule({ id: 'needed', action: { kind: 'run_automation', automation_id: 'auto_1', variables, missing_values: 'leave_out' } }),
+      // A rule saved before `missing_values` and `frequency`, as it is stored: a name with no value skips it.
+      rule({ id: 'saved_before', action: { kind: 'run_automation', automation_id: 'auto_1', variables } }),
+      rule({ id: 'saved_before_full', action: { kind: 'run_automation', automation_id: 'auto_1', variables: { who: variables.who } } }),
+    ]);
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ sent: 2 });
+    const byRule = async (ruleId: string) => {
+      const { rows } = await q('SELECT id::text FROM agency_action_runs WHERE rule_id = $1', [ruleId]);
+      return (await actionRunRepository.findById(rows[0]!.id as string))!;
+    };
+    const run = await byRule('needed');
+    const ids = { campaign_id: run.campaign_id, attempt_id: run.attempt_id, contact_id: expect.any(String), trigger: 'call.dispositioned' };
+    const requests = f.calls.flatMap((c) => (c.method === 'runAutomation' ? [c.automationRequest!] : []));
+    const needed = requests.find((r) => r.idempotencyKey === `run_${run.id}`)!;
+    // `toStrictEqual`: nothing beside these leaves, not even a name with no value.
+    expect(needed).toStrictEqual({ idempotencyKey: `run_${run.id}`, automationId: 'auto_1', eventName: 'call.dispositioned', variables: { who: 'Ravi' }, data: ids });
+    const before = requests.find((r) => r !== needed)!;
+    expect(before.variables).toStrictEqual({ who: 'Ravi' });
+    expect(before.data).toStrictEqual({ ...ids, campaign_name: 'Diwali dues', outcome: 'connected', disposition_code: 'will_pay' });
+    expect(await byRule('saved_before')).toMatchObject({ status: 'skipped', reason: 'variable_unavailable', detail: "variable 'email' has no value for this call" });
+    // Neither says how often, so neither keeps a turn: every call runs it, as it did.
+    expect((await q('SELECT count(*)::int AS n FROM agency_automation_turns')).rows).toEqual([{ n: 0 }]);
+  });
+
+  it('no detail leaves blank with leave_out: an empty cell, a spaces-only cell, a missing column and a call with no promise (MV165)', async () => {
+    const column = (field: string) => ({ source: 'contact_field' as const, field });
+    const variables = {
+      customer_name: column('name'), customer_email: column('email'), city: column('city'), branch: column('branch'),
+      promise_amount: { source: 'fact' as const, fact: 'promise_amount' as const }, promise_date: { source: 'fact' as const, fact: 'promise_date' as const },
+      call_notes: { source: 'fact' as const, fact: 'notes' as const }, outcome: { source: 'fact' as const, fact: 'outcome' as const },
+    };
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables, missing_values: 'leave_out' } })], undefined, { name: 'Ravi', email: '', city: '   ' });
+    const f = fake();
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    const [request] = f.calls.flatMap((c) => (c.method === 'runAutomation' ? [c.automationRequest!] : []));
+    expect(request!.variables).toStrictEqual({ customer_name: 'Ravi', outcome: 'connected' });
   });
 
   it('a run_automation start that timed out is tried again under the same key, and MagickVoice replays it into one run (MV81, MV96)', async () => {
@@ -566,5 +618,162 @@ describe('the status check (MV70–MV74)', () => {
     const small = await actionRunRepository.claimStatusChecks(3, 1, 120_000);
     expect(small.filter((r) => r.tenant_id === busy.t)).toHaveLength(1);
     expect(small.filter((r) => r.tenant_id !== busy.t)).toHaveLength(2);
+  });
+});
+
+describe('following a started automation (MV169, MV170)', () => {
+  const DAY = 86_400_000;
+  async function startedRun(f: Fake) {
+    f.setAutomations(KEY, [fakeDescribedAutomation({ id: 'auto_1' })]);
+    await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+    expect(await worker(f).tick()).toMatchObject({ sent: 1 });
+    return only();
+  }
+
+  it('an automation nobody has read since the restart: the start is written, its wait learned once, its first look brought to a minute (MV172)', async () => {
+    const f = fake();
+    f.setAutomations(KEY, [fakeDescribedAutomation({ id: 'auto_1' })]);
+    const catalog = new IntegrationCatalog({
+      linkRef: async () => ({ kind: 'ok', keyRef: 'link_1:1' }), openKey: async () => ({ kind: 'key', apiKey: KEY, keyRef: 'link_1:1' }), transport: () => f,
+    });
+    const waits = {
+      known: (tenantId: string, accountId: string, id: string) => catalog.hasWait({ tenantId, accountId }, id),
+      learn: (tenantId: string, accountId: string, id: string) => catalog.learnWait({ tenantId, accountId }, id),
+    };
+    const minutes = (run: { next_check_at: Date | null; sent_at: Date | null }) => (run.next_check_at!.getTime() - run.sent_at!.getTime()) / 60_000;
+    const reads = () => f.calls.filter((c) => c.method === 'getAutomation').length;
+    for (const expected of [1, 1]) {
+      await truncateAll();
+      await world([rule({ action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} } })]);
+      expect(await worker(f, waits).tick()).toMatchObject({ sent: 1 });
+      await vi.waitFor(async () => expect(minutes(await only())).toBeLessThan(2));
+      expect(minutes(await only())).toBeGreaterThan(0.9);
+      expect(reads()).toBe(expected);
+    }
+    await checkDue();
+    const run = await only();
+    f.reportSteps(run.external_id!, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], new Date(Date.now() + 5 * DAY).toISOString());
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, unchanged: 1 });
+    expect(await lineOf(await only())).toMatch(/^WhatsApp sent\. Waiting until /);
+  });
+
+  it('a first look is brought forward only while it is still to come and later than asked (MV172)', async () => {
+    const f = fake();
+    const run = await startedRun(f);
+    const soon = new Date(Date.now() + 60_000);
+    const bring = async (change: string) => {
+      await q(`UPDATE agency_action_runs SET status = 'sent', checks = 0, waiting_until = NULL, next_check_at = now() + interval '15 minutes'`);
+      await q(`UPDATE agency_action_runs SET ${change}`);
+      const before = (await only()).next_check_at;
+      const moved = await actionRunRepository.bringFirstLookForward(run.id, soon);
+      expect((await only()).next_check_at).toEqual(moved ? soon : before);
+      return moved;
+    };
+    expect(await bring('checks = 0')).toBe(true);
+    for (const change of [
+      'checks = 1', `status = 'delivered'`, 'next_check_at = NULL', `next_check_at = now() + interval '5 seconds'`, `waiting_until = now() + interval '1 day'`,
+    ]) expect(await bring(change), change).toBe(false);
+  });
+
+  it('a five-day wait: followed past 48 hours to its end, its steps kept, then one look after it finished finds the refused message', async () => {
+    const f = fake();
+    const run = await startedRun(f);
+    expect(run).toMatchObject({ status: 'sent', steps: [{ index: 0, status: 'pending' }, { index: 2, status: 'pending' }], waiting_until: null, wait_looks: 0 });
+    const until = new Date(Date.now() + 5 * DAY);
+    f.reportSteps(run.external_id!, [{ index: 0, status: 'sent' }, { index: 2, status: 'waiting' }], until.toISOString());
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, unchanged: 1 });
+    const waiting = await only();
+    expect(waiting).toMatchObject({ status: 'sent', waiting_until: until, wait_looks: 1, steps: [{ status: 'sent' }, { status: 'waiting' }] });
+    expect(waiting.next_check_at!.getTime()).toBe(until.getTime() + 60_000);
+
+    // A look that could not be answered forgets nothing it said.
+    f.failNext('timeout', 'getAutomationRun');
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ error: 1 });
+    expect(await only()).toMatchObject({ waiting_until: until, wait_looks: 2, steps: [{ status: 'sent' }, { status: 'waiting' }] });
+
+    // Past the 48-hour ceiling, its wait over: asked, not stopped.
+    f.finishRun(run.external_id!, 'succeeded');
+    await checkDue();
+    const then = until.getTime() + 60_000;
+    expect(await statusCheck(f, { now: () => then }).tick()).toMatchObject({ claimed: 1, moved: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', waiting_until: null, steps: [{ status: 'sent' }, { status: 'sent' }] });
+
+    // The one later look, as its finish event asks for one: the email's provider refused it.
+    await q(`UPDATE agency_action_runs SET next_check_at = now() - interval '1 second'`);
+    const before = await only();
+    f.reportSteps(run.external_id!, [{ index: 2, status: 'failed', error_code: 'delivery_failed' }]);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
+    const after = await only();
+    expect(after).toMatchObject({ status: 'delivered', next_check_at: null, reason: null, steps: [{ status: 'sent' }, { status: 'failed', error_code: 'delivery_failed' }] });
+    expect(after.finished_at).toEqual(before.finished_at);
+    expect(after.delivered_at).toEqual(before.delivered_at);
+    expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+  });
+
+  /** The run log's line, read as the console reads it. */
+  async function lineOf(run: Awaited<ReturnType<typeof only>>) {
+    const page = await actionRunLogRepository.listForCampaign({
+      tenantId: run.tenant_id, accountId: run.account_id, campaignId: run.campaign_id, filters: {}, limit: 10,
+    });
+    return toAutomationRunRow(page.rows[0]!).automation!.line;
+  }
+  /** The finished event as the receiver and the sweep apply it: MagickVoice's one snapshot, never sent again. */
+  async function finishByEvent(f: Fake, run: Awaited<ReturnType<typeof only>>) {
+    const event = f.finishRun(run.external_id!, 'succeeded')!;
+    const link = { id: randomUUID(), tenant_id: run.tenant_id, account_id: run.account_id, external_account_id: event.account_id };
+    expect(await applyLinkEvent(link, event, { ...defaultLinkEventDeps(), claimEvent: async () => true, setEventResult: async () => {} })).toBe('applied');
+  }
+
+  it.each([['at once', false], ['after a five-day wait step, past every ceiling a run without a wait has', true]] as const)(
+    'a message refused after the finished event is found by the one later look, and the line says so (%s)', async (_label, waited) => {
+      const f = fake();
+      const run = await startedRun(f);
+      if (waited) {
+        // As the days leave it: started five days ago, its wait followed and just over.
+        await q(`UPDATE agency_action_runs SET sent_at = now() - interval '5 days', checks = 4, wait_looks = 1, waiting_until = now() - interval '1 minute' WHERE id = $1`, [run.id]);
+      }
+      f.reportSteps(run.external_id!, [{ index: 0, status: 'sent' }, { index: 2, status: 'pending' }]);
+      await finishByEvent(f, run);
+      const finished = await only();
+      expect(finished).toMatchObject({ status: 'delivered', waiting_until: null });
+      expect(await lineOf(finished)).toBe('WhatsApp and email sent.');
+      const minutes = (finished.next_check_at!.getTime() - finished.finished_at!.getTime()) / 60_000;
+      expect(minutes).toBeGreaterThan(14);
+      expect(minutes).toBeLessThan(16);
+
+      // Refused within seconds: `delivery_failed` first, its own reason by the time of the look.
+      f.reportSteps(run.external_id!, [{ index: 0, status: 'failed', error_code: 'delivery_failed' }]);
+      expect(await statusCheck(f).tick()).toMatchObject({ claimed: 0 });
+      f.reportSteps(run.external_id!, [{ index: 0, status: 'failed', error_code: 'connection_inactive' }]);
+      await checkDue();
+      expect(await statusCheck(f).tick()).toMatchObject({ claimed: 1, stopped: 1 });
+      const after = await only();
+      expect(await lineOf(after)).toBe('1 of 2 sent. WhatsApp not sent: Sales phone is logged out.');
+      expect(after).toMatchObject({ status: 'delivered', next_check_at: null, finished_at: finished.finished_at });
+    });
+
+  it('a look that raced the finish\'s event cannot take the run back to started', async () => {
+    const f = fake();
+    const run = await startedRun(f);
+    await checkDue();
+    const [claimed] = await actionRunRepository.claimStatusChecks(10, 10, 120_000);
+    await q(`UPDATE agency_action_runs SET status = 'delivered', next_check_at = now() + interval '15 minutes' WHERE id = $1`, [run.id]);
+    const look = { reason: null, detail: null, nextCheckAt: new Date(), requestId: null, progress: { steps: null, waitingUntil: null, waitLooks: 0 } };
+    expect(await actionRunRepository.recordAutomationRunCheck(run.id, claimed!.checks, { ...look, status: 'sent' })).toBe(false);
+    expect(await actionRunRepository.recordAutomationRunCheck(run.id, claimed!.checks, { ...look, nextCheckAt: null, status: 'failed' })).toBe(false);
+    expect(await only()).toMatchObject({ status: 'delivered', steps: [{ status: 'pending' }, { status: 'pending' }] });
+  });
+
+  it('an older MagickVoice reports no steps, no wait, the thinned schedule, no later look', async () => {
+    const f = fake();
+    f.answerAsOlder();
+    const run = await startedRun(f);
+    expect(run).toMatchObject({ status: 'sent', steps: null, waiting_until: null });
+    f.finishRun(run.external_id!, 'succeeded');
+    await checkDue();
+    expect(await statusCheck(f).tick()).toMatchObject({ moved: 1 });
+    expect(await only()).toMatchObject({ status: 'delivered', steps: null, next_check_at: null });
   });
 });
