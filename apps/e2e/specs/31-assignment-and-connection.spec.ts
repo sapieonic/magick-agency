@@ -73,6 +73,15 @@ test('every call must belong to a campaign: the soft phone asks which, and an ag
   await page.getByTestId('dial-number').fill(phone);
   await expect(page.getByTestId('dial-call')).toBeDisabled();
   await page.getByTestId('log-to-select').selectOption({ label: 'Renewals' });
+  // The server holds to it whatever the page sends: this dial has its campaign taken out on the way.
+  await page.route((url) => url.pathname.endsWith('/softphone/calls'), async (route) => {
+    const { campaign_id: _campaign, ...untagged } = route.request().postDataJSON() as Record<string, unknown>;
+    await route.continue({ postData: JSON.stringify(untagged) });
+  }, { times: 1 });
+  const refused = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/softphone/calls'));
+  await page.getByTestId('dial-call').click();
+  expect(await (await refused).json()).toMatchObject({ code: 'campaign_required' });
+  expect(await sim.calls(phone)).toHaveLength(0);
   await page.getByTestId('dial-call').click();
   await expect.poll(async () => (await sim.calls(phone)).length, { timeout: 20_000 }).toBe(1);
 

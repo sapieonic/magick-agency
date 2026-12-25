@@ -142,7 +142,7 @@ test('signed out everywhere, then removed: the member’s session stops working'
   await expect.poll(() => second.statusOf('/proxy/agency/my-campaigns'), { timeout: 15_000 }).toBeGreaterThanOrEqual(401);
 });
 
-test('the last owner stays, and nobody removes themselves or someone above them', async ({ world, supervisorApi }) => {
+test('the owner stays: nobody removes themselves or someone above them', async ({ world, supervisorApi }) => {
   const owner = await ConsoleApi.as(world, world.owner);
   const admin = await ConsoleApi.as(world, await addMember(world, 'tenant_admin', 'Admin'));
   expect((await owner.raw('DELETE', `/users/${owner.userId}/membership`)).status).toBe(400);
