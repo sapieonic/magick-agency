@@ -1,0 +1,8 @@
+{
+  // How tsx compiles the server the stack runs from source. The in-process report renderer's
+  // templates are JSX, which tsx turns into the classic `React.createElement` unless the tsconfig
+  // it reads covers them: `apps/server/tsconfig.json` does not.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "jsx": "react-jsx", "types": ["node"] },
+  "include": ["../server/src", "../report-renderer/src", "../../packages/*/src"]
+}
