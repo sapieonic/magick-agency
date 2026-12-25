@@ -186,7 +186,8 @@ export class Simulator {
     if (path.startsWith('/s3/') || path === '/s3') return this.s3.handle(method, url, raw, req.headers, res);
     if (path === '/mailjet/v3.1/send') return this.mail.handleSend(raw.toString('utf8'), res);
     if (path.startsWith('/recordings/')) {
-      const wav = recordingWav();
+      // Longer than any call a spec makes: one shorter than its call is taken as cut off and not transcribed.
+      const wav = recordingWav(45);
       res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(wav.length) });
       res.end(method === 'HEAD' ? undefined : wav);
       return;

@@ -213,6 +213,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',
     FF_AGENCY_SOFTPHONE: 'true',
+    // The tick mails finished reports, every minute by default.
+    AGENCY_REPORTS_TICK_INTERVAL_MS: '2000',
     FF_AGENCY_REPORTS: 'true',
     FF_AGENCY_INBOUND: 'true',
     FF_AGENCY_LIVE_LISTEN: 'true',
