@@ -324,7 +324,7 @@ and without them each upload is refused as "could not be read as audio", which f
 | `45-customer-history` | a history filtered, exported and erased; erasing waits for the call in progress; a number that is none, one never called, whose search it is |
 | `46-reports-performance` | Team performance, Compare agents, Analytics and Insights agree on what the agents did; what the reports refuse |
 | `47-report-exports` | the account report as PDF and workbook, mailed and downloaded; an agent review and a campaign report; a scheduled report made, run, paused and deleted; what is refused, and to whom |
-| `48-coaching` | a call read for talking style, shown on its page and in Coaching, and a plan; analysis off |
+| `48-coaching` | a call read for talking style, shown on its page and in Coaching, and a plan (before 8 AM India time the day's readings are not open, TS25: the call is then checked as over the limit); analysis off |
 | `49-flags-off` | each supervisor feature on, then off: its entry, its page and its API; live listening, automations and the dialler off |
 | `50-vendor-failures` | mail, storage, the identity provider and MagickVoice down: what is said, what is kept, and working again after |
 | `51-settings` | the theme; the report-ready mail off for one person; calls settings; a call summary setup; who sees Phone numbers |
@@ -336,6 +336,8 @@ and without them each upload is refused as "could not be read as audio", which f
 - the answering-machine check (no carrier declares it yet), and the predictive brake's day and
   burst rules (each needs 50 calls answered in the day first: the floor harness drives them with a
   clock of its own, docs/predictive.md §11);
+- a full coaching verdict (40 calls of 30 s an agent), a roster over the size limit, and production
+  nginx's security headers (the stack's edge is its own);
 - predictive dialling on Twilio, and inbound calls on VoiceLink (it has none);
 - what only time brings: a retention sweep deleting old rows, a scheduled report's own day, a
   summary retried after a vendor's rate limit, the automations' events sweep;
