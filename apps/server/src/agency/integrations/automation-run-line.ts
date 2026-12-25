@@ -20,7 +20,7 @@ export type StoredRunStep = Pick<
 >;
 
 /** The most steps kept of one run. */
-const STEPS_KEPT = 50;
+export const STEPS_KEPT = 50;
 
 /** The reported steps as they are kept, field by field, or null when MagickVoice reported none. */
 export function storedSteps(steps: readonly IntegrationAutomationRunStep[] | null | undefined): StoredRunStep[] | null {

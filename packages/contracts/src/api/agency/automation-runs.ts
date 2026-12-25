@@ -1,9 +1,10 @@
-import type {
-  AgencyActionRunStatus,
-  AgencyAutomationActionKind,
-  AgencyAutomationCallType,
-  AgencyAutomationPauseReason,
-  AgencyAutomationTriggerKind,
+import {
+  AGENCY_ACTION_RUN_STATUSES,
+  type AgencyActionRunStatus,
+  type AgencyAutomationActionKind,
+  type AgencyAutomationCallType,
+  type AgencyAutomationPauseReason,
+  type AgencyAutomationTriggerKind,
 } from '../../agency/automation-rules';
 import type { AgencyKeysetPage } from '../../agency/spine';
 import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, INTEGRATION_VALIDATION_REASONS } from './integrations';
@@ -16,7 +17,7 @@ import { MAGICKVOICE_API_ERROR_CODES, MAGICKVOICE_CLIENT_ERROR_CODES, INTEGRATIO
  *
  * The campaign Call log's floor and scope (`agency.supervise`, the account scope, the dialer's
  * flag; another tenant's or account's campaign is a 404), whatever `agency_automations_enabled`
- * says (MV57). The query: `status` (one or more of `AGENCY_ACTION_RUN_STATUSES`, repeated or
+ * says (MV57). The query: `status` (one or more of {@link AGENCY_AUTOMATION_RUN_STATUS_FILTERS}, repeated or
  * comma-separated), `rule_id`, `from` and `to` (inclusive, on when the run was written), `attempt_id`
  * (one call's runs: what the call's own page reads, MV61), `cursor`, `limit`. An unknown key or
  * value is a 400.
@@ -169,6 +170,30 @@ export interface AgencyAutomationRunWhatsapp {
   connection_id: string | null;
 }
 
+/**
+ * What a started automation came to for the customer (MV184), beside the run's own `status`, which says
+ * how far the run got. Derived on read from the steps its `line` is written from; never stored.
+ *
+ *  - `sent`: a message was sent, and none failed.
+ *  - `partly_sent`: a message was sent and another failed, or the automation broke or was cancelled
+ *    before every message was reached.
+ *  - `not_sent`: it finished and no message reached the customer: each failed, or every step was skipped.
+ *  - `waiting`: it is at a wait (`waiting_until`).
+ *  - `failed`: the run failed (its `status`) and no message was sent.
+ */
+export const AGENCY_AUTOMATION_RUN_RESULTS = ['sent', 'partly_sent', 'not_sent', 'waiting', 'failed'] as const;
+export type AgencyAutomationRunResult = (typeof AGENCY_AUTOMATION_RUN_RESULTS)[number];
+
+/**
+ * What the `status` query takes (MV184): a run's own status, or a result its status does not show. Every
+ * run is listed under exactly one: a run whose result is `partly_sent`, `not_sent` or `waiting` under
+ * that alone, every other under its status.
+ */
+export const AGENCY_AUTOMATION_RUN_STATUS_FILTERS = [
+  ...AGENCY_ACTION_RUN_STATUSES, 'partly_sent', 'not_sent', 'waiting',
+] as const satisfies ReadonlyArray<AgencyActionRunStatus | AgencyAutomationRunResult>;
+export type AgencyAutomationRunStatusFilter = (typeof AGENCY_AUTOMATION_RUN_STATUS_FILTERS)[number];
+
 /** The MagickVoice automation a `run_automation` run starts. */
 export interface AgencyAutomationRunAutomation {
   automation_id: string | null;
@@ -186,6 +211,12 @@ export interface AgencyAutomationRunAutomation {
    * has not started, and when its `reason` says all there is. Absent from an older server.
    */
   line?: string | null;
+  /**
+   * What it came to for the customer (MV184). Null when MagickVoice did not say, the automation has no
+   * message, or the run is still going or was cancelled before any message: `status` says it then. Absent
+   * from an older server.
+   */
+  result?: AgencyAutomationRunResult | null;
   /** ISO-8601: when the automation's present wait ends, while it is at one; else null (MV170). */
   waiting_until?: string | null;
 }

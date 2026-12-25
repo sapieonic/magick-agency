@@ -10,6 +10,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
 
 const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
+const { NEVER_SENT_STEP_CODES } = await import('../../../src/db/repositories/agency/automation-steps-sql.js');
 const { dncRepository } = await import('../../../src/dnc/dnc.repository.js');
 type AgencyAutomationRule = import('@magick-agency/contracts/agency').AgencyAutomationRule;
 type Frequency = AgencyAutomationRule['frequency'];
@@ -191,6 +192,9 @@ describe('once per contact', () => {
 });
 
 describe('a turn given back (MV163)', () => {
+  const step = (status: string, error_code: string | null = null, kind = 'send') => ({ index: 0, kind, channel: kind === 'send' ? 'email' : null, status, error_code });
+  const finishedWith = (steps: unknown[] | null, status = 'delivered') =>
+    `${acceptedAs(status)}, steps = ${steps === null ? 'NULL' : `'${JSON.stringify(steps)}'::jsonb`}`;
   const next = async (set: string) => {
     const w = await world([rule({ mode: 'once_per_contact' })]);
     const first = await w.call();
@@ -222,6 +226,61 @@ describe('a turn given back (MV163)', () => {
     ['cancelled with its start unclear', `status = 'cancelled', reason = 'campaign_stopped', send_unclear = true, finished_at = now()`],
   ])('%s: the turn is used', async (_name, set) => {
     expect(await next(set)).toMatchObject(SKIPPED);
+  });
+
+  it.each<readonly [string, string]>([
+    ...NEVER_SENT_STEP_CODES.map((code) => [`its one message not sent, ${code}`, finishedWith([step('failed', code)])] as const),
+    ['two messages, neither sent', finishedWith([step('failed', 'recipient_missing'), step('failed', 'connection_inactive')])],
+    ['one not sent, the other branch not taken', finishedWith([step('failed', 'unfilled_blank'), step('skipped')])],
+    ['no step applied', finishedWith([step('skipped'), step('skipped', null, 'webhook')])],
+    ['the automation broke with nothing sent', `${finishedWith([step('skipped')], 'failed')}, reason = 'automation_failed'`],
+    ['cancelled while it waited, nothing sent', `${finishedWith([step('failed', 'recipient_missing'), step('skipped')], 'cancelled')}, reason = 'automation_cancelled'`],
+  ])('finished in MagickVoice, %s: the next call runs it', async (_name, set) => {
+    expect(await next(set)).toMatchObject({ status: 'pending' });
+  });
+
+  it.each([
+    ['its message sent', finishedWith([step('sent')])],
+    ['one of two sent', finishedWith([step('failed', 'recipient_missing'), step('sent')])],
+    ['handed over, reported undelivered later', finishedWith([step('failed', 'delivery_failed')])],
+    ['not sent for a reason nobody can name', finishedWith([step('failed', 'step_failed')])],
+    ['a code this build does not know', finishedWith([step('failed', 'a_new_code')])],
+    ['failed with no code', finishedWith([step('failed')])],
+    ['a web address called, no message sent', finishedWith([step('failed', 'recipient_missing'), step('sent', null, 'webhook')])],
+    ['a web address that may have been reached', finishedWith([step('failed', 'recipient_missing', 'webhook')])],
+    ['a message still to come', finishedWith([step('failed', 'recipient_missing'), step('pending')])],
+    ['a message at a wait', finishedWith([step('failed', 'recipient_missing'), step('waiting')])],
+    ['a status this build does not know', finishedWith([step('queued')])],
+    ['no step said', finishedWith([])],
+    ['a list that was cut', finishedWith(Array.from({ length: 50 }, () => step('skipped')))],
+    ['not finished yet, its first message not sent', `${ACCEPTED}, steps = '${JSON.stringify([step('failed', 'recipient_missing')])}'::jsonb`],
+    ['its start unclear', `${finishedWith([step('skipped')])}, send_unclear = true`],
+  ])('finished in MagickVoice, %s: the turn is used', async (_name, set) => {
+    expect(await next(set)).toMatchObject(SKIPPED);
+  });
+
+  it('calls ending together after a run that sent nothing: exactly one runs, every time', async () => {
+    const w = await world([rule({ mode: 'once_per_contact' })]);
+    let holder = await w.call();
+    await enqueueRunsForAttempt(holder);
+    for (let round = 0; round < 10; round++) {
+      await settle((await runOf(holder)).id, finishedWith([step('failed', 'recipient_missing')]));
+      const calls = [await w.call(), await w.call(), await w.call(), await w.call()];
+      const clients = await Promise.all(calls.map(() => getTestPool().connect()));
+      try {
+        await Promise.all(calls.map(async (call, i) => {
+          await clients[i]!.query('BEGIN');
+          await enqueueRunsForAttempt(call, { client: clients[i]! });
+          await clients[i]!.query('COMMIT');
+        }));
+      } finally {
+        clients.forEach((c) => c.release());
+      }
+      const runs = await Promise.all(calls.map(async (call) => ({ call, ...(await runOf(call)) })));
+      expect(runs.map((r) => r.status).sort(), `round ${round}`).toEqual(['pending', 'skipped', 'skipped', 'skipped']);
+      holder = runs.find((r) => r.status === 'pending')!.call;
+      expect(await turns()).toEqual([expect.objectContaining({ run_id: (await runOf(holder)).id })]);
+    }
   });
 
   it('a call the checks skip as it ends asks for no turn: the next call runs it', async () => {

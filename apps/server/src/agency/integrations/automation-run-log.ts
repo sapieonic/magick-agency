@@ -9,15 +9,15 @@
  *    so a column added to the read cannot reach the console by being forgotten here (MV59).
  */
 import {
-  AGENCY_ACTION_RUN_STATUSES,
   AGENCY_AUTOMATION_LIMITS,
   AGENCY_AUTOMATION_PAUSE_REASONS,
-  type AgencyActionRunStatus,
   type AgencyAutomationPauseReason,
 } from '@magick-agency/contracts/agency';
 import {
   AGENCY_ACTION_RUN_DETAIL_MAX,
   AGENCY_ACTION_RUN_DETAIL_REASONS,
+  AGENCY_AUTOMATION_RUN_STATUS_FILTERS,
+  type AgencyAutomationRunStatusFilter,
   type AgencyAutomationRunRow,
 } from '@magick-agency/contracts/api/agency/automation-runs';
 import type { ActionRunLogFilters, ActionRunLogRow } from '../../db/repositories/agency.repository.js';
@@ -35,7 +35,7 @@ export function parseAutomationRunsQuery(
   query: Record<string, unknown>,
 ): { ok: true; filters: ActionRunLogFilters } | { ok: false; issues: FilterIssue[] } {
   const issues: FilterIssue[] = [];
-  const statuses = validateEnum<AgencyActionRunStatus>('status', multiParam(query['status']), AGENCY_ACTION_RUN_STATUSES, issues);
+  const statuses = validateEnum<AgencyAutomationRunStatusFilter>('status', multiParam(query['status']), AGENCY_AUTOMATION_RUN_STATUS_FILTERS, issues);
   const ruleId = singleParam(query['rule_id']);
   // A rule id as the rules allow one (MV20), the rules' own pattern.
   if (ruleId !== undefined && !AUTOMATION_RULE_ID_RE.test(ruleId)) {
@@ -97,7 +97,7 @@ function automationOf(row: ActionRunLogRow, now: Date): NonNullable<AgencyAutoma
     timezone: automationZone(row.contact_timezone, row.campaign_timezone), aboutCall: row.attempt_id !== null,
   };
   return {
-    automation_id: row.automation_id, automation_name: plainName(row.automation_name),
+    automation_id: row.automation_id, automation_name: plainName(row.automation_name), result: row.automation_result,
     line: automationRunLine(facts, now), waiting_until: iso(openWait(facts, now)),
   };
 }

@@ -14,6 +14,7 @@ vi.mock('@magick-agency/observability', async (importOriginal) => ({
   },
 }));
 
+const { AGENCY_AUTO_DISPOSITION_OUTCOMES } = await import('@magick-agency/contracts/agency');
 const { insertAgencyCampaign, insertAgencyContact, insertAgencyAttempt } = await import('./agency-factories.js');
 const { enqueueRunsForAttempt } = await import('../../../src/agency/integrations/action-run-enqueue.js');
 const { ActionRunWorker } = await import('../../../src/agency/integrations/action-run-worker.js');
@@ -174,11 +175,15 @@ describe('what gives the turn back, through the real worker and the finished eve
     expect(await nextStarts(f, w)).toBe(1);
   });
 
-  it.each([['conditions_not_met', 1], ['event_not_accepted', 1], ['cancelled_by_user', 0]] as const)('MagickVoice cancelled it, %s: %i more start', async (code, more) => {
+  // Cancelled by a person before any step: nothing was sent, so the turn is given back (MV163); after a message went, it is not.
+  it.each([
+    ['conditions_not_met', 'nothing sent', 1], ['event_not_accepted', 'nothing sent', 1], ['cancelled_by_user', 'nothing sent', 1], ['cancelled_by_user', 'a message sent', 0],
+  ] as const)('MagickVoice cancelled it, %s, %s: %i more start', async (code, before, more) => {
     const f = fake();
     const w = await world([rule({ frequency: ONCE })]);
     await w.call();
     await tick(f);
+    if (before === 'a message sent') f.reportSteps((await last()).external_id, [{ index: 0, status: 'sent' }]);
     await finish(f, 'cancelled', { code, message: 'x' });
     expect(await nextStarts(f, w)).toBe(more);
   });
@@ -196,6 +201,43 @@ describe('what gives the turn back, through the real worker and the finished eve
     expect(await turns()).toEqual([]);
     await w.call();
     expect(await last()).toMatchObject({ status: 'pending' });
+  });
+});
+
+describe('a run that finished with nothing sent (MV163)', () => {
+  it('no email address: the log says so, and the next call, with one, sends it', async () => {
+    const f = fake();
+    const w = await world([rule({ frequency: ONCE })]);
+    await w.call();
+    await tick(f);
+    f.reportSteps((await last()).external_id, [{ index: 0, status: 'failed', error_code: 'connection_inactive' }, { index: 2, status: 'failed', error_code: 'recipient_missing' }]);
+    await finish(f, 'succeeded');
+    expect((await wire()).automation).toMatchObject({ result: 'not_sent', line: expect.stringContaining('Email not sent: no email address for this contact.') });
+    await w.call();
+    await tick(f);
+    expect(starts(f)).toHaveLength(2);
+    await finish(f, 'succeeded');
+    expect((await wire()).automation!.result).toBe('sent');
+    // That one sent: the turn is used.
+    await w.call();
+    expect(await last()).toMatchObject({ status: 'skipped', reason: 'already_ran_for_contact' });
+  });
+});
+
+describe('only when somebody spoke to the customer: what a new rule starts with (MV175)', () => {
+  const SPOKE = [{ fact: 'outcome_code', op: 'in', value: ['will_pay'] }, { fact: 'talk_seconds', op: 'gte', value: 1 }] as AgencyAutomationRule['conditions'];
+
+  it('an unanswered call given that outcome automatically does not run it, whatever its stored seconds; nor does unknown talk time; a conversation does', async () => {
+    const w = await world([rule({ conditions: SPOKE, frequency: ONCE })]);
+    for (const outcome of AGENCY_AUTO_DISPOSITION_OUTCOMES) {
+      await w.call({ outcome, disposition_code: null, auto_disposition_code: 'will_pay', talk_seconds: 12 });
+      expect(await runs(), outcome).toEqual([]);
+    }
+    await w.call({ talk_seconds: null });
+    await w.call({ disposition_code: 'no_disposition', talk_seconds: 40 });
+    expect(await runs()).toEqual([]);
+    await w.call({ talk_seconds: 40 });
+    expect(await runs()).toHaveLength(1);
   });
 });
 

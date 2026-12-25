@@ -66,11 +66,20 @@ describe('the run log\'s purge and the turns (MV163)', () => {
   it.each([
     ['failed before MagickVoice accepted it', { status: 'failed', reason: 'validation_failed' }],
     ['did nothing in MagickVoice', { status: 'cancelled', reason: 'automation_conditions_not_met', sent_at: new Date(), external_id: 'arun_1' }],
+    ['finished with nothing sent', { status: 'delivered', sent_at: new Date(), external_id: 'arun_1', steps: '[{"kind":"send","status":"failed","error_code":"recipient_missing"}]' }],
   ])('a run that %s takes its turn with it: the next call runs', async (_name, run) => {
     const w = await held(100, run);
     expect((await runRetentionPurge()).action_runs_deleted).toBe(1);
     expect(await usedAt()).toEqual([]);
     expect(await w.takes(null)).toBe(true);
+  });
+
+  it('a run that sent something, or said nothing of its steps, keeps its turn', async () => {
+    for (const steps of ['[{"kind":"send","status":"sent","error_code":null}]', '[]', null]) {
+      const w = await held(100, { status: 'delivered', sent_at: new Date(Date.now() - 100 * 86_400_000), external_id: 'arun_1', steps });
+      await runRetentionPurge();
+      expect(await w.takes(null), String(steps)).toBe(false);
+    }
   });
 
   it('a run whose start was unclear keeps its turn', async () => {

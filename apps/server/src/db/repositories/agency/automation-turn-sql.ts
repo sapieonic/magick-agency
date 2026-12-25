@@ -5,6 +5,7 @@
  * log's purge (`maintenance/retention-purge.ts`) share one definition of a turn given back.
  */
 import type { PoolClient } from 'pg';
+import { automationDidNothingSql } from './automation-steps-sql.js';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
@@ -13,14 +14,16 @@ type Queryable = Pick<PoolClient, 'query'>;
  * no write that ends a run has to remember it. Given back:
  *  - it ended here before MagickVoice accepted it: skipped, cancelled, or failed;
  *  - MagickVoice took it and the automation chose to do nothing: its conditions did not match, or
- *    it does not listen for the event.
- * Kept: a run MagickVoice accepted, whatever it did then, and a run whose last start is unclear
- * (`send_unclear`), which may have reached the customer.
+ *    it does not listen for the event;
+ *  - it finished there and certainly did nothing for the customer ({@link automationDidNothingSql}).
+ * Kept: any other run MagickVoice accepted, and a run whose last start is unclear (`send_unclear`),
+ * which may have reached the customer.
  */
 export const turnGivenBackSql = (alias: string): string =>
   `(NOT ${alias}send_unclear
      AND ((${alias}status IN ('skipped', 'failed', 'cancelled') AND ${alias}sent_at IS NULL AND ${alias}external_id IS NULL)
-          OR (${alias}status = 'cancelled' AND ${alias}reason IN ('automation_conditions_not_met', 'automation_event_not_accepted'))))`;
+          OR (${alias}status = 'cancelled' AND ${alias}reason IN ('automation_conditions_not_met', 'automation_event_not_accepted'))
+          OR ${automationDidNothingSql(alias)}))`;
 
 /**
  * Take the turn for `$6`, or answer no row. One statement: the insert, or, on a turn already there,
