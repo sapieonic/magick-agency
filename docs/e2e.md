@@ -312,8 +312,8 @@ and without them each upload is refused as "could not be read as audio", which f
 | `25-station` | outcomes that need a time, a date or a note; breaks; the wrap-up running out; mute; call again; a reload in the middle of a call; a second device; a blocked microphone; finish work |
 | `26-roster-and-templates` | a list with bad rows, duplicates and Do Not Call numbers; lists that cannot be read; a campaign from the account's default template; what templates refuse, and for whom |
 | `27-soft-phone-and-dnc` | a listed number refused to an agent and called by a supervisor with a note, five times a day; numbers that cannot be dialled; a call saved to a campaign; an entry for one campaign blocks that campaign alone |
-| `28-call-records` | a recorded call played, read, summarised and exported, and refused to an agent; a failed summary tried again, one call and a list's; an account that may not record |
-| `29-listening-and-help` | Need help answered and taken back; a supervisor listens, stops, and the listening history says so; listening ends with the call |
+| `28-call-records` | a recorded call played, read, summarised and exported, and refused to an agent; Export with fields; a failed summary tried again, one call and a list's; an account that may not record |
+| `29-listening-and-help` | Need help answered and taken back; a supervisor's typed message; a supervisor listens, stops, and the listening history says so; listening ends with the call |
 | `30-carriers` | (Plivo and Twilio) a power campaign on the tenant's own account; (VoiceLink, Plivo, Twilio) the carrier refusing dials, and calls going on once it recovers |
 | `31-assignment-and-connection` | each agent given only their own customers, from their own caller ID; every call must belong to a campaign; the station's connection dropped in the middle of a call |
 @@SHARDB@@

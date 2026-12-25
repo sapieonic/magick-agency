@@ -2,6 +2,7 @@
  * What is kept of a call: its recording, its transcript and summary, a summary that failed and is
  * tried again (one call, then all of them), and the campaign's call log exported.
  */
+import { readFile } from 'node:fs/promises';
 import { test, expect, scoped, signIn } from '../src/fixtures/test.js';
 import { ConsoleApi, phoneWithPersona } from '../src/fixtures/console-api.js';
 import { analysisOn } from '../src/fixtures/call-analysis.js';
@@ -48,6 +49,33 @@ test('a recorded call: played, read, summarised, and exported; an agent cannot f
   expect(csv.status).toBe(200);
   expect(csv.text).toContain(`+91${phone}`);
   expect(csv.text).toContain('voicemail');
+});
+
+test('Export with fields: the summary and a question of the account’s own are added to the campaign’s file', async ({ page, world, supervisorApi, newUserPage }) => {
+  const phone = phoneWithPersona('01');
+  await sim.scriptAnalysis({ common: { summary: '=The customer paid.' }, custom: { already_paid: true } });
+  const { id } = await supervisorApi.createCampaign(world, { name: 'Fields', contacts: [{ name: 'Anil Kumar', phone }], agents: [world.agents[0]], fields: await analysisOn(world, supervisorApi) });
+  await signIn(page, world.agents[0]);
+  const station = new Station(page);
+  await station.startWork();
+  await talkAndFile(page, station, 'Anil Kumar', 'break');
+  await expect.poll(async () => (await supervisorApi.raw('GET', `/proxy/agency/campaigns/${id}/attempts.csv?fields=ai_summary`)).text, { timeout: 40_000 }).toContain('The customer paid.');
+
+  const sup = await newUserPage(world.supervisor);
+  await sup.goto(scoped(world, `/agency/campaigns/${id}/attempts`));
+  await sup.getByTestId('call-log-export-more').click();
+  await sup.getByRole('menuitem', { name: /^Export with fields/ }).click();
+  await expect(sup.getByTestId('export-fields-download')).toBeDisabled();
+  await sup.locator('input[data-field="ai_summary"]').check();
+  await sup.locator('input[data-field="dim_already_paid"]').check();
+  const download = sup.waitForEvent('download');
+  await sup.getByTestId('export-fields-download').click();
+  const lines = (await readFile(await (await download).path(), 'utf8')).trim().split(/\r?\n/);
+  const header = lines.findIndex((l) => l.endsWith(',ai_summary,dim_already_paid'));
+  expect(header, lines.join('\n')).toBeGreaterThanOrEqual(0);
+  // What the AI wrote is text in the sheet, never a formula.
+  expect(lines[header + 1]).toMatch(/[^,=]=The customer paid\.[^,]*,true$/);
+  expect(lines[header + 1]).toContain(`+91${phone}`);
 });
 
 test('a summary that could not be made is tried again: one call from its page, the rest from the list', async ({ page, world, supervisorApi, newUserPage }) => {

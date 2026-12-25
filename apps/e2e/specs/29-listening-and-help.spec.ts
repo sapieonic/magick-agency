@@ -28,6 +28,26 @@ test('Need help: the floor shows it, the supervisor says they are coming, and th
 
 });
 
+test('Talk: a typed message reaches the agent in the middle of a call, and answers their Need help', async ({ page, world, supervisorApi, newUserPage }) => {
+  await supervisorApi.createCampaign(world, { name: 'Talk', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], agents: [world.agents[0]] });
+  await signIn(page, world.agents[0]);
+  const station = new Station(page);
+  await station.startWork();
+  await station.expectOnCallWith('Anil Kumar');
+  await page.getByTestId('need-help-button').click();
+  const sup = await newUserPage(world.supervisor);
+  await sup.goto(scoped(world, '/agency/home'));
+  const needs = sup.getByRole('region', { name: /^Needs you now/ });
+  await needs.getByRole('button', { name: /^Talk to / }).click();
+  await expect(sup.getByTestId('message-send')).toBeDisabled();
+  await sup.getByTestId('message-text').fill('Offer the June plan.');
+  await sup.getByTestId('message-send').click();
+  await expect(page.getByTestId('station-banners')).toContainText('Offer the June plan.', { timeout: 15_000 });
+  await expect(page.getByTestId('need-help-button')).toHaveText('Need help');
+  await expect(needs).not.toContainText('pressed Need help', { timeout: 20_000 });
+  await station.expectOnCallWith('Anil Kumar');
+});
+
 test('listening: the supervisor hears the call unannounced, stops, and the history keeps who and when', async ({ page, world, supervisorApi, newUserPage }) => {
   const phone = phoneWithPersona('01');
   await supervisorApi.createCampaign(world, { name: 'Overheard', contacts: [{ name: 'Anil Kumar', phone }], agents: [world.agents[0]] });
