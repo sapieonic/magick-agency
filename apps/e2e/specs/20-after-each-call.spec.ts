@@ -191,6 +191,8 @@ test('a rule from before is saved as it was, beside a new one with a column stil
 
   for (const theme of ['light', 'dark']) {
     await sup.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+    // Buttons fade to the new theme's colours: what they settle on is what is read.
+    await sup.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
     // Every line of the editor stands out from what is behind it (WCAG AA, 4.5 to 1).
     const faint = await editor.evaluate((root) => {
       const rgba = (c: string) => (/rgba?\(([^)]+)\)/.exec(c)?.[1] ?? '0,0,0,0').split(/[ ,/]+/).filter(Boolean).map(Number);
