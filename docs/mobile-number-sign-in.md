@@ -19,7 +19,8 @@ The link is a shortcut. The key is the code: a forwarded link gives nobody a sea
 
 ## 2. Rulings
 
-MN1–MN13 follow the design Manas approved. MN14–MN18 are the build's own, **pending Manas**.
+MN1–MN13 follow the design Manas approved. MN14–MN18 were made during the build; Manas
+approved them on 2026-12-26.
 
 | ID | Topic | Rule |
 |---|---|---|

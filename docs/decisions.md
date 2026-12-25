@@ -1414,5 +1414,5 @@ review's (2026-12-18). AV24 is My calls for agents (2026-12-19, `call-log.md` §
 Agents invited by, and signing in with, a mobile number and a code by SMS. Approved by Manas
 2026-12-22; the full table, MN1–MN18, is in
 [`mobile-number-sign-in.md`](mobile-number-sign-in.md) §2. MN14–MN18 (a number given up, mail, a wrong
-number, the refreshed proof, a former holder of the number) were added while building and are
-**pending Manas**.
+number, the refreshed proof, a former holder of the number) were added while building and
+approved by Manas on 2026-12-26.
