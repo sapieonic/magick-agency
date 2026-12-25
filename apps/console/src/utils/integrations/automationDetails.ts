@@ -183,8 +183,16 @@ export function numberedLines(lines: readonly AgencyAutomationSummaryLine[]): Ar
   return lines.map((line) => ({ ...line, step: isArmLine(line) ? null : (step += 1) }));
 }
 
-/** The messages among `steps` (0-based), as a sentence names them: "the email in step 3". */
-function messagesIn(steps: readonly number[], lines: readonly AgencyAutomationSummaryLine[]): string[] {
+/** What an automation does, as its messages are named from: its lines, and the server's names for its messages. */
+export type SaidSummary = Pick<AgencyAutomationSummary, 'lines' | 'messages'>;
+
+/**
+ * The messages among `steps` (0-based), as a sentence names them: by the server's own names (MV167:
+ * "the email “payment_promise”"), since MagickVoice's builder numbers its steps another way. An older
+ * server sends none: "the email in step 3", by the numbers of the list above.
+ */
+function messagesIn(steps: readonly number[], { lines, messages }: SaidSummary): string[] {
+  if (messages) return steps.flatMap((step) => messages.filter((m) => m.step === step).map((m) => m.name));
   const numbered = numberedLines(lines).filter((l) => l.step !== null);
   return steps.flatMap((step) => {
     const text = numbered[step]?.text ?? '';
@@ -205,22 +213,22 @@ function detailInSentence(input: Pick<AgencyAutomationSummaryInput, 'name' | 'la
 }
 
 /** What does not go while `input` has no value: "the email in step 3 is not sent". */
-function consequence(input: Pick<AgencyAutomationSummaryInput, 'steps'>, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
-  const messages = strict ? messagesIn(input.steps, lines) : [];
+function consequence(input: Pick<AgencyAutomationSummaryInput, 'steps'>, said: SaidSummary, strict: boolean): string {
+  const messages = strict ? messagesIn(input.steps, said) : [];
   return messages.length === 0
     ? 'the automation starts without it'
     : `${joinAnd(messages)} ${messages.length === 1 ? 'is' : 'are'} not sent`;
 }
 
 /** The warning on a detail with no column picked (MV178): it never holds the save. */
-export function missingColumnWarning(input: AgencyAutomationSummaryInput, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
-  return `Choose the column that holds ${detailInSentence(input)}. Until you do, ${consequence(input, lines, strict)}.`;
+export function missingColumnWarning(input: AgencyAutomationSummaryInput, said: SaidSummary, strict: boolean): string {
+  return `Choose the column that holds ${detailInSentence(input)}. Until you do, ${consequence(input, said, strict)}.`;
 }
 
 /** The warning on a detail a rule on `trigger` never has. */
-export function unknownDetailWarning(input: AgencyAutomationSummaryInput, trigger: string, lines: readonly AgencyAutomationSummaryLine[], strict: boolean): string {
+export function unknownDetailWarning(input: AgencyAutomationSummaryInput, trigger: string, said: SaidSummary, strict: boolean): string {
   const when = isCallTrigger(trigger) ? 'when a call is not answered' : 'on a campaign’s own change, which has no customer';
-  return `There is no ‘${input.label}’ ${when}, so ${consequence(input, lines, strict)}.`;
+  return `There is no ‘${input.label}’ ${when}, so ${consequence(input, said, strict)}.`;
 }
 
 /** The details only some buttons ask an agent for, and the buttons that do (PT1, PT2). */
@@ -248,7 +256,7 @@ export function sometimesUnknownNotes(
   inputs: readonly AgencyAutomationSummaryInput[],
   conditions: readonly AgencyAutomationCondition[],
   dispositions: readonly AgencyDispositionEntry[],
-  lines: readonly AgencyAutomationSummaryLine[],
+  said: SaidSummary,
   strict: boolean,
 ): string[] {
   const { buttons, others } = outcomeChoices(dispositions);
@@ -264,7 +272,7 @@ export function sometimesUnknownNotes(
     if (asks.length === covered.length) return [];
     const what = joinAnd(needed.map(detailInSentence));
     const steps = [...new Set(needed.flatMap((i) => i.steps))].sort((a, b) => a - b);
-    const then = consequence({ steps }, lines, strict);
+    const then = consequence({ steps }, said, strict);
     return [asks.length === 0
       ? `None of this rule’s outcomes asks for ${what}, so ${then}.`
       : `Only ${joinAnd(asks.map(({ label }) => `‘${label}’`))} ${asks.length === 1 ? 'asks' : 'ask'} for ${what}. After any other outcome, ${then}.`];

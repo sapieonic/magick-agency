@@ -1,6 +1,5 @@
 import type { AgencyAutomationVariableSource } from '@magick-agency/contracts/agency';
-import type { AgencyAutomationSummaryLine } from '../../../types/integrations';
-import { missingColumnWarning, type DetailRows } from '../../../utils/integrations/automationDetails';
+import { missingColumnWarning, type DetailRows, type SaidSummary } from '../../../utils/integrations/automationDetails';
 import type { useRuleFieldErrors } from './RuleEditorShell';
 import { ColumnField } from './ColumnField';
 import styles from './AutomationRules.module.css';
@@ -11,12 +10,12 @@ import styles from './AutomationRules.module.css';
  * those it fills from the call. A row with no column says what is not sent until one is picked, and
  * holds nothing.
  */
-export function AutomationDetailsEditor({ rows, notes, lines, strict, columns, onPick, index, idBase, fields }: {
+export function AutomationDetailsEditor({ rows, notes, said, strict, columns, onPick, index, idBase, fields }: {
   rows: DetailRows;
   /** What some of the rule's calls never have, a line each (MV183). */
   notes: readonly string[];
   /** "What it does", to say which message a detail is for. */
-  lines: readonly AgencyAutomationSummaryLine[];
+  said: SaidSummary;
   /** A step with an empty detail is not sent (an automation made for Agency). */
   strict: boolean;
   columns: readonly string[] | null;
@@ -53,7 +52,7 @@ export function AutomationDetailsEditor({ rows, notes, lines, strict, columns, o
                   describedBy={describedBy}
                   testId={`rule-detail-column-${index}-${name}`}
                 />
-                {missing ? <p className={styles.note} id={warnId}>{missingColumnWarning(input, lines, strict)}</p> : null}
+                {missing ? <p className={styles.note} id={warnId}>{missingColumnWarning(input, said, strict)}</p> : null}
                 {missing && suggestion !== null ? (
                   <div className={styles.actions}>
                     <button type="button" className="btn-secondary" onClick={() => onPick(name, { source: 'contact_field', field: suggestion })}>

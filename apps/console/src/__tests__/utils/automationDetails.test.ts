@@ -177,7 +177,7 @@ describe('a detail only some of the rule’s calls have (MV183)', () => {
   const OUTCOME = { name: 'outcome', label: 'Outcome', fill: 'auto' as const, fact: 'disposition_label' as const, steps: [0] };
   const one = (value: string | string[]): AgencyAutomationCondition => ({ fact: 'outcome_code', op: Array.isArray(value) ? 'in' : 'eq', value });
   const notes = (inputs: Parameters<typeof sometimesUnknownNotes>[0], conditions: AgencyAutomationCondition[] = [], strict = true) =>
-    sometimesUnknownNotes(inputs, conditions, ASKING, LINES, strict);
+    sometimesUnknownNotes(inputs, conditions, ASKING, { lines: LINES }, strict);
 
   it('names the buttons that ask, and what is not sent after the others', () => {
     expect(notes([PROMISE_DATE, OUTCOME]))
@@ -326,7 +326,7 @@ describe('an automation picked (MV165, MV178)', () => {
     expect(Object.keys(mapOf(synced))).toEqual(['customer_number']);
     const rows = detailRows([NOTES, NUMBER], mapOf(synced), 'call.unanswered', FROM);
     expect(rows.unknown).toEqual([NOTES]);
-    expect(unknownDetailWarning(NOTES, 'call.unanswered', LINES, true))
+    expect(unknownDetailWarning(NOTES, 'call.unanswered', { lines: LINES }, true))
       .toBe('There is no ‘Agent’s notes’ when a call is not answered, so the email in step 3 is not sent.');
   });
 
@@ -340,11 +340,21 @@ describe('an automation picked (MV165, MV178)', () => {
 
 describe('what a missing detail stops, in words (MV178)', () => {
   it('names the messages that are not sent, by their step', () => {
-    expect(missingColumnWarning(EMAIL, LINES, true)).toBe('Choose the column that holds the customer’s email. Until you do, the email in step 3 is not sent.');
-    expect(missingColumnWarning(POLICY, LINES, true))
+    expect(missingColumnWarning(EMAIL, { lines: LINES }, true)).toBe('Choose the column that holds the customer’s email. Until you do, the email in step 3 is not sent.');
+    expect(missingColumnWarning(POLICY, { lines: LINES }, true))
       .toBe('Choose the column that holds ‘policy_number’. Until you do, the WhatsApp message in step 1 and the email in step 3 are not sent.');
-    expect(missingColumnWarning({ ...EMAIL, steps: [] }, LINES, true)).toMatch(/the automation starts without it\.$/);
-    expect(missingColumnWarning(EMAIL, LINES, false)).toMatch(/the automation starts without it\.$/);
+    expect(missingColumnWarning({ ...EMAIL, steps: [] }, { lines: LINES }, true)).toMatch(/the automation starts without it\.$/);
+    expect(missingColumnWarning(EMAIL, { lines: LINES }, false)).toMatch(/the automation starts without it\.$/);
+  });
+
+  it('names them as the server does, never by a number, where it says how (MV167)', () => {
+    const messages = [{ step: 0, name: 'the WhatsApp message from Sales phone' }, { step: 2, name: 'the email “Your dues”' }];
+    expect(missingColumnWarning(POLICY, { lines: LINES, messages }, true))
+      .toBe('Choose the column that holds ‘policy_number’. Until you do, the WhatsApp message from Sales phone and the email “Your dues” are not sent.');
+    expect(unknownDetailWarning(NOTES, 'call.unanswered', { lines: LINES, messages }, true))
+      .toBe('There is no ‘Agent’s notes’ when a call is not answered, so the email “Your dues” is not sent.');
+    // A step that is no message stops none.
+    expect(missingColumnWarning({ ...EMAIL, steps: [1] }, { lines: LINES, messages }, true)).toMatch(/the automation starts without it\.$/);
   });
 
   it('a branch’s arm is no step of its own, so the numbers match the server’s', () => {
@@ -356,7 +366,7 @@ describe('what a missing detail stops, in words (MV178)', () => {
       { text: 'Sends WhatsApp from Sales phone', depth: 2 },
     ];
     expect(numberedLines(lines).map((l) => l.step)).toEqual([1, null, 2, null, 3]);
-    expect(missingColumnWarning({ ...EMAIL, steps: [1] }, lines, true)).toContain('the email in step 2 is not sent');
+    expect(missingColumnWarning({ ...EMAIL, steps: [1] }, { lines }, true)).toContain('the email in step 2 is not sent');
   });
 });
 

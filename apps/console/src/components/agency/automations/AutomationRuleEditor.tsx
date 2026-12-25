@@ -120,11 +120,11 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
   const strict = isAgencyCallAutomation(described);
   const rows = inputs === null ? null : detailRows(inputs, action.variables, trigger, from);
   const drift = described ? ruleDrift(action.variables, trigger, described, inputs).map(problemWords) : [];
-  const lines = summary?.lines ?? [];
+  const said = { lines: summary?.lines ?? [], messages: summary?.messages };
   const warnings = [
     ...drift,
-    ...(rows?.columns ?? []).filter((row) => row.source === undefined).map((row) => missingColumnWarning(row.input, lines, strict)),
-    ...(rows?.unknown ?? []).map((input) => unknownDetailWarning(input, trigger, lines, strict)),
+    ...(rows?.columns ?? []).filter((row) => row.source === undefined).map((row) => missingColumnWarning(row.input, said, strict)),
+    ...(rows?.unknown ?? []).map((input) => unknownDetailWarning(input, trigger, said, strict)),
   ];
   /** The automation just picked here, until what it needs is read: only then is the map filled (MV178). */
   const [picked, setPicked] = useState<string | null>(null);
@@ -466,8 +466,8 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
       {rows ? (
         <AutomationDetailsEditor
           rows={rows}
-          notes={afterEachCall ? sometimesUnknownNotes(rows.auto, rule.conditions ?? [], afterEachCall.dispositions, lines, strict) : []}
-          lines={lines} strict={strict} columns={from.columns} index={index} idBase={idBase} fields={fields}
+          notes={afterEachCall ? sometimesUnknownNotes(rows.auto, rule.conditions ?? [], afterEachCall.dispositions, said, strict) : []}
+          said={said} strict={strict} columns={from.columns} index={index} idBase={idBase} fields={fields}
           onPick={(name, source) => (source === null
             ? set(withAutomationAction(rule, { variables: withoutVariable(action.variables, name) }))
             : setVariable(name, source))}
