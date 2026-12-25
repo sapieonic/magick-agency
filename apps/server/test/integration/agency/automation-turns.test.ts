@@ -254,7 +254,7 @@ describe('a turn given back (MV163)', () => {
     ['no step said', finishedWith([])],
     ['a list that was cut', finishedWith(Array.from({ length: 50 }, () => step('skipped')))],
     ['not finished yet, its first message not sent', `${ACCEPTED}, steps = '${JSON.stringify([step('failed', 'recipient_missing')])}'::jsonb`],
-    ['its start unclear', `${finishedWith([step('skipped')])}, send_unclear = true`],
+    ['its start unclear', finishedWith([step('skipped')]).replace('send_unclear = false', 'send_unclear = true')],
   ])('finished in MagickVoice, %s: the turn is used', async (_name, set) => {
     expect(await next(set)).toMatchObject(SKIPPED);
   });
