@@ -116,6 +116,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
   const sim = urls.sim;
   return {
     NODE_ENV: 'development',
+    // The report renderer's templates are JSX outside the server's own tsconfig (see the file).
+    TSX_TSCONFIG_PATH: join(E2E_ROOT, 'tsconfig.stack.json'),
     PORT: String(ports.server),
     HOST: '127.0.0.1',
     LOG_LEVEL: process.env['E2E_SERVER_LOG_LEVEL'] ?? 'info',
@@ -211,6 +213,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',
     FF_AGENCY_SOFTPHONE: 'true',
+    // The tick mails finished reports, every minute by default.
+    AGENCY_REPORTS_TICK_INTERVAL_MS: '2000',
     FF_AGENCY_REPORTS: 'true',
     FF_AGENCY_INBOUND: 'true',
     FF_AGENCY_LIVE_LISTEN: 'true',

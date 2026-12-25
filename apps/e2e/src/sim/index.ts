@@ -186,7 +186,8 @@ export class Simulator {
     if (path.startsWith('/s3/') || path === '/s3') return this.s3.handle(method, url, raw, req.headers, res);
     if (path === '/mailjet/v3.1/send') return this.mail.handleSend(raw.toString('utf8'), res);
     if (path.startsWith('/recordings/')) {
-      const wav = recordingWav();
+      // Longer than any call a spec makes: one shorter than its call is taken as cut off and not transcribed.
+      const wav = recordingWav(45);
       res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(wav.length) });
       res.end(method === 'HEAD' ? undefined : wav);
       return;
@@ -231,7 +232,10 @@ export class Simulator {
         ? this.firebase.upsertUser(String(b['email']), String(b['password']))
         : this.firebase.userByEmail(String(b['email']));
       if (!user) return json(404, { error: `no fake Firebase user ${String(b['email'])}` });
-      return json(200, { idToken: this.firebase.idToken(user) });
+      const ago = Number(b['signedInAgoSeconds'] ?? 0);
+      // They were there when they signed in (a sign-in before the account is one Firebase revoked).
+      user.createdAt = Math.min(user.createdAt, Date.now() - ago * 1000 - 1000);
+      return json(200, { idToken: this.firebase.idToken(user, ago) });
     }
     if (path === '/_sim/calls' && method === 'GET') {
       const since = Number(url.searchParams.get('since') ?? '0') || 0;

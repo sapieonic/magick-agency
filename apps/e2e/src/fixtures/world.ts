@@ -149,6 +149,13 @@ export class SuperAdminApi {
     this.token = cachedToken;
   }
 
+  /** The run's session token, fresh: for a page already signed in, or a request whose refusal a spec reads. */
+  async session(): Promise<string> {
+    if (!this.token) await this.login();
+    cachedToken = this.token = await freshToken(this.token!);
+    return this.token;
+  }
+
   async req<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.token) await this.login();
     cachedToken = this.token = await freshToken(this.token!);

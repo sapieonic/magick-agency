@@ -51,12 +51,13 @@ export class FakeFirebaseAuth {
     return user;
   }
 
-  idToken(user: FakeUser): string {
+  /** `signedInAgoSeconds`: the sign-in behind the token happened that long ago (its `auth_time`). */
+  idToken(user: FakeUser, signedInAgoSeconds = 0): string {
     const now = Math.floor(Date.now() / 1000);
     const payload = {
       iss: `https://securetoken.google.com/${this.projectId}`,
       aud: this.projectId,
-      auth_time: now,
+      auth_time: now - signedInAgoSeconds,
       user_id: user.localId,
       sub: user.localId,
       iat: now,

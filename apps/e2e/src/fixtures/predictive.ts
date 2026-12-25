@@ -21,6 +21,7 @@ export interface PlivoSeed {
   callerIds: string[];
   /** The simulated account, for `sim.plivoRequests`. */
   authId: string;
+  authToken: string;
 }
 
 export async function seedPlivoAccount(world: World): Promise<PlivoSeed> {
@@ -36,7 +37,7 @@ export async function seedPlivoAccount(world: World): Promise<PlivoSeed> {
   const { sync } = await api.req<{ sync: { added: string[] } }>('POST', `/telephony-credentials/${credential.id}/sync-numbers`);
   const missing = account.numbers.filter((n) => !sync.added.includes(n));
   if (missing.length > 0) throw new Error(`the number sync did not add ${missing.join(', ')}: ${JSON.stringify(sync)}`);
-  return { credentialId: credential.id, callerIds: account.numbers, authId: account.authId };
+  return { credentialId: credential.id, callerIds: account.numbers, authId: account.authId, authToken: account.authToken };
 }
 
 export async function enablePredictive(world: World): Promise<void> {
