@@ -74,7 +74,7 @@ export const test = base.extend<Fixtures>({
   supervisorApi: async ({ world }, use) => {
     await use(await ConsoleApi.as(world, world.supervisor));
   },
-  newUserPage: async ({ browser }, use) => {
+  newUserPage: async ({ browser }, use, testInfo) => {
     const contexts: BrowserContext[] = [];
     await use(async (user) => {
       const context = await contextFor(browser);
@@ -83,6 +83,14 @@ export const test = base.extend<Fixtures>({
       await signIn(page, user);
       return page;
     });
+    // Playwright attaches what the test's own page showed when it failed; these pages are ours.
+    if (testInfo.status !== testInfo.expectedStatus) {
+      for (const [i, c] of contexts.entries()) {
+        const page = c.pages()[0];
+        const shown = await page?.locator('body').ariaSnapshot({ timeout: 2_000 }).catch(() => null);
+        if (page && shown) await testInfo.attach(`page-${i + 2}.yml`, { body: `${page.url()}\n${shown}`, contentType: 'text/plain' });
+      }
+    }
     for (const c of contexts) await c.close();
   },
 });

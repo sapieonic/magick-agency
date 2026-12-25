@@ -19,7 +19,7 @@ import { MockTwilioCarrier, TWILIO_API_BASE, type TwilioCall } from '../../../se
 import { hasSoundMulaw } from './audio.js';
 import { normaliseNumber, personaFor, planFor, type Persona } from './personas.js';
 import { recordingWav } from './vendors.js';
-import { MAX_TALK_MS, ringFor, sleep, type Cues, type SimCall } from './voicelink.js';
+import { MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
 
 /** Where `server-preload.mjs` sends Twilio's REST host on the simulator. */
 export const TWILIO_PREFIX = '/twilio';
@@ -224,6 +224,7 @@ export class TwilioSim {
     await call.run({ name: 'answer', steps: [{ do: 'answer' }] });
     if (over() || !call.streamUrl) {
       // The TwiML named no stream (spoken words, or a refusal): Twilio ends the call after it.
+      sim.spoken = spokenWords(call.twiml);
       if (!over()) await call.run({ name: 'no_stream', steps: [{ do: 'hangup', status: 'completed' }] });
       sim.endedBy = 'agent';
       return end();

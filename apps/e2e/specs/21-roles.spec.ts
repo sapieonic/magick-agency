@@ -30,7 +30,7 @@ for (const role of ['viewer', 'operator'] as const) {
       ['edit', 'PATCH', `/proxy/agency/campaigns/${campaign.id}`, { name: 'Renamed' }],
       ['archive', 'POST', `/proxy/agency/campaigns/${campaign.id}/archive`],
       ['staff', 'POST', `/proxy/agency/campaigns/${campaign.id}/agents`, { user_id: supervisorApi.userId }],
-      ['do not call', 'POST', '/dnc', { phone_number: `+91${phone}`, reason: 'manual' }],
+      ['do not call', 'POST', '/dnc', { phone_numbers: [`+91${phone}`], account_id: world.accountId }],
       ['invite', 'POST', '/users/invite', { email: 'x@e2e.test', role: 'agent', account_id: world.accountId }],
       ['call settings', 'PUT', '/proxy/agency/call-settings', {}],
       ['erase', 'POST', '/proxy/agency/customers/erase', { phone: `+91${phone}` }],

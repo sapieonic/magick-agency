@@ -41,6 +41,13 @@ export interface SimCall {
   nonSilentFramesFromServer: number;
   framesToServer: number;
   recordingUrl: string | null;
+  /** The words the carrier itself spoke, on a call answered with no audio stream (Plivo's `<Speak>`, Twilio's `<Say>`). */
+  spoken?: string;
+}
+
+/** The text of an answer XML's `<Speak>` or `<Say>`; undefined when it speaks none. */
+export function spokenWords(xml: string | null): string | undefined {
+  return /<(?:Speak|Say)\b[^>]*>([^<]*)</.exec(xml ?? '')?.[1]?.trim() || undefined;
 }
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

@@ -41,7 +41,7 @@ import { MockPlivoCarrier, type PlivoCall } from '../../../server/test/mocks/pli
 import { PLIVO_API_BASE } from '../../../server/src/telephony/credentials/credential-specs.js';
 import { hasSoundMulaw } from './audio.js';
 import { normaliseNumber, personaFor, planFor, type Persona } from './personas.js';
-import { MAX_TALK_MS, ringFor, sleep, type Cues, type SimCall } from './voicelink.js';
+import { MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
 
 /** Where `server-preload.mjs` sends Plivo's REST host on the simulator. */
 export const PLIVO_PREFIX = '/plivo';
@@ -236,6 +236,7 @@ export class PlivoSim {
       await sleep(50);
       if (!call.streamUrl) {
         // Spoken words or a plain hangup: nothing to stream, the carrier ends the call.
+        sim.spoken = spokenWords(call.answerXml);
         if (!call.ended) await call.run({ name: 'no_stream', steps: [{ do: 'hangup', status: 'completed' }] });
         sim.state = 'ended';
         sim.endedAt = Date.now();
