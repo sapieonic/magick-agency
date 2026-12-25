@@ -119,7 +119,8 @@ describe('with the flag off', () => {
     fireEvent.click(saveDraftButton());
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(Object.keys(sent()).filter((k) => PREDICTIVE_KEYS.includes(k))).toEqual([]);
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 });
 
 describe('with the flag on', () => {

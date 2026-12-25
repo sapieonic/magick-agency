@@ -107,7 +107,8 @@ describe('the page', () => {
     expect(screen.getByText('4 short steps · you can come back to any step')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByText('Campaigns list')).toBeTruthy();
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('has no Review step and no summary rail: four step cards, and only the current step', async () => {
     await renderPage();

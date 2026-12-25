@@ -148,7 +148,8 @@ describe('the disposition catalog editor (Purpose & buttons › Advanced)', () =
     // (a): not merely disabled — a lock with no reason reads as a permissions bug.
     expect(screen.getByTestId('lock-callback').textContent).toContain('schedule a call for later');
     expect((screen.getByRole('button', { name: 'Remove Callback' }) as HTMLButtonElement).disabled).toBe(true);
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('reorders outcomes, because the order is the agent’s number key', async () => {
     await openButtons();

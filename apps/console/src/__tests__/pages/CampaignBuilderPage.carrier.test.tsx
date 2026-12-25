@@ -120,7 +120,8 @@ describe('the builder’s default carrier', () => {
     expect(mocks.createAgencyCampaign.mock.calls[0]![0]).toMatchObject({
       caller_ids: ['+14155550102'], telephony_provider: 'plivo', telephony_credential_id: CRED_A,
     });
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('stays the first listed when it has numbers', async () => {
     await renderPage();

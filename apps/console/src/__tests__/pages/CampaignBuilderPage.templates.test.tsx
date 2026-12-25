@@ -240,7 +240,8 @@ describe('New campaign starts from a template (CS17)', () => {
     goToStep('Agents & timing');
     expect(startInput().value).toBe('10:00');
     expect(mocks.started).toHaveBeenCalledWith({ source: 'account', preselected: true, note_count: 1 });
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('labels each section at the block that edits it, and resets a changed section there (CS18)', async () => {
     await renderPage();

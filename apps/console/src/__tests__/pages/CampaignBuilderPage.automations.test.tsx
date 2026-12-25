@@ -161,7 +161,8 @@ describe('New campaign’s rule editor', () => {
       trigger: { kind: 'call.dispositioned', codes: ['voicemail'] },
       action: { kind: 'whatsapp_template', connection_id: 'conn_1', template_name: 'payment_thanks', language: 'en', variables: { 1: { source: 'fact', fact: 'agent_name' } } },
     });
-  });
+  // The first test here also loads New campaign itself: about 5 s run alone, at Vitest’s default.
+  }, 30_000);
 
   it('adds a rule after each call, once per contact, and Save as draft sends it (MV176)', async () => {
     await openPurpose();
