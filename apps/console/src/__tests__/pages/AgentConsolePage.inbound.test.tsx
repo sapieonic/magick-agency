@@ -366,6 +366,15 @@ describe('finishing the call', () => {
 });
 
 describe('a call-later on an inbound call says who will make it (AS8)', () => {
+  // "In 1 hour" is today or tomorrow by the clock, so the clock is set: Monday 9 November, noon, on
+  // the agent's own machine. Only the date is faked; the page's timers run.
+  const at = (hours: number, minutes: number) => vi.setSystemTime(new Date(2026, 10, 9, hours, minutes));
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    at(12, 0);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
   /** Picks Call back, then In 1 hour, and reads the line under Call when?. */
   async function callLaterLine(over: Parameters<typeof owing>[0] = {}) {
     await call(owing(over));
@@ -381,6 +390,17 @@ describe('a call-later on an inbound call says who will make it (AS8)', () => {
     await mounted();
     expect(await callLaterLine()).toMatch(/^This call will come to you today at \d{1,2}:\d\d (AM|PM)\.$/);
     expect(mocks.getMyContactsSummary).toHaveBeenCalledWith('camp-2', 't-1', 'a-1');
+  });
+
+  it('an hour ahead that falls after midnight is said with its day, never as today', async () => {
+    mocks.getMyContactsSummary.mockResolvedValue(summary('preferred'));
+    at(22, 59);
+    await mounted();
+    expect(await callLaterLine()).toBe('This call will come to you today at 11:59 PM.');
+    cleanup();
+    at(23, 30);
+    await mounted();
+    expect(await callLaterLine()).toBe('This call will come to you on Tue 10 Nov at 12:30 AM.');
   });
 
   it('a caller on a pool work’s list: another agent may get it', async () => {
