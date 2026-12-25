@@ -21,7 +21,9 @@ export const MAX_TALK_MS = 10 * 60_000;
 export interface SimCall {
   callId: string;
   /** Which simulated carrier placed it. */
-  carrier: 'voicelink' | 'plivo';
+  carrier: 'voicelink' | 'plivo' | 'twilio';
+  /** `inbound`: the customer rang one of our numbers (`sim.ringInbound`); `number` is the customer's either way. */
+  direction: 'outbound' | 'inbound';
   number: string;
   persona: PersonaName;
   /** What the persona resolved to for this call (`random` draws it from the run's seed). */
@@ -169,6 +171,15 @@ export class VoicelinkSim {
     for (const l of this.live.values()) l.hangup();
   }
 
+  /** The next `times` dials (`add_lead`) are answered `status` instead of placed. */
+  failDials(status: number, times: number): void {
+    this.carrier.injectFault('add_lead', { kind: 'status', status }, times);
+  }
+
+  clearFaults(): void {
+    this.carrier.clearFaults();
+  }
+
   /** The customer hangs up the newest live call to `number`. False when there is none. */
   hangup(number: string): boolean {
     const key = normaliseNumber(number);
@@ -185,6 +196,7 @@ export class VoicelinkSim {
     const sim: SimCall = {
       callId: call.callId,
       carrier: 'voicelink',
+      direction: 'outbound',
       number: normaliseNumber(lead.customer_number),
       persona: persona.name,
       plan: { outcome: plan.outcome, ringMs: plan.ringMs },

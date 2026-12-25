@@ -6,7 +6,8 @@ import { urls } from '../env.js';
 import type { SimCall } from '../sim/voicelink.js';
 import type { Persona, PersonaName } from '../sim/personas.js';
 import type { SimPlivoAccount, SimPlivoRequest } from '../sim/plivo.js';
-import type { SentMail } from '../sim/vendors.js';
+import type { SimTwilioAccount, SimTwilioRequest } from '../sim/twilio.js';
+import type { AiRequest, FaultVendor, SentMail } from '../sim/vendors.js';
 import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimRunStart, SimSend } from '../sim/integrations.js';
 import type {
   SimAutomation, SimAutomationChange, SimAutomationInput, SimAutomationRun, SimDelivery, SimEvent, SimRunStatus, SimRunStepChange, SimTamper,
@@ -42,7 +43,7 @@ export const sim = {
   },
   /** The run's seed (what `random` customers draw from) and the persona table. */
   health: () => call<{ seed: number; personas: Record<string, PersonaName> }>('GET', '/_sim/health'),
-  /** The calls either carrier placed, to `number` only when given, placed at or after `since` (ms) when given. */
+  /** The calls the carriers placed or took, to `number` only when given, placed at or after `since` (ms) when given. */
   calls: async (number?: string, since?: number) => {
     const q = new URLSearchParams();
     if (number) q.set('number', number);
@@ -64,6 +65,32 @@ export const sim = {
   /** Every request a Plivo account received (create-call, cancel, hangup, …), oldest first. */
   plivoRequests: async (authId: string) =>
     (await call<{ requests: SimPlivoRequest[] }>('GET', `/_sim/plivo/requests?authId=${encodeURIComponent(authId)}`)).requests,
+  /** A Twilio account of its own on the simulated Twilio, with `numbers` numbers (default 2). */
+  createTwilioAccount: async (numbers?: number) =>
+    (await call<{ account: SimTwilioAccount }>('POST', '/_sim/twilio/accounts', numbers === undefined ? {} : { numbers })).account,
+  twilioRequests: async (accountSid: string) =>
+    (await call<{ requests: SimTwilioRequest[] }>('GET', `/_sim/twilio/requests?accountSid=${encodeURIComponent(accountSid)}`)).requests,
+  /**
+   * A customer rings `to` (E.164, a Plivo or Twilio number linked to inbound) from `from`; they
+   * talk until they hang up (`talkMs`, or `sim.hangup(from)`) or the server ends the call.
+   */
+  ringInbound: async (from: string, to: string, opts: { talkMs?: number } = {}) => {
+    const r = await call<{ call?: SimCall; error?: string }>('POST', '/_sim/inbound', { from, to, ...opts });
+    return r.call!;
+  },
+  /** The next `times` requests to a vendor are answered `status` (cleared after each test). */
+  failVendor: (vendor: FaultVendor, status: number, times = 1) =>
+    call<{ ok: true }>('POST', '/_sim/faults', { vendor, status, times }),
+  /** The next `times` dials on a carrier are answered `status` (Plivo and Twilio: on one account). */
+  failDials: (carrier: 'voicelink' | 'plivo' | 'twilio', status: number, times = 1, account?: string) =>
+    call<{ ok: true }>('POST', '/_sim/faults', { vendor: carrier, status, times, ...(account ? { account } : {}) }),
+  /** How many requests each vendor refused because a spec made it. */
+  faultHits: async () => (await call<{ hits: Record<FaultVendor, number> }>('GET', '/_sim/faults')).hits,
+  clearFaults: () => call<{ ok: true }>('DELETE', '/_sim/faults'),
+  /** What every call's analysis says from now on, over the canned one (cleared after each test). */
+  scriptAnalysis: (answer: { common?: Record<string, unknown>; custom?: Record<string, unknown>; style?: Record<string, unknown> }) =>
+    call<{ ok: true }>('POST', '/_sim/ai/answer', answer),
+  aiRequests: async () => (await call<{ requests: AiRequest[] }>('GET', '/_sim/ai/requests')).requests,
   clearPersonas: () => call<{ ok: true }>('DELETE', '/_sim/personas'),
   mail: async (to: string) => (await call<{ messages: SentMail[] }>('GET', `/_sim/mail?to=${encodeURIComponent(to)}`)).messages,
   s3Keys: async (bucket = 'e2e-bucket') => (await call<{ keys: string[] }>('GET', `/_sim/s3?bucket=${bucket}`)).keys,

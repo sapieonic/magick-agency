@@ -7,7 +7,7 @@
  * its database).
  *
  * Every vendor the server talks to is pointed at the simulator (`src/sim`) here, by the
- * server's own settings; the three hosts that are fixed in the server's code (Plivo, Mailjet,
+ * server's own settings; the hosts that are fixed in the server's code (Plivo, Twilio, Mailjet,
  * recordings) are redirected by `server-preload.mjs`. Nothing in the server is changed.
  */
 import { dirname, join } from 'node:path';
@@ -159,6 +159,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // A predictive campaign rings a batch at once (ratio × free agents): Plivo's default of 2 new
     // calls a second per account would hold part of a batch back a second or two.
     PLIVO_CALLS_PER_SECOND: '20',
+    // Twilio (tenants' own accounts only: no service account is set): redirected by the preload.
+    TWILIO_WEBHOOK_BASE_URL: `https://${PUBLIC_HOST}/api/v1/webhooks/twilio`,
 
     // Mail: the preload redirects api.mailjet.com to the simulator's mailbox.
     MAILJET_API_KEY: 'e2e-mailjet-key',
@@ -182,6 +184,9 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     POST_CALL_ANALYSIS_STRUCTURED_OUTPUT: 'json_object',
     GEMINI_API_KEY: 'e2e-gemini-key',
     GOOGLE_GEMINI_BASE_URL: `${sim}/gemini`,
+    // A spec's calls last seconds: transcribed from 2 s of talk and analysed from 3 (10 and 30 by default).
+    DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS: '2',
+    DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '3',
 
     // MagickVoice through the real fetch transport, against the simulator's v1 API (`src/sim/integrations.ts`,
     // docs/integrations.md §3); http is allowed for a loopback base URL.

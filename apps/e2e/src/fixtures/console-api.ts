@@ -73,6 +73,25 @@ export class ConsoleApi {
     return r.status;
   }
 
+  /** Any request as this user, never throwing on a refusal: its status, its JSON (or text) and its headers. */
+  async raw(method: string, path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown>; text: string; headers: Headers }> {
+    const isForm = body instanceof FormData;
+    const r = await fetch(`${urls.server}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        'x-tenant-id': this.tenantId,
+        'x-account-id': this.accountId,
+        ...(body !== undefined && !isForm ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    });
+    const text = await r.text();
+    let json: Record<string, unknown> = {};
+    try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* not JSON: a CSV, an empty answer */ }
+    return { status: r.status, json, text, headers: r.headers };
+  }
+
   async req<T>(method: string, path: string, body?: unknown): Promise<T> {
     const isForm = body instanceof FormData;
     const r = await fetch(`${urls.server}${path}`, {

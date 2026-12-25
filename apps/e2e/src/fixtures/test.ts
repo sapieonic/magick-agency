@@ -55,6 +55,7 @@ export const test = base.extend<Fixtures>({
   // left open runs on into the next one.
   endLiveCalls: [async ({}, use, testInfo) => {
     await use();
+    await sim.clearFaults();
     await sim.hangupAll();
     // The seed `random` customers drew from, so a failure can be replayed (E2E_SIM_SEED).
     if (testInfo.status !== testInfo.expectedStatus) {

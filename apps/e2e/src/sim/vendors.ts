@@ -62,25 +62,114 @@ export function recordingWav(seconds = 12): Buffer {
   return Buffer.concat([header, data]);
 }
 
-/** The canned analysis every analysed call gets. */
-export const CANNED_ANALYSIS = {
+/** What every analysed call's `common` says unless a spec scripts it ({@link Ai.answer}). */
+export const CANNED_COMMON = {
+  overall_sentiment: { label: 'positive', score: 0.6 },
+  turn_sentiments: [
+    { turn_index: 0, role: 'assistant', sentiment: { label: 'neutral', score: 0 } },
+    { turn_index: 1, role: 'user', sentiment: { label: 'positive', score: 0.6 } },
+  ],
+  key_topics: ['offer', 'follow-up'],
+  conversation_quality: { coherence: 0.9, resolution_achieved: true, effectiveness_score: 0.8 },
   summary: 'E2E simulated call: the customer asked about the offer and agreed to a follow-up.',
-  sentiment: 'positive',
-  outcome: 'interested',
-  topics: ['offer', 'follow-up'],
 };
 
-/** `POST /openai/v1/chat/completions`. */
-export function handleChatCompletion(res: ServerResponse): void {
-  res.writeHead(200, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({
-    id: `chatcmpl-e2e-${Date.now()}`,
-    object: 'chat.completion',
-    created: Math.floor(Date.now() / 1000),
-    model: 'e2e-sim',
-    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(CANNED_ANALYSIS) } }],
-    usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
-  }));
+type Schema = { type?: string | string[]; enum?: unknown[]; properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[] };
+
+/** The plainest value a JSON Schema allows: the first of an enum, `true`, 1, a short text. */
+export function valueFor(schema: Schema, key = ''): unknown {
+  if (schema.enum) return schema.enum[0];
+  if (schema.anyOf) return valueFor(schema.anyOf[0]!, key);
+  const type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
+  switch (type) {
+    case 'object': return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([k, v]) => [k, valueFor(v, k)]));
+    case 'array': return [];
+    case 'boolean': return true;
+    // A cited line: the first turn is the agent's in the simulated transcript.
+    case 'number': case 'integer': return key === 'turn_index' ? 0 : 1;
+    default: return `e2e ${key}`.trim();
+  }
+}
+
+/** One request an AI vendor received. */
+export interface AiRequest { vendor: 'openai' | 'gemini'; at: number; prompt: string }
+
+/** The analysis endpoint: answers the schema the server asked for, and what a spec scripts over it. */
+export class Ai {
+  readonly requests: AiRequest[] = [];
+  private script: { common?: Record<string, unknown>; custom?: Record<string, unknown>; style?: Record<string, unknown> } = {};
+
+  reset(): void {
+    this.requests.length = 0;
+    this.script = {};
+  }
+
+  /** Merge into every analysis answered from now on (until the test ends). */
+  answer(script: Ai['script']): void {
+    this.script = script;
+  }
+
+  /** `POST /openai/v1/chat/completions`. */
+  handleChatCompletion(body: string, res: ServerResponse): void {
+    let messages: Array<{ role: string; content: string }> = [];
+    try { messages = (JSON.parse(body) as { messages?: typeof messages }).messages ?? []; } catch { /* answered with the canned analysis */ }
+    this.requests.push({ vendor: 'openai', at: Date.now(), prompt: messages.map((m) => m.content).join('\n\n') });
+    // `json_object` mode: the schema is the last line of the system message.
+    const system = messages.find((m) => m.role === 'system')?.content ?? '';
+    const line = system.slice(system.lastIndexOf('\n') + 1);
+    let answer: Record<string, unknown> = {};
+    try { answer = valueFor(JSON.parse(line) as Schema) as Record<string, unknown>; } catch { /* no schema */ }
+    const merged = {
+      ...answer,
+      common: { ...CANNED_COMMON, ...this.script.common },
+      custom: { ...(answer['custom'] as object | undefined), ...this.script.custom },
+      ...(answer['style'] ? { style: { ...(answer['style'] as object), ...this.script.style } } : {}),
+    };
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: `chatcmpl-e2e-${Date.now()}`,
+      object: 'chat.completion',
+      created: Math.floor(Date.now() / 1000),
+      model: 'e2e-sim',
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(merged) } }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+    }));
+  }
+}
+
+/** The vendors a spec can make fail (`POST /_sim/faults`). */
+export const FAULT_VENDORS = ['mail', 's3', 'openai', 'gemini', 'recordings', 'integrations', 'firebase'] as const;
+export type FaultVendor = (typeof FAULT_VENDORS)[number];
+
+/** Requests a spec makes a vendor refuse: the next `times`, each answered `status`. */
+export class Faults {
+  private readonly left = new Map<FaultVendor, { status: number; times: number }>();
+  /** How many requests each vendor refused this way since the last clear. */
+  private readonly hits = new Map<FaultVendor, number>();
+
+  set(vendor: FaultVendor, status: number, times: number): void {
+    this.left.set(vendor, { status, times });
+  }
+
+  clear(): void {
+    this.left.clear();
+    this.hits.clear();
+  }
+
+  hitsOf(vendor: FaultVendor): number {
+    return this.hits.get(vendor) ?? 0;
+  }
+
+  /** Answers the request with the vendor's fault, if one is left. */
+  take(vendor: FaultVendor, res: ServerResponse): boolean {
+    const f = this.left.get(vendor);
+    if (!f || f.times <= 0) return false;
+    f.times -= 1;
+    this.hits.set(vendor, this.hitsOf(vendor) + 1);
+    res.writeHead(f.status, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { code: f.status, message: `e2e: ${vendor} was made to fail` } }));
+    return true;
+  }
 }
 
 /**
@@ -107,9 +196,12 @@ export function handleGemini(method: string, url: URL, simOrigin: string, res: S
   }
   if (url.pathname.endsWith(':generateContent')) {
     const transcript = {
+      detected_language: 'English',
       turns: [
-        { speaker: 'agent', text: 'Hello, this is the e2e agent calling about your offer.', start: 0, end: 3 },
-        { speaker: 'customer', text: 'Yes, please call me back tomorrow.', start: 3, end: 6 },
+        { speaker: 'agent', text: 'Hello, this is the e2e agent calling about your offer.', start_seconds: 0, end_seconds: 3 },
+        { speaker: 'customer', text: 'Yes, please call me back tomorrow.', start_seconds: 3, end_seconds: 6 },
+        { speaker: 'agent', text: 'Of course. Shall I call at eleven?', start_seconds: 6, end_seconds: 8 },
+        { speaker: 'customer', text: 'Eleven is fine, thank you.', start_seconds: 8, end_seconds: 11 },
       ],
     };
     json(200, {
