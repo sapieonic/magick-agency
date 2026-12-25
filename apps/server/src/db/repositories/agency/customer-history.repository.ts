@@ -604,7 +604,7 @@ export const CUSTOMER_HISTORY_SQL = {
    */
   latestBookings: `
     SELECT b.contact_id, b.booked_by_user_id,
-           (SELECT ${personLabelSql('u')} FROM users u
+           (SELECT ${personLabelSql('u', '$1::uuid')} FROM users u
              WHERE u.id = b.booked_by_user_id AND u.status <> 'deleted'
                AND EXISTS (SELECT 1 FROM memberships mm WHERE mm.user_id = u.id AND mm.tenant_id = $1::uuid)) AS booked_by_name
       FROM (

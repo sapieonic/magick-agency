@@ -529,8 +529,8 @@ export class MembershipRepository {
          u.id           AS u_id,
          u.email        AS u_email,
          u.phone_e164   AS u_phone_e164,
-         u.display_name AS u_display_name,
-         u.avatar_url   AS u_avatar_url,
+         COALESCE(m.invited_name, u.display_name) AS u_display_name,
+         CASE WHEN m.invited_name IS NULL THEN u.avatar_url END AS u_avatar_url,
          u.firebase_uid AS u_firebase_uid
        FROM memberships m
        LEFT JOIN users u ON u.id = m.user_id
@@ -1077,14 +1077,16 @@ export class MembershipRepository {
       for (const seat of seats) wanted.set(seat.account_id, seat.role);
 
       // A seat given to a person with only a number starts its own pause clock (`resumed_at`, MN12):
-      // given after a long gap, it would otherwise be paused within the hour.
+      // given after a long gap, it would otherwise be paused within the hour. A new seat says what the
+      // others here say of the person's name (MN19).
+      const invitedName = locked.rows.find((m) => m.invited_name != null)?.invited_name ?? null;
       for (const [accountId, role] of wanted) {
         const row = locked.rows.find((m) => m.account_id === accountId);
         if (!row) {
           await client.query(
-            `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by, resumed_at)
-             VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END)`,
-            [userId, tenantId, accountId, role, invitedBy ?? null, phoneOnly],
+            `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by, resumed_at, invited_name)
+             VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END, $7)`,
+            [userId, tenantId, accountId, role, invitedBy ?? null, phoneOnly, invitedName],
           );
         } else if (row.status !== 'active' || row.role !== role) {
           await client.query(

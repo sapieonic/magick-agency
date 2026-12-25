@@ -259,7 +259,8 @@ export function InviteHandoff({ created }: { created: CreatedInvite }) {
 }
 
 /**
- * A number belongs to one person (MN1), so one already in use keeps its person and their name. Said
+ * A number belongs to one person (MN1), so one this organisation knows keeps its person and their name
+ * (one only another organisation knows goes by the name typed until they accept, MN19). Said
  * here, because the list will not show the name just typed, and because a number whose access was
  * paused may have a new owner by now (MN13, MN14).
  */
@@ -274,7 +275,7 @@ function NumberAlreadyKnown({ typed, knownAs, resumed }: { typed: string; knownA
           invite the number again.
         </>
       ) : (
-        <>This number already has an account in the name of <strong>{knownAs}</strong>, so your team sees that name.</>
+        <>Your organisation already knows this number as <strong>{knownAs}</strong>, so your team sees that name.</>
       )}
     </p>
   );

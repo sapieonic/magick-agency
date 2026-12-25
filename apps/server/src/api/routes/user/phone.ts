@@ -78,7 +78,8 @@ export async function inviteToNumber(
   return reply.code(201).send({
     membership: memberships[0],
     memberships,
-    // The name they go by, which is not the one typed when the number was already somebody's (MN1).
+    // The name they go by here: not the one just typed when this organisation knew them already (MN1),
+    // and never the name another organisation gave before they accept (MN19).
     user: { id: user.id, email: user.email, phone_e164: user.phone_e164, display_name: user.display_name },
     ...(result.resumed ? { access_resumed: true as const } : {}),
     channel: 'phone',

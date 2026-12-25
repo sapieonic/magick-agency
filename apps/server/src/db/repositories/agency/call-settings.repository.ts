@@ -221,7 +221,7 @@ export class AgencyCallSettingsRepository {
     taggableStatuses: readonly string[],
   ): Promise<AccountMemberRoles[]> {
     const { rows } = await getPool().query<AccountMemberRoles>(
-      `SELECT u.id AS user_id, ${personLabelSql('u')} AS name,
+      `SELECT u.id AS user_id, ${personLabelSql('u', '$1::uuid')} AS name,
               array_agg(DISTINCT mm.role::text) AS roles,
               EXISTS (
                 SELECT 1 FROM agency_campaign_agents a
@@ -234,7 +234,7 @@ export class AgencyCallSettingsRepository {
         WHERE u.status = 'active' AND mm.tenant_id = $1::uuid AND mm.status = 'active'
           AND (mm.account_id IS NULL OR mm.account_id = $2::uuid)
         GROUP BY u.id
-        ORDER BY lower(${personLabelSql('u')}), u.id`,
+        ORDER BY lower(${personLabelSql('u', '$1::uuid')}), u.id`,
       [tenantId, accountId, [...taggableStatuses]],
     );
     return rows;

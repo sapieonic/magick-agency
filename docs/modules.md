@@ -883,10 +883,10 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
 | `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 44 |
-| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, which paused seats a new link turns back on, the member list; MN1, MN3, MN7–MN14, MN16) | 77 |
+| `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, which paused seats a new link turns back on, the member list, another organisation's name for a number hidden until they accept; MN1, MN3, MN7–MN14, MN16, MN19) | 81 |
 | `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
 | `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
-| `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0128: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
+| `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0128: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule, and per organisation, MN19) | 19 |
 | `apps/server/test/integration/api/invite-every-role.test.ts` | 12 |
 | `apps/server/test/integration/api/invite-security-audit.test.ts` (with the claim judging the strongest seat, and again under its lock, AX13) | 56 |
 | `apps/server/test/integration/api/notification.routes.test.ts` | 7 |
@@ -1415,7 +1415,7 @@ Files: `models/agency.model.ts`, `models/membership-invite.model.ts`, `models/no
 | `apps/server/test/unit/db/repositories/notification-preference.repository.test.ts` | 27 |
 | `apps/server/test/unit/db/repositories/telephony-provider.repository.test.ts` | 6 |
 | `apps/server/test/unit/db/agency-repository-sibling-imports.test.ts` (no file in `repositories/agency/` imports a sibling `*.repository.js`: SQL two files share lives in a leaf such as `contact-unclaim-sql.ts`) | 3 |
-| `apps/server/test/unit/db/person-label-guard.test.ts` (no `COALESCE` of `display_name` and `email` in the server's or `packages/db`'s source outside `person-label.ts`, MN7) | 7 |
+| `apps/server/test/unit/db/person-label-guard.test.ts` (no `COALESCE` of `display_name` and `email` in the server's or `packages/db`'s source outside `person-label.ts`, MN7; no stored name read past `invited_name`, MN19) | 8 |
 | `apps/server/test/unit/db/contact-name-context-sql.test.ts` (`contactNameContextSql`: the one SQL spelling of the columns a contact's name is read from, a superset of the domain's guess plus the campaign's `name` role's column, AS19 S1; `matchName` never reads a phone-typed column) | 4 |
 
 ### `apps/server/src/dialling-policy/`

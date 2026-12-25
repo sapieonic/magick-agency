@@ -47,6 +47,7 @@ export interface IssuedPhoneInvite {
 export type InviteByPhoneResult =
   | ({
     status: 'invited';
+    /** `display_name` is what this organisation may call them (MN19). */
     user: UserRecord;
     memberships: MembershipRecord[];
     /** One of the seats was paused and is on again (MN13). */
@@ -55,7 +56,7 @@ export type InviteByPhoneResult =
   | LimitReached
   /** The number belongs to somebody who holds another role here (MN3). */
   | { status: 'agents_only' }
-  /** They already hold one of these seats. */
+  /** They already hold one of these seats. `display_name` as on `invited`. */
   | { status: 'already_member'; user: UserRecord };
 
 /** A number taken off its old person by this invitation (MN14), for the caches. */
@@ -112,6 +113,7 @@ async function writeInvitation(
     let released: Released | null = null;
     let overdue: PausedSeat[] = [];
     let seats: MembershipRecord[] = [];
+    let hiddenName: string | null = null;
     if (user) {
       const { pauseAfterDays } = phoneSignInRules();
       if (await phoneIdentityRepository.isInUse(client, user.id, tenantId, pauseAfterDays)) {
@@ -119,8 +121,9 @@ async function writeInvitation(
         seats = await phoneIdentityRepository.lockSeats(client, user.id, tenantId);
         if (seats.some((s) => s.status !== 'revoked' && s.role !== 'agent')) return refuse({ status: 'agents_only' });
         if (seats.some((s) => s.status === 'active' && accountIds.includes(s.account_id))) {
-          return refuse({ status: 'already_member', user });
+          return refuse({ status: 'already_member', user: calledHere(user, nameHere(seats, input.name)) });
         }
+        hiddenName = nameHere(seats, input.name);
       } else {
         // MN14: whoever has the number now must not appear under the old person's name and history.
         const { paused, held } = await phoneIdentityRepository.release(client, user);
@@ -147,11 +150,31 @@ async function writeInvitation(
       if (existing && isPausedSeat(existing)) resumed.push(given);
       if (hangsOnInvitation(user, existing)) under.push(given.id);
     }
+    if (hiddenName !== null) await phoneIdentityRepository.nameUntilAccepted(client, user.id, tenantId, hiddenName);
     await onResumed(client, resumed);
     const inviteId = await issue(client, memberships[0]!, under, phone, minted, invitedBy);
-    return { result: { status: 'invited', user, memberships, resumed: resumed.length > 0, inviteId }, released, overdue };
+    return {
+      result: {
+        status: 'invited', user: calledHere(user, hiddenName), memberships, resumed: resumed.length > 0, inviteId,
+      },
+      released,
+      overdue,
+    };
   }, { pool: getPool() });
 }
+
+/**
+ * What the organisation calls somebody who already has the number, until they accept (MN19): the name
+ * just typed, or the one it typed before if they still have a seat. Null when it may see their own name:
+ * they once accepted here, or it made them. `seats`: every seat they ever held in it.
+ */
+function nameHere(seats: readonly MembershipRecord[], typed: string): string | null {
+  if (seats.some((s) => s.invited_name == null)) return null;
+  return seats.find((s) => s.status !== 'revoked')?.invited_name ?? typed;
+}
+
+const calledHere = (user: UserRecord, name: string | null): UserRecord =>
+  name === null ? user : { ...user, display_name: name };
 
 export type ResendPhoneInviteResult =
   | ({ status: 'sent'; phone: string } & IssuedPhoneInvite)

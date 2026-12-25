@@ -8,7 +8,7 @@ import { runner } from 'node-pg-migrate';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { MIGRATIONS_DIR } from '../../../src/migrations-dir.js';
-import { personLabelSql } from '../../../src/utils/person-label.js';
+import { personLabelSql, personOutsideNameSql } from '../../../src/utils/person-label.js';
 import { TEST_DB_URL } from '../../helpers/test-db.js';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
 
@@ -132,7 +132,20 @@ describe('personLabelSql (MN7)', () => {
     { released: true },
   ])('writes what the domain rule writes for %j', async (person) => {
     const id = await insertUser(person);
-    const { rows } = await pool().query<{ label: string | null }>(`SELECT ${personLabelSql('u')} AS label FROM users u WHERE u.id = $1`, [id]);
+    const { rows } = await pool().query<{ label: string | null }>(`SELECT ${personLabelSql('u', 'NULL::uuid')} AS label FROM users u WHERE u.id = $1`, [id]);
     expect(rows[0]!.label).toBe(personLabel({ display_name: person.name, email: person.email, phone_e164: person.phone }));
+  });
+
+  it('is the name an organisation typed until the person accepts, for that one alone (MN19)', async () => {
+    const id = await insertUser({ name: 'Priya Nair', phone: PHONE });
+    const here = await insertSeat(id);
+    const elsewhere = await insertSeat(id);
+    await pool().query(`UPDATE memberships SET invited_name = 'R. Kumar' WHERE id = $1`, [here.membership]);
+    const names = async (tenant: string) => (await pool().query(
+      `SELECT ${personLabelSql('u', '$2::uuid')} AS label, ${personOutsideNameSql('u', '$2::uuid')} AS outside FROM users u WHERE u.id = $1`,
+      [id, tenant],
+    )).rows[0];
+    expect(await names(here.tenant)).toEqual({ label: 'R. Kumar', outside: 'R. Kumar' });
+    expect(await names(elsewhere.tenant)).toEqual({ label: 'Priya Nair', outside: 'Priya Nair' });
   });
 });

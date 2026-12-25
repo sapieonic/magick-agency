@@ -29,6 +29,10 @@
 --                                      accounts and is issued on the first of them (AX10), so
 --                                      `membership_invites.membership_id` names one only. No index: an
 --                                      invitation is not deleted on its own.
+-- invited_name       TEXT NULL         What the organisation called the person when it invited their
+--                                      number and somebody already had it. Set until they accept: the
+--                                      organisation sees this and never the stored name (MN19). The
+--                                      same on every seat of theirs in the organisation.
 --
 -- ── Locking ───────────────────────────────────────────────────────────────────
 -- DROP NOT NULL and ADD COLUMN without a default are catalog-only. The CHECKs and the two indexes
@@ -76,7 +80,8 @@ CREATE INDEX IF NOT EXISTS idx_membership_invites_phone_tenant_created
 ALTER TABLE memberships
   ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ,
   ADD COLUMN IF NOT EXISTS resumed_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS phone_invite_id UUID REFERENCES membership_invites(id) ON DELETE SET NULL;
+  ADD COLUMN IF NOT EXISTS phone_invite_id UUID REFERENCES membership_invites(id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS invited_name TEXT;
 
 COMMENT ON COLUMN users.email IS
   'NULL for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2). Never a made-up address.';
@@ -94,6 +99,8 @@ COMMENT ON COLUMN memberships.resumed_at IS
   'When a supervisor turned a paused seat back on (docs/mobile-number-sign-in.md MN13).';
 COMMENT ON COLUMN memberships.phone_invite_id IS
   'The invitation to a mobile number this seat was given with (docs/mobile-number-sign-in.md MN6). It may be issued on another seat of the same person: one invitation can give several.';
+COMMENT ON COLUMN memberships.invited_name IS
+  'What this organisation calls the person until they accept its invitation, when their mobile number was already somebody''s (docs/mobile-number-sign-in.md MN19). NULL: users.display_name is theirs to see.';
 
 -- Down Migration
 
@@ -102,7 +109,8 @@ SET LOCAL lock_timeout = '10s';
 ALTER TABLE memberships
   DROP COLUMN IF EXISTS paused_at,
   DROP COLUMN IF EXISTS resumed_at,
-  DROP COLUMN IF EXISTS phone_invite_id;
+  DROP COLUMN IF EXISTS phone_invite_id,
+  DROP COLUMN IF EXISTS invited_name;
 
 DROP INDEX IF EXISTS idx_membership_invites_phone_tenant_created;
 

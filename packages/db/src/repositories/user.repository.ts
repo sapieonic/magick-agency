@@ -293,8 +293,9 @@ export class UserRepository {
     if (candidates.length === 0 || !isUuid(tenantId)) return resolved;
 
     const pool = getPool();
+    // MN19: until the person accepts, the name this organisation typed, never the stored one.
     const result = await pool.query<{ id: string; display_name: string | null; email: string | null; phone_e164: string | null }>(
-      `SELECT DISTINCT u.id, u.display_name, u.email, u.phone_e164
+      `SELECT DISTINCT u.id, COALESCE(m.invited_name, u.display_name) AS display_name, u.email, u.phone_e164
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])
@@ -347,7 +348,8 @@ export class UserRepository {
    *
    * `email` is null for a person who signs in with a mobile number
    * (docs/mobile-number-sign-in.md MN2). `phone_e164` is here for `personLabel`;
-   * never send it on whole (MN11).
+   * never send it on whole (MN11). `display_name` is the name this organisation typed until the person
+   * accepts its invitation (MN19).
    */
   async findIdentitiesInTenant(
     userIds: readonly string[],
@@ -364,7 +366,7 @@ export class UserRepository {
       phone_e164: string | null;
       role: string;
     }>(
-      `SELECT u.id, u.display_name, u.email, u.phone_e164, m.role
+      `SELECT u.id, COALESCE(m.invited_name, u.display_name) AS display_name, u.email, u.phone_e164, m.role
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])

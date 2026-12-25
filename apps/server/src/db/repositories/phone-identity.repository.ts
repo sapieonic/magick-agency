@@ -74,6 +74,21 @@ export class PhoneIdentityRepository {
         WHERE i.id = ANY($1::uuid[]) AND ${OPEN}`,
       [inviteIds, userId],
     );
+    // Accepted: those organisations see the person's own name from now on (MN19).
+    await db.query(
+      `UPDATE memberships SET invited_name = NULL
+        WHERE user_id = $2 AND invited_name IS NOT NULL
+          AND tenant_id IN (SELECT tenant_id FROM membership_invites WHERE id = ANY($1::uuid[]))`,
+      [inviteIds, userId],
+    );
+  }
+
+  /** What the organisation calls the person until they accept (MN19), on every seat of theirs there. */
+  async nameUntilAccepted(db: Queryable, userId: string, tenantId: string, name: string): Promise<void> {
+    await db.query(
+      'UPDATE memberships SET invited_name = $3 WHERE user_id = $1 AND tenant_id = $2',
+      [userId, tenantId, name],
+    );
   }
 
   /**

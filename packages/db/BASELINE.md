@@ -2709,7 +2709,8 @@ to a number is for an agent (`membership_invites_phone_agent_chk`);
 `idx_membership_invites_phone_tenant_created` for the daily limit. **`memberships`**: `paused_at`
 (read only with `status = 'inactive'`), `resumed_at`, `phone_invite_id` (FK to `membership_invites`,
 `ON DELETE SET NULL`: the invitation a seat was given with, MN6, since one invitation can give several
-seats and is issued on one of them). Starts with `SET LOCAL lock_timeout = '10s'`.
+seats and is issued on one of them), `invited_name` (what the organisation calls the person until they
+accept, MN19). Starts with `SET LOCAL lock_timeout = '10s'`.
 **Down** (development only) deletes invitations to numbers and gives each phone-only person an
 address that cannot receive mail, since the older schema cannot hold them. **Tests**:
 `test/integration/db/mobile-number-sign-in-migration.test.ts` and the down → up suite in

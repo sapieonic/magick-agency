@@ -11,9 +11,11 @@
  * `apps/server/test/unit/db/person-label-guard.test.ts`.
  *
  * @param alias the `users` alias in the query; a literal in the code, never input
+ * @param tenant the organisation the name is for, as SQL (a column or a placeholder): until the person
+ *   accepts its invitation to their number, it sees the name it typed itself (MN19)
  */
-export function personLabelSql(alias: string): string {
-  return `COALESCE(${filled(alias, 'display_name')}, ${filled(alias, 'email')}, 'Mobile ending ' || right(${alias}.phone_e164, 4))`;
+export function personLabelSql(alias: string, tenant: string): string {
+  return `COALESCE(${invitedName(alias, tenant)}, ${filled(alias, 'display_name')}, ${filled(alias, 'email')}, 'Mobile ending ' || right(${alias}.phone_e164, 4))`;
 }
 
 /**
@@ -22,9 +24,19 @@ export function personLabelSql(alias: string): string {
  * colleagues only (MN11).
  *
  * @param alias as on {@link personLabelSql}
+ * @param tenant as on {@link personLabelSql}
  */
-export function personOutsideNameSql(alias: string): string {
-  return `COALESCE(${filled(alias, 'display_name')}, ${filled(alias, 'email')})`;
+export function personOutsideNameSql(alias: string, tenant: string): string {
+  return `COALESCE(${invitedName(alias, tenant)}, ${filled(alias, 'display_name')}, ${filled(alias, 'email')})`;
+}
+
+/**
+ * What `tenant` calls a person who has not accepted its invitation (MN19), else NULL. Every seat of
+ * theirs there says the same, so any one answers.
+ */
+function invitedName(alias: string, tenant: string): string {
+  return `(SELECT im.invited_name FROM memberships im
+            WHERE im.user_id = ${alias}.id AND im.tenant_id = ${tenant} AND im.invited_name IS NOT NULL LIMIT 1)`;
 }
 
 /** The column trimmed of the whitespace JavaScript's `trim` takes off, NULL when nothing is left. */

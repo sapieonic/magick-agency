@@ -1980,7 +1980,7 @@ export class AgencyAttemptRepository {
               cam.phone_display AS campaign_phone_display,
               s.agent_user_id,
               CASE WHEN u.status <> 'deleted'
-                   THEN ${personLabelSql('u')} END AS agent_name
+                   THEN ${personLabelSql('u', 'cam.tenant_id')} END AS agent_name
          FROM agency_call_attempts a
          JOIN agency_contacts  c   ON c.id  = a.contact_id
          JOIN agency_campaigns cam ON cam.id = c.campaign_id

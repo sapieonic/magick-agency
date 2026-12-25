@@ -2,7 +2,7 @@
 
 Many agents have no email address. A supervisor can therefore invite an agent by mobile number, and
 the agent signs in to the app or the console with that number and a code sent to it by SMS. Designed
-2026-12-21, approved by Manas 2026-12-22. This doc holds the rulings MN1–MN18, the wire, what each
+2026-12-21, approved by Manas 2026-12-22. This doc holds the rulings MN1–MN19, the wire, what each
 person sees, the set-up and what is not built. The tests are listed in `modules.md`, by area.
 
 Firebase sends and checks the codes. This server never sees a code and never sends an SMS. It trusts
@@ -20,7 +20,7 @@ The link is a shortcut. The key is the code: a forwarded link gives nobody a sea
 ## 2. Rulings
 
 MN1–MN13 follow the design Manas approved. MN14–MN18 were made during the build; Manas
-approved them on 2026-12-26.
+approved them, and decided MN19, on 2026-12-26.
 
 | ID | Topic | Rule |
 |---|---|---|
@@ -42,6 +42,7 @@ approved them on 2026-12-26.
 | MN16 | A wrong number | There is no "change number". Remove the person and invite the right number; a number nobody proved is free again as soon as its invitation closes (MN14) |
 | MN17 | The proof is refreshed only for the same number | A sign-in moves `phone_verified_at` forward only when the token's number is the person's own `phone_e164` |
 | MN18 | A former holder of the number | Firebase keeps one account per number for ever, and a refreshed token says the number was proved for as long as the session lives. So: (a) a person without an email address is let in only by a sign-in made with their own number, on every request, never by a password or a Google account linked to the same Firebase account; and an SMS sign-in never opens the account of a person with an address, nor accepts an invitation sent to one, because the agents-only rule (MN3) and the pause (MN12) would not hold for them (401 `phone_sign_in_required`, `email_sign_in_required`: the clients name the way in that works). (b) A Firebase account new to the person joins only with a code typed within the hour (401 `session_too_old`), and every older sign-in on it ends. (c) A seat given to, or turned back on for, a person who holds no other ends their sign-ins older than an hour |
+| MN19 | A name another organisation gave | An invitation to a number somebody already has never shows the inviting organisation their stored name or picture until they accept. Until then it sees the name its own supervisor typed, everywhere: the answer to the invite, the "already on your team" refusal, Team, reports, call lists, and messages to customers. The name is kept on each of their seats there (`memberships.invited_name`), a seat an access save adds included, and is cleared when an invitation of that organisation is accepted (MN6). Signing in for their own organisation accepts nothing: otherwise inviting a number and waiting a day would tell its owner's name. So somebody who already signs in elsewhere, uses the new seat and never opens the link keeps the typed name there. Somebody who once accepted there keeps their own name when invited again. What can still be told is that the number is registered: the person is not shown as waiting to join. Super admins see the stored name. Invitations to email addresses are as they were |
 
 ## 3. The wire
 
@@ -68,7 +69,7 @@ the schema `packages/db/migrations/0128_mobile_number_sign_in.sql`; the SQL name
 
 **The supervisor** (Team). Invite has one field, "Email or mobile number"; a number turns the role to
 Agent and asks for a name. The hand-off says nothing was sent and offers Copy link and WhatsApp; when the
-number was already somebody's, it says whose, and whether their paused access is on again. The
+organisation knew the number already, it says as whom, and whether their paused access is on again. The
 list shows the name with the number under it, "Paused" on a paused person with "Turn access back on",
 a note to remove and invite again somebody whose number went to a new person (MN14), and explains
 why a phone-only person cannot be given another role. With the switch off, the form is the email form

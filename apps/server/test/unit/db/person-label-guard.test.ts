@@ -30,6 +30,10 @@ function handWrittenFallbacks(text: string): string[] {
   return found;
 }
 
+/** The lines that read a `users` alias `u`'s name without `invited_name` in front of it. */
+const bareNames = (text: string): string[] =>
+  text.split('\n').filter((l) => /\bu\.display_name\b/.test(l.replace(/COALESCE\(m\.invited_name, u\.display_name\)/g, ''))).map((l) => l.trim());
+
 describe('naming a person in SQL', () => {
   const files = [src, dbSrc].flatMap((root) =>
     readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).map((f) => join(root, f)));
@@ -38,6 +42,18 @@ describe('naming a person in SQL', () => {
     const offenders = files.filter((f) => f !== HELPER)
       .flatMap((f) => handWrittenFallbacks(readFileSync(f, 'utf8')).map((call) => `${relative(src, f)}: ${call}`));
     expect(offenders).toEqual([]);
+  });
+
+  /**
+   * MN19: an organisation must not read the stored name of somebody who has not accepted its invitation.
+   * A query may read `u.display_name` bare only where no organisation is shown the answer.
+   */
+  it('reads the stored name only under the name an organisation typed', () => {
+    const PLATFORM_STAFF_ONLY = join(src, 'api/routes/super-admin/tenants.ts');
+    const offenders = files.filter((f) => f !== PLATFORM_STAFF_ONLY).flatMap((f) =>
+      bareNames(readFileSync(f, 'utf8')).map((line) => `${relative(src, f)}: ${line}`));
+    expect(offenders).toEqual([]);
+    expect(bareNames(readFileSync(PLATFORM_STAFF_ONLY, 'utf8'))).not.toEqual([]);
   });
 
   it('is checked for real: both trees are read, and the helper itself is caught', () => {

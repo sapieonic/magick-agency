@@ -34,6 +34,11 @@ export interface MembershipRecord {
    * on after a pause, so that it holds the number whatever becomes of an invitation (MN13, MN14).
    */
   phone_invite_id?: string | null;
+  /**
+   * What this organisation calls the person until they accept its invitation to their number (MN19);
+   * null: `users.display_name` is theirs to see. The same on every seat of theirs in the organisation.
+   */
+  invited_name?: string | null;
   invited_by: string | null;
   created_at: Date;
   updated_at: Date;

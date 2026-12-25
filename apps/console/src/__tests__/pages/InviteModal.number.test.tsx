@@ -200,7 +200,7 @@ describe('the hand-off', () => {
     fill();
     fireEvent.click(create());
     expect((await screen.findByTestId('number-already-known')).textContent)
-      .toBe('This number already has an account in the name of R. K. Rao, so your team sees that name.');
+      .toBe('Your organisation already knows this number as R. K. Rao, so your team sees that name.');
     const share = screen.getByRole('link', { name: 'Share on WhatsApp' }) as HTMLAnchorElement;
     expect(new URL(share.href).searchParams.get('text')).toContain('Hello R. K. Rao,');
   });

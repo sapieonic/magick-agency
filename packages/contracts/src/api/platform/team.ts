@@ -168,8 +168,9 @@ export interface InviteUserResult {
     email: string | null;
     phone_e164?: string | null;
     /**
-     * On an invitation to a number: the name the person goes by. A number already in use keeps its
-     * person and their name (docs/mobile-number-sign-in.md MN1), so it can differ from the name typed.
+     * On an invitation to a number: the name the person goes by in this organisation. Somebody it
+     * knew already keeps their name (docs/mobile-number-sign-in.md MN1), so it can differ from the name
+     * typed; somebody only another organisation knew is called what was typed until they accept (MN19).
      */
     display_name?: string | null;
   };

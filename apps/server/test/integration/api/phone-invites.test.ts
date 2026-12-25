@@ -4,12 +4,13 @@ import Redis from 'ioredis';
 import type { FastifyInstance } from 'fastify';
 
 /**
- * Inviting and managing people by mobile number (docs/mobile-number-sign-in.md MN1, MN3, MN7–MN14, MN16)
+ * Inviting and managing people by mobile number (docs/mobile-number-sign-in.md MN1, MN3, MN7–MN14, MN16, MN19)
  * through the REAL middleware chain on real Postgres and Redis, with only the Firebase check stubbed:
  *
  *  - `POST /users/invite` and `POST /invites/resend` with a number: the refusals, what is written, the
  *    daily limit under concurrency, two organisations inviting one number at once;
  *  - a number that changed hands (MN14): when the old person keeps it, when it is taken off them;
+ *  - the name another organisation gave the number's owner, hidden until they accept (MN19);
  *  - the agents-only rule on every path that gives a role (MN3);
  *  - turning paused access back on, removing a paused member, and the member list.
  *
@@ -36,6 +37,8 @@ import {
   userById, whileOnHold,
 } from '../../helpers/phone-people.js';
 import { signTestSuperAdminToken } from '../../helpers/super-admin-token.js';
+import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { agencyCallSettingsRepository } from '../../../src/db/repositories/agency/call-settings.repository.js';
 import { platformAuditLogger } from '../../../src/audit/platform/audit-logger.js';
 import { configurePhoneSignIn } from '../../../src/auth/phone-sign-in-rules.js';
 import { config } from '../../../src/config/index.js';
@@ -897,6 +900,106 @@ describe('POST /users/:id/resume (MN13)', () => {
   });
 });
 
+describe('a number somebody else already has (MN19)', () => {
+  const PHOTO = 'https://photos.test/priya.png';
+  let person: Awaited<ReturnType<typeof insertPhonePerson>>;
+
+  /** Works at the other organisation, which calls them Priya Nair. */
+  beforeEach(async () => {
+    person = await insertPhonePerson({ provedDaysAgo: 1, name: 'Priya Nair' });
+    await getPool().query('UPDATE users SET avatar_url = $2 WHERE id = $1', [person.id, PHOTO]);
+    await insertPhoneSeat(person, other.id, { invite: false });
+  });
+
+  const members = async (by = admin, tenantId = tenant.id) =>
+    request(emailToken(by), 'GET', `/tenants/${tenantId}/members`, { tenantId });
+
+  /** What each read an organisation has calls the person, one entry per seat or row. */
+  const namesIn = async (tenantId: string, accountId: string, by: Email) => {
+    const listed = ((await members(by, tenantId)).json().members as Array<{ user: { id: string; display_name: string } }>)
+      .filter((m) => m.user.id === person.id).map((m) => m.user.display_name);
+    const staffing = (await agencyCallSettingsRepository.listMembersWithStaffing(tenantId, accountId, []))
+      .filter((m) => m.user_id === person.id).map((m) => m.name);
+    return new Set([
+      ...listed, ...staffing,
+      (await userRepository.findDisplayNamesInTenant([person.id], tenantId)).get(person.id),
+      ...(await userRepository.findIdentitiesInTenant([person.id], tenantId)).map((i) => i.display_name),
+    ]);
+  };
+
+  it('is called what the supervisor typed, everywhere, until they accept', async () => {
+    const res = await invite({ phone: person.phone_e164, name: 'R. Kumar', account_id: north.id });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().user).toMatchObject({ id: person.id, display_name: 'R. Kumar' });
+
+    // A second seat, or a second try at the first, keeps the name the team already sees.
+    const second = await invite({ phone: person.phone_e164, name: 'Someone', account_id: south.id });
+    expect(second.json().user.display_name).toBe('R. Kumar');
+    const again = await invite({ phone: person.phone_e164, name: 'Someone', account_id: north.id });
+    expect(again.json().message).toContain('already on your team, as R. Kumar.');
+
+    const viewer = await staff(tenant.id, 'viewer');
+    const lists = [await members(), await members(viewer)];
+    for (const answer of [res, second, again, ...lists]) {
+      expect(answer.body).not.toContain('Priya');
+      expect(answer.body).not.toContain(PHOTO);
+    }
+    expect(await namesIn(tenant.id, north.id, admin)).toEqual(new Set(['R. Kumar']));
+
+    // Signing in for their own organisation accepts nothing.
+    expect((await accept(phoneToken(person.phone_e164))).statusCode).toBe(200);
+    expect(await namesIn(tenant.id, north.id, admin)).toEqual(new Set(['R. Kumar']));
+    const home = await insertAccount({ tenant_id: other.id }) as { id: string };
+    expect(await namesIn(other.id, home.id, otherAdmin)).toEqual(new Set(['Priya Nair']));
+
+    const claimed = await app.inject({
+      method: 'POST', url: `/invites/${linkToken(second)}/claim`, payload: { id_token: phoneToken(person.phone_e164) },
+    });
+    expect(claimed.statusCode).toBe(200);
+    expect(await namesIn(tenant.id, north.id, admin)).toEqual(new Set(['Priya Nair']));
+    expect((await members()).body).toContain(PHOTO);
+  });
+
+  it('keeps the typed name on a seat an access save adds, and on a paused one turned back on', async () => {
+    await invite({ phone: person.phone_e164, name: 'R. Kumar', account_id: north.id });
+    const saved = await request(emailToken(admin), 'PUT', `/users/${person.id}/access`, {
+      tenantId: tenant.id,
+      payload: { scope: 'accounts', accounts: [north.id, south.id].map((id) => ({ account_id: id, role: 'agent' })) },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(await namesIn(tenant.id, south.id, admin)).toEqual(new Set(['R. Kumar']));
+
+    await getPool().query(`UPDATE memberships SET status = 'inactive', paused_at = now() WHERE user_id = $1 AND tenant_id = $2`, [person.id, tenant.id]);
+    const back = await invite({ phone: person.phone_e164, name: 'Someone', account_id: north.id });
+    expect(back.json()).toMatchObject({ access_resumed: true, user: { display_name: 'R. Kumar' } });
+  });
+
+  it('takes the new name for somebody removed before they accepted, and their own for one who had', async () => {
+    const remove = () => request(emailToken(admin), 'DELETE', `/users/${person.id}/membership`, { tenantId: tenant.id });
+    await invite({ phone: person.phone_e164, name: 'R. Kumar' });
+    expect((await remove()).statusCode).toBeLessThan(300);
+    const second = await invite({ phone: person.phone_e164, name: 'Ravi K' });
+    expect(second.json().user.display_name).toBe('Ravi K');
+    expect(await namesIn(tenant.id, north.id, admin)).toEqual(new Set(['Ravi K']));
+
+    await app.inject({
+      method: 'POST', url: `/invites/${linkToken(second)}/claim`, payload: { id_token: phoneToken(person.phone_e164) },
+    });
+    expect((await remove()).statusCode).toBeLessThan(300);
+    expect((await invite({ phone: person.phone_e164, name: 'Someone' })).json().user.display_name).toBe('Priya Nair');
+  });
+
+  it('holds for a number that is only invited elsewhere, until its first sign-in accepts both', async () => {
+    const phone = newNumber();
+    await invite({ phone, name: 'Asha Rao' }, otherAdmin, other.id);
+    const mine = await invite({ phone, name: 'A. Rao' });
+    expect(mine.json().user.display_name).toBe('A. Rao');
+    expect((await members()).body).not.toContain('Asha Rao');
+    expect((await accept(phoneToken(phone))).statusCode).toBe(200);
+    expect((await members()).body).toContain('Asha Rao');
+  });
+});
+
 describe('GET /tenants/:id/members', () => {
   it('gives the number, and a paused seat only when asked for', async () => {
     const working = await insertPhonePerson({ provedDaysAgo: 1 });
@@ -916,6 +1019,7 @@ describe('GET /tenants/:id/members', () => {
       expect(m).not.toHaveProperty('paused_at');
       expect(m).not.toHaveProperty('resumed_at');
       expect(m).not.toHaveProperty('phone_invite_id');
+      expect(m).not.toHaveProperty('invited_name');
     }
 
     const all = await members('?include=paused');

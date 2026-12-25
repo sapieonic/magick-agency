@@ -576,7 +576,7 @@ export class ActionRunRepository {
               k.status AS campaign_status, k.disposition_catalog, k.calling_window_start::text AS calling_window_start,
               k.calling_window_end::text AS calling_window_end, k.calling_days, k.default_timezone,
               now() AS db_now,
-              (SELECT ${personOutsideNameSql('u')}
+              (SELECT ${personOutsideNameSql('u', 'a.tenant_id')}
                  FROM agency_agent_sessions s JOIN users u ON u.id = s.agent_user_id
                 WHERE s.id = a.reserved_agent_id AND u.status <> 'deleted') AS agent_name
          FROM agency_call_attempts a

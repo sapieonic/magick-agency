@@ -1412,7 +1412,8 @@ review's (2026-12-18). AV24 is My calls for agents (2026-12-19, `call-log.md` §
 ## Mobile number sign-in for agents (MN)
 
 Agents invited by, and signing in with, a mobile number and a code by SMS. Approved by Manas
-2026-12-22; the full table, MN1–MN18, is in
+2026-12-22; the full table, MN1–MN19, is in
 [`mobile-number-sign-in.md`](mobile-number-sign-in.md) §2. MN14–MN18 (a number given up, mail, a wrong
 number, the refreshed proof, a former holder of the number) were added while building and
-approved by Manas on 2026-12-26.
+approved by Manas on 2026-12-26, who also decided MN19: a number another organisation knows goes by the
+name the supervisor typed until the person accepts.
