@@ -1285,6 +1285,57 @@ no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (d
 To turn it off: Off for the tenant or account. The links stay as they are (their keys sealed);
 Disconnect, still offered, erases a key.
 
+### Rolling back past 2026-12-24
+
+What a server from before the "After each call" rules (MV160–MV175, MV184) does on a database the
+newer one has used. The migrations are additive and stay; it starts and runs calls on them. Each line
+below was seen by running that server's code on such a database.
+
+1. **It messages customers after every call.** It does not know "once per contact" (`frequency`): a
+   rule on an outcome button that has it starts its automation again on each call of a contact, three
+   calls, three times. **Fix forward if you can. If you must go back, first do the steps below.**
+2. **"After each call" rules (`call.finished`) stop, silently.** No run is written and nothing is
+   logged; the campaign's other rules run and calls finish as usual. Those customers get nothing.
+3. **A rule that leaves out a detail with no value (`missing_values`) sends nothing** for a customer
+   who lacks one: the run is skipped, `variable_unavailable`. With every detail present it starts.
+4. **Saving is refused while such a rule is there.** The campaign and template lists and pages open.
+   Saving a campaign's settings with automations on, saving a template, and creating a campaign
+   from the template (with automations on or off) answer 400 on the rule: "Unrecognized key(s) in object: 'frequency'" (or
+   `missing_values`, `automation_name`), or that its trigger "must be call.dispositioned, …". Removing
+   the rule, or a save with automations off, goes through. Switching the rule off there does not: it
+   still holds the key.
+5. **Runs under way are neither lost nor sent twice.** One waiting to start starts; one cut off while
+   starting is asked again under the same key, which MagickVoice answers with the first run. One
+   MagickVoice is still waiting in is looked at 7 times at most, then stays "Started" until
+   MagickVoice's own event ends it. The log says no more than Started or Completed.
+
+**Before going back**, on the newer server:
+
+1. Find the rules, read-only:
+
+   ```sql
+   SELECT 'campaign' AS held_by, c.tenant_id, c.account_id, c.id, c.name, c.status::text AS status,
+          r->>'id' AS rule_id, r->>'name' AS rule_name, r->'trigger'->>'kind' AS trigger, r->>'enabled' AS enabled
+     FROM agency_campaigns c, jsonb_array_elements(c.automation_rules) r
+    WHERE r->'trigger'->>'kind' = 'call.finished' OR r ? 'frequency' OR r->'action' ? 'missing_values'
+   UNION ALL
+   SELECT 'template', t.tenant_id, t.account_id, t.id, t.name, NULL,
+          r->>'id', r->>'name', r->'trigger'->>'kind', r->>'enabled'
+     FROM agency_campaign_templates t, jsonb_array_elements(COALESCE(t.sections #> '{automations,automation_rules}', '[]')) r
+    WHERE r->'trigger'->>'kind' = 'call.finished' OR r ? 'frequency' OR r->'action' ? 'missing_values'
+    ORDER BY 1, 2, 3, 5;
+   ```
+
+2. Switch `agency_automations_enabled` **Off** for each tenant or account listed. This is what stops the
+   sending, on the older server too: calls write no run, and a run still waiting to start is cancelled,
+   not kept for later. It stops all of that account's automations and WhatsApp messages by rule.
+   A run MagickVoice already took goes on there: to stop one, switch the automation off in MagickVoice.
+3. To keep an account's other rules going, switch off or remove only the rules listed, on the newer
+   server, before going back. A run of theirs already waiting to start still starts.
+
+**Going forward again:** switch the flag back On. The older server keeps no record of whom a "once per
+contact" rule reached, so a contact it messaged is messaged once more after their next call.
+
 ## Enabling campaign templates for a tenant
 
 `agency_campaign_templates_enabled` (off by default; global, tenant; client-exposed; CT17) gates
