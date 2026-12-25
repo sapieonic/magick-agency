@@ -52,6 +52,8 @@ export function spokenWords(xml: string | null): string | undefined {
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
+/** From a call's end to its recording being ready at the simulated carrier. */
+const RECORDING_READY_MS = 300;
 
 /**
  * Waits out a ring: `'cue'` once the spec answers the call, `'stop'` once `stop()` is true (the
@@ -306,18 +308,18 @@ export class VoicelinkSim {
     await call.run({
       name: 'end',
       steps: [
+        { do: 'webhook', spec: { event: 'call.ended', call: { status: 'ended', hangupCause: '16', sipStatus: '200', answeredAt, endedAt: nowIso(), durationSec } } },
+        // The recording is ready a moment after the call has ended, as at a real carrier.
+        { do: 'wait', ms: RECORDING_READY_MS },
         {
-          do: 'webhooks',
-          specs: [
-            { event: 'call.ended', call: { status: 'ended', hangupCause: '16', sipStatus: '200', answeredAt, endedAt: nowIso(), durationSec } },
-            {
-              event: 'call.completed',
-              call: {
-                status: 'ended', callStatus: 'ANSWERED', hangupCause: '16', hangupReason: 'Normal Clearing',
-                sipStatus: '200', answeredAt, endedAt: nowIso(), durationSec, recordingUrl,
-              },
+          do: 'webhook',
+          spec: {
+            event: 'call.completed',
+            call: {
+              status: 'ended', callStatus: 'ANSWERED', hangupCause: '16', hangupReason: 'Normal Clearing',
+              sipStatus: '200', answeredAt, endedAt: nowIso(), durationSec, recordingUrl,
             },
-          ],
+          },
         },
         { do: 'close', code: 1000 },
       ],

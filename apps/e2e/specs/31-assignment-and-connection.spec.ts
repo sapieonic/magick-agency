@@ -41,6 +41,8 @@ test('assigned customers: each agent is given only their own, from their own cal
   await supervisorApi.req('PUT', `/proxy/agency/campaigns/${id}/agents/${asha.userId}/caller-id`, { caller_id: world.callerIds[1] });
   await supervisorApi.req('POST', `/proxy/agency/campaigns/${id}/start`, {});
   await signIn(page, world.agents[0]);
+  // With customers of their own, an agent lands on their home, not the station.
+  await page.goto(scoped(world, `/station?campaign=${id}`));
   const station = new Station(page);
   await station.startWork();
   await station.expectOnCallWith('Mine Meena');
@@ -49,12 +51,12 @@ test('assigned customers: each agent is given only their own, from their own cal
   await station.endCall();
   await station.expectWrapUp();
   await station.fileOutcome('Voicemail');
-  // Ravi's customer waits for Ravi, though Asha is free.
-  await expect(page.getByText('No customers are waiting.', { exact: false }).first()).toBeVisible({ timeout: 20_000 });
+  // Ravi's customer waits for Ravi, though Asha is free: her next call is her own customer again, later.
+  await expect(page.getByText(/^Your next call is at /).first()).toBeVisible({ timeout: 20_000 });
   expect(await sim.calls(theirs)).toHaveLength(0);
   const own = await asha.req<{ rows?: unknown[]; contacts?: unknown[] }>('GET', `/proxy/agency/my-contacts?campaign_id=${id}`);
-  expect(JSON.stringify(own)).toContain('Mine Meena');
-  expect(JSON.stringify(own)).not.toContain('Theirs Tarun');
+  expect(JSON.stringify(own)).toContain(mine);
+  expect(JSON.stringify(own)).not.toContain(theirs);
 });
 
 test('every call must belong to a campaign: the soft phone asks which, and an agent in no work cannot dial', async ({ page, world, supervisorApi, newUserPage }) => {

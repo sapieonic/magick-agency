@@ -32,6 +32,7 @@ test('an invitation is resent, and a withdrawn one opens nothing', async ({ page
   await page.getByRole('button', { name: 'Send invite' }).click();
   await expect(page.getByTestId('invite-emailed')).toContainText(email);
   await expect.poll(async () => (await sim.mail(email)).length).toBe(1);
+  const first = (await linkInMail(email))!;
 
   await openTeam(page, world);
   await expect(memberRow(page, email)).toContainText('Pending');
@@ -39,18 +40,24 @@ test('an invitation is resent, and a withdrawn one opens nothing', async ({ page
   await page.getByRole('dialog').getByRole('button', { name: /^(Resend|Send)/ }).click();
   await expect.poll(async () => (await sim.mail(email)).length).toBe(2);
   const link = (await linkInMail(email))!;
+  const context = await browser.newContext({ baseURL: new URL(link).origin });
+  await routeIdentity(context);
+  const visitor = await context.newPage();
+  // The new link opens the join page; the one before it no longer does.
+  await visitor.goto(link);
+  await expect(visitor.getByText('Create a password instead')).toBeVisible();
+  await visitor.goto(first);
+  await expect(visitor.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(visitor.getByText('Create a password instead')).toHaveCount(0);
 
   await openTeam(page, world);
   await act(page, email, 'Remove');
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(memberRow(page, email)).toHaveCount(0);
 
-  const context = await browser.newContext({ baseURL: new URL(link).origin });
-  await routeIdentity(context);
-  const visitor = await context.newPage();
   await visitor.goto(link);
-  await expect(visitor.getByText('Create a password instead')).toHaveCount(0);
   await expect(visitor.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(visitor.getByText('Create a password instead')).toHaveCount(0);
   await expect(visitor.locator('input[type=password]')).toHaveCount(0);
   await context.close();
 });
