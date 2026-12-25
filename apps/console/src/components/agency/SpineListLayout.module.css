@@ -320,7 +320,8 @@
   padding: 8px 10px 8px 32px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg-tertiary);
+  /* Not the `background` shorthand, which would take a dropdown's arrow away (global.css). */
+  background-color: var(--bg-tertiary);
   color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
@@ -335,6 +336,15 @@
 }
 
 .fieldInput[type='date'] {
+  padding-left: 10px;
+}
+
+/* A dropdown: room for its arrow on the right, and on the left only where an icon stands there. */
+select.fieldInput {
+  padding-right: 32px;
+}
+
+select.fieldInput:not(.inputIcon ~ *) {
   padding-left: 10px;
 }
 
