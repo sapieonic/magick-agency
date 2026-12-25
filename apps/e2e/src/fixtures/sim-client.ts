@@ -34,10 +34,11 @@ export const sim = {
     call<{ localId: string }>('POST', '/_sim/firebase/users', { email, password, displayName }),
   /**
    * An ID token for `email`, for API calls made as that console user. Without `password` the
-   * user must be registered already (their password is not touched).
+   * user must be registered already (their password is not touched). `signedInAgoSeconds` makes it
+   * a token of a sign-in that long ago, refreshed since.
    */
-  idToken: async (email: string, password?: string) => {
-    const { idToken, error } = await call<{ idToken?: string; error?: string }>('POST', '/_sim/firebase/token', { email, password });
+  idToken: async (email: string, password?: string, signedInAgoSeconds?: number) => {
+    const { idToken, error } = await call<{ idToken?: string; error?: string }>('POST', '/_sim/firebase/token', { email, password, signedInAgoSeconds });
     if (!idToken) throw new Error(`sim: no ID token for ${email}: ${error ?? 'unknown'}`);
     return idToken;
   },

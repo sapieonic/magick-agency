@@ -231,7 +231,10 @@ export class Simulator {
         ? this.firebase.upsertUser(String(b['email']), String(b['password']))
         : this.firebase.userByEmail(String(b['email']));
       if (!user) return json(404, { error: `no fake Firebase user ${String(b['email'])}` });
-      return json(200, { idToken: this.firebase.idToken(user) });
+      const ago = Number(b['signedInAgoSeconds'] ?? 0);
+      // They were there when they signed in (a sign-in before the account is one Firebase revoked).
+      user.createdAt = Math.min(user.createdAt, Date.now() - ago * 1000 - 1000);
+      return json(200, { idToken: this.firebase.idToken(user, ago) });
     }
     if (path === '/_sim/calls' && method === 'GET') {
       const since = Number(url.searchParams.get('since') ?? '0') || 0;
