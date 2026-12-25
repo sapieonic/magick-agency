@@ -26,7 +26,12 @@ const TONE_COLOR: Readonly<Record<AutomationRunTone, string>> = {
 };
 
 /** The badge's icon for a word of the page's own. */
-const ICON_OF: Readonly<Record<string, string>> = { partly_sent: 'partially_failed', not_sent: 'failed', waiting: 'pending' };
+const ICON_OF: Readonly<Record<string, string>> = {
+  partly_sent: 'partially_failed',
+  not_sent: 'failed',
+  not_confirmed: 'partially_failed',
+  waiting: 'pending',
+};
 
 /**
  * A run's status as web-ui's badge: the word says it (Waiting, Sent, Partly sent, Failed, ...), its

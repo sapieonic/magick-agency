@@ -57,6 +57,7 @@ type AutomationRunShortfall = Exclude<AgencyAutomationRunStatusFilter, AgencyAct
 const SHORTFALL_LABELS: Readonly<Record<AutomationRunShortfall, string>> = {
   partly_sent: 'Partly sent',
   not_sent: 'Not sent',
+  not_confirmed: 'Not confirmed',
   waiting: 'Waiting',
 };
 
@@ -67,7 +68,7 @@ const SHORTFALL_LABELS: Readonly<Record<AutomationRunShortfall, string>> = {
  */
 export function automationRunShown(run: Pick<AgencyAutomationRunRow, 'status'> & Partial<Pick<AgencyAutomationRunRow, 'automation'>>): AgencyAutomationRunStatusFilter {
   const result = run.automation?.result;
-  return result === 'partly_sent' || result === 'not_sent' || result === 'waiting' ? result : run.status;
+  return result != null && Object.hasOwn(SHORTFALL_LABELS, result) ? result as AutomationRunShortfall : run.status;
 }
 
 /** What a run's badge says, by the kind of rule it is (MV62, MV115, MV184). */
@@ -94,6 +95,7 @@ export const AUTOMATION_RUN_STATUS_CHOICES: Array<{ value: string; label: string
   { value: 'read', label: 'Read', statuses: ['read'] },
   { value: 'partly_sent', label: 'Partly sent', statuses: ['partly_sent'] },
   { value: 'not_sent', label: 'Not sent', statuses: ['not_sent'] },
+  { value: 'not_confirmed', label: 'Not confirmed', statuses: ['not_confirmed'] },
   { value: 'failed', label: 'Failed', statuses: ['failed'] },
   { value: 'skipped', label: 'Skipped', statuses: ['skipped'] },
   { value: 'cancelled', label: 'Cancelled', statuses: ['cancelled'] },
@@ -104,7 +106,7 @@ export function statusesOf(chosen: readonly string[]): AgencyAutomationRunStatus
   return AUTOMATION_RUN_STATUS_CHOICES.flatMap((c) => (chosen.includes(c.value) ? c.statuses : []));
 }
 
-/** How a status chip looks: the word always says it, the tone only adds to it. `warn`: under way, or not all of it went. */
+/** How a status chip looks: the word always says it, the tone only adds to it. `warn`: under way, not all of it went, or nobody can say. */
 export type AutomationRunTone = 'neutral' | 'warn' | 'good' | 'bad' | 'muted';
 
 export function automationRunTone(shown: AgencyAutomationRunStatusFilter): AutomationRunTone {
@@ -113,6 +115,7 @@ export function automationRunTone(shown: AgencyAutomationRunStatusFilter): Autom
     case 'sending':
     case 'waiting':
     case 'partly_sent':
+    case 'not_confirmed':
       return 'warn';
     case 'sent':
     case 'delivered':

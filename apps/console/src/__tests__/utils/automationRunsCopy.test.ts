@@ -17,6 +17,7 @@ import {
   automationRunDetailLine,
   automationRunReasonLine,
   automationRunShown,
+  automationRunTone,
   automationRunStatusLabel,
   statusesOf,
   automationRunTriggerLine,
@@ -160,6 +161,7 @@ describe('what a run came to for the customer (MV184)', () => {
     ['delivered', 'sent', 'delivered', 'Completed'],
     ['delivered', 'partly_sent', 'partly_sent', 'Partly sent'],
     ['delivered', 'not_sent', 'not_sent', 'Not sent'],
+    ['delivered', 'not_confirmed', 'not_confirmed', 'Not confirmed'],
     ['delivered', null, 'delivered', 'Completed'],
     ['delivered', undefined, 'delivered', 'Completed'],
     ['sent', 'waiting', 'waiting', 'Waiting'],
@@ -171,6 +173,16 @@ describe('what a run came to for the customer (MV184)', () => {
   ])('%s with the result %s is listed as %s and reads %s', (status, result, value, word) => {
     expect(shown(status, result)).toBe(value);
     expect(automationRunStatusLabel(shown(status, result), 'run_automation')).toBe(word);
+  });
+
+  it('a result this build does not know reads as the run’s status', () => {
+    expect(shown('delivered', 'something_new' as Result)).toBe('delivered');
+  });
+
+  it.each([
+    ['partly_sent', 'warn'], ['not_confirmed', 'warn'], ['waiting', 'warn'], ['not_sent', 'bad'], ['failed', 'bad'], ['delivered', 'good'],
+  ] as const)('%s looks %s', (value, tone) => {
+    expect(automationRunTone(value)).toBe(tone);
   });
 
   it('a WhatsApp message’s run is by its status alone', () => {

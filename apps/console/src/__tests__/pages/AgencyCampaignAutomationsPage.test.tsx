@@ -238,6 +238,35 @@ describe('the Automations tab', () => {
     }
   });
 
+  it('one nobody can confirm says so in amber with a warning sign, never Completed or Not sent, and is listed by itself (MV184, MV185)', async () => {
+    const auto = (result: 'partly_sent' | 'not_confirmed' | 'sent' | 'failed' | null, line: string | null) => ({
+      action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', line, result, waiting_until: null },
+    });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [
+        run({ id: 'c-1', ...auto('not_confirmed', 'WhatsApp: we could not confirm whether it was sent.'), status: 'delivered' }),
+        run({ id: 'c-2', ...auto('not_confirmed', 'Email not sent: no email address for this contact. WhatsApp: we could not confirm whether it was sent.'), status: 'delivered' }),
+        run({ id: 'c-3', ...auto('not_confirmed', 'Web address: we could not confirm the call.'), status: 'delivered' }),
+        run({ id: 'c-4', ...auto('partly_sent', 'Email sent. WhatsApp: we could not confirm whether it was sent.'), status: 'delivered' }),
+        run({ id: 'c-5', ...auto('sent', 'WhatsApp sent. Web address: we could not confirm the call.'), status: 'delivered' }),
+        run({ id: 'c-6', ...auto('failed', 'WhatsApp: we could not confirm whether it was sent.'), status: 'failed', reason: 'automation_failed' }),
+        run({ id: 'c-7', ...auto(null, 'WhatsApp: we could not confirm whether it was sent.'), status: 'cancelled', reason: 'automation_cancelled' }),
+        run({ id: 'c-8', ...auto(null, null), status: 'delivered' }),
+      ],
+      next_cursor: null, limit: 50,
+    });
+    await renderPage();
+    const chips = screen.getAllByTestId('automation-run-status');
+    expect(chips.map((c) => c.textContent)).toEqual([
+      'Not confirmed', 'Not confirmed', 'Not confirmed', 'Partly sent', 'Completed', 'Failed', 'Cancelled', 'Completed',
+    ]);
+    expect(chips[0]!.querySelector('svg')!.getAttribute('class')).toContain('lucide-triangle-alert');
+    expect((chips[0]!.firstElementChild as HTMLElement).style.color).toBe('var(--warning)');
+    fireEvent.click(screen.getByRole('button', { name: /Status/ }));
+    await act(async () => { fireEvent.click(screen.getByLabelText('Not confirmed')); });
+    expect(lastCall()[1]).toMatchObject({ statuses: ['not_confirmed'] });
+  });
+
   it('a table with a caption and column headers', async () => {
     mocks.getCampaignAutomationRuns.mockResolvedValue({ rows: [run()], next_cursor: null, limit: 50 });
     await renderPage();
