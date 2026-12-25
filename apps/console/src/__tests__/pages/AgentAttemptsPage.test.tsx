@@ -352,7 +352,10 @@ describe('My calls: what is owed is counted when it can have changed, not on eve
     expect(asksForCounts()).toBe(false);
     mocks.getMyCalls.mockResolvedValue(page([ANSWERED], { counts: { to_follow_up: 7, missed_open: 6, callbacks_due: 1 } }));
     const reads = mocks.getMyCalls.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh my calls' }));
+    // Refresh cannot be pressed while the chip's own list is still loading.
+    const refresh = screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh my calls' });
+    await waitFor(() => expect(refresh.disabled).toBe(false));
+    fireEvent.click(refresh);
     await waitFor(() => expect(mocks.getMyCalls.mock.calls.length).toBe(reads + 1));
     expect(lastQuery()).toMatchObject({ type: 'inbound', includeCounts: true });
     await waitFor(() => expect(badge()).toBe('7'));
