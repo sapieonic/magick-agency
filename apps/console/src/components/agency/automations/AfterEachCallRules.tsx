@@ -198,7 +198,7 @@ function AfterCallRow({ rule, index, dispositions, automationName, live, server,
 
 /**
  * The same rules for a reader who cannot edit the campaign: each in one sentence, read-only, with
- * the automations flag on. Nothing is read (MV77), so no automation is named.
+ * the automations flag on. Nothing is read (MV77), so an automation is named as its rule keeps it.
  */
 export function AfterEachCallSummaries({ rules, dispositions }: {
   rules: readonly AgencyAutomationRule[];

@@ -309,13 +309,17 @@ export function automationRuleLabel(run: Pick<AgencyAutomationRunRow, 'rule_id' 
   return run.rule_name ?? run.rule_id;
 }
 
-/** What the run does: "WhatsApp: payment_thanks (en)", or "MagickVoice automation" (its id says nothing to a person). */
+/**
+ * What the run does: "WhatsApp: payment_thanks (en)", or "MagickVoice automation ‘Follow up’" by the
+ * name kept with the run; "MagickVoice automation" on a run that kept none, never its id (MV181).
+ */
 export function automationActionLine(run: Pick<AgencyAutomationRunRow, 'action_kind' | 'whatsapp' | 'automation'>): string {
   if (run.action_kind === 'whatsapp_template') {
     const name = run.whatsapp?.template_name ?? 'a template';
     return run.whatsapp?.language ? `WhatsApp: ${name} (${run.whatsapp.language})` : `WhatsApp: ${name}`;
   }
-  return 'MagickVoice automation';
+  const name = run.automation?.automation_name?.trim();
+  return name ? `MagickVoice automation ‘${name}’` : 'MagickVoice automation';
 }
 
 /** "20 Nov, 3:00 PM", on the reader's clock: when the rule fired. */

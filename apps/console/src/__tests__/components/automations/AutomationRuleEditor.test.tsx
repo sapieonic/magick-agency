@@ -214,7 +214,7 @@ describe('the picker (MV140, MV141)', () => {
     await act(async () => {});
     expect(screen.getByTestId('rule-automation-missing-0').textContent).toContain('MagickVoice no longer lists this automation');
     expect(picker().value).toBe('auto_gone');
-    expect(picker().selectedOptions[0]!.textContent).toBe('Automation not found in MagickVoice');
+    expect(picker().selectedOptions[0]!.textContent).toBe('MagickVoice automation (not found in MagickVoice)');
     // The whole list was read and does not have it: reading it alone could say no more.
     expect(mocks.getIntegrationAutomation).not.toHaveBeenCalled();
     cleanup();
@@ -280,7 +280,7 @@ describe('building a rule (MV140, MV142)', () => {
     expect(validateConfig(latest, { automationRules: true })['automation_rules[0].action.automation_id']).toBe('Pick the MagickVoice automation to start.');
     fireEvent.change(picker(), { target: { value: 'auto_1' } });
     expect(latest.automationRules[0]!.action).toEqual({
-      kind: 'run_automation', automation_id: 'auto_1',
+      kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow',
       variables: { customer_name: { source: 'literal', value: '' }, amount: { source: 'literal', value: '' } },
     });
     // Each is held until it is filled in, on its own row.

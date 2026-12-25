@@ -55,7 +55,7 @@ const LINES = [
 ];
 const FROM = { columns: ['name', 'Email', 'city'], nameColumn: 'name' };
 
-const CALL = { id: 'auto_1', variable_keys: ['customer_number', 'customer_email', 'policy_number'], source: 'agency_call' as const };
+const CALL = { id: 'auto_1', name: 'Dues flow', variable_keys: ['customer_number', 'customer_email', 'policy_number'], source: 'agency_call' as const };
 const CUSTOM = { ...CALL, source: 'custom' as const };
 
 const fresh = () => newAutomationRule(FINISHED_TARGET, '', 'r1');
@@ -185,7 +185,7 @@ describe('an automation picked (MV165, MV178)', () => {
   it('made for Agency: `leave_out`, its number from the call, the clear email column; an unclear one left out, never held', () => {
     const rule = withAutomation(fresh(), CALL, FROM);
     expect(rule.action).toEqual({
-      kind: 'run_automation', automation_id: 'auto_1', missing_values: 'leave_out',
+      kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', missing_values: 'leave_out',
       variables: { customer_number: { source: 'fact', fact: 'customer_number' }, customer_email: { source: 'contact_field', field: 'Email' } },
     });
     expect(automationRuleFindings([rule], BUTTONS)).toEqual({});

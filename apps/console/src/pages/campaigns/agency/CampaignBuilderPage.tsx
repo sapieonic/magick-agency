@@ -409,6 +409,7 @@ export default function CampaignBuilderPage() {
   const template = useBuilderTemplate({
     checks: ruleChecks,
     sendAutomationRules: rulesListed,
+    automationName: automationGate.automationName,
     campaignId,
     config,
     recording,
@@ -667,6 +668,7 @@ export default function CampaignBuilderPage() {
           {
             ...buildConfigPayload(config, assignmentEnabled ? 'all' : 'none', {
               automationRules: rulesListed,
+              automationName: automationGate.automationName,
               // A draft: the mode may change (§3).
               dialling: predictiveEnabled ? 'all' : 'none',
             }),

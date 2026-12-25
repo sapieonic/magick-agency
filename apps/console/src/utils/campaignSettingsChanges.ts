@@ -1,7 +1,9 @@
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { CampaignConfigState } from './agencyCampaignConfigForm';
 import type { CampaignRecordingState } from './agencyCampaignRecording';
 import { sameCarrier, type CarrierChoice } from './agencyCarriers';
 import { sameBreakLimits, type BreakReasonsForm } from './agency/breakLimits';
+import { withoutAutomationNames } from './integrations/automationName';
 import { stationChanges, type StationSettingsForm } from './agency/stationSettings';
 
 /**
@@ -50,10 +52,17 @@ function stable(value: unknown): string {
   ));
 }
 
-/** Calling days are a set: ticking Tuesday off and on again is no change. */
+/**
+ * Calling days are a set: ticking Tuesday off and on again is no change. Nor is an automation's
+ * name beside its id, which a save adds (MV181).
+ */
 function sameValue(path: string, a: unknown, b: unknown): boolean {
   if (path === 'window.days' && Array.isArray(a) && Array.isArray(b)) {
     return stable([...a].sort()) === stable([...b].sort());
+  }
+  if (path === 'automationRules') {
+    const [was, now] = [a, b].map((rules) => withoutAutomationNames((rules ?? []) as AgencyAutomationRule[]));
+    return stable(was) === stable(now);
   }
   return stable(a) === stable(b);
 }

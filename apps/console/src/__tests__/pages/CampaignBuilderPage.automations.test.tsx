@@ -174,7 +174,7 @@ describe('New campaign’s rule editor', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sent().automation_rules).toEqual([{
       id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
-      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} }, frequency: { mode: 'once_per_contact' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {} }, frequency: { mode: 'once_per_contact' },
     }]);
   });
 
@@ -247,7 +247,7 @@ describe('New campaign’s rule editor', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
     expect(sent().automation_rules).toEqual([expect.objectContaining({
       trigger: { kind: 'campaign.completed' },
-      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { what: { source: 'fact', fact: 'transition' } } },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: { what: { source: 'fact', fact: 'transition' } } },
     })]);
   });
 });

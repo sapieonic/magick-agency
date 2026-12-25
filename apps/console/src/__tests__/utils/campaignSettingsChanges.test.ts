@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { changedSettings, type CampaignSettingsForm } from '../../utils/campaignSettingsChanges';
 import { configFromCampaign } from '../../utils/agencyCampaignConfigForm';
+import type { AgencyAutomationRule } from '@magick-agency/contracts/agency';
 import type { AgencyCampaign } from '../../types/agency-campaign';
 
 /** The unsaved-changes bar's count: one per setting a person would name, never a false one. */
@@ -36,6 +37,18 @@ function form(): CampaignSettingsForm {
 describe('changedSettings', () => {
   it('finds nothing in a form as loaded, or in an equal copy of it', () => {
     expect(changedSettings(form(), form())).toEqual([]);
+  });
+
+  it('an automation’s name alone, added or changed, is no change; another automation is (MV181)', () => {
+    const withRule = (action: Record<string, unknown>): CampaignSettingsForm => {
+      const f = form();
+      const rule = { id: 'r-1', name: 'Thank', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' }, action: { kind: 'run_automation', variables: {}, ...action } };
+      return { ...f, config: { ...f.config, automationRules: [rule as unknown as AgencyAutomationRule] } };
+    };
+    const old = withRule({ automation_id: 'auto_1' });
+    expect(changedSettings(old, withRule({ automation_id: 'auto_1', automation_name: 'Dues flow' }))).toEqual([]);
+    expect(changedSettings(withRule({ automation_id: 'auto_1', automation_name: 'Dues' }), withRule({ automation_id: 'auto_1', automation_name: 'Dues flow' }))).toEqual([]);
+    expect(changedSettings(old, withRule({ automation_id: 'auto_2' }))).toEqual(['automationRules']);
   });
 
   it('names each changed setting once', () => {

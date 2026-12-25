@@ -110,15 +110,15 @@ describe('a new automation rule, and an automation picked (MV140, MV142)', () =>
 
   it('picking an automation keeps the id and the map; an empty map takes the names its sample declares, unmapped', () => {
     const fresh = newAutomationRule({ kind: 'code', code: 'will_pay' }, 'Will pay', 'r1');
-    const picked = withAutomation(fresh, { id: 'auto_9', variable_keys: ['customer_name', 'amount'] });
+    const picked = withAutomation(fresh, { id: 'auto_9', name: 'Dues flow', variable_keys: ['customer_name', 'amount'] });
     expect(picked.id).toBe('r1');
     expect(picked.action).toEqual({
-      kind: 'run_automation', automation_id: 'auto_9',
+      kind: 'run_automation', automation_id: 'auto_9', automation_name: 'Dues flow',
       variables: { customer_name: { source: 'literal', value: '' }, amount: { source: 'literal', value: '' } },
     });
-    const none = withAutomation(RUN, { id: 'auto_2', variable_keys: [] });
-    expect(none.action).toEqual({ kind: 'run_automation', automation_id: 'auto_2', variables: {} });
-    const mapped = withAutomation(ON_PAUSE, { id: 'auto_2', variable_keys: ['x'] });
+    const none = withAutomation(RUN, { id: 'auto_2', name: 'Second flow', variable_keys: [] });
+    expect(none.action).toEqual({ kind: 'run_automation', automation_id: 'auto_2', automation_name: 'Second flow', variables: {} });
+    const mapped = withAutomation(ON_PAUSE, { id: 'auto_2', name: 'Second flow', variable_keys: ['x'] });
     expect(mapped.action).toMatchObject({ variables: { why: { source: 'fact', fact: 'pause_reason' } } });
   });
 

@@ -21,6 +21,7 @@ import type {
 import { rowAfterEdit, type CatalogEdit } from '../agencyCampaignConfigForm';
 import { factAllowedOn, rulesWithMissingCodes } from '@magick-agency/domain/automation-rules';
 import { CONDITION_COPY, conditionFindings, conditionsWords } from './automationConditions';
+import { automationNameOf, withAutomationId } from './automationName';
 import { firstDetails, frequencyProblem, isAgencyCallAutomation, NEW_RULE_FREQUENCY, type DetailColumns } from './automationDetails';
 import { frequencyWords } from '@magick-agency/domain/automation-inputs';
 
@@ -202,27 +203,28 @@ export function withAutomationAction(rule: AgencyAutomationRule, patch: Partial<
 }
 
 /**
- * `rule` starting `automation` (MV142): its id, the map kept as it was; a map still empty takes the
+ * `rule` starting `automation` (MV142): its id and name (MV181), the map kept as it was; a map still empty takes the
  * names the automation's sample declares, each not mapped yet, so the admin sees what it expects.
  * One made for "after a Magick Agency call" (MV178) takes the details Agency can fill at once, and
  * is written `leave_out` (MV165): a value one call does not have stops only the step that needs it.
  */
 export function withAutomation(
   rule: AgencyAutomationRule,
-  automation: Pick<AgencyIntegrationAutomation, 'id' | 'variable_keys' | 'source'>,
+  automation: Pick<AgencyIntegrationAutomation, 'id' | 'name' | 'variable_keys' | 'source'>,
   from: DetailColumns = { columns: null },
 ): AgencyAutomationRule {
-  const { missing_values: _missing, ...action } = automationAction(rule);
+  const { missing_values: _missing, ...rest } = automationAction(rule);
   void _missing;
+  const action = withAutomationId(rest, automation.id, automation.name);
   const before = action.variables;
   if (isAgencyCallAutomation(automation)) {
     const variables = firstDetails(automation, before, rule.trigger.kind, from);
-    return { ...rule, action: { ...action, automation_id: automation.id, variables, missing_values: 'leave_out' } };
+    return { ...rule, action: { ...action, variables, missing_values: 'leave_out' } };
   }
   const variables = Object.keys(before).length > 0
     ? before
     : Object.fromEntries(automation.variable_keys.map((key) => [key, UNMAPPED]));
-  return { ...rule, action: { ...action, automation_id: automation.id, variables } };
+  return { ...rule, action: { ...action, variables } };
 }
 
 /**
@@ -857,13 +859,12 @@ export const UNSELECTABLE_SHORT: Readonly<Record<AgencyIntegrationAutomationUnse
 /**
  * What a rule does, in one line, for a button's summary: "Then sends WhatsApp ‘payment_thanks’",
  * "Then starts the MagickVoice automation ‘Thank payers’" (its name where the list was read,
- * `automationName`; else "a MagickVoice automation", since its id says nothing to a person).
+ * `automationName`, else the one the rule keeps; with neither, "a MagickVoice automation", MV181).
  */
 export function ruleSummary(rule: AgencyAutomationRule, automationName?: (id: string) => string | null): string {
   if (rule.action.kind === 'run_automation') {
-    const id = rule.action.automation_id;
-    const name = id ? (automationName?.(id) ?? null) : null;
-    const what = name !== null ? `the MagickVoice automation ‘${name}’` : `a MagickVoice automation${id ? '' : ' (not set up yet)'}`;
+    const name = automationNameOf(rule.action, automationName);
+    const what = name !== null ? `the MagickVoice automation ‘${name}’` : `a MagickVoice automation${rule.action.automation_id ? '' : ' (not set up yet)'}`;
     return rule.enabled ? `Then starts ${what}.` : `Would start ${what}, but it is switched off.`;
   }
   const a = whatsappAction(rule);
@@ -880,9 +881,9 @@ export function finishedRuleSentence(
   dispositions: readonly AgencyDispositionEntry[],
   automationName?: (id: string) => string | null,
 ): string {
-  const { automation_id: id } = automationAction(rule);
+  const action = automationAction(rule);
   const only = conditionsWords(rule.conditions, dispositions);
-  const name = id ? (automationName?.(id) ?? null) : null;
-  const what = name !== null ? `run ‘${name}’` : id ? 'run a MagickVoice automation' : 'run an automation (not picked yet)';
+  const name = automationNameOf(action, automationName);
+  const what = name !== null ? `run ‘${name}’` : action.automation_id ? 'run a MagickVoice automation' : 'run an automation (not picked yet)';
   return `When any call finishes${only ? `, if ${only}` : ''}: ${what}. ${frequencyWords(rule.frequency)}.`;
 }

@@ -26,6 +26,7 @@ import {
   withAutomationAction,
   withoutVariable,
 } from '../../../utils/integrations/automationRuleForm';
+import { withAutomationId } from '../../../utils/integrations/automationName';
 import { useAutomationEditorContext } from './AutomationEditorContext';
 import { AutomationDetailsEditor } from './AutomationDetailsEditor';
 import { AutomationSummaryView, problemWords } from './AutomationSummaryView';
@@ -166,7 +167,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
           if (picked) {
             setPicked(picked.id);
             set(withAutomation(rule, picked, from));
-          } else if (e.target.value === '') set(withAutomationAction(rule, { automation_id: '' }));
+          } else if (e.target.value === '') set({ ...rule, action: withAutomationId(action, '') });
         }}
         aria-invalid={invalid(keys.automation)}
         aria-describedby={pickerDescribedBy}
@@ -180,7 +181,7 @@ export function AutomationRuleEditor({ rule, index, what, onChange, onRemove, li
         ))}
         {action.automation_id !== '' && !listed ? (
           <option value={action.automation_id}>
-            {current ? `${current.name}${notFound ? ' (not found in MagickVoice)' : ''}` : notFound ? 'Automation not found in MagickVoice' : 'MagickVoice automation'}
+            {current?.name ?? action.automation_name ?? 'MagickVoice automation'}{notFound ? ' (not found in MagickVoice)' : ''}
           </option>
         ) : null}
       </select>

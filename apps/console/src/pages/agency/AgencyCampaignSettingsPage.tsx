@@ -705,7 +705,9 @@ export function AgencyCampaignSettingsPage() {
       const updated = await updateAgencyCampaign(
         id,
         {
-          ...buildConfigPayload(config, assignmentScope, { automationRules: rulesListed, dialling: diallingScope }),
+          ...buildConfigPayload(config, assignmentScope, {
+            automationRules: rulesListed, automationName: automationEditor.automationName, dialling: diallingScope,
+          }),
           ...recordingFields,
           ...(sendName ? { name: trimmedName } : {}),
           ...(sendBreakReasons ? { break_reasons: breakReasonsPayload(breakReasons) } : {}),

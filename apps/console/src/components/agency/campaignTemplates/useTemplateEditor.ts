@@ -24,6 +24,7 @@ import {
   type TemplateForm,
 } from '../../../utils/agency/campaignTemplates/templateForm';
 import { sectionSummary, templateRefusal } from '../../../utils/agency/campaignTemplates/templateCopy';
+import { withAutomationNames, type AutomationNameOf } from '../../../utils/integrations/automationName';
 import { trackAgencyCampaignTemplateSaved } from '../../../analytics/events';
 import type { AgencyCampaign } from '../../../types/agency-campaign';
 import type { NewTemplateStart } from './NewTemplateDialog';
@@ -32,6 +33,7 @@ import type { ConfigCheckOptions } from '../../../utils/agency/config/configVali
 
 /** No rules checked: the editor not shown. */
 const NO_CHECKS: ConfigCheckOptions = {};
+const NO_NAMES: AutomationNameOf = () => null;
 
 /** The server's word on the name, when a `campaign_template_invalid` refusal is about it (N9). */
 function nameDetail(err: unknown): string | null {
@@ -67,7 +69,10 @@ export function useTemplateEditor({
   start,
   visible,
   checks = NO_CHECKS,
+  automationName = NO_NAMES,
 }: {
+  /** The automations' names read on the page, which the rules saved take (MV181). */
+  automationName?: AutomationNameOf;
   /** What the form is checked with: the automations where the rule editor is shown, as typed (CT24). */
   checks?: ConfigCheckOptions;
   scope: AgencyCampaignTemplateScope;
@@ -240,6 +245,9 @@ export function useTemplateEditor({
       return null;
     }
     if (Object.keys(liveErrors).length > 0) return null;
+    const sent = sections.automations?.automation_rules
+      ? { ...sections, automations: { ...sections.automations, automation_rules: withAutomationNames(sections.automations.automation_rules, automationName) } }
+      : sections;
     setSaving(true);
     setSaveError(null);
     setNameError(null);
@@ -250,14 +258,14 @@ export function useTemplateEditor({
     try {
       const saved = isNew
         ? await createCampaignTemplate(
-          { scope, name: trimmed, description: desc, ...(scope === 'account' ? { based_on_template_id: based } : {}), sections },
+          { scope, name: trimmed, description: desc, ...(scope === 'account' ? { based_on_template_id: based } : {}), sections: sent },
           tenantId ?? undefined,
           accountId ?? undefined,
         )
         : await replaceCampaignTemplate(
           id,
           scope,
-          { name: trimmed, description: desc, based_on_template_id: based, sections, expected_version: template!.version },
+          { name: trimmed, description: desc, based_on_template_id: based, sections: sent, expected_version: template!.version },
           tenantId ?? undefined,
           accountId ?? undefined,
         );

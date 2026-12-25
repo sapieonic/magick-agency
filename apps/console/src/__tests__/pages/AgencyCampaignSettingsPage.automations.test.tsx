@@ -307,7 +307,8 @@ describe('campaign settings — the rule editor', () => {
   /*
     The rules a campaign may hold from before "After each call" (MV162, MV165): none says how often,
     or `leave_out`. Opened in the editor and the campaign saved for something else, each goes back
-    byte for byte: nothing here may start a rule running less often, or sending less, by itself.
+    byte for byte but for its automation's name, which the save adds (MV181): nothing here may
+    start a rule running less often, or sending less, by itself. Nor does opening them ask to save.
   */
   it('rules saved before "how often" existed go back byte for byte, their editors opened, when something else is saved', async () => {
     const old = (over: Partial<AgencyAutomationRule>): AgencyAutomationRule => ({
@@ -322,7 +323,10 @@ describe('campaign settings — the rule editor', () => {
       THANK,
       RUN_AUTOMATION,
     ];
-    const before = JSON.stringify(stored);
+    // The name is the action's last key; ‘auto_42’ is not on the list, so it gets none.
+    const named = JSON.stringify(stored.map((rule) => (rule.action.kind === 'run_automation' && rule.action.automation_id === 'auto_1'
+      ? { ...rule, action: { ...rule.action, automation_name: 'Dues flow' } }
+      : rule)));
     mocks.flags = new Set([AUTOMATIONS]);
     // It reads details none of them sends, and was made for Agency: a difference to show, not to write.
     mocks.getIntegrationAutomation.mockResolvedValue({
@@ -340,10 +344,43 @@ describe('campaign settings — the rule editor', () => {
     await act(async () => {});
     expect(purpose().getAllByLabelText('How often').map((el) => (el as HTMLSelectElement).value)).toEqual(expect.arrayContaining(['every_call']));
     expect(purpose().getAllByText(/This automation now also needs Customer’s number/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('unsaved-changes-bar')).toBeNull();
     fireEvent.change(screen.getByLabelText(/campaign name/i), { target: { value: 'Renamed' } });
+    expect(screen.getByTestId('unsaved-changes-bar').textContent).toContain('1 unsaved change');
     saveSettings();
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
-    expect(JSON.stringify((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown }).automation_rules)).toBe(before);
+    expect(JSON.stringify((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown }).automation_rules)).toBe(named);
+  });
+
+  it('another automation picked goes with its own name, never the last one’s; an automation picked and put back asks for no save (MV181)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const listed = (id: string, name: string) => ({
+      id, name, status: 'active', selectable: true, unselectable_reason: null, event_names: null, variable_keys: [], updated_at: '2026-11-01T10:00:00.000Z',
+    });
+    mocks.getIntegrationAutomations.mockResolvedValue({
+      automations: [listed('auto_1', 'Dues flow'), listed('auto_2', 'Second flow')], truncated: false, variables: automationVariableCatalogue(),
+    });
+    const stored: AgencyAutomationRule = {
+      id: 'kept', name: 'Kept', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.dispositioned', codes: ['voicemail'] },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [stored] }));
+    renderPage();
+    await openPurpose();
+    fireEvent.click(purpose().getByTestId('button-edit-0'));
+    await act(async () => {});
+    const pick = async (value: string) => {
+      fireEvent.change(purpose().getByLabelText('MagickVoice automation to start'), { target: { value } });
+      await act(async () => {});
+    };
+    await pick('auto_2');
+    await pick('auto_1');
+    expect(screen.queryByTestId('unsaved-changes-bar')).toBeNull();
+    await pick('auto_2');
+    saveSettings();
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
+    expect((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: AgencyAutomationRule[] }).automation_rules)
+      .toEqual([{ ...stored, action: { ...stored.action, automation_id: 'auto_2', automation_name: 'Second flow' } }]);
   });
 
   /* Never a hold on the save (MV179): a column still to pick, a sender logged out, MagickVoice not answering. */
@@ -378,7 +415,7 @@ describe('campaign settings — the rule editor', () => {
     await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalledTimes(1));
     expect((mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: unknown[] }).automation_rules).toEqual([{
       id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
-      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {}, missing_values: 'leave_out' }, frequency: { mode: 'once_per_contact' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {}, missing_values: 'leave_out' }, frequency: { mode: 'once_per_contact' },
     }]);
   });
 
@@ -488,7 +525,7 @@ describe('campaign settings — the rule editor', () => {
       id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: 'Automation after Callback', enabled: true, call_types: ['campaign'],
       trigger: { kind: 'call.dispositioned', codes: ['callback'] },
       action: {
-        kind: 'run_automation', automation_id: 'auto_1',
+        kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow',
         variables: { customer_name: { source: 'contact_field', field: 'name' }, agent: { source: 'fact', fact: 'agent_name' } },
       },
       // A new rule after a call runs once per contact (MV162).
@@ -517,7 +554,7 @@ describe('campaign settings — the rule editor', () => {
     const body = mocks.updateAgencyCampaign.mock.calls[0]![1] as { automation_rules: AgencyAutomationRule[] };
     expect(body.automation_rules).toEqual([expect.objectContaining({
       name: 'Automation when the campaign is paused', trigger: { kind: 'campaign.paused' },
-      action: { kind: 'run_automation', automation_id: 'auto_1', variables: { customer_name: { source: 'fact', fact: 'pause_reason' } } },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: { customer_name: { source: 'fact', fact: 'pause_reason' } } },
     })]);
   });
 

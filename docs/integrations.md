@@ -59,14 +59,14 @@ port (§14, MV160–MV175, MV184, `0123` to `0127`). Everything new is optional:
 what it did, and a MagickVoice that does not say what an automation does is told so, never guessed.
 Not yet run against a real MagickVoice account.
 
-Rulings MV1–MV99, MV105–MV135, MV140–MV180 and MV184 are below, by section (MV1–MV19 the link, MV20–MV41 the
+Rulings MV1–MV99, MV105–MV135, MV140–MV184 are below, by section (MV1–MV19 the link, MV20–MV41 the
 rules and their outbox, MV42–MV55 the hooks and the safety checks, MV56–MV63 the run log's read,
 MV64–MV67 the variable catalogue, MV68–MV76 the send and the status check, MV77–MV80 the rule editor's
 reads, MV81–MV84 the review's fixes, MV85–MV95 the rule editor, MV96–MV97 the send's answer after
 review, MV98–MV99 the follow-ups of 2026-11-30, MV105–MV119 the signed events, the signing secret and
 `run_automation` live, MV120–MV129 events as the source of status, MV130–MV135 the campaign triggers,
 MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's own v1, MV156–MV158 the review's fixes of 2026-12-01, MV159 the
-`machine` outcome, MV160–MV175 and MV184 automations that say what they do, MV176–MV180 the console's side of them). They are this build's rulings for Manas to confirm.
+`machine` outcome, MV160–MV175 and MV184 automations that say what they do, MV176–MV183 the console's side of them). They are this build's rulings for Manas to confirm.
 
 ## 1. What it is
 
@@ -963,7 +963,7 @@ and `trigger`). Never a name, a number or an email in `data`.
 | MV175 | Talk time on an unanswered call | Talk time counts from the moment the call is picked up, so a call an answering machine or an abandoned customer picked up has some, though nobody spoke. On a `call.finished` rule, a call that ended with an unanswered outcome and no outcome saved by a person counts as **0 seconds** in the conditions (`asFinishedCall`). So "Talk time at least 1 second", which a new rule starts with, means a conversation: an unanswered call given a ticked outcome automatically does not match, and neither does a call whose talk time is not known. An unanswered call a person saved an outcome for keeps its own seconds. The older triggers, the stored value and the `talk_seconds` detail an automation is sent are unchanged |
 | MV184 | What a run came to | The run row's `automation.result`, beside its status, derived on read from the same steps as its line and never stored: `sent`, `partly_sent` (at least one message sent and one not, or the run ended before one), `not_sent` (it finished and no message was sent, or no step applied), `waiting` (at a wait) or `failed` (it broke with no message known to be sent). Null when MagickVoice did not say, the automation has no message or none applied beside a web address, no message is known to be sent and one could not be confirmed (such a finished run reads Completed, its line saying so), and on a run not finished or not at a wait. The statuses are as they were. **The Status filter follows the badge:** it also takes `partly_sent`, `not_sent` and `waiting`, and a run with one of those is listed under it alone, no longer under its status, so each run is under exactly one value (`automationListedAsSql`) |
 
-### Rulings MV176–MV180: the console's side of a rule after each call (2026-12-24)
+### Rulings MV176–MV181: the console's side of a rule after each call (2026-12-24)
 
 | ID | Topic | Rule |
 |---|---|---|
@@ -972,6 +972,7 @@ and `trigger`). Never a name, a number or an email in `data`.
 | MV178 | "This campaign's details" | On an automation MagickVoice describes, the editor asks only for what Agency cannot fill: one row per detail with `fill: column`, the column of the campaign's list picked by itself when its name is clear (`suggestColumn`), and one line naming those filled from the call. A detail with no column holds nothing: the row and "What it does" say which step is not sent until one is picked. An automation with `source` `agency_call` gets exactly its `inputs` and `missing_values: 'leave_out'` (MV165); any other keeps the names a person added, and never `leave_out`. Where the automation now needs something the rule does not send, or no longer reads something it does, the editor says so and **Update the rule** brings it in step; opening the editor alone changes nothing |
 | MV179 | "What it does" and its state | The steps numbered (a branch's arm is a heading, not a step), the state and the problems are the server's words (MV167). The console adds only its own: a column still to pick, and a rule out of step, either of which turns "Ready to run" into "Needs attention". An automation MagickVoice did not describe or could not check says so and never "Ready". **Refresh** reads the list and the automation again, past the server's cache (`?refresh=true`). None of it holds the save of a campaign, a failed read included |
 | MV180 | "Needs attention" on the campaign | The campaign's pages (under the bar, with its own diagnosis) name each automation of a rule that is on whose check (`GET …/automation-checks`, MV168) is `paused` or has problems, in the server's words, with the way to the rules for who can edit them. Read with the flag on, for a campaign that has not ended, at the run log's floor (`agency.supervise`), again as the page re-reads the campaign and at most once a minute. Nothing is said for one that is ready, not described or not checked, or when the read fails |
+| MV181 | An automation by its name, never its id | An id says nothing to a person, so the console shows none. The Automations log and a call's page say "MagickVoice automation ‘Dues follow-up’" with the name the run kept (MV174), and "MagickVoice automation" for a run that kept none; they read no list for it. A rule in words, and the picker, name its automation by the list where the page has read it, else as the rule keeps it, else "a MagickVoice automation". A save sends the name (`action.automation_name`) of every automation the read list has, cut to the limit; one it does not have goes with the name the rule kept. Another automation picked takes its own name, never the last one's. A name alone, added or changed, is no unsaved change: opening an old rule asks for no save |
 
 ## Routes and wire
 
@@ -1085,6 +1086,8 @@ on the two that come from MagickVoice's answer.
 | `apps/console/src/__tests__/utils/automationRuleForm.test.ts` | The form rules: which rules are edited, a new rule, a template picked, following the buttons, what holds a save, where a key lands, the rules on the wire and as one unsaved change, the other rules in words; mutation-checked |
 | `apps/console/src/__tests__/utils/automationDetails.test.ts` | Rules after each call as the form keeps them (MV176–MV179): a new rule's defaults, each "Only if" row, its outcomes following the buttons, the details mapped and suggested, `leave_out` for `agency_call` only, each state and drift |
 | `apps/console/src/__tests__/components/automations/AfterEachCallRules.test.tsx` | "After each call": the sentence, On/Off, the editor, "Only if", the details and their warning, the states, Refresh, a failed read's own error, the gate |
+| `apps/console/src/__tests__/utils/automationName.test.ts` | An automation's name on a rule (MV181): what a save sends, another automation picked, what an automation is called |
+| `apps/console/src/__tests__/components/automationRunsTableCss.test.ts` | The Automations tab's sheets: the Rule filter's arrow and padding, a phone number on one line |
 | `apps/console/src/__tests__/components/automations/AutomationsNeedAttention.test.tsx` | "Needs attention" (MV180): the words, one switched off, nothing for ready or unchecked, silent on a failed read, when nothing is read, once a minute |
 | `apps/console/src/__tests__/pages/AgencyCampaignSettingsPage.automations.test.tsx` | Campaign Settings: the rules sent whole with the edited rule's id and the `run_automation` rule unchanged, none sent with the flag off or no link, Save held on an unmapped part, a refusal's key on its field with the tab brought forward; mutation-checked; rules saved before `frequency` sent back byte for byte with their editors opened, and a new rule after each call saved with a column still to pick, the sender logged out or MagickVoice not answering (MV176, MV179), both mutation-checked |
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.automations.test.tsx` | New campaign: a message built and sent by Save as draft, held with no template, none offered or sent with the flag off |

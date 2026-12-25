@@ -87,7 +87,7 @@ export function OutcomeWhatsAppRules({
       <div className={styles.block} data-testid={testId}>
         {/* A campaign's own changes say their gate once, in their own list (`CampaignAutomationRules`). */}
         {gateLine ? <GateLine gate={ctx.gate} /> : null}
-        {/* No link, so no list of automations to name them by. */}
+        {/* No link, so no list of automations: each by the name its rule keeps. */}
         {mine.map(({ rule }) => (
           <p key={rule.id} className={styles.note}>{ruleSummary(rule)} It is kept as it is.</p>
         ))}

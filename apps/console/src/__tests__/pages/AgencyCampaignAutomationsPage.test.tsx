@@ -113,6 +113,20 @@ describe('the Automations tab', () => {
     expect(within(campaignRun).getByTestId('automation-run-status').textContent).toBe('Skipped');
   });
 
+  it('an automation is named as its run kept it; with no name kept, plain words and never its id (MV181)', async () => {
+    const auto = (automation_name?: string | null) => ({
+      action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7', ...(automation_name === undefined ? {} : { automation_name }) },
+    });
+    mocks.getCampaignAutomationRuns.mockResolvedValue({
+      rows: [run({ id: 'n-1', ...auto('Dues follow-up') }), run({ id: 'n-2', ...auto(null) }), run({ id: 'n-3', ...auto() })], next_cursor: null, limit: 50,
+    });
+    await renderPage();
+    const rows = screen.getAllByTestId('automation-run-row');
+    expect(within(rows[0]!).getByRole('cell', { name: 'MagickVoice automation ‘Dues follow-up’' })).not.toBeNull();
+    for (const row of rows.slice(1)) expect(within(row).getByRole('cell', { name: 'MagickVoice automation' })).not.toBeNull();
+    expect(screen.getByRole('table').textContent).not.toContain('auto_7');
+  });
+
   it('an automation’s runs: Started and Completed, its failure in words, and a pause’s run with the pause’s reason (MV115, MV116, MV144)', async () => {
     const auto = { action_kind: 'run_automation' as const, whatsapp: null, automation: { automation_id: 'auto_7' } };
     mocks.getCampaignAutomationRuns.mockResolvedValue({

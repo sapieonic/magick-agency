@@ -96,7 +96,7 @@ describe('an account template’s Automations section', () => {
     await act(async () => {});
     expect(latest.config.automationRules).toEqual([RUN, {
       id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
-      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} }, frequency: { mode: 'once_per_contact' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {} }, frequency: { mode: 'once_per_contact' },
     }]);
   });
 
