@@ -101,7 +101,9 @@ describe('0128 — mobile number sign-in', () => {
     const withEmail = await insertUser({ email: 'a@example.test' });
     const withPhone = await insertUser({ phone: PHONE });
     await insertInvite(await insertSeat(withEmail), 'a@example.test', null);
-    await insertInvite(await insertSeat(withPhone), null, PHONE);
+    const seat = await insertSeat(withPhone);
+    await insertInvite(seat, null, PHONE);
+    await pool().query('UPDATE memberships m SET phone_invite_id = i.id FROM membership_invites i WHERE i.membership_id = m.id AND m.id = $1', [seat.membership]);
     await migrate('down', stepsDownTo(FILE));
     try {
       const users = await pool().query('SELECT id, email FROM users ORDER BY created_at, id');
@@ -115,6 +117,7 @@ describe('0128 — mobile number sign-in', () => {
       await migrate('up');
     }
     await insertUser({ phone: '+919876544822' });
+    expect((await pool().query('SELECT phone_invite_id FROM memberships WHERE id = $1', [seat.membership])).rows).toEqual([{ phone_invite_id: null }]);
   });
 });
 

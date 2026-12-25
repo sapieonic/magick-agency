@@ -24,6 +24,11 @@
 --                                      nothing on any other status.
 -- resumed_at         TIMESTAMPTZ NULL  When a supervisor turned the seat back on (MN13); the pause
 --                                      counts from the later of this and `users.phone_verified_at`.
+-- phone_invite_id    UUID NULL         The invitation to a number the seat was given with (MN6); NULL
+--                                      when given without one. One invitation may give seats in several
+--                                      accounts and is issued on the first of them (AX10), so
+--                                      `membership_invites.membership_id` names one only. No index: an
+--                                      invitation is not deleted on its own.
 --
 -- ── Locking ───────────────────────────────────────────────────────────────────
 -- DROP NOT NULL and ADD COLUMN without a default are catalog-only. The CHECKs and the two indexes
@@ -70,7 +75,8 @@ CREATE INDEX IF NOT EXISTS idx_membership_invites_phone_tenant_created
 
 ALTER TABLE memberships
   ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS resumed_at TIMESTAMPTZ;
+  ADD COLUMN IF NOT EXISTS resumed_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS phone_invite_id UUID REFERENCES membership_invites(id) ON DELETE SET NULL;
 
 COMMENT ON COLUMN users.email IS
   'NULL for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2). Never a made-up address.';
@@ -86,6 +92,8 @@ COMMENT ON COLUMN memberships.paused_at IS
   'With status inactive: the seat was paused because the person''s mobile number went unused (docs/mobile-number-sign-in.md MN12). Means nothing on any other status.';
 COMMENT ON COLUMN memberships.resumed_at IS
   'When a supervisor turned a paused seat back on (docs/mobile-number-sign-in.md MN13).';
+COMMENT ON COLUMN memberships.phone_invite_id IS
+  'The invitation to a mobile number this seat was given with (docs/mobile-number-sign-in.md MN6). It may be issued on another seat of the same person: one invitation can give several.';
 
 -- Down Migration
 
@@ -93,7 +101,8 @@ SET LOCAL lock_timeout = '10s';
 
 ALTER TABLE memberships
   DROP COLUMN IF EXISTS paused_at,
-  DROP COLUMN IF EXISTS resumed_at;
+  DROP COLUMN IF EXISTS resumed_at,
+  DROP COLUMN IF EXISTS phone_invite_id;
 
 DROP INDEX IF EXISTS idx_membership_invites_phone_tenant_created;
 

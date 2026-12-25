@@ -882,12 +882,11 @@ Files: `agency-id-guard.ts`, `agency.plugin.ts`, `analysis.plugin.ts`, `core-dis
 | `apps/server/test/integration/api/agency-staffing.routes.test.ts` | ~51 |
 | `apps/server/test/integration/api/agency-tenant-isolation.test.ts` | ~12 |
 | `apps/server/test/integration/api/auth.routes.test.ts` | ~19 |
-| `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 43 |
+| `apps/server/test/integration/api/phone-sign-in.test.ts` (docs/mobile-number-sign-in.md through the real middleware: accepting at `POST /auth/session` and by link, the pause at a sign-in and by the job, the proof; MN4–MN6, MN12, MN17) | 44 |
 | `apps/server/test/integration/api/phone-invites.test.ts` (inviting by number and its refusals, the daily limit under concurrency, a number that changed hands, agents only on every path, resume, which paused seats a new link turns back on, the member list; MN1, MN3, MN7–MN14, MN16) | 77 |
 | `apps/server/test/unit/config/phone-sign-in-config.test.ts` (the switch and its settings: off by default, the calling codes, a pause longer than a sign-in may last; MN9, MN12) | 8 |
 | `packages/domain/test/unit/sign-in-number.test.ts` (`parseSignInNumber`, the form Firebase writes; the last four digits) | 25 |
 | `packages/db/test/integration/db/mobile-number-sign-in-migration.test.ts` (0128: who is a person, one number one person, an invitation to a number, down and up; `personLabelSql` against the domain rule) | 18 |
-| `packages/db/test/integration/db/seat-invitation-migration.test.ts` (0129: the invitation a seat was given with, down and up over invitations already sent) | 2 |
 | `apps/server/test/integration/api/invite-every-role.test.ts` | 12 |
 | `apps/server/test/integration/api/invite-security-audit.test.ts` (with the claim judging the strongest seat, and again under its lock, AX13) | 56 |
 | `apps/server/test/integration/api/notification.routes.test.ts` | 7 |

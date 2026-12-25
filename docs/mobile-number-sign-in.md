@@ -47,7 +47,7 @@ MN1–MN13 follow the design Manas approved. MN14–MN18 are the build's own, **
 Types: `packages/contracts/src/api/platform/{auth,invite,team,client-config,super-admin}.ts`; the
 role rule `packages/contracts/src/rbac.ts`; the number rule and the names
 `packages/domain/src/sign-in-number.ts`; shared cases `packages/contracts/fixtures/agent/sign-in-numbers.json`;
-the schema `packages/db/migrations/0128_mobile_number_sign_in.sql` and `0129_seat_invitation.sql`; the SQL name
+the schema `packages/db/migrations/0128_mobile_number_sign_in.sql`; the SQL name
 `packages/db/src/utils/person-label.ts`.
 
 | Route | With a number |

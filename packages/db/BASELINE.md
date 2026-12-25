@@ -2707,20 +2707,12 @@ email address, a number or a released number. **`membership_invites`**: `email` 
 `phone_e164` (E.164 CHECK); exactly one of the two (`membership_invites_address_chk`); an invitation
 to a number is for an agent (`membership_invites_phone_agent_chk`);
 `idx_membership_invites_phone_tenant_created` for the daily limit. **`memberships`**: `paused_at`
-(read only with `status = 'inactive'`), `resumed_at`. Starts with `SET LOCAL lock_timeout = '10s'`.
+(read only with `status = 'inactive'`), `resumed_at`, `phone_invite_id` (FK to `membership_invites`,
+`ON DELETE SET NULL`: the invitation a seat was given with, MN6, since one invitation can give several
+seats and is issued on one of them). Starts with `SET LOCAL lock_timeout = '10s'`.
 **Down** (development only) deletes invitations to numbers and gives each phone-only person an
 address that cannot receive mail, since the older schema cannot hold them. **Tests**:
 `test/integration/db/mobile-number-sign-in-migration.test.ts` and the down → up suite in
-`baseline-down-up.test.ts`.
-
-### 0129 — `migrations/0129_seat_invitation.sql`
-
-**`memberships.phone_invite_id`** (UUID, FK to `membership_invites`, `ON DELETE SET NULL`): the
-invitation to a number a seat was given with (docs/mobile-number-sign-in.md MN6), since one
-invitation can give several seats and is issued on one of them. Invitations sent before it are filled
-in: a seat's own latest, else the organisation's latest to that person. Starts with
-`SET LOCAL lock_timeout = '10s'`. **Down** drops the column. **Tests**:
-`test/integration/db/seat-invitation-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`.
 
 ## Tests
