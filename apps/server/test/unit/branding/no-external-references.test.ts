@@ -62,7 +62,7 @@ const SELF_TEST: Record<string, { hits: string[]; misses: string[] }> = {
   },
   'another package of the SDK\'s scope': {
     hits: ['@magick-comms/internal', '@magick-comms/sdk-internal', '@magick-comms/sdk/dist/index.js', 'the magick-comms org'],
-    misses: ['@magick-comms/sdk', "from '@magick-comms/sdk/testing'", '"@magick-comms/sdk": "0.3.0"', '`@magick-comms/sdk`.'],
+    misses: ['@magick-comms/sdk', "from '@magick-comms/sdk/testing'", '"@magick-comms/sdk": "0.4.0"', '`@magick-comms/sdk`.'],
   },
   'a pinned source commit': { hits: ['core@4850d1d9', 'a1f0756a', 'ee5beb44'], misses: ['4850d1d90abc'] },
   'a porting ledger reference': {

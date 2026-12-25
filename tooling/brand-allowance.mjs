@@ -156,7 +156,7 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   'config.agency.magickvoice.baseUrl',
   "import { MagickVoice, MagickVoiceError } from '@magick-comms/sdk';",
   "import { mock } from '@magick-comms/sdk/testing';",
-  '"@magick-comms/sdk": "0.3.0"',
+  '"@magick-comms/sdk": "0.4.0"',
   'the SDK, once `@magickvoice/sdk`',
   'GET https://api.magickvoice.com/integrations/v1/me',
   'the host api.magickvoice.com/integrations/v1, nothing else',

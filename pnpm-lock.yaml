@@ -223,8 +223,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/observability
       '@magick-comms/sdk':
-        specifier: 0.3.0
-        version: 0.3.0
+        specifier: 0.4.0
+        version: 0.4.0
       '@opentelemetry/api':
         specifier: ^1.9.0
         version: 1.9.1
@@ -1671,8 +1671,8 @@ packages:
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
     engines: {node: '>=8'}
 
-  '@magick-comms/sdk@0.3.0':
-    resolution: {integrity: sha512-c67UtNzJAJoFe0B+ewWOb/nDwsFO/Auyz8Fx7BM0MsB9O8OilA+/LvFCNc6M8+NQNpqPrwBB5xiBLWl4fbpc3w==}
+  '@magick-comms/sdk@0.4.0':
+    resolution: {integrity: sha512-KGInFqa+1XzjcOWCmvpvnOgZK3ZWb4gK31hSKR8pvW8RzRmOieNdM9gfgA3WXot7PNmieNCr/sHcKccWILnbjw==}
     engines: {node: '>=20'}
 
   '@napi-rs/canvas-android-arm64@1.1.0':
@@ -6144,7 +6144,7 @@ snapshots:
 
   '@lukeed/ms@2.0.2': {}
 
-  '@magick-comms/sdk@0.3.0': {}
+  '@magick-comms/sdk@0.4.0': {}
 
   '@napi-rs/canvas-android-arm64@1.1.0':
     optional: true
