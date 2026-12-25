@@ -175,6 +175,7 @@ describe('New campaign’s rule editor', () => {
     expect(sent().automation_rules).toEqual([{
       id: expect.any(String), name: 'Automation after each call', enabled: true, call_types: ['campaign'], trigger: { kind: 'call.finished' },
       action: { kind: 'run_automation', automation_id: 'auto_1', automation_name: 'Dues flow', variables: {} }, frequency: { mode: 'once_per_contact' },
+      conditions: [{ fact: 'outcome_code', op: 'in', value: ['callback'] }, { fact: 'talk_seconds', op: 'gte', value: 1 }],
     }]);
   });
 

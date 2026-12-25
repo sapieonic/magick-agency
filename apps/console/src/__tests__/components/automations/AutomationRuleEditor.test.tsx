@@ -333,7 +333,7 @@ describe('building a rule (MV140, MV142)', () => {
     expect(screen.getByTestId('rule-conditions-0').textContent).toContain('a condition set outside this screen');
     fireEvent.change(picker(), { target: { value: 'auto_1' } });
     fireEvent.click(screen.getByTestId('rule-enabled-0'));
-    expect(latest.automationRules[0]).toEqual({ ...stored(), enabled: false });
+    expect(latest.automationRules[0]).toEqual({ ...stored(), enabled: false, action: { ...stored().action, automation_name: 'Dues flow' } });
   });
 
   it('the server’s keys land on their fields: the automation on the picker, a value on its row', async () => {
