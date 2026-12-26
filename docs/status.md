@@ -3258,8 +3258,8 @@ account (built to its v1 through the fake and the simulator), in a real browser.
   the v1 API yet, so it refuses nothing today; once MagickVoice enforces it, an account without the
   capability is refused (`403 capability_disabled`).
 - **Publishing the SDK:** its licence, the npm org and a publish token (§9, "The SDK swap").
-- **The host:** whether `https://api.magickvoice.com` is MagickVoice's real API host (the default of
-  `AGENCY_MAGICKVOICE_BASE_URL`, §5).
+- **The host:** answered 2026-12-26 (Manas): it is `https://appi.magickvoice.com`, the default of
+  `AGENCY_MAGICKVOICE_BASE_URL` (§5).
 - **MV148–MV155** aligned with MagickVoice's final behaviour (a paused automation's start, an
   automation that did nothing, value names at run time, the envelope's key length, the fake and the
   simulator, the receiver base's port, a run and the events feed scoped to the integration).

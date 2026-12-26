@@ -74,7 +74,7 @@ import {
 } from './integration-transport.js';
 
 export interface MagickVoiceFetchTransportOptions {
-  /** `https://api.magickvoice.com`, no trailing slash needed. */
+  /** `https://appi.magickvoice.com`, no trailing slash needed. */
   baseUrl: string;
   /** The whole call, body read included: every read (`me`, the lists, a message's status). */
   timeoutMs: number;
