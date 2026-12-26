@@ -28,9 +28,12 @@ test('signing out of all devices ends the other browser too, and signing in agai
   const ask = page.getByRole('dialog', { name: 'Sign out of all devices' }).or(page.getByRole('alertdialog'));
   await ask.getByRole('button', { name: /^Sign out/ }).click();
   await expect(page).toHaveURL(/\/login/);
+  const signedOutAt = Math.floor(Date.now() / 1000);
 
   await other.reload();
   await expect(other).toHaveURL(/\/login/);
+  // A sign-in in the very second of the sign-out is refused too (docs/security.md, SEC23).
+  await expect.poll(() => Math.floor(Date.now() / 1000)).toBeGreaterThan(signedOutAt);
   await signIn(other, world.supervisor);
   await other.goto(scoped(world, '/agency/campaigns'));
   await expect(other.getByRole('heading', { name: 'Campaigns', exact: true })).toBeVisible();

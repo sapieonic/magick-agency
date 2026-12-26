@@ -46,8 +46,12 @@ test('Team performance, Compare agents, Analytics and Insights all say what the 
     await expect(table.getByRole('row').filter({ hasText: ashaName }).getByRole('cell').first()).toHaveText('2');
     await expect(table.getByRole('row').filter({ hasText: raviName }).getByRole('cell').first()).toHaveText('1');
     const outcomes = sup.getByRole('region', { name: /^What happened on/ });
+    // The last call may be counted a moment before its outcome is ("No outcome chosen 1").
+    await expect(async () => {
+      await sup.reload();
+      await expect(outcomes.getByRole('listitem').filter({ hasText: 'Not interested' })).toContainText('1', { timeout: 3_000 });
+    }).toPass({ timeout: 30_000 });
     await expect(outcomes.getByRole('listitem').filter({ hasText: /^Interested/ })).toContainText('2');
-    await expect(outcomes.getByRole('listitem').filter({ hasText: 'Not interested' })).toContainText('1');
     await sup.getByRole('combobox', { name: 'Campaign' }).selectOption({ label: 'Worked campaign' });
     await expect(table.getByRole('row').filter({ hasText: ashaName })).toBeVisible();
   });

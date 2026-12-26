@@ -31,13 +31,14 @@ export class Station {
   /**
    * From the pre-work check or a break, to "Calls come to me". The station can show the check
    * screen and then settle on the break screen when its socket's `ready` arrives, so this keeps
-   * pressing whichever entry button is showing until neither is.
+   * pressing whichever entry button is showing until neither is. A second device joining work
+   * already going on is Ready at once: its entry button only flashes by, if it shows at all.
    */
   async startWork(): Promise<void> {
     await this.page.waitForURL(/\/station/);
     const startWork = this.page.getByRole('button', { name: /^Start work/ });
     const again = this.page.getByRole('button', { name: /^Start calls again/ });
-    await expect(startWork.or(again)).toBeVisible({ timeout: 30_000 });
+    await expect(startWork.or(again).or(this.page.getByTestId('take-break')).first()).toBeVisible({ timeout: 30_000 });
     await expect(async () => {
       await this.dismissNotices();
       for (const b of [again, startWork]) {

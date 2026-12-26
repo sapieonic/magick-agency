@@ -62,7 +62,9 @@ test("usage counts the tenant's call, its answer and its talk time", async ({ pa
   await page.getByRole('option', { name: new RegExp(world.tag) }).click();
   const row = page.getByRole('row').filter({ hasText: world.tag });
   await expect(row).toBeVisible();
-  await page.getByLabel('Show accounts').check();
+  // It is ticked by the page's address, a moment after the click: `check()` looks too soon.
+  await page.getByLabel('Show accounts').click();
+  await expect(page.getByLabel('Show accounts')).toBeChecked();
   await expect(row).toContainText(/0:00:0[2-9]|0:00:[1-5]\d/);
   await expect(page.getByRole('row').filter({ hasText: 'Default' })).toBeVisible();
 
