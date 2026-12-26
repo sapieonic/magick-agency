@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.51.1](https://github.com/sapieonic/magick-agency/compare/server-v0.51.0...server-v0.51.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **server:** call MagickVoice at https://appi.magickvoice.com by default ([#203](https://github.com/sapieonic/magick-agency/issues/203)) ([7729e49](https://github.com/sapieonic/magick-agency/commit/7729e494a4017ee79759bf9def514564c80d34e6))
+
 ## [0.51.0](https://github.com/sapieonic/magick-agency/compare/server-v0.50.0...server-v0.51.0) (2026-12-26)
 
 
