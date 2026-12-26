@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.50.0](https://github.com/sapieonic/magick-agency/compare/console-v0.49.0...console-v0.50.0) (2026-12-26)
+
+
+### Features
+
+* **server,console,domain,db,contracts:** run a MagickVoice automation after each campaign call ([#200](https://github.com/sapieonic/magick-agency/issues/200)) ([f3c941f](https://github.com/sapieonic/magick-agency/commit/f3c941fc0a47b7a5b7dd061bdb7aa4f87df164a3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.46.0
+    * @magick-agency/domain bumped to 0.26.0
+
 ## [0.49.0](https://github.com/sapieonic/magick-agency/compare/console-v0.48.0...console-v0.49.0) (2026-12-24)
 
 

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.7.0](https://github.com/sapieonic/magick-agency/compare/e2e-v0.6.4...e2e-v0.7.0) (2026-12-26)
+
+
+### Features
+
+* **server,console,domain,db,contracts:** run a MagickVoice automation after each campaign call ([#200](https://github.com/sapieonic/magick-agency/issues/200)) ([f3c941f](https://github.com/sapieonic/magick-agency/commit/f3c941fc0a47b7a5b7dd061bdb7aa4f87df164a3))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @magick-agency/server bumped to 0.51.0
+
 ## [0.6.4](https://github.com/sapieonic/magick-agency/compare/e2e-v0.6.3...e2e-v0.6.4) (2026-12-24)
 
 

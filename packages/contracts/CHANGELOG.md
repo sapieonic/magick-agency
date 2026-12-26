@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.45.0...contracts-v0.46.0) (2026-12-26)
+
+
+### Features
+
+* **server,console,domain,db,contracts:** run a MagickVoice automation after each campaign call ([#200](https://github.com/sapieonic/magick-agency/issues/200)) ([f3c941f](https://github.com/sapieonic/magick-agency/commit/f3c941fc0a47b7a5b7dd061bdb7aa4f87df164a3))
+
 ## [0.45.0](https://github.com/sapieonic/magick-agency/compare/contracts-v0.44.0...contracts-v0.45.0) (2026-12-22)
 
 
