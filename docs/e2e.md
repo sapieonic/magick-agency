@@ -23,7 +23,7 @@ On GitHub, run the **E2E (golden)** workflow (`.github/workflows/e2e.yml`) from 
 `gh workflow run e2e.yml --ref <branch> -f grep="..."`. The HTML report, the traces and videos of
 failed specs and the server log are uploaded as an artifact; the run's summary has the counts.
 
-A full run takes about 17 minutes (timed 2026-12-25: 151 tests in 16.5 minutes, UI builds and
+A full run takes about 18 minutes (timed 2026-12-26: 166 tests in 17.5 minutes, UI builds and
 all, on a 4-core machine shared with other work for part of it). The longest: `22-inbound` about 2
 minutes, since its queue really waits; `19-predictive` about 1¾; `16-whatsapp-after-outcome` (it
 waits for the status check's first look, §2) and `25-station` about 1 each. While working on one
