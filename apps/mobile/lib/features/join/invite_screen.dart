@@ -10,12 +10,16 @@ import '../../core/auth/app_gate.dart';
 import '../../core/station/station_signals.dart';
 import '../../ui/primitives.dart';
 import '../auth/auth_widgets.dart';
+import '../auth/phone_copy.dart';
+import '../auth/phone_sign_in_screen.dart';
+import '../auth/phone_steps.dart';
 import 'invite_controller.dart';
 import 'invite_copy.dart';
 
 /// `/agency/join/:token` (mock 2): the emailed invitation, opened in the app
 /// through App Links / Universal Links. Look it up, get a sign-in (Google or a
-/// password at the invited address), claim it; the gate takes it from there.
+/// password at the invited address, or a code sent to the invited mobile
+/// number), claim it; the gate takes it from there.
 class InviteScreen extends ConsumerWidget {
   const InviteScreen({super.key, required this.token});
 
@@ -38,6 +42,9 @@ class InviteScreen extends ConsumerWidget {
           context.go(Routes.home);
         case GateNeedsAccount():
           context.go(Routes.accounts);
+        case GateSignedOut(:final opensPhoneSignIn):
+          // The claim landed, and the sign-in was refused after it.
+          context.go(opensPhoneSignIn ? Routes.phoneSignIn : Routes.signIn);
         default:
           break;
       }
@@ -169,6 +176,7 @@ class _InviteCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final invite = state.invite!;
+    final last4 = invite.phoneLast4;
     final controller = ref.read(inviteControllerProvider(token).notifier);
     // The live station's campaign while on duty, else null.
     final onDuty = ref.watch(stationSignalsProvider.select((s) => s.onDuty ? s.campaignId : null));
@@ -192,9 +200,11 @@ class _InviteCard extends ConsumerWidget {
               const SizedBox(height: Space.sm),
               Row(
                 children: [
-                  Icon(Icons.mail_outline, size: 16, color: t.textMuted),
+                  Icon(last4 == null ? Icons.mail_outline : Icons.phone_android, size: 16, color: t.textMuted),
                   const SizedBox(width: Space.sm),
-                  Expanded(child: Text(invite.email, style: text.titleSmall)),
+                  Expanded(
+                    child: Text(last4 == null ? invite.email ?? '' : 'Mobile number ending $last4', style: text.titleSmall),
+                  ),
                 ],
               ),
             ],
@@ -209,16 +219,21 @@ class _InviteCard extends ConsumerWidget {
             style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
             child: const Text('Back to your station'),
           ),
-        ] else if (state.addressRequired)
+        ] else if (last4 != null)
+          if (state.numberStep == NumberStep.proved)
+            _PhoneProved(state: state, onRetry: controller.retryClaim)
+          else
+            _NumberInvite(last4: last4, state: state, controller: controller)
+        else if (state.addressRequired)
           _AddressRequired(
-            invitedAs: invite.email,
+            invitedAs: invite.email ?? '',
             signedInAs: state.addressRequiredSignedInAs,
             onRetry: controller.retryWithInvitedAddress,
           )
         else if (state.mismatch)
           _Mismatch(
             signedInAs: state.mismatchEmail ?? 'that Google account',
-            invitedAs: invite.email,
+            invitedAs: invite.email ?? '',
             busy: state.busy,
             onConfirm: controller.confirmMismatch,
             onDecline: controller.declineMismatch,
@@ -235,7 +250,7 @@ class _InviteCard extends ConsumerWidget {
           if (state.showPassword) ...[
             const OrDivider(label: 'or with a password'),
             _PasswordForm(
-              email: invite.email,
+              email: invite.email ?? '',
               existing: state.existingPassword,
               busy: state.busy == InviteBusy.create || state.busy == InviteBusy.signIn,
               enabled: !busy,
@@ -260,7 +275,10 @@ class _InviteCard extends ConsumerWidget {
         const SizedBox(height: Space.xxl),
         const SectionLabel('What happens next'),
         const SizedBox(height: Space.sm),
-        const _Step(n: 1, title: 'Set up how you sign in', desc: 'A Google account or a password — whichever you will still have in six months.'),
+        if (last4 == null)
+          const _Step(n: 1, title: 'Set up how you sign in', desc: 'A Google account or a password — whichever you will still have in six months.')
+        else
+          const _Step(n: 1, title: 'Confirm your mobile number', desc: 'We send you a code by SMS. You will sign in with this number every time.'),
         const _Step(n: 2, title: 'Allow the microphone', desc: 'The app asks once, before your first shift, so customers can hear you.'),
         const _Step(
           n: 3,
@@ -279,6 +297,84 @@ class _InviteCard extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// An invitation to a number (docs/mobile-number-sign-in.md MN5): the number and its code, or
+/// "Accept invitation" at once for somebody signed in with a number that has this ending.
+class _NumberInvite extends ConsumerWidget {
+  const _NumberInvite({required this.last4, required this.state, required this.controller});
+  final String last4;
+  final InviteState state;
+  final InviteController controller;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final gate = ref.watch(appGateProvider);
+    if (state.numberStep == NumberStep.offer) {
+      // Start-up has not said yet who is signed in; once it waits for the network, do not.
+      if (gate is GateLoading && gate.notice == null) {
+        return const Center(child: CircularProgressIndicator(semanticsLabel: PhoneCopy.checkingOffer));
+      }
+      final number = ref.read(appGateProvider.notifier).signedInNumber;
+      if (number != null && signInNumberLast4(number) == last4) {
+        final busy = state.busy != InviteBusy.none;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(PhoneCopy.signedInAs(number), style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: Space.lg),
+            BusyButton(
+              label: PhoneCopy.acceptInvitation,
+              busyLabel: PhoneCopy.accepting,
+              busy: busy,
+              onPressed: () => controller.acceptSignedIn(number),
+            ),
+            const SizedBox(height: Space.sm),
+            OutlinedButton(
+              onPressed: busy ? null : controller.useAnotherNumber,
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              child: const Text(PhoneCopy.otherNumber),
+            ),
+          ],
+        );
+      }
+    }
+    return PhoneOfferGuard(
+      builder: (callingCodes) => PhoneSteps(
+        callingCodes: callingCodes,
+        invitedLast4: last4,
+        submitLabel: 'Sign in and join',
+        submitBusyLabel: 'Joining…',
+        onProof: controller.submitPhone,
+      ),
+    );
+  }
+}
+
+/// The number is confirmed and the code used up; the claim did not get through (its error is shown
+/// under this).
+class _PhoneProved extends StatelessWidget {
+  const _PhoneProved({required this.state, required this.onRetry});
+  final InviteState state;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Your number is confirmed. You only need to try joining again.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: Space.lg),
+          BusyButton(
+            label: 'Try again',
+            busyLabel: 'Joining…',
+            busy: state.busy == InviteBusy.claim,
+            onPressed: onRetry,
+          ),
+        ],
+      );
 }
 
 class _DetailRow extends StatelessWidget {

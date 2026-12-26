@@ -1,0 +1,31 @@
+{
+  "_comment": "One table for the mobile number a person signs in with (docs/mobile-number-sign-in.md): packages/domain (console and server) and the agent app (agency_wire) both run every case.",
+  "messages": {
+    "empty": "Enter a mobile number.",
+    "too_short": "This number is too short. Enter the full mobile number.",
+    "invalid": "This is not a valid mobile number. Check it and try again.",
+    "not_mobile": "This looks like a landline. Enter a mobile number that can receive an SMS.",
+    "country_not_allowed": "We cannot send a code to numbers in this country. Use another number."
+  },
+  "cases": [
+    { "raw": "98765 43210", "picked": "91", "allowed": ["91"], "e164": "+919876543210", "formatted": "+91 98765 43210" },
+    { "raw": "9876543210", "picked": "91", "allowed": ["91"], "e164": "+919876543210", "formatted": "+91 98765 43210" },
+    { "raw": "098765-43210", "picked": "91", "allowed": ["91"], "e164": "+919876543210", "formatted": "+91 98765 43210" },
+    { "raw": "+91 98765 43210", "picked": "91", "allowed": ["91"], "e164": "+919876543210", "formatted": "+91 98765 43210" },
+    { "raw": "0091 98765 43210", "picked": "91", "allowed": ["91"], "e164": "+919876543210", "formatted": "+91 98765 43210" },
+    { "raw": "91 9876543210", "picked": "91", "allowed": ["91"], "e164": "+919876543210", "formatted": "+91 98765 43210" },
+    { "raw": "  6000000001 ", "picked": "91", "allowed": ["91"], "e164": "+916000000001", "formatted": "+91 60000 00001" },
+    { "raw": "50 123 4567", "picked": "971", "allowed": ["91", "971"], "e164": "+971501234567", "formatted": "+971 50 123 4567" },
+    { "raw": "+971 50 123 4567", "picked": "91", "allowed": ["91", "971"], "e164": "+971501234567", "formatted": "+971 50 123 4567" },
+    { "raw": "", "picked": "91", "allowed": ["91"], "error": "empty" },
+    { "raw": "   ", "picked": "91", "allowed": ["91"], "error": "empty" },
+    { "raw": "98765", "picked": "91", "allowed": ["91"], "error": "too_short" },
+    { "raw": "98765432101", "picked": "91", "allowed": ["91"], "error": "invalid" },
+    { "raw": "98765 4321O", "picked": "91", "allowed": ["91"], "error": "invalid" },
+    { "raw": "agent@example.com", "picked": "91", "allowed": ["91"], "error": "invalid" },
+    { "raw": "022 2345 6789", "picked": "91", "allowed": ["91"], "error": "not_mobile" },
+    { "raw": "+91 22 2345 6789", "picked": "91", "allowed": ["91"], "error": "not_mobile" },
+    { "raw": "+971 50 123 4567", "picked": "91", "allowed": ["91"], "error": "country_not_allowed" },
+    { "raw": "+1 202 555 0123", "picked": "91", "allowed": ["91"], "error": "country_not_allowed" }
+  ]
+}

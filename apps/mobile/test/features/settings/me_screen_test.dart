@@ -63,6 +63,41 @@ void main() {
     expect(find.byKey(const Key('tenant-access-banner')), findsNothing);
   });
 
+  group('a person who signs in with a mobile number (docs/mobile-number-sign-in.md)', () {
+    Future<void> open(WidgetTester tester, {String? name = 'Ravi K'}) async {
+      h = Harness(auth: FakeAuthService()..externalSignIn(FakeAuthService().phoneUser), server: h.server);
+      h.server.json(
+        'POST',
+        '/auth/session',
+        phoneSessionJson(name: name),
+      );
+      final c = await started(tester);
+      await pumpScreen(tester, c, const MeScreen());
+    }
+
+    testWidgets('sees their own number in full, and is told that no email is sent (MN11, MN15)', (tester) async {
+      await open(tester);
+      expect(find.text('Ravi K'), findsOneWidget);
+      expect(find.text('+91 98765 44821'), findsOneWidget);
+      expect(find.text('You have no email address here, so we do not send you any emails.'), findsOneWidget);
+      expect(h.server.calls('GET', '/notifications/preferences'), isEmpty);
+    });
+
+    testWidgets('without a name: the ending, then the number', (tester) async {
+      await open(tester, name: null);
+      expect(find.text('Mobile ending 4821'), findsOneWidget);
+      expect(find.text('+91 98765 44821'), findsOneWidget);
+    });
+
+    testWidgets('signing out says what they need to come back', (tester) async {
+      await open(tester);
+      await scrollTo(tester, find.text('Sign out'));
+      await tapVisible(tester, find.text('Sign out'));
+      await tester.pumpAndSettle();
+      expect(find.text('You’ll need your mobile number and a new code to sign in again on this phone.'), findsOneWidget);
+    });
+  });
+
   testWidgets('who and where: name, address, account', (tester) async {
     final c = await started(tester);
     await pumpScreen(tester, c, const MeScreen());

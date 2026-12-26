@@ -10,6 +10,7 @@ import {
   formatSearchNumber,
   parseSearchNumber,
   platformDefaultSearchCountry,
+  searchCountryLabel,
   resolveSearchCountry,
   searchCountryByIso,
   searchCountryOptions,
@@ -126,6 +127,12 @@ describe('searchCountryOptions', () => {
     const options = searchCountryOptions('+27');
     expect(options.map((c) => c.name)).toEqual(['+27', ...SEARCH_COUNTRIES.map((c) => c.name)]);
     expect(options[0]).toEqual(platformDefaultSearchCountry('+27'));
+  });
+});
+
+describe('searchCountryLabel', () => {
+  it('names a country with its calling code, an unlisted one by the code alone', () => {
+    expect(['91', '27'].map((code) => searchCountryLabel(platformDefaultSearchCountry(code)))).toEqual(['India (+91)', '+27']);
   });
 });
 

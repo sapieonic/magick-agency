@@ -1,3 +1,4 @@
+import { personLabel, type NamedPerson } from '@magick-agency/domain/sign-in-number';
 import type { AgencyDialActivity, AgencyQueueIdleReason, AgencyQueueState, AgencyTeamDialActivity } from '../types/agency';
 
 /**
@@ -36,18 +37,12 @@ export function parseTeamDialActivity(value: unknown): AgencyTeamDialActivity | 
  * The name on the station header.
  *
  * Display name first: that is what a supervisor walking up to a shared seat
- * needs to read. Email is the fallback when the account has no name yet, and
- * "Signed in" is the last resort so the chip is never a blank circle.
+ * needs to read. Email, or the ending of a mobile number, is the fallback when the
+ * account has no name yet (`personLabel`), and "Signed in" is the last resort so the
+ * chip is never a blank circle.
  */
-export function stationAgentLabel(user: {
-  display_name: string | null;
-  email: string;
-} | null | undefined): string {
-  const name = user?.display_name?.trim();
-  if (name) return name;
-  const email = user?.email?.trim();
-  if (email) return email;
-  return 'Signed in';
+export function stationAgentLabel(user: NamedPerson | null | undefined): string {
+  return personLabel(user) ?? 'Signed in';
 }
 
 // ─── "Nothing due now" (contact assignment) ─────────────────────────────────

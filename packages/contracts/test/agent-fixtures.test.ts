@@ -110,6 +110,7 @@ interface InviteClaimRefusalBody {
   message: string;
   status: PlatformApi.InviteUnavailableStatus | PlatformApi.InviteClaimRefusalStatus;
   email?: string;
+  phone_last4?: string;
 }
 
 // Customer history (docs/customer-history.md): the search, the timeline and their refusals.
@@ -417,19 +418,27 @@ const READS = {
 const PLATFORM = {
   session_request: fits<PlatformApi.SessionRequest>()(platform.session_request),
   session_response: fits<PlatformApi.SessionResponse>()(platform.session_response),
+  session_response_phone: fits<PlatformApi.SessionResponse>()(platform.session_response_phone),
   // Tenant access (TA14): the agent's tenant on hold, its view in the agent audience.
   session_response_on_hold: fits<PlatformApi.SessionResponse>()(platform.session_response_on_hold),
   me_response: fits<PlatformApi.MeResponse>()(platform.me_response),
+  me_response_paused: fits<PlatformApi.MeResponse>()(platform.me_response_paused),
   session_refusal: fits<PlatformApi.SessionRefusal>()(platform.session_refusal),
+  session_refusal_invite_expired: fits<PlatformApi.SessionRefusal>()(platform.session_refusal_invite_expired),
+  session_refusal_invite_pending: fits<PlatformApi.SessionRefusal>()(platform.session_refusal_invite_pending),
   my_accounts: fits<PlatformApi.MyAccountsResponse>()(platform.my_accounts),
   invite_lookup_pending: fits<Extract<PlatformApi.InviteLookup, { status: 'pending' }>>()(
     platform.invite_lookup_pending,
+  ),
+  invite_lookup_pending_phone: fits<Extract<PlatformApi.InviteLookup, { status: 'pending' }>>()(
+    platform.invite_lookup_pending_phone,
   ),
   invite_lookup_expired: fits<Exclude<PlatformApi.InviteLookup, { status: 'pending' }>>()(
     platform.invite_lookup_expired,
   ),
   invite_claim_request: fits<{ id_token: string }>()(platform.invite_claim_request),
   invite_claim_refusal: fits<InviteClaimRefusalBody>()(platform.invite_claim_refusal),
+  invite_claim_refusal_phone: fits<InviteClaimRefusalBody>()(platform.invite_claim_refusal_phone),
   feature_flags: fits<AgencyClientFlagMap>()(platform.feature_flags),
   notification_preferences: fits<PlatformApi.NotificationPreferencesResponse>()(platform.notification_preferences),
   notification_update: fits<PlatformApi.NotificationPreferenceUpdate>()(platform.notification_update),
@@ -519,6 +528,7 @@ const LITERAL_FIELDS: Array<[file: string, sample: string, path: string, vocabul
   ['platform', 'invite_lookup_pending', 'invite.role', 'roles'],
   ['platform', 'invite_lookup_expired', 'status', 'invite_unavailable_statuses'],
   ['platform', 'invite_claim_refusal', 'status', 'invite_claim_refusal_statuses'],
+  ['platform', 'invite_claim_refusal_phone', 'status', 'invite_claim_refusal_statuses'],
   // The soft phone.
   ['station', 'ready_softphone_session', 'state', 'agent_states'],
   ['station', 'ready_softphone_session', 'break_reason', 'reserved_break_codes'],

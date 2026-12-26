@@ -1,3 +1,4 @@
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { hasPermission } from '../permissions';
 import { exclusiveDateRange } from '../agencyAttemptFilters';
 import { agentName, liveCallPagePath } from './liveCallsTable';
@@ -111,7 +112,8 @@ export function listenHistoryFilterOptions(
   const agents = new Map<string, string>();
   for (const m of members) {
     if (m.membership.account_id !== null && accountId !== null && m.membership.account_id !== accountId) continue;
-    const name = m.user.display_name?.trim() || m.user.email;
+    const name = personLabel(m.user);
+    if (!name) continue;
     agents.set(m.user.id, name);
     if (hasPermission(m.membership.role, 'agency.calls.listen')) supervisors.set(m.user.id, name);
   }

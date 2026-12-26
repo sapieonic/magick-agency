@@ -4,6 +4,7 @@ import { config as loadedConfig } from '../config/index.js';
 import { redisCache } from '../cache/redis-cache.js';
 import { initFirebase } from '../auth/firebase.js';
 import { configureSessionRules } from '../auth/session-rules.js';
+import { configurePhoneSignIn } from '../auth/phone-sign-in-rules.js';
 import { assertNumberHashSecretConfigured } from '../audit/number-hash.js';
 import { authRoutes } from './routes/auth.routes.js';
 import { tenantRoutes } from './routes/tenant.routes.js';
@@ -67,6 +68,7 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
     assertNumberHashSecretConfigured(config.server.env, config.auditNumberHashSecret);
     await initFirebase(config);
     configureSessionRules(config.sessions);
+    configurePhoneSignIn(config.phoneSignIn);
   }
 
   /*
@@ -87,6 +89,7 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
   await app.register(clientConfigRoutes, {
     prefix: P.clientConfig,
     mobile: config.mobile,
+    phoneSignIn: config.phoneSignIn,
     // The uplink probe's per-user cap counts in the rate limiter's window.
     timeWindow: config.rateLimit.timeWindow,
   });

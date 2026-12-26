@@ -67,6 +67,12 @@ describe('foldHighestRole', () => {
     expect(folded.get(USER)!.name).toBeNull();
   });
 
+  it('names somebody with neither a name nor an address by the ending of their number (MN7)', () => {
+    const row = { id: USER, display_name: null, email: null, phone_e164: '+919876544821', role: 'agent' };
+    expect(foldHighestRole([row]).get(USER)).toEqual({ name: 'Mobile ending 4821', email: null, role: 'agent' });
+    expect(foldHighestRole([{ ...row, display_name: 'Ravi' }]).get(USER)!.name).toBe('Ravi');
+  });
+
   it('drops an unrecognised role rather than ranking it', () => {
     // A role string from a future migration this build predates has no rank.
     // Comparing against `ROLE_HIERARCHY[unknown]` (undefined) is how it would

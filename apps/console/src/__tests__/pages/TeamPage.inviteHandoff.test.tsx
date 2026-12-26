@@ -49,6 +49,7 @@ const mocks = vi.hoisted(() => ({
   reload: vi.fn(),
 }));
 
+vi.mock('../../api/clientConfig', () => ({ getClientConfig: () => Promise.resolve({}) }));
 vi.mock('../../hooks/useTeam', () => ({ useTeam: mocks.useTeam }));
 vi.mock('../../hooks/useAccounts', () => ({ useAccounts: mocks.useAccounts }));
 vi.mock('../../hooks/usePermission', () => ({ usePermission: mocks.usePermission }));

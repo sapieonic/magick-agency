@@ -39,6 +39,7 @@ import type { NotificationEventPreference } from '../../types/notifications';
  */
 
 const mocks = vi.hoisted(() => ({
+  user: { email: 'asha@acme.test' as string | null },
   useTenant: vi.fn(),
   showToast: vi.fn(),
   /*
@@ -55,6 +56,7 @@ const mocks = vi.hoisted(() => ({
   previewDigest: vi.fn(),
 }));
 
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('@magick-agency/web-ui/contexts/ToastContext', () => ({
   useToast: () => ({ showToast: mocks.showToast, showErrorToast: mocks.showErrorToast }),
@@ -421,5 +423,17 @@ describe('NotificationSettingsPage — the page guide', () => {
     await screen.findByText('Usage digest');
     expect(document.body.textContent).toMatch(SUMMARY_TIP);
     expect(document.body.textContent).not.toContain(IMMEDIATE_TIP);
+  });
+});
+
+describe('somebody with no email address (docs/mobile-number-sign-in.md MN15)', () => {
+  afterEach(() => { mocks.user = { email: 'asha@acme.test' }; });
+
+  it('is told they get no emails, with nothing to set', () => {
+    mocks.user = { email: null };
+    renderPage();
+    expect(screen.getByText('You do not get any emails')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
+    expect(mocks.getNotificationPreferences).not.toHaveBeenCalled();
   });
 });

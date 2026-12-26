@@ -141,6 +141,9 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     FIREBASE_PROJECT_ID,
     FIREBASE_AUTH_EMULATOR_HOST: `127.0.0.1:${ports.sim}`,
 
+    // Agents invited by mobile number (docs/mobile-number-sign-in.md MN9).
+    PHONE_SIGN_IN_ENABLED: 'true',
+
     // The simulator, for `server-preload.mjs`'s redirects.
     E2E_SIM_ORIGIN: sim,
 

@@ -1,4 +1,5 @@
 import type { DecodedFirebaseToken } from './firebase.js';
+import { provenPhoneNumber } from './session-phone.js';
 
 /**
  * Whether `POST /auth/session` may use the token's email to FIND or CREATE a
@@ -28,8 +29,10 @@ import type { DecodedFirebaseToken } from './firebase.js';
  * Path 1 does not consult this. An already-linked user may keep signing in
  * while their Firebase email is unverified.
  *
- * A token with no email (phone auth) is `none`, not unverified: there is no
- * inbox claim to prove.
+ * A token with no email is `none`, not unverified: there is no inbox claim to
+ * prove. So is a sign-in made with a mobile number, whatever address its
+ * Firebase account carries: that may be a former holder's of the number, and
+ * would sign the new one in as them (docs/mobile-number-sign-in.md MN18).
  *
  * The invite-claim route does **not** use this, and it is the one place where
  * an unverified token still binds: requiring verification as well would block
@@ -52,6 +55,7 @@ export type SessionLinkEmail =
   | { status: 'unverified' };
 
 export function sessionLinkEmail(decoded: DecodedFirebaseToken): SessionLinkEmail {
+  if (provenPhoneNumber(decoded) !== null) return { status: 'none' };
   const raw = decoded.email;
   if (typeof raw !== 'string') return { status: 'none' };
   const email = raw.trim();

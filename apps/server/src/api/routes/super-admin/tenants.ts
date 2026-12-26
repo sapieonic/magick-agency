@@ -7,6 +7,7 @@ import { PENDING_UID_PREFIX } from '../../../auth/firebase-identity.js';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
 import { sendRevocationCacheUnavailable } from '../../../cache/revocation-unavailable.js';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
+import { seatStatusSql } from '@magick-agency/db/utils/seat-status';
 import { getPool } from '@magick-agency/db';
 import { accountRepository } from '@magick-agency/db/repositories/account.repository';
 import { tenantAccessRepository } from '@magick-agency/db/repositories/tenant-access.repository';
@@ -34,6 +35,7 @@ import { createAccountSchema } from '../../validators/account.validator.js';
 import type { CreateAccountErrorCode } from '@magick-agency/contracts/api/platform/auth';
 import { returnContactsOnUnstaff } from '../../../agency/assignment/unstaff.js';
 import { SYSTEM_AUDIT_ACTOR } from '../../../audit/platform/audit-actor.js';
+import { sendRoleNeedsEmail } from '../helpers/phone-invite-refusal.js';
 import { membershipAdded, membershipRevoked } from '../../../rbac/membership-changed.js';
 import { invalidateUserCacheForRevocation } from '../../../auth/session.middleware.js';
 
@@ -240,10 +242,10 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     // The members and the hold, if any (docs/tenant-access.md TA1: no row is active).
     const [membersResult, access] = await Promise.all([
       getPool().query(
-        `SELECT m.*, u.email, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
+        `SELECT m.*, u.email, u.phone_e164, u.phone_number, u.display_name, u.avatar_url, u.status AS user_status
          FROM memberships m
          JOIN users u ON u.id = m.user_id
-         WHERE m.tenant_id = $1 AND m.status = 'active'
+         WHERE m.tenant_id = $1 AND ${seatStatusSql({ includePaused: true }, 'm.')}
          ORDER BY m.created_at ASC`,
         [id],
       ),
@@ -463,6 +465,9 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
           message: 'This member’s role changed while the request was in flight. Reload and try again.',
         });
       }
+      if (result.reason === 'email_required') {
+        return sendRoleNeedsEmail(reply);
+      }
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
 
@@ -525,7 +530,7 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
     if (!tenant) {
       return reply.code(404).send({ error: 'Not Found', message: 'Tenant not found' });
     }
-    const target = await membershipRepository.findByIdInTenant(membershipId, tenantId);
+    const target = await membershipRepository.findByIdInTenant(membershipId, tenantId, { includePaused: true });
     if (!target) {
       return reply.code(404).send({ error: 'Not Found', message: 'User membership not found' });
     }
@@ -589,13 +594,13 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
 
   /**
    * GET /super-admin/users
-   * All users across tenants with their memberships.
+   * All users across tenants with their memberships, the paused ones too (`inactive`, MN12).
    */
   authApp.get('/users', async (_request: FastifyRequest, reply: FastifyReply) => {
     const pool = getPool();
     const result = await pool.query(`
       SELECT
-        u.id, u.email, u.phone_number, u.display_name, u.avatar_url, u.status, u.firebase_uid, u.created_at, u.updated_at,
+        u.id, u.email, u.phone_e164, u.phone_number, u.display_name, u.avatar_url, u.status, u.firebase_uid, u.created_at, u.updated_at,
         COALESCE(
           json_agg(
             json_build_object(
@@ -608,7 +613,8 @@ export async function registerSuperAdminTenantRoutes(authApp: FastifyInstance): 
           '[]'
         ) AS memberships
       FROM users u
-      LEFT JOIN memberships m ON m.user_id = u.id AND m.status = 'active'
+      LEFT JOIN memberships m ON m.user_id = u.id
+        AND ${seatStatusSql({ includePaused: true }, 'm.')}
       LEFT JOIN tenants t ON t.id = m.tenant_id
       WHERE u.status != 'deleted'
       GROUP BY u.id

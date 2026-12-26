@@ -438,7 +438,7 @@ TRUST_PROXY_HOPS=2
 | Keys | Value |
 |---|---|
 | `FIREBASE_PROJECT_ID` | Your Firebase project id. Must match `VITE_FIREBASE_PROJECT_ID` |
-| `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design |
+| `VITE_FIREBASE_*` | From Firebase *Project settings → Your apps → Web app → Config*. Keep `VITE_FIREBASE_AUTH_DOMAIN` as `<project>.firebaseapp.com`. These are baked into the console at build time and are public by design. `VITE_FIREBASE_APPCHECK_SITE_KEY` is optional: the reCAPTCHA Enterprise site key of the web app in Firebase App Check. Without it the console sends no App Check token |
 | `TELEPHONY_ENABLED_PROVIDERS`, `VOICELINK_BASE_URL`, `VOICELINK_USERNAME`, `VOICELINK_PASSWORD` | From VoiceLink |
 | `SUPER_ADMIN_JWT_SECRET`, `RECORDING_URL_SIGNING_SECRET` | Two different random strings: `openssl rand -base64 48`. A super-admin secret under 32 characters logs an error at every boot (under 16 the server does not start) |
 | `TELEPHONY_CREDENTIAL_KEYS`, `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | `v1:<openssl rand -base64 32>` and `v1`. Required unless `TELEPHONY_CREDENTIAL_KMS_KEY_ID` is set (8.6): super-admin two-step sign-in seals each admin's authenticator secret with the credential key, and without one no super-admin can sign in (docs/security.md SEC52, SEC53). The same key seals tenants' carrier accounts (8.6). Back it up apart from the database |
@@ -942,6 +942,96 @@ The same busy words as Plivo's file, in the language the server's own Twilio mes
 with `curl -si <url>`. In production the server warns at boot while a Twilio credential has inbound
 enabled without it ("no TWILIO_INBOUND_FALLBACK_URL"). After setting or changing it, **Re-point**
 every Twilio credential with inbound enabled.
+
+### 8.10 Agents who sign in with a mobile number (optional)
+
+Skip this unless agents without an email address will use the service
+([`docs/mobile-number-sign-in.md`](docs/mobile-number-sign-in.md)). Firebase sends the SMS and checks
+the code; the server only reads the number from the sign-in. Do the Firebase steps first and the
+switch last. Do it all on a staging Firebase project before production's.
+
+1. **Billing.** Put the project on the Blaze (pay as you go) plan: Firebase sends verification SMS on
+   that plan only, and charges for each. Set a budget alert.
+2. **The provider.** *Authentication → Sign-in method*: enable **Phone**.
+3. **The SMS region policy.** *Authentication → Settings → SMS region policy*: choose **Allow** and
+   list only the countries in `PHONE_SIGN_IN_CALLING_CODES` (India for `91`). A new project allows no
+   country, so without this no SMS is sent; a policy wider than you need invites paid SMS abuse. A
+   calling code can cover more than one country (`1` is the USA, Canada and others): list those you
+   mean.
+4. **The console's domain.** Already done in 8.1. Firebase does not accept `localhost` for phone
+   sign-in, so try it on a deployed console.
+5. **Android.** *Project settings → General → Your apps*: add the **SHA-256** fingerprint of the
+   certificate that signs each build people install, and its **SHA-1** too: a phone that Play
+   Integrity does not vouch for, which is every phone with an APK installed outside the Play Store,
+   goes through Firebase's reCAPTCHA page instead, and that needs the SHA-1. It also needs the app's
+   API key (*Google Cloud → Credentials*) to be unrestricted by website, or to allow
+   `<project id>.firebaseapp.com`. For an app from the Play Store that is the *app signing key* (8.5), not the upload key;
+   a staging APK has its own package and key (`docs/mobile.md`, "The release APK").
+6. **iOS.** *Project settings → Cloud Messaging*: upload the team's APNs authentication key (`.p8`)
+   with its key id and team id. Firebase proves the app with a silent push and falls back to a
+   reCAPTCHA page when it cannot send one. This is Firebase's own copy: `PUSH_APNS_*` (8.7) does not
+   cover it. Build the app with `GOOGLE_IOS_CLIENT_ID` set to this project's iOS OAuth client id, and
+   put its reversed form in `ios/Runner/Info.plist` (`CFBundleURLTypes`). With no client id the app
+   does not offer mobile number sign-in; with one whose scheme is not in `Info.plist`, or is another
+   project's, Firebase stops the app at "Send code".
+7. **App Check.** *App Check → Apps*: register the console, the Android app and the iOS app. Leave
+   Authentication **unenforced**. The console sends a token only when it is built with
+   `VITE_FIREBASE_APPCHECK_SITE_KEY` (6.3); sign in by SMS on staging with that key set before you
+   build production with it, since both App Check and the SMS step use reCAPTCHA. The app sends one
+   only when it is built with `"APP_CHECK": "true"` (`docs/mobile.md`, "Mobile number sign-in").
+   Android uses Play Integrity, which by default gives no token to an APK installed outside the Play
+   Store; iOS uses DeviceCheck, which needs its own key uploaded on the same page.
+
+   > **Do not enforce App Check for Authentication until every client in use sends its token.**
+   > Enforced, Firebase refuses every sign-in without one, by email address and Google as well as by
+   > number, so an older app or console locks its people out. Watch the request metrics first. Enforce
+   > only when nearly all requests are verified and `MOBILE_MIN_SUPPORTED_VERSION` (8.5) is a version
+   > that sends the token. The change can take up to 15 minutes to apply.
+
+8. **The new version, before the switch.** Deploy the server and the web apps of this release, give
+   agents the new app, then set `MOBILE_MIN_SUPPORTED_VERSION` (8.5) to the first version that signs
+   in by number: an older app opens an invitation link and says only that it cannot be read. Ask
+   supervisors to reload the console: a tab left open on the older one cannot show a team member who
+   has no email address.
+9. **The switch, last.** In `docker/.env`, then recreate the server:
+
+   ```ini
+   PHONE_SIGN_IN_ENABLED=true
+   PHONE_SIGN_IN_CALLING_CODES=91
+   ```
+
+   `curl -s https://agency.example.com/client-config` then shows `phone_sign_in` with
+   `"enabled":true`. The limits (`PHONE_SIGN_IN_INVITES_PER_DAY`, `PHONE_SIGN_IN_PAUSE_AFTER_DAYS`)
+   are in `docs/operations.md`, "Key settings and defaults".
+
+To stop: set `PHONE_SIGN_IN_ENABLED=false` and recreate the server. Nobody new is invited by number
+and the apps hide the option. **This also locks out the agents who already use a number**, each when
+their current sign-in ends (within 6 hours on the console), so first invite those who must go on
+working by email address.
+
+**Going back to a release from before this one** (`0128_mobile_number_sign_in.sql`) needs no
+`migrate:down`, and none should be run. But the older server knows nothing of invitations to a
+number: it lets **any** sign-in accept an agent's invitation, so whoever holds a forwarded link could
+take the seat. Before you start the older image, close the open ones:
+
+```sql
+UPDATE membership_invites SET revoked_at = now()
+WHERE phone_e164 IS NOT NULL AND claimed_at IS NULL AND revoked_at IS NULL;
+```
+
+It also neither pauses a number that has gone unproved (MN12) nor keeps a former holder out (MN18),
+and its pages expect an email address on everybody. So treat it as a short stop: agents who have only
+a number should not work on it. After rolling forward again, use *New invitation link* on Team for the
+invitations you closed.
+
+**Trying it on staging without an SMS.** *Authentication → Sign-in method → Phone → Phone numbers for
+testing*: add a number and a six-digit code of your own (up to 10). Firebase sends no SMS to it,
+charges nothing and accepts that code. The server still checks the number, so it must be a valid
+mobile number of an allowed calling code: use one your team owns. Then invite that number from
+*Team*, open the link and enter the code. Keep test numbers out of the production project: whoever
+knows the number and the code can sign in as that person. This proves steps 2, 8
+and 9. It proves nothing about the region policy, SMS delivery, the fingerprints or the APNs key, so
+also try one real number on the console and on a phone of each platform.
 
 ## 9. Verify the deployment
 
@@ -1462,6 +1552,8 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
 | Server exits on TLS parameters in `DATABASE_URL` | `sslmode=...` or similar in the URL | Remove it; TLS comes from `DB_SSL_CA` |
 | Database auth fails but the password is right | An unquoted `$` or ` #` in `docker/.env`, or an unencoded `@` in the URL | Single-quote the value; percent-encode the password |
 | `auth/unauthorized-domain` at sign-in | Domain not in Firebase's authorised domains | Step 8.1 |
+| No SMS arrives for a mobile number sign-in | The Phone provider is off, the project is not on the Blaze plan, or the SMS region policy does not allow the country | Step 8.10, 1 to 3 |
+| Everybody's sign-in fails after App Check was enforced | A client in use sends no App Check token | Stop enforcing it for Authentication (step 8.10, 7) |
 | Sign-in works, then every API call is 401 | `FIREBASE_PROJECT_ID` does not match the console's `VITE_FIREBASE_PROJECT_ID` | Make them the same project; rebuild `web` if the console side was wrong |
 | Calls ring but the console never shows them connecting or ending | `VOICELINK_WEBHOOK_BASE_URL` wrong (bare origin, old domain, http) | Step 6.2; recreate the server |
 | Plivo accounts are not offered for campaigns, start or resume of a Plivo campaign answers 409 `carrier_not_ready`, or every Plivo dial fails before it reaches Plivo (call rows `failed` with `CARRIER_DIAL_NOT_SENT`, the log "Plivo dial not sent", and the campaign auto-paused `carrier_refusing_calls` after five) | `PLIVO_WEBHOOK_BASE_URL` unset (a value that is not an absolute `https:` URL without a query or fragment stops the server from starting, with that message) | Step 8.6; recreate the server, then resume the campaign |

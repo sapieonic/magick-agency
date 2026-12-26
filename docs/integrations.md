@@ -348,7 +348,7 @@ and `fact`, one of:
 | `outcome` | the call's outcome as the wire spells it | call triggers |
 | `disposition_code` | the code chosen, else the automatic outcome of an unanswered call, else none | call triggers |
 | `talk_seconds`, `attempt_number` | whole numbers as text | call triggers |
-| `agent_name` | the agent whose call it was (display name, else email), else none | call triggers |
+| `agent_name` | the agent whose call it was (display name, else email; never the ending of a mobile number, as the value may go to the customer), else none | call triggers |
 | `customer_number` | the number dialled, E.164 | call triggers |
 | `disposition_label` | the catalogue's label for that code (MV64) | call triggers |
 | `ended_at` | when the call ended, "20 Nov, 3:00 PM" in the customer's zone (MV64) | call triggers |

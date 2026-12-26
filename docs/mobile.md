@@ -11,7 +11,8 @@ locally: `apps/mobile/README.md`. As of 2026-11-10.
 
 **In V1**:
 
-- sign-in (email and Google) and the invite flow;
+- sign-in (email, Google and, where the server offers it, a mobile number and an SMS code) and the
+  invite flow, to an email address or to a number. See "Mobile number sign-in" below;
 - account choice and the campaign list;
 - the pre-flight checks;
 - the station: go on duty, take calls, notes, dispositions, DNC, breaks and leave;
@@ -174,6 +175,7 @@ on screen, but their phone is rung for an inbound caller. See "Ringing while awa
 | Rate limits | Per verified user (`RATE_LIMIT_USER_MAX`, 300/min), plus a bearer IP bucket (3000/min) so a call-centre NAT does not pool agents into one 200/min bucket ([`architecture.md`](architecture.md), decision Q9 amendment) |
 | Joining | `POST /proxy/agency/sessions`: needs an active staffing row on the campaign, else `403 not_staffed`. A live session on another campaign or on the soft phone is a 409 the pre-flight screen resolves (leave it, or close the soft phone). The 409 names the session and its account; the app leaves it in that account. A server that names neither gets "leave it where it's open" rather than a rejoin in the wrong account |
 | Version gate | `GET /client-config` (public): `mobile.min_supported`, `latest`, `store_urls`. Below the minimum, the app blocks on "Update required". A failed read never blocks start-up |
+| Mobile number sign-in | `phone_sign_in` in the same `GET /client-config`: the option and its countries. Absent (an older server) is off. `POST /auth/session` answers a proven number: signed in, `access_paused`, or a 403 `invite_pending` / `invite_expired` / `no_membership`; Accept repeats it with `accept_invitations` |
 | Upload check | `POST /client-config/uplink-probe` (authenticated, 64 KB cap, 6/min per user): pre-flight times a 32 KB upload and refuses "Go on duty" below 64 kbps |
 | Invite links | `https://<console host>/agency/join/<token>` opens the app through App Links / Universal Links; the web image serves `assetlinks.json` and `apple-app-site-association` (`docker/mobile-app-links.sh`, [`operations.md`](operations.md)) |
 
@@ -1833,7 +1835,8 @@ lib/
   core/
     api/        ApiClient: bearer, scope headers, X-Client, request ids, typed errors
     auth/       the app gate: client-config → Firebase user → session → accounts → ready
-    session/    account choice and local preferences
+    session/    account choice, local preferences, the read of /client-config, the code step kept
+                for ten minutes
     station/    reducer (a port of the console's), server clock, socket, controller, view mapper;
                 the hosted session (campaign or soft phone) and the soft phone's close; the
                 inbound call held beside a campaign call; CallAutosave (notes of a soft-phone or
@@ -1865,7 +1868,9 @@ packages/
   hold still signs out, with its notice, once nothing is live. The notice says why: "You have
   been signed out. Please sign in again." for a sign-in the server ended (`session_revoked`: Sign
   out of all devices, or a removal), else "Your sign-in has expired. Please sign in again."
-  (docs/security.md SEC145). Being offline never signs out:
+  (docs/security.md SEC145). A person who signs in with a mobile number is told "Your sign-in has
+  ended. Please sign in again with a new code." in both cases, on the screen that asks for the number,
+  not on the email page ("Mobile number sign-in" below). Being offline never signs out:
   start-up shows the splash's offline notice and retries.
 - **Leaving with no network**: Leave is always offered. When the server cannot be reached and no
   call is live, the station closes on this phone anyway and the agent is told plainly; the socket
@@ -1941,11 +1946,85 @@ packages/
   - Grading lives in pure functions (`preflight_checks.dart`), separate from the measurements (`device_preflight_checks.dart`).
 - **Wire types.** `agency_wire` is written by hand against `packages/contracts`. Drift is caught from both sides:
   - `packages/contracts/fixtures/agent/*.json` samples are type-checked against the TS contract (`agent-fixtures.test.ts`) and decoded by the Dart tests.
-  - `tooling/contracts-literals.mjs` regenerates `literals.json`, the literal unions the app switches on (75: the soft phone's, customer history's, inbound calls' and floor assist's included, with `station_capabilities`, and one number, `help_expiry_ms`). `--check` fails when it is stale, and so does `pnpm test` in contracts.
+  - `tooling/contracts-literals.mjs` regenerates `literals.json`, the literal unions the app switches on (96: the soft phone's, customer history's, inbound calls' and floor assist's included, with `station_capabilities`, and one number, `help_expiry_ms`). `--check` fails when it is stale, and so does `pnpm test` in contracts.
   - The same script writes `labels.json`, the contract's label maps the app shows word for word (`ATTEMPT_STATE_LABELS`, `ATTEMPT_OUTCOME_LABELS`); `attempt_copy_test.dart` holds the call list's labels to it, so the app cannot say "Dialing" while the console says "Dialling".
   - Every Dart enum has an `unknown` member, and the raw wire string is kept beside it, so a newer server never crashes an older app.
   - Customer history's types are `customer_history.dart` (the number rule's port is `customer_search_number.dart`); the review round of 2026-11-06 added three shapes, each decoded from the shared fixture: `CustomerHistoryOpenOverride.followUpAt` (`follow_up_at`, nullable), `CustomerHistorySummary.contactsTruncated` (`contacts_truncated`, false when absent) and `CustomerSearchOptionsResponse` (`default_country_code`, the options read). Not yet run ("Not verified yet"). Call log P6 (2026-11-22) added `CustomerTimelineInboundCall` with `CustomerTimelineFollowUp` (`kind: inbound_call`; its `call_page` is not decoded, the app opens none), `CustomerHistoryInboundTotals` (`totals.inbound`, null from an older server), and `inbound` in `CustomerTimelineChannel`; `dart test` and `flutter test` ran on them.
   - My calls' types are `my_calls.dart`; 2026-12-21 added `MyCallRow.canPlay` (`can_play`, false when absent), `MyCallsPage.contact` (`MyCallsContact`), `MyCallsPage.outcomeFilter` (`MyCallsOutcomeFilter`, decoded but not used: the app has no outcome filter) and `MyCallsQuery.contactId`, each decoded from the shared fixture (`my_calls_customer` in `fixtures/agent/reads.json`).
+
+## Mobile number sign-in
+
+An agent with no email address signs in with a mobile number and a code sent by SMS. The rulings and
+the wire are [`mobile-number-sign-in.md`](mobile-number-sign-in.md); this is the app's half.
+
+- **The option.** The sign-in screen shows "Sign in with mobile number" only when `/client-config`
+  says it is on with at least one country (MN9). While a screen that needs the answer is open, a
+  failed read is tried again after 3, 6, 12 and then every 30 s, so the option appears by itself on a
+  slow network. The number screen and an invitation to a number say so in words when the switch is
+  off or the network is down.
+- **The steps** (`lib/features/auth/phone_steps.dart`, one widget for the sign-in screen and the
+  invitation). The number goes through `parseSignInNumber`, the domain's rule in Dart, held to
+  `sign-in-numbers.json`. An invitation shows the invited number's ending and refuses another ending
+  before a code is asked for (MN5). Somebody already signed in with a number of that ending is
+  offered "Accept invitation" at once, with no code, and "Use a different number"; when the server
+  does not take that sign-in (401 `session_too_old`, or 409 `phone_required`: another number with the
+  same ending) the number is asked for, with the reason. The code step fills itself in from the SMS
+  where the phone can, sends at the sixth digit, and offers "Send again" after 30 s.
+- **Firebase** is behind `AuthService.verifyPhone` (a stream: the code was sent, or Android proved
+  the number by itself) and `signInWithPhone`. Every refusal has its own words in `auth_copy.dart`,
+  the console's (`phoneAuthErrors.ts`) but for what only one of them can say.
+  A send with no answer is given up with "This is taking too long".
+- **Leaving the app to read the SMS.** The number and Firebase's verification id are kept in the
+  app's preferences for ten minutes, so an app that Android stopped in between opens on the code step again.
+  They go on sign-in, on a claim and on sign-out. The code itself is never kept.
+- **After the code** the gate picks the screen: the accounts, "You have an invitation" (Accept / Not
+  now, MN6), "Your invitation has expired", "Your access is paused" (MN12), or "This number is not
+  invited". "Check again" uses the same sign-in and sends no new SMS. If the server cannot be
+  reached after a code was accepted, the splash keeps trying; the agent does not need a new code.
+- **When the sign-in is over** (a 401 from "Check again", Accept, start-up or anything else, or
+  Firebase dropping the person) the app opens the number screen with "Your sign-in has ended. Please
+  sign in again with a new code." This is the usual way back for a paused agent: turning the seat on
+  ends sign-ins older than an hour (MN18). "Back to sign in" and back still lead to email and Google.
+  A sign-out of their own opens the sign-in screen as ever.
+- **An invitation opened by somebody signed in.** The code is checked first, and their own session
+  (the station, the push device, what is kept on the phone) goes only when it was right: a mistyped
+  code costs nothing. Firebase has one person at a time, so the old session's last requests are sent
+  with its own token, held for them (`IdTokenHold`). A call that goes live in that moment keeps the
+  old session until it ends; then both are signed out and the link is opened again.
+- **No email address.** `User.email` is null for these people (MN2). Me shows the person their own
+  number in full and says no emails are sent (MN15); elsewhere a person is named by `personLabel`.
+- **Telemetry** never carries the number (MN11): the person is their id, and the log masks numbers.
+
+**Set-up in the Firebase project** (the operator's; nothing in the app's files can do it):
+
+1. Authentication › Sign-in method: turn on **Phone**. The project needs **billing**; SMS are charged.
+   Settings › SMS region policy: allow the countries of `PHONE_SIGN_IN_CALLING_CODES`.
+2. Android: add the **SHA-256** (and SHA-1) of every certificate that signs a build handed out to the
+   Android app of that package name: the debug key for development, the release APK's key, and Play's
+   own app signing key once the app is on Play. Without it Firebase cannot check the app with Play
+   Integrity and falls back to a web check in the browser, or refuses ("app-not-authorized").
+3. iOS: in the Apple developer account give the app id **Push Notifications**, add the capability in
+   Xcode (it writes the `aps-environment` entitlement, which is left out of the repo: signing fails
+   for a team without it), and upload the **APNs auth key** under Project settings › Cloud Messaging.
+   Firebase proves the app with a silent push; the `remote-notification` background mode is in
+   `Info.plist`. Without a push it falls back to a web check, which returns through a URL scheme.
+   So phone sign-in on iOS needs **`GOOGLE_IOS_CLIENT_ID`** in the env file (it is empty in the
+   committed ones) and its reversed form in `Info.plist` (`CFBundleURLTypes`), both of the **same
+   Firebase project** as the other `FIREBASE_*` keys. Firebase looks for the scheme before it sends
+   anything and stops the app when it is not there. A build with no client id therefore never asks
+   Firebase and does not offer the option (`Env.canPhoneSignIn`). The app cannot see a client id that
+   does not match `Info.plist`: that one still stops the app at "Send code", so check the pair.
+4. Test without an SMS: Authentication › Sign-in method › Phone › *Phone numbers for testing*.
+5. `PHONE_SIGN_IN_ENABLED` on the server, last.
+
+**App Check** (`firebase_app_check` 0.4.9, on the pinned Firebase line; no other version moved) is in
+the app and **off**: a build turns it on with `"APP_CHECK": "true"` in its env file. Before that,
+register the apps under App Check (Play Integrity for Android; DeviceCheck for iOS, with its own key).
+Play Integrity by default vouches only for an app installed from the Play Store, so the staging APK
+gets no token: do not enforce App Check on the project it uses. A build that
+cannot start it logs that and goes on. A debug build gets no Play Integrity token, so keep it off in
+development. Enforce it for Authentication only when **every** client in use sends a token, the web
+console and older APKs included: enforcement stops email and Google sign-in on the others too.
 
 ## Performance and UX rules the code keeps
 
@@ -2027,8 +2106,9 @@ from the browser or file manager it was opened from.
   base64 -w0 release.jks   # macOS: base64 -i release.jks
   ```
 
-- **Fingerprints:** the job's summary prints the signing certificate's SHA-1 and SHA-256. Google
-  sign-in needs the **SHA-1** added to the `com.magickagency.agent.staging` Android app in Firebase
+- **Fingerprints:** the job's summary prints the signing certificate's SHA-1 and SHA-256. Mobile
+  number sign-in needs **both** ("Mobile number sign-in" above; an APK from outside the Play Store
+  goes through the check that uses the SHA-1) and Google sign-in the **SHA-1** added to the `com.magickagency.agent.staging` Android app in Firebase
   (as `dev-setup.md` says for the debug key). App Links need the **SHA-256** on the staging console
   host (`MOBILE_ANDROID_PACKAGE=com.magickagency.agent.staging`, `MOBILE_ANDROID_CERT_SHA256`,
   `docker/mobile-app-links.sh`) and the staging flavour's `appLinkHost`, which is still
@@ -2051,6 +2131,9 @@ from the browser or file manager it was opened from.
 
 - **iOS has not compiled yet.** CI's first iOS build (on `main`, 2026-11-01) stopped at package resolution: `firebase_core` 5.1.0 needs `gtm-session-fetcher` 4–6 and `google_sign_in_ios` 6.3.8 needs 3.x. The Firebase pin ("Builds and releases", iOS) fixes the resolution: SwiftPM reproduced the conflict with the plugins' constraints and resolved them with the pin. That check ran on Linux, so no Swift or Objective-C was compiled. The next `main` build is the first compile, and the Swift engine and CallKit code (the Swift ringback written to the shared vectors and CallKit for soft-phone calls included) is reviewed against the SDK headers only until it passes.
 - **Customer history (2026-11-06) has not run under Dart or Flutter.** The wire types, the number-rule port, the controller and the two screens were written, reviewed and then fixed (the filters sheet, the copy button, the options read, the three wire additions) in an environment without the SDK; no `dart test`, `flutter test` or `flutter analyze` ran. A Python transcription of the port passed every row of the shared table. The mobile CI job (run on changes to `apps/mobile`, `packages/contracts` and `packages/domain/src/customer-search-number.ts`) is the first run.
+- **Mobile number sign-in (2026-12-22) has run only under `flutter test`**, with a fake Firebase. No
+  SMS was sent, and neither the phone provider, the SMS auto-fill, the Play Integrity or browser check,
+  the APNs path nor App Check has run. No Android or iOS build was made with `firebase_app_check` in it.
 - **The release APK pipeline has not run (2026-11-13).** `mobile-release.yml` and the release
   build on `main` were written and their scripts tested locally (the tag, secret and config checks;
   the keystore check and `key.properties` read back through `java.util.Properties`), but no release

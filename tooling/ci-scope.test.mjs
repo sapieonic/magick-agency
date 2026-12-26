@@ -146,7 +146,7 @@ test('release-please and grafana checks run on their inputs only', () => {
 });
 
 test('the mobile workflow runs on the app and on what its wire types are checked against', () => {
-  for (const f of ['apps/mobile/lib/main.dart', 'packages/contracts/src/x.ts', 'tooling/contracts-literals.mjs', 'packages/domain/src/customer-search-number.ts']) {
+  for (const f of ['apps/mobile/lib/main.dart', 'packages/contracts/src/x.ts', 'tooling/contracts-literals.mjs', 'packages/domain/src/customer-search-number.ts', 'packages/domain/src/sign-in-number.ts']) {
     assert.equal(scope(f).mobile, true, f);
   }
   // AS19 S7: every domain rule agency_wire ports by hand, held to fact-rules.json.

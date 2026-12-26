@@ -71,6 +71,77 @@ void main() {
     expect(me, isNot(isA<SessionResponse>()));
   });
 
+  group('mobile number sign-in (docs/mobile-number-sign-in.md)', () {
+    test('a person with only a number: no email address, their number in E.164 (MN2)', () {
+      final s = SessionResponse.fromJson(fixture('platform.json', 'session_response_phone'));
+      expect(s.user.email, isNull);
+      expect(s.user.phoneE164, '+919876544821');
+      expect(s.accessPaused, isFalse);
+      expect(s, isNot(SessionResponse.fromJson(fixture('platform.json', 'session_response'))));
+    });
+
+    test('a paused person (MN12); absent, as from an older server, reads as not paused and no number', () {
+      final paused = fixture('platform.json', 'me_response_paused');
+      expect(MeResponse.fromJson(paused).accessPaused, isTrue);
+      final session = SessionResponse.fromJson({...paused, 'is_new': false});
+      expect(session.accessPaused, isTrue);
+      expect(session, isNot(SessionResponse.fromJson({...paused, 'is_new': false, 'access_paused': false})));
+      final older = MeResponse.fromJson(fixture('platform.json', 'me_response'));
+      expect(older.accessPaused, isFalse);
+      expect(older.user.phoneE164, isNull);
+    });
+
+    test('invite_pending names who invited them; the other refusals carry no invitations (MN6)', () {
+      final r = SessionRefusal.fromJson(fixture('platform.json', 'session_refusal_invite_pending'));
+      expect(r.code, SessionRefusalCode.invitePending);
+      expect(r.invitations.single.tenantName, 'Sahyadri Insurance Brokers');
+      expect(r.invitations.single.inviterName, 'Meera Joshi');
+      expect(r.invitations.single.role, Role.agent);
+      final expired = SessionRefusal.fromJson(fixture('platform.json', 'session_refusal_invite_expired'));
+      expect(expired.code, SessionRefusalCode.inviteExpired);
+      expect(expired.message, 'Your invitation has expired. Ask your supervisor to send it again.');
+      expect(expired.invitations, isEmpty);
+    });
+
+    test('an invitation whose organisation cannot be named still decodes', () {
+      final i = PendingPhoneInvitation.fromJson({'tenant_name': null, 'inviter_name': null, 'role': 'agent'});
+      expect([i.tenantName, i.inviterName], [null, null]);
+    });
+
+    test('accept_invitations is sent only on Accept', () {
+      expect(const SessionRequest(idToken: 't').toJson(), {'id_token': 't'});
+      expect(const SessionRequest(idToken: 't', acceptInvitations: true).toJson(), {
+        'id_token': 't',
+        'accept_invitations': true,
+      });
+    });
+
+    test('an invitation to a number carries its ending, never an address (MN5)', () {
+      final l = InviteLookup.fromJson(fixture('platform.json', 'invite_lookup_pending_phone')) as InvitePending;
+      expect([l.invite.email, l.invite.phoneLast4], [null, '4821']);
+      final email = InviteLookup.fromJson(fixture('platform.json', 'invite_lookup_pending')) as InvitePending;
+      expect(email.invite.phoneLast4, isNull);
+    });
+
+    test('phone_required keeps the invitation usable and names the ending', () {
+      final r = InviteClaimRefusal.fromJson(fixture('platform.json', 'invite_claim_refusal_phone'));
+      expect(r.status, InviteStatus.phoneRequired);
+      expect(r.phoneLast4, '4821');
+      expect(r.invitationStillUsable, isTrue);
+    });
+
+    test('client config: the switch and the countries; absent reads as off (MN9)', () {
+      final on = ClientConfig.fromJson(fixture('platform.json', 'client_config')).phoneSignIn;
+      expect(on.offered, isTrue);
+      expect(on.callingCodes, ['91', '971']);
+      final older = Map.of(fixture('platform.json', 'client_config'))..remove('phone_sign_in');
+      expect(ClientConfig.fromJson(older).phoneSignIn, PhoneSignInConfig.off);
+      expect(PhoneSignInConfig.off.offered, isFalse);
+      expect(PhoneSignInConfig(enabled: false, callingCodes: const ['91']).offered, isFalse);
+      expect(PhoneSignInConfig(enabled: true, callingCodes: const []).offered, isFalse);
+    });
+  });
+
   test('my accounts', () {
     final a = MyAccountsResponse.fromJson(fixture('platform.json', 'my_accounts'));
     expect(a.accounts.map((x) => x.name), ['Pune Branch', 'Nashik Branch']);

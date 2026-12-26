@@ -1,4 +1,5 @@
 import { useId, useMemo, useState, type FormEvent } from 'react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import type {
@@ -41,7 +42,7 @@ export interface MemberOption {
 }
 
 function memberName(m: TenantMember): string {
-  return m.user.display_name || m.user.email || 'Unnamed member';
+  return personLabel(m.user) ?? 'Unnamed member';
 }
 
 /** An active membership that reaches this account (tenant-wide, or this account's own). */

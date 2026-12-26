@@ -157,7 +157,10 @@ export function consolePolicy(html, env) {
   const api = env.CONSOLE_API_BASE_URL ? origin(env.CONSOLE_API_BASE_URL, 'CONSOLE_API_BASE_URL') : null;
   const posthog = env.VITE_POSTHOG_KEY ? posthogOrigins(env.VITE_POSTHOG_HOST) : { api: [], assets: [] };
   const recordings = recordingSources(env);
-  // reCAPTCHA: Firebase Auth loads it when the project turns on email/password protection.
+  // App Check's token exchange, only where the build turns App Check on.
+  const appCheck = env.VITE_FIREBASE_APPCHECK_SITE_KEY ? ['https://content-firebaseappcheck.googleapis.com'] : [];
+  // reCAPTCHA: Firebase Auth runs it before it sends a sign-in code by SMS
+  // (docs/mobile-number-sign-in.md), and when the project turns on email/password protection.
   const recaptcha = ['https://www.google.com/recaptcha/', 'https://www.gstatic.com/recaptcha/'];
   return policy({
     ...BASE,
@@ -170,6 +173,8 @@ export function consolePolicy(html, env) {
       ...(api ? [api, socketOrigin(api)] : []),
       'https://identitytoolkit.googleapis.com',
       'https://securetoken.googleapis.com',
+      'https://www.google.com/recaptcha/',
+      ...appCheck,
       ...posthog.api,
       ...posthog.assets,
       // The waveform reads the audio it plays: a blob, or a carrier's public recording.

@@ -6,19 +6,21 @@ import { userRepository } from '@magick-agency/db/repositories/user.repository';
 import { tenantRepository } from '@magick-agency/db/repositories/tenant.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { sessionMiddleware, invalidateUserCache, invalidateUserCacheForRevocation } from '../../auth/session.middleware.js';
-import { sessionRefusal } from '../../auth/session-rules.js';
+import { sessionRefusal, sessionRefusalBody, type SessionRefusal as EndedSignIn } from '../../auth/session-rules.js';
 import { sendRevocationCacheUnavailable } from '../../cache/revocation-unavailable.js';
 import { adoptFirebaseIdentity, PENDING_UID_PREFIX } from '../../auth/firebase-identity.js';
+import { provenPhoneNumber } from '../../auth/session-phone.js';
+import { afterPhoneBind, refreshPhoneSignIn, signInByNumber } from '../../auth/phone-sign-in.js';
 import {
   buildAccessMap,
   buildSessionPayload,
   resolveSettingsSafe,
-  sessionUser,
+  sessionPerson,
 } from '../../auth/session-payload.js';
 import { getPool } from '@magick-agency/db';
 import { signInsRevoked } from '../../rbac/membership-changed.js';
 import { createChildLogger } from '@magick-agency/observability';
-import type { SessionEnded, SessionRefusal, SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
+import type { SessionRefusal, SignOutEverywhereResponse } from '@magick-agency/contracts/api/platform/auth';
 import { parseOr400 } from './helpers/parse-or-400.js';
 
 const log = createChildLogger({ component: 'auth-routes' });
@@ -30,6 +32,15 @@ const log = createChildLogger({ component: 'auth-routes' });
 export const NO_MEMBERSHIP_CODE = 'no_membership' as const;
 export const NO_MEMBERSHIP_MESSAGE =
   'This account has not been added to any organisation on Magick Agency. Ask your organisation’s administrator to invite you, then sign in again.';
+
+/** The answers to a proved number nobody has signed in with yet (docs/mobile-number-sign-in.md MN6). */
+const INVITE_PENDING_MESSAGE = 'You have been invited to join. Accept the invitation to continue.';
+const INVITE_EXPIRED_MESSAGE =
+  'Your invitation has expired. Ask your supervisor to send you a new one, then sign in again.';
+
+function sessionEnded(reply: FastifyReply, ended: EndedSignIn): FastifyReply {
+  return reply.code(401).send(sessionRefusalBody(ended));
+}
 
 /**
  * `resolveSettingsSafe` (the per-account settings map) and the three-lookup
@@ -56,16 +67,20 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    *   3. User found by *verified* email with different real UID (re-registered) → adopt new UID
    *   4. No user found → 403 `no_membership` (there is no self-serve sign-up,
    *      and path 4 never creates a tenant)
+   *   5. Not 1–3, and the sign-in just proved a mobile number → the person invited by it
+   *      (docs/mobile-number-sign-in.md MN6): signed in, asked to accept (`invite_pending`), told
+   *      the invitation expired (`invite_expired`), or path 4
    *
    * Paths 2/3/4 that carry an email require `email_verified === true`. An
    * unverified email/password token on a UID miss is `403 email_unverified`
-   * and does not fall through to path 4 — see `sessionLinkEmail`.
+   * and does not fall through to path 4 — see `sessionLinkEmail`. A proved number is an identity
+   * of its own, so an unverified address linked beside it does not stop path 5.
    */
   app.post('/session', async (request: FastifyRequest, reply: FastifyReply) => {
     const parsed = parseOr400(sessionRequestSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
 
-    const { id_token, phone_number } = parsed.data;
+    const { id_token, phone_number, accept_invitations } = parsed.data;
 
     // Verify Firebase token
     // A token Firebase refuses (expired, revoked, malformed) is the caller's 401, exactly as
@@ -80,16 +95,20 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // ── Path 1: User found by Firebase UID ──────────────────
-    const existingUser = await userRepository.findByFirebaseUid(decoded.uid);
+    let existingUser = await userRepository.findByFirebaseUid(decoded.uid);
 
     if (existingUser) {
       // The session rules (SEC21–SEC24) hold here too: a sign-in from before the person was signed
       // out everywhere, or past the maximum age, cannot open a session either.
       const ended = sessionRefusal(decoded, existingUser);
-      if (ended) {
-        const body: SessionEnded = { error: 'Unauthorized', code: ended.code, message: ended.message };
-        return reply.code(401).send(body);
-      }
+      if (ended) return sessionEnded(reply, ended);
+      // A person with only a number: what went unused is paused before this proof is recorded (MN12).
+      // Refused when the number was released to a new person since the lookup (MN14): this Firebase
+      // account is then nobody's, and path 5 finds whom the number belongs to now.
+      if (existingUser.email === null && !await refreshPhoneSignIn(existingUser, decoded)) existingUser = null;
+    }
+
+    if (existingUser) {
       // Update phone if provided and currently placeholder
       if (phone_number && existingUser.phone_number === '0000000000') {
         await userRepository.update(existingUser.id, { phone_number });
@@ -233,6 +252,42 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply.send(await buildSessionPayload(updatedUser, emailUser.id));
     }
 
+    // ── Path 5: the person invited by the number this sign-in proved ──
+    const provenNumber = provenPhoneNumber(decoded);
+    if (provenNumber !== null) {
+      const result = await signInByNumber(decoded, provenNumber, accept_invitations === true);
+      switch (result.status) {
+        case 'bound':
+          await afterPhoneBind(request, result);
+          return reply.send(await buildSessionPayload(result.user, result.user.id));
+        case 'ended':
+          return sessionEnded(reply, result.refusal);
+        case 'invite_pending': {
+          const body: SessionRefusal = {
+            error: 'Forbidden',
+            code: 'invite_pending',
+            message: INVITE_PENDING_MESSAGE,
+            invitations: result.invitations.map(({ tenant_name, inviter_name, role }) => ({ tenant_name, inviter_name, role })),
+          };
+          return reply.code(403).send(body);
+        }
+        case 'invite_expired': {
+          const body: SessionRefusal = { error: 'Forbidden', code: 'invite_expired', message: INVITE_EXPIRED_MESSAGE };
+          return reply.code(403).send(body);
+        }
+        case 'identity_in_use': {
+          // This Firebase account was bound to another person between the lookup above and the bind
+          // (the same sign-in claiming a link at the same moment): it is their session.
+          const holder = await userRepository.findByFirebaseUid(decoded.uid);
+          if (!holder) break;
+          const ended = sessionRefusal(decoded, holder);
+          return ended ? sessionEnded(reply, ended) : reply.send(await buildSessionPayload(holder, holder.id));
+        }
+        case 'unknown':
+          break;
+      }
+    }
+
     // ── Path 4: Truly new user ──────────────────────
     /*
      * REFUSED: session path 4 never creates a tenant. There is no self-serve
@@ -296,8 +351,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const settings = await resolveSettingsSafe(memberships);
 
     return reply.send({
-      // Without the server-only columns (SEC33), as the session body sends it.
-      user: sessionUser(request.user),
+      ...await sessionPerson(request.user, request.user.id, memberships),
       tenants,
       memberships,
       settings,

@@ -10,6 +10,7 @@ import '../../core/auth/auth_copy.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/session/session_api.dart';
 import '../../core/telemetry/log.dart';
+import '../auth/phone_copy.dart';
 import 'invite_copy.dart';
 
 /// What the invite page is showing.
@@ -34,7 +35,22 @@ enum InvitePhase {
 
 /// The button whose work is in flight, so it shows progress and nothing
 /// double-fires.
-enum InviteBusy { none, google, create, signIn, confirm, decline }
+enum InviteBusy { none, google, create, signIn, confirm, decline, claim }
+
+/// Where an invitation to a mobile number stands (docs/mobile-number-sign-in.md MN5).
+enum NumberStep {
+  /// "Accept invitation" at once, when somebody is signed in with a number that has the invited
+  /// ending; else the number is asked for.
+  offer,
+
+  /// A number is to be typed, whoever is signed in: the agent chose another, or the server refused
+  /// that one.
+  ask,
+
+  /// The invited number is proved and only the claim did not get through: it can be sent again
+  /// without another code.
+  proved,
+}
 
 @immutable
 class InviteState {
@@ -52,6 +68,7 @@ class InviteState {
     this.mismatch = false,
     this.addressRequired = false,
     this.addressRequiredSignedInAs,
+    this.numberStep = NumberStep.offer,
   });
 
   final InvitePhase phase;
@@ -80,6 +97,8 @@ class InviteState {
   final bool addressRequired;
   final String? addressRequiredSignedInAs;
 
+  final NumberStep numberStep;
+
   InviteState copyWith({
     InvitePhase? phase,
     AgencyInvite? invite,
@@ -94,6 +113,7 @@ class InviteState {
     String? Function()? mismatchEmail,
     bool? addressRequired,
     String? Function()? addressRequiredSignedInAs,
+    NumberStep? numberStep,
   }) =>
       InviteState(
         phase: phase ?? this.phase,
@@ -110,6 +130,7 @@ class InviteState {
         addressRequired: addressRequired ?? this.addressRequired,
         addressRequiredSignedInAs:
             addressRequiredSignedInAs == null ? this.addressRequiredSignedInAs : addressRequiredSignedInAs(),
+        numberStep: numberStep ?? this.numberStep,
       );
 
   @override
@@ -127,17 +148,19 @@ class InviteState {
       other.mismatch == mismatch &&
       other.mismatchEmail == mismatchEmail &&
       other.addressRequired == addressRequired &&
-      other.addressRequiredSignedInAs == addressRequiredSignedInAs;
+      other.addressRequiredSignedInAs == addressRequiredSignedInAs &&
+      other.numberStep == numberStep;
 
   @override
   int get hashCode => Object.hash(phase, invite, status, unreachableMessage, showPassword, existingPassword, busy, error,
-      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs);
+      errorOffersSignIn, mismatch, mismatchEmail, addressRequired, addressRequiredSignedInAs, numberStep);
 }
 
 /// The invite page's state machine, keyed by the token in the link.
 ///
 /// Lookup (`GET /invites/:token`) → a credential (Google or a password at the
-/// invited address, held by the gate so no session is made from it) → the
+/// invited address, or a code sent to the invited mobile number; held by the
+/// gate so no session is made from it) → the
 /// claim (`POST /invites/:token/claim`) → the gate signs in. Leaving the page
 /// with an unclaimed credential drops it.
 class InviteController extends Notifier<InviteState> {
@@ -146,21 +169,25 @@ class InviteController extends Notifier<InviteState> {
   final String token;
   static final _log = Log('invite');
   int _lookupSeq = 0;
-  bool _claimSent = false;
 
-  AppGateNotifier get _gate => ref.read(appGateProvider.notifier);
+  /// A credential is being proved or claimed with. Leaving the page then drops nothing yet:
+  /// [_establish] and [_claim] do, once they know whether there is one to drop.
+  bool _inFlight = false;
+
+  /// Read once: the gate outlives this page and must not rebuild it, and is still needed to drop a
+  /// credential after the page has gone.
+  late AppGateNotifier _gate;
 
   @override
   InviteState build() {
-    // Read once: the gate outlives this page and must not rebuild it.
-    final gate = ref.read(appGateProvider.notifier);
+    _gate = ref.read(appGateProvider.notifier);
     ref.onDispose(() {
       _lookupSeq++;
       // An unclaimed credential left behind would sit signed in behind a
       // page that no longer exists.
       // After the dispose, not inside it: a lifecycle callback may not change
       // another provider.
-      if (!_claimSent && gate.holdsInviteCredential) unawaited(Future.microtask(gate.abandonInvite));
+      if (!_inFlight) unawaited(Future.microtask(_gate.abandonInvite));
     });
     unawaited(Future.microtask(load));
     return const InviteState();
@@ -198,8 +225,8 @@ class InviteController extends Notifier<InviteState> {
     if (invite == null || state.busy != InviteBusy.none) return;
     state = state.copyWith(busy: InviteBusy.google, error: () => null, errorOffersSignIn: false);
     try {
-      final user = await _gate.establishInviteCredential(const InviteViaGoogle());
-      if (!ref.mounted) return;
+      final user = await _establish(const InviteViaGoogle());
+      if (user == null) return;
       if (!sameAddress(user.email, invite.email)) {
         if (invite.requiresMatchingAddress) {
           await _requireInvitedAddress(user.email);
@@ -246,14 +273,89 @@ class InviteController extends Notifier<InviteState> {
         showPassword: true,
       );
 
-  Future<void> submitPassword(String password) async {
+  /// The invited number's proof (docs/mobile-number-sign-in.md MN5): `PhoneSteps.onProof`. Throws
+  /// [AuthFailure] when the code is refused. Null when the page moved on; else why another number
+  /// must be proved, the invitation still being open.
+  Future<String?> submitPhone(PhoneProof proof) async {
+    final invite = state.invite;
+    if (invite == null) return null;
+    state = state.copyWith(busy: InviteBusy.claim, numberStep: NumberStep.ask, error: () => null);
+    try {
+      final user = await _establish(InviteViaPhone(proof));
+      if (user == null) return null;
+      return await _claimWithPhone(invite, provedNumber: user.phoneNumber);
+    } on InviteHeldByCall {
+      // The code is used up, and whoever is signed in is signed out when the call ends.
+      return PhoneCopy.finishCallFirst;
+    } on InviteStepOver {
+      return PhoneCopy.provedTooLongAgo;
+    } finally {
+      if (ref.mounted) state = state.copyWith(busy: InviteBusy.none);
+    }
+  }
+
+  /// "Use a different number". Whoever is signed in stays so until another number is proved.
+  void useAnotherNumber() => state = state.copyWith(numberStep: NumberStep.ask, error: () => null);
+
+  /// Accepts as whoever is signed in with [number], which has the invited ending: no new code. When
+  /// the server does not take it, the number is asked for, with the reason.
+  Future<void> acceptSignedIn(String number) => _claimAgain(provedNumber: number);
+
+  /// Sends the claim again with the number already proved.
+  Future<void> retryClaim() async {
+    if (state.numberStep == NumberStep.proved) await _claimAgain();
+  }
+
+  /// Claims with a number proved before. When another is needed, asks for it, with the reason.
+  Future<void> _claimAgain({String? provedNumber}) async {
     final invite = state.invite;
     if (invite == null || state.busy != InviteBusy.none) return;
+    state = state.copyWith(busy: InviteBusy.claim, error: () => null);
+    final again = await _claimWithPhone(invite, provedNumber: provedNumber);
+    if (again != null && ref.mounted) {
+      state = state.copyWith(busy: InviteBusy.none, numberStep: NumberStep.ask, error: () => again);
+    }
+  }
+
+  Future<String?> _claimWithPhone(AgencyInvite invite, {String? provedNumber}) async {
+    // Nobody typed a number here: the claim is made as whoever was signed in already.
+    final signedIn = state.numberStep == NumberStep.offer;
+    try {
+      await _claim(invite);
+    } on InviteClaimRefused catch (e) {
+      if (!e.refusal.invitationStillUsable) {
+        _fail(e);
+        return null;
+      }
+      await _gate.abandonInvite();
+      final sameEnding =
+          e.refusal.status == InviteStatus.phoneRequired &&
+          provedNumber != null &&
+          signInNumberLast4(provedNumber) == invite.phoneLast4;
+      if (sameEnding) return PhoneCopy.sameEndingOtherNumber;
+      return e.refusal.message.isEmpty ? PhoneCopy.otherEnding(invite.phoneLast4 ?? '') : e.refusal.message;
+    } on ApiUnauthorized catch (e) {
+      // This sign-in will never be taken, however often it is sent (a code typed over an hour ago,
+      // `session_too_old`). Only a new code helps; the invitation stays open on this page.
+      if (!ref.mounted) return null;
+      await (signedIn ? _gate.signOut() : _gate.abandonInvite());
+      return e.code == SessionEndedCode.emailSignInRequired ? e.userMessage : PhoneCopy.provedTooLongAgo;
+    } catch (e) {
+      if (ref.mounted && !signedIn) state = state.copyWith(numberStep: NumberStep.proved);
+      _fail(e);
+    }
+    return null;
+  }
+
+  Future<void> submitPassword(String password) async {
+    final invite = state.invite;
+    final email = invite?.email;
+    if (invite == null || email == null || state.busy != InviteBusy.none) return;
     final existing = state.existingPassword;
     // The strength rule is for a password being CREATED, never one they
     // already have and cannot change from here.
     if (!existing) {
-      final blocker = assessPassword(password, invite.email).blocker;
+      final blocker = assessPassword(password, email).blocker;
       if (blocker != null) {
         state = state.copyWith(error: () => blocker, errorOffersSignIn: false);
         return;
@@ -261,10 +363,10 @@ class InviteController extends Notifier<InviteState> {
     }
     state = state.copyWith(busy: existing ? InviteBusy.signIn : InviteBusy.create, error: () => null, errorOffersSignIn: false);
     try {
-      await _gate.establishInviteCredential(
-        existing ? InviteSignInPassword(invite.email, password) : InviteCreatePassword(invite.email, password),
+      final user = await _establish(
+        existing ? InviteSignInPassword(email, password) : InviteCreatePassword(email, password),
       );
-      if (!ref.mounted) return;
+      if (user == null) return;
       await _claim(invite);
     } on AuthFailure catch (e) {
       if (!ref.mounted) return;
@@ -284,13 +386,34 @@ class InviteController extends Notifier<InviteState> {
     }
   }
 
+  /// The invited person's credential, held by the gate. Null when the page was left meanwhile: it has
+  /// been dropped, as nobody is left to claim with it. Throws [AuthFailure]. After an
+  /// [InviteStepOver] there is none of this page's to drop: another page may hold one.
+  Future<AuthUser?> _establish(InviteCredentialRequest request) async {
+    _inFlight = true;
+    var over = false;
+    try {
+      final user = await _gate.establishInviteCredential(request);
+      return ref.mounted ? user : null;
+    } on InviteStepOver {
+      over = true;
+      rethrow;
+    } finally {
+      _inFlight = false;
+      if (!ref.mounted && !over) await _gate.abandonInvite();
+    }
+  }
+
   Future<void> _claim(AgencyInvite invite) async {
-    _claimSent = true;
+    _inFlight = true;
     try {
       await _gate.claimInvite(token, invite: invite);
-    } catch (_) {
-      _claimSent = false;
+    } catch (e) {
+      // Refused after the page was left. Somebody who accepted as they were signed in stays so.
+      if (!ref.mounted && e is! InviteStepOver) await _gate.abandonInvite();
       rethrow;
+    } finally {
+      _inFlight = false;
     }
     if (!ref.mounted) return;
     state = state.copyWith(phase: InvitePhase.done, busy: InviteBusy.none);
@@ -337,8 +460,10 @@ class InviteController extends Notifier<InviteState> {
         );
       case ApiError():
         state = state.copyWith(busy: InviteBusy.none, error: () => e.userMessage, errorOffersSignIn: false);
+      case InviteHeldByCall():
+        state = state.copyWith(busy: InviteBusy.none, error: () => PhoneCopy.finishCallFirst, errorOffersSignIn: false);
       default:
-        _log.error('Invite step failed', const {}, e);
+        if (e is! InviteStepOver) _log.error('Invite step failed', const {}, e);
         state = state.copyWith(busy: InviteBusy.none, error: () => 'That did not work. Try again.', errorOffersSignIn: false);
     }
   }

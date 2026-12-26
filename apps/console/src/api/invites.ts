@@ -1,4 +1,5 @@
 import { CLIENT_HEADERS, ENDPOINTS } from '../config';
+import { SESSION_ENDED_CODES } from '@magick-agency/contracts/api/platform/auth';
 import { toFetchError } from '@magick-agency/web-ui/errors';
 import { captureApiError } from './error-analytics';
 import { redactInviteToken } from '../analytics/redact';
@@ -120,6 +121,29 @@ export class InviteAddressRequiredError extends Error {
   constructor(message: string, public readonly email: string | null) {
     super(message);
     this.name = 'InviteAddressRequiredError';
+  }
+}
+
+/**
+ * The invitation is for a mobile number and the claim came with any other sign-in (409
+ * `phone_required`, docs/mobile-number-sign-in.md MN5). It is still open: the page signs the other
+ * account out and asks for the invited number.
+ */
+export class InvitePhoneRequiredError extends Error {
+  constructor() {
+    super('This invitation must be accepted with the mobile number it was sent to.');
+    this.name = 'InvitePhoneRequiredError';
+  }
+}
+
+/**
+ * The claim was refused 401 because the sign-in it was made with has ended (`SESSION_ENDED_CODES`):
+ * mostly a code typed too long ago to join with. The invitation is still open to a new sign-in.
+ */
+export class InviteSignInEndedError extends Error {
+  constructor() {
+    super('Your sign-in has ended. Please sign in again to accept this invitation.');
+    this.name = 'InviteSignInEndedError';
   }
 }
 
@@ -328,6 +352,14 @@ export async function claimInvite(token: string, idToken: string): Promise<Sessi
         bodyMessage(body) ?? 'This invitation must be accepted with the address it was sent to.',
         bodyEmail(body),
       );
+    }
+
+    if (isRefusal(body, 'phone_required')) throw new InvitePhoneRequiredError();
+
+    const code = (body as { code?: unknown } | null)?.code;
+    // Not `email_sign_in_required`: a new code would be refused as well, so the server's words are shown.
+    if (res.status === 401 && code !== 'email_sign_in_required' && (SESSION_ENDED_CODES as readonly unknown[]).includes(code)) {
+      throw new InviteSignInEndedError();
     }
 
     captureApiError(redactInviteToken(url), res);

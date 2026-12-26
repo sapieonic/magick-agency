@@ -67,7 +67,7 @@ describe('/notifications/preferences', () => {
     mocks.findForUser.mockResolvedValue([]);
     mocks.upsertMany.mockResolvedValue(undefined);
     mocks.session.mockImplementation(async (req: Record<string, unknown>) => {
-      req.user = { id: USER };
+      req.user = { id: USER, email: 'asha@example.com' };
     });
     mocks.tenantContext.mockImplementation(async (req: Record<string, unknown>) => {
       req.tenantId = TENANT;

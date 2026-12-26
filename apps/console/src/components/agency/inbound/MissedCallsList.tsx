@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Calendar, Check, ListChecks, Phone, PhoneIncoming, RotateCcw, UserPlus, UserRoundPen } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
@@ -141,7 +142,8 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
 
   useEffect(() => {
     if (!supervise || !tenantId) return;
-    listTenantMembers(tenantId)
+    // A paused agent may still hold follow-ups: found here, never offered as somebody to give one to.
+    listTenantMembers(tenantId, { includePaused: true })
       .then((list) => {
         // One entry per person: a member at tenant level and in this account is one choice.
         const byId = new Map<string, { id: string; name: string; assignable: boolean }>();
@@ -151,7 +153,7 @@ export function MissedCallsList({ userId, supervise, canCallBack }: MissedCallsL
           const prior = byId.get(m.user.id);
           byId.set(m.user.id, {
             id: m.user.id,
-            name: m.user.display_name ?? m.user.email,
+            name: personLabel(m.user) ?? 'Unnamed member',
             assignable: assignable || (prior?.assignable ?? false),
           });
         }

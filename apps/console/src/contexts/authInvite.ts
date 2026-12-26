@@ -7,6 +7,7 @@ import {
   type Auth,
   type GoogleAuthProvider,
   type User as FirebaseUser,
+  type UserCredential,
 } from 'firebase/auth';
 import { claimInvite as claimInviteRequest } from '../api/invites';
 import { clearSessionStart } from '../utils/session';
@@ -28,13 +29,15 @@ import type { SessionResponse } from '../types/auth';
  */
 
 /**
- * The three ways an invited agent produces a Firebase credential on
+ * The ways an invited agent produces a Firebase credential on
  * `/agency/join/:token`. See {@link AuthContextValue.establishInviteCredential}.
  */
 export type InviteCredentialRequest =
   | { method: 'create'; email: string; password: string }
   | { method: 'sign_in'; email: string; password: string }
-  | { method: 'google' };
+  | { method: 'google' }
+  /** The code texted to an invited number (docs/mobile-number-sign-in.md MN5); `confirm` checks it. */
+  | { method: 'phone'; confirm: () => Promise<UserCredential> };
 
 /**
  * What the invite page needs back from a credential: the address it is actually
@@ -287,6 +290,8 @@ export function useInviteCredentialFlow<S extends AuthStateShape>({
       const cred =
         request.method === 'google'
           ? await signInWithPopup(getFirebaseAuth(), getGoogleProvider())
+          : request.method === 'phone'
+          ? await request.confirm()
           : request.method === 'create'
             ? await createUserWithEmailAndPassword(getFirebaseAuth(), request.email, request.password)
             : await signInWithEmailAndPassword(getFirebaseAuth(), request.email, request.password);

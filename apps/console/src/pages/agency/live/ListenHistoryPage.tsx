@@ -106,7 +106,7 @@ export default function ListenHistoryPage() {
 
   useEffect(() => {
     if (!supervise || !tenantId) return;
-    listTenantMembers(tenantId)
+    listTenantMembers(tenantId, { includePaused: true })
       .then((list) => setMembers(list ?? []))
       // Names for the filters are a courtesy: the rows' own names still fill them.
       .catch(() => setMembers([]));

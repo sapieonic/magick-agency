@@ -8,6 +8,7 @@ class AuthUser {
   const AuthUser({
     required this.uid,
     this.email,
+    this.phoneNumber,
     this.displayName,
     this.emailVerified = false,
     this.usesPassword = false,
@@ -15,6 +16,9 @@ class AuthUser {
 
   final String uid;
   final String? email;
+
+  /// E.164, for a sign-in with a mobile number.
+  final String? phoneNumber;
   final String? displayName;
   final bool emailVerified;
 
@@ -26,21 +30,73 @@ class AuthUser {
       other is AuthUser &&
       other.uid == uid &&
       other.email == email &&
+      other.phoneNumber == phoneNumber &&
       other.displayName == displayName &&
       other.emailVerified == emailVerified &&
       other.usesPassword == usesPassword;
 
   @override
-  int get hashCode => Object.hash(uid, email, displayName, emailVerified, usesPassword);
+  int get hashCode => Object.hash(uid, email, phoneNumber, displayName, emailVerified, usesPassword);
 
   @override
   String toString() => 'AuthUser($uid, verified=$emailVerified, password=$usesPassword)';
 }
 
+/// A code that was sent, and what is needed to check it or send another.
+@immutable
+class PhoneCode {
+  const PhoneCode({required this.verificationId, this.resendToken});
+
+  final String verificationId;
+
+  /// Lets Android send again to the same number at once. It lives only as long as the process.
+  final int? resendToken;
+}
+
+/// What became of asking for a code ([AuthService.verifyPhone]).
+sealed class PhoneAuthEvent {
+  const PhoneAuthEvent();
+}
+
+/// The SMS is on its way.
+final class PhoneCodeSentEvent extends PhoneAuthEvent {
+  const PhoneCodeSentEvent(this.code);
+  final PhoneCode code;
+}
+
+/// Android proved the number by itself: it read the SMS, or needed none (then nothing was sent).
+final class PhoneVerifiedEvent extends PhoneAuthEvent {
+  const PhoneVerifiedEvent(this.proof, {this.smsCode});
+  final PhoneProof proof;
+
+  /// The code it read, to show in the field; null when none was sent.
+  final String? smsCode;
+}
+
+/// Proof of a mobile number, to sign in with. It works once.
+sealed class PhoneProof {
+  const PhoneProof();
+}
+
+/// The code the person typed.
+final class TypedCodeProof extends PhoneProof {
+  const TypedCodeProof({required this.verificationId, required this.smsCode});
+  final String verificationId;
+  final String smsCode;
+}
+
+/// What Android answered by itself; [credential] is the SDK's own object.
+final class AutomaticProof extends PhoneProof {
+  const AutomaticProof(this.credential);
+  final Object credential;
+}
+
 /// A sign-in step failed. [code] is Firebase's stable code without the
 /// `auth/` prefix (`wrong-password`, `too-many-requests`, …), or one of the
 /// app's own: [cancelled] when the person closed the Google sheet,
-/// [notConfigured] for a build without Firebase, [unknown] otherwise.
+/// [notConfigured] for a build without Firebase, [regionNotEnabled] and
+/// [smsUnavailable] for two refusals to send an SMS that Firebase tells apart
+/// only in its message, [unknown] otherwise.
 /// Turn it into words with `authErrorMessage` (auth_copy.dart).
 @immutable
 class AuthFailure implements Exception {
@@ -48,6 +104,8 @@ class AuthFailure implements Exception {
 
   static const cancelled = 'cancelled';
   static const notConfigured = 'not-configured';
+  static const regionNotEnabled = 'region-not-enabled';
+  static const smsUnavailable = 'sms-unavailable';
   static const unknown = 'unknown';
 
   final String code;
@@ -87,6 +145,13 @@ abstract interface class AuthService implements IdTokenSource {
   /// Opens the system Google account sheet. [AuthFailure.cancelled] when the
   /// person closes it.
   Future<AuthUser> signInWithGoogle();
+
+  /// Sends a code by SMS to [e164] (docs/mobile-number-sign-in.md). The stream says when it is sent
+  /// and, on Android, when the phone proved the number by itself; it ends with that or with an
+  /// [AuthFailure]. Cancelling the subscription is how to give up: nothing later is heard.
+  Stream<PhoneAuthEvent> verifyPhone(String e164, {int? resendToken});
+
+  Future<AuthUser> signInWithPhone(PhoneProof proof);
 
   /// Creates an email/password account (the invite flow only: there is no
   /// self sign-up).
@@ -129,6 +194,12 @@ class UnconfiguredAuthService implements AuthService {
 
   @override
   Future<AuthUser> signInWithGoogle() => Future.error(_failure);
+
+  @override
+  Stream<PhoneAuthEvent> verifyPhone(String e164, {int? resendToken}) => Stream.error(_failure);
+
+  @override
+  Future<AuthUser> signInWithPhone(PhoneProof proof) => Future.error(_failure);
 
   @override
   Future<AuthUser> createPasswordAccount(String email, String password) => Future.error(_failure);

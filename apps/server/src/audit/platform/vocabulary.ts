@@ -287,6 +287,9 @@ export const PLATFORM_AUDIT_ACTION_VOCABULARY = [
   { value: 'user.access_changed', label: "Member's accounts changed", group: 'Team', product: 'platform' },
   { value: 'user.membership_removed', label: 'Member removed', group: 'Team', product: 'platform' },
   { value: 'user.role_changed', label: "Member's role changed", group: 'Team', product: 'platform' },
+  { value: 'user.access_paused', label: "Member's access paused", group: 'Team', product: 'platform' },
+  { value: 'user.access_resumed', label: "Member's access turned back on", group: 'Team', product: 'platform' },
+  { value: 'user.phone_released', label: "Mobile number no longer the member's", group: 'Team', product: 'platform' },
   { value: 'user.signed_out_everywhere', label: 'Member signed out everywhere', group: 'Team', product: 'platform' },
   { value: 'phone_number.accounts_changed', label: "Number's accounts changed", group: 'Team', product: 'platform' },
   // Under Team, with the account: the hold is on the whole organisation (docs/tenant-access.md).

@@ -74,6 +74,11 @@
   color: var(--text-muted);
 }
 
+.pausedLabel {
+  font-weight: 600;
+  color: var(--warning);
+}
+
 .noTenant {
   font-size: 12px;
   color: var(--text-muted);

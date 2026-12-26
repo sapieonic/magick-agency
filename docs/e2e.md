@@ -69,7 +69,9 @@ server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
   instead of reaching a real vendor. A raw socket is not covered; nothing in the server opens one
   to a vendor.
 - **The console is not modified.** It signs in with the Firebase JS SDK as in production;
-  Playwright routes the SDK's two Google hosts to the fake (`fixtures/test.ts`). The server runs
+  Playwright routes the SDK's two Google hosts to the fake (`fixtures/test.ts`). For a sign-in with
+  a mobile number the browser also gets a stand-in for reCAPTCHA's script (`src/sim/recaptcha.ts`),
+  and no SMS is sent: `sim.smsCode(number)` reads the code. The server runs
   with `FIREBASE_AUTH_EMULATOR_HOST`, which puts `firebase-admin` in emulator mode: it accepts the
   fake's unsigned tokens and looks each user up on the simulator. That variable is set in the
   e2e environment only, and the server runs with `NODE_ENV=development` there (`src/env.ts`,
@@ -318,6 +320,7 @@ and without them each upload is refused as "could not be read as audio", which f
 | `29-listening-and-help` | Need help answered and taken back; a supervisor's typed message; a supervisor listens, stops, and the listening history says so; listening ends with the call |
 | `30-carriers` | (Plivo and Twilio) a power campaign on the tenant's own account; (VoiceLink, Plivo, Twilio) the carrier refusing dials, and calls going on once it recovers |
 | `31-assignment-and-connection` | each agent given only their own customers, from their own caller ID; every call must belong to a campaign; the station's connection dropped in the middle of a call |
+| `32-mobile-number-sign-in` | a supervisor invites an agent by mobile number and gets the link to pass on; the agent joins from it (another number is stopped before a code is sent, a wrong code is refused) and lands on their station; another agent signs in with the number alone, sees who invited them and accepts; Team shows both joined |
 | `40-super-admin-tenants` | members added, given another role, revoked and put out of the console; the last owner; a second account; an account's recording, analysis, call length and call capacity; the dialling limits; Users and the tenant search. Expected failure: a saved legacy total shows only after a reload |
 | `41-super-admin-numbers-and-credentials` | a number added, refused twice, assigned and taken away; a tenant's carrier account refused with a wrong secret, saved, disabled (its campaign pauses), enabled, rotated and revoked |
 | `42-super-admin-flags-usage-audit` | a flag off for one tenant and given back; risky and unknown flags; usage counts a call and its talk time; the audit log; a new super-admin's two-step sign-in, and their removal |

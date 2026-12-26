@@ -1,7 +1,7 @@
 /**
  * The suite's `test`: Playwright's, plus
- *  - every browser context sends Firebase's identity hosts to the simulator (the console signs
- *    in against the fake, unchanged);
+ *  - every browser context sends Firebase's identity hosts to the simulator, and gets a stand-in
+ *    for reCAPTCHA's script (the console signs in against the fake, unchanged);
  *  - `world`: a fresh tenant seeded for this test (`world.ts`);
  *  - `supervisorApi`: the console API as the world's supervisor (`console-api.ts`);
  *  - `newUserPage(user)`: a page in a context of its own, signed in as `user`;
@@ -10,6 +10,7 @@
  */
 import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { urls } from '../env.js';
+import { RECAPTCHA_SCRIPT } from '../sim/recaptcha.js';
 import { ConsoleApi } from './console-api.js';
 import { sim } from './sim-client.js';
 import { seedWorld, type World, type WorldUser } from './world.js';
@@ -20,6 +21,8 @@ export async function routeIdentity(context: BrowserContext): Promise<void> {
     const response = await route.fetch({ url: `${urls.sim}/${u.host}${u.pathname}${u.search}` });
     await route.fulfill({ response });
   });
+  await context.route(/^https:\/\/www\.google\.com\/recaptcha\/api\.js/, (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: RECAPTCHA_SCRIPT }));
 }
 
 /** Sign in on the console's login page; resolves once the signed-in shell (or station) shows. */

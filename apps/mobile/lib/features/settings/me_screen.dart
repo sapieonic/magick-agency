@@ -61,6 +61,8 @@ class MeScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final gate = ref.watch(appGateProvider);
     final ready = gate is GateReady ? gate : null;
+    // Signs in with a mobile number and is sent no mail (docs/mobile-number-sign-in.md MN15).
+    final phoneOnly = ready != null && ready.email == null && ready.phone != null;
     final text = Theme.of(context).textTheme;
     return Scaffold(
       appBar: AppBar(title: const Text('Me')),
@@ -71,7 +73,9 @@ class MeScreen extends ConsumerWidget {
           const TenantAccessBanner(),
           if (ready != null) ...[
             Text(ready.displayName, style: text.headlineSmall),
-            if (ready.email != null && ready.email != ready.displayName) Text(ready.email!, style: text.bodySmall),
+            // Their own sign-in, in full (docs/mobile-number-sign-in.md MN11).
+            if (personSignIn(email: ready.email, phoneE164: ready.phone) case final signIn? when signIn != ready.displayName)
+              Text(signIn, style: text.bodySmall),
             const SizedBox(height: Space.xl),
             const SectionLabel('Account'),
             const SizedBox(height: Space.sm),
@@ -82,7 +86,13 @@ class MeScreen extends ConsumerWidget {
           ],
           const SectionLabel('Email notifications'),
           const SizedBox(height: Space.sm),
-          const _NotificationSection(),
+          if (phoneOnly)
+            Text(
+              'You have no email address here, so we do not send you any emails.',
+              style: text.bodySmall,
+            )
+          else
+            const _NotificationSection(),
           const SizedBox(height: Space.xl),
           const SectionLabel('Appearance'),
           const SizedBox(height: Space.sm),
@@ -96,7 +106,7 @@ class MeScreen extends ConsumerWidget {
           const SizedBox(height: Space.sm),
           const _DiagnosticsCard(),
           const SizedBox(height: Space.xl),
-          const _SignOut(),
+          _SignOut(phoneOnly: phoneOnly),
         ],
       ),
     );
@@ -391,7 +401,8 @@ class _InfoRow extends StatelessWidget {
 }
 
 class _SignOut extends ConsumerStatefulWidget {
-  const _SignOut();
+  const _SignOut({required this.phoneOnly});
+  final bool phoneOnly;
 
   @override
   ConsumerState<_SignOut> createState() => _SignOutState();
@@ -405,7 +416,11 @@ class _SignOutState extends ConsumerState<_SignOut> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
-        content: const Text('You’ll need your email and password, or Google, to sign in again on this phone.'),
+        content: Text(
+          widget.phoneOnly
+              ? 'You’ll need your mobile number and a new code to sign in again on this phone.'
+              : 'You’ll need your email and password, or Google, to sign in again on this phone.',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Sign out')),

@@ -782,7 +782,7 @@ describe('DELETE /super-admin/tenants/:id/memberships/:membershipId', () => {
     const res = await del();
     expect(res.statusCode).toBe(404);
     expect(res.json().message).toBe('User membership not found');
-    expect(mocks.membershipRepository.findByIdInTenant).toHaveBeenCalledWith(MEMBERSHIP, TENANT);
+    expect(mocks.membershipRepository.findByIdInTenant).toHaveBeenCalledWith(MEMBERSHIP, TENANT, { includePaused: true });
     expect(mocks.closeAllForUser).not.toHaveBeenCalled();
   });
 

@@ -1,10 +1,12 @@
 import { useState, useCallback, useMemo } from 'react';
-import { Users, UserPlus } from 'lucide-react';
+import { Search, Users, UserPlus } from 'lucide-react';
 import { useTeam } from '../../hooks/useTeam';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
-import { hasPermission } from '@magick-agency/contracts/rbac';
-import { removeUserMembership, signOutMemberEverywhere } from '../../api/users';
+import { canManageRole, hasPermission } from '@magick-agency/contracts/rbac';
+import { personSignIn } from '@magick-agency/domain/sign-in-number';
+import { personMatches } from '@magick-agency/web-ui/personSearch';
+import { removeUserMembership, resumeMember, signOutMemberEverywhere } from '../../api/users';
 import { SIGN_OUT_SEATS_OUTSIDE_REACH } from '@magick-agency/contracts/api/platform/auth';
 import { errorCode } from '../../utils/agencyErrors';
 import { formatRelativeTime } from '@magick-agency/web-ui/format';
@@ -16,12 +18,14 @@ import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { PageDescription } from '../../components/common';
 import { getRoleLevel } from '../../utils/permissions';
+import { isPaused } from '../../utils/pausedMember';
 import type { TenantMember } from '../../types/team';
 import { getRoleColor, getRoleLabel } from './teamRoles';
 import { InviteModal } from './InviteModal';
 import { ResendInviteModal } from './ResendInviteModal';
 import { MemberAccessModal } from './MemberAccessModal';
 import { MemberActionsMenu, errorMessage, memberName } from './MemberActionsMenu';
+import { phoneRefusal } from './phoneInvite';
 import styles from './TeamPage.module.css';
 
 // The invitation rules live in `teamInvites.ts`; re-exported for the tests (and
@@ -29,6 +33,9 @@ import styles from './TeamPage.module.css';
 export { inviteNotKnownJoined, inviteSignInUrl, invitationIsResendable, isInvitationLink } from './teamInvites';
 
 /* ── Helpers ──────────────────────────────────── */
+
+/** The search appears once the list is longer than a glance. */
+const SEARCH_THRESHOLD = 8;
 
 /**
  * The Invite column's two values, styled the same way
@@ -106,6 +113,35 @@ function InviteStateBadge({ member }: { member: TenantMember }) {
   );
 }
 
+/**
+ * The Invite cell. For a paused person (docs/mobile-number-sign-in.md MN12, MN13): the word, and the
+ * way back beside it, since this is why somebody opens the page for them. There is no way back for a
+ * number that was given up (MN14).
+ */
+function InviteCell({ member, released, onResume }: {
+  member: TenantMember;
+  /** See `numberReleased`. */
+  released: boolean;
+  onResume: (() => void) | null;
+}) {
+  const paused = isPaused(member);
+  if (!paused && !released) return <InviteStateBadge member={member} />;
+  return (
+    <div className={styles.pausedCell}>
+      {paused
+        ? <span className={`${styles.roleBadge} ${styles.pausedBadge}`}>Paused</span>
+        : <InviteStateBadge member={member} />}
+      {released ? (
+        <span className={styles.pausedNote}>This mobile number is no longer theirs. Remove them and invite them again.</span>
+      ) : onResume && (
+        <button type="button" className={styles.linkButton} onClick={onResume}>
+          Turn access back on<span className="sr-only"> for {memberName(member)}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 /* ── Team Page ────────────────────────────────── */
 
 /**
@@ -139,15 +175,29 @@ export function signOutOutsideReach(who: string): string {
     + 'They can sign themselves out of all devices from their profile menu.';
 }
 
+/**
+ * Asked before a paused person's access comes back (MN13): an unused number is given to a new
+ * customer after some months, who would then sign in as this person. It gives no reason for the
+ * pause, because there are several (MN6, MN12, MN14).
+ */
+export function resumeQuestion(member: TenantMember): string {
+  return `${memberName(member)}’s access is paused. Check that ${personSignIn(member.user)} is still theirs `
+    + 'before you turn it back on. If it is not, remove them and invite their new number.';
+}
+
 export default function TeamPage() {
   const { tenantId, accountId, role, organisationRole, accounts } = useTenant();
   /* The seat Remove and Sign out are judged on (SEC26): the organisation-wide one when it may
      remove people (sent with no account, as the server then picks it), else the account in view. */
   const removesOrgWide = hasPermission(organisationRole, 'user.remove');
+  const invitesOrgWide = hasPermission(organisationRole, 'user.invite');
   const actingAccount = removesOrgWide ? undefined : accountId ?? undefined;
   const accountNames = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
-  const { members, loading, loaded, error, reload } = useTeam();
+  const { members, loading, loaded, error, reload } = useTeam({ includePaused: true });
+  const [search, setSearch] = useState('');
   const canInvite = usePermission('user.invite');
+  /** Nothing left to sign in with (MN14). Only somebody who may invite is sent the numbers (MN11). */
+  const numberReleased = (m: TenantMember) => canInvite && personSignIn(m.user) === null;
   const [showInvite, setShowInvite] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<TenantMember | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -156,6 +206,9 @@ export default function TeamPage() {
   const [signingOut, setSigningOut] = useState(false);
   /** The member whose invitation is being re-issued. See {@link ResendInviteModal}. */
   const [resendFor, setResendFor] = useState<TenantMember | null>(null);
+  /** The paused member whose access is about to be turned back on (MN13). */
+  const [confirmResume, setConfirmResume] = useState<TenantMember | null>(null);
+  const [resuming, setResuming] = useState(false);
   /** The member whose Account access panel is open (AX4). */
   const [accessFor, setAccessFor] = useState<TenantMember | null>(null);
   /** What the last access save did, said where the table is (cleared by the next action). */
@@ -211,12 +264,31 @@ export default function TeamPage() {
     }
   }, [tenantId, confirmSignOut, actingAccount]);
 
+  const handleResume = useCallback(async () => {
+    if (!tenantId || !confirmResume) return;
+    const who = memberName(confirmResume);
+    setResuming(true);
+    try {
+      await resumeMember(tenantId, confirmResume.user.id, invitesOrgWide ? undefined : accountId ?? undefined);
+      setActionError(null);
+      setNotice(`${who} has access again. They can sign in with their mobile number.`);
+    } catch (err) {
+      setActionError(`Could not turn ${who}’s access back on: ${phoneRefusal(err) ?? errorMessage(err, 'the request failed')}`);
+    } finally {
+      // Read again either way: a refusal usually means that somebody else got there first.
+      reload();
+      setConfirmResume(null);
+      setResuming(false);
+    }
+  }, [tenantId, confirmResume, reload, invitesOrgWide, accountId]);
+
   // Most access first, by the contract's hierarchy — the one the server enforces —
   // rather than a second ordering kept here. An unknown role reads level 0, last.
   const sortedMembers = useMemo(
     () => [...members].sort((a, b) => getRoleLevel(b.membership.role) - getRoleLevel(a.membership.role)),
     [members],
   );
+  const shownMembers = sortedMembers.filter((m) => personMatches(m.user, search));
 
   if (error) {
     return (
@@ -260,11 +332,11 @@ export default function TeamPage() {
       />
       <PageDescription
         pageKey="team"
-        description="Manage your team members and their access levels. Invite new users by email, assign roles to control what they can see and do, and remove members when needed."
+        description="Manage your team members and their access levels. Invite new users, assign roles to control what they can see and do, and remove members when needed."
         tips={[
           'Roles control access: agents take calls and follow up their own missed calls; viewers and operators see campaigns and results and can take calls too (the two roles are the same today); supervisors run an account; admins also create accounts and change people’s access across the organisation.',
           'Account access (in a member’s ⋮ menu) chooses which accounts they can open and their role in each. Supervisors can add or remove agents in their own account.',
-          'Invited users will receive an email with instructions to join your organisation.',
+          'Everyone you invite gets a link to join your organisation. We email it when we can. When we cannot, you send it yourself.',
         ]}
       />
 
@@ -278,6 +350,27 @@ export default function TeamPage() {
         <p className="error-text" role="alert" data-testid="team-action-error">
           <ErrorText message={actionError} />
         </p>
+      )}
+
+      {members.length > SEARCH_THRESHOLD && (
+        /* `ph-no-capture`: a mobile number can be typed here (MN11). */
+        <div className="ph-no-capture">
+          <label className={styles.search}>
+            <Search size={15} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Search the team by name, email or mobile number"
+              placeholder="Name, email or mobile number"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <p className={shownMembers.length === 0 ? styles.searchEmpty : 'sr-only'} role="status">
+            {!search.trim() ? '' : shownMembers.length === 0
+              ? `Nobody matches “${search.trim()}”.`
+              : `${shownMembers.length} of ${members.length} people`}
+          </p>
+        </div>
       )}
 
       {members.length === 0 ? (
@@ -298,7 +391,7 @@ export default function TeamPage() {
             ) : undefined
           }
         />
-      ) : (
+      ) : shownMembers.length > 0 && (
         <div className={styles.tableCard}>
           <div className={styles.tableWrap}>
             <table>
@@ -331,18 +424,20 @@ export default function TeamPage() {
                 </tr>
               </thead>
               <tbody>
-                {sortedMembers.map((m) => (
+                {shownMembers.map((m) => (
                   <tr key={m.membership.id}>
                     <td>
                       <div className={styles.nameCell}>
                         <div className={styles.avatar}>
-                          {(m.user.display_name ?? m.user.email).charAt(0).toUpperCase()}
+                          {memberName(m).charAt(0).toUpperCase()}
                         </div>
                         <div className={styles.who}>
                           <span className={styles.name}>
-                            {m.user.display_name || m.user.email.split('@')[0]}
+                            {m.user.display_name || m.user.email?.split('@')[0] || memberName(m)}
                           </span>
-                          <span className={styles.email}>{m.user.email}</span>
+                          <span className={m.user.email ? styles.email : styles.number}>
+                            {personSignIn(m.user)}
+                          </span>
                         </div>
                       </div>
                     </td>
@@ -358,7 +453,13 @@ export default function TeamPage() {
                       </span>
                     </td>
                     <td>
-                      <InviteStateBadge member={m} />
+                      <InviteCell
+                        member={m}
+                        released={numberReleased(m)}
+                        onResume={canInvite && role && canManageRole(role, m.membership.role)
+                          ? () => { setNotice(null); setConfirmResume(m); }
+                          : null}
+                      />
                     </td>
                     <td>
                       <span className={styles.account}>
@@ -423,11 +524,21 @@ export default function TeamPage() {
       <ConfirmDialog
         open={!!confirmRemove}
         title="Remove team member"
-        message={`Are you sure you want to remove ${confirmRemove?.user.display_name || confirmRemove?.user.email}? ${removalConsequence(removesOrgWide)}`}
+        message={`Are you sure you want to remove ${confirmRemove ? memberName(confirmRemove) : ''}? ${removalConsequence(removesOrgWide)}`}
         confirmLabel={removing ? 'Removing...' : 'Remove'}
         danger
         onConfirm={handleRemove}
         onCancel={() => setConfirmRemove(null)}
+      />
+
+      <ConfirmDialog
+        open={!!confirmResume}
+        title="Turn access back on?"
+        message={confirmResume ? resumeQuestion(confirmResume) : ''}
+        confirmLabel={resuming ? 'Turning on…' : 'Yes, turn it on'}
+        disabled={resuming}
+        onConfirm={handleResume}
+        onCancel={() => setConfirmResume(null)}
       />
 
       <ConfirmDialog

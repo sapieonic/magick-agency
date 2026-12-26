@@ -120,6 +120,11 @@ function searchCountryForCallingCode(callingCode: string): SearchCountry | null 
   return SEARCH_COUNTRIES.find((c) => c.callingCode === cc) ?? null;
 }
 
+/** A country as a picker's option: an unlisted one is named by its calling code already. */
+export function searchCountryLabel(country: SearchCountry): string {
+  return country.unlisted ? country.name : `${country.name} (+${country.callingCode})`;
+}
+
 /**
  * The country the picker defaults to: the listed one with the platform default's calling code;
  * else, for a calling code the picker does not list, a country of its own named by the code

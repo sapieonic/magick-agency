@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Lock, PhoneOff, Search, Trash2 } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { dncSearchShortfall } from '@magick-agency/domain/dnc-search';
 import { useTenant } from '../../contexts/TenantContext';
 import { useAuth } from '../../contexts/AuthContext';
@@ -211,18 +212,18 @@ export function DncPage() {
   /**
    * "Who suppressed this number" is the central question during a compliance
    * dispute, and a raw user id does not answer it. Resolved against the team
-   * roster; a member who has since left the tenant falls back to the id, which
-   * is still more use than a blank.
+   * roster, paused people included; a member who has since left the tenant falls
+   * back to the id, which is still more use than a blank.
    *
    * A NULL `added_by` renders as an explicit "Unattributed" rather than an empty
    * cell — an empty cell reads as a rendering fault, and the distinction matters
    * because older rows genuinely lost their attribution.
    */
-  const { members } = useTeam();
+  const { members } = useTeam({ includePaused: true });
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const member of members) {
-      map.set(member.user.id, member.user.display_name || member.user.email);
+      map.set(member.user.id, personLabel(member.user) ?? 'Unnamed member');
     }
     return map;
   }, [members]);

@@ -1,16 +1,20 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '../connection.js';
+import { pausedSql, seatStatusSql, type SeatLookupOptions, TURN_SEAT_ON_SQL } from '../utils/seat-status.js';
 import { withTransaction } from '../utils/transaction.js';
+import { roleAllowsPhoneOnly } from '@magick-agency/contracts/rbac';
 import type { MembershipRecord, CreateMembershipInput, MembershipRole } from '../models/membership.model.js';
 
 /**
  * Outcome of a write guarded by {@link MembershipRepository.withLastOwnerGuard}.
  * `role_changed` means the membership was promoted or demoted between the
  * caller's RBAC check and the write, so that check no longer applies.
+ * `email_required`: the person has no email address and the new role needs one
+ * (docs/mobile-number-sign-in.md MN3).
  */
 export type LastOwnerGuardResult<T> =
   | { ok: true; value: T }
-  | { ok: false; reason: 'not_found' | 'role_changed' | 'last_owner' };
+  | { ok: false; reason: 'not_found' | 'role_changed' | 'last_owner' | 'email_required' };
 
 /** A seat the route judged before {@link MembershipRepository.revokeSeatsGuardingLastOwner}: its id and the role it was judged on. */
 export interface ExpectedSeat {
@@ -72,7 +76,13 @@ export type ReplaceAccessResult =
      */
     sessionsRevoked: SignInsRevoked | null;
   }
-  | { ok: false; reason: 'not_member' | 'access_changed' | 'owner' };
+  | { ok: false; reason: 'not_member' | 'access_changed' | 'owner' | 'email_required' };
+
+/** What {@link MembershipRepository.resumeSeats} did. */
+export type ResumeSeatsResult =
+  | { ok: true; seats: MembershipRecord[]; firebaseUid: string }
+  /** `phone_released`: the number was taken off this person (MN14). */
+  | { ok: false; reason: 'not_found' | 'role_changed' | 'phone_released' };
 
 /** A person whose sign-ins a seat change revoked (SEC21): the user row's id, uid and the instant. */
 export interface SignInsRevoked { id: string; firebase_uid: string; sessions_revoked_at: Date }
@@ -92,6 +102,53 @@ async function revokeSignInsIfSeatless(client: Pick<PoolClient, 'query'>, userId
     [userId],
   );
   return revoked.rows[0] ?? null;
+}
+
+/**
+ * Before a person known by a mobile number only gets a seat while holding none: end their sign-ins
+ * older than an hour (docs/mobile-number-sign-in.md MN18). A removed or paused person's phone may still
+ * be signed in with a number that has since gone to a colleague; the seat is for whoever can type a
+ * code sent to it now. Inside the seat change's transaction; the caller drops the cached user row.
+ */
+export async function endOldSignInsIfSeatless(client: Pick<PoolClient, 'query'>, userId: string): Promise<void> {
+  await client.query(
+    `UPDATE users SET sessions_revoked_at = GREATEST(sessions_revoked_at, now() - interval '1 hour')
+      WHERE id = $1 AND email IS NULL
+        AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND m.status = 'active')`,
+    [userId],
+  );
+}
+
+/**
+ * After an access save for somebody invited by number who has never signed in: a seat the save gave,
+ * or whose invitation it withdrew, comes with their outstanding invitation here, the longest open, so
+ * accepting that one opens it (docs/mobile-number-sign-in.md MN6). A seat whose own invitation ran
+ * out keeps it, and stays closed.
+ */
+async function putSeatsUnderOutstandingInvitation(
+  client: Pick<PoolClient, 'query'>, tenantId: string, userId: string,
+): Promise<void> {
+  await client.query(
+    `WITH outstanding AS (
+       SELECT i.id, i.expires_at
+         FROM membership_invites i JOIN memberships m ON m.id = i.membership_id
+        WHERE m.user_id = $2 AND m.tenant_id = $1 AND m.status = 'active'
+          AND i.phone_e164 IS NOT NULL AND i.claimed_at IS NULL AND i.revoked_at IS NULL)
+     UPDATE memberships m
+        SET phone_invite_id = (SELECT id FROM outstanding ORDER BY expires_at DESC, id LIMIT 1)
+      WHERE m.user_id = $2 AND m.tenant_id = $1 AND m.status = 'active'
+        AND NOT EXISTS (SELECT 1 FROM outstanding o WHERE o.id = m.phone_invite_id)`,
+    [tenantId, userId],
+  );
+}
+
+/** Whether the person has an email address (MN3). Called inside a guarded write. */
+async function hasEmail(client: Pick<PoolClient, 'query'>, userId: string): Promise<boolean> {
+  const result = await client.query<{ has_email: boolean }>(
+    `SELECT email IS NOT NULL AS has_email FROM users WHERE id = $1`,
+    [userId],
+  );
+  return result.rows[0]?.has_email === true;
 }
 
 /**
@@ -117,7 +174,9 @@ function isUuid(value: unknown): value is string {
  */
 export interface TenantMemberUser {
   id: string;
-  email: string;
+  /** `null` for a person who signs in with a mobile number only; {@link phone_e164} is then set. */
+  email: string | null;
+  phone_e164: string | null;
   display_name: string | null;
   avatar_url: string | null;
   firebase_uid: string;
@@ -154,6 +213,7 @@ export interface TenantMemberWithUser {
 type TenantMemberRow = MembershipRecord & {
   u_id: string | null;
   u_email: string | null;
+  u_phone_e164: string | null;
   u_display_name: string | null;
   u_avatar_url: string | null;
   u_firebase_uid: string | null;
@@ -264,17 +324,20 @@ export class MembershipRepository {
    * nothing in `membership_invites`, so this predicate is the only thing that
    * stops an outstanding invitation from binding an identity to a membership
    * that no longer grants anything.
+   *
+   * `includePaused` is for the acts that work on a paused seat: a new link, a removal (MN13).
    */
-  async findByIdInTenant(id: string, tenantId: string): Promise<MembershipRecord | null> {
+  async findByIdInTenant(id: string, tenantId: string, options: SeatLookupOptions = {}): Promise<MembershipRecord | null> {
     const pool = getPool();
     const result = await pool.query<MembershipRecord>(
-      `SELECT * FROM memberships WHERE id = $1 AND tenant_id = $2 AND status = 'active'`,
+      `SELECT * FROM memberships WHERE id = $1 AND tenant_id = $2 AND ${seatStatusSql(options)}`,
       [id, tenantId],
     );
     return result.rows[0] || null;
   }
 
-  async findByUserAndTenant(userId: string, tenantId: string): Promise<MembershipRecord[]> {
+  /** `includePaused` is for managing the person (Remove, resume); every "may they do this" leaves it out. */
+  async findByUserAndTenant(userId: string, tenantId: string, options: SeatLookupOptions = {}): Promise<MembershipRecord[]> {
     const pool = getPool();
     const result = await pool.query<MembershipRecord>(
       // Ordered so "the first row" means something. `tenantContextMiddleware`
@@ -285,7 +348,7 @@ export class MembershipRepository {
       // order in code, because arrays already sitting in the membership cache
       // predate this clause.
       `SELECT * FROM memberships
-        WHERE user_id = $1 AND tenant_id = $2 AND status = 'active'
+        WHERE user_id = $1 AND tenant_id = $2 AND ${seatStatusSql(options)}
         ORDER BY created_at ASC, id ASC`,
       [userId, tenantId],
     );
@@ -445,10 +508,13 @@ export class MembershipRepository {
    * tenant-level row either. `NULL = $2` is never true in SQL, so this needs
    * no extra clause. Omitted (a tenant-wide caller) ⇒ the whole roster,
    * exactly as before.
+   *
+   * `includePaused` adds the paused seats (docs/mobile-number-sign-in.md MN12), for the Team page.
    */
   async findByTenantIdWithUser(
     tenantId: string,
     accountId?: string,
+    options: SeatLookupOptions = {},
   ): Promise<TenantMemberWithUser[]> {
     const pool = getPool();
     const params: string[] = [tenantId];
@@ -462,12 +528,13 @@ export class MembershipRepository {
          m.*,
          u.id           AS u_id,
          u.email        AS u_email,
-         u.display_name AS u_display_name,
-         u.avatar_url   AS u_avatar_url,
+         u.phone_e164   AS u_phone_e164,
+         COALESCE(m.invited_name, u.display_name) AS u_display_name,
+         CASE WHEN m.invited_name IS NULL THEN u.avatar_url END AS u_avatar_url,
          u.firebase_uid AS u_firebase_uid
        FROM memberships m
        LEFT JOIN users u ON u.id = m.user_id
-       WHERE m.tenant_id = $1 AND m.status = 'active'${accountClause}
+       WHERE m.tenant_id = $1 AND ${seatStatusSql(options, 'm.')}${accountClause}
        ORDER BY m.created_at DESC`,
       params,
     );
@@ -476,6 +543,7 @@ export class MembershipRepository {
       const {
         u_id,
         u_email,
+        u_phone_e164,
         u_display_name,
         u_avatar_url,
         u_firebase_uid,
@@ -492,7 +560,8 @@ export class MembershipRepository {
             ? null
             : {
               id: u_id,
-              email: u_email!,
+              email: u_email,
+              phone_e164: u_phone_e164,
               display_name: u_display_name!,
               avatar_url: u_avatar_url!,
               firebase_uid: u_firebase_uid!,
@@ -599,7 +668,7 @@ export class MembershipRepository {
 
       const result = await client.query<MembershipRecord>(
         `UPDATE memberships
-            SET status = 'active', role = $1
+            SET status = 'active', role = $1, paused_at = NULL
           WHERE id = $2 AND tenant_id = $3 AND status <> 'active'
           RETURNING *`,
         [role, id, tenantId],
@@ -699,6 +768,7 @@ export class MembershipRepository {
     tenantId: string,
     expectedRole: MembershipRole,
     write: (client: PoolClient, target: MembershipRecord) => Promise<T>,
+    newRole?: MembershipRole,
   ): Promise<LastOwnerGuardResult<T>> {
     const pool = getPool();
     const client = await pool.connect();
@@ -739,6 +809,11 @@ export class MembershipRepository {
         await client.query('ROLLBACK');
         return { ok: false, reason: 'last_owner' };
       }
+      // MN3. No lock on the user row is needed: an address is never taken away from a person.
+      if (newRole !== undefined && !roleAllowsPhoneOnly(newRole) && !(await hasEmail(client, target.user_id))) {
+        await client.query('ROLLBACK');
+        return { ok: false, reason: 'email_required' };
+      }
 
       const value = await write(client, target);
       await client.query('COMMIT');
@@ -761,6 +836,9 @@ export class MembershipRepository {
   /**
    * Demote a membership, refusing to leave the tenant with no owner. `afterWrite` (the route's
    * audit row, SEC27) runs in the same transaction, with the row before and after.
+   *
+   * A person without an email address may only be an agent (docs/mobile-number-sign-in.md MN3), so
+   * any other role is refused `email_required` here, for every route that changes a role.
    */
   async updateRoleGuardingLastOwner(
     membershipId: string,
@@ -777,7 +855,7 @@ export class MembershipRepository {
       const after = result.rows[0]!;
       if (afterWrite) await afterWrite(client, target, after);
       return after;
-    });
+    }, role);
   }
 
   /**
@@ -787,7 +865,7 @@ export class MembershipRepository {
    * One transaction: the person's user row first (as `replaceAccess` and an invite lock it), then
    * the same locking as {@link withLastOwnerGuard}: every active owner row of the tenant (in id
    * order, so two removals queue rather than deadlock), then the seats named, in id order. Then, against the locked rows:
-   *  - none of the named seats is still active: `not_found` (removed meanwhile);
+   *  - none of the named seats is still held (active, or paused: MN12): `not_found` (removed meanwhile);
    *  - some are gone or any role differs from the one the route judged (`expected`): `role_changed`,
    *    since the route's "can the caller manage every one of these seats" was made on a stale read;
    *  - the seats include owner rows and revoking them leaves no active owner: `last_owner`.
@@ -819,7 +897,7 @@ export class MembershipRepository {
       );
       const found = await client.query<MembershipRecord>(
         `SELECT * FROM memberships
-          WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND user_id = $3 AND status = 'active'
+          WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND user_id = $3 AND ${seatStatusSql({ includePaused: true })}
           ORDER BY id
           FOR UPDATE`,
         [ids, tenantId, userId],
@@ -840,13 +918,69 @@ export class MembershipRepository {
         return { ok: false, reason: 'last_owner' };
       }
       await client.query(
-        `UPDATE memberships SET status = 'revoked' WHERE id = ANY($1::uuid[]) AND status = 'active'`,
+        `UPDATE memberships SET status = 'revoked' WHERE id = ANY($1::uuid[])`,
         [ids],
       );
       if (afterWrite) await afterWrite(client, rows);
       const sessionsRevoked = await revokeSignInsIfSeatless(client, userId);
       return { ok: true, value: { removed: rows, sessionsRevoked } };
     }, { pool: getPool() });
+  }
+
+  /**
+   * Turn a person's paused seats back on (docs/mobile-number-sign-in.md MN13): the ones the route
+   * judged (`expected`), in one transaction with `afterWrite` (its audit rows). The user row is
+   * locked first, as every other seat write takes it, so a number being released (MN14) and a resume
+   * queue. The caller drops the cached user row after.
+   */
+  async resumeSeats(
+    tenantId: string,
+    userId: string,
+    expected: readonly ExpectedSeat[],
+    afterWrite?: InTransaction<[resumed: MembershipRecord[]]>,
+  ): Promise<ResumeSeatsResult> {
+    return withTransaction<ResumeSeatsResult>(async (client, tx) => {
+      const person = await client.query<{ released: boolean; firebase_uid: string }>(
+        `SELECT firebase_uid, (email IS NULL AND phone_e164 IS NULL) AS released FROM users WHERE id = $1 FOR UPDATE`,
+        [userId],
+      );
+      const found = await client.query<MembershipRecord>(
+        `SELECT * FROM memberships
+          WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND user_id = $3 AND ${pausedSql()}
+          ORDER BY id
+          FOR UPDATE`,
+        [expected.map((e) => e.id), tenantId, userId],
+      );
+      const refusal = found.rows.length === 0
+        ? 'not_found'
+        : person.rows[0]?.released !== false
+          ? 'phone_released'
+          : found.rows.some((r) => expected.find((e) => e.id === r.id)?.role !== r.role)
+            ? 'role_changed'
+            : null;
+      if (refusal) {
+        await tx.rollback();
+        return { ok: false, reason: refusal };
+      }
+      await endOldSignInsIfSeatless(client, userId);
+      const resumed = await client.query<MembershipRecord>(
+        `UPDATE memberships SET ${TURN_SEAT_ON_SQL}
+          WHERE id = ANY($1::uuid[])
+          RETURNING *`,
+        [found.rows.map((r) => r.id)],
+      );
+      if (afterWrite) await afterWrite(client, resumed.rows);
+      return { ok: true, seats: resumed.rows, firebaseUid: person.rows[0]!.firebase_uid };
+    }, { pool: getPool() });
+  }
+
+  /** Whether any seat of this person, in any organisation, is paused (MN12). */
+  async hasPausedSeat(userId: string): Promise<boolean> {
+    const result = await getPool().query<{ paused: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM memberships WHERE user_id = $1 AND ${pausedSql()}) AS paused`,
+      [userId],
+    );
+    return result.rows[0]?.paused ?? false;
   }
 
   /** Revoke a membership, refusing to leave the tenant with no owner. */
@@ -875,7 +1009,8 @@ export class MembershipRepository {
    *  - an active `tenant_owner` row: `owner` (the owner's access is fixed, AX6; checked
    *    here as well as at the route so a promotion in flight cannot slip past);
    *  - the active rows no longer match `expected` ({@link accessFingerprint}):
-   *    `access_changed`.
+   *    `access_changed`;
+   *  - a role other than agent for a person without an email address: `email_required` (MN3).
    * Otherwise each wanted seat is kept, re-roled, revived (a revoked or inactive row of
    * the same account, as an invite revives one) or inserted, and every other active row
    * is revoked (`status = 'revoked'`, as Remove does; rows are never deleted).
@@ -905,8 +1040,9 @@ export class MembershipRepository {
       // The user's row first: an invite writing a seat for this person locks it too
       // (`create` / `reactivateWithRole` with `requireProvenEmail`), so the two queue rather than
       // an invite's new seat surviving this replace or colliding with it (23505).
-      const person = await client.query<{ pending: boolean }>(
-        `SELECT starts_with(firebase_uid, 'pending_') AS pending FROM users WHERE id = $1 FOR UPDATE`,
+      const person = await client.query<{ pending: boolean; has_email: boolean }>(
+        `SELECT starts_with(firebase_uid, 'pending_') AS pending, email IS NOT NULL AS has_email
+           FROM users WHERE id = $1 FOR UPDATE`,
         [userId],
       );
       const neverSignedIn = person.rows[0]?.pending === true;
@@ -930,22 +1066,36 @@ export class MembershipRepository {
         await tx.rollback();
         return { ok: false, reason: 'access_changed' };
       }
+      const phoneOnly = person.rows[0]?.has_email === false;
+      // MN3: without an email address, agent seats only.
+      if (phoneOnly && seats.some((s) => !roleAllowsPhoneOnly(s.role))) {
+        await tx.rollback();
+        return { ok: false, reason: 'email_required' };
+      }
 
       const wanted = new Map<string | null, MembershipRole>();
       for (const seat of seats) wanted.set(seat.account_id, seat.role);
 
+      // A seat given to a person with only a number starts its own pause clock (`resumed_at`, MN12):
+      // given after a long gap, it would otherwise be paused within the hour. A new seat says what the
+      // others here say of the person's name (MN19).
+      const invitedName = locked.rows.find((m) => m.invited_name != null)?.invited_name ?? null;
       for (const [accountId, role] of wanted) {
         const row = locked.rows.find((m) => m.account_id === accountId);
         if (!row) {
           await client.query(
-            `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by)
-             VALUES ($1, $2, $3, $4, $5)`,
-            [userId, tenantId, accountId, role, invitedBy ?? null],
+            `INSERT INTO memberships (user_id, tenant_id, account_id, role, invited_by, resumed_at, invited_name)
+             VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN now() END, $7)`,
+            [userId, tenantId, accountId, role, invitedBy ?? null, phoneOnly, invitedName],
           );
         } else if (row.status !== 'active' || row.role !== role) {
           await client.query(
-            `UPDATE memberships SET status = 'active', role = $1 WHERE id = $2`,
-            [role, row.id],
+            `UPDATE memberships
+                SET status = 'active', role = $1, paused_at = NULL,
+                    resumed_at = CASE WHEN $3::boolean AND status <> 'active' THEN now() ELSE resumed_at END,
+                    phone_invite_id = CASE WHEN status = 'active' THEN phone_invite_id END
+              WHERE id = $2`,
+            [role, row.id, phoneOnly],
           );
           // A revived row's leftover unclaimed invitation must not come back to life with it,
           // as `reactivateWithRole` revokes it in the same statement as the revive.
@@ -1014,6 +1164,7 @@ export class MembershipRepository {
           [row.id, tenantId],
         );
       }
+      if (neverSignedIn && phoneOnly) await putSeatsUnderOutstandingInvitation(client, tenantId, userId);
       // No seat left anywhere (the route refuses an empty save, `no_accounts`, so today only a
       // caller of this repository could get here; the rule is kept with the write all the same).
       const sessionsRevoked = await revokeSignInsIfSeatless(client, userId);

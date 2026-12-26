@@ -45,7 +45,7 @@ export function NewAccountInvite({ account, currentAccountName, onDismiss }: New
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void submit({ email, role, accountId: account.id });
+    void submit({ to: { email: email.trim() }, role, accountId: account.id });
   };
 
   const stayIn = currentAccountName ? `You stay in ${currentAccountName}` : 'You stay in this account';

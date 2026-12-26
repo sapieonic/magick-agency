@@ -29,8 +29,20 @@ export interface AgencyInvite {
    * field. The invited address is the one value that must not drift, and locking
    * it removes an entire class of typo failure at the exact moment somebody is
    * typing an address for the first time.
+   *
+   * `null` on an invitation to a mobile number, where {@link phone_last4} says which.
    */
-  email: string;
+  email: string | null;
+  /**
+   * The last four digits of the invited mobile number, on an invitation to a mobile number
+   * (docs/mobile-number-sign-in.md MN5); `null` or absent on one sent to an email address. Exactly
+   * one of `email` and `phone_last4` is set.
+   *
+   * Only the ending, because this link is made to be passed on (over WhatsApp) and anyone holding it
+   * can read this answer. The agent types their own number; the page checks its ending against this
+   * before a code is sent, so a wrong number costs no SMS.
+   */
+  phone_last4?: string | null;
   /** The RBAC role the membership carries. Scoped to `agent` today. */
   role: Role;
   /**
@@ -89,11 +101,15 @@ export interface AgencyInvite {
  *    invited address as `email`, which `GET /invites/:token` already discloses
  *    to the same token holder.
  *
+ *  - `phone_required` (docs/mobile-number-sign-in.md MN4): the invitation is to a mobile number and
+ *    this sign-in did not just prove that number with a code: another number, or an email or Google
+ *    sign-in. The 409's body carries the invited number's ending as `phone_last4`.
+ *
  * Deliberately NOT members of {@link InviteUnavailableStatus}: that union tears
  * the page down to a terminal screen, and these need the page — and its sign-out
  * — to stay.
  */
-export type InviteClaimRefusalStatus = 'identity_in_use' | 'address_required';
+export type InviteClaimRefusalStatus = 'identity_in_use' | 'address_required' | 'phone_required';
 
 /**
  * Why an invite cannot be used, as the endpoints report it.

@@ -278,13 +278,13 @@ describe('reading the invitation', () => {
 describe('each terminal status gets its own screen', () => {
   const cases = [
     { status: 'expired' as const, matches: /this invitation has expired/i, advice: /send a new one/i },
-    { status: 'claimed' as const, matches: /already been used/i, advice: /the account you created/i },
+    { status: 'claimed' as const, matches: /already been used/i, advice: /Sign in the same way you joined\./ },
     { status: 'revoked' as const, matches: /no longer valid/i, advice: /withdrawn/i },
     { status: 'not_found' as const, matches: /cannot find that invitation/i, advice: /copy the whole link/i },
     {
       status: 'identity_already_bound' as const,
       matches: /you are already set up/i,
-      advice: /this address already has an account/i,
+      advice: /you already have an account/i,
     },
   ];
 
@@ -923,7 +923,7 @@ describe('what analytics may see of this page', () => {
 
     const card = document.querySelector('.ph-no-capture');
     expect(card).not.toBeNull();
-    for (const pii of [INVITE.email, INVITE.inviter_name!, INVITE.tenant_name!]) {
+    for (const pii of [INVITE.email!, INVITE.inviter_name!, INVITE.tenant_name!]) {
       expect(screen.getAllByText(pii).every((el) => card!.contains(el))).toBe(true);
     }
   });

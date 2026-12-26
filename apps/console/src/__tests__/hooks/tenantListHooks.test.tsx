@@ -51,7 +51,7 @@ describe('useTeam', () => {
     mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1' });
     rerender();
     await waitFor(() => expect(result.current.loaded).toBe(true));
-    expect(mocks.listTenantMembers).toHaveBeenCalledWith('tenant-1');
+    expect(mocks.listTenantMembers).toHaveBeenCalledWith('tenant-1', { includePaused: false });
     expect(result.current.members).toHaveLength(1);
     expect(result.current.loading).toBe(false);
   });

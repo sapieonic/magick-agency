@@ -86,6 +86,9 @@ vi.mock('../../contexts/AuthContext', () => ({
   }),
 }));
 
+// Mobile number sign-in is off here; `AgencyLoginPage.phone.test.tsx` covers it.
+vi.mock('../../api/clientConfig', () => ({ getClientConfig: () => Promise.resolve({ mobile: {} }) }));
+
 vi.mock('../../analytics/events', () => ({
   trackAuthAttempted: mocks.trackAuthAttempted,
   trackAuthSucceeded: mocks.trackAuthSucceeded,
@@ -370,6 +373,14 @@ describe('the session-expiry notice', () => {
 
     expect(screen.getByRole('alert').textContent).toBe(SESSION_TOO_OLD_MESSAGE);
     expect(SESSION_TOO_OLD_MESSAGE).not.toMatch(/6 hours/);
+  });
+
+  it.each([
+    ['use_phone', 'Please sign in with your mobile number.'],
+    ['use_email', 'Please sign in with your email address.'],
+  ])('says which way in to use after %s (MN18)', (reason, words) => {
+    renderAt(`/agency/login?session=${reason}`);
+    expect(screen.getByRole('alert').textContent).toBe(words);
   });
 
   it('shows no alert on an ordinary cold open', () => {

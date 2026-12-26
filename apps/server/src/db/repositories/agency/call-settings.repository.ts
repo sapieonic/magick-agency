@@ -20,6 +20,7 @@
  */
 import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
+import { personLabelSql } from '@magick-agency/db/utils/person-label';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { inboundCampaignRowConditions } from './sql-fragments.js';
 import { SOFTPHONE_PLACED_SQL } from './softphone-campaign-sql.js';
@@ -68,6 +69,7 @@ export const REQUIRE_CAMPAIGN_OFF: Readonly<RequireCampaign> = Object.freeze({ o
 /** An active member of the account, with every role they hold in it (tenant-wide or the account's). */
 export interface AccountMemberRoles {
   user_id: string;
+  /** `personLabelSql` (MN7). */
   name: string | null;
   roles: string[];
   /** Actively staffed on a campaign of the account that a soft-phone call can be logged to. */
@@ -219,7 +221,7 @@ export class AgencyCallSettingsRepository {
     taggableStatuses: readonly string[],
   ): Promise<AccountMemberRoles[]> {
     const { rows } = await getPool().query<AccountMemberRoles>(
-      `SELECT u.id AS user_id, NULLIF(btrim(COALESCE(u.display_name, '')), '') AS name,
+      `SELECT u.id AS user_id, ${personLabelSql('u', '$1::uuid')} AS name,
               array_agg(DISTINCT mm.role::text) AS roles,
               EXISTS (
                 SELECT 1 FROM agency_campaign_agents a
@@ -231,8 +233,8 @@ export class AgencyCallSettingsRepository {
          JOIN memberships mm ON mm.user_id = u.id
         WHERE u.status = 'active' AND mm.tenant_id = $1::uuid AND mm.status = 'active'
           AND (mm.account_id IS NULL OR mm.account_id = $2::uuid)
-        GROUP BY u.id, u.display_name
-        ORDER BY lower(COALESCE(u.display_name, '')), u.id`,
+        GROUP BY u.id
+        ORDER BY lower(${personLabelSql('u', '$1::uuid')}), u.id`,
       [tenantId, accountId, [...taggableStatuses]],
     );
     return rows;

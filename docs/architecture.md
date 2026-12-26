@@ -178,6 +178,13 @@ every account the caller belongs to (CH2) where every internal handler is single
   none and holds no membership gets 403 `no_membership`: there is no self sign-up. No lookup by email
   address ever binds an unverified address (`users.email_unverified`, `findByProvenEmail`). The
   payload carries the per-account settings map (`auth/session-payload.ts`).
+- **Mobile number sign-in** (`docs/mobile-number-sign-in.md`). A fourth path, for agents without an
+  email address: a sign-in that just proved a mobile number (`auth/session-phone.ts`) is matched to
+  `users.phone_e164` and must accept its open invitations first. `auth/phone-sign-in.ts` binds it, for
+  `POST /auth/session` and for the claim of an invitation to a number alike; every write starts by
+  locking the person's row (`db/repositories/phone-identity.repository.ts`). A phone-only person's
+  seats are paused once the number goes unproved (`auth/seat-pause.ts`, hourly from
+  `bootstrap/platform.ts`, and at each sign-in before the proof is recorded).
 - **Tenancy.** `api/middleware/tenant-context.middleware.ts` reads `X-Tenant-Id` /
   `X-Account-Id` and checks memberships, cached in Redis (`cache/redis-cache.ts`; revocations are
   retried, Q5).
@@ -209,7 +216,8 @@ every account the caller belongs to (CH2) where every internal handler is single
   `webrtc_max_duration_seconds` 1800).
 - **Invites.** `api/routes/invites.routes.ts`, `invites/`, `notifications/invite-mailer.ts`; token
   hashes in `membership_invites`, TTL `INVITE_TOKEN_TTL_DAYS` (default 7). Revoking a membership
-  closes the agent's campaign staffing.
+  closes the agent's campaign staffing. An invitation to a mobile number (`invites/phone-invite.ts`)
+  writes the person, the seats and the invitation in one transaction and sends nothing.
 - **Super-admin** is a separate auth tree: the `super_admins` table, a JWT signed with
   `SUPER_ADMIN_JWT_SECRET` (`auth/super-admin.middleware.ts`), routes under `/super-admin`, and its
   own SPA, which keeps the token in `sessionStorage`. Changes to Firebase sign-in do not touch it.

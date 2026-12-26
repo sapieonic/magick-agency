@@ -1,14 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { UserPlus } from 'lucide-react';
+import { INVITE_NAME_MAX_LENGTH } from '@magick-agency/contracts/api/platform/team';
+import { searchCountryLabel } from '@magick-agency/domain/customer-search-number';
+import { parseSignInNumber, signInCountries } from '@magick-agency/domain/sign-in-number';
+import { looksLikeNumber } from '@magick-agency/web-ui/personSearch';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
 import { useAccounts } from '../../hooks/useAccounts';
+import { usePhoneSignInConfig } from '../../hooks/usePhoneSignInConfig';
 import {
   InviteHandoff,
   InviteRoleSelect,
   inviteHandoffTitle,
   useInviteSubmission,
+  type Invitee,
   type InviteRole,
 } from './inviteForm';
 import { AccountSeatsPicker } from './AccountSeatsPicker';
@@ -26,6 +32,12 @@ import styles from './TeamPage.module.css';
 /** The roles an invite seat may carry, highest first (the server takes `account_admin` and below). */
 const INVITE_SEAT_ROLES = INVITE_ROLES.map((r) => r.value as AccessRole);
 
+/** A mobile number's one role (docs/mobile-number-sign-in.md MN3). */
+const NUMBER_ROLES: AccessRole[] = ['agent'];
+
+const asAgent = (seats: Record<string, AccessRole>): Record<string, AccessRole> =>
+  Object.fromEntries(Object.keys(seats).map((id) => [id, 'agent']));
+
 export interface InviteModalProps {
   /** Dismiss without having created anything. */
   onClose: () => void;
@@ -39,8 +51,21 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
   const { memberships } = useAuth();
   const { tenantId, accountId: currentAccountId, accounts: myAccounts } = useTenant();
   const { accounts } = useAccounts();
-  const [email, setEmail] = useState('');
-  const [role, setRole] = useState<InviteRole>('viewer');
+  /** Null while a number cannot be invited (MN9): the form is then the email form. */
+  const phoneSignIn = usePhoneSignInConfig();
+  /** An email address or, where it is offered, a mobile number. */
+  const [contact, setContact] = useState('');
+  const [name, setName] = useState('');
+  const [pickedCountry, setPickedCountry] = useState<string | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const contactRef = useRef<HTMLInputElement>(null);
+  /** What was picked for an email address; a number is always an agent, and does not change this. */
+  const [pickedRole, setPickedRole] = useState<InviteRole>('viewer');
+  const callingCodes = phoneSignIn?.calling_codes ?? [];
+  const country = pickedCountry ?? callingCodes[0] ?? '';
+  const byNumber = phoneSignIn !== null && looksLikeNumber(contact);
+  const number = byNumber ? parseSignInNumber(contact, country, callingCodes) : null;
+  const role = byNumber ? 'agent' : pickedRole;
   /**
    * The inviter's own account when they are held to it (the server refuses any other),
    * so there is one answer and it is filled in. Otherwise nothing: the inviter picks an
@@ -75,7 +100,7 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
    * the delivery mechanism, dismissing the one screen that tells them so — and
    * carries the address and the link — would lose the whole point.
    */
-  const { submitting, error, created, submit } = useInviteSubmission(tenantId, onCreated);
+  const { submitting, error, created, submit, clearCreated } = useInviteSubmission(tenantId, onCreated);
   /**
    * Not while the request is in flight: if the server could not email the invitee, the
    * hand-off that follows is the only place the link is shown, and closing first loses it
@@ -86,7 +111,8 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
   };
 
   /** The accounts ticked under "Several accounts", each with its role (AX10). */
-  const [seats, setSeats] = useState<Record<string, AccessRole>>({});
+  const [pickedSeats, setSeats] = useState<Record<string, AccessRole>>({});
+  const seats = byNumber ? asAgent(pickedSeats) : pickedSeats;
   const several = accountChoice === SEVERAL_ACCOUNTS;
   const severalSeats = Object.entries(seats).map(([account_id, seatRole]) => ({
     account_id,
@@ -96,24 +122,56 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
   const chosenAccountId = inviteAccountId(accountChoice);
   const accountChosen = several ? severalSeats.length > 0 : chosenAccountId !== null;
 
+  /** Who the field names, or why it names nobody. The browser checks an address when it is alone. */
+  const readInvitee = (): Invitee | string => {
+    if (number) return number.ok ? { phone: number.e164, name: name.trim() } : number.message;
+    const email = contact.trim();
+    return !phoneSignIn || /^\S+@\S+\.\S+$/.test(email)
+      ? { email }
+      : 'Enter an email address like name@example.com, or a mobile number.';
+  };
+
+  const checkContact = () => {
+    const invitee = readInvitee();
+    if (contact.trim() && typeof invitee === 'string') setContactError(invitee);
+  };
+
+  // What the server said about the person is about this field.
+  useEffect(() => { if (error) contactRef.current?.focus(); }, [error]);
+
+  /** The next agent: the account stays, the person does not. */
+  const inviteAnother = () => {
+    setContact('');
+    setName('');
+    clearCreated();
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const to = readInvitee();
+    if (typeof to === 'string') {
+      setContactError(to);
+      contactRef.current?.focus();
+      return;
+    }
+    if ('email' in to ? !to.email : !to.name) return;
     if (several) {
       if (severalSeats.length === 0) return;
       // The server issues the invitation on the strongest seat, not the first ticked; the
       // submission takes that role (`strongestSeat`) and the hand-off the seat it answers with.
-      void submit({ email, role, accountId: undefined, accounts: severalSeats });
+      void submit({ to, role, accountId: undefined, accounts: severalSeats });
       return;
     }
     // Never sent without an explicit account: an absent `account_id` is every account.
     if (chosenAccountId === null) return;
-    void submit({ email, role, accountId: chosenAccountId });
+    void submit({ to, role, accountId: chosenAccountId });
   };
 
   if (created) {
     return (
-      /* Overlay click, Escape and the close button all finish the hand-off. */
-      <Modal open size="sm" onClose={onInvited} title={inviteHandoffTitle(created)}>
+      /* Overlay click, Escape and the close button all finish the hand-off. The key makes it a dialog
+         of its own, so focus moves into it and its title is read out. */
+      <Modal key="handoff" open size="sm" onClose={onInvited} title={inviteHandoffTitle(created)}>
         {(created.result.accounts_not_added?.length ?? 0) > 0 && (
           <p className={styles.accessWarning} role="status" data-testid="invite-accounts-not-added">
             We couldn’t add them to {created.result.accounts_not_added!
@@ -123,6 +181,12 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
         )}
         <InviteHandoff created={created} />
         <div className={styles.modalFooter}>
+          {'phone' in created.to && (
+            <button type="button" className="btn-secondary" onClick={inviteAnother}>
+              <UserPlus size={14} />
+              Invite another
+            </button>
+          )}
           <button type="button" className="btn-primary" onClick={onInvited} data-autofocus="true">
             Done
           </button>
@@ -132,24 +196,78 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
   }
 
   return (
-    <Modal open size="sm" onClose={close} title="Invite team member">
-      <form onSubmit={handleSubmit}>
+    <Modal key="form" open size="sm" onClose={close} title="Invite team member">
+      {/* `ph-no-capture`: a mobile number is typed here (MN11). */}
+      <form onSubmit={handleSubmit} className="ph-no-capture">
         <div className="form-group">
-          <label htmlFor="invite-email">Email</label>
+          <label htmlFor="invite-email">{phoneSignIn ? 'Email or mobile number' : 'Email'}</label>
           <input
+            ref={contactRef}
             id="invite-email"
-            type="email"
-            placeholder="user@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            type={phoneSignIn ? 'text' : 'email'}
+            inputMode="email"
+            autoCapitalize="none"
+            autoComplete="off"
+            placeholder={phoneSignIn ? undefined : 'user@example.com'}
+            value={contact}
+            onChange={(e) => { setContact(e.target.value); setContactError(null); }}
+            onBlur={checkContact}
+            aria-invalid={contactError ? true : undefined}
+            aria-describedby={phoneSignIn ? 'invite-contact-hint' : undefined}
             required
             data-autofocus="true"
           />
+          {phoneSignIn && (contactError
+            ? <p id="invite-contact-hint" className="error-text" role="alert">{contactError}</p>
+            : (
+              <p id="invite-contact-hint" className={styles.fieldHint}>
+                {number?.ok
+                  ? `They will sign in with ${number.formatted}.`
+                  : 'Use a mobile number for an agent who has no email address.'}
+              </p>
+            ))}
         </div>
-        {!several && (
+        {byNumber && callingCodes.length > 1 && (
+          <div className="form-group">
+            <label htmlFor="invite-country">Country</label>
+            <select
+              id="invite-country"
+              value={country}
+              onChange={(e) => { setPickedCountry(e.target.value); setContactError(null); }}
+            >
+              {signInCountries(callingCodes).map((c) => (
+                <option key={c.callingCode} value={c.callingCode}>{searchCountryLabel(c)}</option>
+              ))}
+            </select>
+          </div>
+        )}
+        {byNumber && (
+          <div className="form-group">
+            <label htmlFor="invite-name">Name</label>
+            <input
+              id="invite-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={INVITE_NAME_MAX_LENGTH}
+              autoComplete="off"
+              aria-describedby="invite-name-hint"
+              required
+            />
+            <p id="invite-name-hint" className={styles.fieldHint}>Your team sees this name in lists and reports.</p>
+          </div>
+        )}
+        {byNumber ? (
+          <div className={`form-group ${styles.formFixed}`}>
+            <label htmlFor="invite-role">Role</label>
+            <input id="invite-role" value="Agent" readOnly aria-describedby="invite-role-reason" />
+            <p id="invite-role-reason" className={styles.fieldHint}>
+              Somebody who signs in with a mobile number can only be an agent. For another role, use their email address.
+            </p>
+          </div>
+        ) : !several && (
           <div className="form-group">
             <label htmlFor="invite-role">Role</label>
-            <InviteRoleSelect id="invite-role" value={role} onChange={setRole} />
+            <InviteRoleSelect id="invite-role" value={role} onChange={setPickedRole} />
           </div>
         )}
         <div className="form-group">
@@ -192,13 +310,13 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
             idPrefix="invite-seat"
             accounts={offeredAccounts}
             seats={seats}
-            roles={INVITE_SEAT_ROLES}
+            roles={byNumber ? NUMBER_ROLES : INVITE_SEAT_ROLES}
             defaultRole={role}
             onChange={setSeats}
             disabled={submitting}
           />
         )}
-        {error && <p className="error-text">{error}</p>}
+        {error && <p className="error-text" role="alert">{error}</p>}
         <div className={styles.modalFooter}>
           <button type="button" className="btn-secondary" onClick={close} disabled={submitting}>
             Cancel
@@ -209,10 +327,11 @@ export function InviteModal({ onClose, onInvited, onCreated }: InviteModalProps)
           <button
             type="submit"
             className="btn-primary"
-            disabled={submitting || !email.trim() || !accountChosen}
+            disabled={submitting || !contact.trim() || (byNumber && !name.trim()) || !accountChosen}
           >
             <UserPlus size={14} />
-            {submitting ? 'Sending...' : 'Send invite'}
+            {/* Nothing is sent to a number: the panel that follows gives the link to pass on (MN8). */}
+            {byNumber ? (submitting ? 'Creating…' : 'Create invite') : (submitting ? 'Sending...' : 'Send invite')}
           </button>
         </div>
       </form>

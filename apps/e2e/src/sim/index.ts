@@ -237,6 +237,9 @@ export class Simulator {
       user.createdAt = Math.min(user.createdAt, Date.now() - ago * 1000 - 1000);
       return json(200, { idToken: this.firebase.idToken(user, ago) });
     }
+    if (path === '/_sim/firebase/sms' && method === 'GET') {
+      return json(200, { code: this.firebase.smsCode(url.searchParams.get('to') ?? '') });
+    }
     if (path === '/_sim/calls' && method === 'GET') {
       const since = Number(url.searchParams.get('since') ?? '0') || 0;
       return json(200, { calls: this.calls(url.searchParams.get('number')).filter((c) => c.placedAt >= since) });

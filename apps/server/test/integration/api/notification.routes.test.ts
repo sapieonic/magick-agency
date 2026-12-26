@@ -121,6 +121,21 @@ describe('/notifications/preferences through the real app (integration)', () => 
     expect(await storedFor(supervisorId)).toEqual([]);
   });
 
+  it('a person with no email address is offered nothing, and a save is stored and answers nothing (docs/mobile-number-sign-in.md MN15)', async () => {
+    const phoneOnly = await insertUser({ firebase_uid: 'fb-phone', email: null, phone_e164: '+919876544821' });
+    await insertMembership({ user_id: phoneOnly.id, tenant_id: tenantId, account_id: accountId, role: 'agent' });
+    h.verifyIdToken.mockResolvedValue({ uid: 'fb-phone', phone_number: '+919876544821', sign_in_provider: 'phone' });
+    const headers = { authorization: 'Bearer token-phone', 'x-tenant-id': tenantId, 'x-account-id': accountId };
+    const read = await app.inject({ method: 'GET', url: '/notifications/preferences', headers });
+    expect([read.statusCode, read.json()]).toEqual([200, { events: [] }]);
+    const save = await app.inject({
+      method: 'PUT', url: '/notifications/preferences', headers,
+      payload: { preferences: [{ event_key: 'agency.report.ready', enabled: false }] },
+    });
+    expect([save.statusCode, save.json()]).toEqual([200, { preferences: [] }]);
+    expect(await storedFor(phoneOnly.id as string)).toHaveLength(1);
+  });
+
   it('a supervisor sees the agency notice, at its default and then at its saved value', async () => {
     const headers = signInAs('fb-supervisor', 'sup@acme.example');
     const before = await app.inject({ method: 'GET', url: '/notifications/preferences', headers });

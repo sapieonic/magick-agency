@@ -25,8 +25,17 @@ export interface MembershipInviteRecord {
   id: string;
   membership_id: string;
   tenant_id: string;
-  /** The address the invitation was issued for. See the interface docstring. */
-  email: string;
+  /**
+   * The address the invitation was issued for. See the interface docstring. `null` on an invitation
+   * to a mobile number; exactly one of the two is set (docs/mobile-number-sign-in.md MN4).
+   */
+  email: string | null;
+  /**
+   * The invited mobile number, E.164. Here it IS the key: the claim needs a sign-in that just proved
+   * this very number, and the link alone opens nothing. Optional on the type because rows built by
+   * hand may not carry it; absent means NULL.
+   */
+  phone_e164?: string | null;
   role: MembershipRole;
   /** `sha256(token)` hex. The raw token is never stored — see `invite-token.ts`. */
   token_hash: string;
@@ -48,7 +57,9 @@ export interface MembershipInviteRecord {
 export interface CreateMembershipInviteInput {
   membership_id: string;
   tenant_id: string;
-  email: string;
+  /** Exactly one of `email` and `phone_e164`. */
+  email?: string | null;
+  phone_e164?: string | null;
   role: MembershipRole;
   /** Already hashed by the caller. This layer never sees a raw token. */
   token_hash: string;
@@ -195,7 +206,7 @@ export type ClaimInviteResult =
 export interface ClaimedUserRow {
   id: string;
   firebase_uid: string;
-  email: string;
+  email: string | null;
   phone_number: string;
   display_name: string | null;
   avatar_url: string | null;

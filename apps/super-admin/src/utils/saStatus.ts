@@ -66,6 +66,7 @@ const STATUS_TONE: Record<string, SaTone> = {
   unassigned: 'neutral',
   unknown: 'neutral',
   // warning
+  paused: 'warning',
   retired: 'warning',
   pending: 'warning',
   reserved: 'warning',
@@ -104,6 +105,14 @@ export function saStatusColor(raw: string | null | undefined): string {
 /** Convenience: just the title-cased label for a status. */
 export function saStatusLabel(raw: string | null | undefined): string {
   return saStatusMeta(raw).label;
+}
+
+/**
+ * A paused seat (docs/mobile-number-sign-in.md MN12): `inactive` on the wire, "Paused" everywhere a
+ * person reads it, because the console calls it that.
+ */
+export function isPausedSeat(membershipStatus: string): boolean {
+  return membershipStatus === 'inactive';
 }
 
 /** Known RBAC roles → friendly label. Display-only. */

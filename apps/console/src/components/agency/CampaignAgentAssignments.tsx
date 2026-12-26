@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, UserMinus, UserPlus } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { useTenant } from '../../contexts/TenantContext';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import { useTeam } from '../../hooks/useTeam';
@@ -256,7 +257,7 @@ function AssignmentPanel({
           <option value="">Choose a team member…</option>
           {candidates.map((member) => (
             <option key={member.user.id} value={member.user.id}>
-              {member.user.display_name || member.user.email} — {roleLabel(member.membership.role)}
+              {personLabel(member.user) ?? 'Unnamed member'} — {roleLabel(member.membership.role)}
             </option>
           ))}
         </select>
@@ -338,7 +339,7 @@ function AssignmentPanel({
                 className={styles.remove}
                 onClick={() => void onUnassign(agent.user_id)}
                 disabled={busyUserId !== null}
-                aria-label={`Remove ${agent.name ?? agent.user_id} from this campaign`}
+                aria-label={`Remove ${agent.name ?? agent.email ?? agent.user_id} from this campaign`}
               >
                 <UserMinus size={15} aria-hidden="true" />
                 Remove

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Briefcase, Building2, Check, ChevronDown, LogOut, Moon, Sun } from 'lucide-react';
+import { personLabel, personSignIn } from '@magick-agency/domain/sign-in-number';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
@@ -180,9 +181,9 @@ export function AgentAccountMenu({ lockedReason = null }: {
       {open ? (
         <div className={styles.panel} id={panelId} data-testid="agent-account-panel">
           <div className={styles.who}>
-            <span className={styles.whoName}>{user?.display_name?.trim() || user?.email || ''}</span>
-            {user?.display_name?.trim() && user?.email ? (
-              <span className={styles.whoEmail}>{user.email}</span>
+            <span className={styles.whoName}>{personLabel(user)}</span>
+            {personSignIn(user) !== personLabel(user) ? (
+              <span className={styles.whoEmail}>{personSignIn(user)}</span>
             ) : null}
           </div>
 

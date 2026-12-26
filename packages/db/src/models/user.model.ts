@@ -1,8 +1,20 @@
 export interface UserRecord {
   id: string;
   firebase_uid: string;
-  email: string;
+  /** NULL for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2). */
+  email: string | null;
+  /** Typed by anybody, never proved, a placeholder by default. Never match a person on it: see `phone_e164`. */
   phone_number: string;
+  /**
+   * The mobile number the person was invited by or signs in with, E.164, unique (MN1, migration
+   * 0128). Proved only when `phone_verified_at` is set. The three are optional on the type because
+   * rows built by hand (tests, older cached copies) may not carry them; absent means NULL.
+   */
+  phone_e164?: string | null;
+  /** When the person last proved `phone_e164` with a code; NULL: invited, never signed in (MN12). */
+  phone_verified_at?: Date | string | null;
+  /** When the number was taken off this person because it was invited again long after (MN14). */
+  phone_released_at?: Date | string | null;
   display_name: string | null;
   avatar_url: string | null;
   status: 'active' | 'inactive' | 'deleted';
@@ -30,7 +42,9 @@ export interface UserRecord {
 
 export interface CreateUserInput {
   firebase_uid: string;
-  email: string;
+  /** Exactly one of `email` and `phone_e164`. */
+  email?: string | null;
+  phone_e164?: string | null;
   phone_number?: string;
   display_name?: string;
   avatar_url?: string;

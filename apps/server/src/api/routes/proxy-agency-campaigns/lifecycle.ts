@@ -161,7 +161,7 @@ export async function resolveActorDisplayName(
  * SENDS the handler in step with the name the campaign activity trail DISPLAYS
  * for the same person: the trail's own `resolveDisplayNames` goes through a different
  * repository method (`findIdentitiesInTenant`, which it also needs the role
- * from) but folds it by the same rule — trimmed `display_name`, else the email.
+ * from) but folds it by the same rule (`personLabel`).
  *
  * The internal handler truncates an over-long name and drops an over-long id;
  * this route implements neither ceiling on purpose — see

@@ -4,6 +4,8 @@ import { Search, Users } from 'lucide-react';
 import { useSuperAdminUsers } from '../../hooks/useSuperAdminUsers';
 import { useSuperAdminTenants } from '../../hooks/useSuperAdminTenants';
 import type { SuperAdminUser } from '@magick-agency/contracts/api/platform/super-admin';
+import { personSignIn } from '@magick-agency/domain/sign-in-number';
+import { personMatches } from '@magick-agency/web-ui/personSearch';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
 import { DataTable } from '@magick-agency/web-ui/components/DataTable';
 import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
@@ -11,7 +13,7 @@ import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import type { Column } from '@magick-agency/web-ui/components/DataTable';
 import { TenantPicker } from '../../components/super-admin/TenantPicker';
-import { saStatusColor, saStatusLabel, roleLabel } from '../../utils/saStatus';
+import { isPausedSeat, saStatusColor, saStatusLabel, roleLabel } from '../../utils/saStatus';
 import styles from './SAUsersPage.module.css';
 
 export default function SAUsersPage() {
@@ -30,13 +32,8 @@ export default function SAUsersPage() {
   }, [searchParams, setSearchParams]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return users.filter(u => {
-      if (tenantId && !u.memberships.some(m => m.tenant_id === tenantId)) return false;
-      if (!q) return true;
-      return u.email.toLowerCase().includes(q) ||
-        (u.display_name && u.display_name.toLowerCase().includes(q));
-    });
+    return users.filter(u =>
+      (!tenantId || u.memberships.some(m => m.tenant_id === tenantId)) && personMatches(u, search));
   }, [users, search, tenantId]);
 
   const filtersActive = !!search.trim() || !!tenantId;
@@ -44,10 +41,11 @@ export default function SAUsersPage() {
   const columns: Column<SuperAdminUser>[] = [
     {
       key: 'email',
-      label: 'Email',
+      // The number they sign in with, for somebody with no email address (docs/mobile-number-sign-in.md §4).
+      label: 'Email or mobile number',
       render: (u) => (
         <div className={styles.emailCell}>
-          {u.email}
+          {personSignIn(u) ?? '—'}
           {u.is_pending && <span className={styles.pendingBadge}>Pending</span>}
         </div>
       ),
@@ -75,6 +73,7 @@ export default function SAUsersPage() {
           {u.memberships.map((m, i) => (
             <span key={i} className={styles.tenantChip}>
               {m.tenant_name} <span className={styles.roleLabel}>({roleLabel(m.role)})</span>
+              {isPausedSeat(m.membership_status) && <span className={styles.pausedLabel}> Paused</span>}
             </span>
           ))}
           {u.memberships.length === 0 && <span className={styles.noTenant}>No tenants</span>}
@@ -106,7 +105,7 @@ export default function SAUsersPage() {
           <input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search by email or name…"
+            placeholder="Search by email, name or mobile number…"
             aria-label="Search users"
           />
         </div>
@@ -130,7 +129,7 @@ export default function SAUsersPage() {
         <EmptyState
           icon={<Users size={28} />}
           title="No users found"
-          description="No users match your search. Try a different email, name or tenant."
+          description="No users match your search. Try a different email, name, mobile number or tenant."
         />
       ) : (
         <DataTable<SuperAdminUser>

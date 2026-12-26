@@ -1,22 +1,31 @@
 import { useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { getAuth } from 'firebase/auth';
-import { Headset, ClipboardList } from 'lucide-react';
+import { Headset, ClipboardList, Smartphone } from 'lucide-react';
+import { formatSignInNumber } from '@magick-agency/domain/sign-in-number';
 import { useAuth } from '../../contexts/AuthContext';
 import { sessionRefusalCode } from '../../utils/sessionRefusal';
+import { errorStatus } from '../../utils/agencyErrors';
+import { firebaseCode } from '../../utils/agencyInviteJoinCopy';
+import type { SessionResponse } from '../../types/auth';
 import {
   trackAuthAttempted,
   trackAuthSucceeded,
   trackAuthFailed,
   trackEmailVerificationRequired,
 } from '../../analytics/events';
-import { SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE } from '../../utils/session';
-import { RETURN_PATH_PARAM, safeReturnPath } from '../../utils/returnPath';
+import {
+  SESSION_EXPIRED_MESSAGE, SESSION_SIGNED_OUT_MESSAGE, SESSION_TOO_OLD_MESSAGE, USE_EMAIL_MESSAGE, USE_PHONE_MESSAGE,
+} from '../../utils/session';
+import { RETURN_PATH_PARAM, safeReturnPath, type SessionEndReason } from '../../utils/returnPath';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { PasswordInput } from '@magick-agency/web-ui/components/PasswordInput';
 import { Logo } from '../../components/common/Logo';
 import { brand } from '../../brand';
 import { GoogleMark } from '../../components/agency/GoogleMark';
+import { PhoneSignInForm } from '../../components/auth/phone/PhoneSignInForm';
+import { PhoneSessionScreen } from '../../components/auth/phone/PhoneSessionScreen';
+import { usePhoneSignInConfig } from '../../hooks/usePhoneSignInConfig';
 import styles from './AgencyLoginPage.module.css';
 
 /**
@@ -217,18 +226,31 @@ function UnrecognisedAccount({
   );
 }
 
+const SESSION_NOTICES = new Map<string | null, string>(Object.entries({
+  expired: SESSION_EXPIRED_MESSAGE,
+  signed_out: SESSION_SIGNED_OUT_MESSAGE,
+  too_old: SESSION_TOO_OLD_MESSAGE,
+  use_phone: USE_PHONE_MESSAGE,
+  use_email: USE_EMAIL_MESSAGE,
+} satisfies Record<SessionEndReason, string>));
+
 export default function AgencyLoginPage() {
-  const { signInEmail, signInGoogle, resetPassword, logout, loading, error, user, pendingEmailVerification, sessionRefusal, firebaseUser } = useAuth();
+  const {
+    signInEmail, signInGoogle, signInPhone, openPhoneSession, resetPassword, logout,
+    loading, error, user, pendingEmailVerification, sessionRefusal, pendingInvitations, firebaseUser, newCodeNeeded,
+  } = useAuth();
+  const phoneSignIn = usePhoneSignInConfig();
+  /** Null until they choose: then the number's form, when it is a new code they need. */
+  const [pickedPhone, setPickedPhone] = useState<boolean | null>(null);
+  const byPhone = pickedPhone ?? newCodeNeeded;
+  /** Counts the codes whose sign-in the server ended, so the form starts again from the number. */
+  const [endedCodes, setEndedCodes] = useState(0);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const sessionParam = searchParams.get('session');
   // Why the last sign-in ended (`utils/returnPath`'s `sessionExpiredLoginUrl`): timed out, ended
-  // on purpose (SEC21), or older than the server allows (SEC24, SEC33).
-  const sessionNotice = sessionParam === 'expired'
-    ? SESSION_EXPIRED_MESSAGE
-    : sessionParam === 'signed_out'
-      ? SESSION_SIGNED_OUT_MESSAGE
-      : sessionParam === 'too_old' ? SESSION_TOO_OLD_MESSAGE : null;
+  // on purpose (SEC21), older than the server allows (SEC24, SEC33), or made the wrong way (MN18).
+  const sessionNotice = SESSION_NOTICES.get(sessionParam) ?? null;
 
   /**
    * Where to go once signed in: the URL they originally asked for, or `/agency`.
@@ -398,6 +420,26 @@ export default function AgencyLoginPage() {
     }
   };
 
+  /** One way in for a number, whether the code was just entered or the session is asked for again. */
+  const openByPhone = async (open: () => Promise<SessionResponse>) => {
+    trackAuthAttempted({ action: 'login', provider: 'phone', door: 'agency' });
+    try {
+      const session = await open();
+      trackAuthSucceeded({ action: 'login', provider: 'phone', is_new: session.is_new, needs_phone: false, door: 'agency' });
+      landAfterSignIn();
+    } catch (err) {
+      const refusal = sessionRefusalCode(err);
+      trackAuthFailed({
+        action: 'login',
+        provider: 'phone',
+        reason: refusal === 'no_membership' ? 'unrecognised_account' : firebaseCode(err).startsWith('auth/') ? 'auth_error' : 'session_error',
+        door: 'agency',
+      });
+      if (errorStatus(err) === 401) setEndedCodes((n) => n + 1);
+      throw err;
+    }
+  };
+
   const handleSignOut = async () => {
     setSignOutError(null);
     setSigningOut(true);
@@ -425,6 +467,9 @@ export default function AgencyLoginPage() {
   };
 
   const displayError = localError || error || sessionNotice;
+
+  /** A number was proved and there is no session: `PhoneSessionScreen` says why (MN6). */
+  const provedNumber = !user && (sessionRefusal || error) ? firebaseUser?.phoneNumber ?? null : null;
 
   /**
    * The refusal can also arrive WITHOUT a button
@@ -480,6 +525,26 @@ export default function AgencyLoginPage() {
       <div className={styles.page}>
         <div className={styles.bgGlow} />
         <LoadingSpinner size="lg" />
+      </div>
+    );
+  }
+
+  if (provedNumber) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.bgGlow} />
+        <div className={styles.card}>
+          <Logo size={56} className={styles.logoMark} />
+          <div className={styles.logo}>{brand.name}</div>
+          <p className={styles.tagline}>Agency Dialer</p>
+          <PhoneSessionScreen
+            number={formatSignInNumber(provedNumber)}
+            refusal={sessionRefusal}
+            invitations={pendingInvitations}
+            onOpen={(accept) => openByPhone(() => openPhoneSession(accept))}
+            onSignOut={logout}
+          />
+        </div>
       </div>
     );
   }
@@ -610,51 +675,76 @@ export default function AgencyLoginPage() {
           <div className={styles.logo}>{brand.name}</div>
           <p className={styles.tagline}>Sign in to the Agency Dialer</p>
 
-          <form onSubmit={handleSubmit} className={styles.form}>
-            <div className={styles.field}>
-              <label htmlFor="agency-email">Email</label>
-              <input
-                id="agency-email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@agency.com"
-                required
-                autoComplete="email"
+          {byPhone && phoneSignIn ? (
+            <>
+              {newCodeNeeded && error && <div className={styles.error} role="alert">{error}</div>}
+              <PhoneSignInForm
+                key={endedCodes}
+                autoFocus
+                callingCodes={phoneSignIn.calling_codes}
+                submitLabel="Sign in"
+                onCode={(confirm) => openByPhone(() => signInPhone(confirm))}
               />
-            </div>
-
-            <div className={styles.field}>
-              <label htmlFor="agency-password">Password</label>
-              <PasswordInput
-                id="agency-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password"
-                required
-                autoComplete="current-password"
-              />
-              <button
-                type="button"
-                className={styles.forgotLink}
-                onClick={() => { setShowForgotPassword(true); setForgotEmail(email); }}
-              >
-                Forgot password?
+              <div className={styles.divider}><span>or</span></div>
+              <button type="button" className={styles.googleBtn} onClick={() => setPickedPhone(false)}>
+                Use email or Google
               </button>
-            </div>
+            </>
+          ) : (
+            <>
+              <form onSubmit={handleSubmit} className={styles.form}>
+                <div className={styles.field}>
+                  <label htmlFor="agency-email">Email</label>
+                  <input
+                    id="agency-email"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@agency.com"
+                    required
+                    autoComplete="email"
+                  />
+                </div>
 
-            {displayError && <div className={styles.error} role="alert">{displayError}</div>}
+                <div className={styles.field}>
+                  <label htmlFor="agency-password">Password</label>
+                  <PasswordInput
+                    id="agency-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter password"
+                    required
+                    autoComplete="current-password"
+                  />
+                  <button
+                    type="button"
+                    className={styles.forgotLink}
+                    onClick={() => { setShowForgotPassword(true); setForgotEmail(email); }}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
 
-            <button type="submit" className="btn-primary" disabled={loading} style={{ width: '100%' }}>
-              {loading ? 'Please wait…' : 'Sign in'}
-            </button>
-          </form>
+                {displayError && <div className={styles.error} role="alert">{displayError}</div>}
 
-          <div className={styles.divider}><span>or</span></div>
-          <button type="button" className={styles.googleBtn} onClick={handleGoogle} disabled={loading}>
-            <GoogleMark />
-            Continue with Google
-          </button>
+                <button type="submit" className="btn-primary" disabled={loading} style={{ width: '100%' }}>
+                  {loading ? 'Please wait…' : 'Sign in'}
+                </button>
+              </form>
+
+              <div className={styles.divider}><span>or</span></div>
+              <button type="button" className={styles.googleBtn} onClick={handleGoogle} disabled={loading}>
+                <GoogleMark />
+                Continue with Google
+              </button>
+              {phoneSignIn && (
+                <button type="button" className={`${styles.googleBtn} ${styles.phoneBtn}`} onClick={() => setPickedPhone(true)} disabled={loading}>
+                  <Smartphone size={18} aria-hidden="true" />
+                  Sign in with mobile number
+                </button>
+              )}
+            </>
+          )}
 
           {/*
             No cross-link to a second sign-in page: the console has one door,

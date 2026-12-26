@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, within, cleanup } from '@testing-library/react';
 
 /**
  * The Members tab's add-user flow: what the super admin is told about the
@@ -12,14 +12,15 @@ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
  * (sent / not sent with a reason) and an older server's (absent).
  */
 
-const mocks = vi.hoisted(() => ({ addUserToTenant: vi.fn(), reload: vi.fn() }));
+const mocks = vi.hoisted(() => ({ addUserToTenant: vi.fn(), changeMembershipRole: vi.fn(), reload: vi.fn() }));
 
 vi.mock('../../api/super-admin', () => ({
   addUserToTenant: mocks.addUserToTenant,
-  changeMembershipRole: vi.fn(),
+  changeMembershipRole: mocks.changeMembershipRole,
   revokeMembership: vi.fn(),
 }));
 
+import type { SuperAdminTenantMember } from '@magick-agency/contracts/api/platform/super-admin';
 import { TenantMembersTab } from '../../pages/super-admin/tenant-detail/TenantMembersTab';
 
 const MEMBERSHIP = { id: 'm-1', tenant_id: 't-1', user_id: 'u-1', role: 'operator', status: 'active' };
@@ -90,5 +91,56 @@ describe('adding a user', () => {
     const note = await screen.findByRole('status');
     expect(note.textContent).toBe('Added pat@acme.test as Operator.');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('somebody who signs in with a mobile number (MN3)', () => {
+  const RAVI: SuperAdminTenantMember = {
+    id: 'm-2', user_id: 'u-2', tenant_id: 't-1', role: 'agent', status: 'active', email: null,
+    phone_e164: '+919876544821', phone_number: '0000000000', display_name: 'Ravi Kumar', avatar_url: null,
+    user_status: 'active', created_at: '2026-12-01T00:00:00Z',
+  };
+
+  const openRole = (member: SuperAdminTenantMember) => {
+    render(<TenantMembersTab tenantId="t-1" tenantName="Acme" members={[member]} accounts={[]} refreshError={null} reload={mocks.reload} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Change role for/ }));
+  };
+  const save = () => screen.getByRole('button', { name: 'Change role' }) as HTMLButtonElement;
+
+  it('is named by the number, and offered Agent alone, with the reason', () => {
+    openRole(RAVI);
+    expect(screen.getByText('+91 98765 44821')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Revoke +91 98765 44821' })).toBeTruthy();
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Agent']);
+    expect(screen.getByText(/signs in with a mobile number, so they can only be an agent/)).toBeTruthy();
+    expect(save().disabled).toBe(true);
+  });
+
+  it('is labelled Paused, with Revoke but no role change, while their seat is paused (MN12)', () => {
+    render(
+      <TenantMembersTab
+        tenantId="t-1" tenantName="Acme" accounts={[]} refreshError={null} reload={mocks.reload}
+        members={[{ ...RAVI, status: 'inactive' }, { ...RAVI, id: 'm-3', email: 'asha@acme.test' }]}
+      />,
+    );
+    const paused = within(screen.getByText('+91 98765 44821').closest('tr')!);
+    expect(paused.getByText('Paused')).toBeTruthy();
+    expect(paused.queryByText('Active')).toBeNull();
+    expect(paused.queryByRole('button', { name: /^Change role/ })).toBeNull();
+    expect(paused.getByRole('button', { name: 'Revoke +91 98765 44821' })).toBeTruthy();
+
+    const active = within(screen.getByText('asha@acme.test').closest('tr')!);
+    expect(active.getByText('Active')).toBeTruthy();
+    expect(active.getByRole('button', { name: 'Change role for asha@acme.test' })).toBeTruthy();
+  });
+
+  it('says the same when the server refuses a role with email_required', async () => {
+    // Loaded with an address that has since been taken away.
+    mocks.changeMembershipRole.mockRejectedValue(Object.assign(new Error('x'), { details: { code: 'email_required' } }));
+    openRole({ ...RAVI, email: 'ravi@acme.test' });
+    expect(screen.getAllByRole('option').length).toBe(6);
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'viewer' } });
+    fireEvent.click(save());
+    expect(await screen.findByText(/so they can only be an agent/)).toBeTruthy();
   });
 });

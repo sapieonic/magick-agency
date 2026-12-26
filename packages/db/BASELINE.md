@@ -2698,6 +2698,24 @@ under SHARE UPDATE EXCLUSIVE, each after `SET LOCAL lock_timeout = '10s'`. **Dow
 columns. **Tests**: `test/integration/db/action-runs-steps-migration.test.ts` and the down → up suite
 in `baseline-down-up.test.ts`.
 
+### 0128 — `migrations/0128_mobile_number_sign_in.sql`
+
+Agents invited by, and signing in with, a mobile number (docs/mobile-number-sign-in.md).
+**`users`**: `email` becomes nullable; `phone_e164` (E.164 CHECK, unique where set:
+`uq_users_phone_e164`), `phone_verified_at`, `phone_released_at`; `users_identity_chk` wants an
+email address, a number or a released number. **`membership_invites`**: `email` becomes nullable;
+`phone_e164` (E.164 CHECK); exactly one of the two (`membership_invites_address_chk`); an invitation
+to a number is for an agent (`membership_invites_phone_agent_chk`);
+`idx_membership_invites_phone_tenant_created` for the daily limit. **`memberships`**: `paused_at`
+(read only with `status = 'inactive'`), `resumed_at`, `phone_invite_id` (FK to `membership_invites`,
+`ON DELETE SET NULL`: the invitation a seat was given with, MN6, since one invitation can give several
+seats and is issued on one of them), `invited_name` (what the organisation calls the person until they
+accept, MN19). Starts with `SET LOCAL lock_timeout = '10s'`.
+**Down** (development only) deletes invitations to numbers and gives each phone-only person an
+address that cannot receive mail, since the older schema cannot hold them. **Tests**:
+`test/integration/db/mobile-number-sign-in-migration.test.ts` and the down → up suite in
+`baseline-down-up.test.ts`.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and
@@ -2749,7 +2767,8 @@ in `baseline-down-up.test.ts`.
 3. **`source_row_number`** and `uq_agency_contacts_source_row` are legacy and not written; drop them
    once the launch import has decided whether to keep historic values. Before any roster-replace
    feature (decision B15), the fingerprint index must become partial on liveness.
-4. **`users.phone_number`** keeps a placeholder default `'0000000000'`; confirm it is still wanted.
+4. **`users.phone_number`** keeps a placeholder default `'0000000000'`; confirm it is still wanted. It
+   is never proved and is not `users.phone_e164` (0128).
 5. **Imported clips.** `announcements.type` allows only `'audio'`; at launch, any imported campaign
    whose abandon announcement was text-to-speech needs the clip rendered to a file, or its
    `abandon_announcement_id` set to NULL (the campaign then hangs up silently).

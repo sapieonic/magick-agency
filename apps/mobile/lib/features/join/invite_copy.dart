@@ -22,7 +22,8 @@ String withArticle(String label) => '${RegExp('^[AEIOUaeiou]').hasMatch(label) ?
 /// Compared trimmed and case-insensitively, and nothing more: the server
 /// matches the exact string, so Gmail's dot and `+tag` equivalences are NOT
 /// normalised away here.
-bool sameAddress(String? a, String b) => a != null && a.trim().toLowerCase() == b.trim().toLowerCase();
+bool sameAddress(String? a, String? b) =>
+    a != null && b != null && a.trim().toLowerCase() == b.trim().toLowerCase();
 
 /// How a password being created is doing, while it is typed.
 @immutable
@@ -94,18 +95,17 @@ class UnavailableCopy {
 
 /// Each reason gets its own words and its own way out: an expired invite
 /// needs a resend, a claimed one means they already did this, a revoked one
-/// was a decision, a not-found one is usually a link broken across two lines.
+/// was a decision, a not-found one is usually a link cut short when it was copied.
 UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
       InviteStatus.expired => const UnavailableCopy(
           title: 'This invitation has expired',
-          body: 'Invitations are only good for a few days. Ask your supervisor to send a new one — it will arrive at '
-              'the same address and work the same way.',
+          body: 'Invitations are only good for a few days. Ask your supervisor for a new one. It will work '
+              'the same way.',
           offersSignIn: false,
         ),
       InviteStatus.claimed => const UnavailableCopy(
           title: 'This invitation has already been used',
-          body: 'The organisation is set up and waiting for you. Sign in with the account you created and your station '
-              'will open.',
+          body: 'The organisation is set up and waiting for you. Sign in the same way you joined.',
           offersSignIn: true,
         ),
       InviteStatus.revoked => const UnavailableCopy(
@@ -116,15 +116,15 @@ UnavailableCopy unavailableCopy(InviteStatus status) => switch (status) {
         ),
       InviteStatus.identityAlreadyBound => const UnavailableCopy(
           title: 'You are already set up',
-          body: 'This address already has an account, so there is nothing left to accept. Sign in and your station '
+          body: 'You already have an account here, so there is nothing left to accept. Sign in and your station '
               'will open. If signing in does not work, ask your supervisor to send a new invitation.',
           offersSignIn: true,
         ),
       // not_found, and anything this build does not know.
       _ => const UnavailableCopy(
           title: 'We cannot find that invitation',
-          body: 'Links like this are long, and email programs often break them across two lines. Go back to the '
-              'message and copy the whole link, or ask your supervisor to send it again.',
+          body: 'Links like this are long, and can get cut when they are copied. Go back to the message and copy the '
+              'whole link, or ask your supervisor to send it again.',
           offersSignIn: false,
         ),
     };

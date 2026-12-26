@@ -37,6 +37,17 @@ export const SESSION_TOO_OLD_MESSAGE =
   'It has been too long since you last signed in. Please sign in again.';
 
 /**
+ * Shown where somebody asks for a new code, when the server no longer accepts the sign-in that their
+ * last code gave: it was too old to join with (`session_too_old`), or it was ended.
+ */
+export const NEW_CODE_NEEDED_MESSAGE =
+  'Your sign-in has ended. Please sign in again with a new code.';
+
+/** Shown when the person signs in one way only and used the other (docs/mobile-number-sign-in.md MN18). */
+export const USE_PHONE_MESSAGE = 'Please sign in with your mobile number.';
+export const USE_EMAIL_MESSAGE = 'Please sign in with your email address.';
+
+/**
  * Record the start of an authenticated session.
  *
  * Idempotent: only writes when no timestamp exists yet, so silent re-syncs

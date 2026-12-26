@@ -166,6 +166,16 @@ describe('userRepository.findAddressableMembersInAccount (integration)', () => {
       },
     );
 
+    /** Nobody to mail (docs/mobile-number-sign-in.md MN15). */
+    it('excludes a person with no email address', async () => {
+      const active = await addMember({ account_id: accountA.id });
+      const phoneOnly = await insertUser({ email: null, phone_e164: '+919876544821' });
+      await insertMembership({ user_id: phoneOnly.id, tenant_id: tenant.id, account_id: accountA.id, role: 'account_admin' });
+
+      expect(await userRepository.findAddressableMembersInAccount(tenant.id, accountA.id))
+        .toEqual([{ email: active, role: 'account_admin' }]);
+    });
+
     /** One person, two memberships, two rows — de-duplication is the caller's. */
     it('returns one row per membership, not per person', async () => {
       const user = await insertUser();
