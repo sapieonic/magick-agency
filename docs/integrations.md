@@ -7,7 +7,7 @@ MagickVoice automation) are built on this link; they have their own sections (MV
 
 Status (2026-11-29): phase 1 built on the contracts, the database (`0078_integration_links.sql`), the server and
 the console, behind `agency_automations_enabled` (off by default), and reviewed. Checking a key is real (the fetch
-transport calls `GET https://api.magickvoice.com/integrations/v1/me`; the e2e stack runs it against
+transport calls `GET https://appi.magickvoice.com/integrations/v1/me`; the e2e stack runs it against
 the simulator's copy of that API); sending is not: phase 1 sends only through the fake transport.
 Not yet run against a real MagickVoice account. Test counts are in the PR.
 
@@ -73,7 +73,7 @@ MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's
 - **MV1. MagickVoice is named as the integration it is.** B17 as amended 2026-11-28 and 2026-12-24 (Manas): the
   console's Settings › Integrations page says "MagickVoice", the server's messages about the link
   name it, and the server may depend on its SDK, `@magick-comms/sdk`, and call its public v1 API at
-  `https://api.magickvoice.com`. Nothing links to MagickVoice's site, and no other spelling, host or
+  `https://appi.magickvoice.com`. Nothing links to MagickVoice's site, and no other spelling, host or
   package of the name is used; the brand guards mask exactly these forms, stated once in
   `tooling/brand-allowance.mjs`: the bare name as a whole word; each in-repo name in its exact
   full form (code and env names as whole tokens, file names with their extension, the config path
@@ -240,7 +240,7 @@ MV140–MV146 the rule editor's automations, MV147–MV155 against MagickVoice's
 ## 5. Config and flag
 
 - **MV18. Config.** The agency block's `magickvoice` keys (`config/blocks/agency.ts`, `docs/seams.md`
-  §2): `baseUrl` (`AGENCY_MAGICKVOICE_BASE_URL`, default `https://api.magickvoice.com`; `https:` only,
+  §2): `baseUrl` (`AGENCY_MAGICKVOICE_BASE_URL`, default `https://appi.magickvoice.com`; `https:` only,
   `http:` only for `localhost` and `127.0.0.1`, no query or fragment; a path kept, a trailing slash dropped), `sendTimeoutMs`
   (`AGENCY_MAGICKVOICE_TIMEOUT_MS`, default 25 s, 1–60 s, MV84), `readTimeoutMs`
   (`AGENCY_MAGICKVOICE_READ_TIMEOUT_MS`, default 10 s, 1–30 s, MV84) and `transport`

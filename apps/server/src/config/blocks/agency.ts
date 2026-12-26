@@ -237,7 +237,7 @@ const listenSchema = z.object({
 
 /**
  * `magickvoice`: the account's link to MagickVoice (docs/integrations.md §5, MV18).
- *  - `baseUrl` (`AGENCY_MAGICKVOICE_BASE_URL`, default `https://api.magickvoice.com`): where the
+ *  - `baseUrl` (`AGENCY_MAGICKVOICE_BASE_URL`, default `https://appi.magickvoice.com`): where the
  *    public v1 API is; the fetch transport calls `${baseUrl}/integrations/v1/me`. An absolute
  *    `https:` URL with no query or fragment; `http:` only for `localhost` and `127.0.0.1` (a
  *    local stand-in). A trailing slash is dropped.
@@ -255,7 +255,7 @@ const listenSchema = z.object({
  *    `NODE_ENV=production` the fake is refused at load (`production`, set by the env reader), as a
  *    missing VoiceLink credential is.
  */
-export const MAGICKVOICE_DEFAULT_BASE_URL = 'https://api.magickvoice.com';
+export const MAGICKVOICE_DEFAULT_BASE_URL = 'https://appi.magickvoice.com';
 
 const magickvoiceSchema = z.object({
   baseUrl: z.preprocess(blankAsUnset, z.string().default(MAGICKVOICE_DEFAULT_BASE_URL)).superRefine((value, ctx) => {
@@ -271,7 +271,7 @@ const magickvoiceSchema = z.object({
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'AGENCY_MAGICKVOICE_BASE_URL must be an absolute https: URL with no query or fragment '
-          + '(http: only for localhost), e.g. https://api.magickvoice.com',
+          + '(http: only for localhost), e.g. https://appi.magickvoice.com',
       });
     }
   }).transform((value) => value.replace(/\/+$/, '')),

@@ -1266,8 +1266,9 @@ no handling policy. `FF_AGENCY_AUTOMATIONS=true` turns it on for every tenant (d
 1. **The keyring.** Keys are sealed with `TELEPHONY_CREDENTIAL_KEYS`: without it Connect answers
    `503 integration_store_unavailable`. Rotating the keyring follows the carrier credentials'
    steps; a link whose master key left the keyring re-checks as `key_unreadable` and needs Replace key.
-2. **The API.** `AGENCY_MAGICKVOICE_BASE_URL` (default `https://api.magickvoice.com`) must be
-   reachable from the server; `AGENCY_MAGICKVOICE_TRANSPORT` stays `fetch` (`fake` is for tests and
+2. **The API.** `AGENCY_MAGICKVOICE_BASE_URL` (default `https://appi.magickvoice.com`, production; set
+   it to link to another MagickVoice environment, whose keys are its own) must be reachable from the
+   server; `AGENCY_MAGICKVOICE_TRANSPORT` stays `fetch` (`fake` is for tests and
    the e2e stack only and checks nothing).
    **Delivery updates (MV106):** set `AGENCY_MAGICKVOICE_WEBHOOK_BASE_URL` to this server's public
    base URL (`https://host`, no path, no port but 443: MagickVoice delivers to https on 443 only,

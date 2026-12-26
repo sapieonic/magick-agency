@@ -31,7 +31,7 @@
  *      The package is `@magick-comms/sdk` (amended 2026-12-24, MV171), which does not hold the name
  *      and so needs no mask; the server's `no-external-references` guard refuses every other
  *      package of its scope;
- *  (d) the public v1 API host, `https://api.magickvoice.com` or `api.magickvoice.com`, optionally
+ *  (d) the public v1 API host, `https://appi.magickvoice.com` or `appi.magickvoice.com`, optionally
  *      followed by `/integrations/v1` and then optionally `/me`, and nothing more.
  *
  * Every other spelling, casing, URL, host, path, address or package of that name is refused.
@@ -115,7 +115,7 @@ const alternation = (list) => [...list].sort((a, b) => b.length - a.length).map(
 /** Nothing that continues a name, a path or a host: no letter, digit, `_`, `/`, `:`, `@`, `-`, nor `.`/`-` and an alphanumeric. */
 const ENDS = '(?![\\w/:@-]|[.-][A-Za-z0-9*])';
 
-const HOST = /(?<![\w.@/:-])(?:https:\/\/)?api\.magickvoice\.com(?:\/integrations\/v1(?:\/me)?)?(?![\w/:@-]|\.[A-Za-z0-9])/g;
+const HOST = /(?<![\w.@/:-])(?:https:\/\/)?appi\.magickvoice\.com(?:\/integrations\/v1(?:\/me)?)?(?![\w/:@-]|\.[A-Za-z0-9])/g;
 const SDK = /(?<![\w.@/:-])@magickvoice\/sdk(?:\/testing)?(?![\w/:@-]|\.[A-Za-z0-9])/g;
 const CODE = new RegExp(`(?<![\\w-])(?:${alternation(ALLOWED_CODE_IDENTIFIERS)})(?![\\w-]|:\\/\\/)`, 'g');
 const FILES = new RegExp(`(?<![\\w.@:-])(?:${alternation(ALLOWED_FILE_NAMES)})${ENDS}`, 'g');
@@ -152,14 +152,14 @@ export const ALLOWED_INTEGRATION_NAME_SAMPLES = [
   "provider: 'magickvoice'",
   "import { createMagickVoiceFetchTransport } from './magickvoice-fetch-transport.js';",
   'export const MAGICKVOICE_API_ERROR_CODES = [',
-  'AGENCY_MAGICKVOICE_BASE_URL=https://api.magickvoice.com',
+  'AGENCY_MAGICKVOICE_BASE_URL=https://appi.magickvoice.com',
   'config.agency.magickvoice.baseUrl',
   "import { MagickVoice, MagickVoiceError } from '@magick-comms/sdk';",
   "import { mock } from '@magick-comms/sdk/testing';",
   '"@magick-comms/sdk": "0.4.0"',
   'the SDK, once `@magickvoice/sdk`',
-  'GET https://api.magickvoice.com/integrations/v1/me',
-  'the host api.magickvoice.com/integrations/v1, nothing else',
+  'GET https://appi.magickvoice.com/integrations/v1/me',
+  'the host appi.magickvoice.com/integrations/v1, nothing else',
   'type MagickVoiceErrorCode = string;',
   'POST /proxy/agency/integrations/magickvoice/verify',
   'GET /proxy/agency/integrations/magickvoice/templates?language=en',
@@ -198,8 +198,10 @@ export const REFUSED_INTEGRATION_NAME_SAMPLES = [
   'see docs.magickvoice.com',
   'magickvoice.in',
   'support@magickvoice.com',
-  'https://api.magickvoice.com/v2/me',
-  'http://api.magickvoice.com',
+  'https://appi.magickvoice.com/v2/me',
+  'http://appi.magickvoice.com',
+  // The default before 2026-12-26: not MagickVoice's API host.
+  'https://api.magickvoice.com',
   "import x from '@magickvoice/internal';",
   '@magickvoice/sdk-internal',
   'magickvoice-core/src/x.ts',
@@ -212,8 +214,8 @@ export const REFUSED_INTEGRATION_NAME_SAMPLES = [
   'magickvoice.xyz/admin',
   'magickvoice.local:3000/v1',
   'magickvoice-api',
-  'api.magickvoice.com/integrations/v1/admin/tenants',
-  'https://api.magickvoice.com/integrations/v1/me/keys',
+  'appi.magickvoice.com/integrations/v1/admin/tenants',
+  'https://appi.magickvoice.com/integrations/v1/me/keys',
   'MagickVoice: the internal admin',
   'MAGICKVOICE_INTERNAL_TOKEN',
   'magickvoice://evil.host/x',
