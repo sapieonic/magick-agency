@@ -101,14 +101,14 @@ test('a call summary setup is made, edited, and protected; an agent and a bad fi
   const agent = await ConsoleApi.as(world, world.agents[0]);
   expect((await agent.raw('POST', base, { name: 'Mine' })).status).toBe(403);
 
-  const edit = () => supervisorApi.raw('PUT', `${base}/${fields.analysis_profile_id}`, { context: 'Loans of a made-up bank' });
-  expect((await edit()).status).toBe(200);
+  // An edit is a new version, with an id of its own.
+  const edited = await supervisorApi.raw('PUT', `${base}/${fields.analysis_profile_id}`, { context: 'Loans of a made-up bank' });
+  expect(edited.status, edited.text).toBe(200);
+  const collections = edited.json['id'] as string;
   // A campaign's own setup is not replaced or taken from under it.
-  const { profiles, data } = (await supervisorApi.raw('GET', base)).json as Record<string, Array<{ id: string; name: string; context?: string }>>;
-  const collections = (profiles ?? data)!.find((p) => p.name === 'Collections')!;
-  await supervisorApi.createCampaign(world, { name: 'Summarised', contacts: [{ name: 'A', phone: phoneWithPersona('01') }], start: false, fields: { ...fields, analysis_profile_id: collections.id } });
-  expect(await supervisorApi.raw('PUT', `${base}/${collections.id}`, { context: 'Another' })).toMatchObject({ status: 409, json: { code: 'profile_in_use_by_agency_campaign' } });
-  expect((await supervisorApi.raw('DELETE', `${base}/${collections.id}`)).status).toBe(409);
+  await supervisorApi.createCampaign(world, { name: 'Summarised', contacts: [{ name: 'A', phone: phoneWithPersona('01') }], start: false, fields: { ...fields, analysis_profile_id: collections } });
+  expect(await supervisorApi.raw('PUT', `${base}/${collections}`, { context: 'Another' })).toMatchObject({ status: 409, json: { code: 'profile_in_use_by_agency_campaign' } });
+  expect((await supervisorApi.raw('DELETE', `${base}/${collections}`)).status).toBe(409);
 });
 
 test('phone numbers: a supervisor is told who may change them, the organisation owner sees them', async ({ page, world, newUserPage }) => {

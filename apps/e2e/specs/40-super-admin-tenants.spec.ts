@@ -44,6 +44,7 @@ test('a member is added, given another role, and loses the organisation when rev
   // It was their only membership, so every sign-in of theirs ended with it.
   await expect.poll(() => asViewer.statusOf('/proxy/agency/campaigns')).toBe(401);
   const back = await superAdminRaw('GET', `/tenants/${world.tenantId}`);
+  expect(back.text).toContain(world.owner.email);
   expect(back.text).not.toContain(email);
 });
 
@@ -56,9 +57,9 @@ test('the last owner is neither demoted nor removed, and nobody is added twice',
   await page.reload();
   await expect(row).toContainText('Tenant owner');
 
-  const { members } = await new SuperAdminApi().req<{ members: Array<{ membership_id?: string; id?: string; email: string }> }>('GET', `/tenants/${world.tenantId}`);
+  const { members } = await new SuperAdminApi().req<{ members: Array<{ id: string; email: string }> }>('GET', `/tenants/${world.tenantId}`);
   const owner = members.find((m) => m.email === world.owner.email)!;
-  const demote = await superAdminRaw('PUT', `/tenants/${world.tenantId}/memberships/${owner.membership_id ?? owner.id}/role`, { role: 'agent' });
+  const demote = await superAdminRaw('PUT', `/tenants/${world.tenantId}/memberships/${owner.id}/role`, { role: 'agent' });
   expect(demote).toMatchObject({ status: 400, json: { message: 'Cannot demote the last tenant owner' } });
   const again = await superAdminRaw('POST', `/tenants/${world.tenantId}/users`, { email: world.supervisor.email, role: 'viewer', account_id: world.accountId });
   expect(again.status).toBe(409);
@@ -109,15 +110,17 @@ test("an account's recording, analysis and call length are set, and its call cap
 });
 
 test('a saved legacy total shows at once', async ({ page, world }) => {
-  // PRODUCT BUG: after "Save legacy total" the Total beside it (and "Max concurrent calls" above)
+  // Product bug: after "Save legacy total" the Total beside it (and "Max concurrent calls" above)
   // keeps the old figure, and the button stays enabled, until the page is reloaded:
   // `handleSaveConcurrency` (TenantServiceTab.tsx) saves and never asks for the accounts again.
-  test.fail();
   await openSuperAdmin(page, `/tenants/${world.tenantId}?tab=service`);
   await page.getByRole('spinbutton', { name: 'Legacy max concurrent calls for Default' }).fill('8');
   await page.getByRole('button', { name: 'Save legacy total' }).click();
   await expect(page.getByText('Saved', { exact: true })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'Legacy total' }).locator('strong').first()).toHaveText('8', { timeout: 5_000 });
+  const total = page.getByRole('row').filter({ hasText: 'Legacy total' }).locator('strong').first();
+  await expect(total).toHaveText(/^\d+$/);
+  test.fail(true, 'a saved legacy total is not shown until the page is reloaded');
+  await expect(total).toHaveText('8', { timeout: 5_000 });
 });
 
 test('call capacity is given per carrier, with a reason and the impact confirmed', async ({ page, world }) => {
@@ -195,9 +198,9 @@ test('a member removed by the super-admin is put out of the console', async ({ p
   await signIn(page, world.supervisor);
   await page.goto(scoped(world, '/agency/campaigns'));
   await expect(page.getByRole('heading', { name: 'Campaigns', exact: true })).toBeVisible();
-  const { members } = await new SuperAdminApi().req<{ members: Array<{ membership_id?: string; id?: string; email: string }> }>('GET', `/tenants/${world.tenantId}`);
+  const { members } = await new SuperAdminApi().req<{ members: Array<{ id: string; email: string }> }>('GET', `/tenants/${world.tenantId}`);
   const m = members.find((x) => x.email === world.supervisor.email)!;
-  expect((await superAdminRaw('DELETE', `/tenants/${world.tenantId}/memberships/${m.membership_id ?? m.id}`)).status).toBe(200);
+  expect((await superAdminRaw('DELETE', `/tenants/${world.tenantId}/memberships/${m.id}`)).status).toBe(200);
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Campaigns', exact: true })).toBeHidden();
   await expect(page).not.toHaveURL(new RegExp(`/t/${world.tenantId}/a/${world.accountId}/agency/campaigns`));

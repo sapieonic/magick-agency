@@ -65,7 +65,7 @@ test('an agent review and a campaign report are made; the agent sees their own r
   const own = await ask(asha!, 'agent', asha!.userId);
   expect(own.status, own.text).toBe(202);
   expect((await finished(asha!, own.json['id'] as string)).status).toBe('ready');
-  expect((await ask(asha!, 'agent', ravi!.userId)).status).toBeGreaterThanOrEqual(403);
+  expect((await ask(asha!, 'agent', ravi!.userId)).status).toBe(403);
   expect((await ask(asha!, 'campaign', campaign.id)).status).toBe(403);
   for (const id of [own.json['id'], whole.json['id']]) expect(await ravi!.statusOf(`/proxy/agency/reports/${String(id)}`)).toBe(404);
   expect(await ravi!.statusOf(`/proxy/agency/reports/${String(own.json['id'])}/files/xlsx`)).toBe(404);

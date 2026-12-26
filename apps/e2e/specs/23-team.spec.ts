@@ -79,12 +79,12 @@ test('who may be invited: never a role at or above one’s own, never twice, nev
 // Product bug: the Role list is the same for everyone (`INVITE_ROLES`), so a supervisor is offered
 // "Supervisor (account admin)", which the server refuses them on Send (403).
 test('a supervisor is offered only the roles they may invite', async ({ page, world }) => {
-  test.fail(true, 'the invite form offers a supervisor their own role, which the server refuses');
   await signIn(page, world.supervisor);
   await openTeam(page, world);
   await page.getByRole('button', { name: 'Invite member' }).click();
   const role = page.locator('#invite-role');
   await expect(role.locator('option', { hasText: 'Agent' })).toHaveCount(1);
+  test.fail(true, 'the invite form offers a supervisor their own role, which the server refuses');
   await expect(role.locator('option', { hasText: /^Supervisor/ })).toHaveCount(0, { timeout: 2_000 });
 });
 
@@ -139,7 +139,7 @@ test('signed out everywhere, then removed: the member’s session stops working'
   await expect(page.getByText('They will lose access')).toBeVisible();
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(memberRow(page, agent.email)).toHaveCount(0);
-  await expect.poll(() => second.statusOf('/proxy/agency/my-campaigns'), { timeout: 15_000 }).toBeGreaterThanOrEqual(401);
+  await expect.poll(() => second.statusOf('/proxy/agency/my-campaigns'), { timeout: 15_000 }).toBe(401);
 });
 
 test('the owner stays: nobody removes themselves or someone above them', async ({ world, supervisorApi }) => {

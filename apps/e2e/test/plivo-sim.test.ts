@@ -29,9 +29,11 @@ beforeAll(async () => {
       const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(',') : v]));
       const signed = verifyPlivoV3Signature([account.authToken], { method: 'POST', url: `https://e2e.invalid${req.url}`, params, headers });
       posted.push({ path: req.url ?? '', params, signed });
-      // An answer XML with no <Stream>: the simulated carrier ends the call.
-      res.writeHead(200, { 'content-type': 'application/xml' });
-      res.end('<?xml version="1.0" encoding="UTF-8"?><Response><Speak>Hello</Speak></Response>');
+      // An answer XML with no <Stream>: the simulated carrier ends the call. `/slow` takes its time.
+      setTimeout(() => {
+        res.writeHead(200, { 'content-type': 'application/xml' });
+        res.end('<?xml version="1.0" encoding="UTF-8"?><Response><Speak>Hello</Speak></Response>');
+      }, req.url?.startsWith('/api/v1/webhooks/plivo/slow') ? 300 : 0);
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
@@ -129,5 +131,19 @@ describe('simulated Plivo calls', () => {
     expect(busy.signed).toBe(true);
     await until(() => sim.calls(national)[0]?.state === 'ended', 'the call to end');
     expect(sim.calls(national)[0]).toMatchObject({ persona: 'busy', cancelled: false, answeredAt: null });
+  });
+
+  it('hears an inbound call’s answer however long the server takes over it', async () => {
+    const number = account.numbers[1]!;
+    const made = await rest('POST', 'Application/', {
+      app_name: 'inbound', answer_url: `${PUBLIC}/slow-answer?token=t`, answer_method: 'POST', hangup_url: `${PUBLIC}/hangup?token=t`, hangup_method: 'POST',
+      fallback_answer_url: `${PUBLIC}/fallback`, fallback_method: 'POST',
+    });
+    const { app_id } = (await made.json()) as { app_id: string };
+    expect((await rest('POST', `Number/${number.slice(1)}/`, { app_id })).status).toBeLessThan(300);
+    expect(sim.plivo.answerUrl(number)).toBe(`${PUBLIC}/slow-answer?token=t`);
+    const call = sim.plivo.ringInbound({ from: '+919876543201', to: number });
+    await until(() => call.state === 'ended', 'the call to end');
+    expect(call).toMatchObject({ direction: 'inbound', spoken: 'Hello', problems: [] });
   });
 });

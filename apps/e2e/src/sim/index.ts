@@ -70,7 +70,7 @@ export class Simulator {
   readonly voicelink: VoicelinkSim;
   readonly plivo: PlivoSim;
   readonly twilio: TwilioSim;
-  /** Per-number persona overrides and the spec's cues, shared by both carriers. */
+  /** Per-number persona overrides and the spec's cues, shared by every carrier. */
   readonly overrides = new Map<string, Persona>();
   readonly cues = new Cues();
   private readonly seedValue: number;
@@ -106,15 +106,15 @@ export class Simulator {
    * calls that were answered and live.
    */
   async hangupAll(timeoutMs = 10_000): Promise<number> {
-    const live = () => this.voicelink.liveCount + this.plivo.liveCount + this.twilio.liveCount;
-    const n = live();
-    this.voicelink.hangupEveryone();
-    this.plivo.hangupEveryone();
-    this.twilio.hangupEveryone();
-    this.cues.giveUpAll();
-    const cueRinging = () => this.calls().some((c) => c.state === 'ringing' && c.plan.outcome === 'cue');
+    const n = this.voicelink.liveCount + this.plivo.liveCount + this.twilio.liveCount;
     const deadline = Date.now() + timeoutMs;
-    while ((live() > 0 || cueRinging()) && Date.now() < deadline) await sleep(100);
+    // A call still ringing may be answered meanwhile: hang up again until none is left.
+    do {
+      for (const carrier of [this.voicelink, this.plivo, this.twilio]) carrier.hangupEveryone();
+      this.cues.giveUpAll();
+      if (this.calls().every((c) => c.state === 'ended')) break;
+      await sleep(100);
+    } while (Date.now() < deadline);
     return n;
   }
 
@@ -266,10 +266,6 @@ export class Simulator {
       });
       return json(200, { ok: true });
     }
-    if (path === '/_sim/personas' && method === 'DELETE') {
-      this.overrides.clear();
-      return json(200, { ok: true });
-    }
     if (path === '/_sim/plivo/accounts' && method === 'POST') {
       const b = bodyJson();
       return json(200, { account: await this.plivo.createAccount(typeof b['numbers'] === 'number' ? { numbers: b['numbers'] } : {}) });
@@ -280,9 +276,6 @@ export class Simulator {
     if (path === '/_sim/twilio/accounts' && method === 'POST') {
       const b = bodyJson();
       return json(200, { account: this.twilio.createAccount(typeof b['numbers'] === 'number' ? { numbers: b['numbers'] } : {}) });
-    }
-    if (path === '/_sim/twilio/requests' && method === 'GET') {
-      return json(200, { requests: this.twilio.requests(url.searchParams.get('accountSid') ?? '') });
     }
     // A customer rings one of our numbers, on the carrier whose account holds it.
     if (path === '/_sim/inbound' && method === 'POST') {
@@ -312,10 +305,15 @@ export class Simulator {
     if (path === '/_sim/faults' && method === 'GET') {
       return json(200, { hits: Object.fromEntries(FAULT_VENDORS.map((v) => [v, this.faults.hitsOf(v)])) });
     }
-    // After every test: no fault and no scripted answer outlives it.
+    if (path === '/_sim/plivo/answer-url' && method === 'GET') {
+      const answerUrl = this.plivo.answerUrl(url.searchParams.get('number') ?? '');
+      return json(answerUrl ? 200 : 404, { answerUrl });
+    }
+    // After every test: no fault, no persona set for a number and no scripted answer outlives it.
     if (path === '/_sim/faults' && method === 'DELETE') {
       this.faults.clear();
-      this.voicelink.clearFaults();
+      for (const carrier of [this.voicelink, this.plivo, this.twilio]) carrier.clearFaults();
+      this.overrides.clear();
       this.ai.answer({});
       return json(200, { ok: true });
     }

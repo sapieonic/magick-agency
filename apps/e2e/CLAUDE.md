@@ -18,7 +18,7 @@ pnpm lint
   for hosts fixed in code. If a feature needs a vendor the simulator lacks, add it to `src/sim/`
   and point the server at it the same way; a seam change in the server is the last resort.
 - **Customer behaviour comes from the number's last two digits** (`src/sim/personas.ts`,
-  `PERSONA_BY_SUFFIX`, the same on both carriers; `phoneWithPersona()` in the fixtures). Keep the
+  `PERSONA_BY_SUFFIX`, the same on every carrier; `phoneWithPersona()` in the fixtures). Keep the
   table in `docs/e2e.md` §2 in step. `random` (07) draws from the run's seed and the number:
   `E2E_SIM_SEED` replays a run; a failed test prints the seed.
 - **Seed through APIs, never SQL**; drive in the UI only what the spec is about. Every test gets
@@ -30,7 +30,8 @@ pnpm lint
   them.
 - After each test every simulated call still live is hung up (`endLiveCalls` in
   `fixtures/test.ts`); still, end and file the calls a spec starts, as an agent would.
-- A product bug a spec finds stays in the suite as `test.fail(true, '<the bug>')`; when it is fixed
+- A product bug a spec finds stays in the suite as `test.fail(true, '<the bug>')`, right before the one
+  check that shows it (whatever breaks earlier is then a real failure); when it is fixed
   the run says so ("Expected to fail, but passed"): take the line out.
 - Break a vendor with `sim.failVendor` / `sim.failDials`; faults are cleared after each test.
 - The carriers are the server's test mocks (`apps/server/test/mocks/voicelink`, and

@@ -1,7 +1,7 @@
 /**
  * The super-admin console and API with the run's own session, for specs that are not about signing
  * in: `/super-admin/login` allows 5 sign-ins a minute per IP, so a page is handed the session
- * the orchestrator made (the real sign-in is `signInSuperAdmin`, driven by `01` and `40`).
+ * the orchestrator made (the real sign-in is `signInSuperAdmin`, driven by `01` and `02`).
  */
 import type { Page } from '@playwright/test';
 import { urls } from '../env.js';

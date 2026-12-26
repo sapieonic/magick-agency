@@ -12,7 +12,7 @@ export interface CarrierSeed {
   credentialId: string;
   /** The account's numbers, E.164, synced into the tenant's caller IDs. */
   callerIds: string[];
-  /** The carrier's own id for the account (`sim.failDials`, `sim.plivoRequests`, `sim.twilioRequests`). */
+  /** The carrier's own id for the account (`sim.failDials`, `sim.plivoRequests`). */
   accountRef: string;
 }
 

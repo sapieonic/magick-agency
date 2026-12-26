@@ -41,6 +41,25 @@ describe('fake Firebase Auth', () => {
     expect(JSON.stringify(bad.json)).toContain('INVALID_PASSWORD');
   });
 
+  it('a refreshed token keeps when the person signed in', async () => {
+    const up = await rest('accounts:signUp', { email: 'refresh@e2e.test', password: 'secret-123' });
+    const authTime = (token: unknown) => (JSON.parse(Buffer.from(String(token).split('.')[1]!, 'base64url').toString()) as { auth_time: number }).auth_time;
+    await new Promise((r) => setTimeout(r, 1_600));
+    const r = await fetch(`${sim.origin}/securetoken.googleapis.com/v1/token?key=k`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: up.json['refreshToken'] }),
+    });
+    const fresh = (await r.json()) as Record<string, unknown>;
+    expect(Math.abs(authTime(fresh['id_token']) - authTime(up.json['idToken']))).toBeLessThanOrEqual(1);
+  });
+
+  it('sends a reset link only to an address somebody has', async () => {
+    expect((await rest('accounts:sendOobCode', { requestType: 'PASSWORD_RESET', email: 'Ana@E2E.test' })).status).toBe(200);
+    const nobody = await rest('accounts:sendOobCode', { requestType: 'PASSWORD_RESET', email: 'nobody@e2e.test' });
+    expect(nobody.status).toBe(400);
+    expect(JSON.stringify(nobody.json)).toContain('EMAIL_NOT_FOUND');
+  });
+
   it("issues tokens firebase-admin's emulator mode verifies", async () => {
     const { initializeApp, deleteApp } = await import('firebase-admin/app');
     const { getAuth } = await import('firebase-admin/auth');

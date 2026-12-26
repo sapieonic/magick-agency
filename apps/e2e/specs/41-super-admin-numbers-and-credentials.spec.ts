@@ -12,7 +12,7 @@ import { Station } from '../src/pages/station.js';
 import { SuperAdminApi, uniqueE164 } from '../src/fixtures/world.js';
 
 const numberId = async (phone: string): Promise<string> => {
-  const { json } = await superAdminRaw('GET', `/phone-numbers?search=${encodeURIComponent(phone)}&limit=200`);
+  const { json } = await superAdminRaw('GET', '/phone-numbers');
   const row = (json['phone_numbers'] as Array<{ id: string; phone_number: string }>).find((n) => n.phone_number === phone);
   if (!row) throw new Error(`${phone} is not in the inventory`);
   return row.id;
@@ -114,9 +114,10 @@ test('a disabled carrier account pauses its campaign at the next dial; enabled a
   await station.startWork();
   await expect.poll(status).toBe('paused');
   expect((await sim.plivoRequests(plivo.authId)).filter((r) => r.route === 'create_call')).toEqual([]);
-  expect((await supervisorApi.raw('POST', `/proxy/agency/campaigns/${campaign.id}/resume`)).status, 'a campaign on a disabled account').toBeGreaterThanOrEqual(400);
+  expect(await supervisorApi.raw('POST', `/proxy/agency/campaigns/${campaign.id}/resume`), 'a campaign on a disabled account')
+    .toMatchObject({ status: 409, json: { code: 'telephony_credential_not_active' } });
   expect(await status()).toBe('paused');
-  expect((await act('sync-numbers')).status, 'no sync while disabled').toBeGreaterThanOrEqual(400);
+  expect(await act('sync-numbers'), 'no sync while disabled').toMatchObject({ status: 409, json: { error: 'credential_not_active' } });
 
   expect((await act('enable')).status).toBe(200);
   expect(await status()).toBe('paused');
@@ -131,7 +132,7 @@ test('a disabled carrier account pauses its campaign at the next dial; enabled a
   await station.expectWrapUp();
   await station.fileOutcome('Voicemail', 'break');
   await expect.poll(async () => (await act('revoke')).status).toBe(200);
-  for (const what of ['enable', 'verify', 'disable']) expect((await act(what)).status, `${what} once revoked`).toBeGreaterThanOrEqual(400);
+  for (const what of ['enable', 'verify', 'disable']) expect(await act(what), `${what} once revoked`).toMatchObject({ status: 409, json: { error: 'invalid_transition' } });
 });
 
 test('a secret is rotated only to one the carrier accepts, and never over a newer one', async ({ world }) => {
@@ -139,7 +140,7 @@ test('a secret is rotated only to one the carrier accepts, and never over a newe
   const path = `/telephony-credentials/${plivo.credentialId}`;
   const { credential } = (await superAdminRaw('GET', path)).json as { credential: { secret_version: number } };
   const rotate = (auth_token: string, expected_version: number) => superAdminRaw('PUT', `${path}/secret`, { fields: { auth_token }, expected_version });
-  expect((await rotate('a-token-the-carrier-refuses', credential.secret_version)).status).toBeGreaterThanOrEqual(400);
+  expect(await rotate('a-token-the-carrier-refuses', credential.secret_version)).toMatchObject({ status: 422, json: { error: 'carrier_rejected' } });
   expect((await superAdminRaw('GET', path)).json).toMatchObject({ credential: { status: 'active', secret_version: credential.secret_version } });
   // Over a version that is not the one shown: another admin rotated it meanwhile.
   expect((await rotate(plivo.authToken, credential.secret_version + 5)).status).toBe(409);

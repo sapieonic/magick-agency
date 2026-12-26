@@ -122,6 +122,8 @@ test('the wrap-up runs out: the agent is told, and no customer comes until the o
   await station.expectWrapUp();
   await expect(page.getByText('This call is not saved yet.', { exact: false })).toBeVisible({ timeout: 20_000 });
   const second = first === phones[0] ? phones[1]! : phones[0]!;
+  // Long enough for several pacing rounds: an agent wrongly free again would have a call by now.
+  await page.waitForTimeout(5_000);
   expect(await sim.calls(second)).toHaveLength(0);
   expect((await contactOf(supervisorApi, id, first)).last_disposition).toBeNull();
   await station.fileOutcome('Voicemail');
@@ -224,5 +226,7 @@ test('finish work: asked first, and after it no call comes', async ({ page, worl
   await supervisorApi.req('POST', `/proxy/agency/campaigns/${id}/start`, {});
   const floor = async () => JSON.stringify(await supervisorApi.req('GET', `/proxy/agency/campaigns/${id}/stats`));
   await expect.poll(floor).toContain('"running"');
+  // Long enough for several pacing rounds: an agent still at work would have the call by now.
+  await page.waitForTimeout(5_000);
   expect(await sim.calls(phone)).toHaveLength(0);
 });

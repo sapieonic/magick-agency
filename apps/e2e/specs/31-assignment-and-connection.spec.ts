@@ -11,7 +11,7 @@ import { Station } from '../src/pages/station.js';
 
 interface Plan { preview_token: string; moved?: number }
 
-test('assigned customers: each agent is given only their own, from their own caller ID, and sees them on My customers', async ({ page, world, supervisorApi }) => {
+test('assigned customers: each agent is given only their own, from their own caller ID, and reads no one else’s', async ({ page, world, supervisorApi }) => {
   const [mine, theirs] = [phoneWithPersona('01'), phoneWithPersona('01')];
   const off = await supervisorApi.createCampaign(world, { name: 'Flag off', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
   expect((await supervisorApi.raw('GET', `/proxy/agency/campaigns/${off.id}/assignments/progress`)).json).toMatchObject({ code: 'assignment_disabled' });

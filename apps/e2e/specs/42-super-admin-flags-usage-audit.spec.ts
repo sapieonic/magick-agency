@@ -36,7 +36,7 @@ test('a risky flag needs a reason and is never rolled out at once; an unknown fl
   expect(await put('agency_live_listen_enabled', { value: true })).toMatchObject({ status: 400, json: { code: 'flag_reason_required' } });
   expect((await put('agency_live_listen_enabled', { value: true, reason: 'Signed' })).status).toBe(200);
   const bulk = await superAdminRaw('POST', '/feature-flags/agency_live_listen_enabled/overrides/bulk', { tenant_ids: [world.tenantId], value: true, reason: 'All' });
-  expect(bulk.status).toBeGreaterThanOrEqual(400);
+  expect(bulk).toMatchObject({ status: 422, json: { code: 'flag_bulk_not_allowed' } });
   expect((await put('agency_no_such_flag', { value: true, reason: 'x' })).status).toBe(404);
   expect((await put('agency_reports_enabled', { value: 'yes', reason: 'x' })).status).toBe(422);
   const rolled = await superAdminRaw('POST', '/feature-flags/agency_reports_enabled/overrides/bulk', { tenant_ids: [world.tenantId, '00000000-0000-4000-8000-000000000000'], value: false, reason: 'Trial' });
@@ -60,15 +60,16 @@ test("usage counts the tenant's call, its answer and its talk time", async ({ pa
   await openSuperAdmin(page, '/usage');
   await page.getByRole('combobox', { name: 'Tenant' }).fill(world.tag);
   await page.getByRole('option', { name: new RegExp(world.tag) }).click();
-  await page.getByLabel('Show accounts').check();
   const row = page.getByRole('row').filter({ hasText: world.tag });
   await expect(row).toBeVisible();
+  await page.getByLabel('Show accounts').check();
   await expect(row).toContainText(/0:00:0[2-9]|0:00:[1-5]\d/);
   await expect(page.getByRole('row').filter({ hasText: 'Default' })).toBeVisible();
 
   const window = `from=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 60_000).toISOString())}`;
   const { json } = await superAdminRaw('GET', `/usage?${window}&tenant_id=${world.tenantId}`);
-  expect(JSON.stringify(json)).toMatch(/"dials":1\b/);
+  expect(json).toMatchObject({ totals: { dials: 1, answered_calls: 1, connected_calls: 1 } });
+  expect((json['totals'] as { talk_seconds: number }).talk_seconds).toBeGreaterThanOrEqual(2);
   // An account alone, a window back to front, and one longer than 400 days.
   expect((await superAdminRaw('GET', `/usage?${window}&account_id=${world.accountId}`)).status).toBe(400);
   expect((await superAdminRaw('GET', '/usage?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z')).status).toBe(400);
@@ -82,8 +83,13 @@ test('the audit log says who did what to the tenant, and filters by its action',
   const row = page.getByRole('row').filter({ hasText: 'Changed dialling policy' });
   await expect(row).toHaveCount(1);
   await expect(row).toContainText(SUPER_ADMIN.email);
-  const { json } = await superAdminRaw('GET', `/audit?resource_id=${world.tenantId}&action=update_dialling_policy`);
-  expect(JSON.stringify(json)).toContain(`Dubai desk ${world.tag}`);
+  const actions = async (query: string) => {
+    const { json } = await superAdminRaw('GET', `/audit?resource_id=${world.tenantId}${query}`);
+    return Object.values(json).filter(Array.isArray).flat().map((e: { action: string }) => e.action);
+  };
+  // The seed left other entries about this tenant: the filter leaves them out.
+  expect((await actions('')).length).toBeGreaterThan(1);
+  expect(await actions('&action=update_dialling_policy')).toEqual(['update_dialling_policy']);
   expect((await superAdminRaw('GET', '/audit?limit=5000')).status).toBe(400);
 });
 

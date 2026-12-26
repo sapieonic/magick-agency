@@ -100,8 +100,7 @@ knows every outcome from the CSV it loads:
 | `09` | `on_cue` | rings until the spec answers it (`sim.answer(number)`); no answer after 40 s, or when the test ends |
 | `10` | `switched_off` | the phone is off: VoiceLink sends SIP 480 with cause `20 - Subscriber absent` (the server's Switched off or not reachable, SO1); Plivo, a no answer (its value for an off phone is unknown) |
 
-The personas are the same on both simulated carriers (`src/sim/personas.ts`, VoiceLink and
-Plivo). `phoneWithPersona('01')` (fixtures) makes a unique number with that ending. A spec can also
+The personas are the same on the three simulated carriers (`src/sim/personas.ts`). `phoneWithPersona('01')` (fixtures) makes a unique number with that ending. A spec can also
 override one number (`sim.setPersona(number, 'busy', { ringMs })`; for `random`,
 `answerProbability`, `minRingMs` and `ringMs` the longest ring) or hang up for the customer
 (`sim.hangup(number)`). After every test, every customer still on a call hangs up and every
@@ -110,7 +109,8 @@ records each call: its carrier, its persona and what it resolved to, its state, 
 whether the server called it off while it rang (`cancelled`), and how many frames the server sent
 (the agent's voice, or a clip) and how many carried sound (Chromium's fake microphone beeps);
 `Station` counts the frames with sound the agent's browser received from the customer. So a spec
-checks that audio really flowed both ways.
+checks that audio really flowed both ways. A call also keeps what the carrier could not make sense of
+(`problems`: a callback it could not post, a frame it would refuse); after each test any problem fails it.
 
 **The seed.** A `random` customer's answer and ring come from a hash of the run's seed and the
 number, never from the order calls are placed in, so the same seed and the same numbers replay a
@@ -239,14 +239,15 @@ spec drives the sweep yet.
 
 | Call | Control endpoint | What |
 |---|---|---|
-| `sim.calls(number?, since?)` | `GET /_sim/calls?number=&since=` | the calls both carriers placed, oldest first (to one number; placed at or after `since`, ms) |
+| `sim.calls(number?, since?)` | `GET /_sim/calls?number=&since=` | the calls placed on every carrier, oldest first (to one number; placed at or after `since`, ms) |
 | `sim.answer(number)` | `POST /_sim/calls/:number/answer` | an `on_cue` customer still ringing answers now (false when none rings) |
 | `sim.createPlivoAccount(n?)` | `POST /_sim/plivo/accounts` | a Plivo account of its own: auth id, token and `n` numbers (default 2), as a super-admin types them into a credential |
-| `sim.createTwilioAccount(n?)`, `sim.twilioRequests(accountSid)` | `POST /_sim/twilio/accounts`, `GET /_sim/twilio/requests?accountSid=` | the same for Twilio (`src/sim/twilio.ts`): an account sid, its secret and numbers; what that account received |
+| `sim.createTwilioAccount(n?)` | `POST /_sim/twilio/accounts` | the same for Twilio (`src/sim/twilio.ts`): an account sid, its secret and numbers |
+| `sim.plivoAnswerUrl(number)` | `GET /_sim/plivo/answer-url?number=` | the URL Plivo rings for a call to that number, its token included: for a spec that forges a ring |
 | `sim.ringInbound(from, to, { talkMs? })` | `POST /_sim/inbound` | a customer rings one of a Plivo or Twilio account's numbers, once the server has pointed the number at itself; signed as the carrier signs it. What the caller is told is on the call (`spoken`) |
 | `sim.failDials(carrier, status, times?, account?)` | `POST /_sim/faults` | the carrier refuses its next `times` dials with that HTTP status (one account's, when named) |
-| `sim.failVendor(vendor, status, times?)`, `sim.faultHits()`, `sim.clearFaults()` | `POST`, `GET`, `DELETE /_sim/faults` | an outside vendor (`mail`, `s3`, `openai`, `gemini`, `recordings`, `integrations`, `firebase`) answers its next `times` requests with that status. Every fault is cleared after each test |
-| `sim.scriptAnalysis({ common, custom, style })`, `sim.aiRequests()` | `POST /_sim/ai/answer`, `GET /_sim/ai/requests` | what the simulated AI says of the calls analysed from now on; what it was asked |
+| `sim.failVendor(vendor, status, times?)`, `sim.faultHits()`, `sim.clearFaults()` | `POST`, `GET`, `DELETE /_sim/faults` | an outside vendor (`mail`, `s3`, `openai`, `gemini`, `recordings`, `integrations`, `firebase`) answers its next `times` requests with that status. Every fault, scripted answer and persona set for one number is cleared after each test |
+| `sim.scriptAnalysis({ common, custom, style })` | `POST /_sim/ai/answer` | what the simulated AI says of the calls analysed from now on |
 | `sim.plivoRequests(authId)` | `GET /_sim/plivo/requests?authId=` | what that account received: route (`create_call`, `cancel_request`, `hangup_call`, …), status, the path's id, a dial's `from` and `to` |
 | `sim.health()` | `GET /_sim/health` | the persona table and the run's seed |
 
@@ -329,6 +330,21 @@ and without them each upload is refused as "could not be read as audio", which f
 | `49-flags-off` | each supervisor feature on, then off: its entry, its page and its API; live listening, automations and the dialler off |
 | `50-vendor-failures` | mail, storage, the identity provider and MagickVoice down: what is said, what is kept, and working again after |
 | `51-settings` | the theme; the report-ready mail off for one person; calls settings; a call summary setup; who sees Phone numbers |
+| `52-capacity-and-customers` | the account's call limit holding the second customer back while an agent waits; a supervisor ending a stuck wrap-up; customers added on the page: checked, the rejected rows downloaded, imported, read on their own page and exported; storage down at an upload; the recording's host and the transcription down, and the summary made on trying again |
+| `53-everyday-pages` | a forgotten password; an agent's own performance and calls; a campaign's Calls, Health, live calls and Callbacks tabs and its activity file; the inbound summary; an organisation's template used by an account that may not change it; an account renamed; Settings › Listening, Talking style and Soft phone; floor assist off |
+
+**Product bugs the suite found.** Four are expected failures (`test.fail`, its line right before the
+one check that shows the bug, so a spec that breaks earlier is a real failure): `23` (a supervisor is
+offered a role they may not invite), `24` twice over for bad settings (a blank name, a negative wrap-up)
+and once for widened calling hours, `40` (a stale total). Two have no spec:
+
+- **A summary that waits for ever.** When a call's end and its recording's address arrive together,
+  the analysis job can be written as "awaiting recording" just after the address was saved, and
+  nothing wakes it until another call's analysis, a retry or a restart. It is a race (5 of 400 calls
+  with the timing forced), so no spec can expect it; the simulator leaves 300 ms between the two
+  (`RECORDING_READY_MS` in `src/sim/voicelink.ts`), which keeps the suite clear of it.
+- **PDF reports on a development server run from source** fail with "React is not defined"; the built
+  server and the Lambda are not affected. The stack runs the built renderer.
 
 **Not covered**, and why:
 
@@ -340,6 +356,9 @@ and without them each upload is refused as "could not be read as audio", which f
 - a full coaching verdict (40 calls of 30 s an agent), a roster over the size limit, and production
   nginx's security headers (the stack's edge is its own);
 - predictive dialling on Twilio, and inbound calls on VoiceLink (it has none);
+- pages and reads the server's and console's own tests cover and no spec opens: the Verify email
+  page, the template editor's form, unlinking or re-pointing an inbound number, one inbound
+  call's page, the stats series, the floor's alerts, a caller ID's standing, the automation checks;
 - what only time brings: a retention sweep deleting old rows, a scheduled report's own day, a
   summary retried after a vendor's rate limit, the automations' events sweep;
 - the real carriers' and vendors' own behaviour: the simulator answers as the server's test mocks
@@ -366,5 +385,5 @@ same pull request; the suite is the agreed description of how the product behave
 Regular CI never runs the browser suite. Because `apps/e2e` imports the server's carrier mock, a
 change to the server (or a package it depends on) lints the e2e package and runs its unit tests
 (`apps/e2e/test/`: the fake Firebase against `firebase-admin`'s emulator mode, the fake S3 through
-the AWS SDK, the simulated MagickVoice API through the server's fetch transport (its automations, runs and events too) and its signer through the server's `verifyWebhook`, the simulated Plivo's REST API and its callbacks through the server's V3 signature verifier, the personas and their seeded draws, the preload's redirects and refusal, the target guards), which takes
+the AWS SDK, the simulated vendors and Twilio (`vendors-and-twilio-sim.test.ts`), the two-step sign-in codes, the simulated MagickVoice API through the server's fetch transport (its automations, runs and events too) and its signer through the server's `verifyWebhook`, the simulated Plivo's REST API and its callbacks through the server's V3 signature verifier, the personas and their seeded draws, the preload's redirects and refusal, the target guards), which takes
 seconds and keeps the suite compiling (`tooling/ci-scope.test.mjs` pins this).

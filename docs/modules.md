@@ -3419,27 +3419,33 @@ Files: `edge.ts`, `env.ts`, `infra.ts`, `run.ts`, `server-preload.mjs`
 ### `apps/e2e/src/sim/`
 
 The simulator: `index.ts` (one HTTP server for every vendor and the `/_sim/*` control API),
-`voicelink.ts` (the server's VoiceLink mock driven by personas picked by the number's last two
-digits), `firebase-auth.ts` (identitytoolkit and securetoken for the browser SDK and
-firebase-admin's emulator-mode lookups), `s3.ts`, `vendors.ts` (the Mailjet mailbox, recordings,
-the OpenAI-compatible and Gemini endpoints), `audio.ts` (whether an A-law frame carries sound,
-for the carrier side and the station page alike).
+`voicelink.ts`, `plivo.ts` and `twilio.ts` (the server's carrier mocks, driven by `personas.ts`: what a
+customer does, picked by the number's last two digits), `firebase-auth.ts` (identitytoolkit and
+securetoken for the browser SDK and firebase-admin's emulator-mode lookups), `s3.ts`, `vendors.ts`
+(the Mailjet mailbox, recordings, the OpenAI-compatible and Gemini endpoints, and a vendor's faults),
+`integrations*.ts` (MagickVoice's v1 API), `audio.ts` (whether a frame carries sound, for the carrier
+side and the station page alike).
 
-Files: `audio.ts`, `firebase-auth.ts`, `index.ts`, `s3.ts`, `vendors.ts`, `voicelink.ts`
+Files: `audio.ts`, `firebase-auth.ts`, `index.ts`, `integrations-events.ts`, `integrations-messaging.ts`,
+`integrations-wire.ts`, `integrations.ts`, `personas.ts`, `plivo.ts`, `s3.ts`, `twilio.ts`, `vendors.ts`,
+`voicelink.ts`
 
-| Test file | Cases |
-|---|---|
-| `apps/e2e/test/firebase-auth.test.ts` | 2 |
-| `apps/e2e/test/s3.test.ts` | 1 |
-| `apps/e2e/test/personas-and-guards.test.ts` | 14 |
+Unit tests, in `apps/e2e/test/`: `firebase-auth.test.ts`, `integrations-events-sim.test.ts`,
+`integrations-sim.test.ts`, `personas-and-guards.test.ts`, `plivo-sim.test.ts`, `s3.test.ts`,
+`totp.test.ts`, `vendors-and-twilio-sim.test.ts`
 
 ### `apps/e2e/src/fixtures/`, `src/pages/`, `specs/`
 
 `fixtures/test.ts` (the suite's `test`: identity routing, `world`, `supervisorApi`,
-`newUserPage`, `signIn`, `scoped`, and every live call hung up after each test), `fixtures/world.ts` (a tenant per test over the super-admin
-API), `fixtures/console-api.ts` (the console API as a seeded user: a running campaign in seconds,
-`phoneWithPersona`), `fixtures/sim-client.ts` (the control API). Page helpers: `pages/station.ts`,
-`pages/campaign.ts`, `pages/super-admin.ts`. The specs and what each checks: [`e2e.md`](e2e.md) §4.
+`newUserPage`, `signIn`, `scoped`, and every live call hung up after each test), `fixtures/world.ts`
+(a tenant per test over the super-admin API), `fixtures/console-api.ts` (the console API as a seeded
+user: a running campaign in seconds, `phoneWithPersona`), `fixtures/sim-client.ts` (the control API),
+`fixtures/super-admin-session.ts` (the super-admin with the run's own sign-in), `fixtures/totp.ts`
+(its two-step codes), `fixtures/carriers.ts` (a tenant's Plivo or Twilio account, an inbound line),
+`fixtures/worked-calls.ts` (calls worked to an outcome), `fixtures/call-analysis.ts`,
+`fixtures/automations.ts`, `fixtures/predictive.ts`, `fixtures/dates.ts`. Page helpers:
+`pages/station.ts`, `pages/campaign.ts`, `pages/super-admin.ts`. The specs and what each checks:
+[`e2e.md`](e2e.md) §4.
 
 ## `apps/mobile`
 

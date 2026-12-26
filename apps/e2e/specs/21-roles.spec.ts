@@ -66,9 +66,14 @@ test('a supervisor runs campaigns but not the organisation', async ({ world, sup
 test('an organisation admin and the owner may do what a supervisor may not', async ({ world }) => {
   const admin = await ConsoleApi.as(world, await addMember(world, 'tenant_admin', 'Admin'));
   const owner = await ConsoleApi.as(world, world.owner);
+  // Each does it to an agent of their own.
   for (const [i, api] of [admin, owner].entries()) {
+    const agent = await ConsoleApi.as(world, world.agents[i]!);
     const made = await api.raw('POST', '/accounts', { name: `Branch ${i} ${world.tag}` });
     expect(made.status, made.text).toBe(201);
+    expect((await api.raw('PUT', `/accounts/${world.accountId}`, { name: `Renamed ${i}` })).status, 'rename account').toBe(200);
+    expect((await api.raw('PUT', `/users/${agent.userId}/role`, { role: 'account_admin', account_id: world.accountId })).status, 'change a role').toBe(200);
+    expect((await api.raw('DELETE', `/users/${agent.userId}/membership`)).status, 'remove a member').toBeLessThan(300);
     expect(await api.statusOf('/proxy/agency/campaigns')).toBe(200);
   }
 });

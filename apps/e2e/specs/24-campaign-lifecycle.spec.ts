@@ -65,7 +65,10 @@ test('Settings: a change is saved, the history says who made it, and bad setting
   await expect.poll(async () => (await read(supervisorApi, id)).name).toBe('After');
   await expect(page.getByRole('heading', { level: 1, name: 'After' })).toBeVisible();
   await page.goto(scoped(world, `/agency/campaigns/${id}/activity`));
-  await expect(page.getByRole('main')).toContainText(world.supervisor.name);
+  // Its own entry, with both names: the supervisor made the campaign too, which is another one.
+  const entry = page.locator('[data-testid^="activity-row-"]').filter({ hasText: 'Before' }).filter({ hasText: 'After' });
+  await expect(entry).toHaveCount(1);
+  await expect(entry).toContainText(world.supervisor.name);
 
   const refused: Array<[string, Record<string, unknown>]> = [
     ['calling_window_start', { calling_window_start: '25:00' }],
@@ -85,13 +88,16 @@ test('Settings: a change is saved, the history says who made it, and bad setting
 
 // Product bug: the campaign PATCH checks neither `name` nor `wrapup_seconds` (the create refuses a
 // blank name, and the column says "0 = no wrap-up"), so a campaign can be left with no name at all.
-test('Settings: a blank name and a negative wrap-up are refused', async ({ world, supervisorApi }) => {
-  test.fail(true, 'PATCH /campaigns/:id stores a blank name and a negative wrapup_seconds');
-  const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
-  const blank = await supervisorApi.raw('PATCH', path(id), { name: '   ' });
-  const negative = await supervisorApi.raw('PATCH', path(id), { wrapup_seconds: -4 });
-  expect([blank.status, negative.status]).toEqual([400, 400]);
-});
+for (const [what, bad] of [['a blank name', { name: '   ' }], ['a negative wrap-up', { wrapup_seconds: -4 }]] as const) {
+  test(`Settings: ${what} is refused`, async ({ world, supervisorApi }) => {
+    const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
+    const { status, text } = await supervisorApi.raw('PATCH', path(id), bad);
+    // Saved is the bug; any other answer is something else, and fails.
+    expect([200, 400], text).toContain(status);
+    test.fail(true, `PATCH /campaigns/:id stores ${what}`);
+    expect(status).toBe(400);
+  });
+}
 
 const ZONE = 'Asia/Kolkata';
 /** A running campaign open from `from` to `to` minutes from now in India: Anil there, Priya in Honolulu. */
@@ -131,7 +137,6 @@ test('calling hours: each customer is judged on their own time zone, and the sta
 // Product bug: a customer met outside the hours is put off to that window's next opening
 // (`pre-dial-gates.ts`), and changing the hours does not look at them again.
 test('calling hours: widened to now, the customers put off are rung', async ({ page, world, supervisorApi }) => {
-  test.fail(true, 'customers put off by the old calling hours stay put off when the hours are changed');
   const { id, here } = await clockCampaign(world, supervisorApi, 120, 180);
   await signIn(page, world.agents[0]);
   const station = new Station(page);
@@ -139,6 +144,7 @@ test('calling hours: widened to now, the customers put off are rung', async ({ p
   await expect(page.getByText(CALLS_START)).toBeVisible({ timeout: 20_000 });
   expect(await sim.calls(here)).toHaveLength(0);
   await supervisorApi.req('PATCH', path(id), { calling_window_start: clockIn(ZONE, -60), calling_window_end: clockIn(ZONE, 60) });
+  test.fail(true, 'customers put off by the old calling hours stay put off when the hours are changed');
   await station.expectOnCallWith('Anil Kumar', 20_000);
 });
 

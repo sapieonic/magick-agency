@@ -19,7 +19,7 @@ import { MockTwilioCarrier, TWILIO_API_BASE, type TwilioCall } from '../../../se
 import { hasSoundMulaw } from './audio.js';
 import { normaliseNumber, personaFor, planFor, type Persona } from './personas.js';
 import { recordingWav } from './vendors.js';
-import { MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
+import { problemsOf, MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
 
 /** Where `server-preload.mjs` sends Twilio's REST host on the simulator. */
 export const TWILIO_PREFIX = '/twilio';
@@ -30,16 +30,6 @@ export interface SimTwilioAccount {
   authToken: string;
   /** E.164. */
   numbers: string[];
-}
-
-/** One request a Twilio account received, for a spec to read (never the token). */
-export interface SimTwilioRequest {
-  seq: number;
-  route: string;
-  method: string;
-  status: number;
-  to?: string;
-  from?: string;
 }
 
 const uniqueIndianNumber = () => `+919${String(Math.floor(Math.random() * 1_000_000_000)).padStart(9, '0')}`;
@@ -100,16 +90,13 @@ export class TwilioSim {
     return { accountSid: account.sid, authToken: account.authToken, numbers };
   }
 
-  requests(accountSid: string): SimTwilioRequest[] {
-    return this.carrier.requests.filter((r) => r.accountSid === accountSid).map((r) => ({
-      seq: r.seq, route: r.route, method: r.method, status: r.status,
-      ...(r.route === 'create_call' ? { to: String(r.body['To']), from: String(r.body['From']) } : {}),
-    }));
-  }
-
   /** The next `times` dials on an account are answered `status` instead of placed. */
   failDials(accountSid: string, status: number, times: number): void {
     this.carrier.injectFault('create_call', { kind: 'status', status }, { times, accountSid });
+  }
+
+  clearFaults(): void {
+    this.carrier.clearFaults();
   }
 
   owns(number: string): boolean {
@@ -170,6 +157,7 @@ export class TwilioSim {
       nonSilentFramesFromServer: 0,
       framesToServer: 0,
       recordingUrl: null,
+      get problems() { return problemsOf([...call.errors, ...call.frameProblems]); },
     };
     this.calls.push(sim);
     return sim;

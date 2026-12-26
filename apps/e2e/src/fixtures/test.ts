@@ -5,8 +5,8 @@
  *  - `world`: a fresh tenant seeded for this test (`world.ts`);
  *  - `supervisorApi`: the console API as the world's supervisor (`console-api.ts`);
  *  - `newUserPage(user)`: a page in a context of its own, signed in as `user`;
- *  - after each test, every simulated customer still on a call hangs up, and a failed test prints
- *    the simulator's seed.
+ *  - after each test, every simulated customer still on a call hangs up, a test in which a carrier
+ *    met something it could not understand fails, and a failed one prints the simulator's seed.
  */
 import { test as base, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { urls } from '../env.js';
@@ -54,9 +54,13 @@ export const test = base.extend<Fixtures>({
   // Set up first, so torn down last (after the test's browser contexts close): no call a test
   // left open runs on into the next one.
   endLiveCalls: [async ({}, use, testInfo) => {
+    const startedAt = Date.now();
     await use();
     await sim.clearFaults();
     await sim.hangupAll();
+    // What a real carrier would have refused or dropped, the mocks write down: it fails the test.
+    const problems = (await sim.calls(undefined, startedAt)).flatMap((c) => c.problems.map((p) => `${c.carrier} ${c.callId}: ${p}`));
+    expect.soft(problems, 'the carriers understood everything the server sent').toEqual([]);
     // The seed `random` customers drew from, so a failure can be replayed (E2E_SIM_SEED).
     if (testInfo.status !== testInfo.expectedStatus) {
       const { seed } = await sim.health().catch(() => ({ seed: null }));

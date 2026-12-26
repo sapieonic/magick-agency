@@ -101,7 +101,7 @@ test('a summary that could not be made is tried again: one call from its page, t
   await sup.goto(scoped(world, '/agency/calls'));
   await sup.getByRole('button', { name: 'Try them again' }).click();
   const ask = sup.getByRole('dialog');
-  if (await ask.isVisible().catch(() => false)) await ask.getByRole('button', { name: /try/i }).click();
+  await ask.getByRole('button', { name: /try/i }).click();
   await expect.poll(failures, { timeout: 30_000 }).toMatch(/:0[,}]/);
   expect((await (await ConsoleApi.as(world, world.agents[0])).raw('POST', '/proxy/agency/calls/analysis-failures/retry', {})).status).toBe(403);
 });

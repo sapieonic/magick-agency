@@ -73,15 +73,15 @@ export class ConsoleApi {
     return r.status;
   }
 
-  /** Any request as this user, never throwing on a refusal: its status, its JSON (or text) and its headers. */
-  async raw(method: string, path: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown>; text: string; headers: Headers }> {
+  /** Any request as this user, never throwing on a refusal: its status, its JSON (or text) and its headers. `inAccount: false`: about the organisation, naming no account. */
+  async raw(method: string, path: string, body?: unknown, { inAccount = true } = {}): Promise<{ status: number; json: Record<string, unknown>; text: string; headers: Headers }> {
     const isForm = body instanceof FormData;
     const r = await fetch(`${urls.server}${path}`, {
       method,
       headers: {
         authorization: `Bearer ${this.token}`,
         'x-tenant-id': this.tenantId,
-        'x-account-id': this.accountId,
+        ...(inAccount ? { 'x-account-id': this.accountId } : {}),
         ...(body !== undefined && !isForm ? { 'content-type': 'application/json' } : {}),
       },
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),

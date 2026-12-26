@@ -32,8 +32,8 @@ test('storage down: the report fails in words, and running it again works', asyn
   const path = `/proxy/agency/reports/${String(made.json['id'])}`;
   const run = () => supervisorApi.req<{ status: string; error: { message: string } | null; files: unknown[] }>('GET', path);
   await expect.poll(async () => (await run()).status, { timeout: 90_000 }).toBe('failed');
-  expect((await run()).files).toEqual([]);
-  expect(await supervisorApi.statusOf(`${path}/files/xlsx`)).toBeGreaterThanOrEqual(400);
+  expect(await run()).toMatchObject({ files: [], error: { message: 'The report data could not be gathered.' } });
+  expect(await supervisorApi.raw('GET', `${path}/files/xlsx`)).toMatchObject({ status: 409, json: { code: 'report_not_ready' } });
   const page = await newUserPage(world.supervisor);
   await page.goto(scoped(world, '/agency/reports'));
   await expect(page.getByRole('region', { name: 'Report history' })).toContainText(/Failed/);
@@ -62,7 +62,7 @@ test('MagickVoice down: linking is refused without keeping the key, and a link m
   await sim.registerIntegrationKey(key, {});
   await sim.failVendor('integrations', 503, 100);
   const refused = await supervisorApi.raw('POST', path, { api_key: key });
-  expect(refused.status, refused.text).toBeGreaterThanOrEqual(400);
+  expect(refused).toMatchObject({ status: 503, json: { code: 'integration_unavailable' } });
   expect(refused.text).not.toContain(key);
   await sim.clearFaults();
   expect((await supervisorApi.raw('GET', path)).json['link'] ?? null).toBeNull();
@@ -70,7 +70,7 @@ test('MagickVoice down: linking is refused without keeping the key, and a link m
   await linkAccount(supervisorApi, {});
   const linked = (await supervisorApi.raw('GET', path)).json['link'] as { id: string };
   await sim.failVendor('integrations', 503, 100);
-  expect(await supervisorApi.statusOf(`${path}/templates`)).toBeGreaterThanOrEqual(400);
+  expect(await supervisorApi.raw('GET', `${path}/templates`)).toMatchObject({ status: 503, json: { code: 'integration_unavailable' } });
   expect((await supervisorApi.raw('GET', path)).json['link']).toMatchObject({ id: linked.id });
   await sim.clearFaults();
   expect((await supervisorApi.raw('POST', `${path}/verify`)).status).toBeLessThan(300);

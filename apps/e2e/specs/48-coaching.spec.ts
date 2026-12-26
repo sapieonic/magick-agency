@@ -10,12 +10,13 @@ import { ConsoleApi, phoneWithPersona } from '../src/fixtures/console-api.js';
 import { ZONE, day } from '../src/fixtures/dates.js';
 import { sim } from '../src/fixtures/sim-client.js';
 import { workCalls } from '../src/fixtures/worked-calls.js';
-import { setFlag } from '../src/fixtures/world.js';
+import { seedWorld, setFlag } from '../src/fixtures/world.js';
 
 const OUTCOMES = [{ code: 'interested', label: 'Interested', is_success: true }, { code: 'refused', label: 'Not interested' }];
 /**
  * The day's readings open at 8 AM India time and spread to 9 PM (TS25), whatever the campaign's
- * hours: a call before then is recorded as over the limit, never read. The spec says which it is.
+ * hours: a call before then is recorded as over the limit, never read. The spec checks which it is, but for
+ * a run in which 8 AM or midnight passes between its start and the reading.
  */
 const readingsOpen = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: ZONE, hour: 'numeric', hour12: false }).format(new Date())) % 24 >= 8;
 const SUCCESS = { kind: 'builtin', key: 'success_rate' };
@@ -25,8 +26,7 @@ test('a call of 30 seconds is read for talking style, shown on its page and in C
   await setFlag(world, 'agency_talking_style_enabled', true);
   // So that the first minutes of the day already have room for a call.
   await setFlag(world, 'agency_talking_style_daily_cap', 2000);
-  const open = readingsOpen();
-  test.info().annotations.push({ type: 'readings', description: open ? 'open: the call is read' : 'before 8 AM India time: the call is over the limit' });
+  const openAtStart = readingsOpen();
   await sim.scriptAnalysis({ style: { greeted: { answer: true, turn_index: 0 }, empathy_shown: { answer: false, turn_index: null } } });
   const campaign = await supervisorApi.createCampaign(world, {
     name: 'Coached campaign', outcomes: OUTCOMES, fields: await analysisOn(world, supervisorApi),
@@ -42,7 +42,10 @@ test('a call of 30 seconds is read for talking style, shown on its page and in C
   const attempts = async () => (await supervisorApi.req<{ rows: Array<{ id: string; agent_user_id: string; webrtc_call_id: string }> }>('GET', `/proxy/agency/campaigns/${campaign.id}/attempts`)).rows;
   const long = (await attempts()).find((r) => r.agent_user_id === asha!.userId)!;
   const style = () => supervisorApi.raw('GET', `/proxy/agency/coaching/calls/${long.webrtc_call_id}`);
-  await expect.poll(async () => (await style()).text, { timeout: 60_000 }).toContain(`"status":"${open ? 'scored' : 'capped'}"`);
+  await expect.poll(async () => (await style()).text, { timeout: 60_000 }).toMatch(/"status":"(scored|capped)"/);
+  const open = (await style()).text.includes('"status":"scored"');
+  if (readingsOpen() === openAtStart) expect(open, 'read from 8 AM India time, over the limit before').toBe(openAtStart);
+  test.info().annotations.push({ type: 'readings', description: open ? 'open: the call is read' : 'before 8 AM India time: the call is over the limit' });
 
   const sup = await newUserPage(world.supervisor);
   await sup.goto(scoped(world, `/agency/campaigns/${campaign.id}/attempts/${long.id}`));
@@ -105,7 +108,12 @@ test('Coaching says analysis is off, and refuses a campaign of another account',
   await setFlag(world, 'agency_call_analysis', false);
   const campaign = await supervisorApi.createCampaign(world, { name: 'Not analysed', contacts: [{ name: 'A', phone: phoneWithPersona('01') }], start: false });
   const options = (id: string) => supervisorApi.raw('GET', `/proxy/agency/coaching/options?campaign_id=${id}&from=${day(-1)}&to=${day()}&timezone=${ZONE}`);
-  expect(await options('00000000-0000-4000-8000-000000000000')).toMatchObject({ status: 404, json: { code: 'coaching_campaign_not_found' } });
+  const other = await seedWorld('Another organisation');
+  const theirs = await (await ConsoleApi.as(other, other.supervisor)).createCampaign(other, { name: 'Theirs', contacts: [{ name: 'B', phone: phoneWithPersona('01') }], start: false });
+  expect((await options(campaign.id)).status).toBe(200);
+  for (const id of [theirs.id, '00000000-0000-4000-8000-000000000000']) {
+    expect(await options(id)).toMatchObject({ status: 404, json: { code: 'coaching_campaign_not_found' } });
+  }
   const [a, b] = await Promise.all(world.agents.map((x) => ConsoleApi.as(world, x)));
   const off = await supervisorApi.raw('POST', '/proxy/agency/coaching/query', {
     campaign_id: campaign.id, agent_ids: [a!.userId, b!.userId], result: SUCCESS, from: day(-1), to: day(), timezone: ZONE,

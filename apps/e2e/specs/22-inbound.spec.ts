@@ -97,7 +97,7 @@ test('nobody at work: the caller is told, and the call is followed up', async ({
   await expect(page.getByTestId('missed-claimed-note')).toContainText('You claimed the call');
   // Claimed: a second agent is refused it.
   const ravi = await ConsoleApi.as(world, world.agents[1]);
-  expect((await ravi.raw('POST', `/proxy/agency/inbound/missed/${missed.id}/claim`, {})).status).toBeGreaterThanOrEqual(400);
+  expect(await ravi.raw('POST', `/proxy/agency/inbound/missed/${missed.id}/claim`, {})).toMatchObject({ status: 409, json: { code: 'inbound_missed_call_claimed' } });
   await page.getByTestId('missed-view-mine').click();
   await row.getByTestId('missed-mark-handled').click();
   await expect(row).toHaveCount(0);
@@ -149,13 +149,17 @@ test('out of hours: told we are closed even with an agent free, and a voicemail 
   const phone = phoneWithPersona('01');
   // Open on no day at all.
   const line = await openInbound(supervisorApi, await seedCarrier(world, 'plivo'), { weekly_hours: [], after_hours_action: 'voicemail' });
-  await supervisorApi.createCampaign(world, { name: 'Closed', contacts: [{ name: 'Rohan Das', phone: phoneWithPersona('09') }], agents: [world.agents[0]] });
+  // Not started, so no customer of its own holds the agent: she waits, free.
+  await supervisorApi.createCampaign(world, { name: 'Closed', contacts: [{ name: 'Rohan Das', phone: phoneWithPersona('01') }], agents: [world.agents[0]], start: false });
   await signIn(page, world.agents[0]);
   await new Station(page).startWork();
+  await expect(page.getByTestId('take-break')).toBeVisible();
   await supervisorApi.req('POST', '/dnc', { phone_numbers: [`+91${phone}`], account_id: world.accountId, reason: 'Asked by phone' });
   await sim.ringInbound(`+91${phone}`, line.number, { talkMs: 25_000 });
   const missed = await missedFrom(supervisorApi, phone);
   expect(missed).toMatchObject({ reason: 'closed', has_voicemail: true, caller_dnc: true });
+  // The greeting reached the caller's ear.
+  expect((await sim.calls(phone))[0]!.nonSilentFramesFromServer).toBeGreaterThan(10);
   await expect(page.getByTestId('station-inbound')).toHaveCount(0);
   const mail = await supervisorApi.raw('GET', `/proxy/agency/inbound/missed/${missed.id}/voicemail`);
   expect(mail.status).toBe(200);
@@ -163,19 +167,24 @@ test('out of hours: told we are closed even with an agent free, and a voicemail 
   expect(mail.text.length).toBeGreaterThan(1000);
 });
 
-test('a forged ring changes nothing', async ({ world, supervisorApi }) => {
+test('a forged ring changes nothing, with the wrong token or the right one and a wrong signature', async ({ world, supervisorApi }) => {
   const carrier = await seedCarrier(world, 'plivo');
   const line = await openInbound(supervisorApi, carrier);
 
   const phone = phoneWithPersona('01');
-  const forged = await fetch(`${urls.server}/api/v1/webhooks/plivo/inbound-answer/${carrier.credentialId}?token=made-up`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-plivo-signature-v3': 'bWFkZS11cA==', 'x-plivo-signature-v3-nonce': 'made-up' },
-    body: new URLSearchParams({ From: `91${phone}`, To: line.number.slice(1), CallUUID: 'e2e-forged', Direction: 'inbound', CallStatus: 'ringing' }),
-  });
-  const answer = await forged.text();
-  expect(answer).toContain('<Hangup');
-  expect(answer).not.toContain('<Stream');
+  // The address the carrier itself rings: its token is right, so only the signature gives a forgery away.
+  const real = new URL(await sim.plivoAnswerUrl(line.number));
+  expect(real.searchParams.get('token')).toBeTruthy();
+  for (const search of [real.search, '?token=made-up']) {
+    const forged = await fetch(`${urls.server}${real.pathname}${search}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-plivo-signature-v3': 'bWFkZS11cA==', 'x-plivo-signature-v3-nonce': 'made-up' },
+      body: new URLSearchParams({ From: `91${phone}`, To: line.number.slice(1), CallUUID: 'e2e-forged', Direction: 'inbound', CallStatus: 'ringing' }),
+    });
+    const answer = await forged.text();
+    expect(answer).toContain('<Hangup');
+    expect(answer).not.toMatch(/<Stream|<Speak/);
+  }
   expect((await supervisorApi.req<{ rows: unknown[] }>('GET', '/proxy/agency/inbound/missed?status=open')).rows).toEqual([]);
 });
 
@@ -195,7 +204,16 @@ test('Settings › Inbound: a route is made, warns while it is never open, and t
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await page.getByLabel('Name', { exact: false }).first().fill('Evening line');
   await page.getByRole('button', { name: /^(Save|Create)/ }).click();
+  await page.waitForURL(/\/settings\/inbound\/[0-9a-f-]{36}$/);
   await page.goto(scoped(world, '/settings/inbound'));
   await expect(page.getByText('Evening line')).toBeVisible();
   await expect(page.getByText('Main line')).toBeVisible();
+
+  const warning = page.getByText(/Closed at all times/);
+  await page.goto(scoped(world, `/settings/inbound/${line.routeId}`));
+  await expect(page.getByLabel('Name', { exact: false }).first()).toHaveValue('Main line');
+  await expect(warning).toHaveCount(0);
+  await supervisorApi.req('PATCH', `/proxy/agency/inbound/routes/${line.routeId}`, { weekly_hours: [] });
+  await page.reload();
+  await expect(warning.first()).toBeVisible();
 });

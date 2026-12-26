@@ -29,7 +29,7 @@ for (const provider of ['plivo', 'twilio'] as const) {
 }
 
 for (const provider of ['voicelink', 'plivo', 'twilio'] as const) {
-  test(`${provider} refuses the dials: they are logged as failed, never reach the agent, and calls go on once it recovers`, async ({ page, world, supervisorApi }) => {
+  test(`${provider} refuses the dials: they are logged as failed, are not put through to the agent, and calls go on once it recovers`, async ({ page, world, supervisorApi }) => {
     const carrier = provider === 'voicelink' ? null : await seedCarrier(world, provider);
     const contacts = ['Anil Kumar', 'Bela Bose'].map((name) => ({ name, phone: phoneWithPersona('01') }));
     const { id } = await supervisorApi.createCampaign(world, {
@@ -40,10 +40,14 @@ for (const provider of ['voicelink', 'plivo', 'twilio'] as const) {
     await signIn(page, world.agents[0]);
     const station = new Station(page);
     await station.startWork();
-    await station.expectOnCallWith('', 60_000);
-    const { rows } = await supervisorApi.req<{ rows: Array<{ outcome: string | null; agent_name: string | null }> }>('GET', `/proxy/agency/campaigns/${id}/attempts?limit=20`);
-    expect(rows.map((r) => r.outcome)).toContain('failed');
-    expect((await Promise.all(contacts.map((c) => sim.calls(c.phone)))).flat()).toHaveLength(1);
+    await expect(page.getByText('On call', { exact: true })).toBeVisible({ timeout: 60_000 });
+    // The one call the carrier placed is the one the agent is on; the refused dial is the other customer's.
+    const placed = (await Promise.all(contacts.map((c) => sim.calls(c.phone)))).flat();
+    expect(placed).toHaveLength(1);
+    const [on, refused] = placed[0]!.number === contacts[0]!.phone ? contacts : [...contacts].reverse();
+    await station.expectOnCallWith(on!.name);
+    const { rows } = await supervisorApi.req<{ rows: Array<{ outcome: string | null; phone_e164: string }> }>('GET', `/proxy/agency/campaigns/${id}/attempts?limit=20`);
+    expect(rows.filter((r) => r.outcome === 'failed').map((r) => r.phone_e164)).toEqual([`+91${refused!.phone}`]);
     await station.endCall();
     await station.expectWrapUp();
     await station.fileOutcome('Voicemail', 'break');

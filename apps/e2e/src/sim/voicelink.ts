@@ -43,6 +43,11 @@ export interface SimCall {
   recordingUrl: string | null;
   /** The words the carrier itself spoke, on a call answered with no audio stream (Plivo's `<Speak>`, Twilio's `<Say>`). */
   spoken?: string;
+  /**
+   * What the carrier could not make sense of: a callback it could not post, a frame it would refuse.
+   * Any fails the test ({@link problemsOf}).
+   */
+  readonly problems: string[];
 }
 
 /** The text of an answer XML's `<Speak>` or `<Say>`; undefined when it speaks none. */
@@ -50,9 +55,17 @@ export function spokenWords(xml: string | null): string | undefined {
   return /<(?:Speak|Say)\b[^>]*>([^<]*)</.exec(xml ?? '')?.[1]?.trim() || undefined;
 }
 
+/** A mock call's errors but for the one every hangup may cause: the customer still talking as the server closes the stream. */
+export const problemsOf = (errors: readonly string[]): string[] => errors.filter((e) => !e.includes('send on a socket that is not open'));
+
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const nowIso = () => new Date().toISOString();
-/** From a call's end to its recording being ready at the simulated carrier. */
+/**
+ * From a call's end to its recording's URL. Posted together, the two callbacks now and then meet a
+ * product bug (docs/e2e.md §4): the call's analysis job is written as "awaiting recording" just
+ * after the URL was saved, and nobody wakes it. It is a race, so no spec can expect it; this gap
+ * keeps the suite clear of it.
+ */
 const RECORDING_READY_MS = 300;
 
 /**
@@ -219,6 +232,7 @@ export class VoicelinkSim {
       nonSilentFramesFromServer: 0,
       framesToServer: 0,
       recordingUrl: null,
+      get problems() { return problemsOf(call.errors); },
     };
     this.calls.push(sim);
     const end = () => { sim.state = 'ended'; sim.endedAt = Date.now(); };
@@ -309,7 +323,6 @@ export class VoicelinkSim {
       name: 'end',
       steps: [
         { do: 'webhook', spec: { event: 'call.ended', call: { status: 'ended', hangupCause: '16', sipStatus: '200', answeredAt, endedAt: nowIso(), durationSec } } },
-        // The recording is ready a moment after the call has ended, as at a real carrier.
         { do: 'wait', ms: RECORDING_READY_MS },
         {
           do: 'webhook',

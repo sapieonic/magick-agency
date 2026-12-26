@@ -1,6 +1,6 @@
 /**
  * The security controls a person meets (docs/security.md): signing out everywhere, a sign-in too
- * old, the super-admin's two-step codes and lockout, who may play a recording, how large an upload
+ * old, the super-admin's two-step codes and lockout, how large an upload
  * may be, and the Data tab's retention period and erasure. (The web security headers are set by the
  * production nginx, which this stack does not run.)
  */
@@ -8,6 +8,7 @@ import { test, expect, scoped, signIn } from '../src/fixtures/test.js';
 import { ConsoleApi, phoneWithPersona } from '../src/fixtures/console-api.js';
 import { sim } from '../src/fixtures/sim-client.js';
 import { openSuperAdmin, superAdminLoginStep, superAdminRaw } from '../src/fixtures/super-admin-session.js';
+import { totpCode } from '../src/fixtures/totp.js';
 import { SuperAdminApi, addMember, seedWorld, type World, type WorldUser } from '../src/fixtures/world.js';
 import { recordingWav } from '../src/sim/vendors.js';
 import { SUPER_ADMIN, urls } from '../src/env.js';
@@ -68,9 +69,17 @@ test('the super-admin sign-in says the same for a wrong password, no such person
   expect(wrong.status).toBe(401);
   expect(nobody).toEqual(wrong);
 
-  const first = await superAdminLoginStep('/login', { email: SUPER_ADMIN.email, password: SUPER_ADMIN.password });
+  // An admin of their own with two-step sign-in on: wrong codes count towards a lockout too.
+  const enrolled = { email: `coded.${world.tag}@e2e.test`, password };
+  expect((await superAdminRaw('POST', '/admins', { ...enrolled, name: 'Coded' })).status).toBe(201);
+  const { json: setUp } = await superAdminLoginStep('/login', enrolled);
+  const { json: key } = await superAdminLoginStep('/login/mfa/enrol', { challenge_token: setUp['challenge_token'] });
+  const confirmed = await superAdminLoginStep('/login/mfa/enrol/confirm', { challenge_token: setUp['challenge_token'], code: totpCode(key['secret'] as string) });
+  expect(confirmed.status, confirmed.text).toBe(200);
+
+  const first = await superAdminLoginStep('/login', enrolled);
   expect(first.json['token'], 'the password alone is no session').toBeUndefined();
-  expect((await superAdminLoginStep('/login/mfa/verify', { challenge_token: first.json['challenge_token'], code: '000000' })).status).toBe(401);
+  expect(await superAdminLoginStep('/login/mfa/verify', { challenge_token: first.json['challenge_token'], code: '000000' })).toEqual(wrong);
   expect((await superAdminRaw('GET', '/tenants', undefined, first.json['challenge_token'] as string)).status, 'a challenge is no session').toBe(401);
   expect((await superAdminLoginStep('/login/mfa/verify', { challenge_token: 'made-up', code: '123456' })).status).toBe(401);
 
@@ -96,11 +105,15 @@ test('a sound file over the size limit, and one that is no sound, are refused', 
     return supervisorApi.raw('POST', path, form);
   };
   const big = Buffer.concat([recordingWav(1), Buffer.alloc(30 * 1024 * 1024)]);
-  expect((await upload('/proxy/agency/abandon-clips', 'long.wav', 'audio/wav', big)).status).toBe(413);
+  expect(await upload('/proxy/agency/abandon-clips', 'long.wav', 'audio/wav', big)).toMatchObject({ status: 413, json: { upload_reason: 'too_large' } });
   const sound = await upload('/proxy/agency/abandon-clips', 'words.wav', 'audio/wav', Buffer.from('these are words, not sound'));
-  expect(sound.status).toBeGreaterThanOrEqual(400);
-  expect(sound.status).toBeLessThan(500);
-  expect((await supervisorApi.raw('GET', '/proxy/agency/abandon-clips')).text).not.toContain('Too much');
+  expect(sound).toMatchObject({ status: 400, json: { code: 'inbound_clip_invalid', upload_reason: 'undecodable' } });
+  const clips = async () => (await supervisorApi.req<{ clips: unknown[] }>('GET', '/proxy/agency/abandon-clips')).clips;
+  expect(await clips()).toHaveLength(0);
+  // The same upload with real sound is kept.
+  const good = await upload('/proxy/agency/abandon-clips', 'short.wav', 'audio/wav', recordingWav(2));
+  expect(good.status, good.text).toBe(201);
+  expect(await clips()).toHaveLength(1);
 });
 
 test("the retention period is the organisation's own within the limits, and is given back", async ({ page, world }) => {

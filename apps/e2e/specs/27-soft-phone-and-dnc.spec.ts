@@ -49,7 +49,7 @@ test('a listed number: the agent is refused, the supervisor may call with a note
   await dial(sup, phone);
   await sup.getByTestId('override-note').fill('A sixth time in one day');
   await sup.getByTestId('override-confirm').click();
-  await expect(sup.getByTestId('override-error').or(sup.getByTestId('dial-error'))).toBeVisible();
+  await expect(sup.getByTestId('override-error').or(sup.getByTestId('dial-error'))).toContainText('You have called 5 numbers on the do-not-call list in the last 24 hours');
   expect(await sim.calls(phone)).toHaveLength(5);
 });
 
@@ -109,6 +109,11 @@ test('Do Not Call scopes: a campaign’s entry blocks that campaign alone; remov
   const suppressed = async (id: string) => (await supervisorApi.req<{ rows: Array<{ phone_e164: string; suppressed_reason: string | null }> }>('GET', `/proxy/agency/campaigns/${id}/contacts?limit=10`))
     .rows.filter((r) => r.suppressed_reason).map((r) => r.phone_e164).sort();
   await expect.poll(() => suppressed(a.id), { timeout: 30_000 }).toEqual([`+91${one}`, `+91${all}`].sort());
+  // The second campaign rang the first one's number, and stops at the account's when it comes to it.
+  await station.endCall();
+  await station.expectWrapUp();
+  await station.fileOutcome('Voicemail');
+  await expect.poll(() => suppressed(b.id), { timeout: 30_000 }).toEqual([`+91${all}`]);
   expect((await sim.calls(one)).length).toBe(1);
   expect(await sim.calls(all)).toHaveLength(0);
 
@@ -120,9 +125,6 @@ test('Do Not Call scopes: a campaign’s entry blocks that campaign alone; remov
   await sup.getByRole('button', { name: `Remove +91${all}` }).click();
   await sup.getByRole('dialog').getByRole('button', { name: /remove/i }).click();
   await expect(sup.getByRole('row').filter({ hasText: `+91${all}` })).toHaveCount(0);
-  await station.endCall();
-  await station.expectWrapUp();
-  await station.fileOutcome('Voicemail', 'break');
   await openSoftPhone(sup, world);
   await dial(sup, all);
   await expect.poll(async () => (await sim.calls(all)).length, { timeout: 30_000 }).toBe(1);

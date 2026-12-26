@@ -41,7 +41,7 @@ import { MockPlivoCarrier, type PlivoCall } from '../../../server/test/mocks/pli
 import { PLIVO_API_BASE } from '../../../server/src/telephony/credentials/credential-specs.js';
 import { hasSoundMulaw } from './audio.js';
 import { normaliseNumber, personaFor, planFor, type Persona } from './personas.js';
-import { MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
+import { problemsOf, MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
 
 /** Where `server-preload.mjs` sends Plivo's REST host on the simulator. */
 export const PLIVO_PREFIX = '/plivo';
@@ -185,9 +185,15 @@ export class PlivoSim {
     carrier.injectFault('create_call', { kind: 'status', status }, times);
   }
 
-  /** Whether `number` (E.164) is on one of the accounts. */
-  owns(number: string): boolean {
-    return this.carrierOf(number) !== undefined;
+  clearFaults(): void {
+    for (const carrier of this.accounts.values()) carrier.clearFaults();
+  }
+
+  /** The URL Plivo rings for a call to `number`: its Application's, token included. */
+  answerUrl(number: string): string | null {
+    const carrier = this.carrierOf(number);
+    const appId = carrier?.numbers.find((n) => n.number === number.replace(/\D/g, ''))?.app_id;
+    return (appId && carrier?.applications.get(appId)?.answer_url) || null;
   }
 
   private carrierOf(number: string): MockPlivoCarrier | undefined {
@@ -227,13 +233,13 @@ export class PlivoSim {
       nonSilentFramesFromServer: 0,
       framesToServer: 0,
       recordingUrl: null,
+      get problems() { return problemsOf(call.errors); },
     };
     this.calls.push(sim);
     void (async () => {
       const answered = Date.now() + 15_000;
-      while (!call.answered && !call.ended && Date.now() < answered) await sleep(25);
-      // Let the answer step finish reading the XML.
-      await sleep(50);
+      // `answered` is set before the server has replied: what it said is in when the XML is.
+      while (call.answerXml === null && !call.ended && Date.now() < answered) await sleep(25);
       if (!call.streamUrl) {
         // Spoken words or a plain hangup: nothing to stream, the carrier ends the call.
         sim.spoken = spokenWords(call.answerXml);
@@ -268,6 +274,7 @@ export class PlivoSim {
       nonSilentFramesFromServer: 0,
       framesToServer: 0,
       recordingUrl: null,
+      get problems() { return problemsOf(call.errors); },
     };
     this.calls.push(sim);
     const end = () => { sim.state = 'ended'; sim.endedAt = Date.now(); };

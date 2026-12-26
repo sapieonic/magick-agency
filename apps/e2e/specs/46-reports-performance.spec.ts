@@ -14,7 +14,7 @@ const OUTCOMES = [
   { code: 'refused', label: 'Not interested' },
   { code: 'voicemail', label: 'Voicemail', retry: { delay_minutes: 240, max_attempts: 2 } },
 ];
-const people = (n: number, suffix: '01' | '03' = '01') => Array.from({ length: n }, (_, i) => ({ name: `Customer ${i}`, phone: phoneWithPersona(suffix) }));
+const people = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Customer ${i}`, phone: phoneWithPersona('01') }));
 
 /** Asha takes two calls (Interested, Not interested), Ravi one (Interested). */
 async function workedCampaign(world: World, api: ConsoleApi, asha: Page, newUserPage: (user: WorldUser) => Promise<Page>): Promise<{ id: string }> {
@@ -85,6 +85,7 @@ test('Team performance, Compare agents, Analytics and Insights all say what the 
     await insights.getByRole('button', { name: 'Yesterday' }).click();
     await expect(insights.getByRole('link', { name: '3 dials', exact: true })).toHaveCount(0);
     await insights.getByRole('button', { name: 'Lifetime' }).click();
+    await expect(insights.getByRole('link', { name: '3 dials', exact: true })).toBeVisible();
   });
 });
 

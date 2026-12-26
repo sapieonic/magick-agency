@@ -26,9 +26,13 @@ test('each supervisor feature: on, its entry shows; off, the entry is gone, the 
   ] as const;
   for (const f of features) await setFlag(world, f.flag, true);
   const page = await newUserPage(world.supervisor);
-  const entry = async (f: (typeof features)[number]) => {
-    if (!page.url().endsWith(f.at)) await page.goto(scoped(world, f.at));
-    await expect(links(page).first()).toBeVisible();
+  const entry = async (f: (typeof features)[number], settleMs = 0) => {
+    if (!page.url().endsWith(f.at)) {
+      await page.goto(scoped(world, f.at));
+      await expect(links(page).first()).toBeVisible();
+      // Entries come once the flags are read: time for one that should not to show itself.
+      await page.waitForTimeout(settleMs);
+    }
     return links(page).filter({ hasText: new RegExp(`^${f.link}$`) });
   };
   for (const f of features) {
@@ -46,7 +50,7 @@ test('each supervisor feature: on, its entry shows; off, the entry is gone, the 
     }
   }
   await page.goto('about:blank');
-  for (const f of features) await expect(await entry(f), `${f.flag} off`).toHaveCount(0);
+  for (const f of features) await expect(await entry(f, 1_500), `${f.flag} off`).toHaveCount(0);
   // What is not behind them stays.
   await expect(links(page).filter({ hasText: /^Campaigns$/ }).first()).toBeVisible();
 });
@@ -56,6 +60,7 @@ test('live listening off: no live calls list, no listening; automations off: Mag
   await setFlag(world, 'agency_live_listen_enabled', false);
   await setFlag(world, 'agency_automations_enabled', false);
   await expect.poll(async () => supervisorApi.raw('GET', '/proxy/agency/live-calls')).toMatchObject({ status: 403, json: { code: 'feature_disabled' } });
+  expect(await supervisorApi.raw('POST', '/proxy/agency/live-calls/00000000-0000-4000-8000-000000000000/listen', {})).toMatchObject({ status: 403, json: { code: 'feature_disabled' } });
   await expect.poll(async () => supervisorApi.raw('POST', '/proxy/agency/integrations/magickvoice', { api_key: `mvk_live_${'0'.repeat(40)}` }))
     .toMatchObject({ status: 403, json: { code: 'feature_disabled' } });
   // The page may still say whether a link is there.
@@ -68,13 +73,14 @@ test('the dialler off: nobody works, no campaign is read or started, and both ar
   await setFlag(world, 'agency_dialer_enabled', false);
   const refused = { status: 403, json: { code: 'feature_disabled' } };
   await expect.poll(async () => supervisorApi.raw('GET', '/proxy/agency/home')).toMatchObject(refused);
-  expect((await supervisorApi.raw('POST', `/proxy/agency/campaigns/${campaign.id}/start`)).status).toBe(403);
+  for (const path of ['/proxy/agency/campaigns', `/proxy/agency/campaigns/${campaign.id}`]) expect(await supervisorApi.raw('GET', path), path).toMatchObject(refused);
+  expect(await supervisorApi.raw('POST', `/proxy/agency/campaigns/${campaign.id}/start`)).toMatchObject(refused);
   expect(await supervisorApi.raw('POST', '/proxy/agency/customers/search', { by: 'phone', value: '9000000001' })).toMatchObject(refused);
   expect((await agent.raw('POST', '/proxy/agency/customers/search', { by: 'phone', value: '9000000001' }))).toMatchObject(refused);
   for (const [user, path] of [[world.supervisor, '/agency/campaigns'], [world.agents[0], '/station']] as const) {
     const page = await newUserPage(user);
     await page.goto(scoped(world, path));
-    await expect(page.getByText(/not available|isn.t (part|available|turned on)|not (enabled|turned on)/i).first(), path).toBeVisible();
+    await expect(page.getByText(UNAVAILABLE).first(), path).toBeVisible();
     await expect(page.getByRole('button', { name: /^Start work/ })).toHaveCount(0);
   }
   await setFlag(world, 'agency_dialer_enabled', true);

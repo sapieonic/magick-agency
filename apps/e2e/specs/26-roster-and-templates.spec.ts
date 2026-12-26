@@ -118,7 +118,7 @@ test('templates: a new campaign starts from the account’s default, and changin
   await expect.poll(async () => (await create('No default now')).calling_days).toEqual([1, 2, 3, 4, 5]);
   await page.getByRole('button', { name: 'Archive Collections' }).click();
   const ask = page.getByRole('dialog');
-  if (await ask.isVisible().catch(() => false)) await ask.getByRole('button', { name: /^Archive/ }).click();
+  await ask.getByRole('button', { name: /^Archive/ }).click();
   await expect(list.getByText('Collections')).toHaveCount(0);
   await page.getByRole('button', { name: 'Archived', exact: true }).click();
   await expect(page.getByRole('main')).toContainText('Collections');

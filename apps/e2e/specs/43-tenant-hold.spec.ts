@@ -7,6 +7,7 @@ import { test, expect, scoped, signIn } from '../src/fixtures/test.js';
 import { ConsoleApi, phoneWithPersona } from '../src/fixtures/console-api.js';
 import { openSuperAdmin, superAdminRaw } from '../src/fixtures/super-admin-session.js';
 import { seedWorld } from '../src/fixtures/world.js';
+import { ZONE, day } from '../src/fixtures/dates.js';
 import { sim } from '../src/fixtures/sim-client.js';
 import { Station } from '../src/pages/station.js';
 
@@ -36,7 +37,7 @@ test('a hold pauses the campaigns, tells supervisors and agents, and is lifted',
   await expect(sup.locator('body')).not.toContainText('Called twice');
   await expect(sup.getByRole('link', { name: 'Held campaign' }).first()).toBeVisible();
 
-  // Agents hear the standard words, not the reason, and are not given work.
+  // Agents hear the standard words, not the reason.
   const agent = await newUserPage(world.agents[0]);
   await expect(agent.getByTestId('tenant-access-banner').first()).toContainText('Your organisation’s account is on hold. Please speak to your supervisor.');
   await expect(agent.locator('body')).not.toContainText('March invoice');
@@ -53,7 +54,7 @@ test('a hold pauses the campaigns, tells supervisors and agents, and is lifted',
   await expect(sup.getByTestId('tenant-access-banner')).toHaveCount(0);
 });
 
-test('on hold, every change is refused 423 while reading, exporting and pausing still work', async ({ world, supervisorApi }) => {
+test('on hold, every change is refused 423 while reading, exporting and stopping still work', async ({ world, supervisorApi }) => {
   const phone = phoneWithPersona('01');
   const campaign = await supervisorApi.createCampaign(world, { name: 'Read only now', contacts: [{ name: 'Anil Kumar', phone }] });
   const other = await seedWorld('Not on hold');
@@ -86,6 +87,12 @@ test('on hold, every change is refused 423 while reading, exporting and pausing 
   expect(search.status, search.text).toBe(200);
   // A customer's wish to be forgotten is met whatever the account owes.
   expect((await supervisorApi.raw('POST', '/proxy/agency/customers/erase', { search_id: search.json['search_id'], add_to_dnc: true })).status).toBe(200);
+  const report = await supervisorApi.raw('POST', '/proxy/agency/reports', {
+    kind: 'account', subject_id: world.accountId, from: day(-6), to: day(), timezone: ZONE, formats: ['xlsx'],
+  });
+  expect(report.status, report.text).toBe(202);
+  // The hold paused it already, so Pause is answered by the campaign's own rule, not by the hold.
+  expect((await supervisorApi.raw('POST', `/proxy/agency/campaigns/${id}/pause`)).json).toMatchObject({ code: 'invalid_campaign_transition' });
   expect((await supervisorApi.raw('POST', `/proxy/agency/campaigns/${id}/stop`)).status).toBeLessThan(300);
 
   // The next organisation is untouched.
@@ -110,6 +117,9 @@ test('a call in progress is finished and filed after the hold, and no other foll
   await station.endCall();
   await station.expectWrapUp();
   await station.fileOutcome('Voicemail', 'next');
+  expect((await supervisorApi.req<{ status: string }>('GET', `/proxy/agency/campaigns/${campaign.id}`)).status).toBe('paused');
+  // Long enough for several pacing rounds: the second customer would have been rung by now.
+  await page.waitForTimeout(5_000);
   const calls = [...await sim.calls(first), ...await sim.calls(second)];
   expect(calls).toHaveLength(1);
   const { rows } = await supervisorApi.req<{ rows: Array<{ last_disposition: string | null }> }>('GET', `/proxy/agency/campaigns/${campaign.id}/contacts`);
