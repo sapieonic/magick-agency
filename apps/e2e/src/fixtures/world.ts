@@ -149,6 +149,13 @@ export class SuperAdminApi {
     this.token = cachedToken;
   }
 
+  /** The run's session token, fresh: for a page already signed in, or a request whose refusal a spec reads. */
+  async session(): Promise<string> {
+    if (!this.token) await this.login();
+    cachedToken = this.token = await freshToken(this.token!);
+    return this.token;
+  }
+
   async req<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.token) await this.login();
     cachedToken = this.token = await freshToken(this.token!);
@@ -176,6 +183,23 @@ const password = () => `Zx-${randomBytes(6).toString('hex')}-Qv9`;
 /** A unique Indian mobile number in E.164 (+91 9xxxxxxxxx). */
 export function uniqueE164(): string {
   return `+919${String(Math.floor(Math.random() * 1_000_000_000)).padStart(9, '0')}`;
+}
+
+/** One more member with `role`, registered for sign-in: a tenant admin organisation-wide, any other in the world's account. */
+export async function addMember(world: World, role: 'tenant_admin' | 'account_admin' | 'operator' | 'viewer' | 'agent', name: string): Promise<WorldUser> {
+  const user: WorldUser = { email: `${role}.${randomBytes(3).toString('hex')}@e2e.test`, password: password(), name: `${name} ${world.tag}`, role };
+  await new SuperAdminApi().req('POST', `/tenants/${world.tenantId}/users`, {
+    email: user.email, role, name: user.name, ...(role === 'tenant_admin' ? {} : { account_id: world.accountId }),
+  });
+  await sim.registerUser(user.email, user.password, user.name);
+  return user;
+}
+
+/** A flag set for the world's tenant (the super-admin's Feature Flags), with the reason some flags need. */
+export async function setFlag(world: World, flag: string, value: boolean | number): Promise<void> {
+  await new SuperAdminApi().req('PUT', `/feature-flags/${flag}/overrides`, {
+    scope_type: 'tenant', tenant_id: world.tenantId, value, reason: 'E2E',
+  });
 }
 
 export async function seedWorld(label = 'World'): Promise<World> {

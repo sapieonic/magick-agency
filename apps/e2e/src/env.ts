@@ -7,7 +7,7 @@
  * its database).
  *
  * Every vendor the server talks to is pointed at the simulator (`src/sim`) here, by the
- * server's own settings; the three hosts that are fixed in the server's code (Plivo, Mailjet,
+ * server's own settings; the hosts that are fixed in the server's code (Plivo, Twilio, Mailjet,
  * recordings) are redirected by `server-preload.mjs`. Nothing in the server is changed.
  */
 import { dirname, join } from 'node:path';
@@ -116,6 +116,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
   const sim = urls.sim;
   return {
     NODE_ENV: 'development',
+    // The report renderer's templates are JSX outside the server's own tsconfig (see the file).
+    TSX_TSCONFIG_PATH: join(E2E_ROOT, 'tsconfig.stack.json'),
     PORT: String(ports.server),
     HOST: '127.0.0.1',
     LOG_LEVEL: process.env['E2E_SERVER_LOG_LEVEL'] ?? 'info',
@@ -159,6 +161,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // A predictive campaign rings a batch at once (ratio × free agents): Plivo's default of 2 new
     // calls a second per account would hold part of a batch back a second or two.
     PLIVO_CALLS_PER_SECOND: '20',
+    // Twilio (tenants' own accounts only: no service account is set): redirected by the preload.
+    TWILIO_WEBHOOK_BASE_URL: `https://${PUBLIC_HOST}/api/v1/webhooks/twilio`,
 
     // Mail: the preload redirects api.mailjet.com to the simulator's mailbox.
     MAILJET_API_KEY: 'e2e-mailjet-key',
@@ -182,6 +186,14 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     POST_CALL_ANALYSIS_STRUCTURED_OUTPUT: 'json_object',
     GEMINI_API_KEY: 'e2e-gemini-key',
     GOOGLE_GEMINI_BASE_URL: `${sim}/gemini`,
+    // A spec's calls last seconds: transcribed from 2 s of talk and analysed from 3 (10 and 30 by default).
+    DIALER_ANALYSIS_ENABLED: 'true',
+    DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS: '2',
+    DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS: '3',
+    // The simulated recording is whole at once; a real carrier's is given 15 s. One try a job, so a failure shows at once.
+    DIALER_ANALYSIS_SETTLE_SECONDS: '1',
+    DIALER_ANALYSIS_POLL_INTERVAL_MS: '1000',
+    DIALER_ANALYSIS_MAX_ATTEMPTS: '1',
 
     // MagickVoice through the real fetch transport, against the simulator's v1 API (`src/sim/integrations.ts`,
     // docs/integrations.md §3); http is allowed for a loopback base URL.
@@ -201,6 +213,8 @@ export function serverEnv(voicelinkBaseUrl: string): Record<string, string> {
     // Every feature on, so each spec reaches what it tests.
     FF_AGENCY_DIALER: 'true',
     FF_AGENCY_SOFTPHONE: 'true',
+    // The tick mails finished reports, every minute by default.
+    AGENCY_REPORTS_TICK_INTERVAL_MS: '2000',
     FF_AGENCY_REPORTS: 'true',
     FF_AGENCY_INBOUND: 'true',
     FF_AGENCY_LIVE_LISTEN: 'true',

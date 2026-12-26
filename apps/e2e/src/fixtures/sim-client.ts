@@ -6,7 +6,8 @@ import { urls } from '../env.js';
 import type { SimCall } from '../sim/voicelink.js';
 import type { Persona, PersonaName } from '../sim/personas.js';
 import type { SimPlivoAccount, SimPlivoRequest } from '../sim/plivo.js';
-import type { SentMail } from '../sim/vendors.js';
+import type { SimTwilioAccount } from '../sim/twilio.js';
+import type { FaultVendor, SentMail } from '../sim/vendors.js';
 import type { SimIdentityInput, SimIntegrationRequest, SimRefusal, SimRunStart, SimSend } from '../sim/integrations.js';
 import type {
   SimAutomation, SimAutomationChange, SimAutomationInput, SimAutomationRun, SimDelivery, SimEvent, SimRunStatus, SimRunStepChange, SimTamper,
@@ -33,16 +34,17 @@ export const sim = {
     call<{ localId: string }>('POST', '/_sim/firebase/users', { email, password, displayName }),
   /**
    * An ID token for `email`, for API calls made as that console user. Without `password` the
-   * user must be registered already (their password is not touched).
+   * user must be registered already (their password is not touched). `signedInAgoSeconds` makes it
+   * a token of a sign-in that long ago, refreshed since.
    */
-  idToken: async (email: string, password?: string) => {
-    const { idToken, error } = await call<{ idToken?: string; error?: string }>('POST', '/_sim/firebase/token', { email, password });
+  idToken: async (email: string, password?: string, signedInAgoSeconds?: number) => {
+    const { idToken, error } = await call<{ idToken?: string; error?: string }>('POST', '/_sim/firebase/token', { email, password, signedInAgoSeconds });
     if (!idToken) throw new Error(`sim: no ID token for ${email}: ${error ?? 'unknown'}`);
     return idToken;
   },
   /** The run's seed (what `random` customers draw from) and the persona table. */
   health: () => call<{ seed: number; personas: Record<string, PersonaName> }>('GET', '/_sim/health'),
-  /** The calls either carrier placed, to `number` only when given, placed at or after `since` (ms) when given. */
+  /** The calls the carriers placed or took, to `number` only when given, placed at or after `since` (ms) when given. */
   calls: async (number?: string, since?: number) => {
     const q = new URLSearchParams();
     if (number) q.set('number', number);
@@ -64,7 +66,31 @@ export const sim = {
   /** Every request a Plivo account received (create-call, cancel, hangup, …), oldest first. */
   plivoRequests: async (authId: string) =>
     (await call<{ requests: SimPlivoRequest[] }>('GET', `/_sim/plivo/requests?authId=${encodeURIComponent(authId)}`)).requests,
-  clearPersonas: () => call<{ ok: true }>('DELETE', '/_sim/personas'),
+  /** The address Plivo rings for a call to `number` (E.164), token included: what only the carrier should know. */
+  plivoAnswerUrl: async (number: string) => (await call<{ answerUrl: string }>('GET', `/_sim/plivo/answer-url?number=${encodeURIComponent(number)}`)).answerUrl,
+  /** A Twilio account of its own on the simulated Twilio, with `numbers` numbers (default 2). */
+  createTwilioAccount: async (numbers?: number) =>
+    (await call<{ account: SimTwilioAccount }>('POST', '/_sim/twilio/accounts', numbers === undefined ? {} : { numbers })).account,
+  /**
+   * A customer rings `to` (E.164, a Plivo or Twilio number linked to inbound) from `from`; they
+   * talk until they hang up (`talkMs`, or `sim.hangup(from)`) or the server ends the call.
+   */
+  ringInbound: async (from: string, to: string, opts: { talkMs?: number } = {}) => {
+    const r = await call<{ call?: SimCall; error?: string }>('POST', '/_sim/inbound', { from, to, ...opts });
+    return r.call!;
+  },
+  /** The next `times` requests to a vendor are answered `status` (cleared after each test). */
+  failVendor: (vendor: FaultVendor, status: number, times = 1) =>
+    call<{ ok: true }>('POST', '/_sim/faults', { vendor, status, times }),
+  /** The next `times` dials on a carrier are answered `status` (Plivo and Twilio: on one account). */
+  failDials: (carrier: 'voicelink' | 'plivo' | 'twilio', status: number, times = 1, account?: string) =>
+    call<{ ok: true }>('POST', '/_sim/faults', { vendor: carrier, status, times, ...(account ? { account } : {}) }),
+  /** How many requests each vendor refused because a spec made it. */
+  faultHits: async () => (await call<{ hits: Record<FaultVendor, number> }>('GET', '/_sim/faults')).hits,
+  clearFaults: () => call<{ ok: true }>('DELETE', '/_sim/faults'),
+  /** What every call's analysis says from now on, over the canned one (cleared after each test). */
+  scriptAnalysis: (answer: { common?: Record<string, unknown>; custom?: Record<string, unknown>; style?: Record<string, unknown> }) =>
+    call<{ ok: true }>('POST', '/_sim/ai/answer', answer),
   mail: async (to: string) => (await call<{ messages: SentMail[] }>('GET', `/_sim/mail?to=${encodeURIComponent(to)}`)).messages,
   s3Keys: async (bucket = 'e2e-bucket') => (await call<{ keys: string[] }>('GET', `/_sim/s3?bucket=${bucket}`)).keys,
   /** What MagickVoice's `/me` answers for `apiKey`: an identity, or a scripted refusal. */

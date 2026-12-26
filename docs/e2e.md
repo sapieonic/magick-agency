@@ -23,12 +23,13 @@ On GitHub, run the **E2E (golden)** workflow (`.github/workflows/e2e.yml`) from 
 `gh workflow run e2e.yml --ref <branch> -f grep="..."`. The HTML report, the traces and videos of
 failed specs and the server log are uploaded as an artifact; the run's summary has the counts.
 
-A full run takes about 4 minutes (timed 2026-11-30 with specs 17 and 18: the specs about 3¼,
-of which about 45 s is `16-whatsapp-after-outcome` waiting for the status check's first look, §2;
-17 and 18 together about 30 s, since their runs move on signed events, not looks).
-`19-predictive` adds about 2 to 3 minutes (timed 2026-12-07: 2.1 minutes alone with
-`--grep predictive`, of which its floor of random customers about 1; 3.3 minutes inside a whole
-run, which took 8.5 minutes with the UI builds on a machine shared with other work). Ports:
+A full run takes about 18 minutes (timed 2026-12-26: 166 tests in 17.5 minutes, UI builds and
+all, on a 4-core machine shared with other work for part of it). The longest: `22-inbound` about 2
+minutes, since its queue really waits; `19-predictive` about 1¾; `16-whatsapp-after-outcome` (it
+waits for the status check's first look, §2) and `25-station` about 1 each. While working on one
+area, run its spec alone (§5). A test marked as an expected failure (`test.fail`) names a product
+bug: it counts as passed while the bug is there, and fails the run once it is fixed, to be unmarked.
+Ports:
 server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 `E2E_<NAME>_PORT`), on the project's Postgres (5436, database `magick_agency_e2e`) and Redis
 (6383, db 15). The dev stack (3021, 5175, 5176) can stay up beside it.
@@ -49,6 +50,7 @@ server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
    │         ◄── webhooks + media WebSocket, dialled back to :3031
    ├─ api.plivo.com (preload) ─────────► simulator: Plivo (the server's own test mock, one account per credential)
    │         ◄── signed callbacks + <Stream> WebSocket, to :3031
+   ├─ api.twilio.com (preload) ────────► simulator: Twilio (the server's own test mock, as Plivo's)
    ├─ FIREBASE_AUTH_EMULATOR_HOST ───────► simulator: fake Firebase Auth (token lookups)
    ├─ AWS_ENDPOINT_URL_S3 ───────────────► simulator: S3
    ├─ api.mailjet.com (preload) ──────────► simulator: mailbox
@@ -60,8 +62,8 @@ server 3031, console 5185, super-admin 5186, simulator 3041 (each movable with
 
 - **The server is not modified.** Every vendor is redirected either by a setting the server
   already has (`src/env.ts` sets the whole environment; the developer's `apps/server/.env` is
-  never read) or, for the three hosts fixed in its code (Plivo's API, Mailjet, the recording
-  host), by `src/server-preload.mjs`, which wraps `fetch` in the server process only. The preload
+  never read) or, for the hosts fixed in its code (Plivo's API and its recordings, Twilio's API,
+  Mailjet, the recording host), by `src/server-preload.mjs`, which wraps `fetch` in the server process only. The preload
   also refuses every request to a host that is not loopback, on `fetch` and on `node:http` /
   `node:https` (which the AWS SDK and `firebase-admin` use), so a missed setting fails loudly
   instead of reaching a real vendor. A raw socket is not covered; nothing in the server opens one
@@ -98,8 +100,7 @@ knows every outcome from the CSV it loads:
 | `09` | `on_cue` | rings until the spec answers it (`sim.answer(number)`); no answer after 40 s, or when the test ends |
 | `10` | `switched_off` | the phone is off: VoiceLink sends SIP 480 with cause `20 - Subscriber absent` (the server's Switched off or not reachable, SO1); Plivo, a no answer (its value for an off phone is unknown) |
 
-The personas are the same on both simulated carriers (`src/sim/personas.ts`, VoiceLink and
-Plivo). `phoneWithPersona('01')` (fixtures) makes a unique number with that ending. A spec can also
+The personas are the same on the three simulated carriers (`src/sim/personas.ts`). `phoneWithPersona('01')` (fixtures) makes a unique number with that ending. A spec can also
 override one number (`sim.setPersona(number, 'busy', { ringMs })`; for `random`,
 `answerProbability`, `minRingMs` and `ringMs` the longest ring) or hang up for the customer
 (`sim.hangup(number)`). After every test, every customer still on a call hangs up and every
@@ -108,7 +109,8 @@ records each call: its carrier, its persona and what it resolved to, its state, 
 whether the server called it off while it rang (`cancelled`), and how many frames the server sent
 (the agent's voice, or a clip) and how many carried sound (Chromium's fake microphone beeps);
 `Station` counts the frames with sound the agent's browser received from the customer. So a spec
-checks that audio really flowed both ways.
+checks that audio really flowed both ways. A call also keeps what the carrier could not make sense of
+(`problems`: a callback it could not post, a frame it would refuse); after each test any problem fails it.
 
 **The seed.** A `random` customer's answer and ring come from a hash of the run's seed and the
 number, never from the order calls are placed in, so the same seed and the same numbers replay a
@@ -128,6 +130,15 @@ named, `PLIVO_WEBHOOK_BASE_URL`) and posts it to the server, opens the `<Stream>
 cancel runs on it. `sim.plivoRequests(authId)` lists what an account received (create-call with
 its `from` and `to`, cancel, hangup, each with its status). The stack sets
 `PLIVO_CALLS_PER_SECOND=20` so a predictive batch is not held back by Plivo's default of 2.
+
+**Twilio.** `src/sim/twilio.ts` mounts the server's own Twilio test mock
+(`apps/server/test/mocks/twilio`) under `/twilio`, where the preload sends `api.twilio.com`, in the
+same way: one mock account per tenant's Twilio account (`sim.createTwilioAccount()`), its callbacks
+signed as Twilio signs them.
+
+**Call analysis** runs in the stack (`DIALER_ANALYSIS_ENABLED`), looking for work every second and
+trying once, so a spec sees a summary or its failure in seconds. A campaign gets one only when it
+records and names an analysis profile (`analysisOn()` in `src/fixtures/call-analysis.ts`).
 
 The control API is `http://127.0.0.1:3041/_sim/*` (`src/sim/index.ts`); specs use it through
 `src/fixtures/sim-client.ts`.
@@ -228,9 +239,15 @@ spec drives the sweep yet.
 
 | Call | Control endpoint | What |
 |---|---|---|
-| `sim.calls(number?, since?)` | `GET /_sim/calls?number=&since=` | the calls both carriers placed, oldest first (to one number; placed at or after `since`, ms) |
+| `sim.calls(number?, since?)` | `GET /_sim/calls?number=&since=` | the calls placed on every carrier, oldest first (to one number; placed at or after `since`, ms) |
 | `sim.answer(number)` | `POST /_sim/calls/:number/answer` | an `on_cue` customer still ringing answers now (false when none rings) |
 | `sim.createPlivoAccount(n?)` | `POST /_sim/plivo/accounts` | a Plivo account of its own: auth id, token and `n` numbers (default 2), as a super-admin types them into a credential |
+| `sim.createTwilioAccount(n?)` | `POST /_sim/twilio/accounts` | the same for Twilio (`src/sim/twilio.ts`): an account sid, its secret and numbers |
+| `sim.plivoAnswerUrl(number)` | `GET /_sim/plivo/answer-url?number=` | the URL Plivo rings for a call to that number, its token included: for a spec that forges a ring |
+| `sim.ringInbound(from, to, { talkMs? })` | `POST /_sim/inbound` | a customer rings one of a Plivo or Twilio account's numbers, once the server has pointed the number at itself; signed as the carrier signs it. What the caller is told is on the call (`spoken`) |
+| `sim.failDials(carrier, status, times?, account?)` | `POST /_sim/faults` | the carrier refuses its next `times` dials with that HTTP status (one account's, when named) |
+| `sim.failVendor(vendor, status, times?)`, `sim.faultHits()`, `sim.clearFaults()` | `POST`, `GET`, `DELETE /_sim/faults` | an outside vendor (`mail`, `s3`, `openai`, `gemini`, `recordings`, `integrations`, `firebase`) answers its next `times` requests with that status. Every fault, scripted answer and persona set for one number is cleared after each test |
+| `sim.scriptAnalysis({ common, custom, style })` | `POST /_sim/ai/answer` | what the simulated AI says of the calls analysed from now on |
 | `sim.plivoRequests(authId)` | `GET /_sim/plivo/requests?authId=` | what that account received: route (`create_call`, `cancel_request`, `hangup_call`, …), status, the path's id, a dial's `from` and `to` |
 | `sim.health()` | `GET /_sim/health` | the persona table and the run's seed |
 
@@ -290,21 +307,62 @@ and without them each upload is refused as "could not be read as audio", which f
 | `18-signed-events` | (rules seeded through the settings API) a signed `message.delivered` moves a WhatsApp run to Delivered as the receiver answers, with no `GET /messages/:id` made; an `automation_run.finished` with its body changed after signing and one signed with another secret are each refused 401 with the same body, moving nothing; the genuine one then makes it Completed, and that delivery replayed byte for byte is answered 200 and changes nothing |
 | `19-predictive` | (each test seeds a tenant's own Plivo account over the super-admin API: the credential added, its numbers synced; `agency_predictive_enabled` on for the account, with its reason) **New campaign** in the UI: the Plivo account as the carrier and one of its synced numbers, the customers' file, both agents; How to dial: the Power and Predictive cards with their sentences, Power chosen first, Predictive chosen ("Use a shared list" if the question is asked), the message for when no agent is free uploaded in the picker (named, then sent) and chosen (Play offered), Fewest agents 1, Start. **Ring first**: one free agent rings one customer and her station says "Calls are ringing for your team…" / "You will see the customer as soon as they answer." in the waiting card, naming nobody; a second agent rings a second; the customer who answers first reaches the agent who has waited longest, her card arriving with the answer, the other the other agent; audio to both customers; both dials from the number ticked; both filed, the Call log naming each agent. **Nobody free** (campaign through the API, clip through `POST /proxy/agency/abandon-clips`): two ringing for two agents, one goes on a break, the first answer reaches the other, the second answers with nobody free: she hears the clip (most of its 4 s of tone reaches the simulated customer), the server ends the call, no agent sees her, "No agent was free" in the Call log. **1:1**: Fewest agents raised to 3 in the campaign's Settings (How to dial) with two agents on it, the health strip says "Dialling 1:1: 2 agents on the campaign, predictive needs 3." (PD9); both agents on a break with two ringing, the newest is cancelled at the carrier (204) and nothing more is dialled. **A floor** of 20 random customers (07, seeded) on two agents, each agent worked on its own by the screen a call leaves ("On call" or "What happened?", so a call the customer ends at once is still seen and filed; no fixed sleep), until the simulator's record says every number was dialled and every call ended: each answer reaches exactly one agent once or is ended with nobody free, none unanswered reaches anyone |
 | `20-after-each-call` | a supervisor adds a rule under After each call (Purpose & buttons) on an automation the simulator describes: its steps numbered, Ready to run, the list's `email` and `city` columns picked by themselves, once per contact; the agent saves an outcome: one start for `call.finished`, this customer's blank email address left out; the finish says how each step went, and the Automations tab and the call's page say it for this customer in one line. A sender logged out: said in the editor and as Needs attention on the campaign, the save not held, Ready to run after Refresh once linked again. An older MagickVoice, said, its values mapped by hand, nothing left out. A rule saved before “how often” existed is saved back as it was with its editor opened, beside a new one whose email column is still to pick, which warns and holds no save; the editor’s text reads at 4.5 to 1 in both themes |
+| `21-roles` | what each role may read and change, through the API: operator and viewer read the account's campaigns and change nothing; a supervisor runs campaigns but not the organisation; an organisation admin and the owner; no sign-in, a made-up token and a super-admin path are refused |
+| `22-inbound` | (Plivo and Twilio) a customer who rings back reaches the agent who spoke to them, with their card; nobody at work: told so, and the follow-up handled; every agent busy: the queue, one caller hanging up, one waiting too long, one taken after the call; out of hours: the closed words and a voicemail; a forged ring; Settings › Inbound |
+| `23-team` | an invitation resent (the link before it is dead) and withdrawn; who may be invited; a role changed and a second account given; signed out everywhere, then removed; the owner stays. Expected failure: a supervisor is offered a role they may not invite |
+| `24-campaign-lifecycle` | a draft with no customers; stop, archive, restore; Settings saved, its history and refusals; calling hours judged on each customer's time zone; retries until the attempts are used. Expected failures: a blank name and a negative wrap-up are stored; customers put off by old calling hours stay put off when the hours are widened |
+| `25-station` | outcomes that need a time, a date or a note; breaks; the wrap-up running out; mute; call again; a reload in the middle of a call; a second device; a blocked microphone; finish work |
+| `26-roster-and-templates` | a list with bad rows, duplicates and Do Not Call numbers; lists that cannot be read; a campaign from the account's default template; what templates refuse, and for whom |
+| `27-soft-phone-and-dnc` | a listed number refused to an agent and called by a supervisor with a note, five times a day; numbers that cannot be dialled; a call saved to a campaign; an entry for one campaign blocks that campaign alone |
+| `28-call-records` | a recorded call played, read, summarised and exported, and refused to an agent; Export with fields; a failed summary tried again, one call and a list's; an account that may not record |
+| `29-listening-and-help` | Need help answered and taken back; a supervisor's typed message; a supervisor listens, stops, and the listening history says so; listening ends with the call |
+| `30-carriers` | (Plivo and Twilio) a power campaign on the tenant's own account; (VoiceLink, Plivo, Twilio) the carrier refusing dials, and calls going on once it recovers |
+| `31-assignment-and-connection` | each agent given only their own customers, from their own caller ID; every call must belong to a campaign; the station's connection dropped in the middle of a call |
+| `40-super-admin-tenants` | members added, given another role, revoked and put out of the console; the last owner; a second account; an account's recording, analysis, call length and call capacity; the dialling limits; Users and the tenant search. Expected failure: a saved legacy total shows only after a reload |
+| `41-super-admin-numbers-and-credentials` | a number added, refused twice, assigned and taken away; a tenant's carrier account refused with a wrong secret, saved, disabled (its campaign pauses), enabled, rotated and revoked |
+| `42-super-admin-flags-usage-audit` | a flag off for one tenant and given back; risky and unknown flags; usage counts a call and its talk time; the audit log; a new super-admin's two-step sign-in, and their removal |
+| `43-tenant-hold` | a hold pauses campaigns, tells supervisors and agents, and is lifted; every change refused 423 while reading, exporting and pausing work; the call in progress finished and filed |
+| `44-security-and-data` | sign out of all devices, one's own and another's; a sign-in older than 30 days; the super-admin sign-in's one answer and its lock; upload limits; the retention period; erasing a number; one organisation reading nothing of another's |
+| `45-customer-history` | a history filtered, exported and erased; erasing waits for the call in progress; a number that is none, one never called, whose search it is |
+| `46-reports-performance` | Team performance, Compare agents, Analytics and Insights agree on what the agents did; what the reports refuse |
+| `47-report-exports` | the account report as PDF and workbook, mailed and downloaded; an agent review and a campaign report; a scheduled report made, run, paused and deleted; what is refused, and to whom |
+| `48-coaching` | a call read for talking style, shown on its page and in Coaching, and a plan (before 8 AM India time the day's readings are not open, TS25: the call is then checked as over the limit); analysis off |
+| `49-flags-off` | each supervisor feature on, then off: its entry, its page and its API; live listening, automations and the dialler off |
+| `50-vendor-failures` | mail, storage, the identity provider and MagickVoice down: what is said, what is kept, and working again after |
+| `51-settings` | the theme; the report-ready mail off for one person; calls settings; a call summary setup; who sees Phone numbers |
+| `52-capacity-and-customers` | the account's call limit holding the second customer back while an agent waits; a supervisor ending a stuck wrap-up; customers added on the page: checked, the rejected rows downloaded, imported, read on their own page and exported; storage down at an upload; the recording's host and the transcription down, and the summary made on trying again |
+| `53-everyday-pages` | a forgotten password; an agent's own performance and calls; a campaign's Calls, Health, live calls and Callbacks tabs and its activity file; the inbound summary; an organisation's template used by an account that may not change it; an account renamed; Settings › Listening, Talking style and Soft phone; floor assist off |
 
-**Not covered yet** (the simulator has the pieces for some): inbound calls (the simulated Plivo
-places outbound calls only; inbound needs the mock's `ringInbound` behind a `POST /_sim/inbound`),
-a plain power campaign on Plivo, the answering-machine check (no carrier declares it yet), the brake's day and burst rules (each needs 50 calls answered in the day first: too slow for
-the suite; the floor harness drives them with a clock of its own, docs/predictive.md §11), live
-call listening, reports (the in-process renderer and the fake S3 are in
-place), campaign templates, Insights and Compare agents, call analysis (the fake AI endpoints
-answer, but their answers are not yet checked against the analysis worker's parsing), and the
-mobile app. Add them as specs in the same style.
+**Product bugs the suite found.** Four are expected failures (`test.fail`, its line right before the
+one check that shows the bug, so a spec that breaks earlier is a real failure): `23` (a supervisor is
+offered a role they may not invite), `24` twice over for bad settings (a blank name, a negative wrap-up)
+and once for widened calling hours, `40` (a stale total). Two have no spec:
 
-**Twilio is not covered yet** ([`twilio.md`](twilio.md) TW26): the preload does not send
-`api.twilio.com` to the simulator, and no spec dials on a Twilio account. The server's mock Twilio
-carrier (`apps/server/test/mocks/twilio/`) is written so the simulator can mount it later, the way
-the Plivo mock now is (`src/sim/plivo.ts`); until then every Twilio path runs only in the server's integration
-suites (`apps/server/test/integration/telephony/twilio-*.test.ts`).
+- **A summary that waits for ever.** When a call's end and its recording's address arrive together,
+  the analysis job can be written as "awaiting recording" just after the address was saved, and
+  nothing wakes it until another call's analysis, a retry or a restart. It is a race (5 of 400 calls
+  with the timing forced), so no spec can expect it; the simulator leaves 300 ms between the two
+  (`RECORDING_READY_MS` in `src/sim/voicelink.ts`), which keeps the suite clear of it.
+- **PDF reports on a development server run from source** fail with "React is not defined"; the built
+  server and the Lambda are not affected. The stack runs the built renderer.
+
+**Not covered**, and why:
+
+- the mobile app (`apps/mobile`): its own suites cover it; so ringing an agent's phone for an
+  inbound call is not covered either;
+- the answering-machine check (no carrier declares it yet), and the predictive brake's day and
+  burst rules (each needs 50 calls answered in the day first: the floor harness drives them with a
+  clock of its own, docs/predictive.md §11);
+- a full coaching verdict (40 calls of 30 s an agent), a roster over the size limit, and production
+  nginx's security headers (the stack's edge is its own);
+- predictive dialling on Twilio, and inbound calls on VoiceLink (it has none);
+- pages and reads the server's and console's own tests cover and no spec opens: the Verify email
+  page, the template editor's form, unlinking or re-pointing an inbound number, one inbound
+  call's page, the stats series, the floor's alerts, a caller ID's standing, the automation checks;
+- what only time brings: a retention sweep deleting old rows, a scheduled report's own day, a
+  summary retried after a vendor's rate limit, the automations' events sweep;
+- the real carriers' and vendors' own behaviour: the simulator answers as the server's test mocks
+  do. Twilio's staging check (`twilio.md` TW30) still stands.
 
 ## 5. Adding a spec
 
@@ -327,5 +385,5 @@ same pull request; the suite is the agreed description of how the product behave
 Regular CI never runs the browser suite. Because `apps/e2e` imports the server's carrier mock, a
 change to the server (or a package it depends on) lints the e2e package and runs its unit tests
 (`apps/e2e/test/`: the fake Firebase against `firebase-admin`'s emulator mode, the fake S3 through
-the AWS SDK, the simulated MagickVoice API through the server's fetch transport (its automations, runs and events too) and its signer through the server's `verifyWebhook`, the simulated Plivo's REST API and its callbacks through the server's V3 signature verifier, the personas and their seeded draws, the preload's redirects and refusal, the target guards), which takes
+the AWS SDK, the simulated vendors and Twilio (`vendors-and-twilio-sim.test.ts`), the two-step sign-in codes, the simulated MagickVoice API through the server's fetch transport (its automations, runs and events too) and its signer through the server's `verifyWebhook`, the simulated Plivo's REST API and its callbacks through the server's V3 signature verifier, the personas and their seeded draws, the preload's redirects and refusal, the target guards), which takes
 seconds and keeps the suite compiling (`tooling/ci-scope.test.mjs` pins this).

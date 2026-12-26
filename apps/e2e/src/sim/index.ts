@@ -11,6 +11,7 @@
  *   /openai/v1/chat/completions, /gemini/*                            AI endpoints
  *   /plivo/v1/Account/<auth_id>/*                                     Plivo's REST API (the preload sends api.plivo.com
  *                                                                     here): one mock account per tenant's account
+ *   /twilio/2010-04-01/Accounts/<sid>/*                               Twilio's REST API (api.twilio.com), as Plivo's
  *   /mv/integrations/v1/*                                           MagickVoice's v1 API (`/me`, connections,
  *                                                                     templates, messages, automations, runs,
  *                                                                     events), the server's
@@ -25,12 +26,13 @@ import http from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { FakeFirebaseAuth } from './firebase-auth.js';
 import { FakeS3 } from './s3.js';
-import { Mailbox, handleChatCompletion, handleGemini, recordingWav } from './vendors.js';
+import { Ai, FAULT_VENDORS, Faults, Mailbox, handleGemini, recordingWav, type FaultVendor } from './vendors.js';
 import { INTEGRATIONS_API_PREFIX, IntegrationsApiSim, type SimRefusal } from './integrations.js';
 import type { SimConnectionInput, SimMessageFailureCode, SimMessageStatus, SimSendFailure, SimTemplateInput } from './integrations-messaging.js';
 import type { SimAutomationChange, SimAutomationInput, SimDelivery, SimEvent, SimRunStatus, SimRunStepChange, SimTamper } from './integrations-events.js';
 import { Cues, VoicelinkSim, sleep, type SimCall } from './voicelink.js';
 import { PLIVO_PREFIX, PlivoSim } from './plivo.js';
+import { TWILIO_PREFIX, TwilioSim } from './twilio.js';
 import { PERSONA_BY_SUFFIX, PERSONA_NAMES, normaliseNumber, runSeed, type Persona, type PersonaName } from './personas.js';
 
 export interface SimOptions {
@@ -44,16 +46,31 @@ export interface SimOptions {
   seed?: number;
 }
 
+/** The vendor a request is for, when it is one a spec can make fail. */
+function vendorOf(path: string): FaultVendor | null {
+  if (path.startsWith('/mailjet/')) return 'mail';
+  if (path.startsWith('/s3')) return 's3';
+  if (path.startsWith('/openai/')) return 'openai';
+  if (path.startsWith('/gemini/')) return 'gemini';
+  if (path.startsWith('/recordings/')) return 'recordings';
+  if (path.startsWith(`${INTEGRATIONS_API_PREFIX}/`)) return 'integrations';
+  if (path.startsWith('/identitytoolkit') || path.startsWith('/securetoken')) return 'firebase';
+  return null;
+}
+
 const PERSONAS = new Set<PersonaName>(PERSONA_NAMES);
 
 export class Simulator {
   readonly firebase: FakeFirebaseAuth;
   readonly s3 = new FakeS3();
   readonly mail = new Mailbox();
+  readonly ai = new Ai();
+  readonly faults = new Faults();
   readonly integrations = new IntegrationsApiSim();
   readonly voicelink: VoicelinkSim;
   readonly plivo: PlivoSim;
-  /** Per-number persona overrides and the spec's cues, shared by both carriers. */
+  readonly twilio: TwilioSim;
+  /** Per-number persona overrides and the spec's cues, shared by every carrier. */
   readonly overrides = new Map<string, Persona>();
   readonly cues = new Cues();
   private readonly seedValue: number;
@@ -67,15 +84,16 @@ export class Simulator {
     const shared = { serverOrigin: () => opts.serverOrigin, overrides: this.overrides, cues: this.cues, seed: this.seedValue };
     this.voicelink = new VoicelinkSim({ ...opts.voicelink, ...shared });
     this.plivo = new PlivoSim(shared);
+    this.twilio = new TwilioSim(shared);
   }
 
   get seed(): number {
     return this.seedValue;
   }
 
-  /** Every call either carrier placed (to `number` only, when given), oldest first. */
+  /** Every call a carrier placed or took (to `number` only, when given), oldest first. */
   calls(number?: string | null): SimCall[] {
-    const all = [...this.voicelink.calls, ...this.plivo.calls].sort((a, b) => a.placedAt - b.placedAt);
+    const all = [...this.voicelink.calls, ...this.plivo.calls, ...this.twilio.calls].sort((a, b) => a.placedAt - b.placedAt);
     if (!number) return all;
     const key = normaliseNumber(number);
     return all.filter((c) => c.number === key);
@@ -88,13 +106,15 @@ export class Simulator {
    * calls that were answered and live.
    */
   async hangupAll(timeoutMs = 10_000): Promise<number> {
-    const n = this.voicelink.liveCount + this.plivo.liveCount;
-    this.voicelink.hangupEveryone();
-    this.plivo.hangupEveryone();
-    this.cues.giveUpAll();
-    const cueRinging = () => this.calls().some((c) => c.state === 'ringing' && c.plan.outcome === 'cue');
+    const n = this.voicelink.liveCount + this.plivo.liveCount + this.twilio.liveCount;
     const deadline = Date.now() + timeoutMs;
-    while ((this.voicelink.liveCount + this.plivo.liveCount > 0 || cueRinging()) && Date.now() < deadline) await sleep(100);
+    // A call still ringing may be answered meanwhile: hang up again until none is left.
+    do {
+      for (const carrier of [this.voicelink, this.plivo, this.twilio]) carrier.hangupEveryone();
+      this.cues.giveUpAll();
+      if (this.calls().every((c) => c.state === 'ended')) break;
+      await sleep(100);
+    } while (Date.now() < deadline);
     return n;
   }
 
@@ -104,6 +124,7 @@ export class Simulator {
 
   async start(): Promise<void> {
     await this.voicelink.start();
+    await this.twilio.start();
     const server = http.createServer((req, res) => {
       this.handle(req, res).catch((err: unknown) => {
         if (!res.headersSent) res.writeHead(500, { 'content-type': 'application/json' });
@@ -122,6 +143,7 @@ export class Simulator {
   async stop(): Promise<void> {
     await this.voicelink.stop();
     await this.plivo.stop();
+    await this.twilio.stop();
     if (!this.server) return;
     const s = this.server;
     this.server = null;
@@ -132,9 +154,12 @@ export class Simulator {
   reset(): void {
     this.voicelink.reset();
     this.plivo.reset();
+    this.twilio.reset();
     this.overrides.clear();
     this.cues.clear();
     this.mail.reset();
+    this.ai.reset();
+    this.faults.clear();
     this.s3.reset();
     this.integrations.reset();
     // Firebase accounts stay: a reset between specs must not sign every seeded user out.
@@ -155,19 +180,30 @@ export class Simulator {
       try { return raw.length ? (JSON.parse(raw.toString('utf8')) as Record<string, unknown>) : {}; } catch { return {}; }
     };
 
+    const vendor = vendorOf(path);
+    if (vendor && this.faults.take(vendor, res)) return;
     if (this.firebase.handle(path, raw.toString('utf8'), String(req.headers['content-type'] ?? ''), res, req)) return;
     if (path.startsWith('/s3/') || path === '/s3') return this.s3.handle(method, url, raw, req.headers, res);
     if (path === '/mailjet/v3.1/send') return this.mail.handleSend(raw.toString('utf8'), res);
     if (path.startsWith('/recordings/')) {
-      const wav = recordingWav();
+      // Longer than any call a spec makes: one shorter than its call is taken as cut off and not transcribed.
+      const wav = recordingWav(45);
       res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(wav.length) });
       res.end(method === 'HEAD' ? undefined : wav);
       return;
     }
-    if (path.startsWith('/openai/') && path.endsWith('/chat/completions')) return handleChatCompletion(res);
-    if (path.startsWith('/gemini/')) return handleGemini(method, url, this.origin, res);
+    if (path.startsWith('/openai/') && path.endsWith('/chat/completions')) {
+      return this.ai.handleChatCompletion(raw.toString('utf8'), res);
+    }
+    if (path.startsWith('/gemini/')) {
+      if (path.endsWith(':generateContent')) this.ai.requests.push({ vendor: 'gemini', at: Date.now(), prompt: '' });
+      return handleGemini(method, url, this.origin, res);
+    }
     if (path.startsWith(`${PLIVO_PREFIX}/`)) {
       return this.plivo.handle({ method, path: path.slice(PLIVO_PREFIX.length), search: url.search, headers: req.headers, body: raw }, res);
+    }
+    if (path.startsWith(`${TWILIO_PREFIX}/`)) {
+      return this.twilio.handle({ method, path: path.slice(TWILIO_PREFIX.length), search: url.search, headers: req.headers, body: raw }, res);
     }
     if (path.startsWith(`${INTEGRATIONS_API_PREFIX}/`)) {
       return this.integrations.handle({
@@ -196,7 +232,10 @@ export class Simulator {
         ? this.firebase.upsertUser(String(b['email']), String(b['password']))
         : this.firebase.userByEmail(String(b['email']));
       if (!user) return json(404, { error: `no fake Firebase user ${String(b['email'])}` });
-      return json(200, { idToken: this.firebase.idToken(user) });
+      const ago = Number(b['signedInAgoSeconds'] ?? 0);
+      // They were there when they signed in (a sign-in before the account is one Firebase revoked).
+      user.createdAt = Math.min(user.createdAt, Date.now() - ago * 1000 - 1000);
+      return json(200, { idToken: this.firebase.idToken(user, ago) });
     }
     if (path === '/_sim/calls' && method === 'GET') {
       const since = Number(url.searchParams.get('since') ?? '0') || 0;
@@ -208,7 +247,7 @@ export class Simulator {
     const hangup = /^\/_sim\/calls\/([^/]+)\/hangup$/.exec(path);
     if (hangup && method === 'POST') {
       const number = decodeURIComponent(hangup[1]!);
-      const ok = this.plivo.hangup(number) || this.voicelink.hangup(number);
+      const ok = this.plivo.hangup(number) || this.twilio.hangup(number) || this.voicelink.hangup(number);
       return json(ok ? 200 : 404, { ok });
     }
     // An `on_cue` customer still ringing answers now (the oldest such call to the number).
@@ -227,16 +266,63 @@ export class Simulator {
       });
       return json(200, { ok: true });
     }
-    if (path === '/_sim/personas' && method === 'DELETE') {
-      this.overrides.clear();
-      return json(200, { ok: true });
-    }
     if (path === '/_sim/plivo/accounts' && method === 'POST') {
       const b = bodyJson();
       return json(200, { account: await this.plivo.createAccount(typeof b['numbers'] === 'number' ? { numbers: b['numbers'] } : {}) });
     }
     if (path === '/_sim/plivo/requests' && method === 'GET') {
       return json(200, { requests: this.plivo.requests(url.searchParams.get('authId')) });
+    }
+    if (path === '/_sim/twilio/accounts' && method === 'POST') {
+      const b = bodyJson();
+      return json(200, { account: this.twilio.createAccount(typeof b['numbers'] === 'number' ? { numbers: b['numbers'] } : {}) });
+    }
+    // A customer rings one of our numbers, on the carrier whose account holds it.
+    if (path === '/_sim/inbound' && method === 'POST') {
+      const b = bodyJson();
+      const call = { from: String(b['from']), to: String(b['to']), ...(typeof b['talkMs'] === 'number' ? { talkMs: b['talkMs'] } : {}) };
+      try {
+        return json(200, { call: this.twilio.owns(call.to) ? this.twilio.ringInbound(call) : this.plivo.ringInbound(call) });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    // The next `times` requests to a vendor, or dials on a carrier, are answered `status`.
+    if (path === '/_sim/faults' && method === 'POST') {
+      const b = bodyJson();
+      const [name, status, times] = [String(b['vendor']), Number(b['status'] ?? 500), Number(b['times'] ?? 1)];
+      try {
+        if (name === 'voicelink') this.voicelink.failDials(status, times);
+        else if (name === 'plivo') this.plivo.failDials(String(b['account']), status, times);
+        else if (name === 'twilio') this.twilio.failDials(String(b['account']), status, times);
+        else if ((FAULT_VENDORS as readonly string[]).includes(name)) this.faults.set(name as FaultVendor, status, times);
+        else return json(400, { error: `unknown vendor ${name}` });
+      } catch (err) {
+        return json(400, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return json(200, { ok: true });
+    }
+    if (path === '/_sim/faults' && method === 'GET') {
+      return json(200, { hits: Object.fromEntries(FAULT_VENDORS.map((v) => [v, this.faults.hitsOf(v)])) });
+    }
+    if (path === '/_sim/plivo/answer-url' && method === 'GET') {
+      const answerUrl = this.plivo.answerUrl(url.searchParams.get('number') ?? '');
+      return json(answerUrl ? 200 : 404, { answerUrl });
+    }
+    // After every test: no fault, no persona set for a number and no scripted answer outlives it.
+    if (path === '/_sim/faults' && method === 'DELETE') {
+      this.faults.clear();
+      for (const carrier of [this.voicelink, this.plivo, this.twilio]) carrier.clearFaults();
+      this.overrides.clear();
+      this.ai.answer({});
+      return json(200, { ok: true });
+    }
+    if (path === '/_sim/ai/answer' && method === 'POST') {
+      this.ai.answer(bodyJson());
+      return json(200, { ok: true });
+    }
+    if (path === '/_sim/ai/requests' && method === 'GET') {
+      return json(200, { requests: this.ai.requests });
     }
     if (path === '/_sim/mail' && method === 'GET') {
       const to = url.searchParams.get('to');

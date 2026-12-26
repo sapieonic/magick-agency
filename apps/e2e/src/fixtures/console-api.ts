@@ -26,7 +26,7 @@ export interface CampaignOptions {
   start?: boolean;
   outcomes?: Array<Record<string, unknown>>;
   /** The carrier account and its caller IDs (default: the service's VoiceLink and the world's first caller ID). */
-  carrier?: { provider: 'voicelink' | 'plivo'; credentialId: string | null; callerIds: string[] };
+  carrier?: { provider: 'voicelink' | 'plivo' | 'twilio'; credentialId: string | null; callerIds: string[] };
   /** More campaign fields, as New campaign sends them (e.g. the predictive settings). */
   fields?: Record<string, unknown>;
 }
@@ -71,6 +71,25 @@ export class ConsoleApi {
     });
     await r.body?.cancel();
     return r.status;
+  }
+
+  /** Any request as this user, never throwing on a refusal: its status, its JSON (or text) and its headers. `inAccount: false`: about the organisation, naming no account. */
+  async raw(method: string, path: string, body?: unknown, { inAccount = true } = {}): Promise<{ status: number; json: Record<string, unknown>; text: string; headers: Headers }> {
+    const isForm = body instanceof FormData;
+    const r = await fetch(`${urls.server}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        'x-tenant-id': this.tenantId,
+        ...(inAccount ? { 'x-account-id': this.accountId } : {}),
+        ...(body !== undefined && !isForm ? { 'content-type': 'application/json' } : {}),
+      },
+      body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+    });
+    const text = await r.text();
+    let json: Record<string, unknown> = {};
+    try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* not JSON: a CSV, an empty answer */ }
+    return { status: r.status, json, text, headers: r.headers };
   }
 
   async req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -157,6 +176,15 @@ export class ConsoleApi {
     }
     if (opts.start !== false) await this.req('POST', `/proxy/agency/campaigns/${campaign.id}/start`);
     return campaign;
+  }
+
+  /** Put a national number on the Do Not Call list: the account's, or one campaign's. */
+  async doNotCall(world: World, phone: string, campaignId?: string): Promise<{ entry_id: string }> {
+    const { results } = await this.req<{ results: Array<{ outcome: string; entry_id: string }> }>('POST', '/dnc', {
+      phone_numbers: [`+91${phone}`], account_id: world.accountId, ...(campaignId ? { campaign_id: campaignId } : {}),
+    });
+    if (results[0]?.outcome !== 'added') throw new Error(`Do Not Call did not take ${phone}: ${JSON.stringify(results)}`);
+    return results[0];
   }
 }
 

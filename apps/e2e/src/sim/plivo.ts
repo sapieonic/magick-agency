@@ -28,6 +28,12 @@
  *  3. ends when the server hangs it up (REST; the mock closes the stream and posts the hangup
  *     callback), when the customer hangs up (the spec, or the persona's talk time: the stream is
  *     closed and the `completed` hangup posted), or at the ceiling.
+ *
+ * ── A customer ringing in ────────────────────────────────────────────────────
+ * {@link PlivoSim.ringInbound} rings one of an account's numbers that is linked to an Application
+ * (super-admin: Enable inbound, then link the number): the answer callback is fetched from the
+ * URL the Application holds (its token included), the stream opened, and the caller talks until
+ * they hang up (`talkMs`, or the spec) or the server ends the call.
  */
 import type http from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -35,7 +41,7 @@ import { MockPlivoCarrier, type PlivoCall } from '../../../server/test/mocks/pli
 import { PLIVO_API_BASE } from '../../../server/src/telephony/credentials/credential-specs.js';
 import { hasSoundMulaw } from './audio.js';
 import { normaliseNumber, personaFor, planFor, type Persona } from './personas.js';
-import { MAX_TALK_MS, ringFor, sleep, type Cues, type SimCall } from './voicelink.js';
+import { problemsOf, MAX_TALK_MS, ringFor, sleep, spokenWords, type Cues, type SimCall } from './voicelink.js';
 
 /** Where `server-preload.mjs` sends Plivo's REST host on the simulator. */
 export const PLIVO_PREFIX = '/plivo';
@@ -172,12 +178,89 @@ export class PlivoSim {
     for (const carrier of this.accounts.values()) await carrier.stop();
   }
 
+  /** The next `times` dials on an account are answered `status` instead of placed. */
+  failDials(authIdOf: string, status: number, times: number): void {
+    const carrier = this.accounts.get(authIdOf);
+    if (!carrier) throw new Error(`no simulated Plivo account ${authIdOf}`);
+    carrier.injectFault('create_call', { kind: 'status', status }, times);
+  }
+
+  clearFaults(): void {
+    for (const carrier of this.accounts.values()) carrier.clearFaults();
+  }
+
+  /** The URL Plivo rings for a call to `number`: its Application's, token included. */
+  answerUrl(number: string): string | null {
+    const carrier = this.carrierOf(number);
+    const appId = carrier?.numbers.find((n) => n.number === number.replace(/\D/g, ''))?.app_id;
+    return (appId && carrier?.applications.get(appId)?.answer_url) || null;
+  }
+
+  private carrierOf(number: string): MockPlivoCarrier | undefined {
+    const digits = number.replace(/\D/g, '');
+    return [...this.accounts.values()].find((c) => c.numbers.some((n) => n.number === digits));
+  }
+
+  /** A customer rings `to`; answers the call's record at once, the call running on. */
+  ringInbound(opts: { from: string; to: string; talkMs?: number }): SimCall {
+    const carrier = this.carrierOf(opts.to);
+    if (!carrier) throw new Error(`${opts.to} is on no simulated Plivo account`);
+    const to = opts.to.replace(/\D/g, '');
+    const appId = carrier.numbers.find((n) => n.number === to)?.app_id;
+    const app = appId ? carrier.applications.get(appId) : undefined;
+    if (!app) throw new Error(`${opts.to} is linked to no Application: enable inbound and link it first`);
+    const call = carrier.ringInbound({
+      from: opts.from.replace(/\D/g, ''),
+      to,
+      answerUrl: app.answer_url,
+      hangupUrl: app.hangup_url,
+      script: { name: 'inbound_answer', steps: [{ do: 'answer' }] },
+    });
+    const sim: SimCall = {
+      callId: call.callUuid,
+      carrier: 'plivo',
+      direction: 'inbound',
+      number: normaliseNumber(opts.from),
+      persona: 'answer',
+      plan: { outcome: 'answer', ringMs: 0 },
+      state: 'ringing',
+      placedAt: Date.now(),
+      answeredAt: null,
+      endedAt: null,
+      endedBy: null,
+      cancelled: false,
+      framesFromServer: 0,
+      nonSilentFramesFromServer: 0,
+      framesToServer: 0,
+      recordingUrl: null,
+      get problems() { return problemsOf(call.errors); },
+    };
+    this.calls.push(sim);
+    void (async () => {
+      const answered = Date.now() + 15_000;
+      // `answered` is set before the server has replied: what it said is in when the XML is.
+      while (call.answerXml === null && !call.ended && Date.now() < answered) await sleep(25);
+      if (!call.streamUrl) {
+        // Spoken words or a plain hangup: nothing to stream, the carrier ends the call.
+        sim.spoken = spokenWords(call.answerXml);
+        if (!call.ended) await call.run({ name: 'no_stream', steps: [{ do: 'hangup', status: 'completed' }] });
+        sim.state = 'ended';
+        sim.endedAt = Date.now();
+        sim.endedBy = 'agent';
+        return;
+      }
+      await this.talk(call, sim, { talkMs: opts.talkMs ?? null, loud: true, hangupSource: 'Caller' });
+    })();
+    return sim;
+  }
+
   private async drive(call: PlivoCall): Promise<void> {
     const persona = personaFor(call.request.to, this.overrides);
     const plan = planFor(persona, call.request.to, this.seed);
     const sim: SimCall = {
       callId: call.callId,
       carrier: 'plivo',
+      direction: 'outbound',
       number: normaliseNumber(call.request.to),
       persona: persona.name,
       plan: { outcome: plan.outcome, ringMs: plan.ringMs },
@@ -191,6 +274,7 @@ export class PlivoSim {
       nonSilentFramesFromServer: 0,
       framesToServer: 0,
       recordingUrl: null,
+      get problems() { return problemsOf(call.errors); },
     };
     this.calls.push(sim);
     const end = () => { sim.state = 'ended'; sim.endedAt = Date.now(); };
@@ -228,15 +312,21 @@ export class PlivoSim {
       await call.run({ name: 'no_stream', steps: [{ do: 'hangup', status: 'completed' }] });
       return end();
     }
+    await this.talk(call, sim, { talkMs: plan.talkMs, loud: plan.loud, hangupSource: 'Callee' });
+  }
+
+  /** Opens the stream and talks until the customer or the server ends the call. */
+  private async talk(call: PlivoCall, sim: SimCall, opts: { talkMs: number | null; loud: boolean; hangupSource: string }): Promise<void> {
     await call.run({ name: 'connect', steps: [{ do: 'connect' }, { do: 'start' }] });
     sim.state = 'answered';
     sim.answeredAt = Date.now();
 
     let customerHungUp = false;
     const hangup = () => { customerHungUp = true; };
-    this.live.set(call.callId, { sim, hangup });
+    const key = sim.callId;
+    this.live.set(key, { sim, hangup });
 
-    const ceiling = plan.talkMs ?? MAX_TALK_MS;
+    const ceiling = opts.talkMs ?? MAX_TALK_MS;
     const t0 = Date.now();
     let judged = 0;
     const countReceived = () => {
@@ -246,7 +336,7 @@ export class PlivoSim {
     const streaming = () => !customerHungUp && !call.ended && call.ws !== null && call.ws.readyState === 1;
     while (streaming() && Date.now() - t0 < ceiling) {
       // 1 s of 20 ms frames at a time, so a hangup is noticed promptly.
-      const pattern = Array.from({ length: 50 }, (_, i) => plan.loud && i % 10 < 7);
+      const pattern = Array.from({ length: 50 }, (_, i) => opts.loud && i % 10 < 7);
       await call.run({ name: 'talk', steps: [{ do: 'media', pattern, frameMs: 20 }] });
       sim.framesToServer = call.mediaSentPattern.length;
       countReceived();
@@ -262,10 +352,13 @@ export class PlivoSim {
     } else {
       sim.endedBy = 'customer';
       call.closeMedia();
-      await call.run({ name: 'customer_hangup', steps: [{ do: 'hangup', status: 'completed', source: 'Callee' }] });
+      await call.run({ name: 'customer_hangup', steps: [{ do: 'hangup', status: 'completed', source: opts.hangupSource }] });
     }
     countReceived();
-    this.live.delete(call.callId);
-    end();
+    // The answer XML asked for a recording: Plivo posts it once the call is over.
+    if (call.recordCallbackUrl) await call.run({ name: 'recording', steps: [{ do: 'recording' }] });
+    this.live.delete(key);
+    sim.state = 'ended';
+    sim.endedAt = Date.now();
   }
 }

@@ -1,8 +1,8 @@
 /**
  * Loaded into the server process with `node --import` for an e2e run (never in any other).
  *
- * Three vendor hosts are fixed in the server's code rather than configured: Plivo's REST API,
- * Mailjet, and the recording host (which must be https). This wraps `globalThis.fetch` so
+ * Some vendor hosts are fixed in the server's code rather than configured: Plivo's REST API and
+ * its recordings, Twilio's REST API, Mailjet, and the recording host (which must be https). This wraps `globalThis.fetch` so
  * requests to them go to the simulator instead.
  *
  * Every other request that would leave the machine is refused, by `fetch` and by
@@ -18,6 +18,8 @@ if (!sim) throw new Error('server-preload: E2E_SIM_ORIGIN is not set');
 /** host -> path prefix on the simulator */
 const REDIRECTS = new Map([
   ['api.plivo.com', '/plivo'],
+  ['media.plivo.com', '/recordings'],
+  ['api.twilio.com', '/twilio'],
   ['api.mailjet.com', '/mailjet'],
   ['recording.e2e.invalid', '/recordings'],
 ]);
