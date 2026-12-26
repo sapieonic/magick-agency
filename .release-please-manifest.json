@@ -1,9 +1,9 @@
 {
-  "apps/server": "0.51.0",
+  "apps/server": "0.51.1",
   "apps/console": "0.50.0",
   "apps/super-admin": "0.15.1",
   "apps/report-renderer": "0.9.4",
-  "apps/e2e": "0.7.0",
+  "apps/e2e": "0.7.1",
   "packages/contracts": "0.46.0",
   "packages/db": "0.41.0",
   "packages/domain": "0.26.0",
