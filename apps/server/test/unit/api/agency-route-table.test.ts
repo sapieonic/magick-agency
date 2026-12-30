@@ -87,6 +87,9 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/plivo/inbound-answer/:_', 'Plivo inbound answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-status/:_', 'Plivo inbound hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-fallback', 'Plivo inbound fallback answer URL: fixed XML, no state (carrier-facing)'],
+  // GosSIP's callbacks (docs/gossip.md §6): signature checked, and the call token on a call's own.
+  ['POST /api/v1/webhooks/gossip/webrtc-status/:_', 'GosSIP ringing, answer and hangup callback (carrier-facing)'],
+  ['POST /api/v1/webhooks/gossip/events', 'GosSIP account callback: edge started, and a hangup after an edge restart (carrier-facing)'],
   // Inbound calls on Twilio (docs/twilio.md §2.10): the credential's TwiML App posts these.
   ['POST /api/v1/webhooks/twilio/inbound-answer/:_', 'Twilio inbound answer callback, replies TwiML (carrier-facing)'],
   ['POST /api/v1/webhooks/twilio/inbound-status/:_', 'Twilio inbound status callback (carrier-facing)'],
