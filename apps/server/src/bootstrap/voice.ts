@@ -27,6 +27,7 @@ import { telephonyCredentialRepository } from '@magick-agency/db/repositories/te
 import { agencyIntegrationLinkRepository } from '../db/repositories/agency.repository.js';
 import type { TelephonyCredentialService } from '../telephony/credentials/credential-service.js';
 import { RedisPlivoDialRateLimiter, setPlivoDialRateLimiter } from '../telephony/plivo/plivo-dial-rate.js';
+import { primeGossipEdge } from '../telephony/gossip/gossip.adapter.js';
 import { RedisDialRateLimiter, setDialRateLimiter } from '../telephony/dial-rate.js';
 
 /**
@@ -221,6 +222,9 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
   setTelephonyReleaseObserver(trackTelephonyLeaseRelease);
 
   const { guardHost, bridge } = ensureVoiceEngine(ctx.redis);
+  // Learnt before the first dial, so a lost answer can be asked about (docs/gossip.md §5). Never
+  // waited for and never throws: an edge that is away must not hold the boot up.
+  void primeGossipEdge(config.telephony.gossip);
 
   // Settle the startup clip sweep before admitting work: the first dial is the next
   // thing that can read a clip.

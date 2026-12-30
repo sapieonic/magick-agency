@@ -6,7 +6,8 @@
 // and fallback callbacks (`webhooks/plivo-inbound.ts`, docs/inbound.md §3.1). Twilio's outbound
 // and inbound callbacks are wired here too (`webhooks/twilio.ts`, `webhooks/twilio-inbound.ts`,
 // docs/twilio.md §2.7, §2.10): the outbound answer, status and recording callbacks of a bridge
-// leg, and the inbound answer, status and fallback callbacks.
+// leg, and the inbound answer, status and fallback callbacks. GosSIP's are signed JSON read raw, in
+// a scope of their own (`webhooks/gossip.ts`, docs/gossip.md §6).
 import querystring from 'node:querystring';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { createChildLogger } from '@magick-agency/observability';
@@ -17,6 +18,9 @@ import { registerPlivoWebhookRoutes, type PlivoCallbackForwarder } from './webho
 import { registerPlivoInboundWebhookRoutes } from './webhooks/plivo-inbound.js';
 import { registerTwilioWebhookRoutes, type TwilioCallbackForwarder } from './webhooks/twilio.js';
 import { registerTwilioInboundWebhookRoutes } from './webhooks/twilio-inbound.js';
+import { registerGossipWebhookRoutes, type GossipCallbackForwarder, type GossipWebhookOptions } from './webhooks/gossip.js';
+import { createGossipCallbackStores } from '../../telephony/gossip/gossip-edge.js';
+import { config } from '../../config/index.js';
 
 const log = createChildLogger({ component: 'webhooks-routes' });
 
@@ -53,9 +57,20 @@ export function setTwilioCallbackForwarder(forwarder: TwilioCallbackForwarder | 
   twilioForwarder = forwarder;
 }
 
+/** The same for GosSIP's callbacks (`webhooks/gossip.ts`), verified here and run in the call's worker. */
+let gossipForwarder: GossipCallbackForwarder | null = null;
+
+export function setGossipCallbackForwarder(forwarder: GossipCallbackForwarder | null): void {
+  gossipForwarder = forwarder;
+}
+
 export async function webhooksRoutes(
   app: FastifyInstance,
-  opts: { webrtcBridge?: WebRtcBridgeManager | null },
+  opts: {
+    webrtcBridge?: WebRtcBridgeManager | null;
+    /** Tests only: the edge's account and the callback stores, else env's and Redis's. */
+    gossip?: Partial<Pick<GossipWebhookOptions, 'settings' | 'createStores'>>;
+  },
 ): Promise<void> {
   const { webrtcBridge } = opts;
 
@@ -113,6 +128,17 @@ export async function webhooksRoutes(
   // and /twilio/inbound-fallback (TwiML). docs/twilio.md §2.10.
   registerTwilioWebhookRoutes(app, { webrtcBridge, forwarder: () => twilioForwarder });
   registerTwilioInboundWebhookRoutes(app, { webrtcBridge });
+
+  // ─── GosSIP (our own SIP edge; docs/gossip.md §6) ────────────────────────
+  // POST /api/v1/webhooks/gossip/webrtc-status/:callId?token=<webhook token> and /gossip/events.
+  // A scope of its own: its JSON bodies are kept as the bytes the edge signed.
+  await app.register(registerGossipWebhookRoutes, {
+    webrtcBridge,
+    forwarder: () => gossipForwarder,
+    settings: () => config.telephony.gossip,
+    createStores: () => createGossipCallbackStores(config.redis.url, config.redis.keyPrefix),
+    ...opts.gossip,
+  });
 }
 
 /** What the status webhook answers: the HTTP status and body the carrier gets. */

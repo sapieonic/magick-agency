@@ -93,6 +93,7 @@ vi.mock('../../../src/api/core-handlers.js', () => ({
 vi.mock('../../../src/cluster/media-child.js', () => ({
   installIpcPacingBus: vi.fn(),
   installIpcCacheInvalidation: vi.fn(),
+  installIpcGossipSync: vi.fn(),
   startMediaChild: vi.fn(() => {
     h.calls.push('startMediaChild');
     return { shutdown: vi.fn(async () => { h.calls.push('child.shutdown'); }), health: vi.fn() };
@@ -148,6 +149,7 @@ describe('a media worker process', () => {
     const mediaChild = await import('../../../src/cluster/media-child.js');
     expect(mediaChild.installIpcPacingBus).toHaveBeenCalled();
     expect(mediaChild.installIpcCacheInvalidation).toHaveBeenCalled();
+    expect(mediaChild.installIpcGossipSync).toHaveBeenCalled();
 
     await expect(primary.request('shutdown', { graceMs: 1_000 }, { deadlineMs: 2_000 })).resolves.toEqual({});
     expect(await exited).toBe(0);

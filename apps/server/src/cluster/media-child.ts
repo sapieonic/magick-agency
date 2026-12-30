@@ -10,7 +10,8 @@
  * partitions, retention, the clip cache sweep, the credential shred, the analysis slots.
  *
  * Its IPC surface (`ipc-protocol.ts`): it serves `dial.execute`, `core.inject`,
- * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`, `agent.return_reserved`, `reaper.snapshot`,
+ * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`,
+ * `carrier.gossip_callback`, `agent.return_reserved`, `reaper.snapshot`,
  * `softphone.closed_by_sweep`, `health.ping` and `shutdown`, applies `pacing.revoke`, `station.broadcast`, `station.send`,
  * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded`, `listen.revoke` and
  * `tenant_access.changed` (applied to this process's `TenantAccessService`, docs/tenant-access.md TA15), and tells the primary
@@ -32,6 +33,8 @@ import { injectLocal, type CoreInjectArgs } from '../api/core-dispatch.js';
 import { handleVoicelinkStatusWebhook } from '../api/routes/webhooks.routes.js';
 import { handlePlivoCallback } from '../api/routes/webhooks/plivo.js';
 import { handleTwilioCallback } from '../api/routes/webhooks/twilio.js';
+import { handleGossipCallback } from '../api/routes/webhooks/gossip.js';
+import { setGossipSync } from '../telephony/gossip/gossip-sync-seam.js';
 import type { IpcChannel } from './ipc-channel.js';
 import type { HealthBody } from './ipc-protocol.js';
 import { DialGrants } from './ipc-dial-dispatcher.js';
@@ -85,6 +88,17 @@ export function installIpcPacingBus(channel: IpcChannel): void {
  */
 export function installIpcCacheInvalidation(channel: IpcChannel): void {
   setCacheInvalidationForwarder((event) => { channel.emit('cache.invalidate', event); });
+}
+
+/**
+ * A dial in a worker that finds the GosSIP edge without our trunks asks the primary, where the
+ * trunk sync runs, to push them (docs/gossip.md GS8). Callbacks reach the sync in the primary.
+ */
+export function installIpcGossipSync(channel: IpcChannel): void {
+  setGossipSync({
+    handleCallback: () => {},
+    requestSync: (reason) => { channel.emit('gossip.request_sync', { reason: reason.slice(0, 128) }); },
+  });
 }
 
 export function startMediaChild(deps: MediaChildDeps): MediaChild {
@@ -168,6 +182,8 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // Twilio's, the same way (docs/twilio.md §2.7: token, then `X-Twilio-Signature`).
   channel.handle('carrier.twilio_callback', async ({ token, ...input }) =>
     handleTwilioCallback(bridge, { ...input, token: token ?? undefined }));
+  // GosSIP's, its signature and event id already checked by the primary (docs/gossip.md §6).
+  channel.handle('carrier.gossip_callback', async (input) => handleGossipCallback(bridge, input));
 
   // ── What the primary's sweeps need to know ───────────────────────────────
   // Synchronous on purpose: answered in the turn it is computed, so the primary's lease

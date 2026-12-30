@@ -280,6 +280,14 @@ export interface CarrierTwilioCallbackBody {
 }
 /** What Twilio is answered with: the answer callback's TwiML, or a status body. */
 export interface CarrierTwilioCallbackAnswer { statusCode: number; contentType: 'text/xml' | 'application/json'; body: string }
+/**
+ * A GosSIP callback the primary has verified, for the worker that holds its call (docs/gossip.md
+ * §6): the call's token, checked there, and the body as received. The handler is
+ * `handleGossipCallback` (`api/routes/webhooks/gossip.ts`).
+ */
+export interface CarrierGossipCallbackBody { callId: string; token: string | null; body: string }
+/** Why the trunk sync should push to the GosSIP edge again (docs/gossip.md GS8). */
+export interface GossipRequestSyncBody { reason: string }
 export interface SessionBody { sessionId: string }
 /**
  * The slots one live call holds, so the primary can release them if its worker dies.
@@ -487,6 +495,9 @@ export function parseCarrierPlivoCallbackAnswer(raw: unknown): CarrierPlivoCallb
   return parseForwardedCallbackAnswer(raw);
 }
 
+/** The route's own limit (`GOSSIP_CALLBACK_MAX_BYTES`). */
+const MAX_GOSSIP_CALLBACK_BODY = 64 * 1024;
+
 const TWILIO_CALLBACK_KINDS: readonly TwilioCallbackKind[] = ['answer', 'status', 'recording'];
 /**
  * The only header a forwarded Twilio callback carries: `X-Twilio-Signature`, lower-cased as
@@ -501,6 +512,16 @@ export function parseCarrierTwilioCallback(raw: unknown): CarrierTwilioCallbackB
 }
 export function parseCarrierTwilioCallbackAnswer(raw: unknown): CarrierTwilioCallbackAnswer | null {
   return parseForwardedCallbackAnswer(raw);
+}
+export function parseCarrierGossipCallback(raw: unknown): CarrierGossipCallbackBody | null {
+  if (!isRecord(raw) || !isId(raw['callId'])) return null;
+  const { token, body } = raw;
+  if (token !== null && (typeof token !== 'string' || token.length > 1024)) return null;
+  if (typeof body !== 'string' || body.length > MAX_GOSSIP_CALLBACK_BODY) return null;
+  return { callId: raw['callId'], token, body };
+}
+export function parseGossipRequestSync(raw: unknown): GossipRequestSyncBody | null {
+  return isRecord(raw) && isId(raw['reason']) ? { reason: raw['reason'] } : null;
 }
 export function parseSessionBody(raw: unknown): SessionBody | null {
   return isRecord(raw) && isId(raw['sessionId']) ? { sessionId: raw['sessionId'] } : null;
@@ -611,6 +632,8 @@ export interface IpcEventMap {
   'listen.revoke': ListenRevokeBody;
   /** Primary → every media worker: a tenant's account went on hold, changed, or was restored (TA15). */
   'tenant_access.changed': TenantAccessChangedBody;
+  /** Media worker → primary: a dial learnt that the GosSIP edge lacks our trunks (docs/gossip.md GS8). */
+  'gossip.request_sync': GossipRequestSyncBody;
 }
 
 /** Request and response bodies, by request type. */
@@ -622,6 +645,7 @@ export interface IpcRequestMap {
   'carrier.webhook': { req: CarrierWebhookBody; res: CarrierWebhookAnswer };
   'carrier.plivo_callback': { req: CarrierPlivoCallbackBody; res: CarrierPlivoCallbackAnswer };
   'carrier.twilio_callback': { req: CarrierTwilioCallbackBody; res: CarrierTwilioCallbackAnswer };
+  'carrier.gossip_callback': { req: CarrierGossipCallbackBody; res: CarrierWebhookAnswer };
   'agent.return_reserved': { req: SessionBody; res: EmptyBody };
   'reaper.snapshot': { req: EmptyBody; res: ReaperSnapshotBody };
   'softphone.closed_by_sweep': { req: ManualCallRowsBody; res: EmptyBody };
@@ -653,6 +677,7 @@ export const IPC_EVENT_DECODERS: { readonly [K in IpcEventType]: Decoder<IpcEven
   'call.lease': parseCallLease,
   'listen.revoke': parseListenRevoke,
   'tenant_access.changed': parseTenantAccessChanged,
+  'gossip.request_sync': parseGossipRequestSync,
 };
 
 export const IPC_REQUEST_DECODERS: {
@@ -665,6 +690,7 @@ export const IPC_REQUEST_DECODERS: {
   'carrier.webhook': { req: parseCarrierWebhook, res: parseCarrierWebhookAnswer },
   'carrier.plivo_callback': { req: parseCarrierPlivoCallback, res: parseCarrierPlivoCallbackAnswer },
   'carrier.twilio_callback': { req: parseCarrierTwilioCallback, res: parseCarrierTwilioCallbackAnswer },
+  'carrier.gossip_callback': { req: parseCarrierGossipCallback, res: parseCarrierWebhookAnswer },
   'agent.return_reserved': { req: parseSessionBody, res: parseEmptyBody },
   'reaper.snapshot': { req: parseEmptyBody, res: parseReaperSnapshot },
   'softphone.closed_by_sweep': { req: parseManualCallRows, res: parseEmptyBody },
@@ -682,6 +708,8 @@ export const IPC_DEFAULT_DEADLINES_MS: { readonly [K in IpcRequestType]: number 
   'carrier.webhook': 10_000,
   'carrier.plivo_callback': 10_000,
   'carrier.twilio_callback': 10_000,
+  // The edge itself waits 5 s for the answer.
+  'carrier.gossip_callback': 4_000,
   'agent.return_reserved': 5_000,
   'reaper.snapshot': 5_000,
   'softphone.closed_by_sweep': 10_000,
