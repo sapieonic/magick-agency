@@ -634,6 +634,8 @@ export interface IpcEventMap {
   'tenant_access.changed': TenantAccessChangedBody;
   /** Media worker → primary: a dial learnt that the GosSIP edge lacks our trunks (docs/gossip.md GS8). */
   'gossip.request_sync': GossipRequestSyncBody;
+  /** Primary → every media worker: the GosSIP edge restarted; end the calls it lost (docs/gossip.md §5). */
+  'gossip.edge_restarted': EmptyBody;
 }
 
 /** Request and response bodies, by request type. */
@@ -678,6 +680,7 @@ export const IPC_EVENT_DECODERS: { readonly [K in IpcEventType]: Decoder<IpcEven
   'listen.revoke': parseListenRevoke,
   'tenant_access.changed': parseTenantAccessChanged,
   'gossip.request_sync': parseGossipRequestSync,
+  'gossip.edge_restarted': parseEmptyBody,
 };
 
 export const IPC_REQUEST_DECODERS: {

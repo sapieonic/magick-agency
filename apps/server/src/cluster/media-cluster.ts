@@ -502,6 +502,11 @@ export class MediaCluster implements WsHandoffTarget {
     this.supervisor.broadcast('dialable.invalidate', {});
   }
 
+  /** The GosSIP edge restarted: every worker ends the calls of its own that the edge lost (docs/gossip.md §5). */
+  readonly announceGossipRestart = (): void => {
+    this.supervisor.broadcast('gossip.edge_restarted', {});
+  };
+
   /** Slot health for `/readyz`. */
   async health(): ReturnType<ChildSupervisor['health']> {
     return this.supervisor.health(1_000);

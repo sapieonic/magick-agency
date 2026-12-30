@@ -64,6 +64,13 @@ export function setGossipCallbackForwarder(forwarder: GossipCallbackForwarder | 
   gossipForwarder = forwarder;
 }
 
+/** With media workers: tells them the edge restarted, for the calls they hold. Unset in one process. */
+let gossipRestartAnnouncer: (() => void) | null = null;
+
+export function setGossipRestartAnnouncer(announce: (() => void) | null): void {
+  gossipRestartAnnouncer = announce;
+}
+
 export async function webhooksRoutes(
   app: FastifyInstance,
   opts: {
@@ -135,6 +142,7 @@ export async function webhooksRoutes(
   await app.register(registerGossipWebhookRoutes, {
     webrtcBridge,
     forwarder: () => gossipForwarder,
+    announceRestart: () => gossipRestartAnnouncer?.(),
     settings: () => config.telephony.gossip,
     createStores: () => createGossipCallbackStores(config.redis.url, config.redis.keyPrefix),
     ...opts.gossip,

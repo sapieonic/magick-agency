@@ -239,6 +239,7 @@ describe('body decoders', () => {
   it('every decoder survives the JSON round trip of what it accepts', () => {
     const samples: Record<string, unknown> = {
       'gossip.request_sync': { reason: 'edge restarted' },
+      'gossip.edge_restarted': {},
       ready: { role: 'media', slot: 2, pid: 3 },
       'analysis.wake': {},
       'analysis.rate_paused': { untilMs: 5, consecutive: 1 },

@@ -23,6 +23,7 @@ const SECRETS = GOSSIP_E2E_ENV['GOSSIP_CALLBACK_SECRETS']!.split(',');
 const CONSUMER = GOSSIP_E2E_ENV['GOSSIP_CONSUMER']!;
 
 let edge: FakeEdge;
+let edgeUrl: string;
 let server: ClusterServer;
 let floor: ClusterFloor;
 let answers: Array<{ url: string; status: number }>;
@@ -35,12 +36,22 @@ afterEach(async () => {
 }, 120_000);
 afterAll(async () => { await closePool(); await closeTestPool(); await closeTestRedis(); });
 
-async function start(): Promise<{ call: GossipDial; edgeCallId: string; slot: number; media: EdgeMedia; heard: () => number }> {
+const startServer = async (): Promise<ClusterServer> => startClusterServer({
+  ...GOSSIP_E2E_ENV, GOSSIP_BASE_URL: edgeUrl, MEDIA_WORKERS: '2', TELEPHONY_ENABLED_PROVIDERS: '',
+  // Long enough that only the reconnect, not the wait's end, can keep the call.
+  GOSSIP_RECONNECT_WINDOW_MS: '3000', RATE_LIMIT_STATION_MAX: '1000000', LOG_LEVEL: process.env['CLUSTER_TEST_LOG_LEVEL'] ?? 'warn',
+});
+const workerPid = async (slot: number): Promise<number> => (await server.detail()).processes!.find((p) => p?.role === 'media' && p.slot === slot)!.pid;
+
+/** `onDial` runs with the dial at the edge and the call not placed yet. */
+async function start(onDial?: (call: GossipDial) => Promise<void>): Promise<{
+  call: GossipDial; edgeCallId: string; slot: number; media: EdgeMedia; heard: () => number; contactId: string;
+}> {
   await seedGossipTenant();
   await flushTestRedis();
   await insertTrunk(TRUNK);
   await insertNumber(NUMBER, TRUNK);
-  const { campaignId } = await gossipCampaign();
+  const { campaignId, contactId } = await gossipCampaign({ retry_policy: JSON.stringify({ failed: { max_attempts: 9, delay_minutes: 0 } }) });
   answers = [];
   edge = new FakeEdge({
     consumer: CONSUMER, token: GOSSIP_E2E_ENV['GOSSIP_TOKEN']!, secrets: SECRETS,
@@ -53,18 +64,16 @@ async function start(): Promise<{ call: GossipDial; edgeCallId: string; slot: nu
     },
   });
   edge.setTrunk(TRUNK, TRUNK_CONFIG as never);
-  server = await startClusterServer({
-    ...GOSSIP_E2E_ENV, GOSSIP_BASE_URL: await edge.listen(), MEDIA_WORKERS: '2', TELEPHONY_ENABLED_PROVIDERS: '',
-    // Long enough that only the reconnect, not the wait's end, can keep the call.
-    GOSSIP_RECONNECT_WINDOW_MS: '3000', RATE_LIMIT_STATION_MAX: '1000000', LOG_LEVEL: process.env['CLUSTER_TEST_LOG_LEVEL'] ?? 'warn',
-  });
+  if (onDial) edge.onRequest = async (req) => { if (req.method === 'POST' && req.path === '/v1/calls') await onDial(req.body as GossipDial); };
+  edgeUrl = await edge.listen();
+  server = await startServer();
   floor = new ClusterFloor(server.origin);
   const agent = await floor.join({ tenantId: TENANT, accountId: ACCOUNT, campaignId, agentUserId: '7a1d0c8e-3d0e-4c7a-8b44-000000000001' });
   floor.startPings();
   const call = await waitFor('the dial', () => dials(edge)[0], 30_000, () => server.output.slice(-20).join('\n'));
-  const edgeCallId = edge.callIds[0]!;
+  const edgeCallId = await waitFor('the call placed', () => edge.callIds[0]);
   return {
-    call, edgeCallId, slot: slotFor(agent.sessionId, 2), heard: () => agent.heard,
+    call, edgeCallId, contactId, slot: slotFor(agent.sessionId, 2), heard: () => agent.heard,
     media: new EdgeMedia(server.origin, call.stream_url, edgeCallId, { consumer: CONSUMER, secrets: SECRETS }),
   };
 }
@@ -107,8 +116,7 @@ describe('GosSIP with media workers: the real server as a primary and two worker
     await media.connect();
     media.speak(SPEECH);
     await waitFor('the customer heard', () => { media.speak([true]); return heard() > 0; });
-    const pid = (await server.detail()).processes!.find((p) => p?.role === 'media' && p.slot === slot)!.pid;
-    process.kill(pid, 'SIGKILL');
+    process.kill(await workerPid(slot), 'SIGKILL');
     await waitFor('the socket gone', () => media.closes.length > 0);
     // Refused with HTTP whether the worker is away or back without the call.
     await expect(media.open()).rejects.toMatchObject({ status: expect.any(Number) });
@@ -120,5 +128,39 @@ describe('GosSIP with media workers: the real server as a primary and two worker
     expect(answers.at(-1)!.status).toBe(200);
     // Late data only: the stale-call reap ends a dead worker's row, as on every carrier.
     expect((await callRow(call.client_ref))!.provider_call_id).toBe(edgeCallId);
+  }, 180_000);
+
+  it('the edge restarts with a phone ringing: the worker ends its call at once', async () => {
+    const { call } = await start();
+    await waitFor('the dial returned', async () => (await callRow(call.client_ref))?.provider_call_id);
+    edge.restart();
+    expect(await edge.sendEdgeStarted()).toBe(200);
+    expect(await waitFor('terminal', async () => { const r = await callRow(call.client_ref); return r?.ended_at ? r : null; }, 5_000))
+      .toMatchObject({ status: 'failed', outcome: 'service_shutdown' });
+  }, 180_000);
+
+  it.each([
+    ['its media worker', async (call: GossipDial) => { process.kill(await workerPid(Number(new URL(call.stream_url).searchParams.get('w'))), 'SIGKILL'); }],
+    ['the whole server', async () => {
+      const pids = (await server.detail()).processes!.flatMap((p) => (p ? [p.pid] : []));
+      for (const pid of new Set([server.child.pid!, ...pids])) process.kill(pid, 'SIGKILL');
+    }],
+  ])('%s killed between the dial and its answer: one attempt charged, no second call, and the phone hung up when it answers', async (who, kill) => {
+    let killed = 0;
+    const { call, edgeCallId, contactId } = await start(async (call) => { if (killed++ === 0) await kill(call); });
+    if (who === 'the whole server') server = await startServer();
+    const contact = await waitFor('the contact settled', async () => {
+      const { rows: [c] } = await getTestPool().query<{ state: string; attempt_count: number; our_fault_attempts: number; wait_s: number }>(
+        `SELECT state, attempt_count, our_fault_attempts, extract(epoch FROM next_attempt_at - now())::float8 AS wait_s FROM agency_contacts WHERE id = $1`, [contactId]);
+      return c!.state !== 'in_flight' ? c : null;
+    }, 60_000);
+    expect(contact).toMatchObject({ state: 'pending', attempt_count: 1, our_fault_attempts: 0 });
+    expect(contact!.wait_s).toBeGreaterThan(14 * 60);
+    // The person answers a phone nobody is behind.
+    await edge.answer(edgeCallId);
+    const media = new EdgeMedia(server.origin, call.stream_url, edgeCallId, { consumer: CONSUMER, secrets: SECRETS });
+    await expect(media.open()).rejects.toMatchObject({ status: expect.any(Number) });
+    await waitFor('the hang-up at the edge', () => hangups(edge).includes(edgeCallId), 15_000);
+    expect(dials(edge)).toHaveLength(1);
   }, 180_000);
 });

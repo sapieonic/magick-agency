@@ -99,6 +99,8 @@ export interface GossipWebhookOptions {
   webrtcBridge: WebRtcBridgeManager | null | undefined;
   /** The media-worker forwarder, read per request (set once the cluster starts); null in one process. */
   forwarder: () => GossipCallbackForwarder | null;
+  /** Tell the media workers that the edge restarted; nothing to do in one process. */
+  announceRestart: () => void;
   /** `config.telephony.gossip`; read per request (tests set it). */
   settings: () => GossipSettings;
   /** The shared nonce and event stores, made on first use and closed with the app. */
@@ -145,6 +147,12 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
     }
     // An event a newer edge sends that this version has no use for.
     if (event.event === 'unknown') return answer(200);
+    // The calls the edge was on are gone, and a ringing one gets no callback: each process asks
+    // about its own (docs/gossip.md §5). Not waited for, and harmless when the event is repeated.
+    if (event.event === 'edge-started') {
+      void bridge.endCallsLostByCarrier(GOSSIP_PROVIDER);
+      opts.announceRestart();
+    }
     // Not claimed: the sync only looks at the edge, so a repeat does no harm. One no running sync
     // took (it is starting or stopping) is a 503, and the edge delivers it again. The answer is read
     // for this event alone: the sync gives false for every other.

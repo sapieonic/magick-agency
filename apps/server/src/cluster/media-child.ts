@@ -13,7 +13,7 @@
  * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`,
  * `carrier.gossip_callback`, `agent.return_reserved`, `reaper.snapshot`,
  * `softphone.closed_by_sweep`, `health.ping` and `shutdown`, applies `pacing.revoke`, `station.broadcast`, `station.send`,
- * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded`, `listen.revoke` and
+ * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `gossip.edge_restarted`, `reaper.forget_unrecorded`, `listen.revoke` and
  * `tenant_access.changed` (applied to this process's `TenantAccessService`, docs/tenant-access.md TA15), and tells the primary
  * `ready`, `station.attached` / `.detached` / `.ended` / `.snapshot`, `pacing.invalidate`,
  * `cache.invalidate`, `voice.wake_self_heal`, `analysis.wake` and `listen.revoke` (a supersede).
@@ -34,6 +34,7 @@ import { handleVoicelinkStatusWebhook } from '../api/routes/webhooks.routes.js';
 import { handlePlivoCallback } from '../api/routes/webhooks/plivo.js';
 import { handleTwilioCallback } from '../api/routes/webhooks/twilio.js';
 import { handleGossipCallback } from '../api/routes/webhooks/gossip.js';
+import { GOSSIP_PROVIDER } from '../telephony/gossip/gossip-edge.js';
 import { setGossipSync } from '../telephony/gossip/gossip-sync-seam.js';
 import type { IpcChannel } from './ipc-channel.js';
 import type { HealthBody } from './ipc-protocol.js';
@@ -235,6 +236,9 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // agent's own call, the wrap-up redial, the tagged soft phone) must not use it from this
   // process's cache (PL13).
   channel.onEvent('dialable.invalidate', () => clearDialableCallerIdCache());
+
+  // The GosSIP edge restarted (its `edge-started` came to the primary): end this worker's calls it lost.
+  channel.onEvent('gossip.edge_restarted', () => { void bridge.endCallsLostByCarrier(GOSSIP_PROVIDER); });
 
   // A tenant's account went on hold, changed or was restored in the primary (TA15): applied here
   // at once, so this worker's bridge, station sockets and requests read it before the next

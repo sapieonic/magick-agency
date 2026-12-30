@@ -5,7 +5,7 @@ import { newId, signRequest } from '@magick-comms/gossip-sdk/testing';
 import { MediaCluster } from '../../../src/cluster/media-cluster.js';
 import { IPC_REQUEST_DECODERS } from '../../../src/cluster/ipc-protocol.js';
 import { installIpcGossipSync } from '../../../src/cluster/media-child.js';
-import { webhooksRoutes, setGossipCallbackForwarder } from '../../../src/api/routes/webhooks.routes.js';
+import { webhooksRoutes, setGossipCallbackForwarder, setGossipRestartAnnouncer } from '../../../src/api/routes/webhooks.routes.js';
 import { handleGossipCallback } from '../../../src/api/routes/webhooks/gossip.js';
 import { getGossipSync, setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
 import { EMPTY_SNAPSHOT, FakeChildProcess } from '../../helpers/fake-child-process.js';
@@ -26,6 +26,7 @@ const CALL_ID = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
 const makeBridge = () => ({
   verifyWsToken: vi.fn(async (_id: string, token: string | undefined) => token === 'wh'),
   handleCarrierStatus: vi.fn().mockResolvedValue(undefined),
+  endCallsLostByCarrier: vi.fn().mockResolvedValue(undefined),
 });
 let workerBridge: ReturnType<typeof makeBridge>;
 let primaryBridge: ReturnType<typeof makeBridge>;
@@ -59,6 +60,7 @@ beforeEach(async () => {
   });
   await cluster.start();
   setGossipCallbackForwarder(cluster.gossipCallbackForwarder);
+  setGossipRestartAnnouncer(cluster.announceGossipRestart);
   app = Fastify({ logger: false });
   await app.register(webhooksRoutes, {
     prefix: '/api/v1/webhooks',
@@ -69,6 +71,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   setGossipCallbackForwarder(null);
+  setGossipRestartAnnouncer(null);
   setGossipSync(null);
   await app.close();
   await cluster.stop(1_000);
@@ -142,6 +145,25 @@ describe('GosSIP callbacks forwarded to the media worker their `w` names', () =>
     expect(workerBridge.verifyWsToken).not.toHaveBeenCalled();
     expect(await post(null, { event: 'ringing', sip_status: 180 })).toBe(200);
     expect(forwarded(0)).toBe(1);
+  });
+});
+
+describe('the edge restarted', () => {
+  const started = { event: 'edge-started', boot_id: newId('boot' as never) };
+  const announced = (slot: number): number => forks[slot]!.sent.filter((m) => (m as { type?: string }).type === 'gossip.edge_restarted').length;
+
+  it('every process ends the calls the edge lost, before the event is answered, even when the trunk sync is not up', async () => {
+    setGossipSync({ requestSync: vi.fn(), handleCallback: () => false });
+    expect(await post(null, started)).toBe(503);
+    expect(primaryBridge.endCallsLostByCarrier).toHaveBeenCalledExactlyOnceWith('gossip');
+    expect([announced(0), announced(1)]).toEqual([1, 1]);
+  });
+
+  it('no other event does', async () => {
+    expect(await post(null, { event: 'trunk-status' })).toBeLessThan(500);
+    expect(await post('?token=wh&w=1')).toBe(200);
+    expect(primaryBridge.endCallsLostByCarrier).not.toHaveBeenCalled();
+    expect([announced(0), announced(1)]).toEqual([0, 0]);
   });
 });
 
