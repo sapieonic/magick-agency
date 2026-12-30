@@ -4,6 +4,7 @@
 import type { CallEvent } from '../types.js';
 import type { CarrierEventFacts, CarrierTerminalOutcome } from '../carrier-module.js';
 import type { ParsedCallback } from '@magick-comms/gossip-sdk';
+import type { GossipDialRefusalCause } from '@magick-agency/observability/metrics/voice';
 
 /** What the edge says about a call that has ended. */
 export interface GossipEnding {
@@ -55,6 +56,30 @@ function numberIsDead(e: GossipEnding): boolean {
 }
 
 /**
+ * The reasons that are the trunk's own, or our set-up of it, with the cause each is counted under
+ * (GS15). They come as the answer to a dial or, when the trunk had sent `100 Trying`, as a
+ * `hangup`: the same fact either way, and never the contact's.
+ */
+const TRUNK_FAULTS: ReadonlyMap<string, GossipDialRefusalCause> = new Map([
+  ['auth_rejected', 'trunk_login'],
+  ['transport_error', 'trunk_unreachable'],
+  ['not_sent', 'trunk_unreachable'],
+  ['media_not_acceptable', 'trunk_refused'],
+  ['rate_limited', 'busy'],
+  ['carrier_congestion', 'busy'],
+]);
+
+/** The cause an unanswered `outcome` that is the trunk's fault is counted under. */
+export function trunkFaultCause(outcome: string): GossipDialRefusalCause {
+  return TRUNK_FAULTS.get(outcome) ?? 'trunk_refused';
+}
+
+/** A call the edge does not know: it restarted under it, and nothing else will be said of it. */
+export const LOST_BY_THE_EDGE: CarrierTerminalOutcome = {
+  status: 'failed', outcome: 'service_shutdown', rawCause: 'not_found', sipCode: '', fault: 'edge',
+};
+
+/**
  * Classify an ending. `answered` is the edge's own answer or the bridge's anchor.
  *
  * `rawCause` is diagnostics only, but a `failed` call's is also its error text, which the outcome
@@ -72,7 +97,7 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
   // Our own edge went down under the call: the same fact as a restart of this server, which
   // never spends the contact's allowance (`classifyAttemptOutcome`).
   if (e.reason === 'system_shutdown' || e.reason === 'edge_restart') {
-    return out(answered ? 'completed' : 'failed', 'service_shutdown');
+    return answered ? out('completed', 'service_shutdown') : { ...out('failed', 'service_shutdown'), fault: 'edge' };
   }
   if (answered) {
     if (e.reason === 'max_duration') return out('completed', 'max_duration_reached');
@@ -88,8 +113,10 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
         : out('no_answer', 'no_answer');
     case 'canceled':
       return out('canceled', 'canceled');
-    default:
-      return out('failed', reason || 'telephony_error');
+    default: {
+      const failed = out('failed', reason || 'telephony_error');
+      return TRUNK_FAULTS.has(reason) ? { ...failed, fault: 'trunk' } : failed;
+    }
   }
 }
 

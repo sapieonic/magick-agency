@@ -6,7 +6,8 @@ import { MemoryNonceStore, verifyRequest } from '@magick-comms/gossip-sdk';
 import type { CarrierLifecycle, CarrierMediaProtocol, CarrierModule, CarrierStartResult } from '../carrier-module.js';
 import { carrierStreamUrl } from '../../core/bridge/carrier-urls.js';
 import { voicelinkMedia } from '../voicelink/voicelink.media.js';
-import { readGossipEvent } from './gossip.ending.js';
+import { trackGossipDialRefusal } from '@magick-agency/observability/metrics/voice';
+import { readGossipEvent, trunkFaultCause } from './gossip.ending.js';
 import { gossipCapabilities } from './gossip.capabilities.js';
 import { GOSSIP_CALL_ID } from './gossip-ids.js';
 
@@ -52,6 +53,7 @@ export const gossipLifecycle: CarrierLifecycle = {
   readEvent: readGossipEvent,
   // The adapter has classified it already, by the callback's own table.
   classifyEndedState: (state) => state.ended ?? null,
+  noteFault: (outcome, fault) => { if (fault === 'trunk') trackGossipDialRefusal(trunkFaultCause(outcome)); },
 };
 
 /**
@@ -74,6 +76,7 @@ export const gossipCarrier: CarrierModule = {
   mediaUrlInDialRequest: true,
   streamTokenIn: 'query',
   cancelsRinging: gossipCapabilities.cancelsRinging,
+  namedMeansPlaced: true,
   lifecycle: gossipLifecycle,
 
   mediaUpgrade: {

@@ -19,6 +19,10 @@ export const gossipCapabilities: CarrierDescriptor = {
   // The caller ID decides the trunk, so it must be a number of ours (GS5).
   callerIdsFromInventoryOnly: true,
   campaignsNeedReadyServiceAccount: true,
+  // §5: what a busy, broken or silent trunk does to the dialling.
+  holdsBusyCallerIds: true,
+  unknownDialSpendsAttempt: true,
+  trunkFaultsPauseCampaign: true,
   // Env only, never tenant data (the SSRF rule in `factory.ts`).
   webhookBaseUrl: (telephony) => telephony.gossip?.webhookBaseUrl ?? '',
   // Optional (GS1, as TW3): off until the account is set. Config refuses a part of one, so the

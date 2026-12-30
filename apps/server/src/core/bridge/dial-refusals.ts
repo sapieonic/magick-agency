@@ -16,6 +16,7 @@ import type { CarrierAccountPauseReason } from '@magick-agency/contracts/agency'
 import {
   carrierDialNotSentReason,
   carrierDialRefusalStatus,
+  carrierRetryAfterMs,
   DIAL_OUTCOME_UNKNOWN_ERROR_CODE,
   isCarrierApiRefused,
   isCarrierAuthRejected,
@@ -66,7 +67,8 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
 /**
  * What a dial's rejection means to the callers of the bridge:
  *  - `station_unavailable`: the agent's socket was not open at dial time;
- *  - `capacity`: an admission refusal ({@link CAPACITY_REFUSAL_CODES});
+ *  - `capacity`: an admission refusal ({@link CAPACITY_REFUSAL_CODES}), with how long the carrier
+ *    wants no dial for when it says so (`CarrierRateLimitedError.retryAfterMs`);
  *  - `carrier_account`: the carrier account cannot dial, with the pause it writes
  *    ({@link CARRIER_ACCOUNT_PAUSES});
  *  - `not_sent`: the adapter would not send the dial, and why;
@@ -90,7 +92,7 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  */
 export type DialRefusal =
   | { kind: 'station_unavailable' }
-  | { kind: 'capacity' }
+  | { kind: 'capacity'; retryAfterMs?: number }
   | { kind: 'carrier_account'; pause: CarrierAccountPauseReason }
   | { kind: 'not_sent'; reason: CarrierDialNotSentReason }
   | { kind: 'carrier_api_refused' }
@@ -105,7 +107,10 @@ export function classifyDialRefusal(err: unknown): DialRefusal {
   if (err.code === 'station_socket_unavailable') return { kind: 'station_unavailable' };
   if (err.code === 'tenant_read_only') return { kind: 'tenant_read_only' };
   if (err.code === 'destination_not_allowed' || err.code === 'outside_calling_ceiling') return { kind: 'dial_policy', code: err.code };
-  if (CAPACITY_REFUSAL_CODES.has(err.code)) return { kind: 'capacity' };
+  if (CAPACITY_REFUSAL_CODES.has(err.code)) {
+    const retryAfterMs = carrierRetryAfterMs(err);
+    return retryAfterMs === null ? { kind: 'capacity' } : { kind: 'capacity', retryAfterMs };
+  }
   const pause = CARRIER_ACCOUNT_PAUSES.get(err.code);
   if (pause) return { kind: 'carrier_account', pause };
   if (err.code === 'telephony_init_failed') {

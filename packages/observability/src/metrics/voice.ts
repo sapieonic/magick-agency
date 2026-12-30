@@ -383,13 +383,12 @@ export function trackCarrierDialRefusal(provider: string, kind: CarrierDialRefus
   safeEmit('carrier-dial-refusal', () => carrierDialRefusalsTotal.inc({ provider, kind }));
 }
 
-// ── GosSIP dials that placed no call, by cause (docs/gossip.md GS15) ──────────
-// `carrier_dial_refusals_total` says a dial was not sent; this says what an operator must fix. The
-// refusal breaker does not watch the service's own accounts, so without it a broken token or trunk
-// only shows as contacts that are held one dial at a time. `cause` is a closed, code-owned set; no
+// ── GosSIP dials that reached nobody for a cause of ours or the trunk's (docs/gossip.md GS15) ──────────
+// `carrier_dial_refusals_total` says a dial was not sent; this says what an operator must fix,
+// whether the edge said it in the dial's answer or in the call's `hangup`. `cause` is a closed, code-owned set; no
 // tenant, trunk or call ids. No series exists while the carrier is not configured.
 const gossipDialRefusalsTotal = counter<'cause'>(meter, 'gossip_dial_refusals_total', {
-  description: 'GosSIP dials that placed no call, by cause (edge_login, trunk_login, edge_unreachable, edge_error, trunk_down, trunk_missing, trunk_unreachable, trunk_refused, trunk_unreadable, no_trunk, policy, busy, bad_number, not_configured, outcome_unknown)',
+  description: 'GosSIP dials that reached nobody through a fault on our side or at the trunk, by cause (edge_login, trunk_login, edge_unreachable, edge_error, trunk_down, trunk_missing, trunk_unreachable, trunk_refused, trunk_unreadable, no_trunk, policy, busy, bad_number, not_configured, outcome_unknown)',
 });
 
 /** The `cause` label of `gossip_dial_refusals_total`. */

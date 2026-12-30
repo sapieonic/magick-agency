@@ -17,6 +17,9 @@ import {
   carrierAccountModeAllowed,
   carrierCallerIdsFromInventoryOnly,
   carrierCancelsRinging,
+  carrierChargesUnknownDials,
+  carrierHoldsBusyCallerIds,
+  carrierTrunkFaultsPause,
   carrierDetectsMachines,
   carrierSupportsPredictive,
   carrierHasServiceAccount,
@@ -296,6 +299,15 @@ describe('carrier conformance: every list equals the catalogue', () => {
       await expect(access({ provider: name, telephony_credential_id: null, tenant_id: 't1' }), name)
         .rejects.toMatchObject({ reason: 'not_recorded' });
     }
+  });
+
+  it('only GosSIP holds a busy trunk`s numbers, charges an unknown dial and pauses on trunk faults (docs/gossip.md §5)', () => {
+    for (const says of [carrierHoldsBusyCallerIds, carrierChargesUnknownDials, carrierTrunkFaultsPause]) {
+      expect(names.filter((n) => says(n)), says.name).toEqual(['gossip']);
+      expect(says('nobody')).toBe(false);
+      expect(says(null)).toBe(false);
+    }
+    expect(names.filter((n) => findCarrierModule(n)!.namedMeansPlaced === true)).toEqual(['gossip']);
   });
 
   it('caller IDs come from the inventory alone only on a carrier with a service account (GS5)', () => {

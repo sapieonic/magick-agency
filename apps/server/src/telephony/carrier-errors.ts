@@ -68,8 +68,11 @@ export class CarrierRequestTimeoutError extends Error {
  */
 export class CarrierDialOutcomeUnknownError extends Error {
   readonly dialOutcomeUnknown = true;
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** The carrier's id for the call it may have placed, when its answer gave one: hang it up by this. */
+  readonly carrierCallId?: string;
+  constructor(message: string, options?: { cause?: unknown; carrierCallId?: string | undefined }) {
     super(message, options);
+    if (options?.carrierCallId) this.carrierCallId = options.carrierCallId;
     this.name = 'CarrierDialOutcomeUnknownError';
   }
 }
@@ -107,6 +110,12 @@ function causeChainHas(err: unknown, flag: string): boolean {
  */
 export function isDialOutcomeUnknown(err: unknown): boolean {
   return causeChainHas(err, 'dialOutcomeUnknown');
+}
+
+/** The call id a {@link CarrierDialOutcomeUnknownError} in `err`'s `cause` chain names, or null. */
+export function unknownDialCallId(err: unknown): string | null {
+  const id = findInCauseChain(err, (link) => link['dialOutcomeUnknown'] === true && typeof link['carrierCallId'] === 'string');
+  return (id?.['carrierCallId'] as string | undefined) ?? null;
 }
 
 /**
@@ -245,6 +254,11 @@ export class CarrierRateLimitedError extends Error {
     readonly source: 'local_gate' | 'carrier',
     /** How long the dial waited for a slot before giving up (0 for `carrier`). */
     readonly waitedMs: number,
+    /**
+     * How long the carrier wants no dial for, when it says (docs/gossip.md §5): the contact waits
+     * at least that long. Absent: back-pressure that clears by itself, tried again at once.
+     */
+    readonly retryAfterMs?: number,
   ) {
     super(source === 'local_gate'
       ? `${provider} dial not sent: the account's calls-per-second limit gave no slot within ${waitedMs} ms`
@@ -282,6 +296,13 @@ export function carrierDialNotSentReason(err: unknown): CarrierDialNotSentReason
   const notSent = findInCauseChain(err, (link) => link['carrierDialNotSent'] === true);
   if (!notSent) return null;
   return notSent['reason'] === 'destination' || notSent['reason'] === 'network' ? notSent['reason'] : 'configuration';
+}
+
+/** The wait a {@link CarrierRateLimitedError} in `err`'s `cause` chain asks for, or null. */
+export function carrierRetryAfterMs(err: unknown): number | null {
+  const limited = findInCauseChain(err, (link) => link['carrierRateLimited'] === true);
+  const ms = limited?.['retryAfterMs'];
+  return typeof ms === 'number' && ms > 0 ? ms : null;
 }
 
 /** Whether `err`, or an error in its `cause` chain, is a {@link CarrierRateLimitedError}. */

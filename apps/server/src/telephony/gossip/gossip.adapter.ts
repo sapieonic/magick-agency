@@ -13,6 +13,7 @@ import {
 import { createChildLogger } from '@magick-agency/observability';
 import { trackCarrierDialRefusal, trackGossipDialRefusal, type GossipDialRefusalCause } from '@magick-agency/observability/metrics/voice';
 import type { AppConfig } from '../../config/index.js';
+import type { CarrierTerminalOutcome } from '../carrier-module.js';
 import type {
   AnnouncementResponseParams,
   AnswerResponseOptions,
@@ -32,10 +33,11 @@ import {
   CarrierRateLimitedError,
   type CarrierDialNotSentReason,
 } from '../carrier-errors.js';
+import { getCallerIdHolds } from '../caller-id-hold.js';
 import { gossipCapabilities } from './gossip.capabilities.js';
 import { findGossipDialTrunk, type GossipDialTrunk } from './gossip-dial-trunk.js';
 import { GOSSIP_DIAL_RECOVER_MS, GOSSIP_PROVIDER, gossipClient, gossipConfigured } from './gossip-edge.js';
-import { classifyGossipEnding, readGossipEnding } from './gossip.ending.js';
+import { classifyGossipEnding, LOST_BY_THE_EDGE, readGossipEnding, trunkFaultCause } from './gossip.ending.js';
 import { GOSSIP_CALL_ID } from './gossip-ids.js';
 import { getGossipSync } from './gossip-sync-seam.js';
 
@@ -44,8 +46,18 @@ const log = createChildLogger({ component: 'gossip-adapter' });
 /** The edge's own limits on a call's length, in seconds. */
 const MIN_DURATION_S = 10;
 const MAX_DURATION_S = 14_400;
-/** How long a hang-up or a state read may take. */
+/** How long a state read may take. */
 const CONTROL_TIMEOUT_MS = 5_000;
+/** How long one try of a hang-up may take, and the waits before the next ones: about 7 s in all. */
+const HANGUP_TIMEOUT_MS = 2_000;
+const HANGUP_RETRY_WAITS_MS = [250, 1_000] as const;
+/**
+ * How long a caller ID is held when its trunk or the edge cannot take a dial: what the edge asks
+ * for, never less than the floor nor more than the cap, and this when it does not say.
+ */
+const HOLD_DEFAULT_MS = 15_000;
+const HOLD_FLOOR_MS = 5_000;
+const HOLD_CAP_MS = 10 * 60_000;
 /** How long a dial waits to learn the edge's boot id when this process does not know it yet. */
 const PRIME_TIMEOUT_MS = 1_000;
 
@@ -159,27 +171,35 @@ export class GossipAdapter implements TelephonyProvider {
       const { call } = await client.calls.create(body, { idempotencyKey: req.callId, recoverMs: GOSSIP_DIAL_RECOVER_MS });
       return { providerCallId: call.id };
     } catch (err) {
+      const holdMs = holdFor(err);
+      if (holdMs !== null) await getCallerIdHolds().hold(GOSSIP_PROVIDER, from, holdMs);
       const settled = refusedByTheFarSide(err);
       if (settled) {
-        if (settled.settled?.status === 'failed') trackGossipDialRefusal('trunk_refused');
+        if (settled.settled.status === 'failed') trackGossipDialRefusal(trunkFaultCause(settled.settled.outcome));
         return settled;
       }
-      this.hangUpIfNamed(err, req.callId);
-      throw dialError(err);
+      throw dialError(err, holdMs);
     }
   }
 
-  /** A dial that may have rung somebody and says which call it is: hang it up, not waited for. */
-  private hangUpIfNamed(err: unknown, callId: string): void {
-    if (!isGossipError(err) || err.outcome !== 'unknown' || err.callId === undefined) return;
-    const named = err.callId;
-    void this.endCall(named).catch((hangupErr: unknown) =>
-      log.warn({ err: hangupErr, callId, carrierCallId: named }, 'Could not hang up a GosSIP call whose dial failed unclearly'));
-  }
-
-  /** Ends the call, ringing or answered. One already over (or that a restarted edge forgot) is done. */
+  /**
+   * Ends the call, ringing or answered. One already over (or that a restarted edge forgot) is
+   * done. Tried again when it fails, unless the edge refuses our token: the leg that is left up is
+   * a customer's phone ringing, or a line held open.
+   */
   async endCall(providerCallId: string): Promise<void> {
-    await edgeClient(this.settings).calls.hangup(callIdOf(providerCallId), { timeoutMs: CONTROL_TIMEOUT_MS });
+    const id = callIdOf(providerCallId);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await edgeClient(this.settings).calls.hangup(id, { timeoutMs: HANGUP_TIMEOUT_MS });
+        return;
+      } catch (err) {
+        const wait = HANGUP_RETRY_WAITS_MS[attempt];
+        if (wait === undefined || (isGossipError(err) && err.code === 'unauthorized')) throw err;
+        log.warn({ err, carrierCallId: id }, 'GosSIP hang-up failed, trying again');
+        await new Promise((resolve) => { setTimeout(resolve, wait); });
+      }
+    }
   }
 
   async getCallStatus(providerCallId: string): Promise<ProviderCallStatus> {
@@ -187,6 +207,8 @@ export class GossipAdapter implements TelephonyProvider {
     try {
       call = await edgeClient(this.settings).calls.get(callIdOf(providerCallId), { timeoutMs: CONTROL_TIMEOUT_MS });
     } catch (err) {
+      // It keeps every call it is on, so one it does not know was lost with it (a restart).
+      if (isGossipError(err) && err.code === 'not_found') return { status: 'failed', ended: LOST_BY_THE_EDGE };
       log.warn({ err, carrierCallId: providerCallId }, 'Could not read a GosSIP call');
       return { status: 'unknown' };
     }
@@ -251,38 +273,62 @@ function notSent(cause: GossipDialRefusalCause, reason: CarrierDialNotSentReason
   return new CarrierDialNotSentError(GOSSIP_PROVIDER, reason, detail);
 }
 
+/** The edge has locked us out for a wrong token: a set-up fault, whatever status it comes with. */
+function lockedOut(err: GossipApiError): boolean {
+  return err.details?.['reason'] === 'auth_failures';
+}
+
+/** The refusals that say the trunk, its carrier or the edge itself cannot take a dial just now. */
+const BUSY_OR_AWAY: ReadonlySet<string> = new Set([
+  'rate_limited', 'quota_exceeded', 'capacity_exceeded', 'draining', 'trunk_down', 'not_found', 'not_sent', 'internal_error',
+]);
+
+/** How long the dial's caller ID is held after this failure, or null when the failure is not of that kind. */
+function holdFor(err: unknown): number | null {
+  if (!isGossipError(err) || err.outcome === 'unknown' || lockedOut(err as GossipApiError)) return null;
+  const code: string = err.code;
+  if (!BUSY_OR_AWAY.has(code) && err.outcome !== 'not_sent' && err.retryAfterMs === undefined) return null;
+  return Math.min(HOLD_CAP_MS, Math.max(HOLD_FLOOR_MS, err.retryAfterMs ?? HOLD_DEFAULT_MS));
+}
+
 /**
- * GS12: the far side refused the call before it rang, and the answer says how the call ended.
- * No callback follows, so the ending goes back with the dial. Null for any other failure.
+ * GS12: the far side refused the call before it rang, and the answer says how the call ended
+ * (`busy`, a dead number, a trunk that is full). No callback follows, so the ending goes back with
+ * the dial, whichever code it came with: an INVITE went out, so it is a call and not a dial to
+ * send again. A fault of the trunk's own is told the same way as its `hangup` would tell it, with
+ * `fault`. Null for any other failure.
  */
-function refusedByTheFarSide(err: unknown): InitiateCallResult | null {
-  if (!isGossipError(err) || err.code !== 'refused' || err.outcome !== 'refused') return null;
+function refusedByTheFarSide(err: unknown): (InitiateCallResult & { settled: CarrierTerminalOutcome }) | null {
+  if (!isGossipError(err) || err.outcome !== 'refused') return null;
   const api = err as GossipApiError;
-  const { call_id: callId, call_status: status, call_reason: reason, q850 } = api.details;
+  const { call_id: callId, call_status: status, call_reason: reason, q850 } = api.details ?? {};
   if (typeof callId !== 'string' || !GOSSIP_CALL_ID.test(callId) || typeof status !== 'string') return null;
   const ending = readGossipEnding({ status, reason, q850, sip_status: api.sipStatus, ended_by: 'remote', answered: false });
   return { providerCallId: callId, settled: classifyGossipEnding(ending, false) };
 }
 
 /** What a dial that placed no known call means (the table of docs/gossip.md §5). */
-function dialError(err: unknown): Error {
+function dialError(err: unknown, holdMs: number | null): Error {
   if (!isGossipError(err) || err.outcome === 'unknown') {
     trackGossipDialRefusal('outcome_unknown');
     trackCarrierDialRefusal(GOSSIP_PROVIDER, 'outcome_unknown');
     return new CarrierDialOutcomeUnknownError(
-      `GosSIP gave no clear answer to the dial${isGossipError(err) ? ` (${err.code})` : ''}; the call may have been placed`, { cause: err },
+      `GosSIP gave no clear answer to the dial${isGossipError(err) ? ` (${err.code})` : ''}; the call may have been placed`,
+      { cause: err, carrierCallId: isGossipError(err) ? err.callId : undefined },
     );
   }
   const code: string = err.code;
+  if (lockedOut(err as GossipApiError)) return notSent('edge_login', 'configuration', 'the edge refuses us after too many wrong tokens');
   switch (code) {
     // Back-pressure: the edge, the trunk or the trunk's carrier is full, or the edge is stopping.
+    // Never tried again at once: the number is held, and the contact waits as long.
     case 'rate_limited':
     case 'quota_exceeded':
     case 'capacity_exceeded':
     case 'draining':
       trackGossipDialRefusal('busy');
       trackCarrierDialRefusal(GOSSIP_PROVIDER, 'rate_limited');
-      return new CarrierRateLimitedError(GOSSIP_PROVIDER, 'carrier', 0);
+      return new CarrierRateLimitedError(GOSSIP_PROVIDER, 'carrier', 0, holdMs ?? HOLD_DEFAULT_MS);
     case 'trunk_down':
       return notSent('trunk_down', 'network', 'the trunk is down');
     case 'not_found':

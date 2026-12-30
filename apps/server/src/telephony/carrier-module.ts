@@ -90,7 +90,16 @@ export interface CarrierTerminalOutcome {
   outcome: string;
   rawCause: string;
   sipCode: string;
+  /**
+   * Whose fault an unanswered end was, for a carrier that says (docs/gossip.md §5): `trunk`, the
+   * trunk or our set-up of it refused the call; `edge`, our own SIP edge lost it. Such an end says
+   * nothing about the contact, so it spends none of their attempts. Absent: the customer's own
+   * outcome, or a carrier that does not say.
+   */
+  fault?: CarrierFault;
 }
+
+export type CarrierFault = 'trunk' | 'edge';
 
 /** What the bridge reads off one of a carrier's lifecycle events. */
 export interface CarrierEventFacts {
@@ -136,6 +145,12 @@ export interface CarrierLifecycle {
    * Plivo's CDR states are unconfirmed until its live check (docs/twilio.md §5 Q12).
    */
   classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
+  /**
+   * An unanswered call has ended by a {@link CarrierFault} the bridge honours, learned from a
+   * callback or a state read (a dial's own answer is counted by the adapter). For the carrier's
+   * own metric. Must not throw.
+   */
+  noteFault?(outcome: string, fault: CarrierFault): void;
 }
 
 export interface CarrierModule {
@@ -198,6 +213,12 @@ export interface CarrierModule {
    * timeout). Held equal to the adapters by `test/unit/telephony/carrier-conformance.test.ts`.
    */
   readonly limitsInboundCallDuration?: boolean;
+  /**
+   * True for a carrier whose callbacks and stream name a call only once it has placed it
+   * (docs/gossip.md §5): a dial whose own answer is lost, but which one of them has named already,
+   * is a placed call and carries on. Absent: a dial with no clear answer ends the call.
+   */
+  readonly namedMeansPlaced?: boolean;
   /** Set by a carrier that signs its media socket's upgrade request (docs/gossip.md GS13). */
   readonly mediaUpgrade?: CarrierMediaUpgrade;
 }

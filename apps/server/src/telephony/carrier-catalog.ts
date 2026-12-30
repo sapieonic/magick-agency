@@ -66,6 +66,22 @@ export interface CarrierDescriptor {
    */
   readonly campaignsNeedReadyServiceAccount?: true;
   /**
+   * True: its adapter holds a caller ID the carrier cannot take dials from for now
+   * (`caller-id-hold.ts`), and pacing leaves a held one out (docs/gossip.md §5).
+   */
+  readonly holdsBusyCallerIds?: true;
+  /**
+   * True: a dial that may have rung the person, with no answer to say so, spends one of the
+   * contact's own attempts (docs/gossip.md §5). Absent: it is charged to the our-fault ledger.
+   */
+  readonly unknownDialSpendsAttempt?: true;
+  /**
+   * True: a run of refusals pauses a campaign on its SERVICE account too, and an unanswered end
+   * that is the trunk's fault counts as one (docs/gossip.md §5; `agency/carrier-refusal-breaker.ts`).
+   * Absent: refusals are counted for a tenant's own account only (PL11).
+   */
+  readonly trunkFaultsPauseCampaign?: true;
+  /**
    * Whether its recording URLs, on every account it supports, are unauthenticated. A fact
    * about the carrier only: it no longer changes playback, which streams every recording
    * through our proxy and never hands a viewer the URL (docs/security.md SEC80, SEC81; it once
@@ -175,6 +191,21 @@ export function carrierOptsOutOfPredictive(provider: string | null | undefined):
  */
 export function carrierRecordsCalls(provider: string | null | undefined): boolean {
   return findCarrier(provider)?.recording !== false;
+}
+
+/** Whether pacing leaves out a caller ID this carrier's adapter holds (`caller-id-hold.ts`). */
+export function carrierHoldsBusyCallerIds(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.holdsBusyCallerIds === true;
+}
+
+/** Whether a dial of unknown outcome on this carrier spends one of the contact's own attempts. */
+export function carrierChargesUnknownDials(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.unknownDialSpendsAttempt === true;
+}
+
+/** Whether this carrier's trunk faults and refusals pause a campaign on the service's own account. */
+export function carrierTrunkFaultsPause(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.trunkFaultsPauseCampaign === true;
 }
 
 /** Whether a service-account call on this carrier may only present a number of our inventory (GS5). */

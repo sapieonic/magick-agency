@@ -29,6 +29,23 @@ describe('classifyGossipEnding: a call nobody answered', () => {
   });
 });
 
+describe('classifyGossipEnding: whose fault an unanswered end was', () => {
+  it.each([
+    ['auth_rejected', 'trunk'], ['transport_error', 'trunk'], ['not_sent', 'trunk'], ['media_not_acceptable', 'trunk'], ['rate_limited', 'trunk'],
+    ['carrier_congestion', 'trunk'], ['system_shutdown', 'edge'], ['edge_restart', 'edge'],
+    ['refused', undefined], ['declined', undefined], ['invalid_number', undefined], ['', undefined],
+  ])('%s: %s', (reason, fault) => {
+    expect(classifyGossipEnding(ending({ reason }), false).fault).toBe(fault);
+    // Nobody's once the call was answered.
+    expect(classifyGossipEnding(ending({ reason }), true).fault).toBeUndefined();
+  });
+
+  it('busy and no answer are the contact`s, whatever reason comes with them', () => {
+    expect(classifyGossipEnding(ending({ status: 'busy', reason: 'carrier_congestion' }), false).fault).toBeUndefined();
+    expect(classifyGossipEnding(ending({ status: 'no_answer', reason: 'carrier_congestion' }), false).fault).toBeUndefined();
+  });
+});
+
 describe('classifyGossipEnding: a dead number is retired only on the network`s own word for it', () => {
   const retires = (e: GossipEnding) => {
     const v = classifyGossipEnding(e, false);

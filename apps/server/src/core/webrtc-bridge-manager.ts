@@ -38,7 +38,7 @@ import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from 
 import { findCarrierModule, signsMediaUpgrade } from '../telephony/carrier-modules.js';
 import { carrierDetectsMachines, carrierHasServiceAccount, carrierRecordsCalls } from '../telephony/carrier-catalog.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
-import type { CarrierEventFacts, CarrierTerminalOutcome } from '../telephony/carrier-module.js';
+import type { CarrierEventFacts, CarrierFault, CarrierTerminalOutcome } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
 import type { CallEvent, ProviderCallStatus, TelephonyProvider } from '../telephony/types.js';
 import type { WebRtcCallRecord, WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
@@ -73,7 +73,7 @@ import {
   trackWebsocketSendBackpressure,
 } from '@magick-agency/observability/metrics/voice';
 import {
-  CarrierDialNotSentError, carrierAuthRejectionReason, isCarrierDialAborted, isDialOutcomeUnknown,
+  CarrierDialNotSentError, carrierAuthRejectionReason, isCarrierDialAborted, isDialOutcomeUnknown, unknownDialCallId,
 } from '../telephony/carrier-errors.js';
 import {
   CARRIER_MEDIA_LIMITS, closeForSendBacklog, sendVerdict, STATION_ALAW8_LIMITS, STATION_PCM16_LIMITS,
@@ -371,6 +371,18 @@ interface CallSettlement {
   /** The carrier's words for the end ({@link carrierEvidence}); absent on an end we decided. */
   carrierCause?: string;
   carrierSipCode?: string;
+  /** Told to the `ended` listeners, never written ({@link faultOf}). */
+  fault?: CarrierFault;
+}
+
+/**
+ * The fault a carrier's verdict puts on the trunk or on our edge, as far as this call bears it out:
+ * none once the call was answered, and none of the trunk's once it was reported ringing (the
+ * person's phone rang, so the attempt was one). An edge that lost the call is at fault either way.
+ */
+function faultOf(session: WebRtcBridgeSession, verdict: CarrierTerminalOutcome): { fault?: CarrierFault } {
+  if (!verdict.fault || session.answeredAt !== null) return {};
+  return verdict.fault === 'trunk' && session.status === 'ringing' ? {} : { fault: verdict.fault };
 }
 
 /**
@@ -413,13 +425,13 @@ function unansweredSettlement(verdict: CarrierTerminalOutcome): CallSettlement &
  * callback would give ({@link unansweredSettlement}); any other carrier, {@link RING_DEADLINE_CARRIER_ENDED}.
  */
 function ringDeadlineSettlement(
-  provider: string,
+  session: WebRtcBridgeSession,
   state: ProviderCallStatus,
 ): (CallSettlement & { outcome: string }) | undefined {
-  const classifyEndedState = findCarrierModule(provider)?.lifecycle?.classifyEndedState;
+  const classifyEndedState = findCarrierModule(session.provider)?.lifecycle?.classifyEndedState;
   if (classifyEndedState) {
     const verdict = classifyEndedState(state);
-    return verdict ? unansweredSettlement(verdict) : undefined;
+    return verdict ? { ...unansweredSettlement(verdict), ...faultOf(session, verdict) } : undefined;
   }
   const status = Object.hasOwn(RING_DEADLINE_CARRIER_ENDED, state.status) ? RING_DEADLINE_CARRIER_ENDED[state.status] : undefined;
   return status ? { status, outcome: 'ring_deadline_carrier_ended' } : undefined;
@@ -1147,21 +1159,36 @@ export class WebRtcBridgeManager {
       // refused with 401 (`CARRIER_API_REFUSED`, `carrierInitFailureErrorCode`): a carrier
       // refusal like any other here, told apart by the refusal breaker (its API streak).
       const outcomeUnknown = isDialOutcomeUnknown(err);
-      log.error({ err, callId: record.id, outcomeUnknown }, 'WebRTC outbound initiation failed');
-      await this.endCall(record.id, {
-        status: 'failed',
-        outcome: 'telephony_init_failed',
-        errorCode: carrierInitFailureErrorCode(err),
-        errorMessage: err instanceof Error ? err.message : String(err),
-        hangupProvider: false,
-      });
-      const refusal = new WebRtcCallError(
-        err instanceof Error ? err.message : 'Telephony initiation failed',
-        'telephony_init_failed',
-        502,
-      );
-      refusal.cause = err;
-      throw refusal;
+      if (outcomeUnknown && session.carrier?.namedMeansPlaced && session.carrierCallId) {
+        // The dial's answer is lost, but a callback or the stream has named the call meanwhile: it
+        // was placed (docs/gossip.md §5). It carries on as one, or is hung up below when a teardown
+        // ended it first.
+        log.warn({ err, callId: record.id, carrierCallId: session.carrierCallId }, 'Dial gave no clear answer, but the carrier has named the call: it is placed');
+        session.providerCallId = session.carrierCallId;
+        trackTenantDialPlaced(params.tenantId);
+        this.armRingDeadline(session, adapter);
+      } else {
+        // The id the carrier's own unclear answer gave, if any: the leg is hung up by it. One that
+        // is learned later, from a callback, is hung up then ({@link hangupStrayCarrierLeg}).
+        const named = outcomeUnknown ? unknownDialCallId(err) : null;
+        if (named) session.providerCallId = named;
+        log.error({ err, callId: record.id, outcomeUnknown, carrierCallId: named }, 'WebRTC outbound initiation failed');
+        if (named && session.endHandled) await this.hangupProviderLeg(session);
+        await this.endCall(record.id, {
+          status: 'failed',
+          outcome: 'telephony_init_failed',
+          errorCode: carrierInitFailureErrorCode(err),
+          errorMessage: err instanceof Error ? err.message : String(err),
+          hangupProvider: named !== null,
+        });
+        const refusal = new WebRtcCallError(
+          err instanceof Error ? err.message : 'Telephony initiation failed',
+          'telephony_init_failed',
+          502,
+        );
+        refusal.cause = err;
+        throw refusal;
+      }
     } finally {
       session.dialAbort = null;
     }
@@ -1181,7 +1208,7 @@ export class WebRtcBridgeManager {
       // callback follows, so the call ends here as its terminal callback would end it. Nothing is
       // hung up, here or for a late event: there is no leg. A no-op when a teardown ended it first.
       this.noteCarrierLegSettled(record.id, 'terminal');
-      await this.endCall(record.id, { ...unansweredSettlement(settled), hangupProvider: false });
+      await this.endCall(record.id, { ...unansweredSettlement(settled), ...faultOf(session, settled), hangupProvider: false });
     } else if (session.endHandled) {
       log.warn(
         { callId: record.id, providerCallId: session.providerCallId, providerRequestId: session.providerRequestId },
@@ -1492,8 +1519,9 @@ export class WebRtcBridgeManager {
     if (!session || session.isTearingDown) return false;
     const waitFrom = Date.now();
     if (session.pstnWs?.readyState !== 1 /* OPEN */ || !session.providerMediaReady) {
-      // A socket that was open and is gone will not come back for this call: nothing to wait for.
-      if (session.pstnWs && session.pstnWs.readyState !== 1 /* OPEN */) {
+      // A socket that was open and is gone will not come back for this call: nothing to wait for,
+      // except on a carrier that opens it again (GS14): the clip plays if it does in time.
+      if (session.pstnWs && session.pstnWs.readyState !== 1 /* OPEN */ && !session.awaitingMedia) {
         log.warn({ callId: session.callId }, 'Carrier media socket closed — cannot play the abandon clip');
         return false;
       }
@@ -2507,6 +2535,8 @@ export class WebRtcBridgeManager {
     this.emitBridgedIfLive(session);
 
     ws.on('message', (data: Buffer | string) => {
+      // What a replaced socket still sends is not this call's: its `stop` would end a live call.
+      if (reconnects && session.pstnWs !== ws) return;
       this.onPstnMessage(session, typeof data === 'string' ? data : data.toString());
     });
     ws.on('close', (code: number) => {
@@ -3019,7 +3049,10 @@ export class WebRtcBridgeManager {
         const { status, outcome, rawCause } = verdict;
         const recordingUrl = this.recordingUrlFor(session, facts.recordingUrl, 'terminal');
         if (recordingUrl) session.recordingUrl = recordingUrl;
+        const { fault } = faultOf(session, verdict);
+        if (fault) this.noteCarrierFault(provider, outcome, fault);
         await this.endCall(callId, {
+          ...(fault ? { fault } : {}),
           status,
           outcome,
           ...(status === 'failed' && !answered
@@ -3055,6 +3088,43 @@ export class WebRtcBridgeManager {
     if (event.eventType !== 'hangup' && event.eventType !== 'error') return;
     this.noteCarrierLegSettled(callId, 'terminal');
     await this.persistLateCarrierData(callId, provider, facts, 'terminal');
+  }
+
+  /** Tell the carrier's module of a fault learned after the dial ({@link CarrierLifecycle.noteFault}). */
+  private noteCarrierFault(provider: string, outcome: string, fault: CarrierFault): void {
+    findCarrierModule(provider)?.lifecycle?.noteFault?.(outcome, fault);
+  }
+
+  /**
+   * A carrier's edge has started anew, so the calls it was on are gone (docs/gossip.md §5): ask it
+   * about each live call of ours there and end the ones it no longer knows, a ringing one as our
+   * fault and an answered one as over. A call it still knows, or cannot tell us of, is left to its
+   * own callbacks and deadlines. Only this process's calls; the primary asks every worker. Never throws.
+   */
+  async endCallsLostByCarrier(provider: string): Promise<void> {
+    const classify = findCarrierModule(provider)?.lifecycle?.classifyEndedState;
+    if (!classify) return;
+    const live = [...this.sessions.values()].filter((s) => s.provider === provider && !s.isTearingDown);
+    await Promise.all(live.map(async (session) => {
+      const { callId } = session;
+      const carrierCallId = session.carrierCallId || session.providerCallId;
+      if (!carrierCallId) return;
+      try {
+        const adapter = await this.carrierCallbackAdapter(callId, provider);
+        const verdict = adapter && classify(await adapter.getCallStatus(carrierCallId));
+        if (verdict?.fault !== 'edge' || session.isTearingDown) return;
+        log.warn({ callId, provider, carrierCallId, answered: session.answeredAt !== null }, 'The carrier restarted and lost this call, ending it');
+        this.noteCarrierLegSettled(callId, 'terminal');
+        await this.endCall(callId, {
+          ...unansweredSettlement(verdict),
+          ...faultOf(session, verdict),
+          ...(session.answeredAt !== null ? { status: session.remoteEndStatus(), errorCode: undefined, errorMessage: undefined } : {}),
+          hangupProvider: false,
+        });
+      } catch (err) {
+        log.error({ err, callId, provider, carrierCallId }, 'Could not check a live call after its carrier restarted');
+      }
+    }));
   }
 
   /** Remember that `callId`'s carrier leg needs nothing more sent ({@link carrierLegsSettled}). */
@@ -3784,13 +3854,14 @@ export class WebRtcBridgeManager {
     }
     if (!live()) return;
     const carrierStatus = carrierState.status;
-    const ended = ringDeadlineSettlement(session.provider, carrierState);
+    const ended = ringDeadlineSettlement(session, carrierState);
     log.warn(
       { callId, provider: session.provider, carrierCallId, providerRequestId: session.providerRequestId, carrierStatus },
       ended
         ? 'No answer or terminal callback by the ring deadline; the carrier says the call ended — settling it'
         : 'No answer or terminal callback by the ring deadline — ending the call and its carrier leg',
     );
+    if (ended?.fault) this.noteCarrierFault(session.provider, ended.outcome, ended.fault);
     await this.endCall(callId, ended
       ? { ...ended, hangupProvider: false }
       : { status: 'no_answer', outcome: 'ring_deadline_passed', hangupProvider: true });
@@ -3956,6 +4027,7 @@ export class WebRtcBridgeManager {
       answered: session.answeredAt != null,
       answeredAt: session.answeredAt ?? undefined,
       talkTimeSeconds: talkTime,
+      ...(opts.fault ? { fault: opts.fault } : {}),
     });
 
     // Notify the browser then tear down both legs.

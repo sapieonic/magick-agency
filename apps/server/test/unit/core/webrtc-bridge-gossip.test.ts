@@ -38,9 +38,14 @@ vi.mock('@magick-agency/db/repositories/account-settings.repository', () => ({
 vi.mock('../../../src/telephony/factory.js', () => ({
   TelephonyProviderRegistry: class { get() { return adapter; } async getForCredentialId() { return adapter; } },
 }));
+const { clip } = vi.hoisted(() => ({ clip: vi.fn() }));
+vi.mock('../../../src/tts/tts-file-cache.js', () => ({ readTtsPcm: clip }));
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
 vi.mock('../../../src/analytics/posthog.js', () => ({ trackWebrtcCallInitiated: vi.fn(), trackWebrtcCallRejected: vi.fn(), trackWebrtcCallCompleted: vi.fn() }));
 
+import { gossipCallEvent, LOST_BY_THE_EDGE } from '../../../src/telephony/gossip/gossip.ending.js';
+import { CarrierDialOutcomeUnknownError } from '../../../src/telephony/carrier-errors.js';
+import { gossipCarrier } from '../../../src/telephony/gossip/gossip.media.js';
 import { MEDIA_RETURN_MARGIN_LOST_MS, MEDIA_RETURN_MARGIN_MS, WebRtcBridgeManager } from '../../../src/core/webrtc-bridge-manager.js';
 
 function fakeWs() {
@@ -223,4 +228,190 @@ describe('a dial its own answer settled (GS12)', () => {
 it('asks for no recording, whoever asked (GS11)', async () => {
   await dial();
   expect(mockRepo.create).toHaveBeenCalledWith(expect.objectContaining({ recording_requested: false }));
+});
+
+/** A callback of the edge for the call, as its route hands it to the bridge. */
+const callback = (eventType: 'ringing' | 'answer' | 'hangup', payload: Record<string, unknown> = {}): Promise<void> =>
+  mgr.handleCarrierStatus(CALL_ID, gossipCallEvent({ event: eventType, call_id: EDGE_CALL, occurred_at: '2026-12-01T10:00:00.000Z', ...payload } as never, CALL_ID)!, 'gossip');
+const lastEnded = (): Record<string, unknown> => lifecycle.filter((e) => e.phase === 'ended').at(-1) as unknown as Record<string, unknown>;
+
+describe('whose fault an end was, as this call bears it out', () => {
+  const FAULT = { status: 'failed', reason: 'carrier_congestion', sip_status: 503, q850: null, ended_by: 'remote', answered: false };
+
+  it('the trunk`s before it rang; the contact`s attempt once it did', async () => {
+    await dial();
+    await callback('hangup', FAULT);
+    expect(lastEnded()).toMatchObject({ status: 'failed', fault: 'trunk' });
+    await dial();
+    await callback('ringing');
+    await callback('hangup', FAULT);
+    expect(lastEnded()).toMatchObject({ status: 'failed' });
+    expect(lastEnded()).not.toHaveProperty('fault');
+  });
+
+  it('a call the edge does not know at the ring deadline is the edge`s, though it rang', async () => {
+    await dial();
+    await callback('ringing');
+    adapter.getCallStatus.mockResolvedValue({ status: 'failed', ended: LOST_BY_THE_EDGE });
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(lastEnded()).toMatchObject({ outcome: 'service_shutdown', fault: 'edge' });
+    expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('the edge restarted', () => {
+  it('ends the calls it no longer knows, ringing or answered, and leaves the others', async () => {
+    await dial();
+    await mgr.endCallsLostByCarrier('gossip');
+    expect(ended()).toBe(false);
+    adapter.getCallStatus.mockResolvedValue({ status: 'busy', ended: { status: 'busy', outcome: 'busy', rawCause: '', sipCode: '' } });
+    await mgr.endCallsLostByCarrier('gossip');
+    expect(ended()).toBe(false);
+    adapter.getCallStatus.mockResolvedValue({ status: 'failed', ended: LOST_BY_THE_EDGE });
+    await mgr.endCallsLostByCarrier('voicelink');
+    expect(ended()).toBe(false);
+    await mgr.endCallsLostByCarrier('gossip');
+    expect(ended()).toBe(true);
+    expect(lastEnded()).toMatchObject({ status: 'failed', outcome: 'service_shutdown', fault: 'edge', answered: false });
+
+    await talking();
+    await mgr.endCallsLostByCarrier('gossip');
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'service_shutdown', answered: true });
+    expect(lastEnded()).not.toHaveProperty('fault');
+    expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it('one that cannot be asked about is left alone', async () => {
+    await dial();
+    adapter.getCallStatus.mockRejectedValue(new Error('away'));
+    await mgr.endCallsLostByCarrier('gossip');
+    expect(ended()).toBe(false);
+  });
+});
+
+describe('a dial with no clear answer', () => {
+  const lost = (id?: string) => async () => { throw new CarrierDialOutcomeUnknownError('no clear answer', { carrierCallId: id }); };
+
+  it('named by a callback meanwhile: placed, with its ring deadline', async () => {
+    adapter.initiateCall.mockImplementation(async () => { await callback('ringing'); return lost()(); });
+    await dial();
+    expect(mgr.getSession(CALL_ID)?.providerCallId).toBe(EDGE_CALL);
+    expect(adapter.endCall).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(ended()).toBe(true);
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+  });
+
+  it('named, but ended by us during the dial: hung up', async () => {
+    adapter.initiateCall.mockImplementation(async () => {
+      await mgr.forceEndWithOutcome('att-1', 'canceled');
+      expect(adapter.endCall).not.toHaveBeenCalled();
+      return lost(EDGE_CALL)();
+    });
+    await expect(dial()).rejects.toMatchObject({ code: 'telephony_init_failed' });
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+  });
+
+  it('named by its own answer: hung up by that, once', async () => {
+    adapter.initiateCall.mockImplementation(lost(EDGE_CALL));
+    await expect(dial()).rejects.toMatchObject({ code: 'telephony_init_failed' });
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+    mockRepo.findById.mockResolvedValue({ id: CALL_ID, provider: 'gossip', tenant_id: 'tenant-a', telephony_credential_id: null });
+    await callback('ringing');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(adapter.endCall).toHaveBeenCalledTimes(1);
+  });
+
+  it('named only after we gave up: hung up then', async () => {
+    adapter.initiateCall.mockImplementation(lost());
+    await expect(dial()).rejects.toMatchObject({ code: 'telephony_init_failed' });
+    expect(adapter.endCall).not.toHaveBeenCalled();
+    mockRepo.findById.mockResolvedValue({ id: CALL_ID, provider: 'gossip', tenant_id: 'tenant-a', telephony_credential_id: null });
+    await callback('ringing');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+  });
+});
+
+describe('a media socket that is no longer the call`s, and the waits around it (GS14)', () => {
+  it('a replaced socket`s audio and `stop` do nothing', async () => {
+    const old = await talking();
+    const next = open();
+    start(next, { resumed: true });
+    const before = heard();
+    speak(old);
+    expect(heard()).toBe(before);
+    old.emit('message', JSON.stringify({ event: 'stop', reason: 'hangup' }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended()).toBe(false);
+    speak(next);
+    expect(heard()).toBe(before + 1);
+  });
+
+  it('a socket that replaces a live one and never starts is waited for no longer than one that dropped', async () => {
+    await talking();
+    open();
+    await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_MS);
+    expect(ended()).toBe(true);
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+  });
+
+  it('a socket already closed when it is attached is waited for, not the end of the call', async () => {
+    await dial();
+    const ws = fakeWs();
+    ws.readyState = 3;
+    mgr.attachPstnLeg(CALL_ID, ws as never);
+    await vi.advanceTimersByTimeAsync(WINDOW_MS);
+    expect(ended()).toBe(false);
+    start(open());
+    await vi.advanceTimersByTimeAsync(WINDOW_MS * 3);
+    expect(ended()).toBe(false);
+  });
+
+  it('a socket that drops before its `start` has the wait alone, not the start timeout too', async () => {
+    await dial();
+    drop(open(), 1006);
+    // Longer than the start timeout, still inside the wait.
+    await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_LOST_MS - 1);
+    expect(ended()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lastEnded()).toMatchObject({ outcome: 'pstn_stream_closed' });
+  });
+});
+
+describe('the apology for a caller nobody took, while the stream is away', () => {
+  const play = (): Promise<boolean> => mgr.playClipToCarrierThenHangUp('att-1', { clipHash: 'clip', outcome: 'abandoned' });
+  beforeEach(() => { clip.mockReturnValue({ pcm16: Buffer.alloc(3_200), sampleRate: 16_000 }); });
+
+  it('plays when the stream comes back in time', async () => {
+    drop(await talking(), 1006);
+    const played = play();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const back = open();
+    start(back, { resumed: true });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await played).toBe(true);
+    expect(back.sent.filter((f) => f.event === 'media').length).toBeGreaterThan(0);
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+  });
+
+  it('is given up when it does not', async () => {
+    drop(await talking(), 1006);
+    const played = play();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await played).toBe(false);
+  });
+});
+
+describe('the check of a media upgrade', () => {
+  it('a call that ends while its signature is checked is refused, not answered', async () => {
+    await dial();
+    const token = new URL(adapter.initiateCall.mock.calls[0]![0].mediaStreamUrl).searchParams.get('token')!;
+    const verify = vi.spyOn(gossipCarrier.mediaUpgrade!, 'verify').mockResolvedValue({ ok: true });
+    const check = () => mgr.checkPstnUpgrade(CALL_ID, { token, query: '', headers: { 'x-gossip-signature': 's' } });
+    expect(await check()).toBe('verified');
+    verify.mockImplementation(async () => { void mgr.forceEndWithOutcome('att-1', 'canceled'); return { ok: true }; });
+    expect(await check()).toEqual({ refuse: 404, reason: 'call_ending' });
+    verify.mockRestore();
+  });
 });

@@ -72,6 +72,14 @@ describe('the trunk of a call`s caller ID', () => {
     expect(await findGossipDialTrunk('6b1f7d4e-0c1a-4a55-9a3e-2f1d6c0b9e11')).toBeNull();
   });
 
+  it('is none for a number that is on an account of its own', async () => {
+    await insertNumber(NUMBER, TRUNK);
+    const { rows: [own] } = await getTestPool().query<{ id: string }>(
+      `INSERT INTO telephony_credentials (tenant_id, provider, label, account_ref) VALUES ($1, 'voicelink', 'Own line', 'own-1') RETURNING id`, [TENANT]);
+    await sql('UPDATE phone_numbers SET telephony_credential_id = $1', own!.id);
+    expect(await findGossipDialTrunk(await call())).toBeNull();
+  });
+
   it('is none for a call of another carrier', async () => {
     await insertNumber(NUMBER, TRUNK);
     expect(await findGossipDialTrunk(await call({ provider: 'voicelink' }))).toBeNull();

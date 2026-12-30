@@ -29,6 +29,7 @@ import type { TelephonyCredentialService } from '../telephony/credentials/creden
 import { RedisPlivoDialRateLimiter, setPlivoDialRateLimiter } from '../telephony/plivo/plivo-dial-rate.js';
 import { primeGossipEdge } from '../telephony/gossip/gossip.adapter.js';
 import { RedisDialRateLimiter, setDialRateLimiter } from '../telephony/dial-rate.js';
+import { SharedCallerIdHolds, setCallerIdHolds } from '../telephony/caller-id-hold.js';
 import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
 import { buildSealerFromConfig } from '../telephony/credentials/configured-sealer.js';
 import { gossipClient, gossipConfigured } from '../telephony/gossip/gossip-edge.js';
@@ -72,6 +73,8 @@ export function ensureVoiceEngine(redis: Redis | null, opts: { carrierRouteHint?
   if (redis) {
     setPlivoDialRateLimiter(new RedisPlivoDialRateLimiter(redis, ''));
     setDialRateLimiter(new RedisDialRateLimiter(redis, ''));
+    // The numbers a busy trunk cannot take a dial from yet (docs/gossip.md §5): dialled here, paced in the primary.
+    setCallerIdHolds(new SharedCallerIdHolds(redis));
   }
   engine = { guardHost, bridge };
   return engine;
