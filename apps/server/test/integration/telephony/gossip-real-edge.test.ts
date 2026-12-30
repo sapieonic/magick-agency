@@ -63,6 +63,8 @@ interface TrunkCall { id: string; to: string; from: string; state: string; cance
 let edge: ChildProcess;
 let trunk: ChildProcess;
 let front: tls.Server;
+/** What the front has open: closed before the server stops, which waits for a kept-alive one. */
+const fronted = new Set<net.Socket>();
 let server: Pick<GossipRig, 'app' | 'origin' | 'bridge' | 'stop'>;
 let station: Station | null = null;
 const logs: string[] = [];
@@ -125,6 +127,8 @@ describe.skipIf(!present)('calls on the real edge', () => {
     front = tls.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (socket) => {
       const back = net.connect(PORTS.app, '127.0.0.1');
       socket.pipe(back).pipe(socket);
+      fronted.add(back);
+      back.once('close', () => { fronted.delete(back); });
       for (const [a, b] of [[socket, back], [back, socket]] as const) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); }
     });
     await new Promise<void>((resolve) => { front.listen(PORTS.tls, '127.0.0.1', resolve); });
@@ -144,7 +148,10 @@ describe.skipIf(!present)('calls on the real edge', () => {
   afterEach(async () => {
     await station?.close();
     station = null;
-    try { await server?.stop(); } finally { await stop(edge); }
+    // The edge's last callback may still be on its way: an answer sent once the server is closing
+    // leaves its connection open for the whole keep-alive time.
+    const timer = setInterval(() => { for (const s of fronted) s.destroy(); }, 1_000);
+    try { await server?.stop(); } finally { clearInterval(timer); await stop(edge); }
   }, 60_000);
   afterAll(async () => {
     await stop(trunk);
