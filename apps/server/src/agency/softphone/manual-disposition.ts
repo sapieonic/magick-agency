@@ -18,7 +18,8 @@ import type { PromiseDay, ValidPromise } from '@magick-agency/domain/promise-to-
 import type { AgencyCampaignRecord, AgencyContactRecord } from '../../db/models/agency.model.js';
 import { resolveDisposition, validateDispositionFields } from '../disposition.js';
 import { resolveDispositionDecision, type DispositionDecision } from '../disposition-policy.js';
-import { resolveOurFaultRedial, resolveRetryDecision, type RetryDecision } from '../retry-policy.js';
+import { fullTrunkRedial, OUR_FAULT_REDIAL_BOUND, resolveOurFaultRedial, resolveRetryDecision, type RetryDecision } from '../retry-policy.js';
+import type { CarrierFault } from '../../telephony/carrier-module.js';
 import { resolveCallingWindow, scheduleCallbackInWindow, type CallingCeiling } from '../calling-hours.js';
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, dialOutcomeUnknownNotBefore } from '../../telephony/carrier-errors.js';
 import { storedValuesInForce, submittedCallFields, validateCallFieldValues } from './call-fields.js';
@@ -201,7 +202,8 @@ export function manualDispositionDecision(input: {
  *   unanswered orphan of one too): the customer's allowance under the tag's `failed` rule, with the
  *   same hold as the least wait.
  * - **The trunk or our own edge at fault** (`fault`, docs/gossip.md §5): the our-fault ledger, at
- *   its own delay and bound.
+ *   its own delay and bound. A trunk that was only full (`busy`): the ledger while it has room, then
+ *   an attempt under the tag's `failed` rule, as `contact-settlement.ts` does.
  * - **Never placed** (`dialed_at` NULL: refused before the carrier, or the carrier
  *   refused it) → `release`: back to the claim's prior state, nothing charged.
  * - **Placed, ended by OUR side before it bridged** (`agent_disconnected`,
@@ -249,7 +251,7 @@ export function manualNoOutcomeSettlement(input: {
   /** The carrier counts a dial of unknown outcome as an attempt (`carrierChargesUnknownDials`). */
   unknownDialSpendsAttempt?: boolean;
   /** The bridge said the trunk or our edge was at fault (`WebRtcLifecycleEvent.fault`). */
-  fault?: boolean;
+  fault?: CarrierFault | undefined;
 }): ManualNoOutcomeSettlement {
   const outcome = input.outcome;
   if (input.unknownDialSpendsAttempt && !input.bridged && !input.answered
@@ -276,7 +278,11 @@ export function manualNoOutcomeSettlement(input: {
     };
   }
   if (input.dialedAt === null) return { kind: 'release' };
-  if (input.fault && !input.bridged) {
+  const trunkFull = input.fault === 'busy' && !input.bridged;
+  if (trunkFull && input.contact.our_fault_attempts < OUR_FAULT_REDIAL_BOUND) {
+    return { kind: 'settle', charge: 'our_fault', decision: fullTrunkRedial(outcome, input.now) };
+  }
+  if (input.fault && !trunkFull && !input.bridged) {
     return {
       kind: 'settle', charge: 'our_fault',
       decision: resolveOurFaultRedial(null, outcome, input.now, input.contact.our_fault_attempts + 1),

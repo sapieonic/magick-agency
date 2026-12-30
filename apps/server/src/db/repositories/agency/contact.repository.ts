@@ -1482,16 +1482,18 @@ export class AgencyContactRepository {
    *
    * Like `chargeAttempt`, deliberately does not set `state` — the caller writes
    * it from the decision this count produces.
+   *
+   * `below`: charge only while the ledger holds fewer than that; 0 when it does not (nothing written).
    */
-  async chargeOurFaultAttempt(contactId: string, outcome: string | null): Promise<number> {
+  async chargeOurFaultAttempt(contactId: string, outcome: string | null, opts: { below?: number } = {}): Promise<number> {
     const { rows } = await getPool().query<{ our_fault_attempts: number }>(
       `UPDATE agency_contacts
           SET our_fault_attempts = our_fault_attempts + 1,
               last_outcome       = COALESCE($2, last_outcome),
               updated_at         = now()
-        WHERE id = $1
+        WHERE id = $1 AND ($3::int IS NULL OR our_fault_attempts < $3)
         RETURNING our_fault_attempts`,
-      [contactId, outcome],
+      [contactId, outcome, opts.below ?? null],
     );
     return rows[0]?.our_fault_attempts ?? 0;
   }

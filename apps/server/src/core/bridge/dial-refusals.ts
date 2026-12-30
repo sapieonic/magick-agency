@@ -14,6 +14,7 @@
  */
 import type { CarrierAccountPauseReason } from '@magick-agency/contracts/agency';
 import {
+  carrierDialNotSentAbout,
   carrierDialNotSentReason,
   carrierDialRefusalStatus,
   carrierRetryAfterMs,
@@ -22,6 +23,7 @@ import {
   isCarrierAuthRejected,
   isCarrierRateLimited,
   isDialOutcomeUnknown,
+  type CarrierDialNotSentAbout,
   type CarrierDialNotSentReason,
 } from '../../telephony/carrier-errors.js';
 import { WebRtcCallError, type WebRtcRejectReason } from './bridge-types.js';
@@ -71,7 +73,7 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  *    wants no dial for when it says so (`CarrierRateLimitedError.retryAfterMs`);
  *  - `carrier_account`: the carrier account cannot dial, with the pause it writes
  *    ({@link CARRIER_ACCOUNT_PAUSES});
- *  - `not_sent`: the adapter would not send the dial, and why;
+ *  - `not_sent`: the adapter would not send the dial, and why (`about`: `CarrierDialNotSentAbout`);
  *  - `carrier_api_refused`: the carrier took the account's login, then refused the dial
  *    request itself (`telephony_init_failed` whose adapter error is a `CarrierApiRefusedError`,
  *    {@link CARRIER_API_REFUSED_ERROR_CODE}): no verdict on the credential and no pause of its
@@ -94,7 +96,7 @@ export type DialRefusal =
   | { kind: 'station_unavailable' }
   | { kind: 'capacity'; retryAfterMs?: number }
   | { kind: 'carrier_account'; pause: CarrierAccountPauseReason }
-  | { kind: 'not_sent'; reason: CarrierDialNotSentReason }
+  | { kind: 'not_sent'; reason: CarrierDialNotSentReason; about?: CarrierDialNotSentAbout }
   | { kind: 'carrier_api_refused' }
   | { kind: 'carrier_refused'; outcomeUnknown: boolean; httpStatus: number | null }
   | { kind: 'tenant_read_only' }
@@ -118,7 +120,10 @@ export function classifyDialRefusal(err: unknown): DialRefusal {
     return { kind: 'carrier_refused', outcomeUnknown: isDialOutcomeUnknown(err), httpStatus: carrierDialRefusalStatus(err) };
   }
   const notSent = dialNotSentReason(err);
-  if (notSent) return { kind: 'not_sent', reason: notSent };
+  if (notSent) {
+    const about = carrierDialNotSentAbout(err);
+    return about ? { kind: 'not_sent', reason: notSent, about } : { kind: 'not_sent', reason: notSent };
+  }
   return { kind: 'other' };
 }
 

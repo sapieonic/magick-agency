@@ -31,9 +31,10 @@ import {
   CarrierDialNotSentError,
   CarrierDialOutcomeUnknownError,
   CarrierRateLimitedError,
+  type CarrierDialNotSentAbout,
   type CarrierDialNotSentReason,
 } from '../carrier-errors.js';
-import { getCallerIdHolds } from '../caller-id-hold.js';
+import { getCallerIdHolds, HOLD_DEFAULT_MS } from '../caller-id-hold.js';
 import { gossipCapabilities } from './gossip.capabilities.js';
 import { findGossipDialTrunk, type GossipDialTrunk } from './gossip-dial-trunk.js';
 import { GOSSIP_DIAL_RECOVER_MS, GOSSIP_PROVIDER, gossipClient, gossipConfigured } from './gossip-edge.js';
@@ -51,11 +52,7 @@ const CONTROL_TIMEOUT_MS = 5_000;
 /** How long one try of a hang-up may take, and the waits before the next ones: about 7 s in all. */
 const HANGUP_TIMEOUT_MS = 2_000;
 const HANGUP_RETRY_WAITS_MS = [250, 1_000] as const;
-/**
- * How long a caller ID is held when its trunk or the edge cannot take a dial: what the edge asks
- * for, never less than the floor nor more than the cap, and this when it does not say.
- */
-const HOLD_DEFAULT_MS = 15_000;
+/** The hold on a caller ID ({@link HOLD_DEFAULT_MS}): never shorter nor longer than these. */
 const HOLD_FLOOR_MS = 5_000;
 const HOLD_CAP_MS = 10 * 60_000;
 /** How long a dial waits to learn the edge's boot id when this process does not know it yet. */
@@ -171,11 +168,11 @@ export class GossipAdapter implements TelephonyProvider {
       const { call } = await client.calls.create(body, { idempotencyKey: req.callId, recoverMs: GOSSIP_DIAL_RECOVER_MS });
       return { providerCallId: call.id };
     } catch (err) {
-      const holdMs = holdFor(err);
-      if (holdMs !== null) await getCallerIdHolds().hold(GOSSIP_PROVIDER, from, holdMs);
       const settled = refusedByTheFarSide(err);
+      const holdMs = holdFor(err) ?? (settled?.settled.fault === 'busy' ? HOLD_DEFAULT_MS : null);
+      if (holdMs !== null) await getCallerIdHolds().hold(GOSSIP_PROVIDER, from, holdMs);
       if (settled) {
-        // A dead number or a person who declined is no fault to fix.
+        // A dead number is no fault to fix.
         const { status, outcome } = settled.settled;
         if (status === 'failed' && !CONTACT_ENDINGS.has(outcome)) trackGossipDialRefusal(trunkFaultCause(outcome));
         return settled;
@@ -269,13 +266,15 @@ function callIdOf(providerCallId: string): string {
 }
 
 /** The `failed` endings that are the number's or the person's own ({@link classifyGossipEnding}). */
-const CONTACT_ENDINGS: ReadonlySet<string> = new Set(['invalid_number', 'number_refused', 'declined']);
+const CONTACT_ENDINGS: ReadonlySet<string> = new Set(['invalid_number', 'number_refused']);
 
 /** A dial with nothing placed. Counted by cause (GS15), and with every carrier's refusals. */
-function notSent(cause: GossipDialRefusalCause, reason: CarrierDialNotSentReason, detail: string): CarrierDialNotSentError {
+function notSent(
+  cause: GossipDialRefusalCause, reason: CarrierDialNotSentReason, detail: string, about?: CarrierDialNotSentAbout,
+): CarrierDialNotSentError {
   trackGossipDialRefusal(cause);
   trackCarrierDialRefusal(GOSSIP_PROVIDER, 'not_sent');
-  return new CarrierDialNotSentError(GOSSIP_PROVIDER, reason, detail);
+  return new CarrierDialNotSentError(GOSSIP_PROVIDER, reason, detail, about);
 }
 
 /** The edge has locked us out for a wrong token: a set-up fault, whatever status it comes with. */
@@ -340,7 +339,7 @@ function dialError(err: unknown, holdMs: number | null): Error {
       // The client's observer has asked for a sync.
       return notSent('trunk_missing', 'network', 'the edge does not have the trunk yet');
     case 'not_sent':
-      return notSent('trunk_unreachable', 'network', 'the trunk did not answer the call request');
+      return notSent('trunk_unreachable', 'network', 'the trunk did not answer the call request', 'trunk');
     // Ours to fix, and never `CarrierAuthRejectedError`: that would tell the tenant about an account of theirs.
     case 'unauthorized':
       return notSent('edge_login', 'configuration', 'the edge refused our token');
@@ -355,8 +354,14 @@ function dialError(err: unknown, holdMs: number | null): Error {
     default:
       if (err.outcome === 'not_sent') return notSent('edge_unreachable', 'network', `the edge could not be reached (${code})`);
       // What this trunk may dial or present, or where we may stream: never the contact's fault.
-      return notSent('policy', 'configuration', `the edge refused the dial (${code}${policyDetail(err)})`);
+      return notSent('policy', 'configuration', `the edge refused the dial (${code}${policyDetail(err)})`, aboutTheNumber(err) ? 'number' : undefined);
   }
+}
+
+/** The trunk's policy refused the number dialled, which the next contact's may pass. */
+function aboutTheNumber(err: unknown): boolean {
+  const { code, details } = err as GossipApiError;
+  return code === 'destination_not_allowed' || (details?.['field'] === 'to' && details['problem'] === 'number_not_dialable_on_trunk');
 }
 
 /** The edge's own word for what a refused field got wrong, when it is one of ours to read. */

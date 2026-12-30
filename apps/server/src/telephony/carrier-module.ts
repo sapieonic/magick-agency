@@ -99,7 +99,8 @@ export interface CarrierTerminalOutcome {
   fault?: CarrierFault;
 }
 
-export type CarrierFault = 'trunk' | 'edge';
+/** `trunk`: it is broken, or refuses us. `busy`: it is full for now. `edge`: our own edge lost the call. */
+export type CarrierFault = 'trunk' | 'busy' | 'edge';
 
 /** What the bridge reads off one of a carrier's lifecycle events. */
 export interface CarrierEventFacts {
@@ -146,11 +147,16 @@ export interface CarrierLifecycle {
    */
   classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
   /**
-   * An unanswered call has ended by a {@link CarrierFault} the bridge honours, learned from a
-   * callback or a state read (a dial's own answer is counted by the adapter). For the carrier's
-   * own metric. Must not throw.
+   * An unanswered call from `callerId` has ended by a {@link CarrierFault}, learned from a callback or
+   * a state read (the adapter sees to a dial's own answer). For the carrier's own metric, and to hold
+   * the caller ID of a full trunk. Must not throw.
    */
-  noteFault?(outcome: string, fault: CarrierFault): void;
+  noteFault?(outcome: string, fault: CarrierFault, callerId: string): void;
+  /**
+   * A dial from `callerId` had no clear answer and nothing has named its call, so it is given up.
+   * Must not throw.
+   */
+  noteUnknownDial?(callerId: string): void;
 }
 
 export interface CarrierModule {

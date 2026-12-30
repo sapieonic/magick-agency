@@ -31,8 +31,8 @@ describe('classifyGossipEnding: a call nobody answered', () => {
 
 describe('classifyGossipEnding: whose fault an unanswered end was', () => {
   it.each([
-    ['auth_rejected', 'trunk'], ['transport_error', 'trunk'], ['not_sent', 'trunk'], ['media_not_acceptable', 'trunk'], ['rate_limited', 'trunk'],
-    ['carrier_congestion', 'trunk'], ['system_shutdown', 'edge'], ['edge_restart', 'edge'],
+    ['auth_rejected', 'trunk'], ['transport_error', 'trunk'], ['not_sent', 'trunk'], ['media_not_acceptable', 'trunk'], ['rate_limited', 'busy'],
+    ['carrier_congestion', 'busy'], ['system_shutdown', 'edge'], ['edge_restart', 'edge'],
     ['refused', undefined], ['declined', undefined], ['invalid_number', undefined], ['', undefined],
   ])('%s: %s', (reason, fault) => {
     expect(classifyGossipEnding(ending({ reason }), false).fault).toBe(fault);
@@ -88,7 +88,7 @@ describe('classifyGossipEnding: an answered call completed, whatever ended it', 
     ['us', { status: 'completed', endedBy: 'local' }, 'remote_hangup'],
     ['the time limit', { status: 'completed', reason: 'max_duration', endedBy: 'system' }, 'max_duration_reached'],
     ['a lost stream', { status: 'completed', reason: 'stream_lost', endedBy: 'system' }, 'stream_lost'],
-    ['the edge stopping', { status: 'completed', reason: 'system_shutdown', endedBy: 'system' }, 'service_shutdown'],
+    ['the edge stopping', { status: 'completed', reason: 'system_shutdown', endedBy: 'system' }, 'edge_lost'],
     ['a status that says failed', { status: 'failed', reason: 'internal_error', endedBy: 'system' }, 'internal_error'],
   ])('%s', (_n, over, outcome) => {
     expect(classifyGossipEnding(ending(over), true)).toMatchObject({ status: 'completed', outcome });

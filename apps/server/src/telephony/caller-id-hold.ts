@@ -11,6 +11,11 @@ import { createChildLogger } from '@magick-agency/observability';
 
 const log = createChildLogger({ component: 'caller-id-hold' });
 
+/** The hold when the carrier is full and does not say for how long. */
+export const HOLD_DEFAULT_MS = 15_000;
+/** The hold after a dial with no clear answer: whatever swallowed it would swallow the next one too. */
+export const HOLD_UNKNOWN_DIAL_MS = 60_000;
+
 export interface CallerIdHolds {
   /** Hold `callerId` for `ms` from now, or longer when it is held longer already. Never throws. */
   hold(provider: string, callerId: string, ms: number): Promise<void>;

@@ -241,7 +241,7 @@ describe('whose fault an end was, as this call bears it out', () => {
   it('the trunk`s before it rang; the contact`s attempt once it did', async () => {
     await dial();
     await callback('hangup', FAULT);
-    expect(lastEnded()).toMatchObject({ status: 'failed', fault: 'trunk' });
+    expect(lastEnded()).toMatchObject({ status: 'failed', fault: 'busy' });
     await dial();
     await callback('ringing');
     await callback('hangup', FAULT);
@@ -272,16 +272,20 @@ describe('the edge restarted', () => {
     expect(ended()).toBe(false);
     const session = mgr.getSession(CALL_ID)! as { provider: string };
     session.provider = 'plivo';
+    const lookup = vi.spyOn(mgr, 'carrierCallbackAdapter');
     await mgr.endCallsLostByCarrier('gossip');
+    // Another carrier's call is not even looked at.
+    expect(lookup).not.toHaveBeenCalled();
     session.provider = 'gossip';
     expect(ended()).toBe(false);
     await mgr.endCallsLostByCarrier('gossip');
+    expect(lookup).toHaveBeenCalledTimes(1);
     expect(ended()).toBe(true);
     expect(lastEnded()).toMatchObject({ status: 'failed', outcome: 'service_shutdown', fault: 'edge', answered: false });
 
     await talking();
     await mgr.endCallsLostByCarrier('gossip');
-    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'service_shutdown', answered: true });
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true });
     expect(lastEnded()).not.toHaveProperty('fault');
     expect(adapter.endCall).not.toHaveBeenCalled();
   });

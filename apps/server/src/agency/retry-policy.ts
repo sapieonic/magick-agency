@@ -345,6 +345,11 @@ export function ourFaultRedialBound(
     : OUR_FAULT_REDIAL_BOUND;
 }
 
+/** The free redial of a contact whose dial a full trunk did not take: the ledger's delay, never retired. */
+export function fullTrunkRedial(outcome: AgencyAttemptOutcome | null, now: Date): RetryDecision {
+  return resolveOurFaultRedial(null, outcome, now, 0);
+}
+
 /**
  * Decide what happens to a contact whose attempt died of OUR fault before it ever
  * reached them.

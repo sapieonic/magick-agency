@@ -17,6 +17,8 @@ import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { automationGateFor, enqueueOutcomeRuns } from '../integrations/outcome-hook.js';
 import type { DialCommand } from '../dial-dispatcher.js';
 import {
+  fullTrunkRedial,
+  OUR_FAULT_REDIAL_BOUND,
   OUR_FAULT_RETIRED_STATE,
   ourFaultRedialBound,
   resolveOurFaultRedial,
@@ -122,7 +124,7 @@ export async function settleContact(
    * people because of OUR pacing rather than their unavailability — the answer
    * is clear and the change is one clause.
    */
-  const ourFaultBeforeBridge = (outcome === 'agent_disconnected' || outcome === 'canceled' || fault !== undefined)
+  const ourFaultBeforeBridge = (outcome === 'agent_disconnected' || outcome === 'canceled' || (fault !== undefined && fault !== 'busy'))
     && bridgedAt === null;
   // The automation hook is on the customer's own unanswered branch only (the stamp's, below): a
   // redial's own end, the our-fault branch and an outcome-unknown hold fire nothing (MV45, MV46).
@@ -140,88 +142,12 @@ export async function settleContact(
     await agencyContactRepository.parkForWriteUp({
       contactId: cmd.contactId, attemptId: cmd.attemptId, lastOutcome: outcome, bumpAttempt: true,
     });
+  } else if (fault === 'busy' && bridgedAt === null && await requeueAfterFullTrunk(cmd, outcome)) {
+    // The trunk was full: free of charge, for the first few times.
   } else if (ourFaultBeforeBridge) {
-    // Charged to the SEPARATE ledger. `attempt_count` is untouched, and the
-    // bound below is what keeps that safe rather than free: without it, one
-    // flapping agent workstation redials the
-    // same number forever, which is regulated.
-    const ourFaultUsed = await agencyContactRepository
-      .chargeOurFaultAttempt(cmd.contactId, outcome);
-    const decision = resolveOurFaultRedial(
-      // The campaign's rule for `failed` is the customer's allowance, so a carrier fault, which is
-      // recorded under it, takes the ledger's own delay and bound.
-      fault ? null : cmd.campaign.retry_policy, outcome, new Date(), ourFaultUsed,
-    );
-    const retirementLanded = await agencyContactRepository.markState(
-      cmd.contactId, decision.contactState, {
-        // No `bump_attempt`, and no `last_outcome` — `chargeOurFaultAttempt`
-        // already wrote it, exactly as `chargeAttempt` does on the path below.
-        ...(decision.nextAttemptAt ? { next_attempt_at: decision.nextAttemptAt } : {}),
-      },
-    );
-    /**
-     * ── The surface this ledger never had ─────────────────────────────────
-     *
-     * The our-fault ledger's bound is an unresearched placeholder
-     * (`OUR_FAULT_REDIAL_BOUND`), and without this counter **nothing anywhere shows
-     * a contact retired by it** — a real person permanently removed from the list
-     * because of our dropped sockets and cancelled dials, invisible in every view.
-     * This is that surface.
-     *
-     * ⚠️ **AFTER the `markState` above, never before.** Incremented on the
-     * decision, a rejected write would report a permanently retired contact that
-     * was still pending. This
-     * is the same rule the compliance counters follow one screen up and for the
-     * same reason: a counter that means "we believe this was recorded" can find
-     * a write that silently did not take, and one incremented on intent cannot.
-     *
-     * ⚠️⚠️ **And gated on `retirementLanded`, because "the await did not
-     * reject" is NOT proof the retirement happened** (second review round, and
-     * this was a live mis-attribution rather than a nit). `markState` resolves
-     * when its DNC guard refuses the transition — the `CASE` keeps a
-     * `dnc`-suppressed row `suppressed`, the statement succeeds, and a warn
-     * line is the only trace — and it resolves when no row matched at all. A
-     * contact marked DNC mid-call is the headline case in `markState`'s own
-     * header, and on that path `our_fault_bound_reached` still fires. So the
-     * unguarded version reported *"we permanently retired someone we failed to
-     * reach"* for a row that stayed `suppressed` by the customer's own request:
-     * the alert fires, an engineer goes looking for dropped sockets, and the
-     * contact was never retired by this ledger at all. `markState` now returns
-     * whether the requested state landed, and only that increments.
-     *
-     * `outcome` is what makes it actionable: `agent_disconnected` points at
-     * agent workstations, `canceled` at our teardown paths. Alert on any
-     * sustained non-zero — it is a revenue loss and a list-quality lie at once.
-     */
-    if (decision.reason === 'our_fault_bound_reached' && retirementLanded) {
-      // The counter and the campaign's pacing history (`our_fault_retired`), together.
-      await countOurFaultRetirement({
-        tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome: fault ? CARRIER_FAULT_RETIREMENT_LABEL : outcome,
-      });
-      // WARN rather than INFO, and deliberately thin: the `log.info` below
-      // already carries the full decision. What this adds is a severity an alert
-      // can key on — and it names no `bound`, because the effective one is
-      // `min(campaign config, OUR_FAULT_REDIAL_BOUND)` and logging either half
-      // alone would put a number in Loki that is not the number that fired.
-      log.warn(
-        { contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, ourFaultUsed },
-        'Contact retired by the our-fault redial bound — we never reached them',
-      );
-    }
-    log.info(
-      {
-        contactId: cmd.contactId, attemptId: cmd.attemptId, outcome,
-        ourFaultUsed, contactState: decision.contactState, retryReason: decision.reason,
-        nextAttemptAt: decision.nextAttemptAt,
-      },
-      // Deliberately does not name the cause — `outcome` is on the line and
-      // this branch now serves two of them (`canceled` joined
-      // `agent_disconnected` here). "an agent-side drop" would be false for
-      // half the lines an operator greps, and the grep is the point.
-      decision.reason === 'our_fault_bound_reached'
-        ? 'Our-fault redial bound reached — contact retired without spending its retry allowance'
-        : 'Contact requeued without charging an attempt — the customer was never reached',
-    );
+    // The campaign's rule for `failed` is the customer's allowance, so a carrier fault, which is
+    // recorded under it, takes the ledger's own delay and bound.
+    await settleOnOurFaultLedger(cmd, outcome, fault ? null : cmd.campaign.retry_policy, fault ? CARRIER_FAULT_RETIREMENT_LABEL : outcome);
   } else {
     // ── The campaign's automatic outcome for an unanswered call (OD1–OD8) ────────
     // On this branch only: the customer's own outcome, charged to their allowance. A
@@ -291,6 +217,127 @@ export async function settleContact(
       },
       'Contact released by the outcome retry policy',
     );
+  }
+}
+
+/**
+ * Charge an attempt that was our doing to the our-fault ledger: `policy`'s delay and bound for the
+ * outcome (null: the ledger's own), and retired at the bound. `retirementLabel`: the cause a
+ * retirement is counted under.
+ */
+async function settleOnOurFaultLedger(
+  cmd: DialCommand,
+  outcome: AgencyAttemptOutcome,
+  policy: DialCommand['campaign']['retry_policy'] | null,
+  retirementLabel: string,
+): Promise<void> {
+  // Charged to the SEPARATE ledger. `attempt_count` is untouched, and the
+  // bound below is what keeps that safe rather than free: without it, one
+  // flapping agent workstation redials the
+  // same number forever, which is regulated.
+  const ourFaultUsed = await agencyContactRepository
+    .chargeOurFaultAttempt(cmd.contactId, outcome);
+  const decision = resolveOurFaultRedial(
+    policy, outcome, new Date(), ourFaultUsed,
+  );
+  const retirementLanded = await agencyContactRepository.markState(
+    cmd.contactId, decision.contactState, {
+      // No `bump_attempt`, and no `last_outcome` — `chargeOurFaultAttempt`
+      // already wrote it, exactly as `chargeAttempt` does on the path below.
+      ...(decision.nextAttemptAt ? { next_attempt_at: decision.nextAttemptAt } : {}),
+    },
+  );
+  /**
+   * ── The surface this ledger never had ─────────────────────────────────
+   *
+   * The our-fault ledger's bound is an unresearched placeholder
+   * (`OUR_FAULT_REDIAL_BOUND`), and without this counter **nothing anywhere shows
+   * a contact retired by it** — a real person permanently removed from the list
+   * because of our dropped sockets and cancelled dials, invisible in every view.
+   * This is that surface.
+   *
+   * ⚠️ **AFTER the `markState` above, never before.** Incremented on the
+   * decision, a rejected write would report a permanently retired contact that
+   * was still pending. This
+   * is the same rule the compliance counters follow one screen up and for the
+   * same reason: a counter that means "we believe this was recorded" can find
+   * a write that silently did not take, and one incremented on intent cannot.
+   *
+   * ⚠️⚠️ **And gated on `retirementLanded`, because "the await did not
+   * reject" is NOT proof the retirement happened** (second review round, and
+   * this was a live mis-attribution rather than a nit). `markState` resolves
+   * when its DNC guard refuses the transition — the `CASE` keeps a
+   * `dnc`-suppressed row `suppressed`, the statement succeeds, and a warn
+   * line is the only trace — and it resolves when no row matched at all. A
+   * contact marked DNC mid-call is the headline case in `markState`'s own
+   * header, and on that path `our_fault_bound_reached` still fires. So the
+   * unguarded version reported *"we permanently retired someone we failed to
+   * reach"* for a row that stayed `suppressed` by the customer's own request:
+   * the alert fires, an engineer goes looking for dropped sockets, and the
+   * contact was never retired by this ledger at all. `markState` now returns
+   * whether the requested state landed, and only that increments.
+   *
+   * `outcome` is what makes it actionable: `agent_disconnected` points at
+   * agent workstations, `canceled` at our teardown paths. Alert on any
+   * sustained non-zero — it is a revenue loss and a list-quality lie at once.
+   */
+  if (decision.reason === 'our_fault_bound_reached' && retirementLanded) {
+    // The counter and the campaign's pacing history (`our_fault_retired`), together.
+    await countOurFaultRetirement({
+      tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome: retirementLabel,
+    });
+    // WARN rather than INFO, and deliberately thin: the `log.info` below
+    // already carries the full decision. What this adds is a severity an alert
+    // can key on — and it names no `bound`, because the effective one is
+    // `min(campaign config, OUR_FAULT_REDIAL_BOUND)` and logging either half
+    // alone would put a number in Loki that is not the number that fired.
+    log.warn(
+      { contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, ourFaultUsed },
+      'Contact retired by the our-fault redial bound — we never reached them',
+    );
+  }
+  log.info(
+    {
+      contactId: cmd.contactId, attemptId: cmd.attemptId, outcome,
+      ourFaultUsed, contactState: decision.contactState, retryReason: decision.reason,
+      nextAttemptAt: decision.nextAttemptAt,
+    },
+    // Deliberately does not name the cause — `outcome` is on the line and
+    // this branch now serves two of them (`canceled` joined
+    // `agent_disconnected` here). "an agent-side drop" would be false for
+    // half the lines an operator greps, and the grep is the point.
+    decision.reason === 'our_fault_bound_reached'
+      ? 'Our-fault redial bound reached — contact retired without spending its retry allowance'
+      : 'Contact requeued without charging an attempt — the customer was never reached',
+  );
+}
+
+/**
+ * The contact of a dial a full trunk did not take (docs/gossip.md §5): back in the ledger's 5 minutes,
+ * uncharged, while the our-fault ledger has room. False when it has none: the caller charges an
+ * ordinary attempt under the campaign's `failed` rule, so nobody is retired for our trunk being full.
+ */
+async function requeueAfterFullTrunk(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<boolean> {
+  const used = await agencyContactRepository.chargeOurFaultAttempt(cmd.contactId, outcome, { below: OUR_FAULT_REDIAL_BOUND });
+  if (used === 0) return false;
+  const { contactState, nextAttemptAt } = fullTrunkRedial(outcome, new Date());
+  await agencyContactRepository.markState(cmd.contactId, contactState, nextAttemptAt ? { next_attempt_at: nextAttemptAt } : {});
+  log.info({ contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, ourFaultUsed: used, nextAttemptAt },
+    'Contact requeued without charging an attempt — the trunk was full');
+  return true;
+}
+
+/**
+ * The contact of a dial its trunk may not place to that number (docs/gossip.md §5): nothing was
+ * sent, so it is not charged, and it is on the our-fault ledger, or it would come round every minute
+ * for ever. Never throws.
+ */
+export async function chargeRefusedNumber(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
+  try {
+    await settleOnOurFaultLedger(cmd, outcome, null, CARRIER_FAULT_RETIREMENT_LABEL);
+  } catch (err) {
+    log.error({ err, contactId: cmd.contactId, attemptId: cmd.attemptId },
+      'Could not settle a contact its trunk may not dial — the stranded-contact sweep requeues it');
   }
 }
 
