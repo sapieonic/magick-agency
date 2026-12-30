@@ -70,7 +70,9 @@ export type RecordingAccessResolver = (call: RecordingCallRef) => Promise<Record
  *    breach; refused rather than guessed at);
  *  - `credential_unavailable`: the credential cannot serve recordings (revoked,
  *    shredded, missing, no keyring, unopenable: `credentialKind` says which);
- *  - `credential_mismatch`: the credential belongs to another tenant or provider.
+ *  - `credential_mismatch`: the credential belongs to another tenant or provider;
+ *  - `not_recorded`: no call on the carrier is recorded (docs/gossip.md GS11), so whatever URL
+ *    the row carries is not a recording of ours.
  *
  * There is no fallback to another account (B20): every one of these ends the fetch.
  */
@@ -79,7 +81,8 @@ export type RecordingAccessRefusal =
   | 'credential_required'
   | 'credential_not_expected'
   | 'credential_unavailable'
-  | 'credential_mismatch';
+  | 'credential_mismatch'
+  | 'not_recorded';
 
 /** A recording fetch refused before any request. Carries no secret. */
 export class RecordingAccessRefusedError extends Error {
@@ -260,6 +263,10 @@ const RECORDING_ACCESS: ReadonlyMap<string, CarrierRecordingAccess> = new Map<st
       }
       return twilioRecordingAccess(cred.accountRef, token, deps);
     },
+  }],
+  ['gossip', {
+    // Nothing on it is recorded (GS11): refused for good, whatever the row says.
+    service: async (call) => { throw new RecordingAccessRefusedError('not_recorded', call.provider, null); },
   }],
 ]);
 

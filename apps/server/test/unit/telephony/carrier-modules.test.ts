@@ -47,6 +47,7 @@ describe('carrier-module registry', () => {
   it('carrierCancelsRinging reads the module and fails closed', () => {
     expect(carrierCancelsRinging('plivo')).toBe(true);
     expect(carrierCancelsRinging('twilio')).toBe(true);
+    expect(carrierCancelsRinging('gossip')).toBe(true);
     expect(carrierCancelsRinging('voicelink')).toBe(false);
     // No leg yet, or a name no carrier answers to: unable, so the agent is warned.
     expect(carrierCancelsRinging(null)).toBe(false);

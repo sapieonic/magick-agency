@@ -12,6 +12,7 @@ import type { AppConfig } from '../config/index.js';
 import { plivoCapabilities } from './plivo/plivo.capabilities.js';
 import { voicelinkCapabilities } from './voicelink/voicelink.capabilities.js';
 import { twilioCapabilities } from './twilio/twilio.capabilities.js';
+import { gossipCapabilities } from './gossip/gossip.capabilities.js';
 
 /** The env-only carrier settings (`config.telephony`). */
 export type TelephonyConfig = AppConfig['telephony'];
@@ -38,6 +39,25 @@ export interface CarrierDescriptor {
   readonly accounts: { readonly service: boolean; readonly tenant: boolean };
   /** Whether a tenant account on it takes inbound calls (docs/inbound.md; CR11). */
   readonly inbound: boolean;
+  /**
+   * False: a campaign on it never dials predictively, although a hang-up stops it ringing
+   * (docs/gossip.md GS9). An opt-out only: absent, `cancelsRinging` decides (PD3), and it can
+   * never grant what `cancelsRinging` does not.
+   */
+  readonly predictive?: false;
+  /**
+   * False: no call on it is ever recorded, whatever the campaign or the soft phone asks
+   * (docs/gossip.md GS11), so its calls have no playback, transcript or AI summary. Absent: a
+   * call is recorded when it is asked for, as on every other carrier. Read through
+   * {@link carrierRecordsCalls}.
+   */
+  readonly recording?: false;
+  /**
+   * True: a call on its service account may only present a number of our inventory
+   * (`phone_numbers`), whatever `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` says (docs/gossip.md
+   * GS5): the number decides which trunk the call goes out on. Absent: the setting decides.
+   */
+  readonly callerIdsFromInventoryOnly?: true;
   /**
    * Whether its recording URLs, on every account it supports, are unauthenticated. A fact
    * about the carrier only: it no longer changes playback, which streams every recording
@@ -68,7 +88,7 @@ export interface CarrierDescriptor {
 }
 
 const CATALOG: ReadonlyMap<string, CarrierDescriptor> = new Map(
-  [voicelinkCapabilities, plivoCapabilities, twilioCapabilities].map((c) => [c.name, c]),
+  [voicelinkCapabilities, plivoCapabilities, twilioCapabilities, gossipCapabilities].map((c) => [c.name, c]),
 );
 
 /** The descriptor for a provider name, or undefined for a name no carrier answers to. */
@@ -126,9 +146,23 @@ export function carrierDetectsMachines(provider: string | null | undefined): boo
  * Whether a campaign on this carrier may dial predictively (PD3, docs/predictive.md §4): it rings
  * more customers than there are free agents, so the surplus must be cancellable while it rings.
  * Read from the declaration, never from the carrier's name: a new carrier gets predictive by
- * declaring `cancelsRinging` and passing the conformance test. Read by the conditions check and by
- * pacing's 1:1 fallback (`carrier_not_capable`).
+ * declaring `cancelsRinging` and passing the conformance test, unless it opts out (`predictive:
+ * false`, GS9). Read by the conditions check and by pacing's 1:1 fallback (`carrier_not_capable`).
  */
 export function carrierSupportsPredictive(provider: string | null | undefined): boolean {
-  return carrierCancelsRinging(provider);
+  return carrierCancelsRinging(provider) && findCarrier(provider)?.predictive !== false;
+}
+
+/**
+ * Whether a call on this carrier may be recorded at all (GS11). Only a carrier that declares it
+ * records nothing says no: a name no carrier answers to is not one of those, and is refused
+ * where it would be dialled.
+ */
+export function carrierRecordsCalls(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.recording !== false;
+}
+
+/** Whether a service-account call on this carrier may only present a number of our inventory (GS5). */
+export function carrierCallerIdsFromInventoryOnly(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.callerIdsFromInventoryOnly === true;
 }

@@ -1,0 +1,118 @@
+// How a GosSIP call ended, in the bridge's vocabulary (docs/gossip.md §5, §6). One table for the
+// three ways we learn it: the `hangup` callback, the refusal in the answer to a dial (GS12) and
+// the call's state read at the ring deadline. So a call settles the same whichever comes first.
+import type { CallEvent } from '../types.js';
+import type { CarrierEventFacts, CarrierTerminalOutcome } from '../carrier-module.js';
+import type { ParsedCallback } from '@magick-comms/gossip-sdk';
+
+/** What the edge says about a call that has ended. */
+export interface GossipEnding {
+  /** `completed`, `busy`, `no_answer`, `canceled` or `failed`. */
+  status: string;
+  /** The edge's detail, '' when it has none. */
+  reason: string;
+  /** Final SIP status of a call nobody answered. */
+  sipStatus: number | null;
+  /** The Q.850 cause the trunk sent. */
+  q850: number | null;
+  /** `remote`, `local` or `system`. */
+  endedBy: string;
+  answered: boolean;
+}
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '');
+const integer = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) ? v : null);
+
+/** Read an ending off any object that carries the edge's fields. Never throws. */
+export function readGossipEnding(raw: unknown): GossipEnding {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  return {
+    status: text(r['status']),
+    reason: text(r['reason']),
+    sipStatus: integer(r['sip_status']),
+    q850: integer(r['q850']),
+    endedBy: text(r['ended_by']),
+    answered: r['answered'] === true,
+  };
+}
+
+/** Q.850 20: the phone is switched off or out of coverage (docs/decisions.md SO1). */
+const SUBSCRIBER_ABSENT = 20;
+
+/**
+ * Whether the trunk said the NUMBER is dead, not merely that it could not take it. `invalid`
+ * retires a contact for good (`telephony/invalid-number.ts`), and the edge's `invalid_number`
+ * also covers causes a badly set-up trunk gives for every number it is sent (no route, an
+ * incomplete or ambiguous address, a wrong number format): those are a failed call, not a dead
+ * number. The Q.850 cause wins over the SIP status, as at the edge.
+ */
+function numberIsDead(e: GossipEnding): boolean {
+  if (e.reason !== 'invalid_number') return false;
+  // 1 unallocated, 22 number changed. (2, 3 no route; 28 wrong format.)
+  if (e.q850 !== null && [1, 2, 3, 22, 28].includes(e.q850)) return e.q850 === 1 || e.q850 === 22;
+  // 404 no such user, 410 gone, 604 does not exist anywhere. (484 incomplete, 485 ambiguous.)
+  return e.sipStatus === 404 || e.sipStatus === 410 || e.sipStatus === 604;
+}
+
+/**
+ * Classify an ending. `answered` is the edge's own answer or the bridge's anchor.
+ *
+ * `rawCause` is diagnostics only, but a `failed` call's is also its error text, which the outcome
+ * classifier reads for a dead number: so the edge's `invalid_number` is written as such only when
+ * {@link numberIsDead}, else as `number_refused`.
+ */
+export function classifyGossipEnding(e: GossipEnding, answered: boolean): CarrierTerminalOutcome {
+  const dead = numberIsDead(e);
+  const reason = e.reason === 'invalid_number' && !dead ? 'number_refused' : e.reason;
+  const sipCode = e.sipStatus === null ? '' : String(e.sipStatus);
+  const rawCause = [e.status, reason, sipCode, e.q850 === null ? '' : `q850 ${e.q850}`].filter(Boolean).join('|');
+  const out = (status: CarrierTerminalOutcome['status'], outcome: string): CarrierTerminalOutcome =>
+    ({ status, outcome, rawCause, sipCode });
+
+  // Our own edge went down under the call: the same fact as a restart of this server, which
+  // never spends the contact's allowance (`classifyAttemptOutcome`).
+  if (e.reason === 'system_shutdown' || e.reason === 'edge_restart') {
+    return out(answered ? 'completed' : 'failed', 'service_shutdown');
+  }
+  if (answered) {
+    if (e.reason === 'max_duration') return out('completed', 'max_duration_reached');
+    return out('completed', e.endedBy === 'system' && reason !== '' ? reason : 'remote_hangup');
+  }
+  switch (e.status) {
+    case 'busy':
+      return out('busy', 'busy');
+    case 'no_answer':
+      // The ring timeout is ours, and nobody picked up: no answer (never `canceled`).
+      return e.q850 === SUBSCRIBER_ABSENT && e.endedBy !== 'system'
+        ? out('unreachable', 'unreachable')
+        : out('no_answer', 'no_answer');
+    case 'canceled':
+      return out('canceled', 'canceled');
+    default:
+      return out('failed', reason || 'telephony_error');
+  }
+}
+
+/** The lifecycle event a verified callback drives, or null when it drives none. */
+export function gossipCallEvent(callback: ParsedCallback, callId: string): CallEvent | null {
+  if (callback.event !== 'ringing' && callback.event !== 'answer' && callback.event !== 'hangup') return null;
+  return {
+    providerCallId: callback.call_id,
+    callId,
+    provider: 'gossip',
+    eventType: callback.event,
+    timestamp: new Date(callback.occurred_at),
+    direction: 'outbound',
+    metadata: callback.event === 'hangup' ? { ending: readGossipEnding(callback) } : {},
+  };
+}
+
+/** Read a {@link gossipCallEvent} event back for the bridge. Never throws. */
+export function readGossipEvent(event: CallEvent): CarrierEventFacts {
+  const ending = (event.metadata as { ending?: GossipEnding } | undefined)?.ending ?? readGossipEnding(null);
+  return {
+    carrierCallId: typeof event.providerCallId === 'string' ? event.providerCallId : '',
+    wasAnswered: event.eventType === 'answer' || ending.answered,
+    classify: (answered) => classifyGossipEnding(ending, answered),
+  };
+}

@@ -339,6 +339,36 @@ export function trackCarrierDialRefusal(provider: string, kind: CarrierDialRefus
   safeEmit('carrier-dial-refusal', () => carrierDialRefusalsTotal.inc({ provider, kind }));
 }
 
+// ── GosSIP dials that placed no call, by cause (docs/gossip.md GS15) ──────────
+// `carrier_dial_refusals_total` says a dial was not sent; this says what an operator must fix. The
+// refusal breaker does not watch the service's own accounts, so without it a broken token or trunk
+// only shows as contacts that are held one dial at a time. `cause` is a closed, code-owned set; no
+// tenant, trunk or call ids. No series exists while the carrier is not configured.
+const gossipDialRefusalsTotal = counter<'cause'>(meter, 'gossip_dial_refusals_total', {
+  description: 'GosSIP dials that placed no call, by cause (edge_login, trunk_login, edge_unreachable, edge_error, trunk_down, trunk_missing, trunk_unreachable, trunk_refused, trunk_unreadable, no_trunk, policy, busy, bad_number, not_configured, outcome_unknown)',
+});
+
+/** The `cause` label of `gossip_dial_refusals_total`. */
+export type GossipDialRefusalCause =
+  /** The edge refused our token; the trunk refused its login. */
+  | 'edge_login' | 'trunk_login'
+  /** The edge did not answer, or failed before placing the call. */
+  | 'edge_unreachable' | 'edge_error'
+  /** The trunk is down, unknown to the edge, silent, or refused this call with an error. */
+  | 'trunk_down' | 'trunk_missing' | 'trunk_unreachable' | 'trunk_refused'
+  /** Our own lookup failed, or found no trunk the caller ID may use. */
+  | 'trunk_unreadable' | 'no_trunk'
+  /** The trunk's or the edge's rules refuse the number, the caller ID or our URL. */
+  | 'policy'
+  /** Full: channels, calls per second, or the edge stopping. Back-pressure. */
+  | 'busy'
+  | 'bad_number' | 'not_configured' | 'outcome_unknown';
+
+/** Record one GosSIP dial that placed no call. Guarded: it runs on the dial path. */
+export function trackGossipDialRefusal(cause: GossipDialRefusalCause): void {
+  safeEmit('gossip-dial-refusal', () => gossipDialRefusalsTotal.inc({ cause }));
+}
+
 // ── Recordings a call did not ask for (RC1) ───────────────────────────────────
 // A carrier delivered a recording URL for a call whose `recording_requested` is false (recording
 // off for its campaign, soft phone, route or account), and the bridge discarded it: counted once

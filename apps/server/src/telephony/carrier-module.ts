@@ -3,6 +3,7 @@
 // carrier, registered in `carrier-modules.ts`; the bridge asks the module instead of
 // branching on a provider name (decision B18).
 import type { CallEvent, ProviderCallStatus } from './types.js';
+import type { TelephonyConfig } from './carrier-catalog.js';
 
 /** A per-call, stateful codec between the carrier's wire audio and the browser's PCM16 16 kHz. */
 export interface CarrierMediaCodec {
@@ -50,8 +51,22 @@ export interface CarrierMediaProtocol {
   /** A fresh codec for one call (it carries resampler history across frames). */
   createCodec(): CarrierMediaCodec;
   /**
-   * Frame a base64 payload of carrier wire audio for sending to the carrier. (Inbound
-   * media is `{event:'media', media:{payload}}` on every carrier, so it needs no hook.)
+   * The base64 audio of a parsed inbound `media` frame, or null when it carries none. Absent:
+   * `media.payload`, the shape VoiceLink, Plivo and Twilio share; GosSIP's frames are flat
+   * (docs/gossip.md GS10). Must not throw.
+   */
+  readInbound?(frame: unknown): string | null;
+  /**
+   * Set for a carrier that opens its media socket again when it drops mid-call, for as long as
+   * this many ms (docs/gossip.md GS14). The bridge then keeps the call through a closed socket and
+   * relays nothing until a new socket's valid `start` names the same call; a `stop`, a terminal
+   * event, a local hang-up or the end of the wait ends it. Closing our socket is not a hang-up
+   * on such a carrier, so every end it did not itself report also sends one. Absent: a closed
+   * media socket is the end of the call.
+   */
+  reconnectWindowMs?(telephony: TelephonyConfig): number;
+  /**
+   * Frame a base64 payload of carrier wire audio for sending to the carrier.
    * Null: nothing can be sent yet (a carrier that takes a frame only with the stream's
    * id, before the stream named one); the bridge sends nothing.
    */
@@ -183,4 +198,17 @@ export interface CarrierModule {
    * timeout). Held equal to the adapters by `test/unit/telephony/carrier-conformance.test.ts`.
    */
   readonly limitsInboundCallDuration?: boolean;
+  /**
+   * Whether the media socket's upgrade request is the carrier's own, checked before it is
+   * answered and only in the process that completes it (docs/gossip.md GS13; the check spends
+   * the request's nonce). `query` is the request's own, as received (`?…`, or ''): the URL the
+   * carrier signed is rebuilt from env (`carrierStreamUrl`). A refusal is an HTTP answer with
+   * that status, never an accepted socket. Absent: the stream URL's token, checked
+   * after the upgrade, is the only check.
+   */
+  verifyMediaUpgrade?(req: {
+    callId: string;
+    query: string;
+    headers: Record<string, string | string[] | undefined>;
+  }, telephony: TelephonyConfig): Promise<{ ok: true } | { ok: false; reason: string; httpStatus: 401 | 503 }>;
 }

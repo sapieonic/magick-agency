@@ -1,0 +1,217 @@
+// The GosSIP adapter against the client's own fake edge (docs/gossip.md §5): what is sent, and what
+// every answer to a dial means for the call and the campaign.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GossipClient } from '@magick-comms/gossip-sdk';
+import { FakeEdge, type Fault } from '@magick-comms/gossip-sdk/testing';
+import { GossipAdapter, primeGossipEdge } from '../../../../src/telephony/gossip/gossip.adapter.js';
+import { setGossipClientForTests } from '../../../../src/telephony/gossip/gossip-edge.js';
+import { setGossipSync } from '../../../../src/telephony/gossip/gossip-sync-seam.js';
+import { isDialOutcomeUnknown, CarrierRateLimitedError, CarrierDialNotSentError, CarrierDialAbortedError } from '../../../../src/telephony/carrier-errors.js';
+import { gossipCarrier } from '../../../../src/telephony/gossip/gossip.media.js';
+
+const CALL = 'c0ffee00-0000-4000-8000-000000000001';
+const TRUNK = '7d9f4f0e-52a5-4a35-9a51-000000000001';
+const BASE = 'https://srv.test/api/v1/webhooks/gossip';
+
+let edge: FakeEdge;
+let client: GossipClient;
+let requestSync: ReturnType<typeof vi.fn>;
+const settings = {
+  baseUrl: 'http://edge.test:8080', consumer: 'agency-test', token: 't'.repeat(32), callbackSecrets: ['s'.repeat(32)],
+  webhookBaseUrl: BASE, ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+};
+const adapter = (over: Partial<ConstructorParameters<typeof GossipAdapter>[0]> = {}) =>
+  new GossipAdapter({ settings, findTrunk: async () => ({ trunkId: TRUNK, callerIdDigits: '918035550100' }), ...over });
+const dial = (over: Record<string, unknown> = {}) => ({
+  callId: CALL, to: '+91 98123-45678', from: 'ignored', webhookUrl: `${BASE}/webrtc-answer/${CALL}?token=t`,
+  statusCallbackUrl: `${BASE}/webrtc-status/${CALL}?token=t`, mediaStreamUrl: `wss://srv.test/api/v1/webrtc-call/${CALL}/pstn-stream?token=p`,
+  maxDuration: 3600, ...over,
+});
+const answer = (status: number, code: string, details: Record<string, unknown> = {}, more: Partial<Fault> = {}): Fault =>
+  ({ method: 'POST', path: /^\/v1\/calls$/, kind: 'answer', status, code: code as Fault['code'], details, times: Infinity, ...more });
+const failure = async (p: Promise<unknown>): Promise<unknown> => p.then(() => { throw new Error('dialled'); }, (e: unknown) => e);
+const dials = () => edge.requests.filter((r) => r.method === 'POST' && r.path === '/v1/calls');
+const hangups = () => edge.requests.filter((r) => r.method === 'DELETE');
+
+beforeEach(() => {
+  edge = new FakeEdge({ consumer: settings.consumer, token: settings.token, secrets: settings.callbackSecrets, deliver: () => 200 });
+  edge.setTrunk(TRUNK, {
+    host: '203.0.113.10', transport: 'udp', auth: { mode: 'ip' }, number_format: 'e164_plus', caller_id_header: 'from', max_channels: 10, cps: 5,
+  });
+  client = new GossipClient({ baseUrl: settings.baseUrl, consumer: settings.consumer, token: settings.token, fetch: edge.fetch, timeoutMs: 300, logger: false } as never);
+  setGossipClientForTests(client, settings);
+  requestSync = vi.fn();
+  setGossipSync({ handleCallback: vi.fn(), requestSync } as never);
+});
+afterEach(() => { setGossipClientForTests(null); setGossipSync(null); });
+
+describe('GossipAdapter: what a dial sends', () => {
+  it('the trunk and the caller ID from the lookup, E.164 with +, our call id as key and reference', async () => {
+    const find = vi.fn(async () => ({ trunkId: TRUNK, callerIdDigits: '918035550100' }));
+    const { providerCallId, settled } = await adapter({ findTrunk: find }).initiateCall(dial());
+    expect(providerCallId).toMatch(/^call_/);
+    expect(settled).toBeUndefined();
+    expect(find).toHaveBeenCalledWith(CALL);
+    expect(dials()).toHaveLength(1);
+    expect(dials()[0]!.headers['idempotency-key']).toBe(CALL);
+    expect(dials()[0]!.body).toEqual({
+      to: '+919812345678', from: '+918035550100', trunk_id: TRUNK, client_ref: CALL,
+      stream_url: `wss://srv.test/api/v1/webrtc-call/${CALL}/pstn-stream?token=p`,
+      callback_urls: { default: `${BASE}/webrtc-status/${CALL}?token=t` },
+      ring_timeout_s: 45, max_duration_s: 3600,
+    });
+  });
+
+  it.each([[5, 10], [999_999, 14_400], [Number.NaN, 10], [90.7, 90]])('a max duration of %s is sent as %s', async (given, sent) => {
+    await adapter().initiateCall(dial({ maxDuration: given }));
+    expect(dials()[0]!.body).toMatchObject({ max_duration_s: sent });
+  });
+
+  it('learns the edge`s boot id before the first dial, once', async () => {
+    await adapter().initiateCall(dial());
+    await adapter().initiateCall(dial({ callId: CALL.replace(/1$/, '2') }));
+    expect(edge.requests.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /v1/health', 'POST /v1/calls', 'POST /v1/calls']);
+  });
+
+  it('an edge that is away cannot make start-up fail', async () => {
+    edge.down();
+    await expect(primeGossipEdge(settings, 100)).resolves.toBeUndefined();
+  });
+});
+
+describe('GossipAdapter: nothing is sent', () => {
+  it.each([
+    ['no trunk for the caller ID', {}, async () => null, 'configuration'],
+    ['the lookup failing', {}, async () => { throw new Error('db'); }, 'network'],
+    ['a number that is not one', { to: '12ab' }, undefined, 'destination'],
+    ['no stream URL', { mediaStreamUrl: undefined }, undefined, 'configuration'],
+  ])('%s', async (_n, over, findTrunk, reason) => {
+    const err = await failure(adapter(findTrunk ? { findTrunk: findTrunk as never } : {}).initiateCall(dial(over)));
+    expect(err).toBeInstanceOf(CarrierDialNotSentError);
+    expect(err).toMatchObject({ reason });
+    expect(dials()).toHaveLength(0);
+  });
+
+  it('an unconfigured edge', async () => {
+    const err = await failure(new GossipAdapter({ settings: { ...settings, baseUrl: '', token: '', callbackSecrets: [] } }).initiateCall(dial()));
+    expect(err).toMatchObject({ reason: 'configuration' });
+  });
+
+  it('a dial given up before it is sent', async () => {
+    const gone = new AbortController();
+    const err = await failure(adapter({ findTrunk: async () => { gone.abort(); return { trunkId: TRUNK, callerIdDigits: '918035550100' }; } }).initiateCall(dial({ signal: gone.signal })));
+    expect(err).toBeInstanceOf(CarrierDialAbortedError);
+    expect(dials()).toHaveLength(0);
+  });
+});
+
+describe('GossipAdapter: what each refusal means', () => {
+  it.each([
+    ['rate_limited', 429], ['quota_exceeded', 429], ['capacity_exceeded', 503], ['draining', 503],
+  ])('%s is back-pressure', async (code, status) => {
+    edge.fail(answer(status, code));
+    expect(await failure(adapter().initiateCall(dial()))).toBeInstanceOf(CarrierRateLimitedError);
+  });
+
+  it.each([
+    ['trunk_down', 503, {}, 'network'],
+    ['not_found', 404, { resource: 'trunk' }, 'network'],
+    ['not_sent', 504, {}, 'network'],
+    ['internal_error', 500, { reason: 'invite_not_sent' }, 'network'],
+    ['unauthorized', 401, {}, 'configuration'],
+    ['auth_rejected', 502, {}, 'configuration'],
+    ['destination_not_allowed', 403, {}, 'configuration'],
+    ['url_not_allowed', 422, {}, 'configuration'],
+    ['invalid_request', 400, { field: 'from', problem: 'caller_id_not_allowed' }, 'configuration'],
+    ['invalid_request', 400, { field: 'to', problem: 'number_not_dialable_on_trunk' }, 'configuration'],
+  ])('%s (%i) %j placed nothing: %s', async (code, status, details, reason) => {
+    edge.fail(answer(status, code, details));
+    const err = await failure(adapter().initiateCall(dial()));
+    expect(err).toBeInstanceOf(CarrierDialNotSentError);
+    expect(err).toMatchObject({ reason, name: 'CarrierDialNotSentError' });
+    expect(isDialOutcomeUnknown(err)).toBe(false);
+  });
+
+  it('a trunk the edge does not have asks for a sync', async () => {
+    edge.removeTrunk(TRUNK);
+    expect(await failure(adapter().initiateCall(dial()))).toMatchObject({ reason: 'network' });
+    expect(requestSync).toHaveBeenCalled();
+  });
+
+  it('an edge that restarted asks for a sync; the first boot id learnt does not', async () => {
+    await adapter().initiateCall(dial());
+    expect(requestSync).not.toHaveBeenCalled();
+    edge.restart();
+    await failure(adapter().initiateCall(dial({ callId: CALL.replace(/1$/, '3') })));
+    expect(requestSync).toHaveBeenCalledWith('edge restarted');
+  });
+
+  it('nothing listening: not sent', async () => {
+    await primeGossipEdge(settings);
+    edge.fail({ path: /^\/v1\/calls$/, kind: 'refuse', times: Infinity });
+    expect(await failure(adapter().initiateCall(dial()))).toMatchObject({ reason: 'network' });
+  });
+
+  it('a lost answer is asked about again with the same key: one call, and its id', async () => {
+    edge.fail({ method: 'POST', path: /^\/v1\/calls$/, kind: 'lose_response' });
+    const { providerCallId } = await adapter().initiateCall(dial());
+    expect(edge.callIds).toEqual([providerCallId]);
+    expect(new Set(dials().map((r) => r.headers['idempotency-key']))).toEqual(new Set([CALL]));
+  });
+
+  it('an INVITE that may have gone out: unknown, and the call it names is hung up', async () => {
+    edge.fail({ method: 'POST', path: /^\/v1\/calls$/, kind: 'invite_maybe_sent', times: Infinity });
+    expect(isDialOutcomeUnknown(await failure(adapter().initiateCall(dial())))).toBe(true);
+    await vi.waitFor(() => expect(hangups()).toHaveLength(1));
+  });
+});
+
+describe('GossipAdapter: refused by the far side before it rang (GS12)', () => {
+  const ID = 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+  it.each([
+    ['busy', { call_status: 'busy', call_reason: null, q850: 17 }, 486, 'busy', 'busy'],
+    ['switched off', { call_status: 'no_answer', call_reason: null, q850: 20 }, 480, 'unreachable', 'unreachable'],
+    ['unallocated', { call_status: 'failed', call_reason: 'invalid_number', q850: 1 }, 404, 'failed', 'invalid_number'],
+  ])('%s is the call`s result, never an error', async (_n, details, sip, status, outcome) => {
+    edge.fail(answer(502, 'refused', { call_id: ID, ...details }, { headers: { 'x-gossip-sip-status': String(sip) } }));
+    const result = await adapter().initiateCall(dial());
+    expect(result.providerCallId).toBe(ID);
+    expect(result.settled).toMatchObject({ status, outcome });
+    expect(hangups()).toHaveLength(0);
+  });
+
+  it('a refusal that names no call is an ordinary one', async () => {
+    edge.fail(answer(502, 'refused', {}));
+    expect(await failure(adapter().initiateCall(dial()))).toBeInstanceOf(CarrierDialNotSentError);
+  });
+});
+
+describe('GossipAdapter: hang-up and state', () => {
+  it('hangs up by the edge`s id, and never with an id it did not give', async () => {
+    const { providerCallId } = await adapter().initiateCall(dial());
+    await adapter().endCall(providerCallId);
+    expect(hangups()[0]!.path).toBe(`/v1/calls/${providerCallId}`);
+    await expect(adapter().endCall('../trunks/x')).rejects.toThrow(/not a call id/);
+    expect(hangups()).toHaveLength(1);
+  });
+
+  it('a call the edge no longer knows is over', async () => {
+    await expect(adapter().endCall('call_01ARZ3NDEKTSV4RRFFQ69G5FAV')).resolves.toBeUndefined();
+  });
+
+  it('reads a live call as live and an ended one as its callback would settle it', async () => {
+    const { providerCallId } = await adapter().initiateCall(dial());
+    const live = await adapter().getCallStatus(providerCallId);
+    expect(live.ended).toBeUndefined();
+    expect(gossipCarrier.lifecycle!.classifyEndedState!(live)).toBeNull();
+    await edge.end(providerCallId, { status: 'busy', reason: null, sip_status: 486, ended_by: 'remote' });
+    const over = await adapter().getCallStatus(providerCallId);
+    expect(gossipCarrier.lifecycle!.classifyEndedState!(over)).toMatchObject({ status: 'busy', outcome: 'busy' });
+  });
+
+  it('an unreadable call is unknown, never ended', async () => {
+    edge.down();
+    const state = await adapter().getCallStatus('call_01ARZ3NDEKTSV4RRFFQ69G5FAV');
+    expect(state).toEqual({ status: 'unknown' });
+  });
+});

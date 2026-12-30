@@ -1,5 +1,7 @@
 // Carrier-adapter types used by the VoiceLink adapter, its webhook normaliser and the
 // WebRTC bridge.
+import type { CarrierTerminalOutcome } from './carrier-module.js';
+
 export interface OutboundCallRequest {
   callId: string;
   to: string;
@@ -61,6 +63,13 @@ export interface InitiateCallResult {
    * call connects, and the only id `DELETE /Request/{uuid}/` accepts.
    */
   providerRequestId?: string;
+  /**
+   * The call is already over: the far side refused it before it rang and the carrier said how
+   * in the answer to the dial (docs/gossip.md GS12). No callback follows, so the bridge ends the
+   * call at once with this outcome, sends no hang-up and arms no ring deadline. Absent on every
+   * carrier whose terminal always comes as a callback.
+   */
+  settled?: CarrierTerminalOutcome;
 }
 
 export interface AnswerResponseOptions {
@@ -120,6 +129,11 @@ export interface ProviderCallStatus {
   duration?: number;        // Call duration in seconds
   errorCode?: string;
   errorMessage?: string;
+  /**
+   * How the call ended, for an adapter that classifies the state it reads itself
+   * (docs/gossip.md §5). Absent: the call has not ended, or the carrier's lifecycle reads `status`.
+   */
+  ended?: CarrierTerminalOutcome;
 }
 
 export interface AnnouncementResponseParams {

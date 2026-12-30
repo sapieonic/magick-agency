@@ -1,5 +1,5 @@
 // Two kinds of adapter, one map per account mode (docs/carriers.md §2.3). An adapter on the
-// service's own carrier account is built from env by `SERVICE_ADAPTERS` (VoiceLink, Twilio); any name
+// service's own carrier account is built from env by `SERVICE_ADAPTERS` (VoiceLink, Twilio, GosSIP); any name
 // with no entry there throws `Unknown telephony provider: <name>`. An adapter on a tenant's own
 // carrier account (BYOC, decision B18) is built by `TENANT_ADAPTERS` from a credential the
 // credential service resolves (Plivo, VoiceLink, Twilio). A carrier registers one line in the map of each mode its
@@ -11,6 +11,7 @@ import { VoicelinkAdapter } from './voicelink/voicelink.adapter.js';
 import { createVoicelinkTenantAdapter } from './voicelink/voicelink-tenant.js';
 import { createPlivoAdapter } from './plivo/plivo.adapter.js';
 import { createTwilioAdapter, createTwilioServiceAdapter } from './twilio/twilio.adapter.js';
+import { createGossipAdapter } from './gossip/gossip.adapter.js';
 import { findCarrier } from './carrier-catalog.js';
 import {
   CredentialUnavailableError,
@@ -96,6 +97,8 @@ const SERVICE_ADAPTERS: ReadonlyMap<string, { settings: (config: AppConfig) => u
   }],
   // The service's own Twilio account, optional (docs/twilio.md TW3): unconfigured, its adapter refuses every dial unsent.
   ['twilio', { settings: (config: AppConfig) => config.telephony.twilio, build: createTwilioServiceAdapter }],
+  // Our own SIP edge, optional (docs/gossip.md GS1): unconfigured, its adapter refuses every dial unsent.
+  ['gossip', { settings: (config: AppConfig) => config.telephony.gossip, build: createGossipAdapter }],
 ]);
 
 /** Tenant-account adapters by provider name: one per carrier whose catalogue entry declares `accounts.tenant`. */

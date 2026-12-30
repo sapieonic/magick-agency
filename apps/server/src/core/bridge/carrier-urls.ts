@@ -56,28 +56,34 @@ export type StreamTokenPlace = 'query' | 'path';
 const WEBHOOK_NAMESPACE_PATH = /\/api\/v1\/webhooks\/[^/]+$/;
 
 /**
- * The PSTN media stream's URL for a call: `wss://` on the base's host, the stream route, the
- * token and the hint. A base whose path is `<prefix>/api/v1/webhooks/<carrier>` keeps
+ * The PSTN media stream's URL for a call: `wss://` on the base's host, the stream route, then
+ * `suffix` (the token and the hint). The one construction of it: a carrier that signs its upgrade
+ * request (docs/gossip.md GS13) is verified over this same string, with the request's own query
+ * as the suffix. A base whose path is `<prefix>/api/v1/webhooks/<carrier>` keeps
  * `<prefix>` before the stream route, as the callbacks keep it: a reverse proxy that serves
  * the API under a prefix (and strips it) does the same for the stream's socket. A base laid
  * out any other way has no prefix to take, and the stream route sits at the host's root, as
  * before (VoiceLink's documented base, `https://<host>/api/v1/webhooks/voicelink`, builds the
  * same URL either way).
  */
-function streamUrlFor(
-  base: string, callId: string, providerToken: string, routeHint: string | null, place: StreamTokenPlace,
-): string {
+export function carrierStreamUrl(base: string, callId: string, suffix: string): string {
   const url = new URL(base);
   const path = url.pathname.replace(/\/+$/, '');
   const prefix = WEBHOOK_NAMESPACE_PATH.test(path) ? path.replace(WEBHOOK_NAMESPACE_PATH, '') : '';
-  const stream = `wss://${url.host}${prefix}/api/v1/webrtc-call/${callId}/pstn-stream`;
+  return `wss://${url.host}${prefix}/api/v1/webrtc-call/${callId}/pstn-stream${suffix}`;
+}
+
+/** {@link carrierStreamUrl} with the token and the hint where the carrier takes them. */
+function streamUrlFor(
+  base: string, callId: string, providerToken: string, routeHint: string | null, place: StreamTokenPlace,
+): string {
   if (place === 'path') {
     // Each value one path segment, escaped so neither can add a segment or a query of its own.
     const hint = routeHint ? `/${encodeURIComponent(routeHint)}` : '';
-    return `${stream}/${encodeURIComponent(providerToken)}${hint}`;
+    return carrierStreamUrl(base, callId, `/${encodeURIComponent(providerToken)}${hint}`);
   }
   const hint = routeHint ? `&${CARRIER_ROUTE_HINT_PARAM}=${encodeURIComponent(routeHint)}` : '';
-  return `${stream}?token=${providerToken}${hint}`;
+  return carrierStreamUrl(base, callId, `?token=${providerToken}${hint}`);
 }
 
 export interface CarrierUrls {
