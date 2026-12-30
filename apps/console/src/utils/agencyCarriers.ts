@@ -200,7 +200,7 @@ export const CARRIER_PAUSE_COPY: Record<CarrierAccountPauseReason, CarrierPauseC
   // The carrier refused the campaign's dials several times in a row, none placed between (PL11).
   carrier_refusing_calls: {
     by: 'The carrier',
-    cause: 'the carrier refused several of this campaign’s calls in a row',
+    cause: 'the carrier refused or did not take several of this campaign’s calls in a row',
     action: 'Contact support to have the carrier account’s destinations, balance, caller IDs and access checked, then resume.',
   },
 };
