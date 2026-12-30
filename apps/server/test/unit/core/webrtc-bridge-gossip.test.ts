@@ -270,6 +270,11 @@ describe('the edge restarted', () => {
     adapter.getCallStatus.mockResolvedValue({ status: 'failed', ended: LOST_BY_THE_EDGE });
     await mgr.endCallsLostByCarrier('voicelink');
     expect(ended()).toBe(false);
+    const session = mgr.getSession(CALL_ID)! as { provider: string };
+    session.provider = 'plivo';
+    await mgr.endCallsLostByCarrier('gossip');
+    session.provider = 'gossip';
+    expect(ended()).toBe(false);
     await mgr.endCallsLostByCarrier('gossip');
     expect(ended()).toBe(true);
     expect(lastEnded()).toMatchObject({ status: 'failed', outcome: 'service_shutdown', fault: 'edge', answered: false });
@@ -366,6 +371,11 @@ describe('a media socket that is no longer the call`s, and the waits around it (
     start(open());
     await vi.advanceTimersByTimeAsync(WINDOW_MS * 3);
     expect(ended()).toBe(false);
+
+    await dial();
+    mgr.attachPstnLeg(CALL_ID, ws as never);
+    await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_LOST_MS);
+    expect(lastEnded()).toMatchObject({ outcome: 'pstn_stream_closed' });
   });
 
   it('a socket that drops before its `start` has the wait alone, not the start timeout too', async () => {
