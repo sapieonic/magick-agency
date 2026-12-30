@@ -220,39 +220,41 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
         </label>
 
         <AdvancedSection label="Advanced settings" summary="Transport, number format, caller ID and checks">
-          <div className={styles.field}>
-            <label htmlFor="trunk-transport">Transport</label>
-            <select id="trunk-transport" value={form.transport} onChange={(e) => set('transport', e.target.value as FormState['transport'])}>
-              <option value="udp">UDP</option>
-              <option value="tcp">TCP</option>
-            </select>
+          <div className={styles.form}>
+            <div className={styles.field}>
+              <label htmlFor="trunk-transport">Transport</label>
+              <select id="trunk-transport" value={form.transport} onChange={(e) => set('transport', e.target.value as FormState['transport'])}>
+                <option value="udp">UDP</option>
+                <option value="tcp">TCP</option>
+              </select>
+            </div>
+            <div className={styles.field}>
+              <label htmlFor="trunk-format">Number format</label>
+              <select id="trunk-format" value={form.number_format} onChange={(e) => set('number_format', e.target.value as FormState['number_format'])}>
+                <option value="e164_plus">+919812345678</option>
+                <option value="e164_digits">919812345678</option>
+                <option value="national_0">09812345678</option>
+                <option value="national">9812345678</option>
+              </select>
+            </div>
+            {text('country_code', 'Country code', { required: true, inputMode: 'numeric' })}
+            <div className={styles.field}>
+              <label htmlFor="trunk-caller-id">Caller ID goes in</label>
+              <select id="trunk-caller-id" value={form.caller_id_header} onChange={(e) => set('caller_id_header', e.target.value as FormState['caller_id_header'])}>
+                <option value="from">From</option>
+                <option value="p_asserted_identity">P-Asserted-Identity</option>
+                <option value="p_preferred_identity">P-Preferred-Identity</option>
+              </select>
+            </div>
+            {digest && text('realm', 'Realm (optional)')}
+            {digest && form.register && number('expires_s', 'Register again after (seconds)', 60, 86_400)}
+            {digest && form.register && text('contact_user', 'Contact user (optional)')}
+            <label className={styles.checkbox}>
+              <input type="checkbox" checked={form.probe} onChange={(e) => set('probe', e.target.checked)} />
+              Check regularly that the trunk answers
+            </label>
+            {number('interval_s', 'Check every (seconds)', 10, 300)}
           </div>
-          <div className={styles.field}>
-            <label htmlFor="trunk-format">Number format</label>
-            <select id="trunk-format" value={form.number_format} onChange={(e) => set('number_format', e.target.value as FormState['number_format'])}>
-              <option value="e164_plus">+919812345678</option>
-              <option value="e164_digits">919812345678</option>
-              <option value="national_0">09812345678</option>
-              <option value="national">9812345678</option>
-            </select>
-          </div>
-          {text('country_code', 'Country code', { required: true, inputMode: 'numeric' })}
-          <div className={styles.field}>
-            <label htmlFor="trunk-caller-id">Caller ID goes in</label>
-            <select id="trunk-caller-id" value={form.caller_id_header} onChange={(e) => set('caller_id_header', e.target.value as FormState['caller_id_header'])}>
-              <option value="from">From</option>
-              <option value="p_asserted_identity">P-Asserted-Identity</option>
-              <option value="p_preferred_identity">P-Preferred-Identity</option>
-            </select>
-          </div>
-          {digest && text('realm', 'Realm (optional)')}
-          {digest && form.register && number('expires_s', 'Register again after (seconds)', 60, 86_400)}
-          {digest && form.register && text('contact_user', 'Contact user (optional)')}
-          <label className={styles.checkbox}>
-            <input type="checkbox" checked={form.probe} onChange={(e) => set('probe', e.target.checked)} />
-            Check regularly that the trunk answers
-          </label>
-          {number('interval_s', 'Check every (seconds)', 10, 300)}
         </AdvancedSection>
 
         {problems.length > 0 && (

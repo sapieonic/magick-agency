@@ -627,7 +627,7 @@ export default function SAPhoneNumbersPage() {
       />
 
       <PhoneNumberPinDialog
-        key={pinPhone?.id ?? 'closed'}
+        key={pinPhone?.id ?? 'pin-closed'}
         phone={pinPhone}
         provider={pinPhone ? providerOf(pinPhone) : undefined}
         credentials={credentials}
@@ -648,7 +648,7 @@ export default function SAPhoneNumbersPage() {
       )}
 
       <PhoneNumberEditModal
-        key={editPhone?.id ?? 'closed'}
+        key={editPhone?.id ?? 'edit-closed'}
         phone={editPhone}
         onClose={() => setEditPhone(null)}
         onSaved={() => { setEditPhone(null); load(); }}

@@ -128,7 +128,7 @@ export default function SAGossipTrunksPage() {
                 return (
                   <tr key={t.id}>
                     <td className={styles.name}>{t.label}</td>
-                    <td className={styles.mono}>{`${t.settings.host}:${t.settings.port}`}</td>
+                    <td className={`${styles.mono} ${styles.server}`}>{`${t.settings.host}:${t.settings.port}`}</td>
                     <td>{t.tenant_id ? `Only ${t.tenant_name ?? t.tenant_id}` : 'All tenants'}</td>
                     <td>{t.number_count}</td>
                     <td className={styles.status}>
