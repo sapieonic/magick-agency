@@ -226,6 +226,48 @@ const twilioSchema = z.object({
   inboundFallbackUrl: httpsUrlOrEmpty('TWILIO_INBOUND_FALLBACK_URL', 'https://<static host>/twilio/inbound-fallback.xml', true),
 });
 
+/** Tokens and secrets of the edge: 32 or more printable ASCII characters, no spaces. */
+const GOSSIP_SECRET = /^[\x21-\x7e]{32,}$/;
+
+/**
+ * GosSIP, our own SIP edge (docs/gossip.md GS1, §8): this deployment's own consumer on it. OPTIONAL
+ * and off by default: the five account settings are all set or all unset ({@link telephonySchema}),
+ * and unset nothing is offered, started or dialled. Never shared between deployments: each has its
+ * own consumer id, token and secrets. Errors name the setting, never its value.
+ */
+const gossipSchema = z.object({
+  /** `GOSSIP_BASE_URL`: the edge's private control address, e.g. `http://10.0.1.20:8080`. */
+  baseUrl: z.string().optional().default('').superRefine((value, ctx) => {
+    if (value === '') return;
+    let url: URL | null = null;
+    try { url = new URL(value); } catch { url = null; }
+    if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || value.includes('?') || value.includes('#')) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'GOSSIP_BASE_URL must be empty or an absolute http(s) URL with no login, query or fragment' });
+    }
+  }),
+  /** `GOSSIP_CONSUMER`: our consumer id at the edge. */
+  consumer: z.string().optional().default('').refine((v) => v === '' || /^[a-z][a-z0-9-]{1,31}$/.test(v), {
+    message: 'GOSSIP_CONSUMER must be empty or 2 to 32 of a-z, 0-9 and -, starting with a letter',
+  }),
+  /** `GOSSIP_TOKEN`: our control token. Secret: never log, never echo. */
+  token: z.string().optional().default('').refine((v) => v === '' || GOSSIP_SECRET.test(v), {
+    message: 'GOSSIP_TOKEN must be empty or 32 or more printable characters with no spaces',
+  }),
+  /** `GOSSIP_CALLBACK_SECRETS`: one secret the edge signs with, or two (comma list) while it is rotated. */
+  callbackSecrets: z.array(z.string()).default([]).refine((v) => v.length <= 2 && v.every((s) => GOSSIP_SECRET.test(s)), {
+    message: 'GOSSIP_CALLBACK_SECRETS must be one secret or two (comma list), each 32 or more printable characters with no spaces',
+  }),
+  /**
+   * `GOSSIP_WEBHOOK_BASE_URL`: this server's public base for the edge's callbacks,
+   * `https://<public host>/api/v1/webhooks/gossip`. The signatures cover it exactly as written.
+   */
+  webhookBaseUrl: httpsUrlOrEmpty('GOSSIP_WEBHOOK_BASE_URL', 'https://<public host>/api/v1/webhooks/gossip', false),
+  /** `GOSSIP_RING_TIMEOUT_SECONDS`: how long the edge lets a dial ring. */
+  ringTimeoutSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(180).default(45)),
+  /** `GOSSIP_RECONNECT_WINDOW_MS`: must equal the edge's own media reconnect window (GS14). */
+  reconnectWindowMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(10_000)),
+});
+
 /**
  * The service's own carrier account: VoiceLink, configured here from env. Tenant
  * carrier accounts (BYOC, decision B18) are not configured here; they are stored
@@ -243,7 +285,26 @@ export const telephonySchema = z.object({
   voicelink: voicelinkSchema.default({}),
   plivo: plivoSchema.default({}),
   twilio: twilioSchema.default({}),
+  gossip: gossipSchema.default({}),
 }).superRefine((data, ctx) => {
+  // GS1: the edge account is whole or absent; a part of it is a mistake, not "off".
+  const g = data.gossip;
+  const gossipParts: Array<[string, string, boolean]> = [
+    ['baseUrl', 'GOSSIP_BASE_URL', g.baseUrl !== ''], ['consumer', 'GOSSIP_CONSUMER', g.consumer !== ''],
+    ['token', 'GOSSIP_TOKEN', g.token !== ''], ['callbackSecrets', 'GOSSIP_CALLBACK_SECRETS', g.callbackSecrets.length > 0],
+    ['webhookBaseUrl', 'GOSSIP_WEBHOOK_BASE_URL', g.webhookBaseUrl !== ''],
+  ];
+  if (gossipParts.some(([, , set]) => set)) {
+    for (const [field, envName, set] of gossipParts) {
+      if (!set) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['gossip', field],
+          message: `${envName} is required once any of GOSSIP_BASE_URL, GOSSIP_CONSUMER, GOSSIP_TOKEN, GOSSIP_CALLBACK_SECRETS and GOSSIP_WEBHOOK_BASE_URL is set`,
+        });
+      }
+    }
+  }
   // TW3: the service's Twilio account is both halves or neither, and both (with the webhook
   // base) when the deployment names Twilio as enabled.
   const sid = data.twilio.accountSid !== '';
@@ -504,6 +565,15 @@ export function readVoiceEnv(env: Env): Record<string, unknown> {
         requestTimeoutMs: env['TWILIO_REQUEST_TIMEOUT_MS'],
         ringTimeoutSeconds: env['TWILIO_RING_TIMEOUT_SECONDS'],
         inboundFallbackUrl: env['TWILIO_INBOUND_FALLBACK_URL'],
+      },
+      gossip: {
+        baseUrl: env['GOSSIP_BASE_URL']?.trim(),
+        consumer: env['GOSSIP_CONSUMER']?.trim(),
+        token: env['GOSSIP_TOKEN']?.trim(),
+        callbackSecrets: (env['GOSSIP_CALLBACK_SECRETS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+        webhookBaseUrl: env['GOSSIP_WEBHOOK_BASE_URL']?.trim(),
+        ringTimeoutSeconds: env['GOSSIP_RING_TIMEOUT_SECONDS'],
+        reconnectWindowMs: env['GOSSIP_RECONNECT_WINDOW_MS'],
       },
     },
     telephonyCredentials: {
