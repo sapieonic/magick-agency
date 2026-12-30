@@ -5,8 +5,9 @@ through it.** GosSIP is our own SIP edge: a separate service that turns a SIP tr
 HTTP callbacks and a media WebSocket. Here it is one more carrier (`docs/carriers.md`), named
 `gossip`, for outbound calls by human agents. The super admin enters the trunks.
 
-Naming it and its package `@magick-comms/gossip-sdk` in docs and code awaits a ruling of Manas's
-(proposed in §9). Until then it is named only where the code needs it.
+Naming it and its SDK package awaits a ruling of Manas's (proposed in §9). Until then the package
+is named only where the code needs it, never in the docs; the guard
+`test/unit/branding/no-external-references.test.ts` holds that.
 
 Out of scope: inbound calls, predictive dialling, transfer, recordings (GS11), and tenants
 entering trunks themselves (each trunk also needs a firewall change by a person).
@@ -16,10 +17,10 @@ entering trunks themselves (each trunk also needs a firewall change by a person)
 | # | Ruling |
 |---|---|
 | GS1 | **One account mode: the service's own.** `accounts: { service: true, tenant: false }`; a call's credential is always null (CR1). The "account" is this deployment's own GosSIP consumer: its base URL, token, callback secrets and public URL, from env. A consumer id is never shared between deployments or products. The account is optional in the sense of TW3: any part unset and `serviceAccountReady` is false, so nothing is offered, started or dialled. That is the off switch, and the default. |
-| GS2 | **A trunk is not an account; it is a property of a number.** Trunks are rows of `gossip_trunks`; `phone_numbers.gossip_trunk_id` says which trunk a number goes out on. A campaign or a soft phone call picks a caller ID as today, and the caller ID decides the trunk. No campaign, contract or console change is needed for that. |
-| GS3 | **Shared or reserved.** `gossip_trunks.tenant_id` null is a shared trunk; set, it is reserved for that tenant and never changes. A reserved trunk's numbers may be assigned to its tenant only: refused in the repository, for every caller, as a number pinned to a credential is. |
-| GS4 | **The trunk is chosen again at the dial, from the database.** The adapter looks up, by our call id, the call's tenant and caller ID, an active `gossip` number, its assignment to that tenant, and an enabled trunk that is shared or that tenant's. No row: `CarrierDialNotSentError('configuration')`, nothing sent. So a stale cache or a wrong assignment cannot put one tenant's call on another's trunk. |
-| GS5 | **Caller IDs come from the inventory only.** The inventory half of AN2 is always on for this carrier, whatever `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` says: there are no campaigns from before it, and a number without a trunk cannot be dialled from. |
+| GS2 | **A trunk is not an account; it is a property of a number.** Trunks are rows of `gossip_trunks`; `phone_numbers.gossip_trunk_id` says which trunk a number goes out on. A campaign or a soft phone call picks a caller ID as today, and the caller ID decides the trunk. A number is given its trunk when a super admin adds it, and can be moved to another trunk later; calls already up stay on the old one. |
+| GS3 | **Shared or reserved.** `gossip_trunks.tenant_id` null is a shared trunk; set, it is reserved for that tenant and never changes. A reserved trunk's numbers may be assigned to its tenant only, and a number assigned to anyone else cannot be moved onto it: both refused in the repository, under a lock, for every caller. |
+| GS4 | **The trunk is chosen again at the dial, from the database.** The adapter looks up, by our call id, the call's tenant and caller ID, an active `gossip` number, its assignment to that tenant, and an enabled trunk that is shared or that tenant's (numbers matched by digits, sent as `+` E.164). No row: `CarrierDialNotSentError('configuration')`, nothing sent. So a stale cache or a wrong assignment cannot put one tenant's call on another's trunk. |
+| GS5 | **Caller IDs come from the inventory only.** The inventory half of AN2 is always on for this carrier (a descriptor flag, never a name test, CR14), whatever `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` says: there are no campaigns from before it, and a number without a trunk cannot be dialled from. |
 
 ## 2. Where trunks and passwords live
 
@@ -36,23 +37,26 @@ and again by the edge.
   with a password cannot be saved. The keyring check at boot and
   the key move (`rewrap-telephony-credentials`, SEC128) cover these rows too.
 - **GS7.** Only super-admin routes read or write trunks (`/super-admin/gossip/trunks`), each write
-  audited. Deleting is refused while a number that is not deleted points to the trunk; disabling stops new
-  dials at once and takes the trunk off the edge.
+  audited. Deleting is refused while a number that is not deleted points to the trunk, and a deleted
+  number lets go of its trunk. Disabling stops new dials at once and takes the trunk off the edge;
+  calls already up go on.
 
 ## 3. Keeping the edge equal to the database
 
 The edge forgets its trunks when it restarts, so the database is the truth and we push it.
 
 - **GS8.** One `TrunkSync` runs, in the main process only. Its source reads the primary database
-  on every call and throws when any row cannot be read or opened: a partial list would remove
-  working trunks. It is asked to sync at boot, after each edit, and when the edge's signed
+  on every call and throws when the read fails, since a partial list would remove working trunks.
+  A trunk whose password will not open is returned by id alone: the edge keeps what it has, the page
+  says why, and every other trunk is still pushed. It is asked to sync at boot, after each edit, and when the edge's signed
   `edge-started` message arrives (`POST /api/v1/webhooks/gossip/events`). Its own check runs every 5
   minutes; there is no other polling. A media worker whose dial finds the trunk missing tells the
   main process over IPC, which syncs.
-- An empty list is pushed only when the read succeeded and truly found no enabled trunk.
+- Because a failed read always throws, an empty list is believed (`allowEmpty`): disabling the last
+  trunk takes it off the edge.
 - **Status per trunk** is read when the super admin opens or refreshes the page: the last sync
   result for the trunk (pushed, refused and why) and the edge's own state (up, down, unknown;
-  registered or not; calls now). Nothing is stored.
+  registered or not). Nothing is stored.
 - Our numbers are not registered at the edge as inbound numbers: a call does not need it, and it
   would let calls in.
 
@@ -74,15 +78,18 @@ silence and we cannot say why.
 
 - **GS10. Hooks added to the seams**, all optional, absent on the other carriers, whose code paths
   and tests stay as they are:
-  1. `media.readInbound(frame)`: GosSIP's media messages are flat (`{event:'media', payload}`).
+  1. A **settled** result of `initiateCall` (GS12).
+  2. `media.readInbound(frame)`: GosSIP's media messages are flat (`{event:'media', payload}`).
      Absent: `media.payload`, as today.
-  2. `media.reconnects`: see GS14.
-  3. `verifyMediaUpgrade`: see GS13.
+  3. `media.reconnects`: see GS14.
+  4. `verifyMediaUpgrade`: see GS13.
 - **GS11. No recordings in this build.** The edge can write a call's recording to a bucket, but
   that is a second bucket which playback, retention and erasure (docs/security.md §6) would each have to
-  cover. Until that is decided, the bridge treats a call on this carrier as not recorded
-  whatever the campaign asks, and the recording access entry refuses. **So these calls get no
-  playback, transcript or AI summary.** The campaign form says so.
+  cover. Until that is decided, a call on this carrier is not recorded whatever the campaign asks.
+  That is decided where the flag is first set (the paced dial and the soft phone, so no agent sees
+  "recording" on it), again in the bridge, and the recording access entry refuses. **So these calls
+  get no playback, transcript or AI summary.** The carrier list the campaign form reads carries it
+  (`supports_recording`), and the form says so.
 
 ## 5. A dial
 
@@ -93,11 +100,22 @@ new attempt is a new call row, so it always has a new key.
 | Answer | Becomes | Effect |
 |---|---|---|
 | Accepted | the call id | goes on |
-| Refused by the trunk before ringing, with the call's own ending (busy, invalid number, ...) | **GS12** a settled call with that ending | No callback follows, so the bridge settles the call at once, by the same table as the hangup callback |
+| Refused by the trunk before ringing, with the call's own ending (busy, invalid number, ...) | **GS12** a settled result with that ending and the call id | No callback follows. The bridge ends the call at once with the hangup callback's table, sends no hang-up and arms no ring deadline |
 | Edge full, trunk channels or rate reached, draining | `CarrierRateLimitedError` | back-pressure; the contact is not charged |
-| Trunk down or missing, edge unreachable before sending | `CarrierDialNotSentError` | not charged; a missing trunk asks for a sync |
+| Trunk down or missing; edge unreachable before sending; the edge says the INVITE was not sent | `CarrierDialNotSentError('network')` | not charged; a missing trunk asks for a sync |
+| Trunk policy: destination, caller ID or stream URL not allowed, number not dialable on this trunk | `CarrierDialNotSentError('configuration')` | not charged. Never `destination`, which would retire a good contact for a narrow trunk |
+| The number itself is malformed | `CarrierDialNotSentError('destination')` | as on every carrier |
 | Our token refused, or the trunk's login refused | `CarrierDialNotSentError('configuration')` | **not** `CarrierAuthRejectedError`: that pauses campaigns with a message about the tenant's own account, and here it is ours to fix |
 | No clear answer (`unknown`) | `CarrierDialOutcomeUnknownError` | a person may have been called: never dialled again for that attempt; the existing rule (agent freed, media refused, late events hung up, 15 minutes before a new attempt) applies, and the call is hung up if its id is known |
+
+- The dial waits 6 s and the lookup after a lost answer 5 s, together under the 15 s a soft phone
+  request may take between processes.
+- The bridge's abort signal is checked before sending and not passed on: the edge would finish the
+  dial anyway and we would lose the id to hang it up with.
+- **GS15.** The refusal breaker does not watch service accounts, so a broken token or trunk would only
+  hold contacts, one failed dial at a time. Refusals by cause and failed trunk syncs are counted, and each has an alert.
+  A trunk with fewer channels than the campaign has agents shows as back-pressure (CR15 does not
+  pace to it); that is accepted.
 
 The state read for the ring deadline is `GET /v1/calls/{id}`, classified by the same table.
 
@@ -114,8 +132,13 @@ sends it again.
   the main process only hands it over, or the nonce would count as used twice), and then the URL token as on every
   carrier. Refused means an HTTP refusal, never accept-and-close: the edge counts an accepted
   socket as one of its few reconnects.
-- The nonce and event-id stores are in Redis, on a client of their own that fails fast (one retry,
-  1 s). Redis down: 503, the edge tries again. Without Redis configured, the carrier is not ready.
+- It also refuses a call this process does not hold or is ending, before accepting.
+- **Callbacks** keep nonces and event ids in Redis, shared by every process, on a client of its own
+  that fails fast (one retry, 1 s). Redis down: 503, and the edge sends the callback again.
+- **The media upgrade** keeps its nonces in the memory of the process that completes it. `w=` always
+  brings a call's sockets to that process, so a replay is still caught, and a Redis outage cannot
+  end a call: a first socket that is refused is not tried again, and the call is over (SEC96).
+- The account needs Redis: configured without it, the server does not start.
 - Two callback secrets are accepted while one is being rotated.
 
 ## 7. Media, and which process gets it
@@ -124,10 +147,13 @@ The stream URL carries the token and the worker's slot (`w=`), so the first sock
 reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new routing.
 
 - **GS14. A closed media socket is not the end of the call.** The edge reconnects for 10 s. The
-  bridge keeps the call, relays nothing, and waits: 12 s after a clean close, 27 s after an
-  unclean one (the edge may take 15 s to notice). A new socket whose `start` names the same carrier
-  call id resumes the relay; another id is refused and the call goes on waiting. A `stop`, the hangup callback, the agent's hang-up or the
+  bridge keeps the call, relays nothing, and waits: that window plus 2 s after a clean close, plus
+  17 s after an unclean one (the edge may take 15 s to notice). `GOSSIP_RECONNECT_WINDOW_MS` must match
+  the edge's setting. A new socket whose `start` names the same carrier
+  call id resumes the relay; nothing is relayed before that `start`. A `stop`, the hangup callback, the agent's hang-up or the
   end of the wait ends the call; the last one also hangs up at the edge.
+- Closing our socket does not hang up here either. Every end the edge did not itself report
+  (a bad `start`, a start that never came) sends the hang-up as well.
 - A worker that dies takes its calls with it, as today: the main process answers the reconnects 503,
   the edge hangs up after its 10 s, and the row is settled by the existing worker-death path.
 - The edge holds at most 2 s of unplayed audio. The relay sends live audio only, and clips are
@@ -142,14 +168,18 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
   `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL`. All or none: a part of them is refused at boot.
 - The migration adds the provider row, `gossip_trunks` and `phone_numbers.gossip_trunk_id`. While the
   account is not configured the super-admin provider list leaves it out.
+- **At the edge, by its operator:** a consumer of our own; its default callback URL
+  `<base>/events`, which also takes a call's `hangup` sent after an edge restart; and allowed URL
+  prefixes for both the webhook base and the media path on this server's public host, shared with no other consumer.
+- Tenants never see the carrier's name: it gets an alias like the others (PL16).
 - **Tests:** the conformance suite; the SDK's fake edge; and an on-demand run against the real
   edge with its simulated trunk: a call each way ended, busy, no answer, a dropped media socket, an
   edge restart. Not provable here: a real carrier, real networks, real voice quality.
 
 ## 9. For Manas
 
-1. **Ruling to add to B17:** GosSIP may be named as the dependency it is, with its package
-   `@magick-comms/gossip-sdk`; its repository, docs and paths are never cited.
+1. **Ruling to add to B17:** GosSIP may be named as the dependency it is, with its SDK
+   package; its repository, docs and paths are never cited.
 2. **Recordings (GS11):** calls on it have none, so no transcript or summary. The next thing to
    build if these calls should be coached or analysed.
 3. PD3 gains an opt-out (GS9); no existing carrier changes.
