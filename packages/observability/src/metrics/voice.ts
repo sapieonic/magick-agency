@@ -317,6 +317,44 @@ export function trackTelephonyCredentialSweep(result: 'ok' | 'failed', shredded 
   });
 }
 
+// ── The SIP edge's trunk sync (docs/gossip.md GS8) ───────────────────────────
+// Runs in the main process, and only where the carrier is configured: elsewhere the gauges have no
+// series, so nothing about it can alert. `phase` is the SDK's closed set of what went wrong.
+const gossipTrunkSyncFailuresTotal = counter<'phase'>(meter, 'gossip_trunk_sync_failures_total', {
+  description: 'Runs of the SIP trunk sync that failed, by what failed (edge, auth, source, consumer, ...)',
+});
+let _gossipTrunkSyncProvider: (() => { failing: boolean; problems: number }) | null = null;
+
+/** Set when the sync starts, null when it stops. */
+export function setGossipTrunkSyncProvider(fn: (() => { failing: boolean; problems: number }) | null): void {
+  _gossipTrunkSyncProvider = fn;
+}
+
+observableGauge(meter, 'gossip_trunk_sync_failing', {
+  description: '1 while the last run of the SIP trunk sync failed as a whole, 0 while it did not',
+}, (observe) => {
+  if (_gossipTrunkSyncProvider) observe(_gossipTrunkSyncProvider().failing ? 1 : 0);
+});
+observableGauge(meter, 'gossip_trunks_with_problems', {
+  description: 'Enabled SIP trunks the edge does not have as the database has them',
+}, (observe) => {
+  if (_gossipTrunkSyncProvider) observe(_gossipTrunkSyncProvider().problems);
+});
+
+const GOSSIP_TRUNK_SYNC_PHASES = ['edge', 'auth', 'source', 'empty_source', 'invalid_source', 'consumer', 'conflict', 'internal'] as const;
+export type GossipTrunkSyncPhase = (typeof GOSSIP_TRUNK_SYNC_PHASES)[number];
+
+/** Start every phase at 0, so `increase()` sees the first failure. */
+export function primeGossipTrunkSync(): void {
+  safeEmit('gossip-trunk-sync', () => {
+    for (const phase of GOSSIP_TRUNK_SYNC_PHASES) gossipTrunkSyncFailuresTotal.inc({ phase }, 0);
+  });
+}
+
+export function trackGossipTrunkSyncFailure(phase: GossipTrunkSyncPhase): void {
+  safeEmit('gossip-trunk-sync', () => gossipTrunkSyncFailuresTotal.inc({ phase }));
+}
+
 // ── Carrier dial refusals ─────────────────────────────────────────────────────
 // A dial the carrier adapter did not place: `not_sent` (refused before anything was sent:
 // no webhook base, a callback URL off it, a malformed number, the API unreachable), `auth_rejected` (the carrier refused the credential, 401), `rate_limited` (the account's

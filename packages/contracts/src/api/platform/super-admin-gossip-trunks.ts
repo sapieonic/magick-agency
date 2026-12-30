@@ -12,7 +12,8 @@
  *  - `POST   /gossip/trunks/sync`          → `GossipTrunkSyncResponse`: send every trunk again
  *  - `POST   /phone-numbers/:id/trunk`     `MoveNumberToTrunkBody` → `MoveNumberToTrunkResponse`
  *
- * Errors are `{ error: GossipTrunkErrorCode, message, details? }`; `details` lists field paths and
+ * Errors are `{ error: GossipTrunkErrorCode, message, details? }` (the phone-number routes keep their
+ * own shape, with the code in `code`); `details` lists field paths and
  * messages, never submitted values. `message` is ready to show.
  */
 import type { AllListed } from '../../primitives';
@@ -163,7 +164,7 @@ export interface MoveNumberToTrunkResponse {
  * - `trunk_changed` (409): edited since the form was opened.
  * - `trunk_in_use` (409): numbers that are not deleted are on it.
  * - `trunk_required` (400): a number on this carrier needs a trunk.
- * - `trunk_not_allowed` (400, 409): a trunk on a number of another carrier.
+ * - `trunk_not_allowed` (409): a trunk on a number of another carrier.
  * - `trunk_reserved` (409): the trunk is reserved for a tenant and the number is assigned to another.
  * - `phone_number_deleted` (409): a deleted number cannot be moved.
  */

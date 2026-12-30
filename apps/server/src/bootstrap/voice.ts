@@ -28,6 +28,10 @@ import { agencyIntegrationLinkRepository } from '../db/repositories/agency.repos
 import type { TelephonyCredentialService } from '../telephony/credentials/credential-service.js';
 import { RedisPlivoDialRateLimiter, setPlivoDialRateLimiter } from '../telephony/plivo/plivo-dial-rate.js';
 import { RedisDialRateLimiter, setDialRateLimiter } from '../telephony/dial-rate.js';
+import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
+import { buildSealerFromConfig } from '../telephony/credentials/configured-sealer.js';
+import { gossipClient, gossipConfigured } from '../telephony/gossip/gossip-edge.js';
+import { startGossipTrunkSync } from '../telephony/gossip/gossip-trunk-sync.js';
 
 /**
  * The voice engine's background work and process-wide singletons.
@@ -111,7 +115,7 @@ export async function startCredentialHousekeeping(
       const missing = await credentials.missingKeyIds();
       trackTelephonyCredentialMissingKeyIds(missing.length);
       if (missing.length > 0) {
-        logger.error({ kekIds: missing }, 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS — those credentials cannot dial and those links cannot be checked');
+        logger.error({ kekIds: missing }, 'Telephony credential secrets, MagickVoice keys or SIP trunk passwords are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS — those credentials cannot dial, those links cannot be checked and those trunks cannot be sent to the edge');
       }
     } catch (err) {
       logger.warn({ err }, 'Telephony credential keyring check failed');
@@ -165,6 +169,24 @@ export function startRecordingRecovery(
     stopping.abort();
     await running;
   };
+}
+
+/**
+ * The SIP trunk sync (docs/gossip.md GS8), where the carrier is configured (GS1): main process
+ * only. Its callbacks keep their nonces in Redis (GS13), so without Redis the server does not start.
+ * Does not wait for the edge: one that is down at boot is tried again until it answers. Returns the
+ * stop function.
+ */
+export function startGossipSync(ctx: { config: Pick<AppContext['config'], 'telephony' | 'telephonyCredentials'>; redis: Redis | null }): () => Promise<void> {
+  const { telephony, telephonyCredentials } = ctx.config;
+  if (!gossipConfigured(telephony)) return async () => {};
+  if (!ctx.redis) throw new Error('GosSIP is configured (GOSSIP_BASE_URL) but Redis is not: its callbacks cannot be checked without it');
+  return startGossipTrunkSync({
+    client: gossipClient(telephony.gossip),
+    consumer: telephony.gossip.consumer,
+    repo: gossipTrunkRepository,
+    sealer: buildSealerFromConfig(telephonyCredentials),
+  });
 }
 
 /**
@@ -233,10 +255,16 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
   await guardHost.runSelfHealSweep('startup');
   guardHost.wakeSelfHeal();
 
-  // The keyring check covers the MagickVoice links' keys too (MV5): the same keyring seals them.
+  const stopGossipSync = startGossipSync(ctx);
+
+  // The keyring check covers the MagickVoice links' keys (MV5) and the SIP trunks' passwords (GS6)
+  // too: the same keyring seals them.
   const credentials = getTelephonyCredentialService();
   const stopCredentialHousekeeping = await startCredentialHousekeeping({
-    missingKeyIds: async () => credentials.missingKeyIds(await agencyIntegrationLinkRepository.distinctKekIds()),
+    missingKeyIds: async () => credentials.missingKeyIds([
+      ...await agencyIntegrationLinkRepository.distinctKekIds(),
+      ...await gossipTrunkRepository.distinctKekIds(),
+    ]),
     sweep: () => credentials.sweep(),
   });
   // Inbound operations (docs/inbound.md §3.2, §3.3): the connect gauge, the boot warnings
@@ -255,6 +283,7 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     // A recovery pass still running ends after the call it is on; awaited below, beside the
     // bridge's own shutdown rather than ahead of it, and before the pool closes.
     const recoveryStopped = stopRecordingRecovery();
+    const gossipSyncStopped = stopGossipSync();
     stopCredentialHousekeeping();
     stopInboundMonitor();
     // End active WebRTC bridge calls (hang up carrier leg, release slots) before
@@ -263,5 +292,6 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     await guardHost.gracefulShutdown().catch((err) => logger.error({ err }, 'guard host shutdown failed'));
     await shutdownAnalytics().catch((err) => logger.error({ err }, 'analytics flush failed'));
     await recoveryStopped;
+    await gossipSyncStopped;
   };
 }
