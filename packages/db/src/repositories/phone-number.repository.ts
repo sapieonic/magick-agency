@@ -62,6 +62,18 @@ async function assignPinnedToCredentialTenant(
   );
 }
 
+/**
+ * A number and its SIP trunk do not go together (docs/gossip.md GS2): `trunk_required`, a `gossip`
+ * number without one (a deleted number has let go of its trunk, so it cannot come back either);
+ * `trunk_not_allowed`, a trunk on another carrier's number; `trunk_not_found`, no such trunk.
+ */
+export class PhoneNumberTrunkError extends Error {
+  constructor(readonly reason: 'trunk_required' | 'trunk_not_allowed' | 'trunk_not_found') {
+    super(`Phone number refused: ${reason}`);
+    this.name = 'PhoneNumberTrunkError';
+  }
+}
+
 export class PhoneNumberRepository {
   async findAll(filters?: { provider_id?: string; status?: string; region?: string }): Promise<PhoneNumberRecord[]> {
     const pool = getPool();
@@ -546,25 +558,40 @@ export class PhoneNumberRepository {
     }, { pool: getPool() });
   }
 
+  /**
+   * Add a number on the service's own carrier account. A `gossip` number needs a trunk and no other
+   * number takes one (GS2): judged in the INSERT, for every caller ({@link PhoneNumberTrunkError}).
+   * The trunk's FK holds it against a delete running beside this.
+   */
   async create(input: CreatePhoneNumberInput): Promise<PhoneNumberRecord> {
     const pool = getPool();
-    const result = await pool.query<PhoneNumberRecord>(
-      `INSERT INTO phone_numbers (phone_number, provider_id, label, capabilities, region, max_concurrent_calls, notes, created_by, pool_eligible)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING *`,
-      [
-        input.phone_number,
-        input.provider_id,
-        input.label || null,
-        input.capabilities || [],
-        input.region || null,
-        input.max_concurrent_calls,
-        input.notes || null,
-        input.created_by || null,
-        input.pool_eligible ?? false,
-      ],
-    );
-    return result.rows[0]!;
+    const trunkId = input.gossip_trunk_id ?? null;
+    try {
+      const result = await pool.query<PhoneNumberRecord>(
+        `INSERT INTO phone_numbers (phone_number, provider_id, label, capabilities, region, max_concurrent_calls, notes, created_by, pool_eligible, gossip_trunk_id)
+         SELECT $1::varchar, $2::uuid, $3::varchar, $4::text[], $5::varchar, $6::int, $7::text, $8::uuid, $9::boolean, $10::uuid
+          WHERE EXISTS (SELECT 1 FROM telephony_providers WHERE id = $2::uuid AND name = 'gossip') = ($10::uuid IS NOT NULL)
+         RETURNING *`,
+        [
+          input.phone_number,
+          input.provider_id,
+          input.label || null,
+          input.capabilities || [],
+          input.region || null,
+          input.max_concurrent_calls,
+          input.notes || null,
+          input.created_by || null,
+          input.pool_eligible ?? false,
+          trunkId,
+        ],
+      );
+      const row = result.rows[0];
+      if (!row) throw new PhoneNumberTrunkError(trunkId === null ? 'trunk_required' : 'trunk_not_allowed');
+      return row;
+    } catch (err) {
+      if ((err as { constraint?: string }).constraint === 'phone_numbers_gossip_trunk_id_fkey') throw new PhoneNumberTrunkError('trunk_not_found');
+      throw err;
+    }
   }
 
   async update(id: string, input: UpdatePhoneNumberInput): Promise<PhoneNumberRecord | null> {
@@ -581,9 +608,13 @@ export class PhoneNumberRepository {
       setClauses.push(`notes = $${paramIndex++}`);
       values.push(input.notes);
     }
+    // GS2: a deleted number lets go of its trunk, and without one it can never be in use again.
+    let trunkRule = '';
     if (input.status !== undefined) {
       setClauses.push(`status = $${paramIndex++}`);
       values.push(input.status);
+      if (input.status === 'deleted') setClauses.push('gossip_trunk_id = NULL');
+      else trunkRule = ` AND (gossip_trunk_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM telephony_providers tp WHERE tp.id = provider_id AND tp.name = 'gossip'))`;
     }
     if (input.max_concurrent_calls !== undefined) {
       setClauses.push(`max_concurrent_calls = $${paramIndex++}`);
@@ -598,9 +629,10 @@ export class PhoneNumberRepository {
 
     values.push(id);
     const result = await pool.query<PhoneNumberRecord>(
-      `UPDATE phone_numbers SET ${setClauses.join(', ')} WHERE id = $${paramIndex} RETURNING *`,
+      `UPDATE phone_numbers SET ${setClauses.join(', ')} WHERE id = $${paramIndex}${trunkRule} RETURNING *`,
       values,
     );
+    if (!result.rows[0] && trunkRule !== '' && await this.findById(id)) throw new PhoneNumberTrunkError('trunk_required');
     return result.rows[0] || null;
   }
 
@@ -625,7 +657,7 @@ export class PhoneNumberRepository {
   async softDelete(id: string): Promise<boolean> {
     const pool = getPool();
     const result = await pool.query(
-      `UPDATE phone_numbers SET status = 'deleted' WHERE id = $1 AND status = 'retired'`,
+      `UPDATE phone_numbers SET status = 'deleted', gossip_trunk_id = NULL WHERE id = $1 AND status = 'retired'`,
       [id],
     );
     return (result.rowCount ?? 0) > 0;
