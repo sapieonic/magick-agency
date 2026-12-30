@@ -45,7 +45,8 @@
 #   * Carrier dial refusals: carrier_dial_refusals_total has a dashboard panel and
 #     no rule until it has a production baseline, except its kind="api_refused"
 #     (agy-carrier-api-refused): a tenant account that takes its login and refuses
-#     every dial, which nothing else reports to an operator.
+#     every dial, which nothing else reports to an operator. Our own SIP edge has
+#     its own counter and rule (agy-gossip-dials-refused).
 ###############################################################################
 
 locals {
@@ -913,6 +914,25 @@ locals {
         no_data_state = "OK"
         summary       = "A tenant's carrier account accepts its login but refuses every dial"
         description   = "carrier_dial_refusals_total{kind=\"api_refused\"} advanced by 5+ in 15m on {{ $labels.service_name }} (provider={{ $labels.provider }}): the carrier accepted a tenant credential's login, then refused the dial request itself with 401 on the fresh token. Its API access is withdrawn or restricted at the carrier while the login still works (docs/carriers.md CR4), so every dial on that account fails, and the credential is not marked (the login is the only verdict on it). Each campaign on it is paused carrier_refusing_calls after 10 such refusals in a row (its agency_campaign.auto_paused audit row carries cause carrier_api_refused); soft-phone calls on it keep failing with CARRIER_API_REFUSED. Find the account: agency_calls with error_code 'CARRIER_API_REFUSED' in the last 15m (telephony_credential_id, tenant_id), or the auto_paused audit rows with that cause. Ask the tenant to have API access restored on their carrier account, then have a supervisor resume the paused campaigns; to dial meanwhile, move the campaigns to another carrier account. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-dials-refused"
+        name = "Dials on our SIP edge are being refused"
+        # docs/gossip.md GS15: the refusal breaker does not watch service accounts, so a broken edge
+        # token, trunk login or missing trunk only holds contacts, one failed dial at a time, and
+        # nothing pauses. By cause; `busy` is back-pressure, `bad_number` the contact's own number,
+        # `trunk_refused` a carrier's answer to one call: none of them ours to fix. 5+ of one cause
+        # in 15m (threshold 4.5, N-0.5) is past one edge restart. Sparse: the new-series guard.
+        # Silent while the carrier is off: nothing dials on it, so the series does not exist.
+        # Warns (Slack): campaigns keep their contacts, and other carriers are untouched.
+        expr          = "sum by (service_name, cause) (((gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} unless gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}}[15m]))"
+        op            = "gt"
+        threshold     = 4.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Dials on our SIP edge keep failing (cause {{ $labels.cause }})"
+        description   = "gossip_dial_refusals_total{cause=\"{{ $labels.cause }}\"} advanced by 5+ in 15m on {{ $labels.service_name }}: dials on GosSIP, our own SIP edge, place no call for a reason that is ours to fix (docs/gossip.md §5, GS15). No contact is charged and no campaign is paused, so agents on those campaigns just get no calls. edge_login: the edge refuses our token. edge_unreachable, edge_error: the edge is down or failing. trunk_login: the SIP provider refuses the trunk's username or password. trunk_down, trunk_unreachable: the provider's address does not answer. trunk_missing: the edge does not hold the trunk and the sync has not put it back. trunk_unreadable: the trunk's row could not be read here. no_trunk: a number dialled from has no enabled trunk. policy: the trunk or the edge does not allow the destination, the caller ID or our stream URL. not_configured: this server's own settings for the edge are not complete. outcome_unknown: dials get no clear answer. Runbook: docs/operations.md, 'Alert runbooks'."
       },
     ]
 

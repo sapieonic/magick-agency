@@ -2143,6 +2143,29 @@ account's login and dialling work in VoiceLink's own console.
 Then supervisors resume the paused campaigns. A super-admin's Verify on the credential only checks
 the login, so it will still say the credential works.
 
+### `agy-gossip-dials-refused`
+
+**Means:** 5+ dials in 15 minutes on GosSIP, our own SIP edge, placed no call for one cause that is
+ours to fix (`gossip_dial_refusals_total`, `docs/gossip.md` §5, GS15). No contact is charged and no
+campaign is paused (the refusal breaker watches tenants' own accounts only), so its agents just get
+no calls. Other carriers are not affected.
+
+**Check, by `cause`:**
+
+| `cause` | Look at |
+|---|---|
+| `edge_login`, `not_configured` | `GOSSIP_TOKEN` and the other `GOSSIP_*` settings, against the consumer the edge has for this deployment |
+| `edge_unreachable`, `edge_error`, `outcome_unknown` | the edge itself: is it running, can this server reach `GOSSIP_BASE_URL`, what do its own logs say |
+| `trunk_login` | the trunk's username and password, on the SIP trunks screen, against the SIP provider's |
+| `trunk_down`, `trunk_unreachable` | the provider's address and the edge's firewall; the provider's own status |
+| `trunk_missing` | the trunk sync: the edge lost the trunk and it has not been put back |
+| `no_trunk` | the caller ID: is it an active number with a trunk, is the trunk on, is it shared or the tenant's own |
+| `policy` | what the trunk may dial (its allowed prefixes) and the stream host the edge allows for us |
+| `trunk_unreadable` | Postgres; the dial's WARN and ERROR lines (component `gossip-adapter`) |
+
+**Do:** fix the cause; dialling goes on by itself, with nothing to resume. If the edge will be away
+for long, move the campaigns to another carrier.
+
 ### `agy-credential-keyring-missing-keys`
 
 This one is critical. **Means:** `telephony_credential_missing_key_ids` is above 0: stored tenant
