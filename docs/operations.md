@@ -1071,8 +1071,8 @@ GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until it
    number to its tenant. The provider must accept the number as a caller ID on that trunk. "Move to
    another trunk" on the number changes it later; calls in progress stay where they are.
 
-**A changed server or username needs the password again**, so a stored password is never sent to a
-new place. Turning a trunk off stops new calls and takes it off the edge; calls in progress go on. A
+**A changed server, port, transport, username or realm needs the password again**, so a stored password is never sent to a
+new place. Turning a trunk off stops new calls and takes it off the edge (it reads "Turning off" until the edge no longer has it); calls in progress go on. A
 trunk can be deleted once no number is on it.
 
 **Status.** "Not sent yet" and "Not sent, trying again" clear by themselves. "Refused" names the
@@ -2240,11 +2240,24 @@ configured.
 **Check:** the banner on the super-admin SIP Trunks screen, or `gossip_trunk_sync_failures_total` by
 `phase`: `edge` (not reachable, or answering with an error), `auth` (our token is refused),
 `consumer` (the token belongs to another account on the edge, so nothing was written), `source` (our
-Postgres read failed).
+Postgres read failed, or KMS could not be reached to open the passwords).
 
 **Do:** bring the edge or the network to it back; or correct `GOSSIP_TOKEN` / `GOSSIP_CONSUMER` and
-recreate the server; or fix Postgres. The sync retries by itself and sends every trunk; "Send again"
+recreate the server; or fix Postgres or the way to KMS. The sync retries by itself and sends every trunk; "Send again"
 runs it at once.
+
+### `agy-gossip-trunk-sync-contested`
+
+This one is critical. **Means:** check after check (about 20 minutes), the SIP trunk sync has found that
+somebody else changed or deleted the trunks it pushed. Almost always two deployments use one account on
+the SIP edge: each removes the other's trunks, so calls on that carrier fail for both, on and off. The
+SIP Trunks screen shows a banner.
+
+**Check:** which other server runs with this `GOSSIP_CONSUMER` (a staging copy, a restored VM, an old
+container still running). The main-process WARN names the trunks that were changed.
+
+**Do:** stop the other one, or give it an account of its own (`GOSSIP_CONSUMER`, `GOSSIP_TOKEN`). The
+sync puts our trunks back by itself; the alert clears about 10 minutes after the last change is found.
 
 ### The inbound rules (`agy-inbound-*`)
 

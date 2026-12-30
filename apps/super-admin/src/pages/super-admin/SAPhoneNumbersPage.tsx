@@ -559,12 +559,12 @@ export default function SAPhoneNumbersPage() {
                             <KeyRound size={14} /> Move to a tenant’s account
                           </button>
                         )}
-                        {pn.gossip_trunk_id && providerOf(pn)?.needs_trunk && (
+                        {pn.status !== 'deleted' && providerOf(pn)?.needs_trunk && (
                           <button
                             className="btn-secondary"
                             onClick={e => { e.stopPropagation(); setTrunkPhone(pn); void loadTrunks(); }}
                           >
-                            <Cable size={14} /> Move to another trunk
+                            <Cable size={14} /> {pn.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
                           </button>
                         )}
                         {pn.status === 'active' && (
@@ -627,7 +627,7 @@ export default function SAPhoneNumbersPage() {
       />
 
       <PhoneNumberPinDialog
-        key={pinPhone?.id ?? 'closed'}
+        key={pinPhone?.id ?? 'pin-closed'}
         phone={pinPhone}
         provider={pinPhone ? providerOf(pinPhone) : undefined}
         credentials={credentials}
@@ -648,7 +648,7 @@ export default function SAPhoneNumbersPage() {
       )}
 
       <PhoneNumberEditModal
-        key={editPhone?.id ?? 'closed'}
+        key={editPhone?.id ?? 'edit-closed'}
         phone={editPhone}
         onClose={() => setEditPhone(null)}
         onSaved={() => { setEditPhone(null); load(); }}

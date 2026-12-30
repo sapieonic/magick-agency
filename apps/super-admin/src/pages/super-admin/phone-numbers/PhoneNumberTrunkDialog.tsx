@@ -11,7 +11,7 @@ export function trunkChoiceName(t: GossipTrunk): string {
   return `${t.label}${t.tenant_id ? ` (only ${t.tenant_name ?? t.tenant_id})` : ''}${t.enabled ? '' : ', off'}`;
 }
 
-/** "Move to another trunk" (docs/gossip.md GS2): new calls from the number go out on the chosen trunk. */
+/** "Move to another trunk", or "Choose a trunk" for a number on none (docs/gossip.md GS2): new calls from the number go out on the chosen trunk. */
 export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
   phone: PhoneNumber;
   /** Null: not readable. */
@@ -42,7 +42,7 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
     <Modal
       open
       onClose={onClose}
-      title="Move to another trunk"
+      title={phone.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
       subtitle={phone.phone_number}
       footer={
         <>

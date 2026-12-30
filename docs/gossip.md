@@ -34,8 +34,8 @@ and again by the edge.
   same keyring or KMS key, sealing context `{provider: 'gossip', credentialId: <trunk id>,
   tenantId: <reserved tenant, or 'shared'>, version}`, so a sealed value moved to another row does
   not open. It is never returned (`password_set` only), logged or audited. An edit that leaves it empty keeps
-  it, except when the server or the username changes: then it must be entered again, so a stored password is
-  never sent to a new place. With no key configured, a trunk
+  it, except when the server, port, transport, username or realm changes: then it must be entered again, so a
+  stored password is never sent to a new place. With no key configured, a trunk
   with a password cannot be saved. The keyring check at boot and
   the key move (`rewrap-telephony-credentials`, SEC128) cover these rows too.
 - **GS7.** Only super-admin routes read or write trunks (`/super-admin/gossip/trunks`), each write
@@ -49,16 +49,21 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
 
 - **GS8.** One `TrunkSync` runs, in the main process only. Its source reads the primary database
   on every call and throws when the read fails, since a partial list would remove working trunks.
-  A trunk whose password will not open is returned by id alone: the edge keeps what it has, the page
-  says why, and every other trunk is still pushed. It is asked to sync at boot, after each edit, and when the edge's signed
-  `edge-started` message arrives (`POST /api/v1/webhooks/gossip/events`). Its own check runs every 5
-  minutes; there is no other polling. A media worker whose dial finds the trunk missing tells the
+  A trunk whose password will not open (no key for it, or a seal that does not fit) is returned by id
+  alone: what the edge has of it is left alone, the page says why, and every other trunk is still pushed.
+  A key service that cannot be reached fails the whole run instead, which is tried again soon.
+  It is asked to sync at boot, after each edit, and when the edge's signed `edge-started` message
+  arrives (`POST /api/v1/webhooks/gossip/events`; answered 503 while the sync is not running, so that the
+  edge sends it again). Its own check runs every 5 minutes; there is no other polling. A media worker whose dial finds the trunk missing tells the
   main process over IPC, which syncs.
 - Because a failed read always throws, an empty list is believed (`allowEmpty`): disabling the last
   trunk takes it off the edge.
 - **Status per trunk** is read when the super admin opens or refreshes the page: the last sync
   result for the trunk (pushed, refused and why) and the edge's own state (up, down, unknown;
-  registered or not). Nothing is stored.
+  registered or not). Nothing is stored. A trunk that is off reads so once the edge no longer has it.
+- **One deployment per account.** Two that share a consumer id remove each other's trunks. When check
+  after check finds our trunks changed, the page shows a banner and `agy-gossip-trunk-sync-contested`
+  fires; the sync itself keeps putting them back.
 - Our numbers are not registered at the edge as inbound numbers: a call does not need it, and it
   would let calls in.
 

@@ -20,7 +20,7 @@ import type { CredentialSealer } from '../credentials/credential-sealer.js';
 import { gossipClient, gossipConfigured } from './gossip-edge.js';
 import type { CreateGossipTrunkInput, UpdateGossipTrunkInput } from './gossip-trunk-settings.js';
 import { trunkSealContext } from './gossip-trunk-seal.js';
-import { getGossipTrunkSync, type GossipTrunkSync } from './gossip-trunk-sync.js';
+import { getGossipTrunkSync, type GossipTrunkSync, type GossipTrunkSyncItem } from './gossip-trunk-sync.js';
 
 const log = createChildLogger({ component: 'gossip-trunk-service' });
 
@@ -47,6 +47,10 @@ export interface TrunkWrite {
 }
 
 const settingsOf = (row: GossipTrunkRecord): GossipTrunkSettings => row.config as unknown as GossipTrunkSettings;
+
+/** Where and as whom a password is used (GS6). */
+const loginOf = (s: GossipTrunkSettings): string =>
+  JSON.stringify([s.host.toLowerCase(), s.port, s.transport, s.auth.username ?? '', s.auth.realm ?? '']);
 
 const refusal = (code: GossipTrunkErrorCode, message: string, path?: string): Extract<TrunkResult<never>, { ok: false }> =>
   ({ ok: false, code, message, ...(path ? { path } : {}) });
@@ -96,8 +100,8 @@ export class GossipTrunkService {
   }
 
   /**
-   * Edit a trunk, judged with its row locked. A kept password is used only at the server and for
-   * the username it was entered for: with either changed it must be entered again, or whoever may
+   * Edit a trunk, judged with its row locked. A kept password is used only where and as it was
+   * entered for: with the login's place or name changed it must be entered again, or whoever may
    * edit a trunk could have the edge log in with it at a server of their own.
    */
   async update(id: string, input: UpdateGossipTrunkInput, adminId: string): Promise<TrunkResult<TrunkWrite>> {
@@ -119,8 +123,8 @@ export class GossipTrunkService {
         }
         if (!current.password_set) return { refuse: refusal('password_required', 'Enter the password', 'password') };
         const old = settingsOf(current);
-        if (old.host.toLowerCase() !== input.settings.host.toLowerCase() || old.auth.username !== input.settings.auth.username) {
-          return { refuse: refusal('password_required', 'Enter the password again: the server or the username has changed', 'password') };
+        if (loginOf(old) !== loginOf(input.settings)) {
+          return { refuse: refusal('password_required', 'Enter the password again: the server, port, transport, username or realm has changed', 'password') };
         }
         return { write };
       });
@@ -191,15 +195,26 @@ export class GossipTrunkService {
     return {
       reachable: health !== null,
       draining: health?.draining ?? false,
+      contested: status?.contested ?? false,
       sync: status?.state ?? 'stopped',
       problem: outcome === undefined || outcome === 'complete' || outcome === 'stopped' ? null : outcome,
       last_synced_at: status?.lastCompleteAt?.toISOString() ?? null,
     };
   }
 
+  /** A trunk that is off reads `off` only once the edge no longer has it: until then calls can still go out on it. */
+  private offStatus(pushed: GossipTrunkSyncItem, health: Health | null, atEdge: boolean): GossipTrunkSyncItem {
+    const plain = (sync: 'off' | 'pending') => ({ sync, code: null, field: null });
+    if (!this.deps.client()) return plain('off');
+    if (health && !atEdge) return plain('off');
+    if (pushed.sync === 'failed' || pushed.sync === 'refused') return { ...pushed, sync: 'failed' };
+    return plain(atEdge || pushed.sync === 'pending' ? 'pending' : 'off');
+  }
+
   private toWire(row: GossipTrunkRecord, health: Health | null): GossipTrunk {
     const sync = this.deps.sync();
     const seen = health?.trunks?.find((t) => t.id === row.id);
+    const pushed = sync?.itemStatus(row.id, sync.status()) ?? { sync: 'pending' as const, code: null, field: null };
     return {
       id: row.id,
       tenant_id: row.tenant_id,
@@ -212,9 +227,7 @@ export class GossipTrunkService {
       created_at: row.created_at.toISOString(),
       updated_at: row.updated_at.toISOString(),
       status: {
-        ...(row.enabled
-          ? sync?.itemStatus(row.id, sync.status()) ?? { sync: 'pending' as const, code: null, field: null }
-          : { sync: 'off' as const, code: null, field: null }),
+        ...(row.enabled ? pushed : this.offStatus(pushed, health, seen !== undefined)),
         state: seen?.state ?? null,
         registration: seen?.registration_state ?? null,
         active_calls: seen?.active_channels ?? null,
