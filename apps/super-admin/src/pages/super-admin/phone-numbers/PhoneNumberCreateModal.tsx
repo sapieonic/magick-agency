@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { TelephonyCredential } from '@magick-agency/contracts/api/platform/super-admin-telephony-credentials';
+import type { GossipTrunk } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import { createPhoneNumber } from '../../../api/super-admin';
 import type { TelephonyProvider } from '../../../api/super-admin';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
@@ -15,6 +16,7 @@ import {
 } from '../../../utils/carrierModes';
 import { refusalCopy } from '../../../utils/operatorCopy';
 import { AdvancedSection } from '../../../components/common';
+import { trunkChoiceName } from './PhoneNumberTrunkDialog';
 import styles from '../SAPhoneNumbersPage.module.css';
 
 const CAPABILITY_OPTIONS = ['voice', 'sms'] as const;
@@ -27,6 +29,8 @@ const EMPTY_FORM = {
   provider_id: '',
   /** `SERVICE_ACCOUNT`, a credential id, or '' while a tenant-only carrier's account is not chosen. */
   account: SERVICE_ACCOUNT,
+  /** The SIP trunk, on the carrier that needs one (docs/gossip.md GS2). */
+  trunk: '',
   label: '',
   region: '',
   max_concurrent_calls: 1,
@@ -56,13 +60,16 @@ const CREATE_REFUSAL: Record<string, string> = {
  * sent, and a note that a tenant's own numbers on it come from "Sync numbers". On a carrier that
  * takes numbers by hand on tenants' accounts, an Account picker chooses the service's own account
  * (when the carrier has one) or a tenant's active credential; a number on a tenant's account is
- * assigned to that tenant by the server.
+ * assigned to that tenant by the server. On the carrier whose numbers go out on SIP trunks
+ * (`needs_trunk`), a Trunk picker chooses which.
  */
-export function PhoneNumberCreateModal({ open, providers, credentials, tenantName, onClose, onCreated, onAccountsStale }: {
+export function PhoneNumberCreateModal({ open, providers, credentials, trunks, tenantName, onClose, onCreated, onAccountsStale }: {
   open: boolean;
   providers: TelephonyProvider[];
   /** Every tenant carrier account (any status): only the chosen carrier's active ones are offered. Null: not readable. */
   credentials: TelephonyCredential[] | null;
+  /** The SIP trunks, for a carrier with `needs_trunk`. Null: not readable. */
+  trunks: GossipTrunk[] | null;
   /** Tenant names by id, for naming an account "Tenant · label". */
   tenantName: ReadonlyMap<string, string>;
   onClose: () => void;
@@ -88,11 +95,13 @@ export function PhoneNumberCreateModal({ open, providers, credentials, tenantNam
   const serviceOnly = chosen !== undefined && hasService && tenantNumbersSync(chosen);
   const accounts = asksAccount ? activeAccountChoices(credentials, chosen.name, tenantName) : [];
 
+  const asksTrunk = chosen?.needs_trunk === true;
+
   const chooseProvider = (providerId: string) => {
     const next = offered.find(p => p.id === providerId);
     // The service's own account where the carrier has one; otherwise the operator must pick.
     const account = next === undefined || carrierModes(next).service ? SERVICE_ACCOUNT : '';
-    setForm(f => ({ ...f, provider_id: providerId, account }));
+    setForm(f => ({ ...f, provider_id: providerId, account, trunk: '' }));
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -105,6 +114,7 @@ export function PhoneNumberCreateModal({ open, providers, credentials, tenantNam
         provider_id: form.provider_id,
         // Null: the service's own account. A credential only where the Account picker offered one.
         telephony_credential_id: asksAccount && form.account !== SERVICE_ACCOUNT ? form.account : null,
+        ...(asksTrunk ? { gossip_trunk_id: form.trunk } : {}),
         label: form.label || undefined,
         region: form.region || undefined,
         max_concurrent_calls: form.max_concurrent_calls,
@@ -197,6 +207,22 @@ export function PhoneNumberCreateModal({ open, providers, credentials, tenantNam
                 {`No tenant has an active ${operatorCarrierName(chosen.name, chosen.display_name)} account. Add one under Telephony credentials first.`}
               </p>
             )}
+          </div>
+        )}
+        {asksTrunk && (
+          <div className={styles.field}>
+            <label htmlFor="create-phone-trunk">Trunk</label>
+            <select id="create-phone-trunk" value={form.trunk} onChange={e => setForm(f => ({ ...f, trunk: e.target.value }))} required>
+              <option value="">Select a trunk…</option>
+              {(trunks ?? []).map(t => <option key={t.id} value={t.id}>{trunkChoiceName(t)}</option>)}
+            </select>
+            <p className={styles.fieldHint} data-testid="trunk-hint">
+              {trunks === null
+                ? 'The trunks could not be loaded. Close this form and open it again to retry.'
+                : trunks.length === 0
+                  ? 'There are no trunks yet. Add one under SIP trunks first.'
+                  : 'Calls from this number go out on this trunk. The provider must allow the number as a caller ID.'}
+            </p>
           </div>
         )}
         <div className={styles.field}>

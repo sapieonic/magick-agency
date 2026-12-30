@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Building2, Users, ShieldCheck, ScrollText, Phone, BarChart3, Flag, KeyRound, X, Moon, Sun } from 'lucide-react';
+import { Building2, Users, ShieldCheck, ScrollText, Phone, BarChart3, Flag, KeyRound, Cable, X, Moon, Sun } from 'lucide-react';
 import { AppVersion } from '@magick-agency/web-ui/components/AppVersion';
 import { Logo } from '../common/Logo';
 import { brand } from '../../brand';
@@ -36,6 +36,7 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: 'Phone Numbers', to: '/phone-numbers', icon: Phone, end: false },
       { label: 'Telephony Credentials', to: '/telephony-credentials', icon: KeyRound, end: false },
+      { label: 'SIP Trunks', to: '/sip-trunks', icon: Cable, end: false },
       { label: 'Feature Flags', to: '/feature-flags', icon: Flag, end: false },
     ],
   },
