@@ -1419,12 +1419,13 @@ resend them. Calls in progress at the switch keep reporting to the old webhook b
   with their password and a code. A value under 32 characters logs
   `SUPER_ADMIN_JWT_SECRET is shorter than 32 characters` at every boot until replaced.
 - `TELEPHONY_CREDENTIAL_KEYS`: add a new id and make it the active one; keep every old id listed
-  while anything is sealed under it (carrier credentials, MagickVoice keys, super-admins'
-  authenticator secrets). `node dist/rewrap-telephony-credentials.js` moves all three under the
+  while anything is sealed under it (carrier credentials, MagickVoice keys, SIP trunk passwords,
+  super-admins' authenticator secrets). `node dist/rewrap-telephony-credentials.js` moves all four under the
   active key (its `--dry-run` counts what is left); drop an old id only once the dry run reports
   nothing. The same script moves them to KMS (`docs/operations.md`, "Moving the credential key to
   KMS"). An admin whose secret was sealed under a dropped id cannot sign in until their two-step
   sign-in is reset (8.3).
+- `GOSSIP_TOKEN` and `GOSSIP_CALLBACK_SECRETS`: `docs/operations.md`, "Enabling GosSIP".
 - `RECORDING_URL_SIGNING_SECRET`: changing it breaks recording links already handed out.
 - `AUDIT_NUMBER_HASH_SECRET`: never rotate it. Audit rows hold a hash of a customer's number made
   with it, and a new key no longer matches them to a complaint.
