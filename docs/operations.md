@@ -2189,8 +2189,10 @@ the login, so it will still say the credential works.
 ### `agy-gossip-dials-refused`
 
 **Means:** 5+ dials in 15 minutes on GosSIP, our own SIP edge, placed no call for one cause that is
-ours to fix (`gossip_dial_refusals_total`, `docs/gossip.md` §5, GS15). No contact is charged, and a
-campaign that meets the cause five times in a row is paused `carrier_refusing_calls`. Other carriers are not affected.
+ours to fix (`gossip_dial_refusals_total`, `docs/gossip.md` §5, GS15). A contact is charged only for
+`outcome_unknown` and for a call or number the trunk refused. A campaign is paused `carrier_refusing_calls` after five
+people in a row it could not dial, or ten in a row the trunk refused (the audit row's `cause`: `trunk_fault` or
+`trunk_refused`). Other carriers are not affected.
 
 **Check, by `cause`:**
 
