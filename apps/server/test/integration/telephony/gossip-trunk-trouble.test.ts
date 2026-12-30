@@ -27,9 +27,12 @@ const { env } = vi.hoisted(() => {
 
 import type { FakeEdge, Fault } from '@magick-comms/gossip-sdk/testing';
 import { newId } from '@magick-comms/gossip-sdk/testing';
+import { GossipClient } from '@magick-comms/gossip-sdk';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { AgencyReaper } from '../../../src/agency/reaper.js';
+import { config } from '../../../src/config/index.js';
+import { GOSSIP_DIAL_TIMEOUT_MS, setGossipClientForTests } from '../../../src/telephony/gossip/gossip-edge.js';
 import { SharedCallerIdHolds, setCallerIdHolds } from '../../../src/telephony/caller-id-hold.js';
 import { setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
 import { insertAgencyContact } from '../agency/agency-factories.js';
@@ -320,10 +323,16 @@ const contactsOf = async (campaignId: string) => (await getTestPool().query<{ at
 
 describe('what pauses the campaign: five people in a row the trunk, the edge or we could not dial', () => {
   it.each([
-    ['an edge that never answers', { ...DIAL, kind: 'hang', times: Infinity }],
-    ['a proxy that answers 502 for it', { ...DIAL, kind: 'answer', status: 502, code: 'bad_gateway', times: Infinity }],
-  ] as Array<[string, Fault]>)('%s: the first dials are the only ones, and the campaign is paused', async (_what, fault) => {
-    rig.edge.fail(fault);
+    ['an edge that never answers', () => { rig.edge.fail({ ...DIAL, kind: 'hang', times: Infinity }); }],
+    ['a proxy that answers 502 for it', () => {
+      const { gossip } = config.telephony;
+      const fetch: typeof rig.edge.fetch = async (url, init) => (init?.method === 'POST' && /\/v1\/calls$/.test(String(url))
+        ? new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })
+        : rig.edge.fetch(url, init));
+      setGossipClientForTests(new GossipClient({ baseUrl: gossip.baseUrl, token: gossip.token, dialTimeoutMs: GOSSIP_DIAL_TIMEOUT_MS, fetch }), gossip);
+    }],
+  ] as Array<[string, () => void]>)('%s: the first dials are the only ones, and the campaign is paused', async (_what, breakIt) => {
+    breakIt();
     const { campaignId } = await campaign(40, { caller_ids: await numbers(8) });
     await seat(campaignId, 6);
     expect((await paused(campaignId, 80_000)).pause_reason).toBe('carrier_refusing_calls');
