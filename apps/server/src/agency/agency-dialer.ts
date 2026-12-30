@@ -26,7 +26,7 @@ import {
 } from './dialer/live-attempt.js';
 import { rejectClearance } from './pre-dial-gates.js';
 import type { ClearedPooledDialCommand, PooledCandidates, PooledCandidateSource, PooledDialer } from './predictive/pooled-dialing.js';
-import { holdOutcomeUnknownContact, parkRedialContact, settleContact } from './dialer/contact-settlement.js';
+import { chargeRefusedNumber, holdOutcomeUnknownContact, parkRedialContact, settleContact } from './dialer/contact-settlement.js';
 import { wrapupRedialRemaining } from './wrapup-redial-rules.js';
 import {
   classifyAttemptOutcome,
@@ -58,8 +58,9 @@ import type { WrapupManager } from './wrapup-manager.js';
 import { campaignImportLineage, isCampaignSession, type AgencyCampaignRecord } from '../db/models/agency.model.js';
 import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
 import { auditSoftphoneStarted } from './softphone/softphone-audit.js';
-import { pauseCampaignForCarrierAccount } from './carrier-account-pause.js';
-import { CarrierRefusalBreaker, refusalStreakOf, type RefusalStreak } from './carrier-refusal-breaker.js';
+import { pauseCampaignForCarrierAccount, type CarrierPauseCause } from './carrier-account-pause.js';
+import { CarrierRefusalBreaker, refusalStreakOf } from './carrier-refusal-breaker.js';
+import { TrunkTroubleBreaker, type TrunkTrouble } from './trunk-trouble-breaker.js';
 import { DialLocks, type DialLockHandle } from './dial-lock.js';
 import { classifyDialRefusal, dialWasSent } from '../core/bridge/dial-refusals.js';
 import type { BreakRegistry } from '@magick-agency/domain/break-manager';
@@ -129,8 +130,14 @@ export type PreBindGraceCause = 'closed' | 'unanswered' | 'app_silent';
 
 const log = createChildLogger({ component: 'agency-dialer' });
 
-/** The unanswered ends (the bridge's outcomes) that a trunk brings only by working. */
-const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'declined', 'invalid_number', 'number_refused']);
+/**
+ * The unanswered ends (the bridge's outcomes) that a trunk brings only by working. `canceled` is the
+ * person's own decline: a dial that WE cancel is settled before its end is read for this.
+ */
+const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'canceled', 'invalid_number']);
+
+/** The ends that may be the number's or the trunk's: they prove neither (docs/gossip.md §5). */
+const TRUNK_REFUSED: ReadonlySet<string> = new Set(['refused', 'number_refused']);
 
 /** What the `ended` arm decided (`AgencyDialer.settleEnded`), for the contact's settlement. */
 interface EndedSettlement {
@@ -190,12 +197,15 @@ export const PRE_CARRIER_FAILURE_REDIAL_DELAY_MS = 60_000;
  *  - `return_delayed`: back uncharged after {@link PRE_CARRIER_FAILURE_REDIAL_DELAY_MS}: a
  *    dial that failed in the bridge before the carrier was asked (`failed`), or one whose
  *    number another dial holds (SEC9).
+ *  - `refused_number`: back in 5 minutes on the our-fault ledger, three times at most: the trunk may
+ *    not dial this contact's number (docs/gossip.md §5, `chargeRefusedNumber`).
  *  - `left_to_caller`: left `in_flight`, untouched: an agent's own dial (My contacts) whose
  *    number another dial holds. Its caller gives the claim back with what it spent (SEC9b);
  *    if it cannot, the stranded-contact sweep requeues it.
  */
 type AbandonedContactFate =
-  'hold_unknown' | 'suppress_invalid' | 'suppress_destination' | 'return_now' | 'return_delayed' | 'left_to_caller';
+  'hold_unknown' | 'suppress_invalid' | 'suppress_destination' | 'return_now' | 'return_delayed' | 'refused_number'
+  | 'left_to_caller';
 
 /**
  * How long a `released` the agent never saw is kept for them to collect on
@@ -480,6 +490,8 @@ export class AgencyDialer implements PooledDialer {
      * this process.
      */
     private readonly dialLocks: DialLocks = new DialLocks(null, ''),
+    /** When a broken trunk pauses a campaign (`trunk-trouble-breaker.ts`); the default counts in this process. */
+    private readonly trunkTrouble: TrunkTroubleBreaker = new TrunkTroubleBreaker(null, ''),
   ) {}
 
   /**
@@ -1097,7 +1109,7 @@ export class AgencyDialer implements PooledDialer {
     dialReturned(outcomeUnknown);
     // The refusal breaker (PL11), before the check below too: a carrier refusal
     // (`telephony_init_failed`) has already been settled by the `ended` arm, and still counts.
-    const refusalStreakTripped = await this.noteCarrierRefusal(cmd, err);
+    const refusalStreakTripped = await this.noteCarrierRefusal(cmd, err, outcomeUnknown);
     // ── Settled exactly once ─────────────────────────────────────────────────
     //
     // A dial the bridge got as far as the carrier with is ended by the bridge before
@@ -1152,6 +1164,8 @@ export class AgencyDialer implements PooledDialer {
         ? 'suppress_invalid'
         : refusal.kind === 'dial_policy' && refusal.code === 'destination_not_allowed' ? 'suppress_destination'
         : outcomeUnknown ? 'hold_unknown'
+        // Before a tripped breaker's `return_now`: the ledger bounds it whatever the other calls do.
+        : refusal.kind === 'not_sent' && refusal.about === 'number' ? 'refused_number'
           : reason !== 'failed' || capacityRefused ? 'return_now'
             : 'return_delayed';
     log.warn({ err, attemptId, outcomeUnknown, fate }, 'Agency dial failed');
@@ -1269,39 +1283,53 @@ export class AgencyDialer implements PooledDialer {
    * threshold. Only a campaign pinned to a tenant credential is counted: the service's own
    * account is not a tenant's to fix. Except on a carrier whose trunks are set up one by one
    * (`carrierTrunkFaultsPause`): there a broken one refuses every dial of its campaigns, and
-   * dialling on would only work through the list. True when this rejection tripped the breaker. Never throws.
+   * dialling on would only work through the list, so it has a count of its own
+   * (`trunk-trouble-breaker.ts`): our set-up, a call request the trunk did not answer, and a dial
+   * with no clear answer. True when this rejection tripped the breaker. Never throws.
    */
-  private async noteCarrierRefusal(cmd: DialCommand, err: unknown): Promise<boolean> {
-    if (!cmd.campaign.telephony_credential_id && !carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) return false;
-    const streak = refusalStreakOf(err);
-    return streak ? this.countRefusal(cmd, streak) : false;
+  private async noteCarrierRefusal(cmd: DialCommand, err: unknown, outcomeUnknown: boolean): Promise<boolean> {
+    if (carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) {
+      const refusal = classifyDialRefusal(err);
+      const counts = outcomeUnknown
+        || (refusal.kind === 'not_sent' && (refusal.reason === 'configuration' || refusal.about === 'trunk'));
+      return counts ? this.countTrunkTrouble(cmd, 'fault') : false;
+    }
+    const streak = cmd.campaign.telephony_credential_id ? refusalStreakOf(err) : null;
+    if (!streak) return false;
+    return this.pauseWhen(cmd, streak, streak === 'api' ? 'carrier_api_refused' : null,
+      () => this.refusalBreaker.noteRefusal(cmd.campaignId, streak));
   }
 
   /**
    * What a call's end says of the trunk, on a carrier that says (docs/gossip.md §5): its fault
-   * counts toward the pause as a refused dial does, and an end only a working trunk brings (an
-   * answer, busy, no answer, a dead number) breaks the streak. A placed dial does not, as it does
-   * for a tenant's own account: the trunk's refusal may come after it. Off the dial path; never throws.
+   * counts toward the pause as a refused dial does, a refused call or number counts in a row of its
+   * own, and an end only a working trunk brings (an answer, busy, no answer, a decline, a dead
+   * number) ends both. A full trunk says nothing. A placed dial does not end them, as it does for a
+   * tenant's own account: the trunk's refusal may come after it. Off the dial path; never throws.
    */
   private noteTrunkResult(live: LiveAttempt, ev: WebRtcLifecycleEvent): void {
     const cmd = live.cmd;
     if (!carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) return;
-    if (ev.fault === 'trunk') {
-      void this.countRefusal(cmd, 'account');
-    } else if (ev.answered || TRUNK_WORKED.has(ev.outcome ?? '')) {
-      void this.refusalBreaker.notePlaced(cmd.campaignId).catch((err) =>
-        log.warn({ err, campaignId: cmd.campaignId }, 'Carrier refusal streak not reset — it lapses with its TTL'));
-    }
+    const outcome = ev.outcome ?? '';
+    if (ev.fault === 'trunk') void this.countTrunkTrouble(cmd, 'fault');
+    else if (ev.answered || TRUNK_WORKED.has(outcome)) void this.trunkTrouble.noteWorked(cmd.campaignId);
+    else if (TRUNK_REFUSED.has(outcome)) void this.countTrunkTrouble(cmd, 'refused');
   }
 
-  /** Count one refusal in `streak`, and pause the campaign when it is the one too many. Never throws. */
-  private async countRefusal(cmd: DialCommand, streak: RefusalStreak): Promise<boolean> {
+  /** Count the contact as one the trunk could not take, and pause the campaign when it is one too many. Never throws. */
+  private countTrunkTrouble(cmd: DialCommand, trouble: TrunkTrouble): Promise<boolean> {
+    const cause = `trunk_${trouble}` as const;
+    return this.pauseWhen(cmd, cause, cause, () => this.trunkTrouble.note(cmd.campaignId, cmd.contactId, trouble));
+  }
+
+  /** Pause the campaign `carrier_refusing_calls` when `tripped` says this refusal is the one too many. Never throws. */
+  private async pauseWhen(
+    cmd: DialCommand, streak: string, cause: CarrierPauseCause | null, tripped: () => Promise<boolean>,
+  ): Promise<boolean> {
     try {
-      if (!(await this.refusalBreaker.noteRefusal(cmd.campaignId, streak))) return false;
+      if (!(await tripped())) return false;
       log.warn({ campaignId: cmd.campaignId, attemptId: cmd.attemptId, streak }, 'The carrier refused this campaign\'s dials several times in a row — pausing it');
-      await pauseCampaignForCarrierAccount(
-        cmd.campaign, 'carrier_refusing_calls', streak === 'api' ? { cause: 'carrier_api_refused' } : {},
-      );
+      await pauseCampaignForCarrierAccount(cmd.campaign, 'carrier_refusing_calls', cause ? { cause } : {});
       return true;
     } catch (breakerErr) {
       log.error({ err: breakerErr, campaignId: cmd.campaignId }, 'Carrier refusal breaker failed — the dial settles as usual');
@@ -1398,6 +1426,8 @@ export class AgencyDialer implements PooledDialer {
       // one statement, so a contact whose dials keep ending this way is retired at the
       // our-fault bound rather than redialled every 15 minutes for ever.
       await holdOutcomeUnknownContact(cmd, outcome);
+    } else if (fate === 'refused_number') {
+      await chargeRefusedNumber(cmd, outcome);
     } else if (fate === 'left_to_caller') {
       // The caller gives the claim back (SEC9b): only it holds what the claim spent.
     } else {

@@ -22,6 +22,7 @@ import { AgentStateMachine, AGENT_LEASE_MS, type AgentLiveState } from './agent-
 import { AgencyDialer } from './agency-dialer.js';
 import { TeamDialActivity } from './predictive/team-dial-activity.js';
 import { CarrierRefusalBreaker } from './carrier-refusal-breaker.js';
+import { TrunkTroubleBreaker } from './trunk-trouble-breaker.js';
 import { LocalDialDispatcher, type DialDispatcher } from './dial-dispatcher.js';
 import { PacingEngine, type PacingStations, type ReservedReturn } from './pacing-engine.js';
 import { AgencyReaper, type AgencyReaperDeps } from './reaper.js';
@@ -281,6 +282,7 @@ export class AgencyRuntime {
       bridge, this.stations, this.agents, this.wrapup, this.breaks,
       new CarrierRefusalBreaker(redis, keyPrefix, { soleCounter: !options.refusalCountShared }),
       this.dialLocks,
+      new TrunkTroubleBreaker(redis, keyPrefix),
     );
     // Both liveness questions the periodic sweep needs, and the attempts the
     // dialer could not write `ended`, as lazy closures rather than references: `this.dialer` is assigned above but the arrow keeps the

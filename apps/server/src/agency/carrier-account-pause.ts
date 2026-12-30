@@ -5,6 +5,9 @@ import type { AgencyCampaignRecord, CarrierAccountPauseReason } from '../db/mode
 
 const log = createChildLogger({ component: 'agency-carrier-account-pause' });
 
+/** The API streak (CR4), or one of the two rows of a trunk's trouble (`trunk-trouble-breaker.ts`). */
+export type CarrierPauseCause = 'carrier_api_refused' | 'trunk_fault' | 'trunk_refused';
+
 /** Per pause reason: the ERROR line it logs and the audit row's `actor`. */
 const PAUSES: Record<CarrierAccountPauseReason, { logLine: string; actor: string }> = {
   carrier_auth: {
@@ -40,8 +43,9 @@ const PAUSES: Record<CarrierAccountPauseReason, { logLine: string; actor: string
  * destination the account is not enabled for, no credit, a caller ID it rejects), which no
  * single refusal says. Its API streak trips it too (CR4: the carrier takes the account's
  * login and refuses every dial request, API access withdrawn), with `cause:
- * 'carrier_api_refused'` on the audit row so an operator can tell which. A broken trunk of our own
- * SIP edge trips it on the service's account (docs/gossip.md §5). A supervisor resumes
+ * 'carrier_api_refused'` on the audit row so an operator can tell which. Trunks of our own SIP
+ * edge that refuse or do not take the calls trip it on the service's account, by a count of their
+ * own (`trunk-trouble-breaker.ts`, docs/gossip.md §5). A supervisor resumes
  * it once the account is fixed at the carrier.
  *
  * Written like the abandonment guardrail's pause (`abandonment-guardrail.ts`): the row
@@ -59,7 +63,7 @@ export async function pauseCampaignForCarrierAccount(
   campaign: Pick<AgencyCampaignRecord, 'id' | 'tenant_id' | 'account_id' | 'telephony_provider' | 'telephony_credential_id'>,
   reason: CarrierAccountPauseReason,
   /** `cause`: which refusals tripped a breaker pause, when it is not PL11's own (logged and audited). */
-  opts: { cause?: 'carrier_api_refused' } = {},
+  opts: { cause?: CarrierPauseCause } = {},
 ): Promise<boolean> {
   try {
     const paused = await agencyCampaignRepository.pauseForCarrierAccount(campaign.id, reason);
