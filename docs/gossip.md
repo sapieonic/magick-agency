@@ -51,15 +51,19 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
   on every call and throws when the read fails, since a partial list would remove working trunks.
   A trunk whose password will not open (no key for it, or a seal that does not fit) is returned by id
   alone: what the edge has of it is left alone, the page says why, and every other trunk is still pushed.
-  A key service that cannot be reached fails the whole run instead, which is tried again soon. It is asked to sync at boot, after each edit, and when the edge's signed
-  `edge-started` message arrives (`POST /api/v1/webhooks/gossip/events`). Its own check runs every 5
-  minutes; there is no other polling. A media worker whose dial finds the trunk missing tells the
+  A key service that cannot be reached fails the whole run instead, which is tried again soon.
+  It is asked to sync at boot, after each edit, and when the edge's signed `edge-started` message
+  arrives (`POST /api/v1/webhooks/gossip/events`; answered 503 while the sync is not running, so that the
+  edge sends it again). Its own check runs every 5 minutes; there is no other polling. A media worker whose dial finds the trunk missing tells the
   main process over IPC, which syncs.
 - Because a failed read always throws, an empty list is believed (`allowEmpty`): disabling the last
   trunk takes it off the edge.
 - **Status per trunk** is read when the super admin opens or refreshes the page: the last sync
   result for the trunk (pushed, refused and why) and the edge's own state (up, down, unknown;
-  registered or not). Nothing is stored.
+  registered or not). Nothing is stored. A trunk that is off reads so once the edge no longer has it.
+- **One deployment per account.** Two that share a consumer id remove each other's trunks. When check
+  after check finds our trunks changed, the page shows a banner and `agy-gossip-trunk-sync-contested`
+  fires; the sync itself keeps putting them back.
 - Our numbers are not registered at the edge as inbound numbers: a call does not need it, and it
   would let calls in.
 
