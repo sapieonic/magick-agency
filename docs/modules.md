@@ -1673,6 +1673,7 @@ Files: `gossip.adapter.ts`, `gossip.capabilities.ts`, `gossip.ending.ts`, `gossi
 | `apps/server/test/integration/telephony/gossip-trunk-trouble.test.ts` (the real pacing loop against a full, broken or silent trunk: how often a person and a number are dialled, what is charged, the pause) | see the file |
 | `apps/server/test/integration/telephony/caller-id-hold.test.ts` (a hold across processes, on real Redis) | see the file |
 | `apps/server/test/integration/cluster/gossip-media-workers.test.ts` (media workers on: a reconnect reaches the worker that has the call; a worker's death, a process killed between a dial and its answer, an edge restart) | see the file |
+| `apps/server/test/integration/telephony/gossip-real-edge-trunks.test.ts` (on demand, skipped the same way: the trunk routes and the sync against the real edge: each edit, a refusal, a kill in the middle of a push, an empty restart) | see the file |
 | `apps/server/test/integration/telephony/gossip-real-edge.test.ts` (on demand: the real edge and its simulated trunk, docs/gossip.md §8; skipped unless `GOSSIP_EDGE_BIN` and `GOSSIP_SIMTRUNK_BIN` are set) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-trunk-settings.test.ts` (each setting's limits; no message repeats a value) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-trunk-sync.test.ts` (against a fake edge: restart, down at boot, an edit during a push, a password that does not open, the last trunk off, a wrong token or account; mutation-checked) | see the file |

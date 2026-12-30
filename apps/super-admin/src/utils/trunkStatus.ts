@@ -17,10 +17,13 @@ const FIELD_NAMES: Record<string, string> = {
   'options.interval_s': 'check time',
 };
 
+/** The edge keeps what it had when it refuses an edit, or when we cannot send one. */
+const OLD_SETTINGS = 'If the trunk was sent before, calls still use its old settings until then.';
+
 function refusedHint(code: string | null, field: string | null): string {
-  if (code === 'invalid_trunk_host') return 'The server name was not found, or it is not a public address. Check the server.';
+  if (code === 'invalid_trunk_host') return `The server name was not found, or it is not a public address. Edit the trunk and check the server. ${OLD_SETTINGS}`;
   const name = field ? FIELD_NAMES[field] ?? field : null;
-  return `${name ? `The SIP edge does not accept the ${name}.` : 'The SIP edge does not accept these settings.'} Edit the trunk.${code ? ` (${code})` : ''}`;
+  return `${name ? `The SIP edge does not accept the ${name}.` : 'The SIP edge does not accept these settings.'} Edit the trunk.${code ? ` (${code})` : ''} ${OLD_SETTINGS}`;
 }
 
 const NOT_ANSWERING = 'Check the server and port, and that our address is allowed through the firewalls on both sides.';
@@ -39,7 +42,7 @@ export function trunkStatusText({ enabled, settings, status }: Pick<GossipTrunk,
     case 'failed': return { label: 'Not sent, trying again', tone: 'waiting', hint: status.code ? `The last try failed (${status.code}).` : null };
     case 'refused': return { label: 'Refused', tone: 'bad', hint: refusedHint(status.code, status.field) };
     case 'password_unreadable':
-      return { label: 'Password cannot be read', tone: 'bad', hint: 'The trunk is not sent to the SIP edge until this is put right. Edit the trunk and enter the password again.' };
+      return { label: 'Password cannot be read', tone: 'bad', hint: `The trunk is not sent to the SIP edge until this is put right. Edit the trunk and enter the password again. ${OLD_SETTINGS}` };
     case 'synced': break;
   }
   if (status.registration === 'failed') return { label: 'Login failed', tone: 'bad', hint: 'The trunk did not accept our registration. Check the username and password.' };

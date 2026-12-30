@@ -60,7 +60,8 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
   trunk takes it off the edge.
 - **Status per trunk** is read when the super admin opens or refreshes the page: the last sync
   result for the trunk (pushed, refused and why) and the edge's own state (up, down, unknown;
-  registered or not). Nothing is stored. A trunk that is off reads so once the edge no longer has it.
+  registered or not). Nothing is stored. An edit the edge refuses leaves the trunk there with its old
+  settings, which calls go on using; the page says so. A trunk that is off reads so once the edge no longer has it.
 - **One deployment per account.** Two that share a consumer id remove each other's trunks. When check
   after check finds our trunks changed, the page shows a banner and `agy-gossip-trunk-sync-contested`
   fires; the sync itself keeps putting them back.

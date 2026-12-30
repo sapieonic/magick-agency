@@ -204,6 +204,13 @@ describe('the status in words', () => {
     expect(of({ state: 'down' })).toBe('Not answering');
     expect(of({ state: 'unknown' })).toBe('Sent, not checked yet');
   });
+  it('an edit the edge did not take leaves the old settings in use, and says so', () => {
+    const hint = (status: Partial<GossipTrunk['status']>) => trunkStatusText({ ...makeTrunk(), status: { ...UP, ...status } }).hint;
+    for (const status of [
+      { sync: 'refused', code: 'invalid_trunk_host' }, { sync: 'refused', code: 'invalid_request', field: 'auth.realm' }, { sync: 'password_unreadable' },
+    ] as const) expect(hint(status)).toMatch(/calls still use its old settings/);
+    expect(hint({})).toBeNull();
+  });
   it('with the check off, says that nobody checks, unless the login shows that it works', () => {
     const { settings } = makeTrunk();
     const unchecked = (registration: GossipTrunk['status']['registration']) =>
