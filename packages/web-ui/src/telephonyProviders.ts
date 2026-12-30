@@ -34,6 +34,8 @@ export const TELEPHONY_PROVIDER_ALIASES: Record<string, string> = {
   z99: 'Navtara',
   // संचार — communication
   generic_sip: 'Sanchar',
+  // सेतु — bridge
+  gossip: 'Setu',
 };
 
 /**
@@ -50,6 +52,7 @@ export const TELEPHONY_PROVIDER_VENDOR_NAMES: Record<string, string> = {
   voicelink: 'VoiceLink',
   z99: 'Z99',
   generic_sip: 'Generic SIP',
+  gossip: 'GosSIP',
 };
 
 // A tenant's own carrier account is named by alias plus its label, never a vendor (the console's `carrierName`).
