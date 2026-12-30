@@ -1,7 +1,7 @@
 # GosSIP as a carrier (GS)
 
-**Status: design, 2026-12-30. Nothing here is live, and no real carrier call has been made
-through it.** GosSIP is our own SIP edge: a separate service that turns a SIP trunk into signed
+**Status: built, 2026-12-30, off until its account is set (GS1). Nothing here is live, and no real
+carrier call has been made through it.** GosSIP is our own SIP edge: a separate service that turns a SIP trunk into signed
 HTTP callbacks and a media WebSocket. Here it is one more carrier (`docs/carriers.md`), named
 `gossip`, for outbound calls by human agents. The super admin enters the trunks.
 
@@ -83,8 +83,8 @@ silence and we cannot say why.
   1. A **settled** result of `initiateCall` (GS12).
   2. `media.readInbound(frame)`: GosSIP's media messages are flat (`{event:'media', payload}`).
      Absent: `media.payload`, as today.
-  3. `media.reconnects`: see GS14.
-  4. `verifyMediaUpgrade`: see GS13.
+  3. `media.reconnectWindowMs`: see GS14.
+  4. `mediaUpgrade`: see GS13.
 - **GS11. No recordings in this build.** The edge can write a call's recording to a bucket, but
   that is a second bucket which playback, retention and erasure (docs/security.md §6) would each have to
   cover. Until that is decided, a call on this carrier is not recorded whatever the campaign asks.
@@ -124,17 +124,25 @@ The state read for the ring deadline is `GET /v1/calls/{id}`, classified by the 
 ## 6. Callbacks
 
 Per-call: `POST <base>/webrtc-status/<call id>?token=…&w=…`, the same shape as the other carriers'.
-Checked in this order: the signature over the raw body and the exact public URL, the call token,
-then the event id once (`handleOnce`). A callback for a call in a media worker goes there over IPC
-as Twilio's do. If handling fails, the event id is released and the answer is 5xx, so the edge
-sends it again.
+The process that receives it checks the signature over the raw body and the exact public URL, and
+claims the event id (`handleOnce`). The process that holds the call, a media worker over IPC as for
+Twilio, then checks the call token, which only it can check with Redis away. If the token is
+refused or handling fails the event id is released, so neither uses the event up; a failure is a 5xx, so
+the edge sends it again.
+
+`<base>/events`, the account's own URL, takes `edge-started`, which goes to the trunk sync and is
+answered 503 until a running sync takes it, and a call's `hangup` sent there after an edge restart,
+which is known by its `client_ref` and has no call token. With the account not set up both routes are 404.
 
 - **GS13. Nothing is trusted unsigned, the media socket included.** The upgrade's signature is
   checked before it is answered, in the process that completes it (the worker, in cluster mode;
   the main process only hands it over, or the nonce would count as used twice), and then the URL token as on every
   carrier. Refused means an HTTP refusal, never accept-and-close: the edge counts an accepted
   socket as one of its few reconnects.
-- It also refuses a call this process does not hold or is ending, before accepting.
+- It also refuses a call this process does not hold or is ending, before accepting. A carrier that
+  signs may open a socket by the query form of the stream URL only, the one that is checked.
+- The URL token is read from this process's memory, and the rate limiter lets that upgrade through
+  when Redis is away, for the reason below.
 - **Callbacks** keep nonces and event ids in Redis, shared by every process, on a client of its own
   that fails fast (one retry, 1 s). Redis down: 503, and the edge sends the callback again.
 - **The media upgrade** keeps its nonces in the memory of the process that completes it. `w=` always
@@ -177,6 +185,9 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 - **Tests:** the conformance suite; the SDK's fake edge; and an on-demand run against the real
   edge with its simulated trunk: a call each way ended, busy, no answer, a dropped media socket, an
   edge restart. Not provable here: a real carrier, real networks, real voice quality.
+  That run is `test/integration/telephony/gossip-real-edge.test.ts` (from `apps/server`, with
+  `vitest.config.integration.ts`). It is skipped, and says so, unless `GOSSIP_EDGE_BIN` and `GOSSIP_SIMTRUNK_BIN` name
+  the two built programs; it starts and stops them itself.
 
 ## 9. For Manas
 

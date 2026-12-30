@@ -1334,7 +1334,7 @@ and every rule: [`scaling.md`](scaling.md). In short (`apps/server/src/cluster/`
   session's slot; the carrier's stream and status posts go to the slot written into the URLs
   the worker gave the carrier (`&w=<slot>`, or a path segment on Twilio's stream URL). Plivo's and
   Twilio's answer, status and recording callbacks are forwarded the same way, as IPC requests the
-  worker answers (`carrier.plivo_callback`, `carrier.twilio_callback`; the answer XML or TwiML comes
+  worker answers (`carrier.plivo_callback`, `carrier.twilio_callback`, `carrier.gossip_callback`; the answer XML or TwiML comes
   back with the reply).
 - **Dials** go from pacing to the owner over IPC (`IpcDialDispatcher`, `dial.execute`), with a
   leadership grant the worker checks synchronously.

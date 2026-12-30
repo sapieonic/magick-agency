@@ -169,6 +169,8 @@ Twilio (docs/twilio.md, TW-A to TW-E) adds keys inside existing top-level keys a
   client factory, settings, error reading and operator copy, read by the inbound operator service,
   its wiring (`telephony/credentials/index.ts`) and the inbound monitor, so none of them imports a
   carrier. Inside the voice area; not a seam.
+- The IPC request `carrier.gossip_callback` and event `gossip.request_sync` (`cluster/ipc-protocol.ts`;
+  docs/scaling.md §3.2).
 - The IPC message `carrier.twilio_callback` (`cluster/ipc-protocol.ts`): Twilio's answer, status
   and recording callbacks forwarded by the primary to the media worker their URL's `w` names, the
   same shape as `carrier.plivo_callback` with Twilio's one signature header
@@ -330,6 +332,19 @@ honoured only where the carrier declares `machineDetection` (`carrierDetectsMach
 is synchronous: the carrier's answer callback carries its verdict. A machine's is ended at once,
 status `completed` and outcome `machine`, never answer-anchored, so the call emits no `answered`
 and no `bridged`, only its `ended` (`answered: false`); a person's is answered as any call.
+
+What a carrier may add to its `CarrierModule` (`telephony/carrier-module.ts`) and its adapter, all
+optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
+
+- `InitiateCallResult.settled`: the far side refused before it rang and the dial's own answer says
+  how. `createBridgedCall` then returns with the call already over: its `ended` (`answered: false`)
+  is emitted before the promise resolves, no hang-up is sent and no ring deadline armed.
+- `media.readInbound(frame)`: the audio of a media frame; absent, `media.payload`.
+- `media.reconnectWindowMs(telephony)`: the carrier opens a dropped socket again, so a close is not the
+  end. The relay stays shut until a `start` names the same carrier call; the end of the wait
+  ends the call (`pstn_stream_closed`) and hangs up, as does a stream that never starts.
+- `mediaUpgrade`: the carrier signs the upgrade request. `WebRtcBridgeManager.checkPstnUpgrade`
+  checks it, the token and the call before the 101, in the process that completes the upgrade.
 
 `correlation` says what a leg belongs to: a campaign attempt (the dialer) or a soft-phone call
 (`agency_manual_calls`, `docs/softphone.md` §4.3). The `agency_calls` insert writes `campaign_id` +
