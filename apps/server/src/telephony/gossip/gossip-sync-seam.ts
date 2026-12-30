@@ -1,6 +1,7 @@
 // Where the callback route and a dial reach the trunk sync (docs/gossip.md GS8), which runs in the
-// main process only. `bootstrap/voice.ts` installs it; null in a media worker, in a test that
-// installs none, and while the edge is not configured.
+// main process only. `bootstrap/voice.ts` installs it; a media worker installs one that asks the main
+// process (`cluster/media-child.ts`). Null in a test that installs none, and while the edge is not
+// configured.
 import type { GossipCallback } from '@magick-comms/gossip-sdk';
 
 export interface GossipSyncSeam {

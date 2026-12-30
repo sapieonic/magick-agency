@@ -76,12 +76,15 @@ export const gossipCarrier: CarrierModule = {
   cancelsRinging: gossipCapabilities.cancelsRinging,
   lifecycle: gossipLifecycle,
 
-  async verifyMediaUpgrade({ callId, query, headers }, telephony) {
-    const { consumer, callbackSecrets, webhookBaseUrl } = telephony.gossip;
-    if (webhookBaseUrl === '' || callbackSecrets.length === 0) return { ok: false, reason: 'not_configured', httpStatus: 401 };
-    const result = await verifyRequest({
-      method: 'GET', url: carrierStreamUrl(webhookBaseUrl, callId, query), headers, consumer, secrets: callbackSecrets, nonceStore: upgradeNonces,
-    });
-    return result.ok ? { ok: true } : { ok: false, reason: result.reason, httpStatus: result.httpStatus };
+  mediaUpgrade: {
+    claims: (headers) => headers['x-gossip-signature'] !== undefined,
+    async verify({ callId, query, headers }, telephony) {
+      const { consumer, callbackSecrets, webhookBaseUrl } = telephony.gossip;
+      if (webhookBaseUrl === '' || callbackSecrets.length === 0) return { ok: false, reason: 'not_configured', httpStatus: 401 };
+      const result = await verifyRequest({
+        method: 'GET', url: carrierStreamUrl(webhookBaseUrl, callId, query), headers, consumer, secrets: callbackSecrets, nonceStore: upgradeNonces,
+      });
+      return result.ok ? { ok: true } : { ok: false, reason: result.reason, httpStatus: result.httpStatus };
+    },
   },
 };

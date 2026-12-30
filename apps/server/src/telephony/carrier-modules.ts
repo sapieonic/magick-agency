@@ -27,3 +27,9 @@ export { carrierCancelsRinging } from './carrier-catalog.js';
 export function carrierModuleNames(): string[] {
   return [...MODULES.keys()];
 }
+
+/** Whether a media upgrade request looks like that of a carrier that signs them (`CarrierMediaUpgrade.claims`). */
+export function signsMediaUpgrade(headers: Record<string, string | string[] | undefined>): boolean {
+  for (const m of MODULES.values()) if (m.mediaUpgrade?.claims(headers)) return true;
+  return false;
+}

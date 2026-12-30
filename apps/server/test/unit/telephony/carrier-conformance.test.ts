@@ -488,7 +488,7 @@ describe('carrier conformance: the modes today', () => {
       const c = findCarrier(name)!;
       expect([c.predictive, c.recording, c.callerIdsFromInventoryOnly], name).toEqual([undefined, undefined, undefined]);
       const m = findCarrierModule(name)!;
-      expect([m.verifyMediaUpgrade, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined]);
+      expect([m.mediaUpgrade, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined]);
     }
   });
 });

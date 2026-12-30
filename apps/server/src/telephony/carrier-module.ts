@@ -198,17 +198,28 @@ export interface CarrierModule {
    * timeout). Held equal to the adapters by `test/unit/telephony/carrier-conformance.test.ts`.
    */
   readonly limitsInboundCallDuration?: boolean;
+  /** Set by a carrier that signs its media socket's upgrade request (docs/gossip.md GS13). */
+  readonly mediaUpgrade?: CarrierMediaUpgrade;
+}
+
+/**
+ * The check of a signed media upgrade, made before the request is answered: a refusal is an HTTP
+ * answer, never an accepted socket. A carrier without it is checked after the upgrade, by the
+ * stream URL's token alone.
+ */
+export interface CarrierMediaUpgrade {
   /**
-   * Whether the media socket's upgrade request is the carrier's own, checked before it is
-   * answered and only in the process that completes it (docs/gossip.md GS13; the check spends
-   * the request's nonce). `query` is the request's own, as received (`?…`, or ''): the URL the
-   * carrier signed is rebuilt from env (`carrierStreamUrl`). A refusal is an HTTP answer with
-   * that status, never an accepted socket. Absent: the stream URL's token, checked
-   * after the upgrade, is the only check.
+   * Whether the request looks like this carrier's, by the headers it signs with. Asked only for a
+   * call this process does not hold, which names no carrier. Proves nothing.
    */
-  verifyMediaUpgrade?(req: {
-    callId: string;
-    query: string;
-    headers: Record<string, string | string[] | undefined>;
-  }, telephony: TelephonyConfig): Promise<{ ok: true } | { ok: false; reason: string; httpStatus: 401 | 503 }>;
+  claims(headers: Record<string, string | string[] | undefined>): boolean;
+  /**
+   * Whether the request is the carrier's own and new. It spends the request's nonce, so only the
+   * process that completes the upgrade may ask. `query` is the request's own, as received (`?…`,
+   * or ''): the URL the carrier signed is rebuilt from env (`carrierStreamUrl`).
+   */
+  verify(
+    req: { callId: string; query: string; headers: Record<string, string | string[] | undefined> },
+    telephony: TelephonyConfig,
+  ): Promise<{ ok: true } | { ok: false; reason: string; httpStatus: 401 | 503 }>;
 }
