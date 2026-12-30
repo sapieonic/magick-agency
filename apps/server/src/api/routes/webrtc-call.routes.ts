@@ -16,6 +16,8 @@ import type WebSocket from 'ws';
 import type { WebRtcBridgeManager } from '../../core/webrtc-bridge-manager.js';
 import { trackWebsocketConnection } from '@magick-agency/observability/metrics/voice';
 import { createChildLogger } from '@magick-agency/observability';
+import { letThroughWhenLimiterIsDown } from '../middleware/rate-limit.middleware.js';
+import { signsMediaUpgrade } from '../../telephony/carrier-modules.js';
 
 const log = createChildLogger({ component: 'webrtc-call-routes' });
 
@@ -84,14 +86,17 @@ export async function webrtcCallRoutes(
     }
   };
 
+  letThroughWhenLimiterIsDown(app);
+
   // The query form (`?token=…[&w=…]`). With media workers, the primary hands this upgrade to the
   // slot its URL's `w` query names (`docs/scaling.md` §2.5); in one process it is unused.
-  // `skipOnError`: a limiter that cannot reach Redis lets the upgrade through to the checks below,
-  // which hold without Redis. Its 500 would end a live call, since a first socket that is refused
-  // is not tried again (docs/gossip.md GS13).
+  // `limiterDown`: with the limiter's Redis away, an upgrade GosSIP signed goes on to the checks
+  // above, which hold without Redis. A 500 would end its live call, since a first socket that is
+  // refused is not tried again (docs/gossip.md GS13). Every other carrier's upgrade is answered as
+  // before, and all of them share one `carrier_media` count: no `rateLimit` option here.
   app.get<{ Params: { id: string }; Querystring: { token?: string } }>(PSTN_STREAM_ROUTES.query, {
     websocket: true, preValidation: checkSignedUpgrade,
-    config: { wsOwner: { by: 'carrier_hint', param: 'id' }, rateLimit: { skipOnError: true } },
+    config: { wsOwner: { by: 'carrier_hint', param: 'id' }, limiterDown: (request) => signsMediaUpgrade(request.headers) },
   }, (socket: WebSocket, request) => {
     attach(socket, request.params.id, request.query?.token, verifiedUpgrades.has(request));
   });

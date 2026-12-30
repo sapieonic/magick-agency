@@ -439,9 +439,9 @@ export interface RateLimitOptions {
  * outage limited traffic 500s, but the exempt probes never reach the limiter.
  * Readiness still fails in that outage because `/readyz` pings Redis itself
  * (`app.ts`). Degrading a limiter store failure to unlimited (`skipOnError: true`)
- * would be a deliberate change of its own and is NOT made here. One route makes it for itself: the
- * carrier's media upgrade with its token in the query (`webrtc-call.routes.ts`), where a 500 ends a
- * live call.
+ * would be a deliberate change of its own and is NOT made here. One request is excepted, by its
+ * route's `config.limiterDown` ({@link letThroughWhenLimiterIsDown}): a media upgrade GosSIP signed
+ * (`webrtc-call.routes.ts`), where the 500 would end a live call.
  *
  * Note every ceiling is still a ceiling: webhook and carrier-media volume grow
  * with dial rate, so raising per-account concurrency requires raising
@@ -560,6 +560,42 @@ export async function registerRateLimit(
       }
     },
     errorResponseBuilder: (_request, context) => rateLimitErrorBody(context.ttl),
+  });
+}
+
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /**
+     * Whether this request goes on when the limiter's store cannot be reached, instead of the 500
+     * every other request gets. Never a `rateLimit` option: a route with an object there gets a
+     * counter of its own and leaves the bucket it shares with the other routes.
+     */
+    limiterDown?: (request: FastifyRequest) => boolean;
+  }
+}
+
+/**
+ * For a route with `config.limiterDown`: wrap the limiter's own hook, so its store failing lets the
+ * requests the route names through. The count, the ceiling and the 429 are untouched. Called by the
+ * plugin that registers the route, before it: the limiter's app-scope `onRoute` runs first and
+ * leaves the limiter last in the route's `onRequest`. An app with no limiter has nothing to wrap.
+ */
+export function letThroughWhenLimiterIsDown(app: FastifyInstance): void {
+  app.addHook('onRoute', (route) => {
+    const goesOn = route.config?.limiterDown;
+    if (!goesOn || !route.onRequest) return;
+    const hooks = (Array.isArray(route.onRequest) ? [...route.onRequest] : [route.onRequest]) as unknown[];
+    const limiter = hooks.pop() as (this: unknown, request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+    const guarded = async function limiterOrThrough(this: unknown, request: FastifyRequest, reply: FastifyReply): Promise<void> {
+      try {
+        await limiter.call(this, request, reply);
+      } catch (err) {
+        // The 429 is thrown too, as the authored body.
+        if ((err as { statusCode?: unknown } | null)?.statusCode === 429 || !goesOn(request)) throw err;
+        log.warn({ err, route: route.url }, 'Rate limiter unavailable — letting a signed media upgrade through to its own checks');
+      }
+    };
+    route.onRequest = [...hooks, guarded] as typeof route.onRequest;
   });
 }
 

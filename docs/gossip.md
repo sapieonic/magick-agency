@@ -146,8 +146,10 @@ which is known by its `client_ref` and has no call token. With the account not s
   socket as one of its few reconnects.
 - It also refuses a call this process does not hold or is ending, before accepting. A carrier that
   signs may open a socket by the query form of the stream URL only, the one that is checked.
-- The URL token is read from this process's memory, and the rate limiter lets that upgrade through
-  when Redis is away, for the reason below.
+- The URL token is read from this process's memory, and the rate limiter lets an upgrade that
+  carries the edge's signature through when Redis is away, for the reason below. Only that one: the
+  other carriers' upgrades are answered 500 then, as before, and every carrier's upgrades stay in
+  one `carrier_media` count.
 - **Callbacks** keep nonces and event ids in Redis, shared by every process, on a client of its own
   that fails fast (one retry, 1 s). Redis down: 503, and the edge sends the callback again.
 - **The media upgrade** keeps its nonces in the memory of the process that completes it. `w=` always
