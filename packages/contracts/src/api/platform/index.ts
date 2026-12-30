@@ -21,6 +21,7 @@ export * from './super-admin';
 export * from './super-admin-usage';
 export * from './super-admin-telephony-credentials';
 export * from './super-admin-inbound';
+export * from './super-admin-gossip-trunks';
 export * from './tenant-access';
 
 // `auth.ts` (the console `types/auth.ts`) and `team.ts` (the console `types/team.ts`) both
