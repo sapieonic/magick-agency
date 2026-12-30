@@ -1657,7 +1657,7 @@ Files: `configured-sealer.ts`, `credential-sealer.ts`, `credential-service.ts`, 
 
 ### `apps/server/src/telephony/gossip/`
 
-GosSIP, our own SIP edge as a carrier (docs/gossip.md): its connection and its trunks. `gossip-edge.ts`: this process's one client and the callback stores, `gossipConfigured`. `gossip-trunk-settings.ts`: the settings' shape and the messages an operator reads, which never repeat a value. `gossip-trunk-seal.ts`: the sealing context of a trunk's password (GS6). `gossip-trunk-service.ts`: list with the edge's state (one health read a request, on a short timeout), create, edit, delete, send again, move a number; the password is kept through an edit unless the server or the username changes, and an edit of a form that is out of date is refused. `gossip-trunk-sync.ts`: the main process's trunk sync (GS8), its state per trunk, the gauges. `gossip-sync-seam.ts`: where callbacks and dials reach it. Routes: `api/routes/super-admin-gossip-trunks.routes.ts`; started by `startGossipSync` (`bootstrap/voice.ts`).
+GosSIP, our own SIP edge as a carrier (docs/gossip.md): its connection and its trunks. `gossip-edge.ts`: this process's one client and the callback stores, `gossipConfigured`. `gossip-trunk-settings.ts`: the settings' shape and the messages an operator reads, which never repeat a value. `gossip-trunk-seal.ts`: the sealing context of a trunk's password (GS6). `gossip-trunk-service.ts`: list with the edge's state (one health read a request, on a short timeout), create, edit, delete, send again (a number is moved by the phone routes, through the repository); the password is kept through an edit unless the server, port, transport, username or realm changes, and an edit of a form that is out of date is refused. `gossip-trunk-sync.ts`: the main process's trunk sync (GS8), its state per trunk, the gauges. `gossip-sync-seam.ts`: where callbacks and dials reach it. Routes: `api/routes/super-admin-gossip-trunks.routes.ts`; started by `startGossipSync` (`bootstrap/voice.ts`).
 
 Files: `gossip-edge.ts`, `gossip-sync-seam.ts`, `gossip-trunk-seal.ts`, `gossip-trunk-service.ts`, `gossip-trunk-settings.ts`, `gossip-trunk-sync.ts`
 
@@ -1666,6 +1666,7 @@ Files: `gossip-edge.ts`, `gossip-sync-seam.ts`, `gossip-trunk-seal.ts`, `gossip-
 | `apps/server/test/unit/telephony/gossip/gossip-trunk-settings.test.ts` (each setting's limits; no message repeats a value) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-trunk-sync.test.ts` (against a fake edge: restart, down at boot, an edit during a push, a password that does not open, the last trunk off, a wrong token or account; mutation-checked) | see the file |
 | `apps/server/test/unit/bootstrap/voice-gossip-sync.test.ts` (nothing while not configured, no boot without Redis, the keyring check's key ids) | see the file |
+| `apps/server/test/integration/bootstrap/voice-gossip-sync.test.ts` (`startVoice` starts the sync and its stop function ends it; mutation-checked) | see the file |
 | `apps/server/test/integration/api/super-admin-gossip-trunks.routes.test.ts` (the routes on real Postgres and a fake edge: the password never answered, audited or stored open, when it is asked for again, the edge down or hanging, not configured; numbers on trunks: add, move, assign, pin; mutation-checked) | see the file |
 
 ### `apps/server/src/telephony/inbound/`

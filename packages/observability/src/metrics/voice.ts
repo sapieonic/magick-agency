@@ -323,10 +323,11 @@ export function trackTelephonyCredentialSweep(result: 'ok' | 'failed', shredded 
 const gossipTrunkSyncFailuresTotal = counter<'phase'>(meter, 'gossip_trunk_sync_failures_total', {
   description: 'Runs of the SIP trunk sync that failed, by what failed (edge, auth, source, consumer, ...)',
 });
-let _gossipTrunkSyncProvider: (() => { failing: boolean; problems: number }) | null = null;
+interface GossipTrunkSyncGauges { failing: boolean; contested: boolean; problems: number }
+let _gossipTrunkSyncProvider: (() => GossipTrunkSyncGauges) | null = null;
 
 /** Set when the sync starts, null when it stops. */
-export function setGossipTrunkSyncProvider(fn: (() => { failing: boolean; problems: number }) | null): void {
+export function setGossipTrunkSyncProvider(fn: (() => GossipTrunkSyncGauges) | null): void {
   _gossipTrunkSyncProvider = fn;
 }
 
@@ -334,6 +335,11 @@ observableGauge(meter, 'gossip_trunk_sync_failing', {
   description: '1 while the last run of the SIP trunk sync failed as a whole, 0 while it did not',
 }, (observe) => {
   if (_gossipTrunkSyncProvider) observe(_gossipTrunkSyncProvider().failing ? 1 : 0);
+});
+observableGauge(meter, 'gossip_trunk_sync_contested', {
+  description: '1 while somebody else keeps changing our SIP trunks at the edge, 0 while nobody does',
+}, (observe) => {
+  if (_gossipTrunkSyncProvider) observe(_gossipTrunkSyncProvider().contested ? 1 : 0);
 });
 observableGauge(meter, 'gossip_trunks_with_problems', {
   description: 'Enabled SIP trunks the edge does not have as the database has them',

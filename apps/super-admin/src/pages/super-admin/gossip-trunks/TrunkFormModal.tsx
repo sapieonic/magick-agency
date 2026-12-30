@@ -11,7 +11,8 @@ import styles from '../SAGossipTrunksPage.module.css';
 /**
  * Add or edit a SIP trunk (docs/gossip.md §2). Numbers stay text while typed; the server judges
  * every setting. The password is only ever sent: an edit keeps the stored one while the field is
- * empty, except when the server or the username changes, when the server asks for it again.
+ * empty, except when what it is used for changes (server, port, transport, username, realm): then it
+ * is asked for again.
  */
 interface FormState {
   label: string;
@@ -103,7 +104,10 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
   const old = trunk?.settings;
   const keepsPassword = trunk?.password_set === true
     && old?.host.toLowerCase() === form.host.trim().toLowerCase()
-    && old.auth.username === form.username.trim();
+    && old.port === Number(form.port)
+    && old.transport === form.transport
+    && old.auth.username === form.username.trim()
+    && (old.auth.realm ?? '') === form.realm.trim();
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,7 +198,7 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
                 {keepsPassword
                   ? 'Leave empty to keep the saved password.'
                   : trunk?.password_set
-                    ? 'The server or the username has changed, so enter the password again.'
+                    ? 'The server, port, transport, username or realm has changed, so enter the password again.'
                     : 'It cannot be viewed after it is saved.'}
               </p>
               {!storeAvailable && <p className={styles.help}>This server has no credential key, so a password cannot be saved.</p>}

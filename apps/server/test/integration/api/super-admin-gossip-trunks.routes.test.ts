@@ -147,18 +147,21 @@ describe('trunks', () => {
     expect(await audits()).toHaveLength(1);
   });
 
-  it('keeps the password through an edit that leaves the server and username alone', async () => {
+  it('keeps the password through an edit that leaves the login`s place and name alone', async () => {
     const t = await createDigest();
-    const r = await edit(t, { label: 'Renamed', settings: { ...t.settings, port: 5080, host: 'SIP.example.com' } });
+    const r = await edit(t, { label: 'Renamed', settings: { ...t.settings, max_channels: 25, host: 'SIP.example.com' } });
     expect(r).toMatchObject({ status: 200, body: { trunk: { label: 'Renamed', password_set: true } } });
     expect(await stored(t.id)).toEqual({ version: 1, password: PASSWORD });
-    await vi.waitFor(() => expect(edge.trunkConfig(t.id)).toMatchObject({ port: 5080, auth: { password: PASSWORD } }));
+    await vi.waitFor(() => expect(edge.trunkConfig(t.id)).toMatchObject({ max_channels: 25, auth: { password: PASSWORD } }));
     expect((await audits()).at(-1)).toMatchObject({ action: 'update_gossip_trunk', details: { password_changed: false, password_version: 1 } });
   });
 
-  it('a new server or username needs the password again', async () => {
+  it('a new server, port, transport, username or realm needs the password again', async () => {
     const t = await createDigest();
-    for (const settings of [{ ...t.settings, host: 'sip.attacker.example' }, { ...t.settings, auth: { mode: 'digest', username: 'someone' } }]) {
+    for (const settings of [
+      { ...t.settings, host: 'sip.attacker.example' }, { ...t.settings, port: 5099 }, { ...t.settings, transport: 'tcp' },
+      { ...t.settings, auth: { mode: 'digest', username: 'someone' } }, { ...t.settings, auth: { ...t.settings.auth, realm: 'elsewhere' } },
+    ]) {
       expect(await edit(t, { settings })).toMatchObject({ status: 400, body: { error: 'password_required', details: [{ path: 'password' }] } });
     }
     expect((await list()).trunks[0]!.settings).toEqual(t.settings);
@@ -194,7 +197,7 @@ describe('trunks', () => {
     expect(await call('POST', '/gossip/trunks', { label: 'x', tenant_id: null, enabled: true, settings: digestSettings(), password: PASSWORD }))
       .toMatchObject({ status: 503, body: { error: 'credential_store_unavailable' } });
     expect(await edit(t, { password: PASSWORD })).toMatchObject({ status: 503 });
-    expect(await edit(t, { enabled: false })).toMatchObject({ status: 200, body: { trunk: { enabled: false, password_set: true, status: { sync: 'off' } } } });
+    expect(await edit(t, { enabled: false })).toMatchObject({ status: 200, body: { trunk: { enabled: false, password_set: true, status: { sync: 'pending' } } } });
     await create();
   });
 
@@ -206,6 +209,39 @@ describe('trunks', () => {
     expect(await statusOf(t.id)).toEqual({ sync: 'off', code: null, field: null, state: null, registration: null, active_calls: null });
     expect(await edit(off.body.trunk, { enabled: true })).toMatchObject({ status: 200 });
     await vi.waitFor(() => expect(edge.trunkIds).toEqual([t.id]));
+  });
+
+  it('a trunk that is off reads so only once the edge no longer has it', async () => {
+    const t = await create();
+    await vi.waitFor(() => expect(edge.trunkIds).toEqual([t.id]));
+    // The edge will not delete it: it can still be dialled, and the page says so.
+    edge.fail({ method: 'DELETE', path: /trunks/, kind: 'answer', status: 500, code: 'internal_error', times: Infinity });
+    expect(await edit(t, { enabled: false })).toMatchObject({ body: { trunk: { status: { sync: 'pending' } } } });
+    await vi.waitFor(async () => expect((await statusOf(t.id)).sync).toBe('failed'));
+    expect(edge.trunkIds).toEqual([t.id]);
+    edge.clearFaults();
+    await vi.waitFor(async () => expect((await statusOf(t.id)).sync).toBe('off'), { timeout: 4000 });
+    expect(edge.trunkIds).toEqual([]);
+    // Down later on: it was seen gone, so it stays off.
+    edge.down();
+    expect((await statusOf(t.id)).sync).toBe('off');
+  });
+
+  it('a trunk turned off while the edge is down is not off yet', async () => {
+    const t = await create();
+    await vi.waitFor(() => expect(edge.trunkIds).toEqual([t.id]));
+    edge.down();
+    await edit(t, { enabled: false });
+    await vi.waitFor(() => expect(sync.status().state).toBe('failing'));
+    expect((await statusOf(t.id)).sync).toBe('pending');
+  });
+
+  it('says that another deployment seems to use the account', async () => {
+    await create();
+    expect(await list()).toMatchObject({ edge: { contested: false } });
+    const real = sync.status.bind(sync);
+    vi.spyOn(sync, 'status').mockImplementation(() => ({ ...real(), contested: true }));
+    expect(await list()).toMatchObject({ edge: { contested: true } });
   });
 
   it('deletes a trunk once no number is on it', async () => {

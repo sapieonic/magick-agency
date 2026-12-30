@@ -559,12 +559,12 @@ export default function SAPhoneNumbersPage() {
                             <KeyRound size={14} /> Move to a tenant’s account
                           </button>
                         )}
-                        {pn.gossip_trunk_id && providerOf(pn)?.needs_trunk && (
+                        {pn.status !== 'deleted' && providerOf(pn)?.needs_trunk && (
                           <button
                             className="btn-secondary"
                             onClick={e => { e.stopPropagation(); setTrunkPhone(pn); void loadTrunks(); }}
                           >
-                            <Cable size={14} /> Move to another trunk
+                            <Cable size={14} /> {pn.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
                           </button>
                         )}
                         {pn.status === 'active' && (

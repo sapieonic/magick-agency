@@ -1015,6 +1015,15 @@ describe('SAPhoneNumbersPage: SIP trunks', () => {
     expect(mocks.moveNumberToTrunk).toHaveBeenLastCalledWith('pn-sip', { gossip_trunk_id: 't-2' });
   });
 
+  it('offers a trunk to a number of that carrier that is on none', async () => {
+    mocks.listPhoneNumbers.mockResolvedValue([{ ...onTrunk, gossip_trunk_id: null }]);
+    render(<SAPhoneNumbersPage />);
+    fireEvent.click(await screen.findByText('+910000000077'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a trunk' }));
+    const scope = within(screen.getByRole('dialog'));
+    await waitFor(() => expect([...(scope.getByLabelText('Trunk') as HTMLSelectElement).options].map(o => o.value)).toEqual(['', 't-1', 't-2']));
+  });
+
   it('reads no trunks and offers no move while no carrier needs one', async () => {
     mocks.listTelephonyProviders.mockResolvedValue(PROVIDERS);
     render(<SAPhoneNumbersPage />);
