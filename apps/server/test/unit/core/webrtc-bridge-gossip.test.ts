@@ -370,8 +370,10 @@ describe('a media socket that is no longer the call`s, and the waits around it (
 
   it('a socket that drops before its `start` has the wait alone, not the start timeout too', async () => {
     await dial();
-    drop(open(), 1006);
-    // Longer than the start timeout, still inside the wait.
+    const ws = open();
+    await vi.advanceTimersByTimeAsync(20_000);
+    drop(ws, 1006);
+    // Past the 30 s its `start` had, still inside the wait.
     await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_LOST_MS - 1);
     expect(ended()).toBe(false);
     await vi.advanceTimersByTimeAsync(1);

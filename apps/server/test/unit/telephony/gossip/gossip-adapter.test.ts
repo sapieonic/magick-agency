@@ -10,6 +10,11 @@ import { isDialOutcomeUnknown, unknownDialCallId, CarrierRateLimitedError, Carri
 import { getCallerIdHolds, setCallerIdHolds } from '../../../../src/telephony/caller-id-hold.js';
 import { gossipCarrier } from '../../../../src/telephony/gossip/gossip.media.js';
 
+const { refusal } = vi.hoisted(() => ({ refusal: vi.fn() }));
+vi.mock('@magick-agency/observability/metrics/voice', async (original) => ({
+  ...(await original<typeof import('@magick-agency/observability/metrics/voice')>()), trackGossipDialRefusal: refusal,
+}));
+
 const CALL = 'c0ffee00-0000-4000-8000-000000000001';
 const TRUNK = '7d9f4f0e-52a5-4a35-9a51-000000000001';
 const BASE = 'https://srv.test/api/v1/webhooks/gossip';
@@ -237,6 +242,25 @@ describe('GossipAdapter: refused by the far side before it rang (GS12)', () => {
   it('a refusal that names no call is an ordinary one', async () => {
     edge.fail(answer(502, 'refused', {}));
     expect(await failure(adapter().initiateCall(dial()))).toBeInstanceOf(CarrierDialNotSentError);
+  });
+});
+
+describe('GossipAdapter: refusals counted by cause (GS15)', () => {
+  beforeEach(() => { refusal.mockClear(); });
+
+  it.each([
+    ['auth_rejected', ['trunk_login']], ['transport_error', ['trunk_unreachable']], ['media_not_acceptable', ['trunk_refused']],
+    ['carrier_congestion', ['busy']], ['refused', ['trunk_refused']], ['invalid_number', []], ['declined', []],
+  ])('%s, as the answer to the dial', async (reason, causes) => {
+    edge.fail(answer(502, 'refused', { call_id: 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV', call_status: 'failed', call_reason: reason, q850: null }));
+    await adapter().initiateCall(dial());
+    expect(refusal.mock.calls.flat()).toEqual(causes);
+  });
+
+  it('a trunk`s fault that comes by a hangup, but not the edge`s own', () => {
+    gossipCarrier.lifecycle!.noteFault!('auth_rejected', 'trunk');
+    gossipCarrier.lifecycle!.noteFault!('service_shutdown', 'edge');
+    expect(refusal.mock.calls).toEqual([['trunk_login']]);
   });
 });
 

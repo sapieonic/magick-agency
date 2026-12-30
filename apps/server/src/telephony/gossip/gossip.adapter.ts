@@ -175,7 +175,9 @@ export class GossipAdapter implements TelephonyProvider {
       if (holdMs !== null) await getCallerIdHolds().hold(GOSSIP_PROVIDER, from, holdMs);
       const settled = refusedByTheFarSide(err);
       if (settled) {
-        if (settled.settled.status === 'failed') trackGossipDialRefusal(trunkFaultCause(settled.settled.outcome));
+        // A dead number or a person who declined is no fault to fix.
+        const { status, outcome } = settled.settled;
+        if (status === 'failed' && !CONTACT_ENDINGS.has(outcome)) trackGossipDialRefusal(trunkFaultCause(outcome));
         return settled;
       }
       throw dialError(err, holdMs);
@@ -265,6 +267,9 @@ function callIdOf(providerCallId: string): string {
   if (!GOSSIP_CALL_ID.test(providerCallId)) throw new Error('GosSIP request refused: not a call id of the edge');
   return providerCallId;
 }
+
+/** The `failed` endings that are the number's or the person's own ({@link classifyGossipEnding}). */
+const CONTACT_ENDINGS: ReadonlySet<string> = new Set(['invalid_number', 'number_refused', 'declined']);
 
 /** A dial with nothing placed. Counted by cause (GS15), and with every carrier's refusals. */
 function notSent(cause: GossipDialRefusalCause, reason: CarrierDialNotSentReason, detail: string): CarrierDialNotSentError {
