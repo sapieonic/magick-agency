@@ -549,7 +549,7 @@ describe('the numbers picked on Name & number (CTC2)', () => {
 
   it('give way to a template’s numbers over the account’s default, which is not counted as a pick (AN8)', async () => {
     mocks.accountDefault = '+912200000001';
-    mocks.carriers = [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false }];
+    mocks.carriers = [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false, supports_recording: true }];
     await renderPage();
     // The account template sets +912200000002: its numbers, not the default.
     expect(ticked(N2)).toBe(true);
@@ -559,7 +559,7 @@ describe('the numbers picked on Name & number (CTC2)', () => {
   it('take the account’s default when the start leaves numbers built-in, and a switch does not ask about it (AN8)', async () => {
     mocks.accountDefault = '+912200000002';
     // The default waits for the carriers list, so it is checked against the campaign's carrier.
-    mocks.carriers = [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false }];
+    mocks.carriers = [{ telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false, supports_recording: true }];
     mocks.getEffectiveCampaignTemplate.mockImplementation(async (id: string | null) => (id === 'acc-2' ? FROM_OTHER : FROM_ORG));
     await renderPage();
     await waitFor(() => expect(ticked(N2)).toBe(true));

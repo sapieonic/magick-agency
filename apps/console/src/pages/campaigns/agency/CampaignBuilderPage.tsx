@@ -37,7 +37,7 @@ import { useRosterIngest } from '../../../hooks/useRosterIngest';
 import { useFeatureFlagEnabled } from '../../../hooks/useFeatureFlagEnabled';
 import { useCampaignStaffing, staffingFailureMessage, type StaffingApplyResult } from '../../../hooks/useCampaignStaffing';
 import { INBOUND_FLAG } from '../../../utils/inbound/inboundFlag';
-import { PREDICTIVE_FLAG, machineDetectionOffered, predictiveUnavailable } from '../../../utils/agency/dialling';
+import { PREDICTIVE_FLAG, carrierRecordsCalls, machineDetectionOffered, predictiveUnavailable } from '../../../utils/agency/dialling';
 import { CONTACT_ASSIGNMENT_FLAG } from '../../../utils/agencyAssignmentCopy';
 import {
   trackAgencyCampaignBuilderStepViewed,
@@ -1149,6 +1149,7 @@ export default function CampaignBuilderPage() {
                 profilesLoading,
                 profilesError,
                 savedProfileId: resolveProfileId(savedForm.recording.profileId),
+                carrierRecords: carrierRecordsCalls(chosenCarrierListing),
               }}
               agentScreen={{
                 dailyTarget: agentScreen.dailyTarget,

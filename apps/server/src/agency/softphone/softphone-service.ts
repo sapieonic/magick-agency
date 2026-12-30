@@ -81,6 +81,7 @@ import { ACCOUNT_CALLING_WINDOW_DEFAULTS } from '../../db/repositories/agency/ca
 import { destinationOf } from '../../dialling-policy/destinations.js';
 import { reportDestinationRefused } from '../../dialling-policy/events.js';
 import { DialLocks, type DialLockHandle } from '../dial-lock.js';
+import { carrierRecordsCalls } from '../../telephony/carrier-catalog.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 
@@ -390,6 +391,7 @@ export class SoftphoneService {
       return own ? refuse(own) : predial;
     }
     const plan = predial.plan;
+    const carrier = softphoneCarrier(tag, available, plan.callerId);
 
     // The number's lock (SEC7), taken in step 3 below: released on every way out, unless the
     // dial took it over.
@@ -479,7 +481,8 @@ export class SoftphoneService {
           destinationE164: plan.destinationE164,
           callerId: plan.callerId,
           fields: fields.values,
-          recordingRequested: plan.recordingRequested,
+          // Never on a carrier whose calls are not recorded, so the agent is not told they are (GS11).
+          recordingRequested: plan.recordingRequested && carrierRecordsCalls(carrier.provider),
           analysisProfileId: plan.analysisProfileId,
           dncOverride: plan.dncOverride,
           hoursOverrideNote: plan.hoursOverrideNote,
@@ -530,7 +533,7 @@ export class SoftphoneService {
       // (`ManualDialer.untrack`), on every way out of the dial.
       numberHandedOver = true;
       const dialed = await this.deps.manual.dial(call, {
-        dialLock: numberLock ?? undefined, socket, ...softphoneCarrier(tag, available, plan.callerId), customerTimezone: plan.windowTimezone,
+        dialLock: numberLock ?? undefined, socket, ...carrier, customerTimezone: plan.windowTimezone,
       });
       if (!dialed.ok) {
         // The bridge's bottom guard (SEC12) refused the leg after the pre-dial let it through: the

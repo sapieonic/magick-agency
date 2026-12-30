@@ -73,6 +73,8 @@ import {
   type SoftphoneSwitchAudit,
 } from './softphone-answer.js';
 import { dispositionsWithKnownIcons, phoneDisplayOf } from '../../../agency/station-tiles.js';
+import { campaignRecordsCalls } from '../../../agency/campaign-recording.js';
+import { carrierRecordsCalls } from '../../../telephony/carrier-catalog.js';
 
 const log = createChildLogger({ component: 'agency-softphone-routes' });
 
@@ -182,7 +184,7 @@ function taggableCampaign(
     disposition_catalog: dispositionsWithKnownIcons(resolveManualCatalog(campaign, true, { disposition_catalog: [] }, []).catalog),
     calling_window: window,
     calling_window_open: callingWindowState(window, now) === 'open',
-    record_calls: campaign.record_calls,
+    record_calls: campaignRecordsCalls(campaign),
     analysis_profile: profileId ? profiles.get(profileId) ?? null : null,
     context_display: campaign.context_display ?? {},
     // AS19 S3(b): the campaign's own number setting, so a call tagged to it shows its contact's
@@ -273,7 +275,10 @@ async function buildBootstrap(
       default_caller_id: defaultCallerId,
       // CT11: the soft phone's own outcomes, else the account's template chain's, else built-in.
       disposition_catalog: dispositionsWithKnownIcons(await untaggedCatalog({ tenantId, accountId }, settings)),
-      record_calls: settings.record_calls,
+      // Said of the default number: a carrier whose calls are never recorded says no (GS11). The
+      // call itself then says its own (`recording_requested`).
+      record_calls: settings.record_calls
+        && carrierRecordsCalls(numbers.find((n) => n.phone_number?.trim() === defaultCallerId)?.provider_name),
       analysis_profile: settings.analysis_profile_id ? profiles.get(settings.analysis_profile_id) ?? null : null,
     },
     call_fields: settings.call_fields,

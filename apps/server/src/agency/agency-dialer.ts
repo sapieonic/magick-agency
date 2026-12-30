@@ -81,6 +81,7 @@ import {
   agencyPredictiveAnswerToAgentSeconds,
   agencyPredictiveSurplusDialsTotal,
 } from '@magick-agency/observability/metrics/agency';
+import { campaignRecordsCalls } from './campaign-recording.js';
 
 /**
  * What {@link AgencyDialer.releaseAgent} did: the state it wrote (`offline` for a
@@ -1171,7 +1172,8 @@ export class AgencyDialer implements PooledDialer {
       telephonyCredentialId: cmd.campaign.telephony_credential_id ?? null,
       // No SIP connection: there is no BYO-SIP egress, so `WebRtcOutboundParams` has no
       // such field (`docs/seams.md`).
-      record: cmd.campaign.record_calls,
+      // Off on a carrier whose calls are never recorded (docs/gossip.md GS11).
+      record: campaignRecordsCalls(cmd.campaign),
       analysisProfileId: cmd.campaign.analysis_profile_id,
       // A pooled dial has no agent until the answer: nobody initiated it but pacing.
       initiatedBy: isPooledUnbound(cmd) ? null : cmd.sessionId,

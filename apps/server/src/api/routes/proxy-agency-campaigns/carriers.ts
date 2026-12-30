@@ -12,7 +12,7 @@
  *    accounts (`carrierTakesTenantAccounts`) and can dial from this server
  *    (`carrierDialReady`, PL12: not while its webhook base is unset): its id, carrier and
  *    label. Never `account_ref`, config or any secret.
- * Each carrier says whether it can dial predictively and detect answering machines (its
+ * Each carrier says whether it can dial predictively, detect answering machines and record (its
  * catalogue declarations), and the response whether this server runs media workers, so New
  * campaign and Settings can say why Predictive cannot be chosen (docs/predictive.md §3).
  * Which accounts a carrier offers comes from its catalogue entry's account modes (CR1), not
@@ -27,15 +27,22 @@ import { requirePermission } from '../../../rbac/rbac.middleware.js';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { telephonyProviderRepository } from '../../../db/repositories/telephony-provider.repository.js';
 import {
-  carrierDetectsMachines, carrierHasServiceAccount, carrierSupportsPredictive, carrierTakesTenantAccounts,
+  carrierDetectsMachines, carrierHasServiceAccount, carrierRecordsCalls, carrierSupportsPredictive, carrierTakesTenantAccounts,
 } from '../../../telephony/carrier-catalog.js';
 import { carrierDialReady, serviceAccountDialReady } from '../../../telephony/carrier-dial-readiness.js';
 import { config } from '../../../config/index.js';
 import type { AgencyCarrier, AgencyCarriersResponse } from '@magick-agency/contracts/api/agency/agency-campaign';
 
-/** What New campaign and Settings need of a carrier to offer predictive and the machine check (docs/predictive.md §3). */
-function capabilities(provider: string): Pick<AgencyCarrier, 'supports_predictive' | 'supports_machine_detection'> {
-  return { supports_predictive: carrierSupportsPredictive(provider), supports_machine_detection: carrierDetectsMachines(provider) };
+/**
+ * What New campaign and Settings need of a carrier: to offer predictive and the machine check
+ * (docs/predictive.md §3), and to say when its calls are never recorded (docs/gossip.md GS11).
+ */
+function capabilities(provider: string): Pick<AgencyCarrier, 'supports_predictive' | 'supports_machine_detection' | 'supports_recording'> {
+  return {
+    supports_predictive: carrierSupportsPredictive(provider),
+    supports_machine_detection: carrierDetectsMachines(provider),
+    supports_recording: carrierRecordsCalls(provider),
+  };
 }
 
 /** Registered by `proxyAgencyCampaignsRoutes` on its own instance, after its hooks. */

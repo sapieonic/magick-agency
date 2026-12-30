@@ -40,6 +40,7 @@ import { AGENT_LEG_TALK_ATTEMPT_SQL, CONVERSATION_ATTEMPT_SQL } from './sql-frag
 import { SOFTPHONE_CONNECTED_SQL } from './softphone-campaign-sql.js';
 import { params } from './query-builders.js';
 import type { RosterQueryable } from './agent-roster-stats.js';
+import { campaignRecordsCalls } from '../../../agency/campaign-recording.js';
 
 /** What a call is converted on: the supervisor's result (TS6). */
 export type CoachingResultSource =
@@ -823,7 +824,7 @@ export class AgencyCoachingReadRepository {
   async settingsCampaigns(db: RosterQueryable, q: { tenantId: string; accountId: string; from: Date; to: Date; rubricVersion: number }):
     Promise<Array<{ campaign_id: string; name: string; records_calls: boolean; conversations: number; scored: number }>> {
     const { rows } = await db.query<Record<string, unknown>>(
-      `SELECT c.id AS campaign_id, c.name, c.record_calls,
+      `SELECT c.id AS campaign_id, c.name, c.record_calls, c.telephony_provider,
               (SELECT count(*) FROM agency_call_attempts a
                 WHERE a.campaign_id = c.id AND a.dialed_at IS NOT NULL
                   AND a.dialed_at >= $3::timestamptz AND a.dialed_at < $4::timestamptz
@@ -842,7 +843,8 @@ export class AgencyCoachingReadRepository {
       [q.tenantId, q.accountId, q.from, q.to, q.rubricVersion],
     );
     return rows.map((r) => ({
-      campaign_id: String(r['campaign_id']), name: String(r['name']), records_calls: r['record_calls'] === true,
+      campaign_id: String(r['campaign_id']), name: String(r['name']), 
+      records_calls: campaignRecordsCalls(r as { record_calls: boolean | null; telephony_provider: string | null }),
       conversations: n(r['conversations']), scored: n(r['scored']),
     }));
   }

@@ -439,7 +439,9 @@ export interface RateLimitOptions {
  * outage limited traffic 500s, but the exempt probes never reach the limiter.
  * Readiness still fails in that outage because `/readyz` pings Redis itself
  * (`app.ts`). Degrading a limiter store failure to unlimited (`skipOnError: true`)
- * would be a deliberate change of its own and is NOT made here.
+ * would be a deliberate change of its own and is NOT made here. One route makes it for itself: the
+ * carrier's media upgrade with its token in the query (`webrtc-call.routes.ts`), where a 500 ends a
+ * live call.
  *
  * Note every ceiling is still a ceiling: webhook and carrier-media volume grow
  * with dial rate, so raising per-account concurrency requires raising

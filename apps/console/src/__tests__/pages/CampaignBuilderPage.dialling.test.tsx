@@ -78,7 +78,7 @@ vi.mock('../../api/agencyCampaigns', () => ({
 
 const OWN_A: AgencyCarrier = {
   telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active',
-  supports_predictive: true, supports_machine_detection: false,
+  supports_predictive: true, supports_machine_detection: false, supports_recording: true,
 };
 const PREDICTIVE_KEYS = ['dialling_mode', 'predictive_ceiling', 'predictive_target_abandoned_pct', 'predictive_min_agents', 'no_agent_action', 'machine_detection'];
 const sent = () => mocks.updateAgencyCampaign.mock.calls[0]![1] as Record<string, unknown>;

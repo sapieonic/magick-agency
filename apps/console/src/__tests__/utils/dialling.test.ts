@@ -8,6 +8,7 @@ import {
   diallingModeLockedLine,
   diallingPayload,
   abandonClipPlacement,
+  carrierRecordsCalls,
   machineDetectionOffered,
   machineSwitchShown,
   predictiveRefusalFields,
@@ -122,7 +123,7 @@ describe('when the mode may change', () => {
 });
 
 describe('why Predictive cannot be chosen', () => {
-  const capable = { supports_predictive: true, supports_machine_detection: false };
+  const capable = { supports_predictive: true, supports_machine_detection: false, supports_recording: true };
   it('the carrier first, then media workers; nothing on a carrier not read yet', () => {
     expect(predictiveUnavailable({ carrier: capable, mediaWorkers: false })).toBeNull();
     expect(predictiveUnavailable({ carrier: { ...capable, supports_predictive: false }, mediaWorkers: true })).toBe('carrier');
@@ -144,6 +145,12 @@ describe('why Predictive cannot be chosen', () => {
     expect(machineDetectionOffered({ supports_machine_detection: true })).toBe(true);
     expect(machineDetectionOffered({ supports_machine_detection: false })).toBe(false);
     expect(machineDetectionOffered(null)).toBe(false);
+  });
+
+  it('calls a carrier unable to record only where it says so', () => {
+    expect(carrierRecordsCalls({ supports_recording: false })).toBe(false);
+    expect(carrierRecordsCalls({ supports_recording: true })).toBe(true);
+    expect(carrierRecordsCalls(null)).toBe(true);
   });
 });
 

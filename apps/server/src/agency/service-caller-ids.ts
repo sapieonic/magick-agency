@@ -2,6 +2,7 @@ import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-numb
 import { tenantPhoneAssignmentRepository, type ServiceNumberStanding } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import type { CampaignCallerIdStanding } from '@magick-agency/contracts/api/agency/phone-numbers';
 import { config } from '../config/index.js';
+import { carrierCallerIdsFromInventoryOnly } from '../telephony/carrier-catalog.js';
 import { usableCallerIds } from './pacing/caller-id-pool.js';
 import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency';
 
@@ -18,6 +19,9 @@ import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency
  *    `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` is on (AN2). It is off until the one-off report
  *    has been worked through, because before this rule any string passed, and switching it on
  *    drops such numbers from running campaigns.
+ *
+ * On a carrier that declares `callerIdsFromInventoryOnly` that half is always on (docs/gossip.md
+ * GS5): a number without a trunk of ours cannot be dialled from.
  *
  * Pinned numbers (CR9) are judged separately, before this, and stay refused either way.
  */
@@ -44,12 +48,18 @@ export function setServiceCallerIdInventoryCheckForTests(on: boolean | null): vo
   inventoryCheckOverride = on;
 }
 
-/** Why a standing keeps a number out, under the switch as it is now; null when it may be used. */
-export function serviceStandingRefusal(standing: ServiceNumberStanding | undefined): Exclude<ServiceNumberStanding, 'available'> | null {
+/**
+ * Why a standing keeps a number out on carrier `provider`, under the switch as it is now; null when
+ * it may be used.
+ */
+export function serviceStandingRefusal(
+  standing: ServiceNumberStanding | undefined,
+  provider: string,
+): Exclude<ServiceNumberStanding, 'available'> | null {
   const s = standing ?? 'not_in_inventory';
   if (s === 'available') return null;
   if (s === 'other_accounts') return 'other_accounts';
-  return serviceCallerIdInventoryCheckOn() ? 'not_in_inventory' : null;
+  return serviceCallerIdInventoryCheckOn() || carrierCallerIdsFromInventoryOnly(provider) ? 'not_in_inventory' : null;
 }
 
 /**
@@ -66,7 +76,7 @@ export async function serviceCallerIdsRefused(
   if (numbers.length === 0) return out;
   const standing = await tenantPhoneAssignmentRepository.serviceNumberStanding(tenantId, accountId, provider, numbers);
   for (const n of numbers) {
-    const refusal = serviceStandingRefusal(standing.get(n));
+    const refusal = serviceStandingRefusal(standing.get(n), provider);
     if (refusal) out.set(n, refusal);
   }
   return out;

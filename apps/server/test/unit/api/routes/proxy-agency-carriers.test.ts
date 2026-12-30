@@ -51,8 +51,8 @@ const cred = (o: Record<string, unknown>) => ({
 
 // Each carrier's real declarations (the conformance test pins them): VoiceLink cannot cancel a
 // ringing call or detect machines; Plivo does both (PD3, PR2; stage 8, PR44).
-const VOICELINK_CAPS = { supports_predictive: false, supports_machine_detection: false };
-const PLIVO_CAPS = { supports_predictive: true, supports_machine_detection: true };
+const VOICELINK_CAPS = { supports_predictive: false, supports_machine_detection: false, supports_recording: true };
+const PLIVO_CAPS = { supports_predictive: true, supports_machine_detection: true, supports_recording: true };
 
 let app: FastifyInstance;
 
@@ -162,6 +162,16 @@ describe('GET /proxy/agency/carriers', () => {
     expect(body.carriers.map((c: Record<string, unknown>) => [c['telephony_provider'], c['supports_predictive'], c['supports_machine_detection']]))
       .toEqual([['voicelink', true, true], ['plivo', false, false], ['plivo', false, false]]);
     delete carriers['plivo'];
+  });
+
+  it('says a carrier whose calls are never recorded is so, and that it is not predictive (docs/gossip.md GS9, GS11)', async () => {
+    mocks.providers.mockResolvedValue([{ name: 'gossip', status: 'active' }]);
+    mocks.credentials.mockResolvedValue([]);
+    const body = (await app.inject({ method: 'GET', url: '/proxy/agency/carriers' })).json();
+    expect(body.carriers).toEqual([{
+      telephony_provider: 'gossip', telephony_credential_id: null, label: null, status: 'active',
+      supports_predictive: false, supports_machine_detection: false, supports_recording: false,
+    }]);
   });
 
   it('says whether this server runs media workers (PD5): predictive dials 1:1 on it', async () => {

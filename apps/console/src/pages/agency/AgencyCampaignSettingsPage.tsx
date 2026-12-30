@@ -15,6 +15,7 @@ import {
   abandonClipPlacement,
   diallingModeLocked,
   diallingModeLockedLine,
+  carrierRecordsCalls,
   machineDetectionOffered,
   predictiveUnavailable,
   type DiallingPayloadScope,
@@ -1264,6 +1265,7 @@ export function AgencyCampaignSettingsPage() {
                   profilesLoading,
                   profilesError,
                   savedProfileId: campaign.analysis_profile_id ?? null,
+                  carrierRecords: carrierRecordsCalls(carrierListing),
                 }}
                 agentScreen={{
                   dailyTarget: station.dailyTarget,
