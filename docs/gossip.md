@@ -156,7 +156,7 @@ new attempt is a new call row, so it always has a new key.
 
   An answer, or an end only a working trunk brings (busy, no answer, not reachable, a decline, a dead
   number), starts both again. A placed dial does not, since the refusal may follow it. A full trunk, a
-  trunk that is down or missing and an edge that cannot be reached do neither: nobody is charged, the number rests, and the dialling goes
+  trunk that is down or missing and an edge that cannot be reached do neither: the number rests, and the dialling goes
   on by itself. The audit row's `cause` is `trunk_fault` or `trunk_refused`.
 - **An edge that restarted has lost its calls.** On `edge-started` every process asks the edge
   about each of its calls and ends the ones it does not know, ringing or answered. The ring
