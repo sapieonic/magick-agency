@@ -156,6 +156,28 @@ describe('predictiveConditionsRefusal', () => {
   });
 });
 
+describe('what the carrier refusal says', () => {
+  const refusalOn = (provider: string) => predictiveConditionsRefusal({
+    stored: null, body: OK_CREATE, after: predictiveViewAfter(null, OK_CREATE, provider), flagEnabled: true,
+  });
+  const template = (provider: string) => predictiveTemplateIssues({ dialling_mode: 'predictive', telephony_provider: provider }).telephony_provider;
+
+  it('a carrier that cannot cancel a ringing call: the words as they were', () => {
+    expect(refusalOn('voicelink')).toMatchObject({
+      code: 'predictive_carrier_not_capable',
+      message: 'Predictive needs a carrier that can cancel a call while it rings. This campaign\'s carrier cannot.',
+    });
+    expect(template('voicelink')).toBe('Predictive needs a carrier that can cancel a call while it rings. This carrier cannot.');
+  });
+
+  it('a carrier that can, and has predictive off (docs/gossip.md GS9): never "cannot cancel"', () => {
+    expect(refusalOn('gossip')).toMatchObject({
+      code: 'predictive_carrier_not_capable', message: 'Predictive is not available on this campaign\'s carrier.',
+    });
+    expect(template('gossip')).toBe('Predictive is not available on this carrier.');
+  });
+});
+
 describe('predictiveTemplateIssues (CT4)', () => {
   it('PD4 between the dialling and assignment sections when both are set', () => {
     expect(predictiveTemplateIssues({ dialling_mode: 'predictive', assignment_mode: 'strict' })).toHaveProperty('dialling_mode');

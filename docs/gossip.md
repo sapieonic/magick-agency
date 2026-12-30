@@ -16,7 +16,7 @@ entering trunks themselves (each trunk also needs a firewall change by a person)
 
 | # | Ruling |
 |---|---|
-| GS1 | **One account mode: the service's own.** `accounts: { service: true, tenant: false }`; a call's credential is always null (CR1). The "account" is this deployment's own GosSIP consumer: its base URL, token, callback secrets and public URL, from env. A consumer id is never shared between deployments or products. The account is optional in the sense of TW3: any part unset and `serviceAccountReady` is false, so nothing is offered, started or dialled. That is the off switch, and the default. |
+| GS1 | **One account mode: the service's own.** `accounts: { service: true, tenant: false }`; a call's credential is always null (CR1). The "account" is this deployment's own GosSIP consumer: its base URL, token, callback secrets and public URL, from env. A consumer id is never shared between deployments or products. The account is optional in the sense of TW3: any part unset and `serviceAccountReady` is false, so nothing is offered, started or dialled, and no campaign may be put on it (`campaignsNeedReadyServiceAccount`, this carrier alone). That is the off switch, and the default. |
 | GS2 | **A trunk is not an account; it is a property of a number.** Trunks are rows of `gossip_trunks`; `phone_numbers.gossip_trunk_id` says which trunk a number goes out on. A campaign or a soft phone call picks a caller ID as today, and the caller ID decides the trunk. A number is given its trunk when a super admin adds it, and can be moved to another trunk later; calls already up stay on the old one. |
 | GS3 | **Shared or reserved.** `gossip_trunks.tenant_id` null is a shared trunk; set, it is reserved for that tenant and never changes. A reserved trunk's numbers may be assigned to its tenant only, and a number assigned to anyone else cannot be moved onto it: both refused in the repository, under a lock, for every caller. |
 | GS4 | **The trunk is chosen again at the dial, from the database.** The adapter looks up, by our call id, the call's tenant and caller ID, an active `gossip` number, its assignment to that tenant, and an enabled trunk that is shared or that tenant's (numbers matched by digits, sent as `+` E.164). No row: `CarrierDialNotSentError('configuration')`, nothing sent. So a stale cache or a wrong assignment cannot put one tenant's call on another's trunk. |
@@ -72,10 +72,11 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
 | Descriptor / module | Value | Why |
 |---|---|---|
 | `cancelsRinging` | true | A hang-up cancels a ringing call. |
-| `predictive` (new, optional) | false | **GS9.** PD3 reads predictive from `cancelsRinging`. This adds an explicit opt-out, set by this carrier alone: predictive on it is unproved and out of scope. Every other carrier reads as before. |
+| `predictive` (new, optional) | false | **GS9.** PD3 reads predictive from `cancelsRinging`. This adds an explicit opt-out, set by this carrier alone: predictive on it is unproved and out of scope. A refusal says it is not available, never that the carrier cannot cancel. Every other carrier reads as before. |
 | `machineDetection` | false | It has none. |
 | `inbound` | false | Out of scope. |
 | `recording` (new, optional) | false | GS11. |
+| `campaignsNeedReadyServiceAccount` (new, optional) | true | GS1. |
 | `answeredHangup` | `rest` | `DELETE` of the call. |
 | `mediaUrlInDialRequest`, `streamTokenIn` | true, `query` | |
 | `wireFormat` | `alaw8` | A-law 8 kHz both ways; an A-law station leg passes through. |

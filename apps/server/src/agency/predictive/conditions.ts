@@ -54,7 +54,7 @@ import {
   type AgencyPredictiveRefusalCode,
 } from '@magick-agency/contracts/agency';
 import { isNoAgentActionKind, noAgentActionSpec } from '@magick-agency/domain/predictive/no-agent-action';
-import { carrierDetectsMachines, carrierNames, carrierSupportsPredictive } from '../../telephony/carrier-catalog.js';
+import { carrierDetectsMachines, carrierNames, carrierOptsOutOfPredictive, carrierSupportsPredictive } from '../../telephony/carrier-catalog.js';
 
 /** The fields the conditions read, as the campaign has them. */
 export interface PredictiveCampaignView {
@@ -188,7 +188,9 @@ export function predictiveConditionsRefusal(input: {
     if ((making || carrierChanges) && !carrierSupportsPredictive(after.telephony_provider)) {
       return {
         status: 409, code: 'predictive_carrier_not_capable',
-        message: 'Predictive needs a carrier that can cancel a call while it rings. This campaign\'s carrier cannot.',
+        message: carrierOptsOutOfPredictive(after.telephony_provider)
+          ? 'Predictive is not available on this campaign\'s carrier.'
+          : 'Predictive needs a carrier that can cancel a call while it rings. This campaign\'s carrier cannot.',
         details: { dialling_mode: after.dialling_mode, telephony_provider: after.telephony_provider },
       };
     }
@@ -243,7 +245,9 @@ export function predictiveTemplateIssues(body: Readonly<Record<string, unknown>>
       details['dialling_mode'] = 'Predictive needs a shared list: any free agent may take any customer. Set contact assignment to a shared list, or keep Power.';
     }
     if (numbersSet && !carrierSupportsPredictive(provider)) {
-      details['telephony_provider'] = 'Predictive needs a carrier that can cancel a call while it rings. This carrier cannot.';
+      details['telephony_provider'] = carrierOptsOutOfPredictive(provider)
+        ? 'Predictive is not available on this carrier.'
+        : 'Predictive needs a carrier that can cancel a call while it rings. This carrier cannot.';
     }
   }
   // Judged on the template's own carrier when it holds one (`numbers`); otherwise on every carrier

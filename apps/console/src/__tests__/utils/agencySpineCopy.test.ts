@@ -123,6 +123,15 @@ describe('recordingDisabledNote', () => {
     expect(recordingDisabledNote(campaign({ record_calls: true }))).toBeNull();
   });
 
+  it('says the carrier records nothing, whatever the campaign asks for (docs/gossip.md GS11)', () => {
+    const note = recordingDisabledNote(campaign({ record_calls: true }), false)!;
+    expect(note).toMatch(/^Calls on this campaign’s carrier are not recorded/);
+    expect(note).toMatch(/may still have a recording/);
+    // The campaign's own setting is the thing to change where it is off.
+    expect(recordingDisabledNote(campaign({ record_calls: false }), false)).toBe(recordingDisabledNote(campaign({ record_calls: false })));
+    expect(recordingDisabledNote(null, false)).toBeNull();
+  });
+
   it('claims nothing off a field that never arrived', () => {
     /*
       The module's standing rule. `record_calls` is optional because an older

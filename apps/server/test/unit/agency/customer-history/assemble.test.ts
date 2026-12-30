@@ -81,7 +81,7 @@ function attempt(id: string, createdIso: string, over: Partial<CustomerHistoryAt
     callback_at: null, promise_date: null, promise_amount: null,
     dialed_at: created, ended_at: new Date(created.getTime() + 60_000), talk_seconds: 50,
     dispositioned_by_user_id: null, dispositioned_at: null, redial_of_attempt_id: null, chain_attempt_id: id, redial_number: 0,
-    override_applied: [], override_note: null, record_calls: true, created_at: created, at: micro(createdIso), ...over,
+    override_applied: [], override_note: null, record_calls: true, telephony_provider: 'voicelink', created_at: created, at: micro(createdIso), ...over,
   };
 }
 
@@ -451,6 +451,17 @@ function summaryData(over: Partial<CustomerHistorySummaryData> = {}): CustomerHi
     ...over,
   };
 }
+
+describe('a campaign call with no media row, on a campaign that asks for recording', () => {
+  it('reads "expired", and "not recorded" on a carrier that records nothing (docs/gossip.md GS11)', () => {
+    const recordingOn = (telephony_provider: string | null) => {
+      const [entry] = buildTimeline(page({ attempts: [attempt(uid(1), '2026-10-06T10:00:00Z', { webrtc_call_id: 'purged', telephony_provider })] }));
+      return (entry as { recording: string }).recording;
+    };
+    expect(['voicelink', 'plivo', 'twilio', null].map(recordingOn)).toEqual(['expired', 'expired', 'expired', 'expired']);
+    expect(recordingOn('gossip')).toBe('not_recorded');
+  });
+});
 
 describe('inbound calls (CL39–CL42)', () => {
   const missedCall = (id: string, iso: string) => inboundCall(id, iso, {

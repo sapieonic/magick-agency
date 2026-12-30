@@ -59,6 +59,13 @@ export interface CarrierDescriptor {
    */
   readonly callerIdsFromInventoryOnly?: true;
   /**
+   * True: no campaign may be put on its service account while this server is not configured for it
+   * (docs/gossip.md GS1). Absent: such a campaign is saved, and refused when it is started, as on
+   * every other carrier with an optional service account. Read where a campaign's carrier is
+   * judged (`agency/campaign-carrier.ts`).
+   */
+  readonly campaignsNeedReadyServiceAccount?: true;
+  /**
    * Whether its recording URLs, on every account it supports, are unauthenticated. A fact
    * about the carrier only: it no longer changes playback, which streams every recording
    * through our proxy and never hands a viewer the URL (docs/security.md SEC80, SEC81; it once
@@ -151,6 +158,14 @@ export function carrierDetectsMachines(provider: string | null | undefined): boo
  */
 export function carrierSupportsPredictive(provider: string | null | undefined): boolean {
   return carrierCancelsRinging(provider) && findCarrier(provider)?.predictive !== false;
+}
+
+/**
+ * Whether predictive dialling is off on this carrier by its own opt-out (GS9), and not because a
+ * hang-up cannot stop it ringing: what a refusal must say instead of "cannot cancel".
+ */
+export function carrierOptsOutOfPredictive(provider: string | null | undefined): boolean {
+  return carrierCancelsRinging(provider) && findCarrier(provider)?.predictive === false;
 }
 
 /**

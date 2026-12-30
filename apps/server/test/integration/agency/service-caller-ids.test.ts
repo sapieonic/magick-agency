@@ -17,7 +17,7 @@ import { insertAgencyCampaign, insertAgencyContact } from './agency-factories.js
 const carriers = vi.hoisted(() => ({
   voicelink: { accounts: { service: true, tenant: true } },
   twilio: { accounts: { service: true, tenant: true } },
-  gossip: { callerIdsFromInventoryOnly: true as const, serviceAccountReady: () => true, accounts: { service: true, tenant: false } },
+  gossip: { callerIdsFromInventoryOnly: true as const, serviceAccountReady: () => true, campaignsNeedReadyServiceAccount: undefined, accounts: { service: true, tenant: false } },
 }));
 vi.mock('../../../src/telephony/carrier-catalog.js', async (importOriginal) =>
   (await import('../../helpers/carrier-catalog-double.js')).catalogDouble(await importOriginal(), carriers));
