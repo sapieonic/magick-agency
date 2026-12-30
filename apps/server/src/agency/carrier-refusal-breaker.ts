@@ -16,10 +16,8 @@ const log = createChildLogger({ component: 'agency-carrier-refusal-breaker' });
  * `carrier_refusing_calls` (`carrier-account-pause.ts`). Any placed call (the carrier answered
  * the create-call 2xx) resets the count.
  *
- * A campaign on a carrier whose trunks are set up one by one (`carrierTrunkFaultsPause`,
- * docs/gossip.md §5) is counted too, though on the service's account. Its trunk may refuse after a
- * 2xx, so there an end that is the trunk's fault counts, and only an answer or an end that a
- * working trunk brings resets.
+ * A campaign on a carrier whose trunks are set up one by one (`carrierTrunkFaultsPause`) is not
+ * counted here: `trunk-trouble-breaker.ts`.
  *
  * What counts ({@link countsTowardBreaker}): the carrier refusing a dial with a 4xx
  * (`telephony_init_failed` whose outcome is known and whose adapter error carries a 4xx

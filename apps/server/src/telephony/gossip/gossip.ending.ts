@@ -60,7 +60,7 @@ function numberIsDead(e: GossipEnding): boolean {
  * (GS15). They come as the answer to a dial or, when the trunk had sent `100 Trying`, as a
  * `hangup`: the same fact either way, and never the contact's.
  */
-const TRUNK_FAULTS: ReadonlyMap<string, GossipDialRefusalCause> = new Map([
+const TRUNK_FAULTS: ReadonlyMap<string, GossipDialRefusalCause> = new Map<string, GossipDialRefusalCause>([
   ['auth_rejected', 'trunk_login'],
   ['transport_error', 'trunk_unreachable'],
   ['not_sent', 'trunk_unreachable'],
@@ -94,10 +94,11 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
   const out = (status: CarrierTerminalOutcome['status'], outcome: string): CarrierTerminalOutcome =>
     ({ status, outcome, rawCause, sipCode });
 
-  // Our own edge went down under the call: the same fact as a restart of this server, which
-  // never spends the contact's allowance (`classifyAttemptOutcome`).
+  // Our own edge went down under the call. Before an answer, the same fact as a restart of this
+  // server, which never spends the contact's allowance (`classifyAttemptOutcome`). After one, a
+  // person had picked up: `edge_lost` is an abandoned call when no agent was on yet.
   if (e.reason === 'system_shutdown' || e.reason === 'edge_restart') {
-    return answered ? out('completed', 'service_shutdown') : { ...out('failed', 'service_shutdown'), fault: 'edge' };
+    return answered ? out('completed', 'edge_lost') : { ...out('failed', 'service_shutdown'), fault: 'edge' };
   }
   if (answered) {
     if (e.reason === 'max_duration') return out('completed', 'max_duration_reached');
@@ -115,7 +116,8 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
       return out('canceled', 'canceled');
     default: {
       const failed = out('failed', reason || 'telephony_error');
-      return TRUNK_FAULTS.has(reason) ? { ...failed, fault: 'trunk' } : failed;
+      const cause = TRUNK_FAULTS.get(reason);
+      return cause ? { ...failed, fault: cause === 'busy' ? 'busy' : 'trunk' } : failed;
     }
   }
 }

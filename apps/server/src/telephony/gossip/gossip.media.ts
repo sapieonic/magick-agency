@@ -4,6 +4,7 @@
 // signs the upgrade request.
 import { MemoryNonceStore, verifyRequest } from '@magick-comms/gossip-sdk';
 import type { CarrierLifecycle, CarrierMediaProtocol, CarrierModule, CarrierStartResult } from '../carrier-module.js';
+import { getCallerIdHolds, HOLD_DEFAULT_MS, HOLD_UNKNOWN_DIAL_MS } from '../caller-id-hold.js';
 import { carrierStreamUrl } from '../../core/bridge/carrier-urls.js';
 import { voicelinkMedia } from '../voicelink/voicelink.media.js';
 import { trackGossipDialRefusal } from '@magick-agency/observability/metrics/voice';
@@ -53,7 +54,11 @@ export const gossipLifecycle: CarrierLifecycle = {
   readEvent: readGossipEvent,
   // The adapter has classified it already, by the callback's own table.
   classifyEndedState: (state) => state.ended ?? null,
-  noteFault: (outcome, fault) => { if (fault === 'trunk') trackGossipDialRefusal(trunkFaultCause(outcome)); },
+  noteFault: (outcome, fault, callerId) => {
+    if (fault !== 'edge') trackGossipDialRefusal(trunkFaultCause(outcome));
+    if (fault === 'busy') void getCallerIdHolds().hold('gossip', callerId, HOLD_DEFAULT_MS);
+  },
+  noteUnknownDial: (callerId) => { void getCallerIdHolds().hold('gossip', callerId, HOLD_UNKNOWN_DIAL_MS); },
 };
 
 /**

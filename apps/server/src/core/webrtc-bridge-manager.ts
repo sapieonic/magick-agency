@@ -170,6 +170,7 @@ function webrtcEndedBy(opts: { status: WebRtcCallStatus; outcome?: string; error
       return 'user';
     case 'max_duration_reached':
     case 'service_shutdown':
+    case 'edge_lost':
     case 'system_rebooted':
     case 'stuck_active_call':
       return 'system';
@@ -377,12 +378,12 @@ interface CallSettlement {
 
 /**
  * The fault a carrier's verdict puts on the trunk or on our edge, as far as this call bears it out:
- * none once the call was answered, and none of the trunk's once it was reported ringing (the
- * person's phone rang, so the attempt was one). An edge that lost the call is at fault either way.
+ * none once the call was answered, and none of the trunk's, broken or full, once it was reported
+ * ringing (the person's phone rang, so the attempt was one). An edge that lost the call is at fault either way.
  */
 function faultOf(session: WebRtcBridgeSession, verdict: CarrierTerminalOutcome): { fault?: CarrierFault } {
   if (!verdict.fault || session.answeredAt !== null) return {};
-  return verdict.fault === 'trunk' && session.status === 'ringing' ? {} : { fault: verdict.fault };
+  return verdict.fault !== 'edge' && session.status === 'ringing' ? {} : { fault: verdict.fault };
 }
 
 /**
@@ -1171,6 +1172,7 @@ export class WebRtcBridgeManager {
         // The id the carrier's own unclear answer gave, if any: the leg is hung up by it. One that
         // is learned later, from a callback, is hung up then ({@link hangupStrayCarrierLeg}).
         const named = outcomeUnknown ? unknownDialCallId(err) : null;
+        if (outcomeUnknown) session.carrier?.lifecycle?.noteUnknownDial?.(session.callerId);
         if (named) session.providerCallId = named;
         log.error({ err, callId: record.id, outcomeUnknown, carrierCallId: named }, 'WebRTC outbound initiation failed');
         if (named && session.endHandled) await this.hangupProviderLeg(session);
@@ -3050,7 +3052,9 @@ export class WebRtcBridgeManager {
         const recordingUrl = this.recordingUrlFor(session, facts.recordingUrl, 'terminal');
         if (recordingUrl) session.recordingUrl = recordingUrl;
         const { fault } = faultOf(session, verdict);
-        if (fault) this.noteCarrierFault(provider, outcome, fault);
+        // A full trunk is told whether or not the phone rang: its number rests either way.
+        const told = verdict.fault === 'busy' && !answered ? verdict.fault : fault;
+        if (told) this.noteCarrierFault(session, outcome, told);
         await this.endCall(callId, {
           ...(fault ? { fault } : {}),
           status,
@@ -3091,8 +3095,8 @@ export class WebRtcBridgeManager {
   }
 
   /** Tell the carrier's module of a fault learned after the dial ({@link CarrierLifecycle.noteFault}). */
-  private noteCarrierFault(provider: string, outcome: string, fault: CarrierFault): void {
-    findCarrierModule(provider)?.lifecycle?.noteFault?.(outcome, fault);
+  private noteCarrierFault(session: WebRtcBridgeSession, outcome: string, fault: CarrierFault): void {
+    findCarrierModule(session.provider)?.lifecycle?.noteFault?.(outcome, fault, session.callerId);
   }
 
   /**
@@ -3118,7 +3122,7 @@ export class WebRtcBridgeManager {
         await this.endCall(callId, {
           ...unansweredSettlement(verdict),
           ...faultOf(session, verdict),
-          ...(session.answeredAt !== null ? { status: session.remoteEndStatus(), errorCode: undefined, errorMessage: undefined } : {}),
+          ...(session.answeredAt !== null ? { status: session.remoteEndStatus(), outcome: 'edge_lost', errorCode: undefined, errorMessage: undefined } : {}),
           hangupProvider: false,
         });
       } catch (err) {
@@ -3861,7 +3865,7 @@ export class WebRtcBridgeManager {
         ? 'No answer or terminal callback by the ring deadline; the carrier says the call ended — settling it'
         : 'No answer or terminal callback by the ring deadline — ending the call and its carrier leg',
     );
-    if (ended?.fault) this.noteCarrierFault(session.provider, ended.outcome, ended.fault);
+    if (ended?.fault) this.noteCarrierFault(session, ended.outcome, ended.fault);
     await this.endCall(callId, ended
       ? { ...ended, hangupProvider: false }
       : { status: 'no_answer', outcome: 'ring_deadline_passed', hangupProvider: true });

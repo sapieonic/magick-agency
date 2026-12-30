@@ -222,6 +222,13 @@ export class CarrierDialAbortedError extends Error {
 export type CarrierDialNotSentReason = 'configuration' | 'destination' | 'network';
 
 /**
+ * What such a dial says beyond its reason, on a carrier that says (docs/gossip.md §5):
+ *  - `trunk`: the trunk did not answer the call request;
+ *  - `number`: the trunk may not dial this one number, though others it may.
+ */
+export type CarrierDialNotSentAbout = 'trunk' | 'number';
+
+/**
  * The adapter refused the dial before sending anything to the carrier (`reason` says why):
  * an unplaced leg, never the carrier refusing the call, so the dial path tears it down with
  * no `ended` and does not charge the contact (`core/bridge/dial-refusals.ts`).
@@ -233,6 +240,7 @@ export class CarrierDialNotSentError extends Error {
     readonly reason: CarrierDialNotSentReason,
     /** What was wrong, for logs and the call row (never shown to a tenant as is). */
     detail: string,
+    readonly about?: CarrierDialNotSentAbout,
   ) {
     super(`${provider} dial not sent: ${detail}`);
     this.name = 'CarrierDialNotSentError';
@@ -296,6 +304,12 @@ export function carrierDialNotSentReason(err: unknown): CarrierDialNotSentReason
   const notSent = findInCauseChain(err, (link) => link['carrierDialNotSent'] === true);
   if (!notSent) return null;
   return notSent['reason'] === 'destination' || notSent['reason'] === 'network' ? notSent['reason'] : 'configuration';
+}
+
+/** What a {@link CarrierDialNotSentError} in `err`'s `cause` chain is about, when it says. */
+export function carrierDialNotSentAbout(err: unknown): CarrierDialNotSentAbout | undefined {
+  const about = findInCauseChain(err, (link) => link['carrierDialNotSent'] === true)?.['about'];
+  return about === 'trunk' || about === 'number' ? about : undefined;
 }
 
 /** The wait a {@link CarrierRateLimitedError} in `err`'s `cause` chain asks for, or null. */

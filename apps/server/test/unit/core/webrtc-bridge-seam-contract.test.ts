@@ -111,7 +111,7 @@ interface CoreLifecycleEvent {
   answered: boolean;
   answeredAt?: Date;
   talkTimeSeconds?: number;
-  fault?: 'trunk' | 'edge';
+  fault?: 'trunk' | 'busy' | 'edge';
 }
 interface CoreInboundCallParams {
   callId: string;

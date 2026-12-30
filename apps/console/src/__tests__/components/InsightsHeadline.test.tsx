@@ -224,7 +224,7 @@ describe('paused', () => {
 
   it('says the carrier refused several calls in a row (PL11): the carrier paused it, and support checks the account', () => {
     expect(CARRIER_PAUSE_COPY.carrier_refusing_calls.by).toBe('The carrier');
-    expect(CARRIER_PAUSE_COPY.carrier_refusing_calls.cause).toMatch(/refused several .* calls in a row/);
+    expect(CARRIER_PAUSE_COPY.carrier_refusing_calls.cause).toMatch(/refused or did not take several .* calls in a row/);
   });
 });
 

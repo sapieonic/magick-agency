@@ -230,7 +230,7 @@ describe('GossipAdapter: refused by the far side before it rang (GS12)', () => {
   it.each([
     ['rate_limited', 429, { call_status: 'busy', call_reason: null, q850: 17 }, 'busy', 'busy', undefined],
     ['rate_limited', 429, { call_status: 'no_answer', call_reason: null, q850: 19 }, 'no_answer', 'no_answer', undefined],
-    ['rate_limited', 429, { call_status: 'failed', call_reason: 'rate_limited', q850: null }, 'failed', 'rate_limited', 'trunk'],
+    ['rate_limited', 429, { call_status: 'failed', call_reason: 'rate_limited', q850: null }, 'failed', 'rate_limited', 'busy'],
     ['auth_rejected', 502, { call_status: 'failed', call_reason: 'auth_rejected', q850: null }, 'failed', 'auth_rejected', 'trunk'],
   ])('%s that says how the call ended (%s %j) settles it, whatever the code', async (code, http, details, status, outcome, fault) => {
     edge.fail(answer(http, code, { call_id: ID, ...details }));
@@ -250,17 +250,23 @@ describe('GossipAdapter: refusals counted by cause (GS15)', () => {
 
   it.each([
     ['auth_rejected', ['trunk_login']], ['transport_error', ['trunk_unreachable']], ['media_not_acceptable', ['trunk_refused']],
-    ['carrier_congestion', ['busy']], ['refused', ['trunk_refused']], ['invalid_number', []], ['declined', []],
-  ])('%s, as the answer to the dial', async (reason, causes) => {
-    edge.fail(answer(502, 'refused', { call_id: 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV', call_status: 'failed', call_reason: reason, q850: null }));
+    ['carrier_congestion', ['busy']], ['refused', ['trunk_refused']], ['invalid_number', []], ['declined', [], 'canceled'],
+  ])('%s, as the answer to the dial', async (reason, causes, status = 'failed') => {
+    edge.fail(answer(502, 'refused', { call_id: 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV', call_status: status, call_reason: reason, q850: null }));
     await adapter().initiateCall(dial());
     expect(refusal.mock.calls.flat()).toEqual(causes);
   });
 
   it('a trunk`s fault that comes by a hangup, but not the edge`s own', () => {
-    gossipCarrier.lifecycle!.noteFault!('auth_rejected', 'trunk');
-    gossipCarrier.lifecycle!.noteFault!('service_shutdown', 'edge');
+    const hold = vi.fn(async () => undefined);
+    setCallerIdHolds({ hold, withoutHeld: async (_p, ids) => [...ids] });
+    gossipCarrier.lifecycle!.noteFault!('auth_rejected', 'trunk', '+918035550100');
+    gossipCarrier.lifecycle!.noteFault!('service_shutdown', 'edge', '+918035550100');
     expect(refusal.mock.calls).toEqual([['trunk_login']]);
+    expect(hold).not.toHaveBeenCalled();
+    gossipCarrier.lifecycle!.noteFault!('carrier_congestion', 'busy', '+918035550100');
+    expect(refusal.mock.calls).toEqual([['trunk_login'], ['busy']]);
+    expect(hold.mock.calls).toEqual([['gossip', '+918035550100', 15_000]]);
   });
 });
 

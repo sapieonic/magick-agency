@@ -306,9 +306,18 @@ describe('a call that settles with no outcome (§5: the campaign path\'s retry r
   });
 
   it('the trunk`s or the edge`s fault: the our-fault ledger, whatever the campaign`s `failed` rule', () => {
-    const r = manualNoOutcomeSettlement({ ...base, outcome: 'failed', fault: true, policy: { failed: { delay_minutes: 0, max_attempts: 1 } } } as never);
+    const r = manualNoOutcomeSettlement({ ...base, outcome: 'failed', fault: 'trunk', policy: { failed: { delay_minutes: 0, max_attempts: 1 } } } as never);
     expect(r).toMatchObject({ kind: 'settle', charge: 'our_fault', decision: { contactState: 'pending' } });
     expect(r.kind === 'settle' && r.decision.nextAttemptAt!.getTime() - NOW.getTime()).toBe(5 * 60_000);
+  });
+
+  it('a full trunk: three times free, then an attempt under the `failed` rule, never retired by the ledger', () => {
+    const at = (our_fault_attempts: number, attempt_count = 0) => manualNoOutcomeSettlement({
+      ...base, outcome: 'failed', fault: 'busy', contact: { attempt_count, our_fault_attempts }, policy: { failed: { delay_minutes: 90, max_attempts: 2 } },
+    } as never);
+    for (const used of [0, 1, 2]) expect(at(used)).toMatchObject({ charge: 'our_fault', decision: { contactState: 'pending' } });
+    expect(at(3)).toMatchObject({ charge: 'attempt', decision: { contactState: 'pending' } });
+    expect(at(3, 1)).toMatchObject({ charge: 'attempt', decision: { contactState: 'exhausted' } });
   });
 
   it('a lapsed bridged call: the allowance, and connected is never retried by default', () => {

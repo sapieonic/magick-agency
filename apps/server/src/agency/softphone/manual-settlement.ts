@@ -23,6 +23,7 @@ import {
   agencyManualCallRepository,
 } from '../../db/repositories/agency.repository.js';
 import type { AgencyManualCallRecord } from '../../db/models/agency.model.js';
+import type { CarrierFault } from '../../telephony/carrier-module.js';
 import { DIAL_OUTCOME_UNKNOWN_ERROR_CODE } from '../../telephony/carrier-errors.js';
 import { carrierChargesUnknownDials } from '../../telephony/carrier-catalog.js';
 import { manualNoOutcomeSettlement, type ManualNoOutcomeSettlement } from './manual-disposition.js';
@@ -53,7 +54,7 @@ export interface NoOutcomeSettled {
 export async function noOutcomeSettlementFor(
   row: Pick<AgencyManualCallRecord, 'id' | 'contact_claimed' | 'contact_id' | 'campaign_id' | 'outcome' | 'dialed_at' | 'answered_at' | 'bridged_at'>,
   now: Date = new Date(),
-  opts: { dialOutcomeUnknown?: boolean; fault?: boolean } = {},
+  opts: { dialOutcomeUnknown?: boolean; fault?: CarrierFault | undefined } = {},
 ): Promise<ManualNoOutcomeSettlement | null> {
   if (!row.contact_claimed || !row.contact_id) return null;
   const dialOutcomeUnknown = opts.dialOutcomeUnknown
@@ -76,7 +77,7 @@ export async function noOutcomeSettlementFor(
     dialOutcomeUnknown,
     // The tag's carrier is the call's: a tagged soft-phone call dials as its campaign does.
     unknownDialSpendsAttempt: carrierChargesUnknownDials(tag?.telephony_provider),
-    fault: opts.fault ?? false,
+    fault: opts.fault,
   });
 }
 

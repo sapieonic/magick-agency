@@ -339,9 +339,12 @@ optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
 - `InitiateCallResult.settled`: the far side refused before it rang and the dial's own answer says
   how. `createBridgedCall` then returns with the call already over: its `ended` (`answered: false`)
   is emitted before the promise resolves, no hang-up is sent and no ring deadline armed.
-- `CarrierTerminalOutcome.fault` (`'trunk'` or `'edge'`): nobody was reached and it was not the contact's
+- `CarrierTerminalOutcome.fault` (`'trunk'`, `'busy'` for a full one, or `'edge'`): nobody was reached and it was not the contact's
   doing. The bridge puts it on the `ended` event of an unanswered call (a trunk's only while the phone
-  had not rung) and the settlement uses the our-fault ledger; `lifecycle.noteFault` counts it.
+  had not rung) and the settlement uses the our-fault ledger; `lifecycle.noteFault` counts it, and is
+  told the caller ID, which a full trunk's rests. `lifecycle.noteUnknownDial` is told the caller ID of a dial given up with no clear answer.
+- `CarrierDialNotSentError.about` (`'trunk'` or `'number'`): the trunk did not answer the call request, or may
+  not dial this one number.
 - `namedMeansPlaced`: a dial of unknown outcome whose call a callback or the stream already named is
   placed. Absent, such a dial is given up as before.
 - `WebRtcBridgeManager.endCallsLostByCarrier(provider)`: after the carrier restarted, reads the state of each

@@ -44,6 +44,7 @@ import type {
   AgencyManualCallOutcome,
 } from '@magick-agency/contracts/agency';
 import { WebRtcCallError } from '../../core/webrtc-bridge-manager.js';
+import type { CarrierFault } from '../../telephony/carrier-module.js';
 import { DIAL_OUTCOME_UNKNOWN_ERROR_CODE, isDialOutcomeUnknown } from '../../telephony/carrier-errors.js';
 import { classifyDialRefusal } from '../../core/bridge/dial-refusals.js';
 import type { WebRtcBridgeManager, WebRtcLifecycleEvent } from '../../core/webrtc-bridge-manager.js';
@@ -102,7 +103,7 @@ export function manualDialFailureFor(err: unknown): ManualDialFailure {
 }
 
 /** Bridge outcomes that are not a hang-up by either party: the call was ended FOR them. */
-const SYSTEM_ENDS = new Set(['service_shutdown', 'system_rebooted', 'stuck_active_call', 'max_duration_reached']);
+const SYSTEM_ENDS = new Set(['service_shutdown', 'edge_lost', 'system_rebooted', 'stuck_active_call', 'max_duration_reached']);
 
 /** Tries at settling a call that owes no outcome before leaving it to the lapse sweep. */
 const SETTLE_ATTEMPTS = 3;
@@ -525,7 +526,7 @@ export class ManualDialer {
         if (entry.placing) await this.sendFrame(ended);
         dialOutcomeUnknown = await entry.dialSettled;
       }
-      await this.closeWithoutOutcome(ended, { dialOutcomeUnknown, fault: ev.fault !== undefined });
+      await this.closeWithoutOutcome(ended, { dialOutcomeUnknown, fault: ev.fault });
     }
     log.info({ manualCallId: entry.id, outcome, bridged: before.bridged_at !== null, owesOutcome: ended?.bridged_at != null }, 'Soft-phone call ended');
     const fresh = await agencyManualCallRepository.findById(entry.id, scope);
@@ -544,7 +545,7 @@ export class ManualDialer {
    */
   private async closeWithoutOutcome(
     row: AgencyManualCallRecord,
-    opts: { dialOutcomeUnknown: boolean; fault?: boolean },
+    opts: { dialOutcomeUnknown: boolean; fault?: CarrierFault | undefined },
   ): Promise<void> {
     for (let attempt = 1; attempt <= SETTLE_ATTEMPTS; attempt++) {
       const client = await getPool().connect().catch((err: unknown) => {

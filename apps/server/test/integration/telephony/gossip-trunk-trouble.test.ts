@@ -27,14 +27,19 @@ const { env } = vi.hoisted(() => {
 
 import type { FakeEdge, Fault } from '@magick-comms/gossip-sdk/testing';
 import { newId } from '@magick-comms/gossip-sdk/testing';
+import { GossipClient } from '@magick-comms/gossip-sdk';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { AgencyReaper } from '../../../src/agency/reaper.js';
+import { config } from '../../../src/config/index.js';
+import { GOSSIP_DIAL_TIMEOUT_MS, setGossipClientForTests } from '../../../src/telephony/gossip/gossip-edge.js';
+import { SharedCallerIdHolds, setCallerIdHolds } from '../../../src/telephony/caller-id-hold.js';
 import { setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
 import { insertAgencyContact } from '../agency/agency-factories.js';
+import { getTestRedis } from '../../helpers/test-redis.js';
 import {
-  ACCOUNT, GOSSIP_E2E_ENV, TENANT, attemptOf, callRow, campaignRow, closeGossipDb, dialled, dials, gossipCampaign, hangups,
-  initGossipDb, joinAgent, joinSoftphone, startGossipRig, waitFor, type GossipDial, type GossipRig, type Station,
+  ACCOUNT, GOSSIP_E2E_ENV, NUMBER, TENANT, TRUNK, attemptOf, callRow, campaignRow, closeGossipDb, dialled, dials, gossipCampaign, hangups,
+  initGossipDb, insertNumber, joinAgent, joinSoftphone, startGossipRig, waitFor, type GossipDial, type GossipRig, type Station,
 } from './gossip-rig.js';
 
 let rig: GossipRig;
@@ -266,3 +271,288 @@ describe('the server dies with a dial in flight', () => {
   }, 60_000);
 });
 
+/** A refusal of the far side as the answer to a dial, with the call's own ending (GS12). */
+const ending = (over: { code?: string; status?: string; reason: string | null; q850?: number; retryAfterS?: number }): Partial<Fault> => ({
+  status: over.code === 'rate_limited' ? 429 : 502, code: (over.code ?? 'refused') as never,
+  ...(over.retryAfterS ? { retryAfterS: over.retryAfterS } : {}),
+  details: { call_id: newId('call'), call_status: over.status ?? 'failed', call_reason: over.reason, q850: over.q850 ?? null },
+});
+const LOGIN = ending({ code: 'auth_rejected', reason: 'auth_rejected' });
+const REFUSED = ending({ reason: 'refused' });
+const DEAD_ROUTE = ending({ reason: 'invalid_number', q850: 28 });
+const BUSY = ending({ status: 'busy', reason: null, q850: 17 });
+const DECLINED = ending({ status: 'canceled', reason: 'declined', q850: 21 });
+
+/** The dials' answers in order, `times` each; a dial past them is taken and left ringing. */
+const answersInOrder = (edge: FakeEdge, ...list: Array<[Partial<Fault>, number]>): void => {
+  for (const [over, times] of list) edge.fail({ ...DIAL, kind: 'answer', times, ...over });
+};
+const seat = async (campaignId: string, n: number): Promise<void> => { for (let i = 0; i < n; i++) await join(campaignId); };
+const paused = (campaignId: string, ms = 30_000) => waitFor('the campaign paused', async () => {
+  const c = await campaignRow(campaignId);
+  return c.status === 'paused' ? c : null;
+}, ms);
+const dialCount = (n: number, ms = 20_000) => waitFor(`${n} dials`, () => dials(rig.edge).length >= n, ms);
+/** The waits of the contact and of the numbers over, as if the time had passed. */
+async function dueNow(contactId: string, over: { ourFault?: number } = {}): Promise<void> {
+  setCallerIdHolds(new SharedCallerIdHolds(getTestRedis()));
+  const held = await getTestRedis().keys('*caller_id_hold:*');
+  if (held.length > 0) await getTestRedis().del(...held);
+  await getTestPool().query(
+    `UPDATE agency_contacts SET next_attempt_at = now(), our_fault_attempts = COALESCE($2, our_fault_attempts) WHERE id = $1`,
+    [contactId, over.ourFault ?? null]);
+}
+/** How long the campaign's number is still held, in ms (negative: it is not). */
+const heldFor = (): Promise<number> => getTestRedis().pttl(`caller_id_hold:gossip:${NUMBER.slice(1)}`);
+/** The calls dialled: the client may post one dial again under the same key. */
+const callsDialled = (): number => new Set(dials(rig.edge).map((d) => d.client_ref)).size;
+/** `n` numbers on the trunk, so that one at rest does not stop the dialling. */
+async function numbers(n: number): Promise<string[]> {
+  const more = Array.from({ length: n - 1 }, (_, i) => `+9180355502${String(i).padStart(2, '0')}`);
+  for (const phone of more) await insertNumber(phone, TRUNK);
+  return [NUMBER, ...more];
+}
+/** End every dial the edge takes from here as `over` says, until the rig stops. */
+function endEachDial(over: Parameters<FakeEdge['end']>[1]): void {
+  void (async () => {
+    for (let n = 0; ; n++) await rig.edge.end((await dialled(rig, n)).edgeCallId, over);
+  })().catch(() => undefined);
+}
+const contactsOf = async (campaignId: string) => (await getTestPool().query<{ attempt_count: number; our_fault_attempts: number }>(
+  'SELECT attempt_count, our_fault_attempts FROM agency_contacts WHERE campaign_id = $1', [campaignId])).rows;
+
+describe('what pauses the campaign: five people in a row the trunk, the edge or we could not dial', () => {
+  it.each([
+    ['an edge that never answers', () => { rig.edge.fail({ ...DIAL, kind: 'hang', times: Infinity }); }],
+    ['a proxy that answers 502 for it', () => {
+      const { gossip } = config.telephony;
+      const fetch: typeof rig.edge.fetch = async (url, init) => (init?.method === 'POST' && /\/v1\/calls$/.test(String(url))
+        ? new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } })
+        : rig.edge.fetch(url, init));
+      setGossipClientForTests(new GossipClient({ baseUrl: gossip.baseUrl, token: gossip.token, dialTimeoutMs: GOSSIP_DIAL_TIMEOUT_MS, fetch }), gossip);
+    }],
+  ] as Array<[string, () => void]>)('%s: the first dials are the only ones, and the campaign is paused', async (_what, breakIt) => {
+    breakIt();
+    const { campaignId } = await campaign(40, { caller_ids: await numbers(8) });
+    await seat(campaignId, 6);
+    expect((await paused(campaignId, 80_000)).pause_reason).toBe('carrier_refusing_calls');
+    await quiet(2_000);
+    expect(callsDialled()).toBeLessThanOrEqual(10);
+    // Of 40 people, only those a call may have reached are charged.
+    const charged = (await contactsOf(campaignId)).filter((c) => c.attempt_count > 0).length;
+    expect(charged).toBeGreaterThanOrEqual(5);
+    expect(charged).toBeLessThanOrEqual(10);
+  }, 100_000);
+
+  it.each([['transport_error'], ['media_not_acceptable']])('%s by a hangup callback', async (reason) => {
+    const { campaignId } = await campaign(12);
+    await join(campaignId);
+    endEachDial({ status: 'failed', reason: reason as never, ended_by: 'system' });
+    await paused(campaignId);
+    expect(dials(rig.edge)).toHaveLength(5);
+  }, 60_000);
+
+  it('the call request that the trunk did not answer', async () => {
+    refuse(rig.edge, { status: 504, code: 'not_sent' as never, details: { call_id: newId('call') } });
+    const { campaignId } = await campaign(12, { caller_ids: await numbers(8) });
+    await join(campaignId);
+    await paused(campaignId);
+    expect(callsDialled()).toBe(5);
+  }, 60_000);
+
+  it('the same person again and again is one: nothing is paused', async () => {
+    refuse(rig.edge, LOGIN);
+    const { campaignId, contactId } = await campaign(1);
+    await join(campaignId);
+    for (let n = 1; n <= 7; n++) {
+      await dialCount(n);
+      await waitFor('the contact back', async () => (await contactRow(contactId)).state === 'pending');
+      if (n < 7) await dueNow(contactId, { ourFault: 0 });
+    }
+    await quiet(500);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 60_000);
+
+  it.each([
+    ['refused', REFUSED], ['a number it has no route for', DEAD_ROUTE],
+  ])('%s does not break the row, and does not count in it', async (_what, between) => {
+    answersInOrder(rig.edge, [LOGIN, 4], [between, 2], [LOGIN, 1]);
+    const { campaignId } = await campaign(12);
+    await join(campaignId);
+    await dialCount(6);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+    await paused(campaignId);
+    expect(dials(rig.edge)).toHaveLength(7);
+  }, 60_000);
+
+  it.each([
+    ['a busy phone', BUSY], ['a person who declined', DECLINED],
+  ])('%s breaks the row: the trunk works', async (_what, between) => {
+    answersInOrder(rig.edge, [LOGIN, 4], [between, 1], [LOGIN, 4]);
+    const { campaignId } = await campaign(14);
+    await join(campaignId);
+    await dialCount(10);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 60_000);
+});
+
+describe('a trunk that refuses everybody', () => {
+  it.each([
+    ['403', REFUSED], ['484', DEAD_ROUTE],
+  ])('%s to every dial: ten people are charged, and the campaign is paused', async (_code, answer) => {
+    refuse(rig.edge, answer);
+    const { campaignId } = await campaign(30);
+    await join(campaignId);
+    expect((await paused(campaignId)).pause_reason).toBe('carrier_refusing_calls');
+    await quiet(1_000);
+    expect(dials(rig.edge)).toHaveLength(10);
+    expect((await contactsOf(campaignId)).filter((c) => c.attempt_count === 1)).toHaveLength(10);
+  }, 60_000);
+
+  it('a working end among them starts the ten again', async () => {
+    answersInOrder(rig.edge, [REFUSED, 9], [BUSY, 1], [REFUSED, 9]);
+    const { campaignId } = await campaign(30);
+    await join(campaignId);
+    await dialCount(20, 40_000);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 90_000);
+});
+
+describe('a full trunk is waited for, never paused for', () => {
+  it('told by a hangup after the trunk was trying: the number rests, and nobody else is dialled', async () => {
+    const { campaignId, contactId } = await campaign(12);
+    await join(campaignId);
+    endEachDial({ status: 'failed', reason: 'carrier_congestion', sip_status: 503, ended_by: 'remote' });
+    expect(await settled(contactId)).toMatchObject({ state: 'pending', attempt_count: 0, our_fault_attempts: 1 });
+    expect(await heldFor()).toBeGreaterThan(5_000);
+    await quiet(5_000);
+    expect(dials(rig.edge)).toHaveLength(1);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 60_000);
+
+  it.each([
+    ['503 with no wait', ending({ reason: 'carrier_congestion' })],
+    ['503 with a wait', ending({ code: 'rate_limited', reason: 'carrier_congestion', retryAfterS: 30 })],
+  ])('told as the answer to six dials at once, %s: six dials, no pause', async (_what, answer) => {
+    refuse(rig.edge, answer);
+    const { campaignId } = await campaign(20);
+    await seat(campaignId, 6);
+    await dialCount(1);
+    await quiet(5_000);
+    expect(dials(rig.edge).length).toBeLessThanOrEqual(6);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+    expect((await contactsOf(campaignId)).every((c) => c.attempt_count === 0)).toBe(true);
+  }, 60_000);
+
+  it('three such ends cost the person nothing; the fourth is an attempt under the `failed` rule, and does not retire them', async () => {
+    refuse(rig.edge, ending({ reason: 'carrier_congestion' }));
+    const { campaignId, contactId } = await campaign(1, { retry_policy: JSON.stringify({ failed: { max_attempts: 2, delay_minutes: 90 } }) });
+    await join(campaignId);
+    for (let n = 1; n <= 3; n++) {
+      await dialCount(n);
+      const c = await waitFor('the contact back', async () => {
+        const row = await contactRow(contactId);
+        return row.our_fault_attempts === n && row.state !== 'in_flight' ? row : null;
+      });
+      expect(c).toMatchObject({ state: 'pending', attempt_count: 0 });
+      await dueNow(contactId);
+    }
+    await dialCount(4);
+    const c = await waitFor('the contact charged', async () => {
+      const row = await contactRow(contactId);
+      return row.attempt_count > 0 && row.state !== 'in_flight' ? row : null;
+    });
+    expect(c).toMatchObject({ state: 'pending', attempt_count: 1, our_fault_attempts: 3 });
+    expect(c.wait_s).toBeGreaterThan(85 * 60);
+    await dueNow(contactId);
+    await waitFor('the rule`s last attempt', async () => (await contactRow(contactId)).state === 'exhausted');
+    expect(dials(rig.edge)).toHaveLength(5);
+  }, 60_000);
+
+  it('told after the phone rang: an attempt, and the number rests all the same', async () => {
+    const { campaignId, contactId } = await campaign();
+    await join(campaignId);
+    const { edgeCallId, callId } = await dialled(rig);
+    rig.bridge.getSession(callId)!.status = 'ringing';
+    await rig.edge.end(edgeCallId, { status: 'failed', reason: 'carrier_congestion', sip_status: 503, ended_by: 'remote' });
+    expect(await settled(contactId)).toMatchObject({ attempt_count: 1, our_fault_attempts: 0 });
+    expect(await heldFor()).toBeGreaterThan(5_000);
+  }, 60_000);
+});
+
+describe('no clear answer rests the number', () => {
+  it('for a minute, with the person charged', async () => {
+    rig.edge.fail({ ...DIAL, kind: 'lose_response', times: Infinity });
+    const { campaignId, contactId } = await campaign(6);
+    await join(campaignId);
+    expect(await settled(contactId)).toMatchObject({ state: 'pending', attempt_count: 1 });
+    expect(await heldFor()).toBeGreaterThan(50_000);
+    expect(await heldFor()).toBeLessThanOrEqual(60_000);
+    await quiet(3_000);
+    expect(callsDialled()).toBe(1);
+  }, 60_000);
+
+  it('not when a callback had named the call: it is placed', async () => {
+    rig.edge.fail({ ...DIAL, kind: 'lose_response', times: Infinity });
+    const { campaignId } = await campaign();
+    await join(campaignId);
+    await waitFor('the call at the edge', () => rig.edge.callIds.length === 1);
+    const { client_ref: callId } = dials(rig.edge)[0] as GossipDial;
+    await rig.edge.answer(rig.edge.callIds[0]!);
+    await waitFor('the call kept', () => rig.bridge.getSession(callId)?.providerCallId === rig.edge.callIds[0], 20_000);
+    expect(await heldFor()).toBeLessThan(0);
+  }, 60_000);
+});
+
+describe('a number the trunk may not dial', () => {
+  it.each([
+    ['number_not_dialable_on_trunk', { status: 400, code: 'invalid_request' as never, details: { field: 'to', problem: 'number_not_dialable_on_trunk' } }],
+    ['destination_not_allowed', { status: 403, code: 'destination_not_allowed' as never }],
+  ])('%s: three tries, then stopped, and one such person pauses nothing', async (_what, answer) => {
+    refuse(rig.edge, answer);
+    const { campaignId, contactId } = await campaign(1);
+    await join(campaignId);
+    for (let n = 1; n <= 3; n++) {
+      await dialCount(n);
+      const c = await waitFor('the contact settled', async () => {
+        const row = await contactRow(contactId);
+        return row.our_fault_attempts === n && row.state !== 'in_flight' ? row : null;
+      });
+      expect(c).toMatchObject({ state: n < 3 ? 'pending' : 'exhausted', attempt_count: 0 });
+      if (n < 3) {
+        expect(c.wait_s).toBeGreaterThan(200);
+        await dueNow(contactId);
+      }
+    }
+    await quiet(1_000);
+    expect(dials(rig.edge)).toHaveLength(3);
+    expect(await campaignRow(campaignId)).toMatchObject({ pause_reason: null });
+  }, 60_000);
+
+  it('five people it may not dial: paused, and the fifth is on the ledger too', async () => {
+    refuse(rig.edge, { status: 403, code: 'destination_not_allowed' as never });
+    const { campaignId } = await campaign(12);
+    await join(campaignId);
+    await paused(campaignId);
+    await quiet(500);
+    expect(dials(rig.edge)).toHaveLength(5);
+    expect((await contactsOf(campaignId)).filter((c) => c.our_fault_attempts === 1)).toHaveLength(5);
+  }, 60_000);
+});
+
+describe('the edge loses a call somebody answered', () => {
+  it('before the media came up: an abandoned call, charged, and not dialled again at once', async () => {
+    const { campaignId, contactId } = await campaign();
+    await join(campaignId);
+    const { edgeCallId, callId } = await dialled(rig);
+    await rig.edge.answer(edgeCallId);
+    await waitFor('the answer', () => rig.bridge.getSession(callId)?.answeredAt != null);
+    rig.edge.restart();
+    expect(await rig.edge.sendEdgeStarted()).toBe(200);
+    const c = await settled(contactId);
+    expect(c).toMatchObject({ state: 'pending', attempt_count: 1, our_fault_attempts: 0, last_outcome: 'abandoned' });
+    expect(c.wait_s).toBeGreaterThan(4 * 60);
+    await quiet(4_000);
+    expect(dials(rig.edge)).toHaveLength(1);
+  }, 60_000);
+});
