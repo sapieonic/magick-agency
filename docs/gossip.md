@@ -163,9 +163,7 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 
 ## 8. Packaging, configuration and proof
 
-- The SDK is not on npm yet. It is packed from its source and kept in `apps/server/vendor/`, with a
-  `file:` dependency; moving to npm later changes that one line. The server image copies the folder before
-  installing.
+- The SDK is an npm package, pinned to an exact version.
 - Env (`docs/operations.md` once built): `GOSSIP_BASE_URL`, `GOSSIP_CONSUMER`, `GOSSIP_TOKEN`,
   `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL`. All or none: a part of them is refused at boot.
 - The migration adds the provider row, `gossip_trunks` and `phone_numbers.gossip_trunk_id`. While the

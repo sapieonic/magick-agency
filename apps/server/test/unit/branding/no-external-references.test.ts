@@ -29,10 +29,10 @@ const AS_WRITTEN = (line: string): string => line;
 /**
  * The GosSIP SDK (docs/gossip.md §8, §9): the carrier's dependency, so the server's code, its
  * manifest and the lockfile must name it. PROVISIONAL until Manas rules on naming it (B17): so
- * only there, only this package (and its `/testing`) and its packed file, and nowhere in the docs.
+ * only there, only this package (and its `/testing`), and nowhere in the docs.
  */
 const GOSSIP_SDK_FILES = /^(?:pnpm-lock\.yaml|apps\/server\/package\.json|apps\/server\/(?:src|test|scripts)\/.+)$/;
-const GOSSIP_SDK_FORMS = /@magick-comms\/gossip-sdk(?:\/testing)?(?![\w/-])|\bmagick-comms-gossip-sdk-\d+\.\d+\.\d+\.tgz(?![\w/-])/g;
+const GOSSIP_SDK_FORMS = /@magick-comms\/gossip-sdk(?:\/testing)?(?![\w/-])/g;
 const maskGossipSdk = (line: string, file: string): string =>
   (GOSSIP_SDK_FILES.test(file.split(sep).join('/')) ? line.replace(GOSSIP_SDK_FORMS, '') : line);
 
@@ -287,7 +287,7 @@ describe('the repository is self-contained', () => {
     const refused = (line: string, file: string) => scope.test(seen!(line, file));
     const PKG = '@magick-comms/gossip-sdk';
     for (const file of ['apps/server/src/telephony/gossip/x.ts', 'apps/server/test/unit/x.test.ts', 'apps/server/package.json', 'pnpm-lock.yaml']) {
-      for (const line of [`from '${PKG}'`, `from '${PKG}/testing'`, `"${PKG}": "file:vendor/magick-comms-gossip-sdk-0.1.0.tgz"`]) {
+      for (const line of [`from '${PKG}'`, `from '${PKG}/testing'`, `"${PKG}": "0.1.0"`]) {
         expect(refused(line, file), `${file}: ${line}`).toBe(false);
       }
       for (const line of [`${PKG}-internal`, `${PKG}/dist/index.js`, '@magick-comms/gossip', 'magick-comms-gossip-sdk']) {
