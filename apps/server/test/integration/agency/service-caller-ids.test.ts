@@ -17,6 +17,7 @@ import { insertAgencyCampaign, insertAgencyContact } from './agency-factories.js
 const carriers = vi.hoisted(() => ({
   voicelink: { accounts: { service: true, tenant: true } },
   twilio: { accounts: { service: true, tenant: true } },
+  gossip: { callerIdsFromInventoryOnly: true as const, serviceAccountReady: () => true, accounts: { service: true, tenant: false } },
 }));
 vi.mock('../../../src/telephony/carrier-catalog.js', async (importOriginal) =>
   (await import('../../helpers/carrier-catalog-double.js')).catalogDouble(await importOriginal(), carriers));
@@ -295,6 +296,34 @@ describe('the inventory is the service account of the campaign’s own carrier (
     const row = await stored('twilio', [SHARED, THEIRS]);
     expect(await dialableCallerIds(row)).toEqual([SHARED]);
     expect((await create([THEIRS], 'twilio')).body).toContain(`${THEIRS} (dedicated to other accounts)`);
+  });
+});
+
+describe('on a carrier that dials only from our inventory (docs/gossip.md GS5)', () => {
+  const GOSSIP_NUMBER = '+919000000021';
+  beforeEach(async () => {
+    const { rows: [p] } = await (await db()).query<{ id: string }>(
+      `INSERT INTO telephony_providers (name, display_name, status) VALUES ('gossip', 'GosSIP', 'active') RETURNING id`);
+    await number(GOSSIP_NUMBER, p!.id);
+    invalidateDialableCallerIds();
+  });
+
+  it('refuses a number that is not one of them at the write with the check off, and takes one that is', async () => {
+    for (const other of [STRANGER, SHARED]) {
+      const res = await create([GOSSIP_NUMBER, other], 'gossip');
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.body).toContain(other);
+    }
+    expect((await create([GOSSIP_NUMBER], 'gossip')).statusCode).toBe(201);
+  });
+
+  it('never dials one a campaign already holds', async () => {
+    const campaign = await insertAgencyCampaign({ tenant_id: TENANT, account_id: ACCOUNT, telephony_provider: 'gossip', caller_ids: [GOSSIP_NUMBER, STRANGER] });
+    expect(await dialableCallerIds(campaign as never)).toEqual([GOSSIP_NUMBER]);
+    expect(await callerIdStanding(campaign as never)).toEqual([
+      { phone_number: GOSSIP_NUMBER, dialable: true },
+      { phone_number: STRANGER, dialable: false, reason: 'not_in_inventory' },
+    ]);
   });
 });
 

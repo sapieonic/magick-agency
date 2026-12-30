@@ -258,6 +258,15 @@ describe('Agent screen', () => {
     expect(screen.getByTestId('record-row').textContent).toContain('Call recording is turned off for this account');
   });
 
+  it('says calls on this carrier are not recorded, so get no summary, and still lets both be set (GS11)', () => {
+    const seen = renderStep({ recording: { carrierRecords: false }, recordingState: { record: true, profileId: 'prof-collections' } });
+    expect(screen.getByTestId('record-row').textContent).toContain('Calls on this campaign’s carrier are not recorded, even with this on.');
+    expect(screen.getByTestId('record-row').textContent).not.toContain('are both on the recording');
+    expect(screen.getByTestId('summary-row').textContent).toContain('Calls on this campaign’s carrier are not recorded, so no summary is written for them.');
+    fireEvent.click(within(screen.getByTestId('record-row')).getByRole('switch'));
+    expect(seen.recording.record).toBe(false);
+  });
+
   it('still lets a campaign that records switch it off when the account lost recording', () => {
     const seen = renderStep({ recording: { recordingEnabled: false }, recordingState: { record: true, profileId: NO_ANALYSIS_PROFILE } });
     const sw = screen.getByRole('switch', { name: 'Record calls' }) as HTMLButtonElement;

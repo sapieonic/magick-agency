@@ -170,6 +170,12 @@ describe('with the flag on', () => {
     expect(screen.getByText('This campaign’s carrier account cannot stop a call while it rings. Choose another carrier account on Name & number.')).toBeTruthy();
   });
 
+  it('says calls are not recorded on a carrier that records none (GS11), and nothing of it on another', async () => {
+    mocks.carriers = [{ ...OWN_A, supports_recording: false }];
+    await openAgents();
+    expect(screen.getByTestId('record-row').textContent).toContain('Calls on this campaign’s carrier are not recorded');
+  });
+
   it('says a predictive save on such a carrier will be refused, never that it dials 1:1 (the carrier is chosen here)', async () => {
     await openAgents();
     fireEvent.click(radio('Predictive'));

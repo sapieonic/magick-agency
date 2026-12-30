@@ -2419,8 +2419,9 @@ export class WebRtcBridgeManager {
     if (!upgrade) return 'unsigned';
     const signature = await upgrade.verify({ callId, query: req.query, headers: req.headers }, config.telephony);
     if (!signature.ok) return { refuse: signature.httpStatus, reason: signature.reason };
-    if (!await this.verifyWsToken(callId, req.token, 'provider')) return { refuse: 401, reason: 'bad_token' };
-    // Read again after the awaits above, in the tick the upgrade is answered in.
+    // The session is held here, so its token was minted here: read from memory, not from Redis.
+    if (!this.tokens.mintedHere(callId, req.token, 'provider')) return { refuse: 401, reason: 'bad_token' };
+    // Read again after the await above, in the tick the upgrade is answered in.
     if (this.sessions.get(callId) !== session || session.isTearingDown) return { refuse: 404, reason: 'call_ending' };
     return 'verified';
   }

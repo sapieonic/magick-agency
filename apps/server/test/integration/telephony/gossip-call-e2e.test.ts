@@ -92,7 +92,7 @@ async function audioBothWays(media: EdgeMedia): Promise<void> {
   await waitFor('the agent heard', () => media.heard().length - heard >= 20);
   expect(media.heard().slice(heard).filter(Boolean).length).toBeGreaterThan(10);
 }
-const callIdOf = (media: EdgeMedia): string => /webrtc-call\/([0-9a-f-]{36})\//.exec((media as unknown as { streamUrl: string }).streamUrl)![1]!;
+const callIdOf = (media: EdgeMedia): string => /webrtc-call\/([0-9a-f-]{36})\//.exec(media.streamUrl)![1]!;
 
 const terminal = (callId: string) => waitFor(`call ${callId} terminal`, async () => {
   const row = await callRow(callId);

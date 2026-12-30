@@ -210,12 +210,20 @@ export class EdgeMedia {
   readonly streamId = `str_${newId('call').slice(5)}`;
   private sent = 0;
 
-  constructor(private readonly origin: string, private readonly streamUrl: string, private readonly edgeCallId: string) {}
+  constructor(
+    private readonly origin: string,
+    readonly streamUrl: string,
+    private readonly edgeCallId: string,
+    /** Who signs; the config's account when left out. */
+    private readonly signer: { consumer: string; secrets: readonly string[] } = {
+      consumer: config.telephony.gossip.consumer, secrets: config.telephony.gossip.callbackSecrets,
+    },
+  ) {}
 
   /** A signed upgrade for the call's stream URL. */
   sign(over: Partial<Parameters<typeof signRequest>[0]> = {}): Record<string, string> {
     return signRequest({
-      method: 'GET', url: this.streamUrl, consumer: config.telephony.gossip.consumer, secrets: config.telephony.gossip.callbackSecrets, ...over,
+      method: 'GET', url: this.streamUrl, ...this.signer, ...over,
     }).headers;
   }
 
