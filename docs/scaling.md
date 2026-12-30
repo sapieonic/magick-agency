@@ -435,7 +435,8 @@ docs/gossip.md §6) are verified in P, over the raw body, and claimed there by e
 token. A `hangup` on `/events` has no `w`: P finds the worker in its call leases, else runs it itself.
 Its media upgrade is signed, so P hands it over unread and W*k* verifies it before answering it. A
 dial in W*k* that finds its trunk missing at the edge, or the edge restarted, sends `gossip.request_sync`: the
-trunk sync runs in P only.
+trunk sync runs in P only. The edge's own `edge-started` comes to P, which sends every worker
+`gossip.edge_restarted`, so each ends the calls the edge lost.
 
 ### 3.3 Answered, bridged, ended: back to pacing and the stats
 
@@ -573,6 +574,7 @@ runs. The worker trusts a command only from its parent channel.
 | `pacing.invalidate` | event | a `PacingInvalidationEvent` |
 | `cache.invalidate` | event | `{cache, key}`: an in-process cache entry on the primary that the worker's write made stale (`cache/cache-invalidation.ts`; today `agency-campaign-stats`, a force-available's campaign), delivered to the primary's listeners and never sent back |
 | `gossip.request_sync` | event | `{reason}`: a worker's dial learnt that the SIP edge lacks our trunks (docs/gossip.md GS8); the primary's trunk sync looks again |
+| `gossip.edge_restarted` | event | `{}`, P → every W: the SIP edge restarted; the worker ends its calls the edge no longer knows (docs/gossip.md §5) |
 | `voice.wake_self_heal` | event | `{}` (the guard host's `wakeSelfHeal` in shard mode) |
 | `analysis.wake` | event | `{}` |
 | `listen.revoke` | event | `{tenantId, userId, reason: 'superseded', listenIds}`: a listen admitted here supersedes the supervisor's listens other replicas hold (their open rows past `maxPerUser`, only those older than its own row, so two listens admitted at once in two workers end one, not both: LS16 p); P relays it to the other workers |

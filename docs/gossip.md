@@ -108,20 +108,44 @@ new attempt is a new call row, so it always has a new key.
 | Answer | Becomes | Effect |
 |---|---|---|
 | Accepted | the call id | goes on |
-| Refused by the trunk before ringing, with the call's own ending (busy, invalid number, ...) | **GS12** a settled result with that ending and the call id | No callback follows. The bridge ends the call at once with the hangup callback's table, sends no hang-up and arms no ring deadline |
-| Edge full, trunk channels or rate reached, draining | `CarrierRateLimitedError` | back-pressure; the contact is not charged |
-| Trunk down or missing; edge unreachable before sending; the edge says the INVITE was not sent | `CarrierDialNotSentError('network')` | not charged; a missing trunk asks for a sync |
+| Refused by the trunk before ringing, with the call's own ending (busy, invalid number, a fault of the trunk's own, ...), whatever the error's code | **GS12** a settled result with that ending and the call id | No callback follows. The bridge ends the call at once with the hangup callback's table, sends no hang-up and arms no ring deadline |
+| Edge full, trunk channels or rate reached, draining | `CarrierRateLimitedError` with the wait | back-pressure: the contact is not charged and is not due for that wait, 60 s at least; the caller ID is held (below) |
+| Trunk down or missing; edge unreachable before sending; the edge says the INVITE was not sent | `CarrierDialNotSentError('network')` | not charged, due again in 60 s at least; the caller ID is held; a missing trunk asks for a sync |
 | Trunk policy: destination, caller ID or stream URL not allowed, number not dialable on this trunk | `CarrierDialNotSentError('configuration')` | not charged. Never `destination`, which would retire a good contact for a narrow trunk |
 | The number itself is malformed | `CarrierDialNotSentError('destination')` | as on every carrier |
-| Our token refused, or the trunk's login refused | `CarrierDialNotSentError('configuration')` | **not** `CarrierAuthRejectedError`: that pauses campaigns with a message about the tenant's own account, and here it is ours to fix |
-| No clear answer (`unknown`) | `CarrierDialOutcomeUnknownError` | a person may have been called: never dialled again for that attempt; the existing rule (agent freed, media refused, late events hung up, 15 minutes before a new attempt) applies, and the call is hung up if its id is known |
+| Our token refused, or too many dials with a wrong one (a 429 that is no back-pressure); the trunk's login refused, with no call named | `CarrierDialNotSentError('configuration')` | **not** `CarrierAuthRejectedError`: that pauses campaigns with a message about the tenant's own account, and here it is ours to fix |
+| No clear answer (`unknown`) | `CarrierDialOutcomeUnknownError` | a person may have been called: see "No clear answer" below |
 
 - The dial waits 6 s and the lookup after a lost answer 5 s, together under the 15 s a soft phone
   request may take between processes.
 - The bridge's abort signal is checked before sending and not passed on: the edge would finish the
   dial anyway and we would lose the id to hang it up with.
-- **GS15.** The refusal breaker does not watch service accounts, so a broken token or trunk would only
-  hold contacts, one failed dial at a time. Refusals by cause and failed trunk syncs are counted, and each has an alert.
+- **A busy trunk's number rests.** The adapter holds the caller ID for as long as the edge says
+  (`Retry-After`: at least 5 s, at most 10 minutes, 15 s when it does not say). Pacing leaves a held
+  number out of its pool, in every process (`telephony/caller-id-hold.ts`, on Redis), and with none left claims nobody
+  until a hold ends. So neither a person nor a list is gone through while the trunk is full. A
+  soft-phone call and a redial from wrap-up are not held: an agent asked for that one call.
+- **No clear answer.** If a callback or the media socket had already named the call by then, the
+  dial was placed, and the call goes on with its ring deadline. If not, the agent is freed and the
+  media refused, and the call is hung up as soon as its id is known: from the error, or from a
+  late callback. The contact is never dialled again for that attempt, and a later attempt is a
+  new one that counts: the dial is **charged as an attempt**, under the campaign's `failed` rule
+  (its `max_attempts`, and its delay when longer than 15 minutes). The soft phone and the reaper, for a process killed with
+  a dial in flight, do the same. The other carriers keep the our-fault ledger here.
+- **Whose fault an unanswered end was.** The trunk's: its login refused, a transport error, media
+  it does not accept, a rate limit, congestion. The edge's: it stopped or restarted, or no longer
+  knows the call. Such an end is not charged to the contact, whether it came as the dial's answer
+  or as a `hangup`: it goes on the our-fault ledger, due again in 5 minutes, three times at most.
+  A trunk's fault reported after `ringing` is an ordinary attempt, charged as before: the phone rang.
+- **A broken trunk pauses the campaign.** Each trunk fault, and each dial not sent for our own configuration, counts toward the refusal breaker
+  (`carrier_refusing_calls`, five in a row), which for the other carriers watches a tenant's own
+  account only. An answer, or an end only a working trunk brings (busy, no answer, a dead number), breaks the row; a
+  placed dial does not, since the refusal may follow it.
+- **An edge that restarted has lost its calls.** On `edge-started` every process asks the edge
+  about each of its calls and ends the ones it does not know, ringing or answered. The ring
+  deadline's check does the same for a lost event.
+- A hang-up is tried three times in under two seconds, plus the time each request takes. "Not found" counts as done.
+- **GS15.** Refusals and trunk faults by cause and failed trunk syncs are counted, and each has an alert.
   A trunk with fewer channels than the campaign has agents shows as back-pressure (CR15 does not
   pace to it); that is accepted.
 
@@ -136,7 +160,7 @@ Twilio, then checks the call token, which only it can check with Redis away. If 
 refused or handling fails the event id is released, so neither uses the event up; a failure is a 5xx, so
 the edge sends it again.
 
-`<base>/events`, the account's own URL, takes `edge-started`, which goes to the trunk sync and is
+`<base>/events`, the account's own URL, takes `edge-started`, which ends the calls the edge lost (§5), goes to the trunk sync and is
 answered 503 until a running sync takes it, and a call's `hangup` sent there after an edge restart,
 which is known by its `client_ref` and has no call token. With the account not set up both routes are 404.
 
@@ -169,7 +193,9 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
   17 s after an unclean one (the edge may take 15 s to notice). `GOSSIP_RECONNECT_WINDOW_MS` must match
   the edge's setting. A new socket whose `start` names the same carrier
   call id resumes the relay; nothing is relayed before that `start`. A `stop`, the hangup callback, the agent's hang-up or the
-  end of the wait ends the call; the last one also hangs up at the edge.
+  end of the wait ends the call; the last one also hangs up at the edge. A socket that was replaced
+  is no longer heard, its `stop` included. The apology to a caller nobody took waits up to
+  5 s for the new socket, then the call is hung up without it.
 - Closing our socket does not hang up here either. Every end the edge did not itself report
   (a bad `start`, a start that never came) sends the hang-up as well.
 - A worker that dies takes its calls with it, as today: the main process answers the reconnects 503,

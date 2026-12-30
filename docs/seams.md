@@ -339,6 +339,15 @@ optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
 - `InitiateCallResult.settled`: the far side refused before it rang and the dial's own answer says
   how. `createBridgedCall` then returns with the call already over: its `ended` (`answered: false`)
   is emitted before the promise resolves, no hang-up is sent and no ring deadline armed.
+- `CarrierTerminalOutcome.fault` (`'trunk'` or `'edge'`): nobody was reached and it was not the contact's
+  doing. The bridge puts it on the `ended` event of an unanswered call (a trunk's only while the phone
+  had not rung) and the settlement uses the our-fault ledger; `lifecycle.noteFault` counts it.
+- `namedMeansPlaced`: a dial of unknown outcome whose call a callback or the stream already named is
+  placed. Absent, such a dial is given up as before.
+- `WebRtcBridgeManager.endCallsLostByCarrier(provider)`: after the carrier restarted, reads the state of each
+  of this process's calls on it and ends those it no longer knows.
+- In the catalogue entry, for the dialler: `holdsBusyCallerIds`, `unknownDialSpendsAttempt` and
+  `trunkFaultsPauseCampaign` (docs/gossip.md §5).
 - `media.readInbound(frame)`: the audio of a media frame; absent, `media.payload`.
 - `media.reconnectWindowMs(telephony)`: the carrier opens a dropped socket again, so a close is not the
   end. The relay stays shut until a `start` names the same carrier call; the end of the wait
