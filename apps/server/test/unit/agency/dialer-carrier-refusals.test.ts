@@ -75,6 +75,7 @@ import {
 import {
   CarrierRefusalBreaker, CARRIER_API_REFUSAL_BREAKER_THRESHOLD, CARRIER_REFUSAL_BREAKER_THRESHOLD,
 } from '../../../src/agency/carrier-refusal-breaker.js';
+import { TrunkTroubleBreaker } from '../../../src/agency/trunk-trouble-breaker.js';
 import type { DialCommand } from '../../../src/agency/dial-dispatcher.js';
 
 function fakeWs() {
@@ -418,5 +419,33 @@ describe('the carrier refusal breaker: the API streak', () => {
     const own = { ...CAMPAIGN, telephony_provider: 'voicelink', telephony_credential_id: null };
     for (let i = 0; i < CARRIER_API_REFUSAL_BREAKER_THRESHOLD + 1; i++) await dialWith(apiRefused(), breaker, own);
     expect(repos.campaign.pauseForCarrierAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe('what an unanswered end says of the trunk (docs/gossip.md §5)', () => {
+  it.each([
+    ['plivo', 'cred-1', 0], ['twilio', 'cred-1', 0], ['voicelink', null, 0], ['gossip', null, 1],
+  ])('%s: read for our own SIP edge alone', async (provider, credential, times) => {
+    const bridge = fakeBridge();
+    let emit: (ev: unknown) => void = () => undefined;
+    const stations = new StationRegistry(null, '', 'r1');
+    const agents = new AgentStateMachine(null, '');
+    vi.spyOn(agents, 'transition').mockResolvedValue(true);
+    const trunk = new TrunkTroubleBreaker(null, '');
+    const [note, worked] = [vi.spyOn(trunk, 'note'), vi.spyOn(trunk, 'noteWorked')];
+    const dialer = new AgencyDialer(
+      { ...bridge, onLifecycle: (cb: typeof emit) => { emit = cb; return () => undefined; } } as any,
+      stations, agents, fakeWrapup() as any, fakeBreaks() as any, undefined, undefined, trunk,
+    );
+    dialer.start();
+    await stations.attach({ sessionId: 's1', campaignId: 'camp-1', tenantId: 't1', accountId: 'a1', agentUserId: 'user-1', ws: fakeWs() as any });
+    const campaign = { ...CAMPAIGN, telephony_provider: provider, telephony_credential_id: credential };
+    for (const [status, outcome] of [['failed', 'refused'], ['busy', 'busy']]) {
+      await dialer.executeDial({ ...makeCmd(), campaign });
+      emit({ phase: 'ended', correlationId: 'att-1', callId: 'call-1', status, outcome, answered: false });
+      await vi.waitFor(() => expect(dialer.activeAttemptIds()).toEqual([]));
+    }
+    expect(note).toHaveBeenCalledTimes(times);
+    expect(worked).toHaveBeenCalledTimes(times);
   });
 });
