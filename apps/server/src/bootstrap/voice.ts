@@ -172,6 +172,17 @@ export function startRecordingRecovery(
 }
 
 /**
+ * The keys that seal what the credential store does not hold: the MagickVoice links' keys (MV5) and
+ * the SIP trunks' passwords (GS6). The same keyring seals them, so the boot check covers them too.
+ */
+export async function otherSealedKeyIds(): Promise<string[]> {
+  return [
+    ...await agencyIntegrationLinkRepository.distinctKekIds(),
+    ...await gossipTrunkRepository.distinctKekIds(),
+  ];
+}
+
+/**
  * The SIP trunk sync (docs/gossip.md GS8), where the carrier is configured (GS1): main process
  * only. Its callbacks keep their nonces in Redis (GS13), so without Redis the server does not start.
  * Does not wait for the edge: one that is down at boot is tried again until it answers. Returns the
@@ -257,14 +268,9 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
 
   const stopGossipSync = startGossipSync(ctx);
 
-  // The keyring check covers the MagickVoice links' keys (MV5) and the SIP trunks' passwords (GS6)
-  // too: the same keyring seals them.
   const credentials = getTelephonyCredentialService();
   const stopCredentialHousekeeping = await startCredentialHousekeeping({
-    missingKeyIds: async () => credentials.missingKeyIds([
-      ...await agencyIntegrationLinkRepository.distinctKekIds(),
-      ...await gossipTrunkRepository.distinctKekIds(),
-    ]),
+    missingKeyIds: async () => credentials.missingKeyIds(await otherSealedKeyIds()),
     sweep: () => credentials.sweep(),
   });
   // Inbound operations (docs/inbound.md §3.2, §3.3): the connect gauge, the boot warnings

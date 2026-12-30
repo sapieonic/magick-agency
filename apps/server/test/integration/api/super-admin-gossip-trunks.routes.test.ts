@@ -278,6 +278,8 @@ describe('numbers on a trunk', () => {
     expect(await addNumber()).toMatchObject({ status: 400, body: { code: 'trunk_required' } });
     expect(await addNumber({ gossip_trunk_id: randomUUID() })).toMatchObject({ status: 404, body: { code: 'trunk_not_found' } });
     expect(await addNumber({ provider_id: providers.voicelink, gossip_trunk_id: t.id })).toMatchObject({ status: 409, body: { code: 'trunk_not_allowed' } });
+    // Told before the credential is looked up, so a number for a tenant's own account is told as well.
+    expect(await addNumber({ provider_id: providers.voicelink, gossip_trunk_id: t.id, telephony_credential_id: randomUUID() })).toMatchObject({ status: 409, body: { code: 'trunk_not_allowed' } });
     expect(await addNumber({ gossip_trunk_id: t.id })).toMatchObject({ status: 201, body: { phone_number: { gossip_trunk_id: t.id } } });
     expect((await audits()).at(-1)).toMatchObject({ action: 'create_phone_number', details: { gossip_trunk_id: t.id } });
     expect((await list()).trunks[0]!.number_count).toBe(1);

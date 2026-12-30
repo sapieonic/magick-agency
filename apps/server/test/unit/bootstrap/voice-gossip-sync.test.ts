@@ -5,12 +5,17 @@ import { GossipClient } from '@magick-comms/gossip-sdk';
 import { FakeEdge } from '@magick-comms/gossip-sdk/testing';
 
 const listForSync = vi.hoisted(() => vi.fn(async () => []));
+const trunkKeys = vi.hoisted(() => vi.fn(async () => ['trunk-key']));
 vi.mock('@magick-agency/db/repositories/gossip-trunk.repository', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  gossipTrunkRepository: { listForSync },
+  gossipTrunkRepository: { listForSync, distinctKekIds: trunkKeys },
+}));
+vi.mock('../../../src/db/repositories/agency/integration-link.repository.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  agencyIntegrationLinkRepository: { distinctKekIds: async () => ['link-key'] },
 }));
 
-import { startGossipSync } from '../../../src/bootstrap/voice.js';
+import { otherSealedKeyIds, startGossipSync } from '../../../src/bootstrap/voice.js';
 import { getGossipTrunkSync } from '../../../src/telephony/gossip/gossip-trunk-sync.js';
 import { setGossipClientForTests } from '../../../src/telephony/gossip/gossip-edge.js';
 
@@ -48,4 +53,8 @@ describe('startGossipSync', () => {
     await stop();
     expect(getGossipTrunkSync()).toBeNull();
   });
+});
+
+it('the boot keyring check is told the keys of the trunk passwords and of the MagickVoice links', async () => {
+  expect(await otherSealedKeyIds()).toEqual(['link-key', 'trunk-key']);
 });
