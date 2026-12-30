@@ -117,6 +117,13 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /super-admin/telephony-credentials/:_/revoke', 'carrier credential revoke (BYOC, B20)'],
   // The super-admin UI's "Sync numbers" action lands with the UI workstream (saRoutes.ts then lists it).
   ['POST /super-admin/telephony-credentials/:_/sync-numbers', 'carrier account number sync (BYOC, B18; audited)'],
+  // The SIP trunks of the gossip carrier (docs/gossip.md GS7; super-admin-gossip-trunks.routes.ts).
+  ['GET /super-admin/gossip/trunks', 'SIP trunks and how the edge has them'],
+  ['POST /super-admin/gossip/trunks', 'SIP trunk create (audited)'],
+  ['PUT /super-admin/gossip/trunks/:_', 'SIP trunk edit, on and off included (audited)'],
+  ['DELETE /super-admin/gossip/trunks/:_', 'SIP trunk delete, refused while a number is on it (audited)'],
+  ['POST /super-admin/gossip/trunks/sync', 'send every SIP trunk to the edge again (audited)'],
+  ['POST /super-admin/phone-numbers/:_/trunk', 'move a number to another SIP trunk (GS2; audited)'],
   // Read by the console's campaign builder once its carrier choice lands (B18).
   ['GET /proxy/agency/carriers', 'carrier accounts a campaign may dial on (BYOC, B18)'],
   // The console's old `/proxy/feature-flags` path is not served. The flag map stays at

@@ -184,6 +184,21 @@ Twilio (docs/twilio.md, TW-A to TW-E) adds keys inside existing top-level keys a
 No bootstrap or seam is added: the calls-per-second gate moved to `telephony/dial-rate.ts` and is
 still set at voice bootstrap; Twilio's inbound routes call the same `InboundCallRouter` (§3.5).
 
+GosSIP's trunks (docs/gossip.md §2, §3) add:
+
+- `voice.ts` config: `telephony.gossip` (`baseUrl`, `consumer`, `token`, `callbackSecrets`,
+  `webhookBaseUrl`, `ringTimeoutSeconds`, `reconnectWindowMs`; the `GOSSIP_*` names in
+  `operations.md`), under the block's `telephony` key; the first five are set together or not at all.
+- `api/routes/super-admin-gossip-trunks.routes.ts`, registered by `api/platform.plugin.ts`:
+  `GET|POST /super-admin/gossip/trunks`, `PUT|DELETE /super-admin/gossip/trunks/:id` and
+  `POST /super-admin/gossip/trunks/sync`; and `POST /super-admin/phone-numbers/:id/trunk` in the phone routes.
+  They reach the voice area directly (§3.4).
+- Background work: `startGossipSync` in `bootstrap/voice.ts` (the main process only) starts the trunk
+  sync when the settings are there, refuses to boot without Redis, and stops it on shutdown.
+- `telephony/gossip/gossip-sync-seam.ts` (`setGossipSync`, `getGossipSync`): a slot inside the voice
+  area, filled by `startGossipSync`, through which the edge's callbacks and a dial that finds its
+  trunk missing reach the sync. Null in a media worker and while the carrier is off. Not a seam of §3.
+
 `api/routes/proxy-agency-integrations.routes.ts` (the account's MagickVoice link, docs/integrations.md
 §2) is the same kind: `GET`, `POST` and `DELETE /proxy/agency/integrations/magickvoice` and `POST
 …/verify` and `…/rotate`, no path params, its hooks the session, the tenant context and
@@ -471,6 +486,11 @@ does inbound on a credential (docs/inbound.md §8): the routes in
 the credential service, which opens the secrets; tests inject a fake through the plugin's `inbound`
 option). The super-admin phone routes call its §8.2 cascade (`reconcileNumber`) after an unassign,
 retire or delete, the same way.
+
+The super-admin SIP trunk routes and the phone routes call `GossipTrunkService`
+(`telephony/gossip/gossip-trunk-service.ts`) the same way. It does have a part that bootstrap starts,
+the trunk sync, and asks for it at each request: with none running an edit is saved and reads "not
+sent yet".
 
 The other readers of the credential store outside the voice area import it directly too, for the
 same reason (no bootstrap state), and none of them opens a secret except through the service:

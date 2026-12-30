@@ -5,8 +5,8 @@
  * Moving from the env keyring to KMS (TELEPHONY_CREDENTIAL_KMS_KEY_ID), or from one env key to
  * the next: set the new key active with the old one still configured, restart, then run this.
  * It re-wraps the data key of each tenant carrier credential secret, each MagickVoice link's
- * sealed key and signing secrets (current and previous) and each super-admin's two-step sign-in
- * secret (SEC42, SEC53) that names another key. The ciphertexts
+ * sealed key and signing secrets (current and previous), each SIP trunk's password (GS6) and each
+ * super-admin's two-step sign-in secret (SEC42, SEC53) that names another key. The ciphertexts
  * are untouched, nothing is decrypted beyond the data key, and each row is written only if its
  * key id is still the one read (a secret rotated meanwhile is left as the rotation wrote it).
  * Once it reports nothing left, the old key can leave the env: every super-admin can still sign
@@ -33,6 +33,7 @@ import { staticAwsCredentials } from '../src/storage/s3.js';
 import type { CredentialSealer, SealContext } from '../src/telephony/credentials/credential-sealer.js';
 import { sdkKms, sealerFor } from '../src/telephony/credentials/kms-key-wrapper.js';
 import { MAGICKVOICE_PROVIDER, SIGNING_SECRET_SEAL_PROVIDER } from '../src/agency/integrations/integration-link-service.js';
+import { trunkSealContext } from '../src/telephony/gossip/gossip-trunk-seal.js';
 import { mfaSealContext } from '../src/auth/super-admin-mfa-seal.js';
 
 /** One sealed data key: where it lives, what it is bound to, and how to write it back. */
@@ -102,6 +103,27 @@ export async function findSealed(client: Pick<PoolClient, 'query'>, activeKeyId:
         )).rowCount === 1,
       });
     }
+  }
+  // A SIP trunk's password (docs/gossip.md GS6). `updated_at` stays: a key move is not an edit, and
+  // an open form must still save.
+  const trunks = await client.query<{ id: string; tenant_id: string | null; version: number; kek_id: string; wrapped_dek: Buffer }>(
+    `SELECT id, tenant_id, password_version AS version, password_kek_id AS kek_id, password_wrapped_dek AS wrapped_dek
+       FROM gossip_trunks
+      WHERE password_kek_id IS NOT NULL AND password_kek_id <> $1 ORDER BY id`,
+    [activeKeyId],
+  );
+  for (const r of trunks.rows) {
+    out.push({
+      label: `SIP trunk ${r.id} password v${r.version}`,
+      kekId: r.kek_id,
+      wrappedDek: r.wrapped_dek,
+      ctx: trunkSealContext(r.id, r.tenant_id, r.version),
+      write: async (c, from, to) => (await c.query(
+        `UPDATE gossip_trunks SET password_wrapped_dek = $1, password_kek_id = $2
+          WHERE id = $3 AND password_version = $4 AND password_kek_id = $5`,
+        [to.wrappedDek, to.kekId, r.id, r.version, from],
+      )).rowCount === 1,
+    });
   }
   // A super-admin's TOTP secret (SEC42), bound as the sign-in binds it (`mfaSealContext`): an
   // enabled secret and a pending enrolment's alike. Written only while the version is the one

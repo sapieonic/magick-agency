@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
-import { Phone, Plus, Trash2, Pencil, Search, RotateCcw, KeyRound } from 'lucide-react';
+import { Phone, Plus, Trash2, Pencil, Search, RotateCcw, KeyRound, Cable } from 'lucide-react';
 import {
   listPhoneNumbers,
   listTelephonyProviders,
@@ -8,10 +8,12 @@ import {
   reactivatePhoneNumber,
   deletePhoneNumber,
   listTelephonyCredentials,
+  listGossipTrunks,
 } from '../../api/super-admin';
 import type { TelephonyProvider } from '../../api/super-admin';
 import type { PhoneNumber } from '@magick-agency/contracts/api/platform/super-admin';
 import type { TelephonyCredential } from '@magick-agency/contracts/api/platform/super-admin-telephony-credentials';
+import type { GossipTrunk } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
 import { PageHeader } from '@magick-agency/web-ui/components/PageHeader';
@@ -29,6 +31,7 @@ import { PhoneNumberEditModal } from './phone-numbers/PhoneNumberEditModal';
 import { usePhoneNumberBulk } from './phone-numbers/usePhoneNumberBulk';
 import { PhoneNumberInboundPanel } from './phone-numbers/PhoneNumberInboundPanel';
 import { PhoneNumberPinDialog } from './phone-numbers/PhoneNumberPinDialog';
+import { PhoneNumberTrunkDialog, trunkChoiceName } from './phone-numbers/PhoneNumberTrunkDialog';
 import { UsedByCell } from './phone-numbers/UsedByCell';
 import styles from './SAPhoneNumbersPage.module.css';
 
@@ -90,6 +93,11 @@ export default function SAPhoneNumbersPage() {
   const [editPhone, setEditPhone] = useState<PhoneNumber | null>(null);
   // "Move to a tenant's account" (CR6 amended): the number it is open for.
   const [pinPhone, setPinPhone] = useState<PhoneNumber | null>(null);
+
+  // "Move to another trunk" (docs/gossip.md GS2): the number it is open for.
+  const [trunkPhone, setTrunkPhone] = useState<PhoneNumber | null>(null);
+  // The SIP trunks, read only while a carrier that needs them is offered. Null: not readable.
+  const [trunks, setTrunks] = useState<GossipTrunk[] | null>(null);
 
   // Detail expansion
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -180,9 +188,20 @@ export default function SAPhoneNumbersPage() {
     }
   }, []);
 
+  const hasTrunks = providers.some(p => p.needs_trunk);
+  const loadTrunks = useCallback(async () => {
+    if (!hasTrunks) return;
+    try {
+      setTrunks((await listGossipTrunks()).trunks);
+    } catch {
+      setTrunks(null);
+    }
+  }, [hasTrunks]);
+
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadCatalog(); }, [loadCatalog]);
   useEffect(() => { void loadCredentials(); }, [loadCredentials]);
+  useEffect(() => { void loadTrunks(); }, [loadTrunks]);
 
   const providerOf = (pn: PhoneNumber) => providers.find(p => p.id === pn.provider_id);
 
@@ -220,6 +239,13 @@ export default function SAPhoneNumbersPage() {
     if (!credential) return 'A tenant’s own account';
     const tenant = tenantName.get(credential.tenant_id);
     return `${credential.label}${tenant ? ` (${tenant})` : ''}${credential.status === 'active' ? '' : `, ${saStatusLabel(credential.status).toLowerCase()}`}`;
+  };
+
+  /** The trunk the number goes out on, by its name; null for a number on no trunk. */
+  const trunkOf = (pn: PhoneNumber): string | null => {
+    if (!pn.gossip_trunk_id) return null;
+    const trunk = trunks?.find(t => t.id === pn.gossip_trunk_id);
+    return trunk ? trunkChoiceName(trunk) : 'A SIP trunk';
   };
 
   useEffect(() => {
@@ -304,7 +330,7 @@ export default function SAPhoneNumbersPage() {
         subtitle="Number inventory — provider, capabilities, concurrency and tenant assignments"
         badge={phoneNumbers.length}
         actions={
-          <button className="btn-primary" onClick={() => { setShowCreate(true); void loadCredentials(); }}>
+          <button className="btn-primary" onClick={() => { setShowCreate(true); void loadCredentials(); void loadTrunks(); }}>
             <Plus size={16} /> Add number
           </button>
         }
@@ -443,6 +469,9 @@ export default function SAPhoneNumbersPage() {
                     {pn.telephony_credential_id && (
                       <div className={styles.regionText} data-testid="number-account">{accountOf(pn)}</div>
                     )}
+                    {pn.gossip_trunk_id && (
+                      <div className={styles.regionText} data-testid="number-trunk">{trunkOf(pn)}</div>
+                    )}
                   </td>
                   <td>
                     {pn.capabilities.map(c => (
@@ -530,6 +559,14 @@ export default function SAPhoneNumbersPage() {
                             <KeyRound size={14} /> Move to a tenant’s account
                           </button>
                         )}
+                        {pn.gossip_trunk_id && providerOf(pn)?.needs_trunk && (
+                          <button
+                            className="btn-secondary"
+                            onClick={e => { e.stopPropagation(); setTrunkPhone(pn); void loadTrunks(); }}
+                          >
+                            <Cable size={14} /> Move to another trunk
+                          </button>
+                        )}
                         {pn.status === 'active' && (
                           <button
                             className={`btn-secondary ${styles.dangerBtn}`}
@@ -582,6 +619,7 @@ export default function SAPhoneNumbersPage() {
         open={showCreate}
         providers={providers}
         credentials={credentials}
+        trunks={trunks}
         tenantName={tenantName}
         onClose={() => setShowCreate(false)}
         onCreated={() => { setShowCreate(false); load(); }}
@@ -598,6 +636,16 @@ export default function SAPhoneNumbersPage() {
         onPinned={() => { if (pinPhone) void afterPin(pinPhone.id); }}
         onAccountsStale={() => { void loadCredentials(); }}
       />
+
+      {trunkPhone && (
+        <PhoneNumberTrunkDialog
+          key={trunkPhone.id}
+          phone={trunkPhone}
+          trunks={trunks}
+          onClose={() => setTrunkPhone(null)}
+          onMoved={() => { setTrunkPhone(null); void refreshRows(); void loadTrunks(); }}
+        />
+      )}
 
       <PhoneNumberEditModal
         key={editPhone?.id ?? 'closed'}

@@ -53,7 +53,8 @@ describe('0095 — Twilio activated (TW2)', () => {
     } finally {
       await migrate('up');
     }
-    expect(await statuses()).toEqual({ plivo: 'inactive', twilio: 'active', voicelink: 'active' });
+    // 0128 adds the gossip row on the way up.
+    expect(await statuses()).toEqual({ gossip: 'active', plivo: 'inactive', twilio: 'active', voicelink: 'active' });
     await migrate('down', downCount());
     try {
       expect(await statuses()).toEqual({ plivo: 'inactive', twilio: 'inactive', voicelink: 'active' });

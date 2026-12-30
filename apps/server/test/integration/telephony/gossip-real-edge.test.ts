@@ -40,6 +40,7 @@ import tls from 'node:tls';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { config } from '../../../src/config/index.js';
 import { gossipClient } from '../../../src/telephony/gossip/gossip-edge.js';
+import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { bits, isLoudPcm16 } from '../../mocks/voicelink/audio-pattern.js';
 import {
   NUMBER, TRUNK, attemptOf, callRow, closeGossipDb, gossipCampaign, initGossipDb, joinAgent, seedGossip, startServer, waitFor,
@@ -111,10 +112,6 @@ async function startEdge(): Promise<void> {
     if (edge.exitCode !== null) throw new Error(`the edge exited: ${tail()}`);
     return answers(`http://127.0.0.1:${PORTS.ops}/readyz`)();
   }, 20_000, tail);
-  await gossipClient(config.telephony.gossip).trunks.put(TRUNK, {
-    host: '127.0.0.2', port: PORTS.trunkSip, transport: 'udp', auth: { mode: 'ip' }, number_format: 'e164_plus',
-    caller_id_header: 'from', max_channels: 5, cps: 10,
-  });
 }
 
 describe.skipIf(!present)('calls on the real edge', () => {
@@ -136,8 +133,13 @@ describe.skipIf(!present)('calls on the real edge', () => {
   }, 60_000);
   beforeEach(async () => {
     await seedGossip();
+    await getTestPool().query('UPDATE gossip_trunks SET config = $2 WHERE id = $1', [TRUNK, JSON.stringify({
+      host: '127.0.0.2', port: PORTS.trunkSip, transport: 'udp', auth: { mode: 'ip' }, number_format: 'e164_plus',
+      caller_id_header: 'from', max_channels: 5, cps: 10,
+    })]);
     await startEdge();
     server = await startServer({ port: PORTS.app });
+    await trunkPushed();
   }, 60_000);
   afterEach(async () => {
     await station?.close();
@@ -150,6 +152,9 @@ describe.skipIf(!present)('calls on the real edge', () => {
     if (DIR.path) rmSync(DIR.path, { recursive: true, force: true });
     await closeGossipDb();
   }, 60_000);
+
+  /** The server's own sync has given the edge its trunk. */
+  const trunkPushed = () => waitFor('the trunk at the edge', () => gossipClient(config.telephony.gossip).trunks.get(TRUNK).then(() => true, () => false), 20_000, tail);
 
   async function dial(to: string): Promise<{ campaignId: string; callId: string }> {
     const { campaignId } = await gossipCampaign({}, to);
@@ -238,11 +243,20 @@ describe.skipIf(!present)('calls on the real edge', () => {
     await ended(callId);
   }, 90_000);
 
-  it('the edge is killed in the middle: the call ends here once the wait is over, and the agent is free', async () => {
+  it('the edge is killed in the middle: the call ends here once the wait is over, the agent is free, and the next one goes out once it is back', async () => {
     const { callId } = await live();
     await stop(edge);
     const row = await ended(callId, 40_000);
     expect(row).toMatchObject({ status: 'completed' });
     await waitFor('the agent free', async () => (await getAgencyRuntime()!.agents.get(station!.sessionId))?.state !== 'on_call', 10_000);
-  }, 120_000);
+    // Started again it knows no trunk; it says so on `/events` and is given them, and calls go out.
+    await station!.close();
+    station = null;
+    await startEdge();
+    await trunkPushed();
+    const next = await live();
+    await echoed();
+    await hangUp(next.campaignId);
+    expect(await ended(next.callId)).toMatchObject({ status: 'completed' });
+  }, 150_000);
 });

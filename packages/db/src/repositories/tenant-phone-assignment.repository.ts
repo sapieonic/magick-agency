@@ -89,13 +89,27 @@ export class PhoneNumberOtherTenantError extends Error {
   }
 }
 
+/**
+ * The number goes out on a SIP trunk reserved for another tenant (docs/gossip.md GS3): assigned
+ * here, this tenant's calls would go out on that tenant's trunk.
+ */
+export class PhoneNumberTrunkReservedError extends Error {
+  readonly code = 'phone_number_trunk_reserved';
+  constructor(readonly phoneNumberId: string, readonly tenantId: string) {
+    super(`Phone number ${phoneNumberId} is on a trunk reserved for another tenant; it cannot be assigned to tenant ${tenantId}`);
+    this.name = 'PhoneNumberTrunkReservedError';
+  }
+}
+
 export class TenantPhoneAssignmentRepository {
   /**
    * Assign a number to a tenant. A number pinned to a tenant credential (synced, or added by
    * hand, CR7) is assignable only to that credential's tenant (PL5): checked IN the insert (`INSERT … SELECT … WHERE`), so
    * every caller is held to it, not only the super-admin route, and nothing can slip in
    * between a check and the write. Throws {@link PhoneNumberOtherTenantError} when it does
-   * not hold; a number or tenant that does not exist is the FK's `23503`, a repeat the
+   * not hold. A number on a reserved SIP trunk is held to its tenant the same way (GS3,
+   * {@link PhoneNumberTrunkReservedError}), against a move to such a trunk too
+   * (`gossipTrunkRepository.moveNumber`, which holds the row `FOR UPDATE`); a number or tenant that does not exist is the FK's `23503`, a repeat the
    * unique index's `23505`, as before.
    */
   async assign(
@@ -109,7 +123,7 @@ export class TenantPhoneAssignmentRepository {
     // .pinToCredential`, which holds the row `FOR UPDATE`) has committed. In one statement the
     // check would read the snapshot from before the pin and assign a number just pinned to
     // another tenant's credential.
-    const row = await withTransaction(async (client) => {
+    return withTransaction(async (client) => {
       await client.query(`SELECT 1 FROM phone_numbers WHERE id = $1::uuid FOR SHARE`, [phoneNumberId]);
       const result = await client.query<TenantPhoneAssignmentRecord>(
         `INSERT INTO tenant_phone_assignments (tenant_id, phone_number_id, is_default, assigned_by)
@@ -119,14 +133,22 @@ export class TenantPhoneAssignmentRepository {
               FROM phone_numbers pn
               JOIN telephony_credentials tc ON tc.id = pn.telephony_credential_id
              WHERE pn.id = $2::uuid AND tc.tenant_id <> $1::uuid
+          ) AND NOT EXISTS (
+            SELECT 1
+              FROM phone_numbers pn
+              JOIN gossip_trunks gt ON gt.id = pn.gossip_trunk_id
+             WHERE pn.id = $2::uuid AND gt.tenant_id <> $1::uuid
           )
          RETURNING *`,
         [tenantId, phoneNumberId, isDefault, assignedBy || null],
       );
-      return result.rows[0];
+      if (result.rows[0]) return result.rows[0];
+      // The row is still held, so this says which rule refused it. A number is never on both.
+      const onTrunk = await client.query(`SELECT 1 FROM phone_numbers WHERE id = $1::uuid AND gossip_trunk_id IS NOT NULL`, [phoneNumberId]);
+      throw onTrunk.rows.length > 0
+        ? new PhoneNumberTrunkReservedError(phoneNumberId, tenantId)
+        : new PhoneNumberOtherTenantError(phoneNumberId, tenantId);
     }, { pool: getPool() });
-    if (!row) throw new PhoneNumberOtherTenantError(phoneNumberId, tenantId);
-    return row;
   }
 
   async findById(assignmentId: string): Promise<TenantPhoneAssignmentRecord | null> {

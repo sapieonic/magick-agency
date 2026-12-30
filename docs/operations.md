@@ -228,10 +228,11 @@ production.
 | `MAILJET_API_KEY`, `MAILJET_API_SECRET` | Invite and completion mail | `MAILJET_FROM_EMAIL` default `noreply@sapionic.ai`, `MAILJET_FROM_NAME` default `Magick Agency` |
 | `CONSOLE_BASE_URL` | Invite links | e.g. `https://<console host>` |
 | `TELEPHONY_ENABLED_PROVIDERS=voicelink` + `VOICELINK_BASE_URL`, `_USERNAME`, `_PASSWORD`, `_WEBHOOK_BASE_URL` | Real calls | Required whenever VoiceLink is enabled **or** `NODE_ENV=production`. Caller IDs are per campaign (`caller_ids`), not env. `VOICELINK_DEFAULT_COUNTRY_CODE` default `91` |
-| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19), accounts' MagickVoice integration keys (MV5) and super-admins' two-step sign-in (docs/security.md SEC42) | Master keyring that seals the credentials super-admins add, the MagickVoice keys account admins paste and each super-admin's authenticator secret (`v1:<base64 32 bytes>,…`). Needed wherever super-admins sign in: unset, a right password answers 503 `mfa_unavailable` and boot logs an error (SEC52). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
+| `TELEPHONY_CREDENTIAL_KEYS` + `TELEPHONY_CREDENTIAL_ACTIVE_KEY` | Tenant carrier credentials (BYOC, B19), accounts' MagickVoice integration keys (MV5), SIP trunk passwords ([`gossip.md`](gossip.md) GS6) and super-admins' two-step sign-in (docs/security.md SEC42) | Master keyring that seals the credentials super-admins add, the MagickVoice keys account admins paste and each super-admin's authenticator secret (`v1:<base64 32 bytes>,…`). Needed wherever super-admins sign in: unset, a right password answers 503 `mfa_unavailable` and boot logs an error (SEC52). Unset, or no entries after trim (blank, spaces or commas only) = adding a credential is refused and BYOC calls fail closed, and connecting MagickVoice is refused (`503 integration_store_unavailable`). Rotate by adding a new id and making it active; keep old ids listed while secrets or keys are sealed under them (boot logs an ERROR naming a missing one, and `telephony_credential_missing_key_ids` pages through `agy-credential-keyring-missing-keys`). Back it up separately from the database: losing it makes every stored credential and MagickVoice key unopenable (a link is cured by Replace key) |
 | `TELEPHONY_CREDENTIAL_KMS_KEY_ID` | The same secrets, under AWS KMS (SEC128) | A symmetric KMS key's ARN (an alias is refused). Set, new seals (super-admins' two-step secrets included) are wrapped by KMS and the keyring above, while set, opens only what it sealed before; once the rewrap script has run the keyring can then go ("Moving the credential key to KMS"). Unset = the keyring alone, as before |
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
+| `GOSSIP_BASE_URL`, `GOSSIP_CONSUMER`, `GOSSIP_TOKEN`, `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL` | Calls on GosSIP, our own SIP edge ([`gossip.md`](gossip.md)) | All five or none: a part of them stops the boot. The edge's private address; our account id on it; our token (32+ characters); one secret it signs its callbacks with, or two (comma list) while it is rotated; and this server's public https origin plus `/api/v1/webhooks/gossip`. Redis is required once they are set (boot refuses). Each deployment needs an account of its own: two sharing one would remove each other's trunks. Unset: the carrier is not offered, and nothing runs. The trunks themselves are not env: a super-admin adds them ("Enabling GosSIP") |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
 | `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`, `DIALER_TRANSCRIBE_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`, `model_default`; unset = `low`; Gemini 3.x only, 2.x keeps thinking off, with a warning; some models refuse `minimal`), `DIALER_TRANSCRIBE_SERVICE_TIER` and `POST_CALL_ANALYSIS_SERVICE_TIER` (unset = `flex`, with 15 min request timeouts; "Cheaper Gemini defaults and the way back" and "Gemini service tier" below); calls under `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS` (10) are not transcribed, and calls under `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: 30; `0`: none) are transcribed but not analysed (job `skipped`, `ANALYSIS_TOO_SHORT`; no summary, no talking style reading; the transcript shows on the call; the transcribed seconds still count in the super-admin usage `analysis_audio_seconds`; a call enqueued for a talking style reading before the threshold was set or raised gives its daily-cap place back, see docs/talking-style.md); 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai`, `gemini` or `anthropic`; model default `gpt-4o-mini` (`anthropic` has none: `POST_CALL_ANALYSIS_MODEL` is required, refused at boot otherwise); `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none, for models that reject a non-default temperature (`anthropic`: this server sends Anthropic no temperature, so it must be unset or none; a number is refused at boot). `anthropic` reads transcripts only and makes Anthropic a processor of them; `POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS` (default 16000), `POST_CALL_ANALYSIS_ANTHROPIC_THINKING` `off` (default) or `adaptive`, `POST_CALL_ANALYSIS_ANTHROPIC_EFFORT` `low` (default), `medium` or `high`: Anthropic settings, refused at boot unless the primary or the fallback is `anthropic`. This server offers thinking only as these two settings (disabled or adaptive) and always sends an effort; a model that rejects what is sent refuses every request (400, `unsupported_input`): try the model and the settings on staging first. The server sends to `api.anthropic.com` only and ignores the SDK's `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_LOG` and `ANTHROPIC_OPEN_TELEMETRY_*`. A refusal or an answer cut off at the output cap fails the job at once (not retried). `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s, 15 min either way on `flex`). `POST_CALL_ANALYSIS_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`, `model_default`; unset = `low`; `model_default` sends none, the model's default): `gemini` only, refused at boot otherwise; not sent to a pre-3 model (a warning at boot). `POST_CALL_ANALYSIS_FALLBACK_PROVIDER` (`gemini`, `anthropic` or `openai_compatible`, i.e. OpenAI; `_FALLBACK_MODEL`, `_FALLBACK_API_KEY`, `_FALLBACK_TEMPERATURE`; transcript input only) is asked when the primary refuses, fails with an error a retry cannot fix, or fails all three requests (not on a rate limit: "Rate limits" below); it must name another provider or model and have a key, else boot is refused (a blank `_FALLBACK_API_KEY` is unset and takes the shared key; a blank `POST_CALL_ANALYSIS_API_KEY`, by contrast, is an empty key, which disables analysis with a warning at boot, as before); `_meta` then records `fallback_used` and the primary's failure. `POST_CALL_ANALYSIS_THINKING_LEVEL` and `POST_CALL_ANALYSIS_SERVICE_TIER` also apply to a `gemini` fallback (and are then accepted behind another primary). Unset: no fallback. Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
 | `RECORDING_URL_SIGNING_SECRET` (16+ chars) | Stable signed playback URLs | Unset: a random per-process key, so signed URLs break on restart |
@@ -278,6 +279,8 @@ production.
 | `TWILIO_REQUEST_TIMEOUT_MS` | `15000` (1000–120000) | Each Twilio REST request (create-call, hangup, call status, recording, number sync, the inbound TwiML App and number updates). A timed-out create-call may have placed the call: never retried, as Plivo's. With `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` on, raise that first: an inbound Re-point whose TwiML App is gone holds a transaction open across up to (2 + 2 × linked numbers) of these requests, since setting a number's App is two (a lookup of the number by its E.164, then the write; [`db-hygiene.md`](../db-hygiene.md) §5 step 1) |
 | `TWILIO_RING_TIMEOUT_SECONDS` | `45` (5–120) | How long Twilio lets a dial ring (`Timeout`); the bridge's ring deadline is 30 s past it, as Plivo's |
 | `TWILIO_INBOUND_FALLBACK_URL` | empty | The `VoiceFallbackUrl` inbound TwiML Apps get ([`inbound.md`](inbound.md) §3.3): a static TwiML file hosted off this deployment, fetched with GET. Empty: this server's own `…/twilio/inbound-fallback` route (POST). Empty or an absolute `https:` URL with no fragment (a query is allowed), or the server does not start. Read at Enable and Re-point: after a change, Re-point each Twilio credential with inbound enabled. In production the server warns at boot while a Twilio credential has inbound enabled and this is empty |
+| `GOSSIP_RING_TIMEOUT_SECONDS` | `45` (5–180) | How long the SIP edge lets a dial ring |
+| `GOSSIP_RECONNECT_WINDOW_MS` | `10000` | Must equal the edge's own media reconnect window ([`gossip.md`](gossip.md) GS14) |
 | `CALL_TIMEOUT_SECONDS` | `300` | Guard lease timeout |
 | `CONCURRENCY_RECONCILE_INTERVAL_MS` | `300000` | Self-heal reconcile cadence |
 | `STALE_CALL_SWEEP_MINUTES` | `30` | Stale bridged-call sweep |
@@ -1047,6 +1050,45 @@ Then Disable inbound and revoke the test credential (or keep it for the next che
 result in [`status.md`](status.md), "Twilio, on the service's account and tenants' own". Only then
 may `TWILIO_WEBHOOK_BASE_URL` be set in production.
 
+## Enabling GosSIP
+
+GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until its settings are in env.
+
+1. **At the edge, its operator:** make an account (a consumer) for this deployment alone, with its
+   token and callback secret; set its default callback URL to `<GOSSIP_WEBHOOK_BASE_URL>/events`; allow
+   as URL prefixes the webhook base and this server's media path on the same public host, shared with
+   no other account; and let this server reach the edge's private control port.
+2. **Here:** set the five `GOSSIP_*` values ("Optional blocks" above) and the credential key (the
+   keyring or KMS), which seals the trunks' passwords, and recreate the server. Boot refuses a part of
+   the settings, and the settings without Redis.
+3. **Super-admin › SIP Trunks › Add trunk:** the trunk's server, how it knows us, how many calls at
+   once and how fast. Reserve it for a tenant or share it; that cannot be changed later. Saving sends it
+   to the edge at once, and the list says what became of it.
+4. **The firewalls, by a person:** nothing here opens one. The trunk's addresses must be allowed to
+   reach the edge (SIP and audio), and the provider must allow the edge's public address. Until both
+   are done the trunk reads "Not answering".
+5. **Super-admin › Phone Numbers › Add number:** choose the carrier and the trunk, then assign the
+   number to its tenant. The provider must accept the number as a caller ID on that trunk. "Move to
+   another trunk" on the number changes it later; calls in progress stay where they are.
+
+**A changed server or username needs the password again**, so a stored password is never sent to a
+new place. Turning a trunk off stops new calls and takes it off the edge; calls in progress go on. A
+trunk can be deleted once no number is on it.
+
+**Status.** "Not sent yet" and "Not sent, trying again" clear by themselves. "Refused" names the
+setting the edge does not accept. "Password cannot be read" means the key that sealed it is missing
+(`agy-credential-keyring-missing-keys`): restore the key, or enter the password again. "Send again"
+sends every trunk once more; it is needed only when somebody changed the edge by hand.
+
+**Rotating the token:** have the edge's operator add the new token beside the old one, set
+`GOSSIP_TOKEN`, recreate the server, check that the SIP Trunks screen shows no problem, then have the
+old one removed. **Rotating the callback secret:** set `GOSSIP_CALLBACK_SECRETS=<new>,<old>` and recreate the
+server first; then have the edge sign with the new one; then drop the old one here.
+
+**Turning it off:** unset all five and recreate the server. Trunks and numbers stay stored; the
+carrier is no longer offered. The edge keeps the trunks it was last sent until it restarts or its
+operator removes them: turn the trunks off on the screen first if they must go.
+
 ## Enabling live call listening for a tenant
 
 `agency_live_listen_enabled` is the consent gate for supervisors listening in to calls
@@ -1711,7 +1753,7 @@ leaves AWS, and each use is in CloudTrail. The move keeps every secret readable 
    docker compose -f docker/docker-compose.prod.yml exec server node dist/rewrap-telephony-credentials.js
    ```
 
-   It re-wraps each sealed data key (tenant credential secrets, MagickVoice keys and signing
+   It re-wraps each sealed data key (tenant credential secrets, SIP trunk passwords, MagickVoice keys and signing
    secrets, and each super-admin's two-step sign-in secret, enrolled or still being set up) under KMS and leaves the ciphertexts alone; a row rotated meanwhile is left as the
    rotation wrote it (and a super-admin who re-enrolled meanwhile keeps the new secret). Exit 0: nothing left. Exit 1: a row failed (the rest moved); its label is in
    the output; run it again. Run it again until the dry run reports nothing to move.
@@ -1972,7 +2014,8 @@ and a longer one only delays the retry of a genuinely lost message.
 
 Each rule in `grafana/terraform/alert-rules.tf` carries its own runbook in its `description`, which
 the alert shows. The entries below are for the insights rules, the pacing share rule and the
-predictive abandoned-rate rule, which all only warn, for the carrier credential rules, for the inbound rules, for the
+predictive abandoned-rate rule, which all only warn, for the carrier credential rules, for the SIP
+trunk sync rule, for the inbound rules, for the
 reports rules (warn only), for the live call listening rules (warn only), for the Live floor's
 Need help rule (warn only), and for the analysis rule (warn only, last). The insights rules first: a stale or holed Insights page costs no
 call. Their panels are near the bottom of the dashboard's *Agency dialer* row (*Insights Rollup*,
@@ -2169,8 +2212,8 @@ for long, move the campaigns to another carrier.
 ### `agy-credential-keyring-missing-keys`
 
 This one is critical. **Means:** `telephony_credential_missing_key_ids` is above 0: stored tenant
-carrier credential secrets (B19), or accounts' MagickVoice integration keys (MV5, the live links of
-`agency_integration_links`), are sealed under master key ids that `TELEPHONY_CREDENTIAL_KEYS` does
+carrier credential secrets (B19), accounts' MagickVoice integration keys (MV5, the live links of
+`agency_integration_links`) or SIP trunk passwords ([`gossip.md`](gossip.md) GS6) are sealed under master key ids that `TELEPHONY_CREDENTIAL_KEYS` does
 not hold, so they cannot be opened. Every call on an affected credential fails closed, and so
 do the hangups and webhook checks of its calls already in flight; a running campaign pinned to
 one pauses `carrier_account_unavailable` at its next dial ("Enabling Plivo for a tenant"). Nothing
@@ -2182,8 +2225,8 @@ again with the backoff, so a keyring restored within the hour sends them, and th
 failed, MV41). The main process sets the gauge
 at boot and after each hourly sweep (`startCredentialHousekeeping`, `apps/server/src/bootstrap/voice.ts`).
 
-**Check:** the boot ERROR "Telephony credential secrets or MagickVoice keys are sealed under keys
-missing from TELEPHONY_CREDENTIAL_KEYS", whose `kekIds` names the missing ids, against the deploy's
+**Check:** the boot ERROR "Telephony credential secrets, MagickVoice keys or SIP trunk passwords are sealed
+under keys missing from TELEPHONY_CREDENTIAL_KEYS", whose `kekIds` names the missing ids, against the deploy's
 `TELEPHONY_CREDENTIAL_KEYS`. A keyring unset altogether reads every stored key id as missing.
 
 **Do:** restore the missing `id:key` entries from the keyring backup (kept apart from the
@@ -2191,7 +2234,8 @@ database) and restart; the gauge reads 0 from the next boot. A key that is truly
 its secrets again: a super-admin rotates each affected credential's secret, which reseals it under
 `TELEPHONY_CREDENTIAL_ACTIVE_KEY`, and an account admin of each affected account pastes its
 MagickVoice key again with Replace key (Settings › Integrations), which seals it under the active
-key (the same integration's key, or a new key made for it on MagickVoice). Either way, supervisors
+key (the same integration's key, or a new key made for it on MagickVoice). A SIP trunk's password is
+entered again on the super-admin SIP Trunks screen. Either way, supervisors
 then resume the campaigns it paused.
 
 ### `agy-credential-sweep-failing`
@@ -2206,6 +2250,24 @@ retention B20 promises.
 Postgres or its pool; a lock wait on a credential row being revoked or rotated clears on its own.
 
 **Do:** fix Postgres. The sweep is idempotent: the next hourly pass, or a restart, catches up.
+
+### `agy-gossip-trunk-sync-failing`
+
+This one is critical. **Means:** for 10 minutes every run of the SIP trunk sync ([`gossip.md`](gossip.md)
+GS8) has failed as a whole. While the SIP edge cannot be reached every call on that carrier fails.
+While only the sync fails, calls go on with the trunks the edge already has, but edits do not arrive,
+and an edge that restarts has no trunks. Other carriers are unaffected. One refused trunk does not
+fire it: the SIP Trunks screen names that. It has no series, and cannot fire, while the carrier is not
+configured.
+
+**Check:** the banner on the super-admin SIP Trunks screen, or `gossip_trunk_sync_failures_total` by
+`phase`: `edge` (not reachable, or answering with an error), `auth` (our token is refused),
+`consumer` (the token belongs to another account on the edge, so nothing was written), `source` (our
+Postgres read failed).
+
+**Do:** bring the edge or the network to it back; or correct `GOSSIP_TOKEN` / `GOSSIP_CONSUMER` and
+recreate the server; or fix Postgres. The sync retries by itself and sends every trunk; "Send again"
+runs it at once.
 
 ### The inbound rules (`agy-inbound-*`)
 

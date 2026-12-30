@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   listTelephonyCredentials: vi.fn(),
   listTenants: vi.fn(),
   pinPhoneNumber: vi.fn(),
+  listGossipTrunks: vi.fn(),
+  moveNumberToTrunk: vi.fn(),
 }));
 
 vi.mock('../../api/super-admin', () => ({
@@ -34,6 +36,8 @@ vi.mock('../../api/super-admin', () => ({
   listTelephonyCredentials: mocks.listTelephonyCredentials,
   listTenants: mocks.listTenants,
   pinPhoneNumber: mocks.pinPhoneNumber,
+  listGossipTrunks: mocks.listGossipTrunks,
+  moveNumberToTrunk: mocks.moveNumberToTrunk,
 }));
 
 import SAPhoneNumbersPage from '../../pages/super-admin/SAPhoneNumbersPage';
@@ -962,5 +966,61 @@ describe('SAPhoneNumbersPage — Used by (AN13)', () => {
       const cells = within(row).getAllByRole('cell');
       expect(cells[cells.length - 1]!.textContent, phone).toBe('—');
     }
+  });
+});
+
+/** docs/gossip.md GS2: a number of the carrier with trunks is always on one. */
+describe('SAPhoneNumbersPage: SIP trunks', () => {
+  const GOSSIP = { id: 'prov-sip', name: 'gossip', display_name: 'GosSIP', status: 'active', takes_tenant_credentials: false, service_account: true, tenant_accounts: false, number_source: null, supports_inbound: false, needs_trunk: true, ...AT };
+  const trunk = (id: string, label: string, over = {}) => ({ id, label, tenant_id: null, tenant_name: null, enabled: true, ...over });
+  const onTrunk = makePhone({ id: 'pn-sip', phone_number: '+910000000077', provider_id: 'prov-sip', provider_name: 'gossip', provider_display_name: 'GosSIP', gossip_trunk_id: 't-1' });
+
+  beforeEach(() => {
+    mocks.listTelephonyProviders.mockResolvedValue([...PROVIDERS, GOSSIP]);
+    mocks.listPhoneNumbers.mockResolvedValue([first, onTrunk]);
+    mocks.listGossipTrunks.mockResolvedValue({ trunks: [trunk('t-1', 'Mumbai main'), trunk('t-2', 'Acme line', { tenant_id: 'tenant-acme', tenant_name: 'Acme', enabled: false })] });
+    mocks.moveNumberToTrunk.mockResolvedValue({ phone_number: onTrunk });
+  });
+
+  it('asks for the trunk of a new number on that carrier only, and sends it', async () => {
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => screen.getByText('+910000000077'));
+    fireEvent.click(screen.getByRole('button', { name: /add number/i }));
+    const scope = within(screen.getByRole('dialog'));
+    expect(scope.queryByLabelText('Trunk')).toBeNull();
+    fireEvent.change(scope.getByPlaceholderText('+919876543210'), { target: { value: '+910000000078' } });
+    fireEvent.change(scope.getAllByRole('combobox')[0]!, { target: { value: 'prov-sip' } });
+    const picker = scope.getByLabelText('Trunk') as HTMLSelectElement;
+    expect(picker.required).toBe(true);
+    await waitFor(() => expect([...picker.options].map(o => o.textContent)).toEqual(['Select a trunk…', 'Mumbai main', 'Acme line (only Acme), off']));
+    fireEvent.change(picker, { target: { value: 't-1' } });
+    fireEvent.click(scope.getByRole('button', { name: /add number/i }));
+    await waitFor(() => expect(mocks.createPhoneNumber).toHaveBeenCalledWith(expect.objectContaining({ provider_id: 'prov-sip', gossip_trunk_id: 't-1' })));
+  });
+
+  it('shows the number’s trunk and moves it to another; a refusal is shown', async () => {
+    render(<SAPhoneNumbersPage />);
+    await waitFor(() => expect(screen.getByTestId('number-trunk').textContent).toBe('Mumbai main'));
+    fireEvent.click(screen.getByText('+910000000077'));
+    fireEvent.click(await screen.findByRole('button', { name: /move to another trunk/i }));
+    const scope = within(screen.getByRole('dialog'));
+    const picker = scope.getByLabelText('Trunk') as HTMLSelectElement;
+    expect([...picker.options].map(o => o.value)).toEqual(['', 't-2']);
+    fireEvent.change(picker, { target: { value: 't-2' } });
+    mocks.moveNumberToTrunk.mockRejectedValueOnce(new Error('This trunk is reserved for another tenant.'));
+    fireEvent.click(scope.getByRole('button', { name: /move number/i }));
+    expect((await scope.findByRole('alert')).textContent).toMatch(/reserved/);
+    fireEvent.click(scope.getByRole('button', { name: /move number/i }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.moveNumberToTrunk).toHaveBeenLastCalledWith('pn-sip', { gossip_trunk_id: 't-2' });
+  });
+
+  it('reads no trunks and offers no move while no carrier needs one', async () => {
+    mocks.listTelephonyProviders.mockResolvedValue(PROVIDERS);
+    render(<SAPhoneNumbersPage />);
+    fireEvent.click(await screen.findByText('+918046733449'));
+    await screen.findByRole('button', { name: /retire/i });
+    expect(screen.queryByRole('button', { name: /move to another trunk/i })).toBeNull();
+    expect(mocks.listGossipTrunks).not.toHaveBeenCalled();
   });
 });

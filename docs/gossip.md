@@ -33,7 +33,9 @@ and again by the edge.
 - **GS6.** The password is sealed by the credential sealer that seals carrier credentials (B19):
   same keyring or KMS key, sealing context `{provider: 'gossip', credentialId: <trunk id>,
   tenantId: <reserved tenant, or 'shared'>, version}`, so a sealed value moved to another row does
-  not open. It is never returned (`password_set` only), logged or audited. With no key configured, a trunk
+  not open. It is never returned (`password_set` only), logged or audited. An edit that leaves it empty keeps
+  it, except when the server or the username changes: then it must be entered again, so a stored password is
+  never sent to a new place. With no key configured, a trunk
   with a password cannot be saved. The keyring check at boot and
   the key move (`rewrap-telephony-credentials`, SEC128) cover these rows too.
 - **GS7.** Only super-admin routes read or write trunks (`/super-admin/gossip/trunks`), each write

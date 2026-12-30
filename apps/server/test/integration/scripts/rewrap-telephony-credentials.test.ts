@@ -6,6 +6,7 @@ import { closeTestPool, truncateAll } from '../setup/test-utils.js';
 import { findSealed, rewrapAll } from '../../../scripts/rewrap-telephony-credentials.js';
 import { CredentialSealer, EnvKeyringWrapper, type SealContext } from '../../../src/telephony/credentials/credential-sealer.js';
 import { MAGICKVOICE_PROVIDER, SIGNING_SECRET_SEAL_PROVIDER } from '../../../src/agency/integrations/integration-link-service.js';
+import { trunkSealContext } from '../../../src/telephony/gossip/gossip-trunk-seal.js';
 import { mfaSealContext } from '../../../src/auth/super-admin-mfa-seal.js';
 
 /**
@@ -13,7 +14,7 @@ import { mfaSealContext } from '../../../src/auth/super-admin-mfa-seal.js';
  * §7). Real Postgres; the move here is env:v1 → env:v2, the same path as env → KMS (the sealer
  * picks the wrapper; tests/unit/telephony/kms-key-wrapper.test.ts covers KMS). Every seal the
  * server keeps moves (a carrier secret, a MagickVoice key, its signing secret and the previous
- * one, a super-admin's two-step secret: SEC53), each still opens under its own context afterwards, and a row rotated between the read
+ * one, a super-admin's two-step secret: SEC53, a SIP trunk's password: GS6), each still opens under its own context afterwards, and a row rotated between the read
  * and the write is left alone.
  */
 
@@ -27,6 +28,8 @@ let tenant: string;
 let credential: string;
 let link: string;
 let admin: string;
+let sharedTrunk: string;
+let reservedTrunk: string;
 
 async function q<T extends Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
   return (await getPool().query<T>(sql, params)).rows;
@@ -78,6 +81,18 @@ beforeEach(async () => {
      VALUES ($1, $2, 'x', 'Asha Rao', $3, $4, $5, 3, now())`,
     [admin, `asha-${admin.slice(0, 8)}@example.in`, totp.kekId, totp.wrappedDek, totp.ciphertext],
   );
+  // A shared SIP trunk, one reserved for the tenant, and one with no password (nothing to move).
+  sharedTrunk = randomUUID();
+  reservedTrunk = randomUUID();
+  for (const [id, tenantId] of [[sharedTrunk, null], [reservedTrunk, tenant]] as const) {
+    const s = await oldSealer.seal({ password: `sip-${id}` }, trunkSealContext(id, tenantId, 2));
+    await q(
+      `INSERT INTO gossip_trunks (id, tenant_id, label, config, password_ciphertext, password_wrapped_dek, password_kek_id, password_version, created_by, updated_by)
+       VALUES ($1::uuid, $2, $1::text, '{}', $3, $4, $5, 2, $6, $6)`,
+      [id, tenantId, s.ciphertext, s.wrappedDek, s.kekId, admin],
+    );
+  }
+  await q(`INSERT INTO gossip_trunks (label, config, created_by, updated_by) VALUES ('open', '{}', $1, $1)`, [admin]);
   await q(`INSERT INTO super_admins (email, password_hash, name) VALUES ($1, 'x', 'Ravi Kumar')`, [`ravi-${admin.slice(0, 8)}@example.in`]);
 });
 afterAll(async () => {
@@ -87,15 +102,15 @@ afterAll(async () => {
 
 describe('scripts/rewrap-telephony-credentials (integration)', () => {
   it('a dry run counts every seal under another key and writes nothing', async () => {
-    expect(await rewrapAll(newSealer, { dryRun: true })).toEqual({ found: 6, moved: 0, skipped: 0, failed: [] });
-    expect((await findSealed(getPool(), 'env:v2')).map((s) => s.kekId)).toEqual(Array(6).fill('env:v1'));
+    expect(await rewrapAll(newSealer, { dryRun: true })).toEqual({ found: 8, moved: 0, skipped: 0, failed: [] });
+    expect((await findSealed(getPool(), 'env:v2')).map((s) => s.kekId)).toEqual(Array(8).fill('env:v1'));
     expect((await findSealed(getPool(), 'env:v2')).map((s) => s.label)).toContain(`super-admin ${admin} two-step secret v3`);
     const [a] = await q<{ mfa_kek_id: string }>(`SELECT mfa_kek_id FROM super_admins WHERE id = $1`, [admin]);
     expect(a!.mfa_kek_id).toBe('env:v1');
   });
 
   it('moves every seal under the active key; each opens under its own context with only that key', async () => {
-    expect(await rewrapAll(newSealer)).toEqual({ found: 6, moved: 6, skipped: 0, failed: [] });
+    expect(await rewrapAll(newSealer)).toEqual({ found: 8, moved: 8, skipped: 0, failed: [] });
     expect(await findSealed(getPool(), 'env:v2')).toEqual([]);
 
     const secrets = await q<{ secret_version: number; secret_ciphertext: Buffer; wrapped_dek: Buffer; kek_id: string }>(
@@ -119,6 +134,15 @@ describe('scripts/rewrap-telephony-credentials (integration)', () => {
     expect(sa!.mfa_kek_id).toBe('env:v2');
     expect(await v2Only.open({ kekId: sa!.mfa_kek_id, wrappedDek: sa!.mfa_wrapped_dek, ciphertext: sa!.mfa_secret_ciphertext }, mfaSealContext(admin, 3)))
       .toEqual({ totp: 'dG90cC1zZWNyZXQ=' });
+    // The trunks' passwords too, and the move is no edit: an open form still saves.
+    const trunks = await q<{ id: string; tenant_id: string | null; password_kek_id: string; password_wrapped_dek: Buffer; password_ciphertext: Buffer; untouched: boolean }>(
+      `SELECT *, updated_at = created_at AS untouched FROM gossip_trunks WHERE password_kek_id IS NOT NULL`);
+    expect(trunks.map((t) => t.id).sort()).toEqual([sharedTrunk, reservedTrunk].sort());
+    for (const t of trunks) {
+      expect(t.untouched).toBe(true);
+      expect(await v2Only.open({ kekId: t.password_kek_id, wrappedDek: t.password_wrapped_dek, ciphertext: t.password_ciphertext }, trunkSealContext(t.id, t.tenant_id, 2)))
+        .toEqual({ password: `sip-${t.id}` });
+    }
 
     // A second run finds nothing.
     expect(await rewrapAll(newSealer)).toEqual({ found: 0, moved: 0, skipped: 0, failed: [] });
@@ -152,10 +176,17 @@ describe('scripts/rewrap-telephony-credentials (integration)', () => {
     expect(a!.mfa_kek_id).toBe('env:v1');
   });
 
+  it('leaves a trunk password changed between the read and the write', async () => {
+    const row = (await findSealed(getPool(), 'env:v2')).find((s) => s.label.startsWith(`SIP trunk ${sharedTrunk}`))!;
+    const to = await newSealer.rewrap(row, row.ctx);
+    await q(`UPDATE gossip_trunks SET password_version = 3 WHERE id = $1`, [sharedTrunk]);
+    expect(await row.write(getPool(), row.kekId, to!)).toBe(false);
+  });
+
   it('reports a seal it cannot open and moves the rest', async () => {
     await q(`UPDATE telephony_credential_secrets SET kek_id = 'env:v9' WHERE secret_version = 1`);
     const s = await rewrapAll(newSealer);
-    expect(s).toMatchObject({ found: 6, moved: 5, skipped: 0 });
+    expect(s).toMatchObject({ found: 8, moved: 7, skipped: 0 });
     expect(s.failed).toEqual([{ label: `telephony credential ${credential} v1`, error: expect.stringMatching(/^CredentialSealError/) }]);
   });
 });

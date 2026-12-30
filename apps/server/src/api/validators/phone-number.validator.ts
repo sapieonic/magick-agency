@@ -15,6 +15,8 @@ export const createPhoneNumberSchema = z.object({
   // CR6: the tenant credential to pin the number to (a carrier whose tenant-account numbers
   // are added by hand). Omitted or null: the service's own account. The route judges it.
   telephony_credential_id: z.string().uuid().nullable().optional(),
+  // docs/gossip.md GS2: the SIP trunk, on the carrier that needs one. The route judges it.
+  gossip_trunk_id: z.string().uuid().nullable().optional(),
   // No `pool_eligible` on the wire: there is no pooled number. The column stays
   // in the schema at its default `false`; an unknown key is stripped by Zod, so a
   // client sending it is ignored, not refused.
@@ -26,7 +28,8 @@ export const updatePhoneNumberSchema = z.object({
   status: z.enum(['active', 'retired', 'deleted']).optional(),
   max_concurrent_calls: z.number().int().min(1).optional(),
   // No `pool_eligible`, as in the create schema. No `provider_id` or `telephony_credential_id`
-  // either: a number's carrier and its pin never change after it is created (CR6, CR7); Zod
+  // either: a number's carrier and its pin never change after it is created (CR6, CR7), and its SIP
+  // trunk changes by its own route; Zod
   // strips them, so a client sending them changes nothing.
 });
 
@@ -34,6 +37,11 @@ export const updatePhoneNumberSchema = z.object({
 // /phone-numbers/:id/pin`). The credential is the only field; the route and the repository judge it.
 export const pinPhoneNumberSchema = z.object({
   telephony_credential_id: z.string().uuid(),
+}).strict();
+
+// docs/gossip.md GS2: put a number on another SIP trunk (`POST /phone-numbers/:id/trunk`).
+export const moveNumberToTrunkSchema = z.object({
+  gossip_trunk_id: z.string().uuid(),
 }).strict();
 
 export const assignPhoneNumberSchema = z.object({
