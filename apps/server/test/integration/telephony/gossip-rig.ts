@@ -100,13 +100,17 @@ export async function seedGossipTenant(): Promise<void> {
     'INSERT INTO account_settings (tenant_id, account_id, max_concurrent_calls, allow_recording) VALUES ($1, $2, 10000, true)', [TENANT, ACCOUNT]);
 }
 
-export async function startGossipRig(opts: { carrierRouteHint?: string } = {}): Promise<GossipRig> {
+/** Fresh tables and Redis, the shared trunk and our two numbers. */
+export async function seedGossip(): Promise<void> {
   await seedGossipTenant();
   await flushTestRedis();
   await insertTrunk(TRUNK);
   await insertNumber(NUMBER, TRUNK);
   await insertNumber(NUMBER_NO_TRUNK, null);
+}
 
+export async function startGossipRig(opts: { carrierRouteHint?: string } = {}): Promise<GossipRig> {
+  await seedGossip();
   let origin = '';
   const answers: GossipRig['answers'] = [];
   const post = async (request: SignedRequest): Promise<number> => {
@@ -131,26 +135,39 @@ export async function startGossipRig(opts: { carrierRouteHint?: string } = {}): 
   setGossipClientForTests(new GossipClient({
     baseUrl: gossip.baseUrl, token: gossip.token, dialTimeoutMs: GOSSIP_DIAL_TIMEOUT_MS, fetch: edge.fetch,
   }), gossip);
-  resetGossipUpgradeNoncesForTests();
+  const server = await startServer(opts);
+  origin = server.origin;
+  return {
+    ...server, edge, answers, post,
+    async stop() {
+      await server.stop();
+      await edge.close();
+      setGossipClientForTests(null);
+    },
+  };
+}
 
+/** The app and its engines, listening on loopback; the carrier's client is the caller's to set. */
+export async function startServer(
+  opts: { carrierRouteHint?: string; port?: number } = {},
+): Promise<Pick<GossipRig, 'app' | 'origin' | 'bridge' | 'stop'>> {
+  resetGossipUpgradeNoncesForTests();
   resetVoiceEngineForTests();
   await resetAgencyRuntimeForTests();
   if (opts.carrierRouteHint) ensureVoiceEngine(getTestRedis(), { carrierRouteHint: opts.carrierRouteHint });
   const ctx: AppContext = { config, pool: getPool(), redis: getTestRedis() };
   const app = await buildApp({ ctx });
-  await app.listen({ port: 0, host: '127.0.0.1' });
-  origin = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+  await app.listen({ port: opts.port ?? 0, host: '127.0.0.1' });
+  const origin = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
   const bridge = ensureVoiceEngine(getTestRedis()).bridge;
   const stops = [await startVoice(ctx), await startAgency(ctx)];
 
   return {
-    app, origin, bridge, edge, answers, post,
+    app, origin, bridge,
     async stop() {
       for (const stop of stops.reverse()) await stop();
       await bridge.gracefulShutdown();
       await app.close();
-      await edge.close();
-      setGossipClientForTests(null);
       resetVoiceEngineForTests();
       await resetAgencyRuntimeForTests();
     },

@@ -154,7 +154,7 @@ describe('the trunk sync across processes (GS8)', () => {
     getGossipSync()!.handleCallback({} as never);
 
     const requestSync = vi.fn();
-    setGossipSync({ requestSync, handleCallback: vi.fn() });
+    setGossipSync({ requestSync, handleCallback: () => false });
     emitFrom(0, 'gossip.request_sync', { reason: 'dial found its trunk missing' });
     await new Promise((r) => setImmediate(r));
     expect(requestSync).toHaveBeenCalledWith('dial found its trunk missing');

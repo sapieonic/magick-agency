@@ -40,7 +40,7 @@ import {
 let rig: GossipRig;
 let station: Station | null = null;
 const requestSync = vi.fn();
-const handleCallback = vi.fn();
+const handleCallback = vi.fn(() => true);
 
 beforeAll(() => {
   expect(env).toEqual(GOSSIP_E2E_ENV);
@@ -389,13 +389,25 @@ describe('the account`s own URL, /events', () => {
     expect(handleCallback).toHaveBeenCalledWith(expect.objectContaining({ event: 'edge-started', boot_id: rig.edge.bootId }));
   }, 60_000);
 
+  it('edge-started is a 503 while no sync takes it, so the edge delivers it again', async () => {
+    handleCallback.mockReturnValueOnce(false);
+    expect(await rig.edge.sendEdgeStarted()).toBe(503);
+    setGossipSync(null);
+    expect(await rig.edge.sendEdgeStarted()).toBe(503);
+    setGossipSync({ requestSync, handleCallback });
+    expect(await rig.edge.sendEdgeStarted()).toBe(200);
+  }, 60_000);
+
   it('a hang-up after the edge restarted ends the call it names', async () => {
     const call = await live();
     const url = `${config.telephony.gossip.webhookBaseUrl}/events`;
     const ended = { status: 'failed', reason: 'edge_restart', q850: null, sip_status: null, ended_by: 'local', duration_s: 5, ...TIMES };
     expect(await rig.post(callback(call, 'hangup', ended, { url, secrets: ['another-secret-that-is-long-enough-0'] }))).toBe(401);
     expect(rig.bridge.getSession(call.callId)).toBeDefined();
+    // The sync says false of every event but `edge-started`; that refuses no call's.
+    handleCallback.mockReturnValue(false);
     expect(await rig.post(callback(call, 'hangup', ended, { url }))).toBe(200);
+    handleCallback.mockReturnValue(true);
     await terminal(call.callId);
     // One for a call we never made is answered and dropped.
     expect(await rig.post(callback({ ...call, callId: '5b0a7f04-7a0d-4c0e-9f7e-000000000003' }, 'hangup', ended, { url }))).toBe(200);

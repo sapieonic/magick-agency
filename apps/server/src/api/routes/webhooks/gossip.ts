@@ -145,8 +145,10 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
     }
     // An event a newer edge sends that this version has no use for.
     if (event.event === 'unknown') return answer(200);
-    getGossipSync()?.handleCallback(event);
-    if (event.event === 'edge-started') return answer(200);
+    // Not claimed: the sync only looks at the edge, so a repeat does no harm. One no running sync
+    // took (it is starting or stopping) is a 503, and the edge delivers it again. The answer is read
+    // for this event alone: the sync gives false for every other.
+    if (event.event === 'edge-started') return getGossipSync()?.handleCallback(event) ? answer(200) : GOSSIP_CALLBACK_UNAVAILABLE;
 
     const clientRef = 'client_ref' in event && typeof event.client_ref === 'string' ? event.client_ref : null;
     if (urlCallId !== null && clientRef !== urlCallId) {

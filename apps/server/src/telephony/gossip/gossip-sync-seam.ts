@@ -6,7 +6,7 @@ import type { GossipCallback } from '@magick-comms/gossip-sdk';
 
 export interface GossipSyncSeam {
   /** Any verified callback of ours: the sync reads the edge's boot id and `edge-started` off it. */
-  handleCallback(event: GossipCallback): void;
+  handleCallback(event: GossipCallback): boolean;
   /** Push again soon: an edit, or a dial that found its trunk missing. Never throws, never waits. */
   requestSync(reason: string): void;
 }

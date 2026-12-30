@@ -96,7 +96,7 @@ export function installIpcCacheInvalidation(channel: IpcChannel): void {
  */
 export function installIpcGossipSync(channel: IpcChannel): void {
   setGossipSync({
-    handleCallback: () => {},
+    handleCallback: () => false,
     requestSync: (reason) => { channel.emit('gossip.request_sync', { reason: reason.slice(0, 128) }); },
   });
 }
