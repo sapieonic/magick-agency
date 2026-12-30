@@ -52,10 +52,10 @@ export interface GossipTrunkSettings {
 
 /**
  * How the last push of one trunk went (GS8), from this server's memory:
- * `off` (the trunk is off, so it is not at the edge), `pending` (not pushed yet since the start,
- * the edge's restart or the last edit), `synced`, `refused` (the edge will not take it: `code`),
+ * `off` (the trunk is off and the edge does not have it), `pending` (not pushed yet since the start,
+ * the edge's restart or the last edit; a trunk that is off: the edge may still have it), `synced`, `refused` (the edge will not take it: `code`),
  * `failed` (did not work this time; tried again soon), `password_unreadable` (the stored password
- * does not open, so the edge keeps what it has).
+ * does not open, so the trunk is not sent).
  */
 export type GossipTrunkSyncState = 'off' | 'pending' | 'synced' | 'refused' | 'failed' | 'password_unreadable';
 
@@ -92,6 +92,8 @@ export interface GossipEdgeStatus {
   reachable: boolean;
   /** It is finishing its calls before a restart and takes no new ones. */
   draining: boolean;
+  /** Somebody else keeps changing our trunks at the edge: most likely another deployment with the same consumer id. */
+  contested: boolean;
   /** The trunk sync as a whole; `stopped` when it does not run in this process. */
   sync: 'stopped' | 'starting' | 'synced' | 'degraded' | 'failing';
   /** Why the last push failed as a whole, or null. */

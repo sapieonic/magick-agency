@@ -135,6 +135,57 @@ describe('GossipTrunkSync', () => {
     expect(edge.trunkIds).toEqual([]);
   });
 
+  it('a key service that cannot be reached fails the run, which is tried again soon', async () => {
+    rows = [await digestTrunk()];
+    const { id } = rows[0]!;
+    sync = make();
+    sync.start();
+    await vi.waitFor(() => expect(state(id)).toBe('synced'));
+    // The edge restarts while KMS throttles: held back, the trunk would be gone until the next check.
+    const throttled = Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+    const open = vi.spyOn(sealer, 'open').mockRejectedValue(throttled);
+    edge.restart();
+    sync.handleCallback(edge.edgeStarted());
+    await vi.waitFor(() => expect(sync.status()).toMatchObject({ state: 'failing', lastOutcome: 'source_error' }));
+    expect(metrics.failure).toHaveBeenCalledWith('source');
+    expect(state(id)).not.toBe('password_unreadable');
+    expect(edge.trunkIds).toEqual([]);
+    open.mockRestore();
+    await vi.waitFor(() => expect(edge.trunkConfig(id)).toMatchObject({ auth: { password: PASSWORD } }), SDK_GAP);
+  });
+
+  it('tells a callback whether it was taken: not before the start, nor after the stop', async () => {
+    sync = make();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(false);
+    sync.start();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(true);
+    await sync.stop();
+    expect(sync.handleCallback(edge.edgeStarted())).toBe(false);
+  });
+
+  // Only the SDK's own checks count, four in a row, and a second is their least gap.
+  it('says so when another deployment uses the same account: each keeps removing the other`s trunks', { timeout: 20_000 }, async () => {
+    const checks = { ...timing, checkIntervalMs: 1_000 };
+    rows = [ipTrunk()];
+    const stop = startGossipTrunkSync({ client: clientOf(edge), consumer: CONSUMER, repo: { listForSync }, sealer, timing: checks });
+    sync = getGossipTrunkSync()!;
+    const read = metrics.provider.mock.calls[0]![0] as () => { failing: boolean; contested: boolean };
+    await vi.waitFor(() => expect(sync.status().state).toBe('synced'));
+    expect(read().contested).toBe(false);
+    const theirRows = [ipTrunk()];
+    const theirs = new GossipTrunkSync({ client: clientOf(edge), consumer: CONSUMER, repo: { listForSync: async () => structuredClone(theirRows) }, sealer, timing: checks });
+    theirs.start();
+    try {
+      // Every run completes, so `failing` never says it.
+      await vi.waitFor(() => expect(read()).toMatchObject({ contested: true, failing: false }), { timeout: 15_000 });
+      expect(sync.status()).toMatchObject({ contested: true, state: 'degraded', lastOutcome: 'complete' });
+      expect(metrics.failure).toHaveBeenCalledWith('conflict');
+    } finally {
+      await theirs.stop();
+      await stop();
+    }
+  });
+
   it('pushes again after the edge restarted and said so', async () => {
     rows = [ipTrunk(), ipTrunk()];
     sync = make();
@@ -248,9 +299,9 @@ describe('GossipTrunkSync', () => {
     sync = getGossipTrunkSync()!;
     expect(getGossipSync()).toBe(sync);
     expect(metrics.prime).toHaveBeenCalledTimes(1);
-    const read = metrics.provider.mock.calls[0]![0] as () => { failing: boolean; problems: number };
+    const read = metrics.provider.mock.calls[0]![0] as () => { failing: boolean; contested: boolean; problems: number };
     await vi.waitFor(() => expect(sync.status().state).toBe('synced'));
-    expect(read()).toEqual({ failing: false, problems: 0 });
+    expect(read()).toEqual({ failing: false, contested: false, problems: 0 });
     edge.down();
     void sync.sendAgain();
     await vi.waitFor(() => expect(read().failing).toBe(true));

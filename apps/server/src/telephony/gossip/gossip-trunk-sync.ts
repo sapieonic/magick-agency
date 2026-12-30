@@ -7,7 +7,7 @@ import { createChildLogger } from '@magick-agency/observability';
 import { primeGossipTrunkSync, setGossipTrunkSyncProvider, trackGossipTrunkSyncFailure } from '@magick-agency/observability/metrics/voice';
 import type { GossipTrunkSyncState } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import type { GossipTrunkSyncRecord } from '@magick-agency/db/models/gossip-trunk.model';
-import type { CredentialSealer } from '../credentials/credential-sealer.js';
+import { CredentialSealError, type CredentialSealer } from '../credentials/credential-sealer.js';
 import { setGossipSync, type GossipSyncSeam } from './gossip-sync-seam.js';
 import { trunkSealContext } from './gossip-trunk-seal.js';
 
@@ -26,24 +26,33 @@ export interface GossipTrunkSyncDeps {
   timing?: { checkIntervalMs?: number; retryBaseMs?: number; retryMaxMs?: number; authRetryMs?: number; hintGapMs?: number };
 }
 
-/** The edge's list as the database has it now. A failed read throws; a partial list would remove working trunks. */
+/** The stored password of a digest trunk, or null when it can never open as things are: none stored, no key for it, a seal that does not fit. */
+async function openPassword(row: GossipTrunkSyncRecord, sealer: CredentialSealer | null): Promise<string | null> {
+  if (!row.sealed || !sealer) return null;
+  try {
+    const { password } = await sealer.open(row.sealed, trunkSealContext(row.id, row.tenant_id, row.password_version));
+    return typeof password === 'string' && password !== '' ? password : null;
+  } catch (err) {
+    if (err instanceof CredentialSealError) return null;
+    throw err;
+  }
+}
+
+/**
+ * The edge's list as the database has it now. A failed read throws, since a partial list would
+ * remove working trunks. So does a key service that cannot be reached: the run fails and is tried
+ * again soon, where a trunk held back would count as done and wait for the next check.
+ */
 async function readTrunks({ repo, sealer }: Pick<GossipTrunkSyncDeps, 'repo' | 'sealer'>): Promise<TrunkSourceData> {
   const rows = await repo.listForSync();
   const trunks = await Promise.all(rows.map(async (row) => {
     const config = structuredClone(row.config) as unknown as TrunkConfig;
     if (config.auth?.mode !== 'digest') return { id: row.id, config };
-    try {
-      if (!row.sealed) throw new Error('no password is stored');
-      if (!sealer) throw new Error('no credential key is configured');
-      const { password } = await sealer.open(row.sealed, trunkSealContext(row.id, row.tenant_id, row.password_version));
-      if (typeof password !== 'string' || password === '') throw new Error('the sealed value holds no password');
-      return { id: row.id, config: { ...config, auth: { ...config.auth, password } } };
-    } catch (err) {
-      // By id alone: the edge keeps what it has and every other trunk is still pushed. The sealer's
-      // errors carry no key or password.
-      log.error({ err, trunkId: row.id }, 'The password of a SIP trunk does not open; the edge keeps the settings it has');
-      return { id: row.id } as TrunkSourceData['trunks'][number];
-    }
+    const password = await openPassword(row, sealer);
+    if (password !== null) return { id: row.id, config: { ...config, auth: { ...config.auth, password } } };
+    // By id alone: what the edge has of it is left alone and every other trunk is still pushed.
+    log.error({ trunkId: row.id, stored: row.sealed !== null, keyConfigured: sealer !== null }, 'The password of a SIP trunk does not open, so the trunk is not sent to the edge');
+    return { id: row.id } as TrunkSourceData['trunks'][number];
   }));
   return { trunks };
 }
@@ -157,7 +166,7 @@ export function startGossipTrunkSync(deps: GossipTrunkSyncDeps): () => Promise<v
   primeGossipTrunkSync();
   setGossipTrunkSyncProvider(() => {
     const s = sync.status();
-    return { failing: s.state === 'failing', problems: s.problems.length };
+    return { failing: s.state === 'failing', contested: s.contested, problems: s.problems.length };
   });
   sync.start();
   return async () => {

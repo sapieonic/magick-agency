@@ -17,7 +17,7 @@ vi.mock('../../api/super-admin', () => ({ ...mocks }));
 import SAGossipTrunksPage from '../../pages/super-admin/SAGossipTrunksPage';
 import { edgeProblemText, trunkStatusText } from '../../utils/trunkStatus';
 
-const EDGE: GossipEdgeStatus = { reachable: true, draining: false, sync: 'synced', problem: null, last_synced_at: '2026-12-01T09:30:00Z' };
+const EDGE: GossipEdgeStatus = { reachable: true, draining: false, contested: false, sync: 'synced', problem: null, last_synced_at: '2026-12-01T09:30:00Z' };
 const UP: GossipTrunk['status'] = { sync: 'synced', code: null, field: null, state: 'up', registration: null, active_calls: 3 };
 
 function makeTrunk(over: Partial<GossipTrunk> = {}): GossipTrunk {
@@ -91,7 +91,7 @@ describe('SAGossipTrunksPage', () => {
     expect(screen.getByRole('status').textContent).toMatch(/firewalls/);
   });
 
-  it('an edit keeps the saved password while its field is empty, and asks again for a new server or username', async () => {
+  it('an edit keeps the saved password while its field is empty, and asks again when where or as whom it is used changes', async () => {
     await open();
     fireEvent.click(screen.getByRole('button', { name: /edit mumbai main/i }));
     const password = screen.getByLabelText('Password') as HTMLInputElement;
@@ -106,6 +106,13 @@ describe('SAGossipTrunksPage', () => {
     type('Username', 'someone');
     expect(password.required).toBe(true);
     type('Username', 'agency');
+    fireEvent.click(screen.getByRole('button', { name: /advanced settings/i }));
+    for (const [label, other, back] of [['Port', '5099', '5060'], ['Transport', 'tcp', 'udp'], ['Realm (optional)', 'r', '']] as const) {
+      expect(password.required).toBe(false);
+      type(label, other);
+      expect(password.required, label).toBe(true);
+      type(label, back);
+    }
     type('Calls at once', '40');
     save();
     await waitFor(() => expect(mocks.updateGossipTrunk).toHaveBeenCalledTimes(1));
@@ -186,7 +193,7 @@ describe('SAGossipTrunksPage', () => {
 });
 
 describe('the status in words', () => {
-  const of = (status: Partial<GossipTrunk['status']>) => trunkStatusText({ status: { ...UP, ...status } }).label;
+  const of = (status: Partial<GossipTrunk['status']>) => trunkStatusText({ ...makeTrunk(), status: { ...UP, ...status } }).label;
   it('reads what was sent first, then the login, then whether it answers', () => {
     expect(of({ sync: 'off' })).toBe('Off');
     expect(of({ sync: 'pending' })).toBe('Not sent yet');
@@ -197,9 +204,23 @@ describe('the status in words', () => {
     expect(of({ state: 'down' })).toBe('Not answering');
     expect(of({ state: 'unknown' })).toBe('Sent, not checked yet');
   });
+  it('with the check off, says that nobody checks, unless the login shows that it works', () => {
+    const { settings } = makeTrunk();
+    const unchecked = (registration: GossipTrunk['status']['registration']) =>
+      trunkStatusText({ enabled: true, settings: { ...settings, options: { enabled: false, interval_s: 30 } }, status: { ...UP, state: 'unknown', registration } }).label;
+    expect(unchecked('disabled')).toBe('Sent, checks are off');
+    expect(unchecked('registering')).toBe('Logging in');
+    expect(unchecked('registered')).toBe('Working');
+    expect(unchecked('failed')).toBe('Login failed');
+  });
+  it('a trunk that is off reads so only once the server says it is', () => {
+    const off = (sync: GossipTrunk['status']['sync']) => trunkStatusText({ ...makeTrunk(), enabled: false, status: { ...UP, sync } }).label;
+    expect([off('off'), off('pending'), off('failed')]).toEqual(['Off', 'Turning off', 'Turning off, trying again']);
+  });
   it('names the setting to check for each problem of the token', () => {
     expect(edgeProblemText({ ...EDGE, sync: 'failing', problem: 'unauthorized' })).toMatch(/GOSSIP_TOKEN/);
     expect(edgeProblemText({ ...EDGE, sync: 'failing', problem: 'wrong_consumer' })).toMatch(/GOSSIP_CONSUMER/);
+    expect(edgeProblemText({ ...EDGE, sync: 'degraded', contested: true })).toMatch(/Somebody else keeps changing our trunks/);
     expect(edgeProblemText({ ...EDGE, draining: true })).toMatch(/restart/);
     expect(edgeProblemText(EDGE)).toBeNull();
   });
