@@ -156,9 +156,10 @@ Every expression selects `${local.agency}` and nothing else.
 | `agy-event-loop-delay-p99` | `nodejs_eventloop_delay_p99_seconds` |
 | `agy-metric-cardinality-overflow` | `{otel_metric_overflow="true"}` |
 | `agy-cluster-child-crash` | `cluster_child_exits_total{expected="false"}`, with the new-series guard; the supervisor also records the series at zero when it starts |
-| `agy-credential-keyring-missing-keys` | `telephony_credential_missing_key_ids` above 0: stored carrier credential secrets sealed under a master key `TELEPHONY_CREDENTIAL_KEYS` does not hold (B19). Set at boot and after each hourly sweep; critical |
+| `agy-credential-keyring-missing-keys` | `telephony_credential_missing_key_ids` above 0: stored carrier credential secrets, MagickVoice keys or SIP trunk passwords sealed under a master key `TELEPHONY_CREDENTIAL_KEYS` does not hold (B19). Set at boot and after each hourly sweep; critical |
 | `agy-credential-sweep-failing` | `telephony_credential_sweeps_total{result="failed"}`, 2+ in 3h (the sweep is hourly), with the new-series guard; the housekeeping also records both results at zero when it starts |
 | `agy-carrier-api-refused` | `carrier_dial_refusals_total{kind="api_refused"}` by `provider`, 5+ in 15m, with the new-series guard: a tenant carrier account accepted a fresh login and refused the dial request itself with 401 (VoiceLink on a tenant's account, CR4: API access withdrawn). The campaign breaker pauses each campaign after 10 in a row; this tells an operator, whose fix is at the carrier. A count, not a sustained rate: the breaker stops a campaign's dials within 10 |
+| `agy-gossip-trunk-sync-failing` | `gossip_trunk_sync_failing` at 1 for 10m: the SIP trunk sync (`docs/gossip.md` GS8) keeps failing as a whole. No series, so no alert, where the carrier is not configured; critical |
 | `agy-insights-rollup-failing` | `agency_insights_rollup_failures_total`, 10+ in 15m, with the new-series guard |
 | `agy-insights-rollup-behind` | `agency_insights_rollup_oldest_dirty_seconds` above 120s (8 rollup intervals) for 10m |
 | `agy-insights-rollup-stalled` | `agency_insights_rollup_recompute_seconds_count`, no committed batch for ~15m (a pass that never finishes freezes the backlog gauges) |

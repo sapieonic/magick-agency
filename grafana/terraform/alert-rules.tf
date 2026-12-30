@@ -871,7 +871,7 @@ locals {
         severity      = "critical"
         no_data_state = "OK"
         summary       = "Stored carrier credentials or MagickVoice keys cannot be opened: their master key is missing from the keyring"
-        description   = "telephony_credential_missing_key_ids is {{ $value }} on {{ $labels.service_name }}: tenant carrier credential secrets (Plivo, Twilio, VoiceLink tenant accounts, B19) or accounts' MagickVoice integration keys (MV5) are sealed under master key ids that TELEPHONY_CREDENTIAL_KEYS does not hold, so they cannot be opened. Every call on an affected credential fails closed (no fallback to the service's VoiceLink account, B20): campaigns pinned to it place no calls, and the hangups and webhook signature checks of its calls already in flight fail too. An affected MagickVoice link cannot be checked (Re-check marks it failed, key_unreadable) and sends no automation (its runs are tried again with the backoff, then fail integration_key_unreadable, or integration_link_failed once a re-check has marked the link failed). The service's own VoiceLink calls are unaffected. The main-process ERROR 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS' (component telephony bootstrap) names the missing ids (kekIds). Almost always a deploy that dropped or renamed a keyring entry: restore the missing id:key pairs to TELEPHONY_CREDENTIAL_KEYS (from the keyring backup, kept apart from the database) and restart; the gauge reads 0 at the next boot. If a key is truly lost, its secrets never open again: a super-admin rotates each affected credential's secret (the Telephony Credentials screen), which reseals it under TELEPHONY_CREDENTIAL_ACTIVE_KEY, and an account admin pastes a key for each affected MagickVoice link with Replace key (Settings › Integrations), which seals it under the active key. No keyring configured at all (TELEPHONY_CREDENTIAL_KEYS unset) with credentials or links stored reads every stored key id as missing. Runbook: docs/operations.md, 'Alert runbooks'."
+        description   = "telephony_credential_missing_key_ids is {{ $value }} on {{ $labels.service_name }}: tenant carrier credential secrets (Plivo, Twilio, VoiceLink tenant accounts, B19) accounts' MagickVoice integration keys (MV5) or SIP trunk passwords (docs/gossip.md GS6) are sealed under master key ids that TELEPHONY_CREDENTIAL_KEYS does not hold, so they cannot be opened. Every call on an affected credential fails closed (no fallback to the service's VoiceLink account, B20): campaigns pinned to it place no calls, and the hangups and webhook signature checks of its calls already in flight fail too. An affected MagickVoice link cannot be checked (Re-check marks it failed, key_unreadable) and sends no automation (its runs are tried again with the backoff, then fail integration_key_unreadable, or integration_link_failed once a re-check has marked the link failed). A trunk whose password does not open keeps what the SIP edge already has, and has nothing after the edge restarts. The service's own VoiceLink calls are unaffected. The main-process ERROR 'Telephony credential secrets, MagickVoice keys or SIP trunk passwords are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS' (component telephony bootstrap) names the missing ids (kekIds). Almost always a deploy that dropped or renamed a keyring entry: restore the missing id:key pairs to TELEPHONY_CREDENTIAL_KEYS (from the keyring backup, kept apart from the database) and restart; the gauge reads 0 at the next boot. If a key is truly lost, its secrets never open again: a super-admin rotates each affected credential's secret (the Telephony Credentials screen), which reseals it under TELEPHONY_CREDENTIAL_ACTIVE_KEY, and an account admin pastes a key for each affected MagickVoice link with Replace key (Settings › Integrations), which seals it under the active key; a trunk's password is entered again on the SIP Trunks screen. No keyring configured at all (TELEPHONY_CREDENTIAL_KEYS unset) with credentials or links stored reads every stored key id as missing. Runbook: docs/operations.md, 'Alert runbooks'."
       },
       {
         uid  = "agy-credential-sweep-failing"
@@ -913,6 +913,32 @@ locals {
         no_data_state = "OK"
         summary       = "A tenant's carrier account accepts its login but refuses every dial"
         description   = "carrier_dial_refusals_total{kind=\"api_refused\"} advanced by 5+ in 15m on {{ $labels.service_name }} (provider={{ $labels.provider }}): the carrier accepted a tenant credential's login, then refused the dial request itself with 401 on the fresh token. Its API access is withdrawn or restricted at the carrier while the login still works (docs/carriers.md CR4), so every dial on that account fails, and the credential is not marked (the login is the only verdict on it). Each campaign on it is paused carrier_refusing_calls after 10 such refusals in a row (its agency_campaign.auto_paused audit row carries cause carrier_api_refused); soft-phone calls on it keep failing with CARRIER_API_REFUSED. Find the account: agency_calls with error_code 'CARRIER_API_REFUSED' in the last 15m (telephony_credential_id, tenant_id), or the auto_paused audit rows with that cause. Ask the tenant to have API access restored on their carrier account, then have a supervisor resume the paused campaigns; to dial meanwhile, move the campaigns to another carrier account. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+    ]
+
+    # ── The SIP edge's trunks (docs/gossip.md GS8) ───────────────────────
+    #
+    # The main process pushes our SIP trunks to the edge, which forgets them when it restarts. The
+    # gauge exists only where the carrier is configured (GOSSIP_*), so nothing here can fire
+    # while the carrier is off.
+    "sip-trunks" = [
+      {
+        uid  = "agy-gossip-trunk-sync-failing"
+        name = "SIP trunks are not reaching the SIP edge"
+        # 1 while the last run failed as a whole (edge unreachable, token refused, another
+        # consumer's token, the trunks unreadable), 0 once a run completes; a single refused trunk
+        # is not a failed run (the SIP Trunks screen names it). The sync retries by itself within
+        # seconds to a few minutes, so 10m rides out an edge restart or a deploy. max BY
+        # service_name: one main process per deployment. Pages: an edge that cannot be reached
+        # takes no calls, and one that restarted without its trunks has none to dial on.
+        expr          = "max by (service_name) (gossip_trunk_sync_failing{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "10m"
+        severity      = "critical"
+        no_data_state = "OK"
+        summary       = "Our SIP trunks have not reached the SIP edge for 10 minutes"
+        description   = "gossip_trunk_sync_failing has been 1 for 10m on {{ $labels.service_name }}: every run of the SIP trunk sync (docs/gossip.md GS8) has failed. While the edge cannot be reached, every call on the gossip carrier fails; while only the sync fails, calls go on with the trunks the edge already has, but edits do not arrive and an edge restart leaves it with no trunks. Other carriers are unaffected. The banner on the super-admin SIP Trunks screen and gossip_trunk_sync_failures_total by phase say why: edge = not reachable or answering with an error (check the edge's own health and the network between them); auth = our token is refused (GOSSIP_TOKEN); consumer = the token belongs to another account on the edge, so nothing was written (GOSSIP_CONSUMER, GOSSIP_TOKEN); source = our Postgres read failed. Nothing needs replaying after the fix: the sync retries by itself, and Send again on the screen runs it at once. Runbook: docs/operations.md, 'Alert runbooks'."
       },
     ]
 
