@@ -289,6 +289,28 @@ describe('a call that settles with no outcome (§5: the campaign path\'s retry r
       .toMatchObject({ charge: 'attempt' });
   });
 
+  it('the same dial on a carrier that counts it as an attempt: the campaign`s `failed` rule, never sooner than 15 min', () => {
+    const lost = (over: Record<string, unknown> = {}) => manualNoOutcomeSettlement({
+      ...base, outcome: 'failed', dialOutcomeUnknown: true, unknownDialSpendsAttempt: true, ...over,
+    } as never);
+    const wait = (r: ReturnType<typeof lost>) => (r.kind === 'settle' ? r.decision.nextAttemptAt!.getTime() - NOW.getTime() : null);
+    const soon = lost({ policy: { failed: { delay_minutes: 0, max_attempts: 9 } } });
+    expect(soon).toMatchObject({ kind: 'settle', charge: 'attempt', decision: { contactState: 'pending' } });
+    expect(wait(soon)).toBe(15 * 60_000);
+    expect(wait(lost({ policy: { failed: { delay_minutes: 45, max_attempts: 9 } } }))).toBe(45 * 60_000);
+    expect(lost({ policy: { failed: { delay_minutes: 0, max_attempts: 2 } } }))
+      .toMatchObject({ charge: 'attempt', decision: { contactState: 'exhausted', nextAttemptAt: null } });
+    // The process that dialled died: the same dial, reaped.
+    expect(manualNoOutcomeSettlement({ ...base, outcome: 'orphaned', unknownDialSpendsAttempt: true } as never)).toMatchObject({ charge: 'attempt' });
+    expect(manualNoOutcomeSettlement({ ...base, answered: true, outcome: 'orphaned', unknownDialSpendsAttempt: true } as never)).toMatchObject({ charge: 'our_fault' });
+  });
+
+  it('the trunk`s or the edge`s fault: the our-fault ledger, whatever the campaign`s `failed` rule', () => {
+    const r = manualNoOutcomeSettlement({ ...base, outcome: 'failed', fault: true, policy: { failed: { delay_minutes: 0, max_attempts: 1 } } } as never);
+    expect(r).toMatchObject({ kind: 'settle', charge: 'our_fault', decision: { contactState: 'pending' } });
+    expect(r.kind === 'settle' && r.decision.nextAttemptAt!.getTime() - NOW.getTime()).toBe(5 * 60_000);
+  });
+
   it('a lapsed bridged call: the allowance, and connected is never retried by default', () => {
     expect(manualNoOutcomeSettlement({ ...base, bridged: true, outcome: 'connected' }))
       .toMatchObject({ charge: 'attempt', decision: { contactState: 'completed', reason: 'outcome_not_retryable' } });

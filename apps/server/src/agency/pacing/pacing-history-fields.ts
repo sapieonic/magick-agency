@@ -62,9 +62,12 @@ export const PACING_IDLE_FIELD: Readonly<Record<AgencyPacingIdleReason, PacingHi
  *  - `dialling_policy_unavailable`: the tenant's dialling policy (docs/security.md SEC12: the
  *    calling ceiling and the allowed countries) could not be read, so the tick reserved and
  *    claimed nothing. Counted as `idle_no_reservations` for `dedications_unavailable`'s reasons.
+ *  - `caller_ids_held`: every caller ID the campaign could dial from is held, because its trunk is
+ *    full, down or silent (docs/gossip.md §5). It clears by itself, so the tick is not quiescent.
+ *    Counted as `idle_no_reservations` for `dedications_unavailable`'s reasons.
  */
 export const TICK_IDLE_REASONS = [
-  ...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held', 'dialling_policy_unavailable',
+  ...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held', 'dialling_policy_unavailable', 'caller_ids_held',
 ] as const;
 
 export type TickIdleReason = (typeof TICK_IDLE_REASONS)[number];
@@ -75,4 +78,5 @@ export const PACING_TICK_IDLE_FIELD: Readonly<Record<TickIdleReason, PacingHisto
   dedications_unavailable: 'idle_no_reservations',
   strategy_held: 'idle_no_agents',
   dialling_policy_unavailable: 'idle_no_reservations',
+  caller_ids_held: 'idle_no_reservations',
 };

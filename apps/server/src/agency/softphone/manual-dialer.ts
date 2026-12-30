@@ -525,7 +525,7 @@ export class ManualDialer {
         if (entry.placing) await this.sendFrame(ended);
         dialOutcomeUnknown = await entry.dialSettled;
       }
-      await this.closeWithoutOutcome(ended, { dialOutcomeUnknown });
+      await this.closeWithoutOutcome(ended, { dialOutcomeUnknown, fault: ev.fault !== undefined });
     }
     log.info({ manualCallId: entry.id, outcome, bridged: before.bridged_at !== null, owesOutcome: ended?.bridged_at != null }, 'Soft-phone call ended');
     const fresh = await agencyManualCallRepository.findById(entry.id, scope);
@@ -544,7 +544,7 @@ export class ManualDialer {
    */
   private async closeWithoutOutcome(
     row: AgencyManualCallRecord,
-    opts: { dialOutcomeUnknown: boolean },
+    opts: { dialOutcomeUnknown: boolean; fault?: boolean },
   ): Promise<void> {
     for (let attempt = 1; attempt <= SETTLE_ATTEMPTS; attempt++) {
       const client = await getPool().connect().catch((err: unknown) => {

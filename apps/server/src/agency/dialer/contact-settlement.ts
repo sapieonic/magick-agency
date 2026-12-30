@@ -20,23 +20,28 @@ import {
   OUR_FAULT_RETIRED_STATE,
   ourFaultRedialBound,
   resolveOurFaultRedial,
+  unknownDialCharge,
   resolveRetryDecision,
 } from '../retry-policy.js';
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS } from '../../telephony/carrier-errors.js';
 import { outcomeRuleDelayMinutes } from '../contact-overrides.js';
+import { carrierChargesUnknownDials } from '../../telephony/carrier-catalog.js';
+import type { CarrierFault } from '../../telephony/carrier-module.js';
 
 const log = createChildLogger({ component: 'agency-dialer' });
 
 /**
  * Route the contact of an ended attempt. `needsDisposition` is the `ended` arm's
  * one answer to "is a disposition owed"; `bridgedAt` is the dialer's in-process
- * bridge stamp (`LiveAttempt.bridgedAt`).
+ * bridge stamp (`LiveAttempt.bridgedAt`). `fault`: the carrier says the trunk or our own edge
+ * was at fault and nobody was reached (docs/gossip.md §5), whatever the recorded outcome.
  */
 export async function settleContact(
   cmd: DialCommand,
   outcome: AgencyAttemptOutcome,
   needsDisposition: boolean,
   bridgedAt: Date | null,
+  fault?: CarrierFault,
 ): Promise<void> {
   // ── Our fault, before the bridge ─────────────────────────────────────────
   //
@@ -117,7 +122,7 @@ export async function settleContact(
    * people because of OUR pacing rather than their unavailability — the answer
    * is clear and the change is one clause.
    */
-  const ourFaultBeforeBridge = (outcome === 'agent_disconnected' || outcome === 'canceled')
+  const ourFaultBeforeBridge = (outcome === 'agent_disconnected' || outcome === 'canceled' || fault !== undefined)
     && bridgedAt === null;
   // The automation hook is on the customer's own unanswered branch only (the stamp's, below): a
   // redial's own end, the our-fault branch and an outcome-unknown hold fire nothing (MV45, MV46).
@@ -143,7 +148,9 @@ export async function settleContact(
     const ourFaultUsed = await agencyContactRepository
       .chargeOurFaultAttempt(cmd.contactId, outcome);
     const decision = resolveOurFaultRedial(
-      cmd.campaign.retry_policy, outcome, new Date(), ourFaultUsed,
+      // The campaign's rule for `failed` is the customer's allowance, so a carrier fault, which is
+      // recorded under it, takes the ledger's own delay and bound.
+      fault ? null : cmd.campaign.retry_policy, outcome, new Date(), ourFaultUsed,
     );
     const retirementLanded = await agencyContactRepository.markState(
       cmd.contactId, decision.contactState, {
@@ -189,7 +196,7 @@ export async function settleContact(
     if (decision.reason === 'our_fault_bound_reached' && retirementLanded) {
       // The counter and the campaign's pacing history (`our_fault_retired`), together.
       await countOurFaultRetirement({
-        tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome,
+        tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome: fault ? CARRIER_FAULT_RETIREMENT_LABEL : outcome,
       });
       // WARN rather than INFO, and deliberately thin: the `log.info` below
       // already carries the full decision. What this adds is a severity an alert
@@ -388,6 +395,9 @@ export async function parkRedialContact(cmd: DialCommand, outcome: AgencyAttempt
  */
 export const DIAL_OUTCOME_UNKNOWN_RETIREMENT_LABEL = 'dial_outcome_unknown';
 
+/** The label of a retirement whose dials kept failing by the trunk's or the edge's fault. */
+export const CARRIER_FAULT_RETIREMENT_LABEL = 'carrier_fault';
+
 /** The our-fault outcomes a campaign's `retry_policy` may cap (`ourFaultBeforeBridge` above). */
 const OUR_FAULT_OUTCOMES: ReadonlySet<AgencyAttemptOutcome> = new Set(['agent_disconnected', 'canceled']);
 
@@ -413,6 +423,10 @@ const OUR_FAULT_OUTCOMES: ReadonlySet<AgencyAttemptOutcome> = new Set(['agent_di
  * `agent_disconnected`, the campaign's cap for that our-fault outcome applies as it would
  * have (`ourFaultRedialBound`: it may only lower the bound).
  *
+ * On a carrier that counts such a dial as an attempt (`carrierChargesUnknownDials`), it is charged
+ * to `attempt_count` instead, under the campaign's `failed` rule, and waits the longer of the hold
+ * and that rule's delay: the person may have been called, so another call is one more attempt.
+ *
  * Never throws. A failed write leaves the contact `in_flight`, for the stranded-contact sweep,
  * whose requeue reads this dial (sent, never answered) and keeps the contact until
  * `dialed_at` + {@link DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS}, so the hold is not cut short.
@@ -422,15 +436,20 @@ export async function holdOutcomeUnknownContact(
   /** The attempt's recorded outcome, written to `last_outcome`. */
   outcome: AgencyAttemptOutcome,
 ): Promise<void> {
-  const notBefore = new Date(Date.now() + DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS);
+  const charge = carrierChargesUnknownDials(cmd.campaign.telephony_provider) ? unknownDialCharge(cmd.campaign.retry_policy) : null;
+  const notBefore = new Date(Date.now() + Math.max(DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, charge?.delayMs ?? 0));
   let landed: Awaited<ReturnType<typeof agencyContactRepository.requeueOrphaned>>;
   try {
     landed = await agencyContactRepository.requeueOrphaned(cmd.contactId, {
       reapedAttemptId: cmd.attemptId,
       notBefore,
       outcome,
-      bound: ourFaultRedialBound(OUR_FAULT_OUTCOMES.has(outcome) ? cmd.campaign.retry_policy : null, outcome),
-      retiredState: OUR_FAULT_RETIRED_STATE,
+      ...(charge
+        ? { bound: charge.bound, retiredState: charge.retiredState, spendsAttempt: true }
+        : {
+          bound: ourFaultRedialBound(OUR_FAULT_OUTCOMES.has(outcome) ? cmd.campaign.retry_policy : null, outcome),
+          retiredState: OUR_FAULT_RETIRED_STATE,
+        }),
     });
   } catch (err) {
     log.error({ err, contactId: cmd.contactId, attemptId: cmd.attemptId },
@@ -443,7 +462,7 @@ export async function holdOutcomeUnknownContact(
     return;
   }
   // Counted only when the retirement LANDED (a DNC row stays `suppressed`).
-  if (landed.state === OUR_FAULT_RETIRED_STATE) {
+  if (!charge && landed.state === OUR_FAULT_RETIRED_STATE) {
     await countOurFaultRetirement({
       tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome: DIAL_OUTCOME_UNKNOWN_RETIREMENT_LABEL,
     });
@@ -456,7 +475,7 @@ export async function holdOutcomeUnknownContact(
   log.info(
     {
       contactId: cmd.contactId, attemptId: cmd.attemptId, outcome, contactState: landed.state,
-      ourFaultUsed: landed.our_fault_attempts, nextAttemptAt: notBefore,
+      ourFaultUsed: landed.our_fault_attempts, spentAttempt: charge !== null, nextAttemptAt: landed.state === 'pending' ? notBefore : null,
     },
     'Contact of an outcome-unknown dial held back — the carrier may still place that call',
   );

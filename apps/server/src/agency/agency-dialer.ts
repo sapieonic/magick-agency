@@ -40,7 +40,8 @@ import {
   DEVICE_AWAY_BREAK_REASON,
   SOFTPHONE_BREAK_REASON,
 } from '@magick-agency/contracts/agency';
-import { carrierCancelsRinging, carrierNames } from '../telephony/carrier-catalog.js';
+import { carrierCancelsRinging, carrierNames, carrierTrunkFaultsPause } from '../telephony/carrier-catalog.js';
+import type { CarrierFault } from '../telephony/carrier-module.js';
 import type {
   AgencyActiveAttempt,
   AgencyAgentState,
@@ -58,7 +59,7 @@ import { campaignImportLineage, isCampaignSession, type AgencyCampaignRecord } f
 import { SYSTEM_AUDIT_ACTOR } from '../audit/platform/audit-actor.js';
 import { auditSoftphoneStarted } from './softphone/softphone-audit.js';
 import { pauseCampaignForCarrierAccount } from './carrier-account-pause.js';
-import { CarrierRefusalBreaker, refusalStreakOf } from './carrier-refusal-breaker.js';
+import { CarrierRefusalBreaker, refusalStreakOf, type RefusalStreak } from './carrier-refusal-breaker.js';
 import { DialLocks, type DialLockHandle } from './dial-lock.js';
 import { classifyDialRefusal, dialWasSent } from '../core/bridge/dial-refusals.js';
 import type { BreakRegistry } from '@magick-agency/domain/break-manager';
@@ -128,6 +129,9 @@ export type PreBindGraceCause = 'closed' | 'unanswered' | 'app_silent';
 
 const log = createChildLogger({ component: 'agency-dialer' });
 
+/** The unanswered ends (the bridge's outcomes) that a trunk brings only by working. */
+const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'declined', 'invalid_number', 'number_refused']);
+
 /** What the `ended` arm decided (`AgencyDialer.settleEnded`), for the contact's settlement. */
 interface EndedSettlement {
   /** Wrap-up took the agent, so the `ended` arm must not release them. */
@@ -136,6 +140,8 @@ interface EndedSettlement {
   rowEnded: boolean;
   outcome: AgencyAttemptOutcome;
   needsDisposition: boolean;
+  /** The trunk or our edge was at fault, not the contact ({@link settleContact}). */
+  fault?: CarrierFault;
 }
 
 /** Defined beside the errors that carry the rule; re-exported for the dial path's callers. */
@@ -1128,8 +1134,11 @@ export class AgencyDialer implements PooledDialer {
     // hold (the bridge's bottom guard, docs/tenant-access.md TA6): nothing was placed and the
     // contact did nothing wrong, so it goes back at once, uncharged; the pacing reconciler
     // pauses the campaign (`account_on_hold`) within one supervise pass.
+    // Not back-pressure that clears by itself when the carrier said how long to wait: at once would
+    // bring the same contact round again and again (docs/gossip.md §5).
+    const retryAfterMs = refusal.kind === 'capacity' ? refusal.retryAfterMs ?? 0 : 0;
     const capacityRefused =
-      refusal.kind === 'capacity' || refusal.kind === 'carrier_account' || refusal.kind === 'tenant_read_only'
+      (refusal.kind === 'capacity' && retryAfterMs === 0) || refusal.kind === 'carrier_account' || refusal.kind === 'tenant_read_only'
       || refusalStreakTripped;
     // The carrier cannot dial this contact's number at all (it passed our E.164 gate but
     // not the carrier's own check): terminal for the contact, as the pre-dial gate's
@@ -1150,7 +1159,7 @@ export class AgencyDialer implements PooledDialer {
     // answered while the dial was still in flight (late binding, a pooled dial) has since bound an
     // agent and sent them the panel, and they are the ones to release and to tell (final review:
     // a pooled call bound during its own dial, then ended outcome-unknown, left its agent on_call).
-    await this.abandonBeforeDial(live.cmd, reason, panelDelivered || live.panelDelivered, fate);
+    await this.abandonBeforeDial(live.cmd, reason, panelDelivered || live.panelDelivered, fate, retryAfterMs);
   }
 
   /**
@@ -1258,12 +1267,35 @@ export class AgencyDialer implements PooledDialer {
    * to (`refusalStreakOf`: PL11's, or the API streak of an account that logs in but cannot
    * dial, CR4), and pause the campaign `carrier_refusing_calls` when that streak reaches its
    * threshold. Only a campaign pinned to a tenant credential is counted: the service's own
-   * account is not a tenant's to fix. True when this rejection tripped the breaker. Never throws.
+   * account is not a tenant's to fix. Except on a carrier whose trunks are set up one by one
+   * (`carrierTrunkFaultsPause`): there a broken one refuses every dial of its campaigns, and
+   * dialling on would only work through the list. True when this rejection tripped the breaker. Never throws.
    */
   private async noteCarrierRefusal(cmd: DialCommand, err: unknown): Promise<boolean> {
-    if (!cmd.campaign.telephony_credential_id) return false;
+    if (!cmd.campaign.telephony_credential_id && !carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) return false;
     const streak = refusalStreakOf(err);
-    if (!streak) return false;
+    return streak ? this.countRefusal(cmd, streak) : false;
+  }
+
+  /**
+   * What a call's end says of the trunk, on a carrier that says (docs/gossip.md §5): its fault
+   * counts toward the pause as a refused dial does, and an end only a working trunk brings (an
+   * answer, busy, no answer, a dead number) breaks the streak. A placed dial does not, as it does
+   * for a tenant's own account: the trunk's refusal may come after it. Off the dial path; never throws.
+   */
+  private noteTrunkResult(live: LiveAttempt, ev: WebRtcLifecycleEvent): void {
+    const cmd = live.cmd;
+    if (!carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) return;
+    if (ev.fault === 'trunk') {
+      void this.countRefusal(cmd, 'account');
+    } else if (ev.answered || TRUNK_WORKED.has(ev.outcome ?? '')) {
+      void this.refusalBreaker.notePlaced(cmd.campaignId).catch((err) =>
+        log.warn({ err, campaignId: cmd.campaignId }, 'Carrier refusal streak not reset — it lapses with its TTL'));
+    }
+  }
+
+  /** Count one refusal in `streak`, and pause the campaign when it is the one too many. Never throws. */
+  private async countRefusal(cmd: DialCommand, streak: RefusalStreak): Promise<boolean> {
     try {
       if (!(await this.refusalBreaker.noteRefusal(cmd.campaignId, streak))) return false;
       log.warn({ campaignId: cmd.campaignId, attemptId: cmd.attemptId, streak }, 'The carrier refused this campaign\'s dials several times in a row — pausing it');
@@ -1301,6 +1333,8 @@ export class AgencyDialer implements PooledDialer {
     notifyAgent: boolean,
     /** What becomes of the contact ({@link AbandonedContactFate}). */
     fate: AbandonedContactFate,
+    /** `return_delayed` only: the wait the carrier asked for, when it is longer than ours. */
+    retryAfterMs = 0,
   ): Promise<void> {
     const outcome = reason === 'failed' ? 'failed' : 'orphaned';
     const dialOutcomeUnknown = fate === 'hold_unknown';
@@ -1376,7 +1410,7 @@ export class AgencyDialer implements PooledDialer {
       // rejects with no `ended`). An admission or rate-limit refusal is back-pressure, not a
       // failure, and a refused credential paused the campaign: at once (`return_now`).
       const notBefore = fate === 'return_delayed'
-        ? new Date(Date.now() + PRE_CARRIER_FAILURE_REDIAL_DELAY_MS)
+        ? new Date(Date.now() + Math.max(PRE_CARRIER_FAILURE_REDIAL_DELAY_MS, retryAfterMs))
         : new Date();
       await agencyContactRepository.unclaim(cmd.contactId, notBefore)
         .catch((err) => log.error({ err, contactId: cmd.contactId }, 'Failed to unclaim contact'));
@@ -1527,6 +1561,7 @@ export class AgencyDialer implements PooledDialer {
     // be ended", and a phase added to the bridge's union would have fallen straight
     // into teardown — ending a live call the instant the carrier answered it.
     if (ev.phase === 'answered') {
+      this.noteTrunkResult(live, ev);
       // A pooled dial picks its agent here (ring first, docs/predictive.md §6 stage 4).
       if (isPooledUnbound(live.cmd)) await this.onPooledAnswered(live, ev);
       else await this.onAnswered(live, ev);
@@ -2264,6 +2299,7 @@ export class AgencyDialer implements PooledDialer {
       await this.endCancelledRinging(live, ev);
       return;
     }
+    this.noteTrunkResult(live, ev);
     const contactAfterDial = live.placing && live.answeredAt === null && live.bridgedAt === null;
     // Before the settle below, so the closing `dial_activity` reaches the agent ahead of the
     // `agent_state` its release sends. Counted unanswered only when no one answered and the
@@ -2459,7 +2495,7 @@ export class AgencyDialer implements PooledDialer {
       );
     }
     try {
-      await settleContact(cmd, settled.outcome, settled.needsDisposition, live.bridgedAt);
+      await settleContact(cmd, settled.outcome, settled.needsDisposition, live.bridgedAt, settled.fault);
     } catch (err) {
       log.error(
         { err, attemptId: cmd.attemptId, contactId: cmd.contactId, outcome: settled.outcome },
@@ -2630,7 +2666,7 @@ export class AgencyDialer implements PooledDialer {
       try {
         // Which ledger pays for this attempt and what the retry policy does with
         // the contact — `dialer/contact-settlement.ts`.
-        await settleContact(cmd, outcome, needsDisposition, live.bridgedAt);
+        await settleContact(cmd, outcome, needsDisposition, live.bridgedAt, ev.fault);
       } catch (err) {
         log.error(
           { err, attemptId: cmd.attemptId, contactId: cmd.contactId, outcome },
@@ -2746,10 +2782,10 @@ export class AgencyDialer implements PooledDialer {
       });
       // `false` ⇒ `wrapup_seconds = 0`, so the agent goes straight to `available`
       // Falling through is that path.
-      if (entered) return { handedToWrapup: true, rowEnded, outcome, needsDisposition };
+      if (entered) return { handedToWrapup: true, rowEnded, outcome, needsDisposition, fault: ev.fault };
     }
 
-    return { handedToWrapup: false, rowEnded, outcome, needsDisposition };
+    return { handedToWrapup: false, rowEnded, outcome, needsDisposition, fault: ev.fault };
   }
 
   /**

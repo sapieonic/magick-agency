@@ -1554,6 +1554,9 @@ export class AgencyContactRepository {
    * (`holdOutcomeUnknownContact`, `agency/dialer/contact-settlement.ts`): the attempt it
    * just ended as `reapedAttemptId`, `notBefore` the 15-minute hold. The same write, so the
    * hold and its our-fault charge land together and the bound ends a run of such dials.
+   *
+   * `spendsAttempt` (a carrier that counts such a dial as one, docs/gossip.md §5): the charge and
+   * the bound are `attempt_count`'s instead, and `our_fault_attempts` is left alone.
    */
   async requeueOrphaned(
     contactId: string,
@@ -1564,20 +1567,23 @@ export class AgencyContactRepository {
       bound: number;
       retiredState: string;
       holdUnknownDialsMs?: number | null;
+      spendsAttempt?: boolean;
     },
   ): Promise<{ state: AgencyContactState; our_fault_attempts: number } | null> {
+    // A code-owned column name, never input.
+    const ledger = opts.spendsAttempt ? 'attempt_count' : 'our_fault_attempts';
     // GREATEST ignores the NULL the subquery gives when no dial qualifies.
     const { rows } = await getPool().query<{ state: AgencyContactState; our_fault_attempts: number }>(
       `UPDATE agency_contacts c
-          SET our_fault_attempts = c.our_fault_attempts + 1,
+          SET ${ledger} = c.${ledger} + 1,
               last_outcome = $3,
               state = CASE
                         WHEN c.suppressed_reason = 'dnc' THEN 'suppressed'
-                        WHEN c.our_fault_attempts + 1 >= $5 THEN $6
+                        WHEN c.${ledger} + 1 >= $5 THEN $6
                         ELSE 'pending'
                       END,
               next_attempt_at = CASE
-                                  WHEN c.suppressed_reason = 'dnc' OR c.our_fault_attempts + 1 >= $5 THEN c.next_attempt_at
+                                  WHEN c.suppressed_reason = 'dnc' OR c.${ledger} + 1 >= $5 THEN c.next_attempt_at
                                   WHEN $7::bigint IS NULL THEN $4
                                   ELSE GREATEST($4, (
                                     SELECT max(d.dialed_at) + make_interval(secs => $7::bigint / 1000.0)

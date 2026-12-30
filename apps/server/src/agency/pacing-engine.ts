@@ -1,3 +1,5 @@
+import { carrierHoldsBusyCallerIds } from '../telephony/carrier-catalog.js';
+import { getCallerIdHolds } from '../telephony/caller-id-hold.js';
 import type Redis from 'ioredis';
 import { createChildLogger } from '@magick-agency/observability';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
@@ -1795,7 +1797,7 @@ export class PacingEngine {
       // numbers still active on it and available to the account (PL13); on the service's
       // own account, every stored number but those pinned to a credential (CR9). Cached
       // (`dialableCallerIds`). Before reserving, so a failed read here has nothing to unwind.
-      const dialPool = campaign.status === 'running' ? await dialableCallerIds(campaign) : [];
+      let dialPool: readonly string[] = campaign.status === 'running' ? await dialableCallerIds(campaign) : [];
       if (campaign.status === 'running' && dialPool.length === 0) {
         // Same shape as the empty pool: nothing to dial until a number comes back (a sync,
         // which the safety tick picks up) or the supervisor edits the pool. The health
@@ -1809,6 +1811,16 @@ export class PacingEngine {
       // Reached only when the pool is genuinely usable, so this cannot wipe the
       // latch out from under a campaign that is still broken.
       this.clearStuck(campaign);
+
+      // A number its trunk cannot take a dial from for now is left out until it can
+      // (docs/gossip.md §5). None left: nothing is claimed, and the next tick looks again.
+      if (dialPool.length > 0 && carrierHoldsBusyCallerIds(campaign.telephony_provider)) {
+        dialPool = await getCallerIdHolds().withoutHeld(campaign.telephony_provider, dialPool);
+        if (dialPool.length === 0) {
+          this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
+          return;
+        }
+      }
 
       // `drainOnly` as well as the status, and the redundancy is the point: a
       // drain-led campaign was taken on without a flag read, so "this tenant may

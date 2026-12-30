@@ -40,7 +40,8 @@ const PAUSES: Record<CarrierAccountPauseReason, { logLine: string; actor: string
  * destination the account is not enabled for, no credit, a caller ID it rejects), which no
  * single refusal says. Its API streak trips it too (CR4: the carrier takes the account's
  * login and refuses every dial request, API access withdrawn), with `cause:
- * 'carrier_api_refused'` on the audit row so an operator can tell which. A supervisor resumes
+ * 'carrier_api_refused'` on the audit row so an operator can tell which. A broken trunk of our own
+ * SIP edge trips it on the service's account (docs/gossip.md §5). A supervisor resumes
  * it once the account is fixed at the carrier.
  *
  * Written like the abandonment guardrail's pause (`abandonment-guardrail.ts`): the row
