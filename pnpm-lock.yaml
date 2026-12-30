@@ -222,6 +222,9 @@ importers:
       '@magick-agency/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@magick-comms/gossip-sdk':
+        specifier: file:vendor/magick-comms-gossip-sdk-0.1.0.tgz
+        version: file:apps/server/vendor/magick-comms-gossip-sdk-0.1.0.tgz
       '@magick-comms/sdk':
         specifier: 0.4.0
         version: 0.4.0
@@ -1670,6 +1673,11 @@ packages:
   '@lukeed/ms@2.0.2':
     resolution: {integrity: sha512-9I2Zn6+NJLfaGoz9jN3lpwDgAYvfGeNYdbAIjJOqzs4Tpc+VU3Jqq4IofSUBKajiDS8k9fZIg18/z13mpk1bsA==}
     engines: {node: '>=8'}
+
+  '@magick-comms/gossip-sdk@file:apps/server/vendor/magick-comms-gossip-sdk-0.1.0.tgz':
+    resolution: {integrity: sha512-EhqsLqwhAg6yVsS3RUnYH3V6gX89OecvOHrnUlyVzd+FW4JNlfxucPYOTJkEZZ1Kqn15BHwdJOkyhW1zvujH8g==, tarball: file:apps/server/vendor/magick-comms-gossip-sdk-0.1.0.tgz}
+    version: 0.1.0
+    engines: {node: '>=20'}
 
   '@magick-comms/sdk@0.4.0':
     resolution: {integrity: sha512-KGInFqa+1XzjcOWCmvpvnOgZK3ZWb4gK31hSKR8pvW8RzRmOieNdM9gfgA3WXot7PNmieNCr/sHcKccWILnbjw==}
@@ -6143,6 +6151,8 @@ snapshots:
   '@js-sdsl/ordered-map@4.4.2': {}
 
   '@lukeed/ms@2.0.2': {}
+
+  '@magick-comms/gossip-sdk@file:apps/server/vendor/magick-comms-gossip-sdk-0.1.0.tgz': {}
 
   '@magick-comms/sdk@0.4.0': {}
 

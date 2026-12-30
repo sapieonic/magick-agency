@@ -39,6 +39,8 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 # The dependency patches pnpm-workspace.yaml names (SEC120): every install needs them.
 COPY patches/ patches/
 COPY apps/server/package.json apps/server/
+# The packed GosSIP SDK the manifest names (docs/gossip.md §8): the install needs it.
+COPY apps/server/vendor/ apps/server/vendor/
 # The report renderer (RP15) is a devDependency of the server, for
 # AGENCY_REPORTS_RENDERER=inline in development and the server's tests. This image does not carry
 # it: production renders on the Lambda (sqs) and the image has no Chromium. Only its manifest is

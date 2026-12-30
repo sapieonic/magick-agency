@@ -26,11 +26,21 @@ import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
 /** What a pattern looks at: the line itself, or the line with the allowed forms masked. */
 const AS_WRITTEN = (line: string): string => line;
 
-const FORBIDDEN: Array<[label: string, pattern: RegExp, seen?: (line: string) => string]> = [
+/**
+ * The GosSIP SDK (docs/gossip.md §8, §9): the carrier's dependency, so the server's code, its
+ * manifest and the lockfile must name it. PROVISIONAL until Manas rules on naming it (B17): so
+ * only there, only this package (and its `/testing`) and its packed file, and nowhere in the docs.
+ */
+const GOSSIP_SDK_FILES = /^(?:pnpm-lock\.yaml|apps\/server\/package\.json|apps\/server\/(?:src|test|scripts)\/.+)$/;
+const GOSSIP_SDK_FORMS = /@magick-comms\/gossip-sdk(?:\/testing)?(?![\w/-])|\bmagick-comms-gossip-sdk-\d+\.\d+\.\d+\.tgz(?![\w/-])/g;
+const maskGossipSdk = (line: string, file: string): string =>
+  (GOSSIP_SDK_FILES.test(file.split(sep).join('/')) ? line.replace(GOSSIP_SDK_FORMS, '') : line);
+
+const FORBIDDEN: Array<[label: string, pattern: RegExp, seen?: (line: string, file: string) => string]> = [
   ['another repository name', /magic-voice-core|magick-master|magick-comms-cusui|\bcusui\b/i],
   ['the previous product name', /magick[\s_-]?voice|magic[\s_-]?voice/i, maskAllowedIntegrationNames],
   // MV171: the integration's SDK (and its `/testing`), and nothing else of its publisher's scope.
-  ['another package of the SDK\'s scope', /magick-comms(?!\/sdk(?:\/testing)?(?![\w/-]))/i],
+  ['another package of the SDK\'s scope', /magick-comms(?!\/sdk(?:\/testing)?(?![\w/-]))/i, maskGossipSdk],
   ['a pinned source commit', /\b(4850d1d9|a1f0756a|ee5beb44)\b/],
   ['a porting ledger reference', /PORTING\.md|PORT NOTE|\bported from\b/i],
   ['an external design doc', /docs\/reference\/|docs\/history\/|\bservice-map\.md\b|(?<![\w/-])agency\.md\b/],
@@ -161,13 +171,13 @@ function walk(dir: string, out: string[], ignored: (path: string) => boolean): v
 }
 
 /** `path:line` under `root` for every line `pattern` sees in the files the walk keeps. */
-function hitsUnder(root: string, files: readonly string[], pattern: RegExp, seen: (line: string) => string): string[] {
+function hitsUnder(root: string, files: readonly string[], pattern: RegExp, seen: (line: string, file: string) => string): string[] {
   const hits: string[] = [];
   for (const file of files) {
     const rel = relative(root, file);
     if (ALLOWED.has(rel)) continue;
     readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
-      if (pattern.test(seen(line))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
+      if (pattern.test(seen(line, rel))) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 120)}`);
     });
   }
   return hits;
@@ -259,15 +269,33 @@ describe('the repository is self-contained', () => {
 
   it.each(FORBIDDEN)('the pattern for %s catches what it should and nothing else (self-test)', (label, pattern, seen = AS_WRITTEN) => {
     const { hits, misses } = SELF_TEST[label]!;
-    for (const s of hits) expect(pattern.test(seen(s)), s).toBe(true);
-    for (const s of misses) expect(pattern.test(seen(s)), s).toBe(false);
+    for (const s of hits) expect(pattern.test(seen(s, 'docs/x.md')), s).toBe(true);
+    for (const s of misses) expect(pattern.test(seen(s, 'docs/x.md')), s).toBe(false);
   });
 
   it('masks only the integration forms B17 allows, and only for the product name (self-test)', () => {
     const [, productName, seen] = FORBIDDEN.find(([label]) => label === 'the previous product name')!;
-    for (const s of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(productName.test(seen!(s)), s).toBe(false);
-    for (const s of REFUSED_INTEGRATION_NAME_SAMPLES) expect(productName.test(seen!(s)), s).toBe(true);
-    // Only the product name is masked: every other pattern reads the line as written.
-    expect(FORBIDDEN.filter(([, , mask]) => mask !== undefined).map(([label]) => label)).toEqual(['the previous product name']);
+    for (const s of ALLOWED_INTEGRATION_NAME_SAMPLES) expect(productName.test(seen!(s, 'docs/x.md')), s).toBe(false);
+    for (const s of REFUSED_INTEGRATION_NAME_SAMPLES) expect(productName.test(seen!(s, 'docs/x.md')), s).toBe(true);
+    // Only the product name and the SDK's scope are masked: every other pattern reads the line as written.
+    expect(FORBIDDEN.filter(([, , mask]) => mask !== undefined).map(([label]) => label))
+      .toEqual(['the previous product name', 'another package of the SDK\'s scope']);
+  });
+
+  it('lets the GosSIP SDK through only in the server\'s code, its manifest and the lockfile (self-test)', () => {
+    const [, scope, seen] = FORBIDDEN.find(([label]) => label === 'another package of the SDK\'s scope')!;
+    const refused = (line: string, file: string) => scope.test(seen!(line, file));
+    const PKG = '@magick-comms/gossip-sdk';
+    for (const file of ['apps/server/src/telephony/gossip/x.ts', 'apps/server/test/unit/x.test.ts', 'apps/server/package.json', 'pnpm-lock.yaml']) {
+      for (const line of [`from '${PKG}'`, `from '${PKG}/testing'`, `"${PKG}": "file:vendor/magick-comms-gossip-sdk-0.1.0.tgz"`]) {
+        expect(refused(line, file), `${file}: ${line}`).toBe(false);
+      }
+      for (const line of [`${PKG}-internal`, `${PKG}/dist/index.js`, '@magick-comms/gossip', 'magick-comms-gossip-sdk']) {
+        expect(refused(line, file), `${file}: ${line}`).toBe(true);
+      }
+    }
+    for (const file of ['docs/gossip.md', 'apps/console/src/x.ts', 'packages/contracts/src/x.ts', 'package.json', 'apps/server/CLAUDE.md']) {
+      expect(refused(`from '${PKG}'`, file), file).toBe(true);
+    }
   });
 });
