@@ -92,6 +92,7 @@ function Palette({ onClose }: DialogProps) {
   */
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const store = useMemo(() => browserStorage(), []);
   const id = useId();
@@ -161,6 +162,14 @@ function Palette({ onClose }: DialogProps) {
         onClose(true);
         return;
       }
+      // Two stops, the input and the close button: the results are reached with the arrow keys.
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        (e.target === closeRef.current ? inputRef : closeRef).current?.focus();
+        return;
+      }
+      // Enter and Space there press the button; they do not open the highlighted result.
+      if (e.target === closeRef.current) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (flat.length > 0) setSelectedKey(flat[selectedIndex < flat.length - 1 ? selectedIndex + 1 : 0]!.key);
@@ -177,10 +186,7 @@ function Palette({ onClose }: DialogProps) {
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         e.preventDefault();
         choose(flat[selectedIndex]);
-        return;
       }
-      // Focus stays on the input: the results are reached with the arrow keys.
-      if (e.key === 'Tab') e.preventDefault();
     },
     [onClose, flat, selectedIndex, choose],
   );
@@ -241,17 +247,11 @@ function Palette({ onClose }: DialogProps) {
               clearNumberError();
             }}
           />
-          <kbd className={styles.escKey} aria-hidden="true">Esc</kbd>
-          {/* A phone has no Escape key: its way out besides a tap on the dimmed page (CSS shows it
-              there alone). Out of the tab order, as everything but the input is. */}
-          <button
-            type="button"
-            className={styles.closeBtn}
-            onClick={() => onClose(true)}
-            aria-label="Close search"
-            tabIndex={-1}
-          >
-            <X size={18} aria-hidden="true" />
+          {/* One button, drawn as the Esc key or, on a phone (which has none), as an × (CSS). */}
+          <button ref={closeRef} type="button" className={styles.closeBtn} onClick={() => onClose(true)}>
+            <span className={styles.srOnly}>Close search</span>{' '}
+            <kbd className={styles.escKey}>Esc</kbd>
+            <X className={styles.closeIcon} size={18} aria-hidden="true" />
           </button>
         </div>
 

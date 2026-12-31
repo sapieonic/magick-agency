@@ -92,6 +92,7 @@ const dialog = () => screen.getByRole('dialog', { name: 'Search' });
 const input = () => within(dialog()).getByRole('combobox') as HTMLInputElement;
 const type = (value: string) => fireEvent.change(input(), { target: { value } });
 const key = (k: string) => fireEvent.keyDown(input(), { key: k });
+const closeButton = () => within(dialog()).getByRole('button', { name: 'Close search Esc' });
 const options = () => within(dialog()).queryAllByRole('option');
 const where = () => screen.getByTestId('where').textContent;
 
@@ -179,15 +180,23 @@ describe('opening and closing', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  // A phone has no Escape key; CSS shows this button there alone.
-  it('the close button closes it and puts focus back on the field', async () => {
+  // One button: the "Esc" marker on a wide screen, an × on a phone, which has no Escape key.
+  it('a click on the Esc marker closes it and puts focus back on the field', async () => {
     renderShell();
     trigger().focus();
     fireEvent.click(trigger());
     await waitFor(() => expect(document.activeElement).toBe(input()));
-    fireEvent.click(screen.getByRole('button', { name: 'Close search' }));
+    fireEvent.click(within(dialog()).getByText('Esc'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger());
+  });
+
+  it('has one close button, named for what it does and the key it shows', () => {
+    renderShell();
+    fireEvent.click(trigger());
+    const buttons = within(dialog()).getAllByRole('button');
+    expect(buttons).toEqual([closeButton()]);
+    expect(closeButton().contains(within(dialog()).getByText('Esc'))).toBe(true);
   });
 });
 
@@ -273,6 +282,31 @@ describe('the keyboard', () => {
     const selected = options().filter((o) => o.getAttribute('aria-selected') === 'true');
     expect(selected.map((o) => o.textContent)).toEqual([chosen]);
     expect(input().getAttribute('aria-activedescendant')).toBe(selected[0]!.id);
+  });
+
+  it('Tab goes between the input and the close button, and never out of the dialog', async () => {
+    renderShell();
+    fireEvent.click(trigger());
+    await waitFor(() => expect(document.activeElement).toBe(input()));
+    for (const shiftKey of [false, true]) {
+      expect(fireEvent.keyDown(input(), { key: 'Tab', shiftKey })).toBe(false);
+      expect(document.activeElement).toBe(closeButton());
+      expect(fireEvent.keyDown(closeButton(), { key: 'Tab', shiftKey })).toBe(false);
+      expect(document.activeElement).toBe(input());
+    }
+  });
+
+  it('leaves Enter and Space on the close button to the button: no result opens', () => {
+    renderShell();
+    fireEvent.click(trigger());
+    type('inbound');
+    closeButton().focus();
+    // Not prevented, so the browser turns the key into the button's click.
+    expect(fireEvent.keyDown(closeButton(), { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(closeButton(), { key: ' ' })).toBe(true);
+    expect(where()).toBe('/agency/campaigns');
+    fireEvent.keyDown(closeButton(), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('does not open a result with the Enter that ends an IME composition', () => {
