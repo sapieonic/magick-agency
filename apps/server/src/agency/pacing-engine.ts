@@ -444,6 +444,9 @@ export interface PacingEngineOptions {
   predictiveCounts?: (campaigns: ReadonlyArray<{ id: string; timezone: string | null }>) => Promise<Map<string, BrakeCounts>>;
 }
 
+/** How long a ring-first batch goes on, on a carrier that takes its dials slowly (`ringFirstBatchMax`, GS9). */
+const RING_FIRST_BATCH_MS = 2_000;
+
 /** One tick, as the engine saw it. For tests and the measurement harness only. */
 export type PacingTickObservation =
   | { campaignId: string; mode: 'skipped' }
@@ -1817,8 +1820,8 @@ export class PacingEngine {
       // A predictive campaign is still planned: calls placed before go on ringing, and their
       // surplus is cancelled as agents fill up (GS9).
       let held = false;
-      if (dialPool.length > 0) {
-        dialPool = await this.withoutHeldCallerIds(campaign, dialPool);
+      if (dialPool.length > 0 && carrierHoldsBusyCallerIds(campaign.telephony_provider)) {
+        dialPool = await getCallerIdHolds().withoutHeld(campaign.telephony_provider, dialPool);
         held = dialPool.length === 0;
         if (held && !(this.pooled && campaign.dialling_mode === 'predictive' && !this.drainOnly.has(campaignId))) {
           this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
@@ -2021,7 +2024,7 @@ export class PacingEngine {
     // here, so a power tick's sequence of awaits is unchanged), or a predictive campaign dialling
     // 1:1 by it.
     const ring = this.pooled && campaign.dialling_mode === 'predictive'
-      ? await this.ringFirstContext(campaign, local, states, candidates)
+      ? await this.ringFirstContext(campaign, local, states, candidates, held)
       : null;
     // Off the ring-first path, one free agent is left `available` for each pooled call still
     // ringing, so its answer finds somebody (the pick takes `available` agents only) instead of
@@ -2264,6 +2267,7 @@ export class PacingEngine {
     local: readonly string[],
     states: ReadonlyArray<AgentLiveState | null>,
     candidates: readonly AgentCandidate[],
+    held: boolean,
   ): Promise<RingFirst | null> {
     if (!this.pooled || !this.predictive || campaign.dialling_mode !== 'predictive') return null;
     if (campaign.status !== 'running' || this.drainOnly.has(campaign.id)) return null;
@@ -2291,7 +2295,9 @@ export class PacingEngine {
     const free = holdBackForInbound(
       candidates, this.inboundHolds.get(accountKey), campaign.id, this.now(),
       (sessionId) => this.holdableForInbound(sessionId)).length;
-    this.predictive.observe(campaign.id, { oneToOne, freeAgents: free, agents });
+    // With every caller ID at rest nobody is dialled, so agents standing free say nothing: the
+    // brake may fall meanwhile, never climb (GS9).
+    this.predictive.observe(campaign.id, { oneToOne, freeAgents: held ? 0 : free, agents });
     // Kept on every path: pooled calls placed before a fall back to 1:1 still ring, and their
     // answers pick from these (`pooledCandidates`).
     this.pooledSessions.set(campaign.id, { local, accountKey });
@@ -2923,6 +2929,7 @@ export class PacingEngine {
     const sessions = pairs.map((p) => p.sessionId);
     // Who each reserved session is, for the panel's call-later tag (BE-4, `booked_by_me`).
     const agentOf = new Map(reserved.map((r) => [r.sessionId, r.agentUserId]));
+    const rests = carrierHoldsBusyCallerIds(campaign.telephony_provider);
     let dialed = 0;
 
     for (const [index, { sessionId, contact }] of pairs.entries()) {
@@ -2983,7 +2990,7 @@ export class PacingEngine {
 
       // A dial of this batch may have found the trunk full (docs/gossip.md §5): the rest are not
       // sent after it, one refused call after another.
-      const usable = await this.withoutHeldCallerIds(campaign, dialPool);
+      const usable = rests ? await getCallerIdHolds().withoutHeld(campaign.telephony_provider, dialPool) : dialPool;
       if (usable.length === 0) {
         await this.abortRemainder(contacts.slice(index), sessions.slice(index));
         this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
@@ -3103,12 +3110,6 @@ export class PacingEngine {
     return dialed;
   }
 
-  /** `pool` less the caller IDs whose trunk cannot take a dial for now, on a carrier that says so (docs/gossip.md §5). */
-  private withoutHeldCallerIds(campaign: AgencyCampaignRecord, pool: readonly string[]): Promise<readonly string[]> | readonly string[] {
-    if (!carrierHoldsBusyCallerIds(campaign.telephony_provider)) return pool;
-    return getCallerIdHolds().withoutHeld(campaign.telephony_provider, pool);
-  }
-
   /**
    * Claim → gates → attempt → pooled dispatch: the ring-first dial (predictive, docs/predictive.md
    * stage 5). {@link dialUpTo} without the reservation: no agent is reserved at the dial (the
@@ -3149,6 +3150,9 @@ export class PacingEngine {
     }
 
     let dialed = 0;
+    const rests = carrierHoldsBusyCallerIds(campaign.telephony_provider);
+    const batchMs = Number.isFinite(carrierRingFirstBatchMax(campaign.telephony_provider)) ? RING_FIRST_BATCH_MS : Infinity;
+    const startedAt = this.now();
     const returnRest = (from: number): Promise<void> => this.abortRemainder(contacts.slice(from), []);
     try {
       for (const [index, contact] of contacts.entries()) {
@@ -3174,10 +3178,15 @@ export class PacingEngine {
           continue;
         }
         // A dial of this batch may have found the trunk full: the rest are not sent after it.
-        const usable = await this.withoutHeldCallerIds(campaign, dialPool);
+        const usable = rests ? await getCallerIdHolds().withoutHeld(campaign.telephony_provider, dialPool) : dialPool;
         if (usable.length === 0) {
           await returnRest(index);
           this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
+          return dialed;
+        }
+        // A slow trunk: the agents free at the plan may not be now. The next tick looks again.
+        if (index > 0 && this.now() - startedAt >= batchMs) {
+          await returnRest(index);
           return dialed;
         }
         if (!this.mayDial(campaign.id)) {

@@ -1620,13 +1620,21 @@ export class WebRtcBridgeManager {
       'Playing clip to carrier leg before hangup',
     );
 
-    const streamer = new PacedAudioStreamer({
-      frameBytes: Math.max(2, Math.round((clip.byteRate * CLIP_FRAME_MS) / 1000)),
-      frameMs: CLIP_FRAME_MS,
-      maxDurationMs: clipMs + CLIP_STREAM_GRACE_MS,
-      callId: session.callId,
-    });
-    const result = await streamer.stream(clip.buffer, this.makeClipSink(session));
+    const play = async () => {
+      const paced = new PacedAudioStreamer({
+        frameBytes: Math.max(2, Math.round((clip.byteRate * CLIP_FRAME_MS) / 1000)),
+        frameMs: CLIP_FRAME_MS,
+        maxDurationMs: clipMs + CLIP_STREAM_GRACE_MS,
+        callId: session.callId,
+      });
+      return { streamer: paced, result: await paced.stream(clip.buffer, this.makeClipSink(session)) };
+    };
+    let { streamer, result } = await play();
+    // Cut off by a socket the carrier opens again (GS14): once more from the start, if it is back in time.
+    if (result !== 'completed' && session.awaitingMedia && !session.isTearingDown
+      && await this.waitForCarrierMedia(session, CLIP_MEDIA_WAIT_MS) && !session.isTearingDown) {
+      ({ streamer, result } = await play());
+    }
 
     // Let the provider drain what it has buffered. Only on a clean finish: an
     // abort means the socket closed or the deadline lapsed, and holding the

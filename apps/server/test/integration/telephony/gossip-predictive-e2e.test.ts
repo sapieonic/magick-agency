@@ -34,7 +34,7 @@ import {
   GOSSIP_E2E_ENV, NUMBER, callRow, campaignRow, closeGossipDb, dials, hangups, initGossipDb, mediaOf, startGossipRig, waitFor,
   type GossipRig, type Station,
 } from './gossip-rig.js';
-import { RETRY, attemptsOf, away, predictiveCampaign, predictiveFloor, quiet, release, seat, stateOf } from './gossip-predictive-rig.js';
+import { RETRY, apology, attemptsOf, away, predictiveCampaign, predictiveFloor, quiet, release, seat, stateOf } from './gossip-predictive-rig.js';
 
 let rig: GossipRig;
 let stations: Station[] = [];
@@ -149,6 +149,21 @@ describe('more answers than agents', () => {
     expect(pacing.predictive!.ratioNow(campaignId)).toBeLessThan(2);
   }, 60_000);
 
+  it('the media drops during the clip and comes back: it is played again from the start', async () => {
+    const campaignId = await floor(1, 4, { abandon_announcement_id: await apology(2_000) });
+    const [first, second] = [await ringing(0), await ringing(1)];
+    await pickUp(first);
+    await waitFor('the first connected', async () => (await attemptFor(campaignId, first)).reserved_agent_id);
+    const media = await pickUp(second);
+    await waitFor('the clip begun', () => media.heard().length >= 10);
+    media.ws!.terminate();
+    await quiet(100);
+    const before = media.heard().length;
+    await media.connect(true);
+    expect(await settled(campaignId, second)).toMatchObject({ outcome: 'abandoned' });
+    expect(media.heard().length - before).toBeGreaterThanOrEqual(95);
+  }, 60_000);
+
   it('both at the same instant: one agent, one clip, never two on one agent', async () => {
     const campaignId = await floor(1, 4);
     const calls = [await ringing(0), await ringing(1)];
@@ -242,6 +257,43 @@ describe('surplus ringing', () => {
     await media.connect();
     await waitFor('an agent has it', async () => (await attemptFor(campaignId, picked)).reserved_agent_id);
     expect((await attemptFor(campaignId, picked)).outcome).toBeNull();
+  }, 60_000);
+
+  it('two just picked up, their answers late: the next ones are cancelled in their place', async () => {
+    const campaignId = await floor(3, 6);
+    const calls = await Promise.all([0, 1, 2, 3, 4, 5].map(ringing));
+    let go!: () => void;
+    const late = new Promise<void>((r) => { go = r; });
+    rig.onDeliver = (event) => (event === 'answer' ? late : undefined);
+    const newest = (await attemptsOf(campaignId)).slice(-2).map((a) => a.webrtc_call_id);
+    const picked = calls.filter((c) => newest.includes(c.callId));
+    const answering = picked.map((c) => rig.edge.answer(c.edgeCallId));
+    await away(stations[0]!);
+    await away(stations[1]!);
+    await waitFor('two others cancelled', () => hangups(rig.edge).length === 2, 10_000);
+    for (const c of picked) expect(hangups(rig.edge)).not.toContain(c.edgeCallId);
+    go();
+    await Promise.all(answering);
+  }, 60_000);
+
+  it('they turn out busy while we ask: that is their result, charged as one', async () => {
+    const campaignId = await floor(3, 6);
+    const calls = await Promise.all([0, 1, 2, 3, 4, 5].map(ringing));
+    const asked = new Set<string>();
+    rig.edge.onRequest = async (r) => {
+      const id = r.path.split('/').pop()!;
+      if (r.method !== 'GET' || !r.path.startsWith('/v1/calls/') || asked.has(id)) return;
+      asked.add(id);
+      await rig.edge.end(id, { status: 'busy' });
+      await quiet(150);
+    };
+    await away(stations[0]!);
+    await away(stations[1]!);
+    await waitFor('two asked about', () => asked.size === 2, 10_000);
+    for (const c of calls.filter((x) => asked.has(x.edgeCallId))) {
+      expect(await settled(campaignId, c)).toMatchObject({ outcome: 'busy', attempt_count: 1 });
+    }
+    expect(hangups(rig.edge)).toEqual([]);
   }, 60_000);
 
   it('the campaign is paused with phones ringing: nobody new is called, and an answer still has its agent', async () => {

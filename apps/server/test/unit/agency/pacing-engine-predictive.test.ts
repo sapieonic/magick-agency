@@ -922,4 +922,27 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
     await r.e.tickOnce('camp-p');
     expect(r.pooled.dialPooled).toHaveBeenCalled();
   });
+
+  it('a slow trunk: a batch stops after two seconds, and the next tick looks at the agents again', async () => {
+    const r = rig([{ row: GOSSIP, agents: 6 }]);
+    r.pooled.dialPooled.mockImplementation(async () => { r.clock.t += 800; return undefined; });
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(3);
+    expect(repos.contact.unclaimMany.mock.calls.flatMap(([ids]) => ids)).toHaveLength(3);
+    r.rows['camp-p'] = PREDICTIVE;
+    r.pooled.dialPooled.mockClear();
+    await r.e.tickOnce('camp-p');
+    // Another carrier's batch goes on to its end, as before.
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(6);
+  });
+
+  it('the brake does not climb while every number rests', async () => {
+    const r = rig([{ row: GOSSIP, agents: 5 }]);
+    for (const id of ROTATION) held.add(id);
+    await climb(r, 'camp-p', 10);
+    expect(ratioOf(r, 'camp-p')!.ratio).toBe(1);
+    held.clear();
+    await climb(r, 'camp-p', 10);
+    expect(ratioOf(r, 'camp-p')!.ratio).toBe(2);
+  });
 });

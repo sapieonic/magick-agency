@@ -167,6 +167,8 @@ export interface LiveAttempt {
    * settled as any call is.
    */
   surplusCancel?: boolean;
+  /** A surplus cancel found it no longer ringing: still in flight for pacing's sum, never picked to cancel again. */
+  notCancellable?: true;
 }
 
 /**

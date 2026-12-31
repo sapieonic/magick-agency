@@ -286,7 +286,7 @@ function isRingingPooled(live: LiveAttempt, campaignId: string): boolean {
  * after a person picks up, so such a dial may be answered while it reads as ringing here (PR44).
  */
 function isCancellablePooled(live: LiveAttempt, campaignId: string): boolean {
-  return isPlacedRingingPooled(live, campaignId) && live.cmd.campaign.machine_detection !== true;
+  return isPlacedRingingPooled(live, campaignId) && !live.notCancellable && live.cmd.campaign.machine_detection !== true;
 }
 
 /**
@@ -1056,8 +1056,9 @@ export class AgencyDialer implements PooledDialer {
         if (!ended) {
           // No live call by that id, or its carrier says it no longer rings (it was just picked up,
           // or is over): nothing ends it here. The mark goes, so whatever does end it settles as
-          // it would have.
+          // it would have; and it is not picked again, or it would keep the others from being cancelled.
           delete live.surplusCancel;
+          live.notCancellable = true;
           return false;
         }
         agencyPredictiveSurplusDialsTotal.inc({ tenant_id: tenantId, campaign_id: campaignId, event: 'cancelled' });
@@ -2350,7 +2351,9 @@ export class AgencyDialer implements PooledDialer {
     // ── A ringing pooled dial pacing cancelled as surplus ───────────────────
     // Never placing (`cancelRingingPooled` skips a dial in flight), never answered or bridged
     // (those arms dropped the mark): `canceled`, its contact back at once, uncharged.
-    if (live.surplusCancel && live.answeredAt === null && live.bridgedAt === null && !live.placing) {
+    // Only an end of ours: a carrier that is asked first (docs/gossip.md GS9) leaves time for the
+    // call to end by itself, busy or declined, and that is the contact's own result.
+    if (live.surplusCancel && ev.outcome === 'canceled' && live.answeredAt === null && live.bridgedAt === null && !live.placing) {
       await this.endCancelledRinging(live, ev);
       return;
     }
