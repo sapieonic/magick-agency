@@ -43,7 +43,7 @@ vi.mock('../../../src/tts/tts-file-cache.js', () => ({ readTtsPcm: clip }));
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
 vi.mock('../../../src/analytics/posthog.js', () => ({ trackWebrtcCallInitiated: vi.fn(), trackWebrtcCallRejected: vi.fn(), trackWebrtcCallCompleted: vi.fn() }));
 
-import { gossipCallEvent, LOST_BY_THE_EDGE } from '../../../src/telephony/gossip/gossip.ending.js';
+import { classifyGossipEnding, gossipCallEvent, LOST_BY_THE_EDGE, readGossipEnding } from '../../../src/telephony/gossip/gossip.ending.js';
 import { CarrierDialOutcomeUnknownError } from '../../../src/telephony/carrier-errors.js';
 import { gossipCarrier } from '../../../src/telephony/gossip/gossip.media.js';
 import { MEDIA_RETURN_MARGIN_LOST_MS, MEDIA_RETURN_MARGIN_MS, WebRtcBridgeManager } from '../../../src/core/webrtc-bridge-manager.js';
@@ -269,6 +269,46 @@ describe('whose fault an end was, as this call bears it out', () => {
     await vi.advanceTimersByTimeAsync(80_000);
     expect(lastEnded()).toMatchObject({ outcome: 'service_shutdown', fault: 'edge' });
     expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('an answer the edge tells of, and our media', () => {
+  const NO_STREAM = { status: 'completed', reason: 'stream_unavailable', sip_status: 200, q850: null, ended_by: 'system', answered: true };
+  const THEY_HUNG_UP = { ...NO_STREAM, reason: null, ended_by: 'remote' };
+  const answers = (): number => lifecycle.filter((e) => e.phase === 'answered').length;
+
+  it.each([['the media refused', NO_STREAM], ['the person hung up on the silence', THEY_HUNG_UP]])(
+    'told only at the ring deadline, %s: answered, the edge lost it, no `answered` event', async (_what, how) => {
+      await dial();
+      adapter.getCallStatus.mockResolvedValue({ status: 'completed', ended: classifyGossipEnding(readGossipEnding(how), true) });
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(lastEnded()).toMatchObject({
+        status: 'completed', outcome: 'edge_lost', answered: true, answeredAt: expect.any(Date), answeredUnheard: true, carrierMedia: 'never', talkTimeSeconds: 0,
+      });
+      expect(answers()).toBe(0);
+      expect(mockRepo.update).toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ status: 'completed', outcome: 'edge_lost', answered_at: expect.any(Date) }));
+      expect(adapter.endCall).not.toHaveBeenCalled();
+    });
+
+  it('after an answer we heard: the person who hung up is said to have', async () => {
+    await dial();
+    await callback('answer');
+    await callback('hangup', THEY_HUNG_UP);
+    expect(lastEnded()).toMatchObject({ outcome: 'remote_hangup', answered: true, carrierMedia: 'never' });
+    expect(lastEnded()).not.toHaveProperty('answeredUnheard');
+  });
+
+  it('an edge that stopped under it says nothing of its media', async () => {
+    await dial();
+    await callback('hangup', { ...NO_STREAM, reason: 'edge_restart' });
+    expect(lastEnded()).toMatchObject({ outcome: 'edge_lost', answered: true, answeredUnheard: true });
+    expect(lastEnded()).not.toHaveProperty('carrierMedia');
+  });
+
+  it('a call whose audio came ends by its own reason', async () => {
+    await talking();
+    await callback('hangup', { ...NO_STREAM, reason: 'stream_lost' });
+    expect(lastEnded()).toMatchObject({ outcome: 'stream_lost', carrierMedia: 'came' });
   });
 });
 

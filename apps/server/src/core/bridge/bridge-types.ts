@@ -219,6 +219,13 @@ export interface WebRtcLifecycleEvent {
   fault?: CarrierFault;
   /** On an unanswered `ended`: the trunk did not take the call (`CarrierTerminalOutcome.trunkRefusal`). */
   trunkRefusal?: TrunkRefusal;
+  /**
+   * On `ended`, for a carrier that says whether the call was answered (`CarrierTerminalOutcome.answered`,
+   * docs/gossip.md §5): its audio `came` here, or the person picked up and it `never` did.
+   */
+  carrierMedia?: 'came' | 'never';
+  /** On `ended`: the call was answered, and only its end told us so. No `answered` came before it. */
+  answeredUnheard?: true;
 }
 
 export type WebRtcLifecycleListener = (event: WebRtcLifecycleEvent) => void;

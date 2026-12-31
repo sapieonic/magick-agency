@@ -103,6 +103,12 @@ export interface CarrierTerminalOutcome {
    * rang, unlike {@link fault}, and never charged by: it is what the dialler counts toward a pause.
    */
   trunkRefusal?: TrunkRefusal;
+  /**
+   * The person had picked up, by the carrier's own word, for a carrier that says (docs/gossip.md
+   * §5). The bridge then settles the call as answered, though no answer was heard here, and looks at
+   * whether its media ever came. Absent on every other carrier.
+   */
+  answered?: true;
 }
 
 export type TrunkRefusal = 'busy' | 'refused';

@@ -375,6 +375,28 @@ interface CallSettlement {
   /** Told to the `ended` listeners, never written ({@link faultOf}). */
   fault?: CarrierFault;
   trunkRefusal?: TrunkRefusal;
+  /** The carrier says the person had picked up ({@link answeredWithoutMedia}): the call settles as answered. */
+  answered?: true;
+  carrierMedia?: 'never';
+}
+
+/**
+ * How a call settles that the carrier says was answered though its audio never came here (its
+ * callbacks and its media socket were refused, or could not reach us; docs/gossip.md §5): as
+ * answered, heard here or not, so a person who picked up is an abandoned call, never a `no_answer`.
+ * `edge_lost`, unless the person hung up on an answer we had heard. An edge that stopped under the
+ * call says nothing of its audio. {} for any other call.
+ */
+function answeredWithoutMedia(
+  session: WebRtcBridgeSession, verdict: CarrierTerminalOutcome,
+): Pick<CallSettlement, 'answered' | 'carrierMedia' | 'outcome'> {
+  if (!verdict.answered || session.carrierMediaCame) return {};
+  const theyHungUp = session.answeredAt !== null && verdict.outcome === 'remote_hangup';
+  return {
+    answered: true,
+    ...(theyHungUp ? {} : { outcome: 'edge_lost' }),
+    ...(verdict.outcome === 'edge_lost' ? {} : { carrierMedia: 'never' as const }),
+  };
 }
 
 /**
@@ -438,7 +460,9 @@ function ringDeadlineSettlement(
   const classifyEndedState = findCarrierModule(session.provider)?.lifecycle?.classifyEndedState;
   if (classifyEndedState) {
     const verdict = classifyEndedState(state);
-    return verdict ? { ...unansweredSettlement(verdict), ...faultOf(session, verdict) } : undefined;
+    return verdict
+      ? { ...unansweredSettlement(verdict), ...faultOf(session, verdict), ...answeredWithoutMedia(session, verdict) }
+      : undefined;
   }
   const status = Object.hasOwn(RING_DEADLINE_CARRIER_ENDED, state.status) ? RING_DEADLINE_CARRIER_ENDED[state.status] : undefined;
   return status ? { status, outcome: 'ring_deadline_carrier_ended' } : undefined;
@@ -2886,6 +2910,7 @@ export class WebRtcBridgeManager {
 
     session.clearEndConfirmationTimer(); // cancel the start-timeout
     session.providerMediaReady = true;
+    session.carrierMediaCame = true;
     // A clip waiting to play into this leg (an inbound call's messages) may go now.
     session.noteCarrierMediaReady();
     // The negotiated stream is the connect/answer moment for such a carrier.
@@ -3069,6 +3094,7 @@ export class WebRtcBridgeManager {
           ...(status === 'failed' && !answered
             ? { errorCode: 'TELEPHONY_ERROR', errorMessage: rawCause || undefined }
             : {}),
+          ...answeredWithoutMedia(session, verdict),
           // Every terminal the carrier reports keeps its own words and SIP code (0102), answered
           // or not: before, only an unanswered `failed` did, so a Busy or No answer row could not
           // say what the carrier sent.
@@ -3939,6 +3965,8 @@ export class WebRtcBridgeManager {
     if (!session) return;
     if (session.endHandled) return;
     session.endHandled = true;
+    // Told now that the person had picked up: no `answered` event, for there is nobody left to bind.
+    const answeredUnheard = opts.answered === true && session.markAnswered();
     if (!opts.hangupProvider && session.answeredAt != null) this.noteAnsweredLegEndedByCarrier(callId);
     // Listeners end before the awaits below (the carrier's hangup, the terminal write): frames
     // still arriving on either leg meanwhile are not theirs to hear (LS15 f).
@@ -3970,6 +3998,7 @@ export class WebRtcBridgeManager {
         ...(opts.carrierCause !== undefined
           ? { carrier_hangup_cause: opts.carrierCause || null, carrier_sip_code: opts.carrierSipCode || null }
           : {}),
+        ...(answeredUnheard ? { answered_at: session.answeredAt } : {}),
         ended_at: new Date(),
         duration_seconds: duration,
         talk_time_seconds: talkTime,
@@ -4041,6 +4070,9 @@ export class WebRtcBridgeManager {
       talkTimeSeconds: talkTime,
       ...(opts.fault ? { fault: opts.fault } : {}),
       ...(opts.trunkRefusal ? { trunkRefusal: opts.trunkRefusal } : {}),
+      ...(answeredUnheard ? { answeredUnheard: true as const } : {}),
+      ...(opts.carrierMedia ? { carrierMedia: opts.carrierMedia }
+        : session.carrier?.mediaUpgrade && session.carrierMediaCame ? { carrierMedia: 'came' as const } : {}),
     });
 
     // Notify the browser then tear down both legs.

@@ -98,11 +98,12 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
   // server, which never spends the contact's allowance (`classifyAttemptOutcome`). After one, a
   // person had picked up: `edge_lost` is an abandoned call when no agent was on yet.
   if (e.reason === 'system_shutdown' || e.reason === 'edge_restart') {
-    return answered ? out('completed', 'edge_lost') : { ...out('failed', 'service_shutdown'), fault: 'edge' };
+    return answered ? { ...out('completed', 'edge_lost'), answered: true } : { ...out('failed', 'service_shutdown'), fault: 'edge' };
   }
   if (answered) {
-    if (e.reason === 'max_duration') return out('completed', 'max_duration_reached');
-    return out('completed', e.endedBy === 'system' && reason !== '' ? reason : 'remote_hangup');
+    const outcome = e.reason === 'max_duration' ? 'max_duration_reached'
+      : e.endedBy === 'system' && reason !== '' ? reason : 'remote_hangup';
+    return { ...out('completed', outcome), answered: true };
   }
   switch (e.status) {
     case 'busy':

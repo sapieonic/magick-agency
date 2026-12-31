@@ -123,6 +123,8 @@ export class WebRtcBridgeSession {
    * for VoiceLink in the manager.
    */
   providerMediaReady: boolean = true;
+  /** The carrier's stream has started on this call at least once (never reset by a drop). */
+  carrierMediaCame = false;
 
   /**
    * Who waits for the carrier's media to be ready to play into ({@link whenCarrierMediaReady}):

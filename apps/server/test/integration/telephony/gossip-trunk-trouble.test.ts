@@ -40,7 +40,7 @@ import { insertAgencyContact } from '../agency/agency-factories.js';
 import { getTestRedis } from '../../helpers/test-redis.js';
 import {
   ACCOUNT, GOSSIP_E2E_ENV, NUMBER, TENANT, TRUNK, attemptOf, callRow, campaignRow, closeGossipDb, dialled, dials, gossipCampaign, hangups,
-  initGossipDb, insertNumber, joinAgent, joinSoftphone, startGossipRig, waitFor, type GossipDial, type GossipRig, type Station,
+  EdgeMedia, initGossipDb, insertNumber, joinAgent, joinSoftphone, mediaOf, startGossipRig, waitFor, type GossipDial, type GossipRig, type Station,
 } from './gossip-rig.js';
 
 let rig: GossipRig;
@@ -680,13 +680,99 @@ describe('a pause and a resume', () => {
   }, 60_000);
 });
 
+/** What the edge does when the media socket is refused at the answer. */
+const NO_STREAM = { status: 'completed', reason: 'stream_unavailable', ended_by: 'system' } as const;
+/** The edge signs with a secret this server does not have. */
+const STRANGER = 'a-callback-secret-this-server-lacks-0123';
+const attemptRows = async (campaignId: string) => (await getTestPool().query<{ outcome: string | null; answered_at: Date | null; bridged_at: Date | null; abandon_reason: string | null }>(
+  'SELECT outcome, answered_at, bridged_at, abandon_reason FROM agency_call_attempts WHERE campaign_id = $1 ORDER BY created_at', [campaignId])).rows;
+
+describe('people who picked up and never got our audio', () => {
+  /** The call's ring deadline, now: what we learn when no callback of the edge is accepted. */
+  async function deadline(callId: string): Promise<void> {
+    const adapter = await rig.bridge.carrierCallbackAdapter(callId, 'gossip');
+    await (rig.bridge as unknown as { ringDeadlinePassed(id: string, a: unknown): Promise<void> }).ringDeadlinePassed(callId, adapter);
+  }
+
+  it('an edge whose signature we refuse: abandoned calls, not `no_answer`, and the fifth pauses the campaign', async () => {
+    (rig.edge as unknown as { secrets: string[] }).secrets = [STRANGER];
+    const { campaignId } = await campaign(12);
+    await join(campaignId);
+    for (let n = 0; n < 5; n++) {
+      const call = await dialled(rig, n);
+      await rig.edge.answer(call.edgeCallId);
+      const media = new EdgeMedia(rig.origin, call.dial.stream_url, call.edgeCallId, { consumer: GOSSIP_E2E_ENV.GOSSIP_CONSUMER!, secrets: [STRANGER] });
+      await expect(media.connect()).rejects.toMatchObject({ status: 401 });
+      await rig.edge.end(call.edgeCallId, NO_STREAM);
+      // Nothing it says without our secret does anything.
+      expect(rig.bridge.getSession(call.callId)).toMatchObject({ answeredAt: null, endHandled: false });
+      expect((await campaignRow(campaignId)).status).toBe('running');
+      await deadline(call.callId);
+      expect(await callRow(call.callId)).toMatchObject({ status: 'completed', outcome: 'edge_lost' });
+      expect((await callRow(call.callId))!.answered_at).not.toBeNull();
+    }
+    expect(rig.answers.map((a) => a.status)).toEqual(Array(15).fill(401));
+    await paused(campaignId);
+    expect(await pauseCause(campaignId)).toBe('trunk_fault');
+    const rows = await attemptRows(campaignId);
+    expect(rows).toHaveLength(5);
+    for (const row of rows) expect(row).toMatchObject({ outcome: 'abandoned', answered_at: expect.any(Date), abandon_reason: 'unattributed' });
+    expect((await contactsOf(campaignId)).filter((c) => c.attempt_count === 1)).toHaveLength(5);
+  }, 60_000);
+
+  it.each([
+    ['answer and hangup callbacks accepted, only the media socket refused', true],
+    ['the hangup callback alone', false],
+  ])('%s: the answers do not hide it, and the fifth pauses the campaign', async (_how, answers) => {
+    const { campaignId } = await campaign(12);
+    await join(campaignId);
+    for (let n = 0; n < 5; n++) {
+      const { dial, edgeCallId, callId } = await dialled(rig, n);
+      if (answers) await rig.edge.answer(edgeCallId);
+      if (answers) await rig.edge.end(edgeCallId, NO_STREAM);
+      else {
+        const status = await rig.edge.deliver({
+          event: 'hangup', event_id: newId('evt'), sequence: 3, call_id: edgeCallId, consumer: rig.edge.consumer, direction: 'outbound',
+          occurred_at: new Date().toISOString(), client_ref: callId, to: dial.to, from: dial.from, trunk_id: TRUNK, sip_call_id: 'sip-1', ...NO_STREAM, sip_status: 200, q850: null, answered: true,
+          duration_s: 0, ring_ms: 0, talk_ms: 0, recording_pending: false, timings: { created_at: null, ringing_at: null, answered_at: null, ended_at: null },
+        } as never);
+        expect(status).toBeLessThan(300);
+      }
+      await waitFor('it ended', () => rig.bridge.getSession(callId) === undefined);
+      expect(await callRow(callId)).toMatchObject({ status: 'completed', outcome: 'edge_lost' });
+    }
+    await paused(campaignId);
+    expect(await pauseCause(campaignId)).toBe('trunk_fault');
+    expect((await attemptRows(campaignId)).map((r) => r.outcome)).toEqual(Array(5).fill('abandoned'));
+  }, 60_000);
+
+  it('a customer put through starts the row again', async () => {
+    const { campaignId } = await campaign(20);
+    await join(campaignId);
+    for (let n = 0; n < 9; n++) {
+      const call = await dialled(rig, n);
+      await rig.edge.answer(call.edgeCallId);
+      if (n === 4) {
+        await mediaOf(rig, call).connect();
+        await waitFor('put through', () => (rig.bridge.getSession(call.callId) as unknown as { bridgeAnnounced: boolean } | undefined)?.bridgeAnnounced === true);
+      }
+      await rig.edge.end(call.edgeCallId, n === 4 ? { status: 'completed', ended_by: 'remote' } : NO_STREAM);
+    }
+    await dialCount(10);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 60_000);
+});
+
 describe('a conversation from before the trunk broke', () => {
   it('its end starts nothing again: the fifth person still pauses the campaign', async () => {
     const { campaignId } = await campaign(20);
     await join(campaignId);
-    const { edgeCallId, callId } = await dialled(rig);
+    const call = await dialled(rig);
+    const { edgeCallId, callId } = call;
     await rig.edge.answer(edgeCallId);
-    await waitFor('the answer', () => rig.bridge.getSession(callId)?.answeredAt != null);
+    await mediaOf(rig, call).connect();
+    await waitFor('the customer put through', async () => (await attemptRows(campaignId))[0]?.bridged_at != null);
+    await quiet(300);
     answersInOrder(rig.edge, [LOGIN, 4]);
     await join(campaignId);
     // Four are refused, and the next call is out.
