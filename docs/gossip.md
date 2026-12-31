@@ -100,6 +100,9 @@ silence and we cannot say why.
   4. `mediaUpgrade`: see GS13.
   5. `lifecycle.noteFault` and `noteUnknownDial`: the metric and the caller-ID hold (§5).
   6. `namedMeansPlaced`: a call already named by a callback or its stream was placed (§5).
+  7. A terminal verdict that says the person had `answered`: a call whose audio never came (§5).
+  8. `lifecycle.classifyStop`: what the last media frame says of the end (§7).
+  9. `hangupWaitMs`: how long a teardown waits for the hang-up (§5).
 - **GS11. No recordings in this build.** The edge can write a call's recording to a bucket, but
   that is a second bucket which playback, retention and erasure (docs/security.md §6) would each have to
   cover. Until that is decided, a call on this carrier is not recorded whatever the campaign asks.
@@ -196,6 +199,7 @@ new attempt is a new call row, so it always has a new key.
   deadline's check does the same for a lost event. One that somebody had answered, but no agent was on
   yet, is an abandoned call: charged, and due again by the campaign's `abandoned` rule (5 minutes by default).
 - A hang-up is tried three times in under two seconds, plus the time each request takes. "Not found" counts as done.
+  The call ends here, and the agent is free, after two seconds at most (`hangupWaitMs`); the tries go on behind.
 - **GS15.** Refusals, trunk faults and every other failed end are counted by cause, a dead number's as `bad_number`,
   except one the edge itself lost, and so are failed trunk syncs; each has an alert
   (`trunk_refused` and `bad_number` do not: a carrier's answer to one call, and the contact's own number; a trunk that says either of everybody pauses the campaign).
@@ -225,7 +229,7 @@ which is known by its `client_ref` and has no call token. With the account not s
 - It also refuses a call this process does not hold or is ending, before accepting. A carrier that
   signs may open a socket by the query form of the stream URL only, the one that is checked.
 - The URL token is read from this process's memory, and the rate limiter lets an upgrade that
-  carries the edge's signature through when Redis is away, for the reason below. Only that one: the
+  carries the edge's signature through when Redis is away and the account is set up, for the reason below. Only that one: the
   other carriers' upgrades are answered 500 then, as before, and every carrier's upgrades stay in
   one `carrier_media` count.
 - **Callbacks** keep nonces and event ids in Redis, shared by every process, on a client of its own
@@ -235,6 +239,9 @@ which is known by its `client_ref` and has no call token. With the account not s
   end a call: a first socket that is refused is not tried again, and the call is over (SEC96).
 - The account needs Redis: configured without it, the server does not start.
 - Two callback secrets are accepted while one is being rotated.
+- Every refusal for a signature, of a callback or an upgrade, is counted by reason (`gossip_signature_refusals_total`),
+  and any over a few minutes fires `agy-gossip-signatures-refused`: a wrong secret, public address or clock costs
+  a dropped call for every person who answers (§5). An unsigned request does nothing but count.
 
 ## 7. Media, and which process gets it
 
@@ -249,8 +256,11 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
   end of the wait ends the call; the last one also hangs up at the edge. A socket that was replaced
   is no longer heard, its `stop` included. The apology to a caller nobody took waits up to
   5 s for the new socket, then the call is hung up without it.
+- **A `stop` says why the call ended**, by the reason the `hangup` callback will give, so the call is settled by the same table
+  whichever comes first; the callback then adds its cause and SIP status to the row. A reason we do not know ends
+  nothing: the callback does, or the wait for a new socket.
 - Closing our socket does not hang up here either. Every end the edge did not itself report
-  (a bad `start`, a start that never came) sends the hang-up as well.
+  (a bad `start`, a start that never came) sends the hang-up as well. Those two are a person who answered and never got our audio (§5).
 - A worker that dies takes its calls with it, as today: the main process answers the reconnects 503,
   the edge hangs up after its 10 s, and the row is settled by the existing worker-death path.
 - The edge holds at most 2 s of unplayed audio. The relay sends live audio only, and clips are
@@ -261,6 +271,8 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 - The SDK is an npm package, pinned to an exact version.
 - Env (`docs/operations.md`): `GOSSIP_BASE_URL`, `GOSSIP_CONSUMER`, `GOSSIP_TOKEN`,
   `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL`. All or none: a part of them is refused at boot.
+  A `GOSSIP_BASE_URL` that is plain `http` to a host that does not look private is a warning at boot: our token
+  and the trunk passwords would cross the network unencrypted.
 - The migration adds the provider row, `gossip_trunks` and `phone_numbers.gossip_trunk_id`. While the
   account is not configured the super-admin provider list leaves it out.
 - **At the edge, by its operator:** a consumer of our own; its default callback URL
@@ -269,7 +281,7 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 - Tenants never see the carrier's name: it gets an alias like the others (PL16).
 - **Tests:** the conformance suite; the SDK's fake edge; and an on-demand run against the real
   edge with its simulated trunk: a call each way ended, busy, no answer, a dropped media socket, an
-  edge restart. Not provable here: a real carrier, real networks, real voice quality.
+  edge restart, a callback secret that does not match. Not provable here: a real carrier, real networks, real voice quality.
   That run is `test/integration/telephony/gossip-real-edge.test.ts` (from `apps/server`, with
   `vitest.config.integration.ts`). It is skipped, and says so, unless `GOSSIP_EDGE_BIN` and `GOSSIP_SIMTRUNK_BIN` name
   the two built programs; it starts and stops them itself.

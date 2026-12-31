@@ -1665,23 +1665,23 @@ Files: `gossip.adapter.ts`, `gossip.capabilities.ts`, `gossip.ending.ts`, `gossi
 
 | Test file | Cases |
 |---|---|
-| `apps/server/test/unit/telephony/gossip/gossip-adapter.test.ts` (the dial's request field by field, each answer of docs/gossip.md §5, a lost answer looked up, how long a caller ID is held, the hang-up and its retries, the state read) | see the file |
+| `apps/server/test/unit/telephony/gossip/gossip-adapter.test.ts` (the dial's request field by field, each answer of docs/gossip.md §5, a lost answer looked up, how long a caller ID is held, the time limits, the hang-up and its retries, the state read) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-ending.test.ts` (how each ending of a call is read, whose fault it was, and when a number is retired) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-config.test.ts` (the `GOSSIP_*` settings: none or all five, and what each accepts) | see the file |
-| `apps/server/test/unit/core/webrtc-bridge-gossip.test.ts` (the bridge: a settled dial, a dropped media socket and its waits, the relay shut until the same call's `start`, a replaced socket, the hang-up on every end the edge did not report, a dial with no clear answer, an edge restart) | see the file |
+| `apps/server/test/unit/core/webrtc-bridge-gossip.test.ts` (the bridge: a settled dial, a dropped media socket and its waits, the relay shut until the same call's `start`, a replaced socket, the hang-up on every end the edge did not report and how long it is waited for, a person who answered and got no audio, what a `stop` says, a dial with no clear answer, an edge restart) | see the file |
 | `apps/server/test/unit/cluster/gossip-callback-forwarding.test.ts` (a verified callback forwarded by `w` or by the call's lease, the worker gone or late, the sync asked for from a worker) | see the file |
 | `apps/server/test/integration/telephony/gossip-dial-trunk.test.ts` (the trunk of a dial, on real Postgres: shared, reserved, disabled, another tenant's) | see the file |
-| `apps/server/test/integration/telephony/gossip-call-e2e.test.ts` (with `gossip-rig.ts`, the whole server and a fake edge: calls in both station formats, forged, replayed, early and repeated callbacks, forged upgrades, Redis away, `/events`, not configured) | see the file |
-| `apps/server/test/integration/telephony/gossip-trunk-trouble.test.ts` (the real pacing loop against a full, broken or silent trunk: how often a person and a number are dialled, what is charged, the pause) | see the file |
+| `apps/server/test/integration/telephony/gossip-call-e2e.test.ts` (with `gossip-rig.ts`, the whole server and a fake edge: calls in both station formats, forged, replayed, early and repeated callbacks, forged upgrades, refused signatures counted, Redis away, `/events`, not configured) | see the file |
+| `apps/server/test/integration/telephony/gossip-trunk-trouble.test.ts` (the real pacing loop against a full, broken or silent trunk: how often a person and a number are dialled, what is charged, the pause; people who answered and never got our audio) | see the file |
 | `apps/server/test/integration/telephony/caller-id-hold.test.ts` (a hold across processes, on real Redis) | see the file |
 | `apps/server/test/integration/cluster/gossip-media-workers.test.ts` (media workers on: a reconnect reaches the worker that has the call; a worker's death, a process killed between a dial and its answer, an edge restart) | see the file |
 | `apps/server/test/integration/telephony/gossip-real-edge-trunks.test.ts` (on demand, skipped the same way: the trunk routes and the sync against the real edge: each edit, a refusal, a kill in the middle of a push, an empty restart) | see the file |
 | `apps/server/test/integration/telephony/gossip-real-edge.test.ts` (on demand: the real edge and its simulated trunk, docs/gossip.md §8; skipped unless `GOSSIP_EDGE_BIN` and `GOSSIP_SIMTRUNK_BIN` are set) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-trunk-settings.test.ts` (each setting's limits; no message repeats a value) | see the file |
 | `apps/server/test/unit/telephony/gossip/gossip-trunk-sync.test.ts` (against a fake edge: restart, down at boot, an edit during a push, a password that does not open, the last trunk off, a wrong token or account; mutation-checked) | see the file |
-| `apps/server/test/unit/bootstrap/voice-gossip-sync.test.ts` (nothing while not configured, no boot without Redis, the keyring check's key ids) | see the file |
+| `apps/server/test/unit/bootstrap/voice-gossip-sync.test.ts` (nothing while not configured, no boot without Redis, the warning for a plain `http` public address, the keyring check's key ids) | see the file |
 | `apps/server/test/integration/bootstrap/voice-gossip-sync.test.ts` (`startVoice` starts the sync and its stop function ends it; mutation-checked) | see the file |
-| `apps/server/test/integration/api/super-admin-gossip-trunks.routes.test.ts` (the routes on real Postgres and a fake edge: the password never answered, audited or stored open, when it is asked for again, the edge down or hanging, not configured; numbers on trunks: add, move, assign, pin; mutation-checked) | see the file |
+| `apps/server/test/integration/api/super-admin-gossip-trunks.routes.test.ts` (the routes on real Postgres and a fake edge: the password never answered, audited or stored open, when it is asked for again, the edge down or hanging, not configured; a deleted tenant's trunk; numbers on trunks: add, move, assign, pin, restore; mutation-checked) | see the file |
 
 ### `apps/server/src/telephony/inbound/`
 
