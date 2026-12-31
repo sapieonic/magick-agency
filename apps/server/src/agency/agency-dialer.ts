@@ -133,9 +133,10 @@ const log = createChildLogger({ component: 'agency-dialer' });
 
 /**
  * The unanswered ends (the bridge's outcomes) that a trunk brings only by working. `canceled` is the
- * person's own decline: a dial that WE cancel is settled before its end is read for this.
+ * person's own decline: a dial that WE cancel is settled before its end is read for this. A dead
+ * number is not one: a trunk sent the wrong number format says it of everybody.
  */
-const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'canceled', 'invalid_number']);
+const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'canceled']);
 
 /** What the `ended` arm decided (`AgencyDialer.settleEnded`), for the contact's settlement. */
 interface EndedSettlement {

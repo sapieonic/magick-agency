@@ -281,6 +281,8 @@ const ending = (over: { code?: string; status?: string; reason: string | null; q
 const LOGIN = ending({ code: 'auth_rejected', reason: 'auth_rejected' });
 const REFUSED = ending({ reason: 'refused' });
 const DEAD_ROUTE = ending({ reason: 'invalid_number', q850: 28 });
+/** What a trunk sent the wrong number format says of every number: "no such number". */
+const DEAD_NUMBER = ending({ reason: 'invalid_number', q850: 1 });
 const BUSY = ending({ status: 'busy', reason: null, q850: 17 });
 const DECLINED = ending({ status: 'canceled', reason: 'declined', q850: 21 });
 
@@ -378,7 +380,7 @@ describe('what pauses the campaign: five people in a row the trunk, the edge or 
   }, 60_000);
 
   it.each([
-    ['refused', REFUSED], ['a number it has no route for', DEAD_ROUTE],
+    ['refused', REFUSED], ['a number it has no route for', DEAD_ROUTE], ['a dead number', DEAD_NUMBER],
   ])('%s does not break the row, and does not count in it', async (_what, between) => {
     answersInOrder(rig.edge, [LOGIN, 4], [between, 2], [LOGIN, 1]);
     const { campaignId } = await campaign(12);
@@ -411,6 +413,18 @@ describe('a trunk that refuses everybody', () => {
     await quiet(1_000);
     expect(dials(rig.edge)).toHaveLength(10);
     expect((await contactsOf(campaignId)).filter((c) => c.attempt_count === 1)).toHaveLength(10);
+  }, 60_000);
+
+  it('404 to every dial, a wrong number format: ten people are marked invalid, not the whole list, and the campaign is paused', async () => {
+    refuse(rig.edge, DEAD_NUMBER);
+    const { campaignId } = await campaign(30);
+    await join(campaignId);
+    expect((await paused(campaignId)).pause_reason).toBe('carrier_refusing_calls');
+    await quiet(1_000);
+    expect(dials(rig.edge)).toHaveLength(10);
+    const { rows: [{ n }] } = await getTestPool().query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM agency_contacts WHERE campaign_id = $1 AND suppressed_reason = 'invalid'`, [campaignId]) as never;
+    expect(n).toBe(10);
   }, 60_000);
 
   it('a working end among them starts the ten again', async () => {

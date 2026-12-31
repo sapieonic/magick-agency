@@ -2208,8 +2208,8 @@ the login, so it will still say the credential works.
 ours to fix, or 19+ for `busy` (`gossip_dial_refusals_total`, `docs/gossip.md` §5, GS15). A contact is charged for
 `outcome_unknown`, for a call or number the trunk refused, for a failure with no fault named, and for `busy` after three free ones.
 A campaign is paused `carrier_refusing_calls` when, with no working call in between, one of these is reached (the audit row's `cause`):
-`trunk_fault`, 5 people or 10 dials that could not be dialled; `trunk_refused`, 10 people or 15 dials
-the trunk refused or that failed with no fault named; `trunk_busy`, 20 people or 30 dials that met a full trunk. The rows are per campaign,
+`trunk_fault`, 5 people or 10 dials that could not be dialled, or who answered and never got our audio; `trunk_refused`, 10 people or 15 dials
+the trunk refused, called a dead number, or that failed with no fault named; `trunk_busy`, 20 people or 30 dials that met a full trunk. The rows are per campaign,
 so one with a healthy trunk beside the broken one may not be paused. Other carriers are not affected.
 
 **Check, by `cause`:**
@@ -2222,6 +2222,7 @@ so one with a healthy trunk beside the broken one may not be paused. Other carri
 | `trunk_down`, `trunk_unreachable` | the provider's address and the edge's firewall; the provider's own status |
 | `busy` | the trunk's channels and calls per second at the provider, against how many campaigns and agents dial on it; the edge's own limits, and whether it is draining |
 | `trunk_refused` (no alert; a pause's `cause`) | what the provider refuses: our account, the caller ID, or the audio format (ask for G.711 A-law or μ-law) |
+| `bad_number` (no alert; a pause's `cause` is `trunk_refused`) | many in a row: the trunk's number format or route, not the list. The people already marked invalid stay so: once the trunk is right, put them in a new campaign |
 | `trunk_missing` | the trunk sync: the edge lost the trunk and it has not been put back |
 | `no_trunk` | the caller ID: is it an active number with a trunk, is the trunk on, is it shared or the tenant's own |
 | `policy` | what the trunk may dial (its allowed prefixes) and the stream host the edge allows for us |

@@ -258,10 +258,11 @@ describe('GossipAdapter: refusals counted by cause (GS15)', () => {
     expect(refusal.mock.calls.flat()).toEqual(causes);
   });
 
-  it('a dead number is nothing to fix', async () => {
+  it('a dead number has a cause of its own, whichever way it is told', async () => {
     edge.fail(answer(502, 'refused', { call_id: 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV', call_status: 'failed', call_reason: 'invalid_number', q850: 1 }));
     await adapter().initiateCall(dial());
-    expect(refusal).not.toHaveBeenCalled();
+    gossipCarrier.lifecycle!.noteFault!('invalid_number', 'refused', '+918035550100');
+    expect(refusal.mock.calls).toEqual([['bad_number'], ['bad_number']]);
   });
 
   it('a trunk`s fault that comes by a hangup, but not the edge`s own', () => {

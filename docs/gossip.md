@@ -160,14 +160,19 @@ new attempt is a new call row, so it always has a new key.
 
   | Row (the audit row's `cause`) | What counts in it | People | or dials |
   |---|---|---|---|
-  | `trunk_fault` | a trunk fault before ringing, a call request the trunk did not answer, a dial not sent for our own set-up (the token, the trunk's policy, no trunk, a number not dialable on it), a dial with no clear answer whose call nothing had named | 5 | 10 |
-  | `trunk_refused` | the trunk refused the call (a 403, say) or the number without saying it is dead (a 484, no route), and any other unanswered `failed` end with no fault above: `internal_error`, no reason, a trunk fault said after ringing. Each may be the number's own, so they are charged as attempts | 10 | 15 |
+  | `trunk_fault` | a trunk fault before ringing, a call request the trunk did not answer, a dial not sent for our own set-up (the token, the trunk's policy, no trunk, a number not dialable on it), a dial with no clear answer whose call nothing had named, and a person who answered and never got our audio (below) | 5 | 10 |
+  | `trunk_refused` | the trunk refused the call (a 403, say) or the number (no route, a 484, a dead number's 404), and any other unanswered `failed` end with no fault above: `internal_error`, no reason, a trunk fault said after ringing. Each may be the number's own, so they are charged as attempts | 10 | 15 |
   | `trunk_busy` | the trunk said it is full (`rate_limited`, `carrier_congestion`), before or after ringing | 20 | 30 |
 
-  - A row neither counts in another nor ends it. An answer, when it comes, and an unanswered end only a working trunk
-    brings (busy, no answer, not reachable, a decline, a dead number) start all three again. A placed dial
-    does not, since the refusal may follow it; nor does the end of an answered call, since the trunk may
-    have broken during it.
+  - A row neither counts in another nor ends it. An answered call once its audio is up both ways, and an
+    unanswered end only a working trunk brings (busy, no answer, not reachable, a decline) start all
+    three again. An answer alone does not, since our audio may never reach the person; nor a placed dial,
+    since the refusal may follow it; nor the end of a conversation, since the trunk may have broken
+    during it. An answered call that ends before an agent was on starts them again if its media came.
+  - A dead number does not either: a trunk sent the wrong number format, or with no route, says "no such
+    number" of everybody. Up to ten people are marked invalid before the campaign is paused, fewer calls
+    in flight. **Correct the trunk's number format first.** Those contacts stay `invalid` (a campaign's
+    Retry leaves them out), so put them in a new campaign; the campaign's Call log, filtered to Failed, names them.
   - Nothing is counted while the campaign is not running, so calls in flight at a pause do not
     pause it again, and Start or Resume begins with clear rows. A row otherwise lapses three days after its last
     entry: longer than the wait of a retry rule, so a short list's second round adds to its first.
@@ -177,14 +182,21 @@ new attempt is a new call row, so it always has a new key.
     one may never be paused, for the healthy one's calls start its rows again; that is accepted, and the
     refusals still show in the metric. So is a list that runs out before either number is reached
     (three people with their three tries each on a `trunk_fault`).
+- **A person who answered and never got our audio.** With a callback secret, a public address or a clock
+  that does not match, or a media socket that cannot be opened, the edge takes the dial, the person
+  picks up, and the edge hangs up on them within seconds. When the edge says a call was answered and no
+  valid `start` ever came, by a `hangup` or by the state read at the ring deadline, the call settles as
+  answered and `edge_lost`: an abandoned call, charged and due again by the `abandoned` rule, never a
+  `no_answer`. (`remote_hangup` if we had heard the answer and the person hung up.) It counts in `trunk_fault`,
+  except when the edge itself stopped or restarted. Refused signatures have their own alert (GS13).
 - **An edge that restarted has lost its calls.** On `edge-started` every process asks the edge
   about each of its calls and ends the ones it does not know, ringing or answered. The ring
   deadline's check does the same for a lost event. One that somebody had answered, but no agent was on
   yet, is an abandoned call: charged, and due again by the campaign's `abandoned` rule (5 minutes by default).
 - A hang-up is tried three times in under two seconds, plus the time each request takes. "Not found" counts as done.
-- **GS15.** Refusals, trunk faults and every other failed end are counted by cause, except a dead number's
-  and one the edge itself lost, and so are failed trunk syncs; each has an alert
-  (`trunk_refused` and `bad_number` do not: a carrier's answer to one call, and the contact's own number).
+- **GS15.** Refusals, trunk faults and every other failed end are counted by cause, a dead number's as `bad_number`,
+  except one the edge itself lost, and so are failed trunk syncs; each has an alert
+  (`trunk_refused` and `bad_number` do not: a carrier's answer to one call, and the contact's own number; a trunk that says either of everybody pauses the campaign).
   A trunk with fewer channels than the campaign has agents shows as back-pressure (CR15 does not
   pace to it); that is accepted.
 

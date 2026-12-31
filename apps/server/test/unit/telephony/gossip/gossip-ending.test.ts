@@ -60,7 +60,11 @@ describe('classifyGossipEnding: a dead number is retired only on the network`s o
     ['604', { sipStatus: 604 }],
     ['an unrelated cause beside a 404', { sipStatus: 404, q850: 127 }],
   ])('%s: retired', (_n, over) => {
-    expect(retires(ending({ reason: 'invalid_number', ...over }))).toBe(true);
+    const e = ending({ reason: 'invalid_number', ...over });
+    expect(retires(e)).toBe(true);
+    // A trunk sent the wrong format says it of every number: it counts toward the pause.
+    expect(classifyGossipEnding(e, false)).toMatchObject({ trunkRefusal: 'refused' });
+    expect(classifyGossipEnding(e, false).fault).toBeUndefined();
   });
 
   it.each([
