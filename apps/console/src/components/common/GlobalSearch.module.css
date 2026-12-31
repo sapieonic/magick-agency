@@ -65,7 +65,17 @@
   box-shadow: none;
 }
 
+/* Drawn as the Esc key, with room around it to click; the margin keeps the key itself in line
+   with the panel's padding. The focus ring is the global one. */
 .closeBtn {
+  flex-shrink: 0;
+  margin-right: -6px;
+  padding: 6px;
+  background: none;
+  color: var(--text-muted);
+}
+
+.closeIcon {
   display: none;
 }
 
@@ -141,6 +151,12 @@
   background: var(--bg-tertiary);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) / 2);
+  transition: border-color var(--transition), color var(--transition);
+}
+
+.closeBtn:hover .escKey {
+  border-color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .note,
@@ -238,18 +254,19 @@
   }
 
   .closeBtn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
     width: 44px;
     height: 44px;
     margin-right: -10px;
     padding: 0;
-    background: none;
-    border: none;
-    color: var(--text-muted);
-    cursor: pointer;
+  }
+
+  /* As tall as its row, so the ring goes inside: the panel clips what is outside it. */
+  .closeBtn:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .closeIcon {
+    display: block;
   }
 
   .resultLabel,
