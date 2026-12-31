@@ -37,6 +37,7 @@ import {
 import { getCallerIdHolds, HOLD_DEFAULT_MS } from '../caller-id-hold.js';
 import { gossipCapabilities } from './gossip.capabilities.js';
 import { findGossipDialTrunk, type GossipDialTrunk } from './gossip-dial-trunk.js';
+import { dialNumber } from '../dial-number.js';
 import { GOSSIP_DIAL_RECOVER_MS, GOSSIP_PROVIDER, gossipClient, gossipConfigured } from './gossip-edge.js';
 import { classifyGossipEnding, LOST_BY_THE_EDGE, readGossipEnding, trunkFaultCause } from './gossip.ending.js';
 import { GOSSIP_CALL_ID } from './gossip-ids.js';
@@ -137,7 +138,7 @@ export class GossipAdapter implements TelephonyProvider {
   async initiateCall(req: OutboundCallRequest): Promise<InitiateCallResult> {
     if (!gossipConfigured({ gossip: this.settings })) throw notSent('not_configured', 'configuration', 'the edge is not configured');
     if (!req.mediaStreamUrl) throw notSent('policy', 'configuration', 'no media stream URL');
-    const to = e164(req.to);
+    const to = dialNumber(req.to);
     if (!to) throw notSent('bad_number', 'destination', 'the number is not a phone number with its country code');
 
     let trunk: GossipDialTrunk | null;
@@ -147,7 +148,7 @@ export class GossipAdapter implements TelephonyProvider {
       log.error({ err, callId: req.callId }, 'Could not read the trunk for a GosSIP call, not dialling');
       throw notSent('trunk_unreadable', 'network', 'the trunk could not be read');
     }
-    const from = trunk && e164(trunk.callerIdDigits);
+    const from = trunk && dialNumber(trunk.callerIdDigits);
     if (!trunk || !from) throw notSent('no_trunk', 'configuration', 'the caller ID has no trunk this tenant may use');
 
     const client = edgeClient(this.settings);
@@ -249,13 +250,6 @@ export class GossipAdapter implements TelephonyProvider {
   generateIvrResponse(_steps: IvrStepRenderParams[]): string {
     throw new Error('GosSIP has no IVR document');
   }
-}
-
-/** `+` and the digits, or null when it is not a full international number. Separators are dropped. */
-function e164(raw: string): string | null {
-  const cleaned = (raw ?? '').trim().replace(/[\s\-().]/g, '');
-  const digits = cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
-  return /^[1-9]\d{6,14}$/.test(digits) ? `+${digits}` : null;
 }
 
 function callIdOf(providerCallId: string): string {

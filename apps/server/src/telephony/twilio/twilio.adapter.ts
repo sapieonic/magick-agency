@@ -60,6 +60,7 @@ import {
   isDialOutcomeUnknown,
   type CarrierDialNotSentReason,
 } from '../carrier-errors.js';
+import { dialNumber } from '../dial-number.js';
 import { acquireDialSlot, dialRateKey, getDialRateLimiter, type DialRateLimiter } from '../dial-rate.js';
 import { redactUrlTail } from '../voicelink/voicelink.adapter.js';
 import { normalizeWebhookBase } from '../../utils/webhook-base.js';
@@ -261,13 +262,12 @@ export function renderTwilioAnswerTwiml(streamUrl: string, options: AnswerRespon
  * sending, so a dial can never reach anything but the one phone number it names (TW7).
  */
 export function twilioNumber(raw: string, field: 'To' | 'From'): string {
-  const cleaned = (raw ?? '').trim().replace(/[\s\-().]/g, '');
-  const digits = cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
-  if (!/^[1-9]\d{6,14}$/.test(digits)) {
+  const number = dialNumber(raw);
+  if (number === null) {
     // `To` is the contact's number; `From` is the campaign's caller ID, shared by its dials.
     throw notSent(field === 'To' ? 'destination' : 'configuration', `'${field}' is not a phone number with its country code`);
   }
-  return `+${digits}`;
+  return number;
 }
 
 export interface TwilioAdapterOptions extends TwilioSettings {
