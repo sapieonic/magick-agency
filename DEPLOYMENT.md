@@ -431,6 +431,7 @@ TRUST_PROXY_HOPS=2
   keeping its path.
 - Only if calls will go on Twilio, the service's account or a tenant's (step 8.9):
   `TWILIO_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/twilio`, likewise.
+- Only if calls will go on GosSIP, our own SIP edge (step 8.10): the five `GOSSIP_*` settings.
 - Leave `CONSOLE_BIND` and `SUPER_ADMIN_BIND` unset (loopback) for the Caddy setup.
 
 ### 6.3 Everything else
@@ -570,6 +571,8 @@ super-admin keeps calling its own origin: only nginx's :8081 block proxies `/sup
    # PLIVO_WEBHOOK_BASE_URL=https://api.example.com/api/v1/webhooks/plivo
    # only with Twilio (step 8.9):
    # TWILIO_WEBHOOK_BASE_URL=https://api.example.com/api/v1/webhooks/twilio
+   # only with GosSIP (step 8.10):
+   # GOSSIP_WEBHOOK_BASE_URL=https://api.example.com/api/v1/webhooks/gossip
    ```
 
    - `CONSOLE_API_BASE_URL` is a build arg of the `web` image: the API's origin, with no path and
@@ -943,6 +946,30 @@ with `curl -si <url>`. In production the server warns at boot while a Twilio cre
 enabled without it ("no TWILIO_INBOUND_FALLBACK_URL"). After setting or changing it, **Re-point**
 every Twilio credential with inbound enabled.
 
+### 8.10 GosSIP, our own SIP edge (optional)
+
+Skip this unless calls will go on GosSIP ([`docs/gossip.md`](docs/gossip.md)): a SIP edge of ours, on
+a host of its own, whose operator gives this deployment an account. In `docker/.env`, all five or none,
+or the server does not start:
+
+```ini
+GOSSIP_BASE_URL=http://<private address of the edge>:8080
+GOSSIP_CONSUMER=<this deployment's account id on the edge>
+GOSSIP_TOKEN=<its token, 32 characters or more>
+GOSSIP_CALLBACK_SECRETS=<the secret the edge signs with, 32 characters or more>
+GOSSIP_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/gossip
+```
+
+- `GOSSIP_BASE_URL` is a private address: plain `http` to a public one sends the token in the clear
+  (the server warns at boot).
+- `GOSSIP_WEBHOOK_BASE_URL` is the public https origin plus `/api/v1/webhooks/gossip` (the API name
+  with step 7.3). The edge posts its callbacks there and opens the call's audio on the same host.
+- Both hosts' clocks synchronised (`timedatectl` says `System clock synchronized: yes`).
+- Trunk passwords are sealed with the keyring set in 6.3 (`TELEPHONY_CREDENTIAL_KEYS`).
+
+Recreate the server, then follow `docs/operations.md`, "Enabling GosSIP": the prefixes the edge must
+allow, the trunk, the number, and one test call with sound both ways before any campaign.
+
 ## 9. Verify the deployment
 
 Run through this once before letting agents in. With the API on its own host, step 7.3 says
@@ -976,6 +1003,8 @@ which name each check uses.
       `TWILIO_INBOUND_FALLBACK_URL` answers 200 with the TwiML and the boot log has no "no
       TWILIO_INBOUND_FALLBACK_URL" warning. Before `TWILIO_WEBHOOK_BASE_URL` is set in production:
       the staging check (`docs/operations.md`, "Twilio: the staging check").
+- [ ] GosSIP (only with step 8.10): the boot log has no GosSIP warning, super-admin › SIP Trunks shows
+      the trunk as sent, and a test call on it has sound both ways.
 - [ ] The full pre-deploy checklist in [`docs/status.md`](docs/status.md) ("Pre-deploy checklist").
 
 ## 10. Variant: AWS load balancer and ACM instead of Caddy
