@@ -24,11 +24,17 @@ const { env } = vi.hoisted(() => {
   Object.assign(process.env, e);
   return { env: e };
 });
+// A real meter, installed before the metric modules create their instruments.
+const { reader } = await vi.hoisted(async () => {
+  const { installMetricReader } = await import('../../helpers/otel-metric-reader.js');
+  return { reader: installMetricReader() };
+});
 
 import { newId, signRequest } from '@magick-comms/gossip-sdk/testing';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { config } from '../../../src/config/index.js';
+import { collectMetric } from '../../helpers/otel-metric-reader.js';
 import { setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
 import { alawFrame, bits, isLoudAlaw, isLoudPcm16 } from '../../mocks/voicelink/audio-pattern.js';
 import {
@@ -104,6 +110,14 @@ const attemptEnded = (campaignId: string) => waitFor('the attempt closed', async
   const a = await attemptOf(campaignId);
   return a?.outcome ? a : null;
 }, 25_000);
+
+/** The refused signatures counted while `act` ran, as `what reason: n`. */
+async function refusalsDuring(act: () => Promise<void>): Promise<string[]> {
+  const read = async () => new Map((await collectMetric(reader, 'gossip_signature_refusals_total')).map((p) => [`${p.attributes['what']} ${p.attributes['reason']}`, p.value]));
+  const before = await read();
+  await act();
+  return [...await read()].map(([k, v]) => [k, v - (before.get(k) ?? 0)] as const).filter(([, n]) => n > 0).map(([k, n]) => `${k}: ${n}`).sort();
+}
 
 /** The rest of a `hangup`'s fields. */
 const TIMES = { answered: true, ring_ms: 900, talk_ms: 5_000, timings: {}, recording_pending: false };
@@ -271,10 +285,13 @@ describe('the media upgrade is verified before it is answered (GS13)', () => {
     const call = await ringing();
     const media = mediaOf(rig, call);
     await rig.edge.answer(call.edgeCallId);
-    expect(await refused(media.open({}))).toBe(401);
-    expect(await refused(media.open(media.sign({ secrets: ['another-secret-that-is-long-enough-0'] })))).toBe(401);
-    expect(await refused(media.open(media.sign({ timestamp: Math.floor(Date.now() / 1000) - 3_600 })))).toBe(401);
-    expect(await refused(media.open(media.sign({ url: `${call.dial.stream_url}x` })))).toBe(401);
+    expect(await refusalsDuring(async () => {
+      expect(await refused(media.open({}))).toBe(401);
+      expect(await refused(media.open(media.sign({ secrets: ['another-secret-that-is-long-enough-0'] })))).toBe(401);
+      expect(await refused(media.open(media.sign({ timestamp: Math.floor(Date.now() / 1000) - 3_600 })))).toBe(401);
+      expect(await refused(media.open(media.sign({ url: `${call.dial.stream_url}x` })))).toBe(401);
+      expect(await refused(media.open(media.sign({ consumer: 'agency-other' })))).toBe(401);
+    })).toEqual(['upgrade clock: 1', 'upgrade consumer: 1', 'upgrade signature: 2', 'upgrade unsigned: 1']);
     const good = media.sign();
     await media.open(good);
     media.start();
@@ -328,11 +345,16 @@ describe('callbacks are verified, then handled once', () => {
   it('forged, stale, altered, unsigned or with a wrong call token: refused, and nothing changes', async () => {
     const call = await ringing();
     const hangup = { status: 'completed', reason: null, q850: 16, sip_status: null, ended_by: 'remote', duration_s: 5, ...TIMES };
-    expect(await rig.post(callback(call, 'hangup', hangup, { secrets: ['another-secret-that-is-long-enough-0'] }))).toBe(401);
-    expect(await rig.post(callback(call, 'hangup', hangup, { timestamp: Math.floor(Date.now() / 1000) - 3_600 }))).toBe(401);
-    const altered = callback(call, 'hangup', hangup);
-    expect(await rig.post({ ...altered, body: altered.body.replace('"completed"', '"failed"') })).toBe(401);
-    expect(await rig.post({ ...altered, headers: { 'content-type': 'application/json' } })).toBe(401);
+    expect(await refusalsDuring(async () => {
+      expect(await rig.post(callback(call, 'hangup', hangup, { secrets: ['another-secret-that-is-long-enough-0'] }))).toBe(401);
+      expect(await rig.post(callback(call, 'hangup', hangup, { timestamp: Math.floor(Date.now() / 1000) - 3_600 }))).toBe(401);
+      const altered = callback(call, 'hangup', hangup);
+      expect(await rig.post({ ...altered, body: altered.body.replace('"completed"', '"failed"') })).toBe(401);
+      expect(await rig.post({ ...altered, headers: { 'content-type': 'application/json' } })).toBe(401);
+      const twice = callback(call, 'ringing');
+      expect(await rig.post(twice)).toBe(200);
+      expect(await rig.post(twice)).toBe(401);
+    })).toEqual(['callback clock: 1', 'callback replayed: 1', 'callback signature: 2', 'callback unsigned: 1']);
     const url = call.dial.callback_urls.default.replace(/token=[^&]+/, 'token=5b0a7f04-7a0d-4c0e-9f7e-000000000000');
     expect(await rig.post(callback(call, 'hangup', hangup, { url }))).toBe(403);
     expect(await rig.post(callback(call, 'hangup', { ...hangup, client_ref: '5b0a7f04-7a0d-4c0e-9f7e-000000000002' }))).toBe(403);

@@ -412,6 +412,29 @@ export function trackGossipDialRefusal(cause: GossipDialRefusalCause): void {
   safeEmit('gossip-dial-refusal', () => gossipDialRefusalsTotal.inc({ cause }));
 }
 
+// ── GosSIP requests whose signature does not check (docs/gossip.md GS13) ──────
+// A callback or an audio socket's upgrade refused for its signature: a wrong secret, public address
+// or clock cuts off every person who answers, and nothing else here says so at once. Both labels are
+// closed, code-owned sets; no call, address or key. Anybody can send an unsigned request, so this
+// count is all that one may do.
+const gossipSignatureRefusalsTotal = counter<'what' | 'reason'>(meter, 'gossip_signature_refusals_total', {
+  description: 'Requests that say they are from our SIP edge refused for their signature, by what (callback, upgrade) and reason (signature, clock, consumer, unsigned, replayed, not_ready, other)',
+});
+
+const GOSSIP_SIGNATURE_REASONS: ReadonlyMap<string, string> = new Map([
+  ['signature_mismatch', 'signature'],
+  ['timestamp_out_of_window', 'clock'],
+  ['consumer_mismatch', 'consumer'],
+  ['missing_header', 'unsigned'], ['bad_timestamp', 'unsigned'], ['no_v1_signature', 'unsigned'], ['too_many_signatures', 'unsigned'],
+  ['nonce_replayed', 'replayed'],
+  ['nonce_store_unavailable', 'not_ready'],
+]);
+
+/** Record one request refused for its signature; `failure` is the check's own word for why. */
+export function trackGossipSignatureRefusal(what: 'callback' | 'upgrade', failure: string): void {
+  safeEmit('gossip-signature-refusal', () => gossipSignatureRefusalsTotal.inc({ what, reason: GOSSIP_SIGNATURE_REASONS.get(failure) ?? 'other' }));
+}
+
 // ── Recordings a call did not ask for (RC1) ───────────────────────────────────
 // A carrier delivered a recording URL for a call whose `recording_requested` is false (recording
 // off for its campaign, soft phone, route or account), and the bridge discarded it: counted once

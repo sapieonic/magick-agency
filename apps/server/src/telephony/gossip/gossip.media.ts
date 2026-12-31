@@ -7,7 +7,7 @@ import type { CarrierLifecycle, CarrierMediaProtocol, CarrierModule, CarrierStar
 import { getCallerIdHolds, HOLD_DEFAULT_MS, HOLD_UNKNOWN_DIAL_MS } from '../caller-id-hold.js';
 import { carrierStreamUrl } from '../../core/bridge/carrier-urls.js';
 import { voicelinkMedia } from '../voicelink/voicelink.media.js';
-import { trackGossipDialRefusal } from '@magick-agency/observability/metrics/voice';
+import { trackGossipDialRefusal, trackGossipSignatureRefusal } from '@magick-agency/observability/metrics/voice';
 import { readGossipEvent, trunkFaultCause } from './gossip.ending.js';
 import { gossipCapabilities } from './gossip.capabilities.js';
 import { GOSSIP_CALL_ID } from './gossip-ids.js';
@@ -92,6 +92,7 @@ export const gossipCarrier: CarrierModule = {
       const result = await verifyRequest({
         method: 'GET', url: carrierStreamUrl(webhookBaseUrl, callId, query), headers, consumer, secrets: callbackSecrets, nonceStore: upgradeNonces,
       });
+      if (!result.ok) trackGossipSignatureRefusal('upgrade', result.reason);
       return result.ok ? { ok: true } : { ok: false, reason: result.reason, httpStatus: result.httpStatus };
     },
   },
