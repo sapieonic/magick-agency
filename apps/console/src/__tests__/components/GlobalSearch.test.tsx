@@ -305,6 +305,16 @@ describe('the keyboard', () => {
     expect(document.activeElement).toBe(input());
   });
 
+  it('a press on the panel leaves focus on the input, so the keys go on working; one in the input is its own', () => {
+    renderShell();
+    fireEvent.click(trigger());
+    // Prevented: the browser does not move focus to the page.
+    for (const pressed of [within(dialog()).getByText('to open', { exact: false }), options()[0]!, closeButton()]) {
+      expect(fireEvent.mouseDown(pressed)).toBe(false);
+    }
+    expect(fireEvent.mouseDown(input())).toBe(true);
+  });
+
   it('leaves Enter and Space on the close button to the button: no result opens', () => {
     renderShell();
     fireEvent.click(trigger());

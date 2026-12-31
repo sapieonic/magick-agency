@@ -192,6 +192,11 @@ function Palette({ onClose }: DialogProps) {
     [onClose, flat, selectedIndex, choose],
   );
 
+  // A press anywhere else in the panel leaves focus on the input: the keys are heard only from inside.
+  const handlePanelMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.target !== inputRef.current) e.preventDefault();
+  }, []);
+
   const handleOverlayClick = useCallback(
     (e: React.MouseEvent) => {
       if (e.target === e.currentTarget) onClose(true);
@@ -225,7 +230,7 @@ function Palette({ onClose }: DialogProps) {
       aria-label="Search"
       data-testid="global-search-dialog"
     >
-      <div className={styles.container} onKeyDown={handleKeyDown}>
+      <div className={styles.container} onKeyDown={handleKeyDown} onMouseDown={handlePanelMouseDown}>
         <div className={styles.inputWrapper}>
           <Search className={styles.searchIcon} aria-hidden="true" />
           <input
