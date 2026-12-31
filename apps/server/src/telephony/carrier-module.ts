@@ -103,6 +103,12 @@ export interface CarrierTerminalOutcome {
    * rang, unlike {@link fault}, and never charged by: it is what the dialler counts toward a pause.
    */
   trunkRefusal?: TrunkRefusal;
+  /**
+   * The person had picked up, by the carrier's own word, for a carrier that says (docs/gossip.md
+   * §5). The bridge then settles the call as answered, though no answer was heard here, and looks at
+   * whether its media ever came. Absent on every other carrier.
+   */
+  answered?: true;
 }
 
 export type TrunkRefusal = 'busy' | 'refused';
@@ -155,6 +161,13 @@ export interface CarrierLifecycle {
    */
   classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
   /**
+   * Classify an answered call by the frame that ends its media stream, for a carrier whose `stop`
+   * says why (docs/gossip.md §7): the verdict its terminal callback would give, whichever of the
+   * two comes first. Null when the frame gives no reason we know: the call is then left to that
+   * callback, or to the closed socket. Never throws. Absent: a `stop` ends the call with no reason.
+   */
+  classifyStop?(frame: unknown): CarrierTerminalOutcome | null;
+  /**
    * An unanswered call from `callerId` has ended by a {@link CarrierFault}, or was `refused`
    * ({@link CarrierTerminalOutcome.trunkRefusal}), learned from a callback or a state read (the adapter
    * sees to a dial's own answer). For the carrier's own metric, and to hold the caller ID of a full
@@ -181,6 +194,12 @@ export interface CarrierModule {
    *  - `rest`: the adapter's `endCall` hangs the call up; teardown finalizes at once.
    */
   readonly answeredHangup: 'close_media' | 'rest';
+  /**
+   * How long a teardown waits for its hang-up request, in ms, for a carrier whose adapter tries it
+   * again when it fails (docs/gossip.md §5): the agent is freed then, and the tries go on behind.
+   * Absent: waited for to its end.
+   */
+  readonly hangupWaitMs?: number;
   /**
    * True when the media-stream URL goes in the dial request itself (the carrier dials
    * out to it). False when the carrier fetches it later from our answer response.

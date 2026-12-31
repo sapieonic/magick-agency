@@ -43,7 +43,7 @@ vi.mock('../../../src/tts/tts-file-cache.js', () => ({ readTtsPcm: clip }));
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
 vi.mock('../../../src/analytics/posthog.js', () => ({ trackWebrtcCallInitiated: vi.fn(), trackWebrtcCallRejected: vi.fn(), trackWebrtcCallCompleted: vi.fn() }));
 
-import { gossipCallEvent, LOST_BY_THE_EDGE } from '../../../src/telephony/gossip/gossip.ending.js';
+import { classifyGossipEnding, gossipCallEvent, LOST_BY_THE_EDGE, readGossipEnding } from '../../../src/telephony/gossip/gossip.ending.js';
 import { CarrierDialOutcomeUnknownError } from '../../../src/telephony/carrier-errors.js';
 import { gossipCarrier } from '../../../src/telephony/gossip/gossip.media.js';
 import { MEDIA_RETURN_MARGIN_LOST_MS, MEDIA_RETURN_MARGIN_MS, WebRtcBridgeManager } from '../../../src/core/webrtc-bridge-manager.js';
@@ -201,6 +201,8 @@ describe('a media socket that does not start is a call to hang up, not one the e
     await vi.advanceTimersByTimeAsync(31_000);
     expect(ended()).toBe(true);
     expect(adapter.endCall).toHaveBeenCalledWith(EDGE_CALL);
+    // The edge opens a socket only once somebody has picked up.
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, answeredUnheard: true, carrierMedia: 'never' });
   });
 
   it('a `start` in a format that is not ours', async () => {
@@ -209,6 +211,7 @@ describe('a media socket that does not start is a call to hang up, not one the e
     await vi.advanceTimersByTimeAsync(0);
     expect(ended()).toBe(true);
     expect(adapter.endCall).toHaveBeenCalledWith(EDGE_CALL);
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, carrierMedia: 'never' });
   });
 });
 
@@ -262,6 +265,20 @@ describe('whose fault an end was, as this call bears it out', () => {
     }
   });
 
+  it.each([['carrier_congestion', 'busy'], ['auth_rejected', 'trunk'], ['refused', 'refused']])(
+    'learnt only at the ring deadline (%s), the carrier is told: the count, and the number`s rest', async (reason, told) => {
+      const noteFault = vi.spyOn(gossipCarrier.lifecycle!, 'noteFault');
+      try {
+        await dial();
+        adapter.getCallStatus.mockResolvedValue({ status: 'failed', ended: classifyGossipEnding(readGossipEnding({ ...FAULT, reason }), false) });
+        await vi.advanceTimersByTimeAsync(80_000);
+        expect(ended()).toBe(true);
+        expect(noteFault.mock.calls).toEqual([[reason, told, '+918035550100']]);
+      } finally {
+        noteFault.mockRestore();
+      }
+    });
+
   it('a call the edge does not know at the ring deadline is the edge`s, though it rang', async () => {
     await dial();
     await callback('ringing');
@@ -269,6 +286,133 @@ describe('whose fault an end was, as this call bears it out', () => {
     await vi.advanceTimersByTimeAsync(80_000);
     expect(lastEnded()).toMatchObject({ outcome: 'service_shutdown', fault: 'edge' });
     expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+});
+
+describe('an answer the edge tells of, and our media', () => {
+  const NO_STREAM = { status: 'completed', reason: 'stream_unavailable', sip_status: 200, q850: null, ended_by: 'system', answered: true };
+  const THEY_HUNG_UP = { ...NO_STREAM, reason: null, ended_by: 'remote' };
+  const answers = (): number => lifecycle.filter((e) => e.phase === 'answered').length;
+
+  it.each([['the media refused', NO_STREAM], ['the person hung up on the silence', THEY_HUNG_UP]])(
+    'told only at the ring deadline, %s: answered, the edge lost it, no `answered` event', async (_what, how) => {
+      await dial();
+      adapter.getCallStatus.mockResolvedValue({ status: 'completed', ended: classifyGossipEnding(readGossipEnding(how), true) });
+      await vi.advanceTimersByTimeAsync(80_000);
+      expect(lastEnded()).toMatchObject({
+        status: 'completed', outcome: 'edge_lost', answered: true, answeredAt: expect.any(Date), answeredUnheard: true, carrierMedia: 'never', talkTimeSeconds: 0,
+      });
+      expect(answers()).toBe(0);
+      expect(mockRepo.update).toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ status: 'completed', outcome: 'edge_lost', answered_at: expect.any(Date) }));
+      expect(adapter.endCall).not.toHaveBeenCalled();
+    });
+
+  it('after an answer we heard: the person who hung up is said to have', async () => {
+    await dial();
+    await callback('answer');
+    await callback('hangup', THEY_HUNG_UP);
+    expect(lastEnded()).toMatchObject({ outcome: 'remote_hangup', answered: true, carrierMedia: 'never' });
+    expect(lastEnded()).not.toHaveProperty('answeredUnheard');
+  });
+
+  it('an edge that stopped under it says nothing of its media', async () => {
+    await dial();
+    await callback('hangup', { ...NO_STREAM, reason: 'edge_restart' });
+    expect(lastEnded()).toMatchObject({ outcome: 'edge_lost', answered: true, answeredUnheard: true });
+    expect(lastEnded()).not.toHaveProperty('carrierMedia');
+  });
+
+  it('a call whose audio came ends by its own reason', async () => {
+    await talking();
+    await callback('hangup', { ...NO_STREAM, reason: 'stream_lost' });
+    expect(lastEnded()).toMatchObject({ outcome: 'stream_lost', carrierMedia: 'came' });
+  });
+});
+
+describe('the edge`s last frame on the media socket', () => {
+  const stop = (ws: ReturnType<typeof fakeWs>, reason?: string): void => { ws.emit('message', JSON.stringify({ event: 'stop', sequence: 9, timestamp: 180, ...(reason ? { reason } : {}) })); };
+
+  it.each([
+    ['remote_hangup', 'remote_hangup'], ['consumer_hangup', 'remote_hangup'], ['max_duration', 'max_duration_reached'], ['media_timeout', 'media_timeout'],
+    ['system_shutdown', 'edge_lost'], ['session_expired', 'session_expired'], ['transport_error', 'transport_error'], ['internal_error', 'internal_error'],
+  ])('%s ends the call as its hangup would: %s', async (reason, outcome) => {
+    const ws = await talking();
+    stop(ws, reason);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome, carrierMedia: 'came' });
+    expect(mockRepo.update).toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ status: 'completed', outcome }));
+    // The edge's words and SIP status come with its callback, which fills them in when they are not there.
+    expect(mockRepo.update).not.toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ carrier_hangup_cause: expect.anything() }));
+    expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it('before our audio ever started, it is a person who got none', async () => {
+    await dial();
+    await callback('answer');
+    stop(open(), 'media_timeout');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lastEnded()).toMatchObject({ outcome: 'edge_lost', answered: true, carrierMedia: 'never' });
+  });
+
+  it.each([['handoff'], ['a_newer_reason'], [undefined]])('a reason we do not know (%s): the hangup callback says how it ended', async (reason) => {
+    const ws = await talking();
+    stop(ws, reason);
+    drop(ws, 1000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ended()).toBe(false);
+    await callback('hangup', { status: 'completed', reason: 'media_timeout', sip_status: 200, q850: null, ended_by: 'system', answered: true });
+    expect(lastEnded()).toMatchObject({ outcome: 'media_timeout' });
+  });
+
+  it('one whose callback is lost too ends with the wait', async () => {
+    const ws = await talking();
+    stop(ws, 'a_newer_reason');
+    drop(ws, 1000);
+    await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_MS);
+    expect(ended()).toBe(true);
+  });
+});
+
+describe('a hang-up the edge is slow to take', () => {
+  it('holds the agent two seconds, and goes on behind them', async () => {
+    await talking();
+    let done!: () => void;
+    adapter.endCall.mockImplementation(() => new Promise<void>((resolve) => { done = resolve; }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(1);
+    await end;
+    done();
+  });
+
+  it('one taken at once is not waited for, and one that fails behind them is only logged', async () => {
+    await talking();
+    await mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await talking();
+    adapter.endCall.mockImplementation(() => new Promise<void>((_resolve, reject) => { setTimeout(() => reject(new Error('away')), 7_000); }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await end;
+    logSpy.warn.mockClear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(logSpy.warn).toHaveBeenCalledWith(expect.objectContaining({ callId: CALL_ID }), expect.stringContaining('hanging up'));
+  });
+
+  it('on another carrier it is waited for, as before', async () => {
+    await talking();
+    vi.spyOn(gossipCarrier, 'hangupWaitMs' as never, 'get').mockReturnValue(undefined as never);
+    adapter.endCall.mockImplementation(() => new Promise<void>((resolve) => { setTimeout(resolve, 7_000); }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await end;
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 });
 

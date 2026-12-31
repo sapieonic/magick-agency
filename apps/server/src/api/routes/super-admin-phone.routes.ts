@@ -353,7 +353,7 @@ export async function superAdminPhoneRoutes(
     } catch (err) {
       // GS2: a deleted number has let go of its trunk.
       if (err instanceof PhoneNumberTrunkError) {
-        return reply.code(409).send({ error: 'Conflict', code: err.reason, message: 'A deleted number on this carrier has no trunk, so it cannot be used again' });
+        return reply.code(409).send({ error: 'Conflict', code: err.reason, message: 'A deleted number on this carrier has no trunk. Choose a trunk to bring it back on.' });
       }
       throw err;
     }
@@ -570,6 +570,7 @@ export async function superAdminPhoneRoutes(
    * POST /super-admin/phone-numbers/:id/trunk
    * Put a number on another SIP trunk (docs/gossip.md GS2). New calls go out on it at once; calls
    * already up stay on the old one. A disabled trunk may be chosen: a number can wait on it.
+   * With `restore`, a deleted number comes back on the trunk, active.
    */
   app.post<{ Params: { id: string } }>('/phone-numbers/:id/trunk', async (request, reply) => {
     const { id } = request.params;
@@ -580,23 +581,23 @@ export async function superAdminPhoneRoutes(
     if (!parsed) return reply;
     const trunkId = parsed.data.gossip_trunk_id;
 
-    const moved = await gossipTrunkRepository.moveNumber(id, trunkId);
+    const moved = await gossipTrunkRepository.moveNumber(id, trunkId, { restore: parsed.data.restore });
     if (!moved.ok) {
       switch (moved.reason) {
         case 'phone_number_not_found': return refuseTrunk(reply, moved.reason, 'Phone number not found');
-        case 'phone_number_deleted': return refuseTrunk(reply, moved.reason, 'This number is deleted, so it cannot be moved');
+        case 'phone_number_deleted': return refuseTrunk(reply, moved.reason, 'This number is deleted, so it cannot be moved. Restore it on a trunk instead.');
         default: return refuseTrunk(reply, moved.reason, TRUNK_MESSAGES[moved.reason]);
       }
     }
     invalidateDialableCallerIds();
-    log.info({ phoneNumberId: id, trunkId }, 'Phone number moved to another SIP trunk');
+    log.info({ phoneNumberId: id, trunkId, restored: moved.restored }, 'Phone number moved to another SIP trunk');
     await writeSuperAdminAudit({
       admin_id: request.superAdmin!.id,
       admin_email: request.superAdmin!.email,
       action: 'move_phone_number_trunk',
       resource_type: 'phone_number',
       resource_id: id,
-      details: { phone_number: moved.phoneNumber.phone_number, gossip_trunk_id: trunkId, previous_gossip_trunk_id: moved.previousTrunkId },
+      details: { phone_number: moved.phoneNumber.phone_number, gossip_trunk_id: trunkId, previous_gossip_trunk_id: moved.previousTrunkId, ...(moved.restored ? { restored: true } : {}) },
     });
     return reply.send({ phone_number: toWirePhoneNumber(moved.phoneNumber) as unknown as PhoneNumber } satisfies MoveNumberToTrunkResponse);
   });

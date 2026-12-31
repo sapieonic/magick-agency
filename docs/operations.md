@@ -1056,8 +1056,14 @@ GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until it
 
 1. **At the edge, its operator:** make an account (a consumer) for this deployment alone, with its
    token and callback secret; set its default callback URL to `<GOSSIP_WEBHOOK_BASE_URL>/events`; allow
-   as URL prefixes the webhook base and this server's media path on the same public host, shared with
-   no other account; and let this server reach the edge's private control port.
+   exactly these two URL prefixes, on a public host that no other account there uses:
+   - `https://<public host>/api/v1/webhooks/gossip/` (`GOSSIP_WEBHOOK_BASE_URL` with a `/` after it)
+   - `wss://<public host>/api/v1/webrtc-call/` (the audio)
+
+   A proxy that serves the API under a path of its own puts that path before `/api` in both. And let
+   this server reach the edge's private control port.
+   **Keep both hosts' clocks synchronised** (NTP or chrony, running and enabled on each): a signature
+   made more than 5 minutes from the reader's clock is refused.
 2. **Here:** set the five `GOSSIP_*` values ("Optional blocks" above) and the credential key (the
    keyring or KMS), which seals the trunks' passwords, and recreate the server. Boot refuses a part of
    the settings, and the settings without Redis.
@@ -1070,6 +1076,11 @@ GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until it
 5. **Super-admin › Phone Numbers › Add number:** choose the carrier and the trunk, then assign the
    number to its tenant. The provider must accept the number as a caller ID on that trunk. "Move to
    another trunk" on the number changes it later; calls in progress stay where they are.
+6. **One test call before any campaign:** from a soft phone, on that number, to a phone in your hand.
+   It rings; you answer; **each side hears the other**; hanging up on either side ends it on both.
+   Silence, or a call that drops the moment it is answered, means our audio or callbacks are refused:
+   see `agy-gossip-signatures-refused`. Do the same after a change to the secret, the public host or
+   a proxy in front of it.
 
 **A changed server, port, transport, username or realm needs the password again**, so a stored password is never sent to a
 new place. Turning a trunk off stops new calls and takes it off the edge (it reads "Turning off" until the edge no longer has it); calls in progress go on. A
@@ -1085,9 +1096,14 @@ sends every trunk once more; it is needed only when somebody changed the edge by
 old one removed. **Rotating the callback secret:** set `GOSSIP_CALLBACK_SECRETS=<new>,<old>` and recreate the
 server first; then have the edge sign with the new one; then drop the old one here.
 
-**Turning it off:** unset all five and recreate the server. Trunks and numbers stay stored; the
-carrier is no longer offered. The edge keeps the trunks it was last sent until it restarts or its
+**Turning it off:** pause every GosSIP campaign first and let their calls end. Then unset all five
+and recreate the server. Trunks and numbers stay stored; the carrier is no longer offered. The edge keeps the trunks it was last sent until it restarts or its
 operator removes them: turn the trunks off on the screen first if they must go.
+
+**Rolling the server back** to a version from before GosSIP: pause every GosSIP campaign first. The
+older server does not know the carrier, so it takes each contact of a running one, fails to set the
+call up (`BRIDGE_SETUP_FAILED`) and goes on to the next, over and over. Keep them paused until the
+newer version is back.
 
 ## Enabling live call listening for a tenant
 
@@ -2192,8 +2208,8 @@ the login, so it will still say the credential works.
 ours to fix, or 19+ for `busy` (`gossip_dial_refusals_total`, `docs/gossip.md` §5, GS15). A contact is charged for
 `outcome_unknown`, for a call or number the trunk refused, for a failure with no fault named, and for `busy` after three free ones.
 A campaign is paused `carrier_refusing_calls` when, with no working call in between, one of these is reached (the audit row's `cause`):
-`trunk_fault`, 5 people or 10 dials that could not be dialled; `trunk_refused`, 10 people or 15 dials
-the trunk refused or that failed with no fault named; `trunk_busy`, 20 people or 30 dials that met a full trunk. The rows are per campaign,
+`trunk_fault`, 5 people or 10 dials that could not be dialled, or who answered and never got our audio; `trunk_refused`, 10 people or 15 dials
+the trunk refused, called a dead number, or that failed with no fault named; `trunk_busy`, 20 people or 30 dials that met a full trunk. The rows are per campaign,
 so one with a healthy trunk beside the broken one may not be paused. Other carriers are not affected.
 
 **Check, by `cause`:**
@@ -2206,6 +2222,7 @@ so one with a healthy trunk beside the broken one may not be paused. Other carri
 | `trunk_down`, `trunk_unreachable` | the provider's address and the edge's firewall; the provider's own status |
 | `busy` | the trunk's channels and calls per second at the provider, against how many campaigns and agents dial on it; the edge's own limits, and whether it is draining |
 | `trunk_refused` (no alert; a pause's `cause`) | what the provider refuses: our account, the caller ID, or the audio format (ask for G.711 A-law or μ-law) |
+| `bad_number` (no alert; a pause's `cause` is `trunk_refused`) | many in a row: the trunk's number format or route, not the list. The people already marked invalid stay so: once the trunk is right, put them in a new campaign |
 | `trunk_missing` | the trunk sync: the edge lost the trunk and it has not been put back |
 | `no_trunk` | the caller ID: is it an active number with a trunk, is the trunk on, is it shared or the tenant's own |
 | `policy` | what the trunk may dial (its allowed prefixes) and the stream host the edge allows for us |
@@ -2255,6 +2272,40 @@ retention B20 promises.
 Postgres or its pool; a lock wait on a credential row being revoked or rotated clears on its own.
 
 **Do:** fix Postgres. The sweep is idempotent: the next hourly pass, or a restart, catches up.
+
+### `agy-gossip-signatures-refused`
+
+**Means:** in the last 5 minutes this server refused callbacks (`what="callback"`)
+or audio sockets (`what="upgrade"`) that say they are from our SIP edge, because their signature does
+not check (`gossip_signature_refusals_total`). If they are the edge's own, every person who picks up
+hears silence and is cut off, and the server learns of it only when the ring deadline passes. A
+campaign is paused after 5 such people (`trunk_fault`); **pause the GosSIP campaigns at once** if calls
+are going out. An unsigned or forged request does nothing but count here.
+
+**Check, by `reason`:**
+
+| `reason` | Look at |
+|---|---|
+| `signature` | the callback secret (`GOSSIP_CALLBACK_SECRETS` against the one the edge signs with; a rotation done in the wrong order), then the public address: `GOSSIP_WEBHOOK_BASE_URL` must be, character for character, the address the edge calls, and no proxy may rewrite the path, the query or the body |
+| `clock` | the clocks of both hosts: more than 5 minutes apart. Start the time service on the one that is wrong |
+| `consumer` | another account's edge or server calls us: `GOSSIP_CONSUMER` against the edge's |
+| `unsigned` | a caller that is not the edge (a scanner), or a proxy that drops or changes the `X-Gossip-*` headers |
+| `replayed` | the same request sent twice: a proxy that repeats requests, or somebody replaying one |
+| `not_ready` (counted, no alert) | Redis away while a callback came: the edge sends it again |
+
+**Do:** fix it, recreate the server if a setting changed, make the test call of "Enabling GosSIP"
+step 6, then have the campaigns resumed.
+
+### `agy-gossip-trunks-with-problems`
+
+**Means:** for 15 minutes the edge has not had some enabled SIP trunk as it is stored here
+(`gossip_trunks_with_problems`), though the sync itself runs. Calls on that trunk fail or go out with
+its old settings; other trunks and carriers are not affected.
+
+**Check:** super-admin › SIP Trunks. "Refused" names the setting the edge does not accept; "Password
+cannot be read" is a missing key; "Not sent, trying again" is the edge failing on that trunk.
+
+**Do:** correct the trunk, enter its password again, or turn it off if it is not used.
 
 ### `agy-gossip-trunk-sync-failing`
 

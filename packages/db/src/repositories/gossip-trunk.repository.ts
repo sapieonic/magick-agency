@@ -34,7 +34,7 @@ import type {
 export const GOSSIP_TRUNK_LABEL_UNIQUE = 'uq_gossip_trunks_label';
 
 const SELECT = `
-  SELECT t.id, t.tenant_id, tn.name AS tenant_name, t.label, t.enabled, t.config,
+  SELECT t.id, t.tenant_id, tn.name AS tenant_name, COALESCE(tn.status = 'deleted', false) AS tenant_deleted, t.label, t.enabled, t.config,
          t.password_ciphertext IS NOT NULL AS password_set, t.password_version,
          (SELECT count(*)::int FROM phone_numbers pn WHERE pn.gossip_trunk_id = t.id AND pn.status <> 'deleted') AS number_count,
          t.created_by, t.updated_by, t.created_at, t.updated_at
@@ -52,7 +52,8 @@ export class GossipTrunkRepository {
   }
 
   /**
-   * The enabled trunks with their sealed passwords: what the edge should have. A failed read
+   * The enabled trunks with their sealed passwords: what the edge should have. Not one reserved for
+   * a deleted tenant: nobody can call on it, and it need not stay logged in. A failed read
    * throws; the sync must never take a partial list for the whole (GS8).
    */
   async listForSync(): Promise<GossipTrunkSyncRecord[]> {
@@ -60,8 +61,9 @@ export class GossipTrunkRepository {
       id: string; tenant_id: string | null; config: Record<string, unknown>; password_version: number;
       password_ciphertext: Buffer | null; password_wrapped_dek: Buffer | null; password_kek_id: string | null;
     }>(
-      `SELECT id, tenant_id, config, password_version, password_ciphertext, password_wrapped_dek, password_kek_id
-         FROM gossip_trunks WHERE enabled ORDER BY id`,
+      `SELECT t.id, t.tenant_id, t.config, t.password_version, t.password_ciphertext, t.password_wrapped_dek, t.password_kek_id
+         FROM gossip_trunks t LEFT JOIN tenants tn ON tn.id = t.tenant_id
+        WHERE t.enabled AND tn.status IS DISTINCT FROM 'deleted' ORDER BY t.id`,
     );
     return result.rows.map((r) => ({
       id: r.id,
@@ -155,8 +157,11 @@ export class GossipTrunkRepository {
     }, { pool: getPool() });
   }
 
-  /** Put a number of this carrier on another trunk (GS2). Calls already up stay on the old one. */
-  async moveNumber(phoneNumberId: string, trunkId: string): Promise<MoveNumberToTrunkResult> {
+  /**
+   * Put a number of this carrier on another trunk (GS2). Calls already up stay on the old one. With
+   * `restore`, a deleted number too, which is then active again: it has no trunk to come back on.
+   */
+  async moveNumber(phoneNumberId: string, trunkId: string, opts: { restore?: boolean } = {}): Promise<MoveNumberToTrunkResult> {
     return withTransaction<MoveNumberToTrunkResult>(async (client, tx) => {
       const refuse = async (reason: Extract<MoveNumberToTrunkResult, { ok: false }>['reason']): Promise<MoveNumberToTrunkResult> => {
         await tx.rollback();
@@ -175,7 +180,8 @@ export class GossipTrunkRepository {
       )).rows[0];
       if (!number) return refuse('phone_number_not_found');
       if (number.provider_name !== 'gossip') return refuse('trunk_not_allowed');
-      if (number.status === 'deleted') return refuse('phone_number_deleted');
+      const restored = number.status === 'deleted';
+      if (restored && !opts.restore) return refuse('phone_number_deleted');
       if (!trunk) return refuse('trunk_not_found');
       if (trunk.tenant_id !== null) {
         const others = await client.query(
@@ -185,12 +191,12 @@ export class GossipTrunkRepository {
         if (others.rows.length > 0) return refuse('trunk_reserved');
       }
       const moved = await client.query<PhoneNumberRecord>(
-        `WITH moved AS (UPDATE phone_numbers SET gossip_trunk_id = $2::uuid WHERE id = $1::uuid RETURNING *)
+        `WITH moved AS (UPDATE phone_numbers SET gossip_trunk_id = $2::uuid, status = CASE WHEN $3::boolean THEN 'active' ELSE status END WHERE id = $1::uuid RETURNING *)
          SELECT moved.*, tp.name AS provider_name, tp.display_name AS provider_display_name
            FROM moved JOIN telephony_providers tp ON tp.id = moved.provider_id`,
-        [phoneNumberId, trunkId],
+        [phoneNumberId, trunkId, restored],
       );
-      return { ok: true, phoneNumber: moved.rows[0]!, previousTrunkId: number.gossip_trunk_id };
+      return { ok: true, phoneNumber: moved.rows[0]!, previousTrunkId: number.gossip_trunk_id, restored };
     }, { pool: getPool() });
   }
 }

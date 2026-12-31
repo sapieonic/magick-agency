@@ -106,7 +106,7 @@ async function startEdge(): Promise<void> {
     [`${consumer}TOKENS`]: config.telephony.gossip.token,
     [`${consumer}CALLBACK_SECRETS`]: config.telephony.gossip.callbackSecrets.join(','),
     [`${consumer}CALLBACK_URL`]: `${config.telephony.gossip.webhookBaseUrl}/events`,
-    [`${consumer}ALLOWED_URL_PREFIXES`]: `https://${publicHost}/,wss://${publicHost}/`,
+    [`${consumer}ALLOWED_URL_PREFIXES`]: `https://${publicHost}/api/v1/webhooks/gossip/,wss://${publicHost}/api/v1/webrtc-call/`,
     [`${consumer}RESERVED_CHANNELS`]: '0', [`${consumer}MAX_CHANNELS`]: '5', [`${consumer}CPS`]: '10',
     AWS_EC2_METADATA_DISABLED: 'true',
   });
@@ -249,6 +249,23 @@ describe.skipIf(!present)('calls on the real edge', () => {
     await hangUp(campaignId);
     await ended(callId);
   }, 90_000);
+
+  it('a callback secret the edge does not share: the person who picked up is an abandoned call', async () => {
+    const { callbackSecrets } = config.telephony.gossip;
+    config.telephony.gossip.callbackSecrets = ['a-callback-secret-the-edge-has-not-0123'];
+    try {
+      const { campaignId, callId } = await dial(ECHO);
+      await waitFor('the edge hung up on them', async () => (await atTrunk(ECHO))?.ended_by === 'peer', 20_000, tail);
+      expect(server.bridge.getSession(callId)).toMatchObject({ answeredAt: null, endHandled: false });
+      // Nothing the edge says is taken, so it is learnt at the ring deadline.
+      expect(await ended(callId, 90_000)).toMatchObject({ status: 'completed', outcome: 'edge_lost' });
+      const { rows: [row] } = await getTestPool().query('SELECT carrier_hangup_cause AS cause FROM agency_calls WHERE id = $1', [callId]);
+      expect(row.cause).toContain('stream_unavailable');
+      expect(await outcome(campaignId)).toBe('abandoned');
+    } finally {
+      config.telephony.gossip.callbackSecrets = callbackSecrets;
+    }
+  }, 150_000);
 
   it('the edge is killed in the middle: the call ends here once the wait is over, the agent is free, and the next one goes out once it is back', async () => {
     const { callId } = await live();

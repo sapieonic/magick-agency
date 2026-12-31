@@ -52,7 +52,7 @@ export interface GossipTrunkSettings {
 
 /**
  * How the last push of one trunk went (GS8), from this server's memory:
- * `off` (the trunk is off and the edge does not have it), `pending` (not pushed yet since the start,
+ * `off` (the trunk is off, or its tenant is deleted, and the edge does not have it), `pending` (not pushed yet since the start,
  * the edge's restart or the last edit; a trunk that is off: the edge may still have it), `synced`, `refused` (the edge will not take it: `code`),
  * `failed` (did not work this time; tried again soon), `password_unreadable` (the stored password
  * does not open, so the trunk is not sent).
@@ -76,6 +76,8 @@ export interface GossipTrunk {
   /** Null: shared. Set: reserved for that tenant; never changes (GS3). */
   tenant_id: string | null;
   tenant_name: string | null;
+  /** The tenant it is reserved for is deleted: it is taken off the edge as if it were off, whatever `enabled` says. */
+  tenant_deleted: boolean;
   label: string;
   enabled: boolean;
   settings: GossipTrunkSettings;
@@ -151,6 +153,8 @@ export interface GossipTrunkSyncResponse {
 /** `POST /super-admin/phone-numbers/:id/trunk`: calls already up stay on the old trunk (GS2). */
 export interface MoveNumberToTrunkBody {
   gossip_trunk_id: string;
+  /** Bring a deleted number back, active, on this trunk. Of no effect on a number that is not deleted. */
+  restore?: boolean;
 }
 
 export interface MoveNumberToTrunkResponse {
@@ -168,7 +172,7 @@ export interface MoveNumberToTrunkResponse {
  * - `trunk_required` (400): a number on this carrier needs a trunk.
  * - `trunk_not_allowed` (409): a trunk on a number of another carrier.
  * - `trunk_reserved` (409): the trunk is reserved for a tenant and the number is assigned to another.
- * - `phone_number_deleted` (409): a deleted number cannot be moved.
+ * - `phone_number_deleted` (409): a deleted number cannot be moved, only brought back (`restore`).
  */
 export type GossipTrunkErrorCode =
   | 'gossip_not_configured'

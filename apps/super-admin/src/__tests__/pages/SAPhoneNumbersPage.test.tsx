@@ -1025,6 +1025,29 @@ describe('SAPhoneNumbersPage: SIP trunks', () => {
     await waitFor(() => expect([...(scope.getByLabelText('Trunk') as HTMLSelectElement).options].map(o => o.value)).toEqual(['', 't-1', 't-2']));
   });
 
+  it('brings a deleted number of that carrier back on a trunk, and none of another carrier', async () => {
+    const gone = { ...onTrunk, status: 'deleted', gossip_trunk_id: null };
+    const other = makePhone({ id: 'pn-gone', phone_number: '+910000000079', status: 'deleted' });
+    let restored = false;
+    mocks.listPhoneNumbers.mockImplementation(async (q?: { status?: string }) => (q?.status === 'deleted' ? (restored ? [other] : [gone, other]) : [first]));
+    mocks.moveNumberToTrunk.mockImplementation(async () => { restored = true; return { phone_number: onTrunk }; });
+    render(<SAPhoneNumbersPage />);
+    fireEvent.change(await screen.findByLabelText('Filter by status'), { target: { value: 'deleted' } });
+    fireEvent.click(await screen.findByText('+910000000079'));
+    expect(screen.queryByRole('button', { name: /restore/i })).toBeNull();
+    fireEvent.click(screen.getByText('+910000000077'));
+    expect(screen.queryByRole('button', { name: 'Choose a trunk' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    const scope = within(screen.getByRole('dialog', { name: /restore number/i }));
+    await waitFor(() => expect((scope.getByLabelText('Trunk') as HTMLSelectElement).options).toHaveLength(3));
+    fireEvent.change(scope.getByLabelText('Trunk'), { target: { value: 't-1' } });
+    fireEvent.click(scope.getByRole('button', { name: 'Restore number' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.moveNumberToTrunk).toHaveBeenCalledWith('pn-sip', { gossip_trunk_id: 't-1', restore: true });
+    await waitFor(() => expect(screen.queryByText('+910000000077')).toBeNull());
+    expect(screen.getByText('+910000000079')).toBeTruthy();
+  });
+
   it('reads no trunks and offers no move while no carrier needs one', async () => {
     mocks.listTelephonyProviders.mockResolvedValue(PROVIDERS);
     render(<SAPhoneNumbersPage />);

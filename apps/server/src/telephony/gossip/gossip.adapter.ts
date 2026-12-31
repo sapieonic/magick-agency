@@ -172,9 +172,9 @@ export class GossipAdapter implements TelephonyProvider {
       const holdMs = holdFor(err) ?? (settled?.settled.fault === 'busy' ? HOLD_DEFAULT_MS : null);
       if (holdMs !== null) await getCallerIdHolds().hold(GOSSIP_PROVIDER, from, holdMs);
       if (settled) {
-        // A dead number is no fault to fix, nor is an edge that restarted (`gossipLifecycle.noteFault`).
+        // An edge that restarted is no refusal (`gossipLifecycle.noteFault`).
         const { status, outcome, fault } = settled.settled;
-        if (status === 'failed' && outcome !== 'invalid_number' && fault !== 'edge') trackGossipDialRefusal(trunkFaultCause(outcome));
+        if (status === 'failed' && fault !== 'edge') trackGossipDialRefusal(trunkFaultCause(outcome));
         return settled;
       }
       throw dialError(err, holdMs);
@@ -215,8 +215,6 @@ export class GossipAdapter implements TelephonyProvider {
     const ending = readGossipEnding(call);
     return {
       status: ending.status || 'unknown',
-      ...(call.duration_s !== null ? { duration: call.duration_s } : {}),
-      ...(ending.reason !== '' ? { errorCode: ending.reason } : {}),
       ended: classifyGossipEnding(ending, ending.answered),
     };
   }
@@ -264,7 +262,6 @@ function callIdOf(providerCallId: string): string {
   if (!GOSSIP_CALL_ID.test(providerCallId)) throw new Error('GosSIP request refused: not a call id of the edge');
   return providerCallId;
 }
-
 
 /** A dial with nothing placed. Counted by cause (GS15), and with every carrier's refusals. */
 function notSent(

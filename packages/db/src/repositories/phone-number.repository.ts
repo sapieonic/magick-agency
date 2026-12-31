@@ -64,7 +64,7 @@ async function assignPinnedToCredentialTenant(
 
 /**
  * A number and its SIP trunk do not go together (docs/gossip.md GS2): `trunk_required`, a `gossip`
- * number without one (a deleted number has let go of its trunk, so it cannot come back either);
+ * number without one (a deleted number has let go of its trunk, so it comes back only with one, `GossipTrunkRepository.moveNumber`);
  * `trunk_not_allowed`, a trunk on another carrier's number; `trunk_not_found`, no such trunk.
  */
 export class PhoneNumberTrunkError extends Error {
@@ -608,7 +608,7 @@ export class PhoneNumberRepository {
       setClauses.push(`notes = $${paramIndex++}`);
       values.push(input.notes);
     }
-    // GS2: a deleted number lets go of its trunk, and without one it can never be in use again.
+    // GS2: a deleted number lets go of its trunk, and comes back only with one (`GossipTrunkRepository.moveNumber`).
     let trunkRule = '';
     if (input.status !== undefined) {
       setClauses.push(`status = $${paramIndex++}`);

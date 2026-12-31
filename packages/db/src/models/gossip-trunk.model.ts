@@ -9,6 +9,8 @@ export interface GossipTrunkRecord {
   /** NULL: shared. Set: reserved for that tenant; never changes (GS3). */
   tenant_id: string | null;
   tenant_name: string | null;
+  /** That tenant is deleted: the sync leaves the trunk out, enabled or not. */
+  tenant_deleted: boolean;
   label: string;
   enabled: boolean;
   /** The settings as the edge names them, without the password. */
@@ -31,7 +33,7 @@ export interface SealedTrunkPassword {
   kekId: string;
 }
 
-/** An enabled trunk as the sync reads it. */
+/** An enabled trunk as the sync reads it; none of a deleted tenant's. */
 export interface GossipTrunkSyncRecord {
   id: string;
   tenant_id: string | null;
@@ -73,7 +75,7 @@ export type DeleteGossipTrunkResult =
   | { ok: false; reason: 'trunk_in_use'; numberCount: number };
 
 export type MoveNumberToTrunkResult =
-  | { ok: true; phoneNumber: PhoneNumberRecord; previousTrunkId: string | null }
+  | { ok: true; phoneNumber: PhoneNumberRecord; previousTrunkId: string | null; /** It was deleted, and is active again. */ restored: boolean }
   | { ok: false; reason: 'phone_number_not_found' | 'phone_number_deleted' | 'trunk_not_found' | 'trunk_not_allowed' }
   /** Reserved for another tenant than one the number is assigned to. */
   | { ok: false; reason: 'trunk_reserved' };

@@ -15,6 +15,13 @@ vi.mock('../../../src/db/repositories/agency/integration-link.repository.js', as
   agencyIntegrationLinkRepository: { distinctKekIds: async () => ['link-key'] },
 }));
 
+const logged = vi.hoisted(() => [] as string[]);
+vi.mock('@magick-agency/observability', async (importOriginal) => {
+  const level = (...args: unknown[]) => { logged.push(args.map((a) => JSON.stringify(a)).join(' ')); };
+  const logger = { info: level, warn: level, error: level, debug: level };
+  return { ...(await importOriginal<typeof import('@magick-agency/observability')>()), logger, createChildLogger: () => logger };
+});
+
 import { otherSealedKeyIds, startGossipSync } from '../../../src/bootstrap/voice.js';
 import { getGossipTrunkSync } from '../../../src/telephony/gossip/gossip-trunk-sync.js';
 import { setGossipClientForTests } from '../../../src/telephony/gossip/gossip-edge.js';
@@ -52,6 +59,22 @@ describe('startGossipSync', () => {
     expect(listForSync).toHaveBeenCalled();
     await stop();
     expect(getGossipTrunkSync()).toBeNull();
+  });
+});
+
+describe('the control address', () => {
+  it.each([
+    ['http://203.0.113.9:8080', true], ['http://edge.example.com', true], ['http://172.32.0.1', true], ['http://100.128.0.1', true], ['http://[2001:db8::1]', true],
+    ['https://edge.example.com', false], ['http://10.0.1.20:8080', false], ['http://172.16.3.4', false], ['http://192.168.1.2', false], ['http://127.0.0.1:1', false],
+    ['http://100.64.0.7', false], ['http://[fd00::1]:8080', false], ['http://[::1]', false], ['http://gossip:8080', false], ['http://gossip.prod.internal', false],
+  ])('%s: warned of = %s, naming no secret', async (baseUrl, warned) => {
+    logged.length = 0;
+    setGossipClientForTests(new GossipClient({ baseUrl, token: gossip.token, fetch: (async () => { throw new TypeError('away'); }) as never }), { ...gossip, baseUrl });
+    const stop = startGossipSync(ctx({ baseUrl }, {}));
+    await stop();
+    const lines = logged.filter((l) => l.includes('GOSSIP_BASE_URL is plain http'));
+    expect(lines).toHaveLength(warned ? 1 : 0);
+    expect(lines.join()).not.toContain(gossip.token);
   });
 });
 

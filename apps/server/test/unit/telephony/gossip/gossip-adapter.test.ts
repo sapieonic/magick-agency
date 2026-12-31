@@ -167,6 +167,56 @@ describe('GossipAdapter: what each refusal means', () => {
     expect(new Set(dials().map((r) => r.headers['idempotency-key']))).toEqual(new Set([CALL]));
   });
 
+  it('waits 6 s for the answer and 5 s for the lookup, inside the 15 s of a soft phone`s request', async () => {
+    vi.useFakeTimers();
+    setGossipClientForTests(null);
+    const asked: string[] = [];
+    // Every dial and lookup hangs until the client gives it up.
+    vi.stubGlobal('fetch', (url: string | URL, init: RequestInit = {}) => {
+      if (String(url).endsWith('/v1/health')) return edge.fetch(String(url), init as never);
+      asked.push(`${init.method} at ${Math.round(performance.now() - began)}`);
+      return new Promise((_resolve, reject) => { init.signal?.addEventListener('abort', () => reject(init.signal!.reason)); });
+    });
+    let began = performance.now();
+    try {
+      await primeGossipEdge(settings);
+      began = performance.now();
+      let gaveUp = -1;
+      const dialled = failure(adapter().initiateCall(dial())).then((err) => { gaveUp = performance.now() - began; return err; });
+      await vi.advanceTimersByTimeAsync(5_999);
+      expect(asked).toEqual(['POST at 0']);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(asked.length).toBeGreaterThan(1);
+      expect(gaveUp).toBe(-1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(isDialOutcomeUnknown(await dialled)).toBe(true);
+      expect(gaveUp).toBeGreaterThan(10_000);
+      expect(gaveUp).toBeLessThanOrEqual(11_100);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('given up once it is sent: it is not cut off, and the id comes back to hang it up by', async () => {
+    const gone = new AbortController();
+    const cut: unknown[] = [];
+    setGossipClientForTests(new GossipClient({
+      baseUrl: settings.baseUrl, token: settings.token,
+      fetch: async (url: string, init: { method?: string; signal?: AbortSignal }) => {
+        const res = await edge.fetch(url, init as never);
+        if (init.method === 'POST') {
+          gone.abort();
+          if (init.signal?.aborted) { cut.push(url); throw init.signal.reason; }
+        }
+        return res;
+      },
+    } as never), settings);
+    const { providerCallId } = await adapter().initiateCall(dial({ signal: gone.signal }));
+    expect(edge.callIds).toEqual([providerCallId]);
+    expect(cut).toEqual([]);
+  });
+
   it('an INVITE that may have gone out: unknown, with the call it names for the bridge to hang up', async () => {
     edge.fail({ method: 'POST', path: /^\/v1\/calls$/, kind: 'invite_maybe_sent', times: Infinity });
     const err = await failure(adapter().initiateCall(dial()));
@@ -258,10 +308,11 @@ describe('GossipAdapter: refusals counted by cause (GS15)', () => {
     expect(refusal.mock.calls.flat()).toEqual(causes);
   });
 
-  it('a dead number is nothing to fix', async () => {
+  it('a dead number has a cause of its own, whichever way it is told', async () => {
     edge.fail(answer(502, 'refused', { call_id: 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV', call_status: 'failed', call_reason: 'invalid_number', q850: 1 }));
     await adapter().initiateCall(dial());
-    expect(refusal).not.toHaveBeenCalled();
+    gossipCarrier.lifecycle!.noteFault!('invalid_number', 'refused', '+918035550100');
+    expect(refusal.mock.calls).toEqual([['bad_number'], ['bad_number']]);
   });
 
   it('a trunk`s fault that comes by a hangup, but not the edge`s own', () => {
@@ -297,6 +348,13 @@ describe('GossipAdapter: hang-up and state', () => {
     edge.fail({ method: 'DELETE', kind: 'answer', status: 500, code: 'internal_error', times: Infinity });
     await expect(adapter().endCall(providerCallId)).rejects.toMatchObject({ code: 'internal_error' });
     expect(hangups()).toHaveLength(6);
+  });
+
+  it('does not try again when the edge refuses our token: it would lock us out', async () => {
+    const { providerCallId } = await adapter().initiateCall(dial());
+    edge.fail({ method: 'DELETE', kind: 'answer', status: 401, code: 'unauthorized', times: Infinity });
+    await expect(adapter().endCall(providerCallId)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(hangups()).toHaveLength(1);
   });
 
   it('a call the edge does not know was lost with it: our fault, not the contact`s', async () => {

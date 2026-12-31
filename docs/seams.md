@@ -345,6 +345,13 @@ optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
   told the caller ID, which a full trunk's rests. `CarrierTerminalOutcome.trunkRefusal` (`'busy'` or `'refused'`)
   goes on the same event, rung or not, and `noteFault` is told `'refused'` where there is no fault: the dialler counts it
   toward the campaign's pause.
+- `CarrierTerminalOutcome.answered`: the person had picked up, by the carrier's word. If no media ever came, the
+  bridge settles the call as answered and `edge_lost`, and `ended` carries `carrierMedia: 'never'` (`'came'` otherwise,
+  on a carrier with `mediaUpgrade`) and `answeredUnheard` when no `answered` was emitted. The dialler clears a campaign's
+  rows on `bridged`, not on `answered`, for such a carrier.
+- `lifecycle.classifyStop(frame)`: why the media stream's `stop` ended the call; null leaves the end to the terminal
+  callback. Absent, a `stop` ends the call `pstn_stream_stopped`.
+- `hangupWaitMs`: how long a teardown waits for its hang-up request before `ended`; absent, to its end.
 - `lifecycle.noteUnknownDial` is told the caller ID of a dial given up with no clear answer.
 - `CarrierDialNotSentError.about` (`'trunk'` or `'number'`): the trunk did not answer the call request, or may
   not dial this one number. `CarrierRateLimitedError.about` (`'trunk'`): the limit is the trunk's own answer, not the edge's.
@@ -357,7 +364,7 @@ optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
 - `media.readInbound(frame)`: the audio of a media frame; absent, `media.payload`.
 - `media.reconnectWindowMs(telephony)`: the carrier opens a dropped socket again, so a close is not the
   end. The relay stays shut until a `start` names the same carrier call; the end of the wait
-  ends the call (`pstn_stream_closed`) and hangs up, as does a stream that never starts.
+  ends the call (`pstn_stream_closed`) and hangs up, as does a stream that never starts (`edge_lost`, answered).
 - `mediaUpgrade`: the carrier signs the upgrade request. `WebRtcBridgeManager.checkPstnUpgrade`
   checks it, the token and the call before the 101, in the process that completes the upgrade.
 

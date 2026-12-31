@@ -23,6 +23,7 @@ import {
   type ParsedCallback,
 } from '@magick-comms/gossip-sdk';
 import { createChildLogger } from '@magick-agency/observability';
+import { trackGossipSignatureRefusal } from '@magick-agency/observability/metrics/voice';
 import type { AppConfig } from '../../../config/index.js';
 import type { WebRtcBridgeManager } from '../../../core/webrtc-bridge-manager.js';
 import { carrierCallbackUrl } from '../../../core/bridge/carrier-urls.js';
@@ -133,6 +134,7 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
       nonceStore: stores.nonces,
     });
     if (!check.ok) {
+      trackGossipSignatureRefusal('callback', check.reason);
       log.warn({ callId: urlCallId, reason: check.reason }, 'GosSIP callback that does not verify, refusing');
       return answer(check.httpStatus);
     }

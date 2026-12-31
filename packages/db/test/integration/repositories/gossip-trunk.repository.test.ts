@@ -125,6 +125,18 @@ describe('gossipTrunkRepository: trunks', () => {
     query.mockRestore();
   });
 
+  it('leaves out a trunk reserved for a deleted tenant, and says so of it', async () => {
+    const theirs = await newTrunk({ tenant_id: tenant });
+    const shared = await newTrunk();
+    expect(await gossipTrunkRepository.findById(theirs.id)).toMatchObject({ tenant_deleted: false });
+    await getTestPool().query(`UPDATE tenants SET status = 'suspended' WHERE id = $1`, [tenant]);
+    expect(await gossipTrunkRepository.listForSync()).toHaveLength(2);
+    await getTestPool().query(`UPDATE tenants SET status = 'deleted' WHERE id = $1`, [tenant]);
+    expect((await gossipTrunkRepository.listForSync()).map((r) => r.id)).toEqual([shared.id]);
+    expect(await gossipTrunkRepository.findById(theirs.id)).toMatchObject({ enabled: true, tenant_deleted: true });
+    expect(await gossipTrunkRepository.findById(shared.id)).toMatchObject({ tenant_deleted: false });
+  });
+
   it('names each key id once, disabled trunks included', async () => {
     await newTrunk({ password: sealed('env:v2') });
     await newTrunk({ password: sealed('env:v1'), enabled: false });
@@ -226,6 +238,22 @@ describe('a number and its trunk (GS2)', () => {
       ok: true, previousTrunkId: from.id, phoneNumber: { id: n.id, gossip_trunk_id: to.id, provider_name: 'gossip' },
     });
     expect(await trunkOf(n.id)).toBe(to.id);
+  });
+
+  it('brings a deleted number back on a trunk, when that is what is asked, and to no trunk its tenants may not use', async () => {
+    const from = await newTrunk();
+    const n = await newNumber(from.id);
+    await phoneNumberRepository.update(n.id, { status: 'deleted' });
+    const theirs = await newTrunk({ tenant_id: tenant });
+    await tenantPhoneAssignmentRepository.assign(otherTenant, n.id, false);
+    expect(await gossipTrunkRepository.moveNumber(n.id, theirs.id, { restore: true })).toEqual({ ok: false, reason: 'trunk_reserved' });
+    expect(await phoneNumberRepository.findById(n.id)).toMatchObject({ status: 'deleted', gossip_trunk_id: null });
+    expect(await gossipTrunkRepository.moveNumber(n.id, from.id, { restore: true })).toMatchObject({
+      ok: true, restored: true, previousTrunkId: null, phoneNumber: { status: 'active', gossip_trunk_id: from.id },
+    });
+    // Asked of a number that is not deleted, it is a move and leaves the status.
+    await phoneNumberRepository.retire(n.id);
+    expect(await gossipTrunkRepository.moveNumber(n.id, from.id, { restore: true })).toMatchObject({ ok: true, restored: false, phoneNumber: { status: 'retired' } });
   });
 
   it('refuses a move of another carrier`s, a deleted or a missing number, and to a missing trunk', async () => {

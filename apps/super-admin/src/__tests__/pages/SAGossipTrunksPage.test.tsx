@@ -22,7 +22,7 @@ const UP: GossipTrunk['status'] = { sync: 'synced', code: null, field: null, sta
 
 function makeTrunk(over: Partial<GossipTrunk> = {}): GossipTrunk {
   return {
-    id: 't-1', tenant_id: null, tenant_name: null, label: 'Mumbai main', enabled: true,
+    id: 't-1', tenant_id: null, tenant_name: null, tenant_deleted: false, label: 'Mumbai main', enabled: true,
     settings: {
       host: 'sip.example.com', port: 5060, transport: 'udp', auth: { mode: 'digest', username: 'agency' }, register: { enabled: false },
       number_format: 'e164_plus', country_code: '91', caller_id_header: 'from', allowed_prefixes: ['+91'], max_channels: 30, cps: 2,
@@ -66,6 +66,18 @@ describe('SAGossipTrunksPage', () => {
     expect(rows[2]!.textContent).toContain('Only Acme');
     expect(rows[2]!.textContent).toContain('does not accept the realm');
     expect(screen.queryByTestId('edge-problem')).toBeNull();
+  });
+
+  it('a trunk reserved for a deleted tenant reads as off, says why, and cannot be turned on', async () => {
+    const gone = { tenant_id: 'tenant-acme', tenant_name: 'Acme', tenant_deleted: true };
+    const off = { ...UP, sync: 'off' as const, state: null, active_calls: null };
+    await open({ trunks: [makeTrunk({ ...gone, status: off, number_count: 2 }), makeTrunk({ ...gone, id: 't-2', label: 'Acme two', status: { ...off, sync: 'pending' } })] });
+    const rows = screen.getAllByRole('row');
+    expect(rows[1]!.textContent).toContain('Only Acme, deleted');
+    expect(within(rows[1]!).getByText('Off')).toBeTruthy();
+    expect(rows[1]!.textContent).toContain('Its tenant is deleted, so nobody can call on it. Move or delete its numbers, then delete the trunk.');
+    expect(within(rows[1]!).queryByRole('button', { name: /turn/i })).toBeNull();
+    expect(within(rows[2]!).getByText('Turning off')).toBeTruthy();
   });
 
   it('adds a trunk, with the firewall hint in view', async () => {

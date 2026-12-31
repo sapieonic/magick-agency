@@ -937,12 +937,44 @@ locals {
       },
     ]
 
-    # ── The SIP edge's trunks (docs/gossip.md GS8) ───────────────────────
+    # ── The SIP edge's trunks and signatures (docs/gossip.md GS8, GS13) ───────────────────────
     #
     # The main process pushes our SIP trunks to the edge, which forgets them when it restarts. The
     # gauge exists only where the carrier is configured (GOSSIP_*), so nothing here can fire
     # while the carrier is off.
     "sip-trunks" = [
+      {
+        uid  = "agy-gossip-signatures-refused"
+        name = "Requests signed by the SIP edge are refused"
+        # The edge signs its callbacks and its audio sockets (GS13). Refused, a person who answers
+        # hears silence and the edge hangs up, so any one counts (threshold 0.5, N-0.5): it is the
+        # secret, the public address or a clock. `not_ready` is Redis away, and the edge sends the
+        # callback again. Sparse: the new-series guard. Warns (Slack), as anybody on the internet
+        # can send an unsigned request; a campaign that loses people to it pauses by itself (§5).
+        expr          = "sum by (service_name, what, reason) (((gossip_signature_refusals_total{reason!=\"not_ready\",${local.agency}} unless gossip_signature_refusals_total{reason!=\"not_ready\",${local.agency}} offset 5m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 5m)) or increase(gossip_signature_refusals_total{reason!=\"not_ready\",${local.agency}}[5m]))"
+        op            = "gt"
+        threshold     = 0.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Requests from our SIP edge are refused: check the secret, the public address and the clocks"
+        description   = "gossip_signature_refusals_total{what=\"{{ $labels.what }}\", reason=\"{{ $labels.reason }}\"} advanced in 5m on {{ $labels.service_name }}: a callback or an audio socket (upgrade) that says it is from GosSIP, our own SIP edge, does not pass its signature check (docs/gossip.md GS13). If it is the edge's own, every person who answers hears silence and is cut off: pause the GosSIP campaigns until it is fixed. Check, in this order: (1) the secret, GOSSIP_CALLBACK_SECRETS here against the one the edge signs with; (2) the public address, GOSSIP_WEBHOOK_BASE_URL exactly as the edge calls it, with no proxy rewriting the path, query, body or headers; (3) the clocks of both hosts, which may be at most 5 minutes apart. reason says which: signature = (1) or (2); clock = (3); consumer = GOSSIP_CONSUMER, or another account's edge; unsigned = not the edge at all, or a proxy that drops its headers; replayed = the same request twice. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-trunks-with-problems"
+        name = "A SIP trunk is not on the SIP edge as it is stored"
+        # Enabled trunks the edge refuses, failed on, or cannot be sent (a password that does not
+        # open). The run completes, so agy-gossip-trunk-sync-failing does not see them. 15m is past
+        # the sync's own retries and one check (5 min). Warns (Slack): one trunk, not the carrier.
+        expr          = "max by (service_name) (gossip_trunks_with_problems{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A SIP trunk has not been right on the SIP edge for 15 minutes"
+        description   = "gossip_trunks_with_problems has been above 0 for 15m on {{ $labels.service_name }}: the SIP edge does not have one or more enabled trunks as they are stored here (docs/gossip.md GS8), though the sync runs. Calls on such a trunk fail, or go out with its old settings; other trunks and carriers are not affected. The super-admin SIP Trunks screen names each one: Refused (the setting the edge does not accept), Password cannot be read (a missing master key, or enter the password again), Not sent, trying again (the edge fails on that trunk). Correct the trunk, or turn it off if it is not used. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
       {
         uid  = "agy-gossip-trunk-sync-failing"
         name = "SIP trunks are not reaching the SIP edge"

@@ -202,7 +202,7 @@ export class GossipTrunkService {
     };
   }
 
-  /** A trunk that is off reads `off` only once the edge no longer has it: until then calls can still go out on it. */
+  /** A trunk that is off, or whose tenant is deleted, reads `off` only once the edge no longer has it: until then calls can still go out on it. */
   private offStatus(pushed: GossipTrunkSyncItem, health: Health | null, atEdge: boolean): GossipTrunkSyncItem {
     const plain = (sync: 'off' | 'pending') => ({ sync, code: null, field: null });
     if (!this.deps.client()) return plain('off');
@@ -219,6 +219,7 @@ export class GossipTrunkService {
       id: row.id,
       tenant_id: row.tenant_id,
       tenant_name: row.tenant_name,
+      tenant_deleted: row.tenant_deleted,
       label: row.label,
       enabled: row.enabled,
       settings: settingsOf(row),
@@ -227,7 +228,7 @@ export class GossipTrunkService {
       created_at: row.created_at.toISOString(),
       updated_at: row.updated_at.toISOString(),
       status: {
-        ...(row.enabled ? pushed : this.offStatus(pushed, health, seen !== undefined)),
+        ...(row.enabled && !row.tenant_deleted ? pushed : this.offStatus(pushed, health, seen !== undefined)),
         state: seen?.state ?? null,
         registration: seen?.registration_state ?? null,
         active_calls: seen?.active_channels ?? null,

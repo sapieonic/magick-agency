@@ -113,6 +113,8 @@ interface CoreLifecycleEvent {
   talkTimeSeconds?: number;
   fault?: 'trunk' | 'busy' | 'edge';
   trunkRefusal?: 'busy' | 'refused';
+  carrierMedia?: 'came' | 'never';
+  answeredUnheard?: true;
 }
 interface CoreInboundCallParams {
   callId: string;

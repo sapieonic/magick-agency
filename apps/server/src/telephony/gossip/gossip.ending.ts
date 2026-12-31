@@ -71,7 +71,10 @@ const TRUNK_FAULTS: ReadonlyMap<string, GossipDialRefusalCause> = new Map<string
 
 /** The cause an unanswered `failed` end is counted under, by its outcome. */
 export function trunkFaultCause(outcome: string): GossipDialRefusalCause {
-  return outcome === 'internal_error' ? 'edge_error' : TRUNK_FAULTS.get(outcome) ?? 'trunk_refused';
+  if (outcome === 'internal_error') return 'edge_error';
+  // Only a dead one is still called so here ({@link classifyGossipEnding}).
+  if (outcome === 'invalid_number') return 'bad_number';
+  return TRUNK_FAULTS.get(outcome) ?? 'trunk_refused';
 }
 
 /** A call the edge does not know: it restarted under it, and nothing else will be said of it. */
@@ -98,11 +101,12 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
   // server, which never spends the contact's allowance (`classifyAttemptOutcome`). After one, a
   // person had picked up: `edge_lost` is an abandoned call when no agent was on yet.
   if (e.reason === 'system_shutdown' || e.reason === 'edge_restart') {
-    return answered ? out('completed', 'edge_lost') : { ...out('failed', 'service_shutdown'), fault: 'edge' };
+    return answered ? { ...out('completed', 'edge_lost'), answered: true } : { ...out('failed', 'service_shutdown'), fault: 'edge' };
   }
   if (answered) {
-    if (e.reason === 'max_duration') return out('completed', 'max_duration_reached');
-    return out('completed', e.endedBy === 'system' && reason !== '' ? reason : 'remote_hangup');
+    const outcome = e.reason === 'max_duration' ? 'max_duration_reached'
+      : e.endedBy === 'system' && reason !== '' ? reason : 'remote_hangup';
+    return { ...out('completed', outcome), answered: true };
   }
   switch (e.status) {
     case 'busy':
@@ -117,11 +121,26 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
     default: {
       const failed = out('failed', reason || 'telephony_error');
       const cause = TRUNK_FAULTS.get(reason);
-      if (dead) return failed;
-      if (!cause) return { ...failed, trunkRefusal: 'refused' };
+      // A dead number too: a trunk sent the wrong format says it of every number it is given.
+      if (dead || !cause) return { ...failed, trunkRefusal: 'refused' };
       return cause === 'busy' ? { ...failed, fault: 'busy', trunkRefusal: 'busy' } : { ...failed, fault: 'trunk', trunkRefusal: 'refused' };
     }
   }
+}
+
+/** The reasons of a media `stop` that are the call's own ending, by who ended it (`hangup`'s `ended_by`). */
+const STOP_ENDED_BY: ReadonlyMap<string, string> = new Map([
+  ['remote_hangup', 'remote'], ['consumer_hangup', 'local'],
+  ...['max_duration', 'media_timeout', 'system_shutdown', 'ring_timeout', 'session_expired', 'stream_lost', 'stream_unavailable',
+    'transport_error', 'media_not_acceptable', 'internal_error'].map((reason) => [reason, 'system'] as const),
+]);
+
+/** A media `stop` read as the `hangup` that follows it, or null for a reason we do not know. A stream is only ever an answered call's. */
+export function classifyGossipStop(frame: unknown): CarrierTerminalOutcome | null {
+  const reason = text((frame as { reason?: unknown } | null)?.reason);
+  const endedBy = STOP_ENDED_BY.get(reason);
+  if (endedBy === undefined) return null;
+  return classifyGossipEnding(readGossipEnding({ status: 'completed', reason: endedBy === 'system' ? reason : null, ended_by: endedBy, answered: true }), true);
 }
 
 /** The lifecycle event a verified callback drives, or null when it drives none. */

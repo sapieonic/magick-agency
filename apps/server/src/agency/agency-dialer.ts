@@ -133,9 +133,10 @@ const log = createChildLogger({ component: 'agency-dialer' });
 
 /**
  * The unanswered ends (the bridge's outcomes) that a trunk brings only by working. `canceled` is the
- * person's own decline: a dial that WE cancel is settled before its end is read for this.
+ * person's own decline: a dial that WE cancel is settled before its end is read for this. A dead
+ * number is not one: a trunk sent the wrong number format says it of everybody.
  */
-const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'canceled', 'invalid_number']);
+const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'canceled']);
 
 /** What the `ended` arm decided (`AgencyDialer.settleEnded`), for the contact's settlement. */
 interface EndedSettlement {
@@ -1300,18 +1301,23 @@ export class AgencyDialer implements PooledDialer {
   }
 
   /**
-   * What a call says of the trunk, on a carrier that says (docs/gossip.md §5): an answer, when it
-   * comes, and an end only a working trunk brings (busy, no answer, a decline, a dead number) start
-   * the rows again; an unanswered `failed` end counts in the row that fits it. The end of an
-   * answered call says nothing new: the trunk may have broken since. A placed dial does not start
+   * What a call says of the trunk, on a carrier that says (docs/gossip.md §5): a customer put
+   * through, and an end only a working trunk brings (busy, no answer, a decline, a dead number, an
+   * answer whose audio came though no agent was put on) start the rows again; an unanswered `failed`
+   * end counts in the row that fits it. An answer alone starts nothing: a person who picked up and
+   * whose audio never came here is a fault, with our set-up if not the trunk's. The end of a call
+   * put through says nothing new: the trunk may have broken since. A placed dial does not start
    * them again, as it does for a tenant's own account: the trunk's refusal may come after it. Off
    * the dial path; never throws.
    */
   private noteTrunkResult(live: LiveAttempt, ev: WebRtcLifecycleEvent): void {
     const cmd = live.cmd;
     if (!carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) return;
-    if (ev.phase === 'answered') void this.trunkTrouble.clear(cmd.campaignId);
-    else if (ev.answered || live.answeredAt !== null) return;
+    if (ev.phase === 'bridged') void this.trunkTrouble.clear(cmd.campaignId);
+    else if (ev.carrierMedia === 'never') void this.countTrunkTrouble(cmd, 'fault');
+    else if (ev.answered || live.answeredAt !== null) {
+      if (ev.carrierMedia === 'came' && live.bridgedAt === null) void this.trunkTrouble.clear(cmd.campaignId);
+    }
     else if (ev.fault === 'trunk') void this.countTrunkTrouble(cmd, 'fault');
     else if (ev.trunkRefusal) void this.countTrunkTrouble(cmd, ev.trunkRefusal);
     else if (TRUNK_WORKED.has(ev.outcome ?? '')) void this.trunkTrouble.clear(cmd.campaignId);
@@ -1604,13 +1610,13 @@ export class AgencyDialer implements PooledDialer {
     // be ended", and a phase added to the bridge's union would have fallen straight
     // into teardown — ending a live call the instant the carrier answered it.
     if (ev.phase === 'answered') {
-      this.noteTrunkResult(live, ev);
       // A pooled dial picks its agent here (ring first, docs/predictive.md §6 stage 4).
       if (isPooledUnbound(live.cmd)) await this.onPooledAnswered(live, ev);
       else await this.onAnswered(live, ev);
       return;
     }
     if (ev.phase === 'bridged') {
+      this.noteTrunkResult(live, ev);
       await this.onBridged(live, ev);
       return;
     }
@@ -1855,8 +1861,8 @@ export class AgencyDialer implements PooledDialer {
       'Could not record the carrier answer on the attempt row — still evaluating the abandon branch',
     ));
 
-    // The compliance DENOMINATOR, counted here and nowhere else.
-    // This is the only site that observes a carrier answer, and it is reached by
+    // The compliance DENOMINATOR. Every answer the bridge hears is counted here (one told only by
+    // the call's end, in `onEnded`), and this is reached by
     // both the bridged and the abandoned path — which is what makes the ratio
     // below it meaningful. Counting on `bridged` instead would exclude every
     // abandoned call from the denominator and understate the rate.
@@ -2310,6 +2316,11 @@ export class AgencyDialer implements PooledDialer {
     // contact no longer `in_flight` and did nothing. So the record is left exactly as it
     // is (registered, lease renewed) for the catch, which runs as soon as the bridge has
     // released the call's slots.
+    if (ev.answeredUnheard) {
+      // The answer is in the end itself: a person was there, so it is counted and timed as one.
+      live.answeredAt = ev.answeredAt ?? new Date();
+      agencyAnsweredTotal.inc({ tenant_id: cmd.tenantId, campaign_id: cmd.campaignId });
+    }
     if (live.placing && ev.errorCode === DIAL_OUTCOME_UNKNOWN_ERROR_CODE) {
       live.outcomeUnknownEnd = true;
       log.info({ attemptId: cmd.attemptId, callId: ev.callId }, 'Outcome-unknown dial ended by the bridge — the dial\'s failure path settles it');

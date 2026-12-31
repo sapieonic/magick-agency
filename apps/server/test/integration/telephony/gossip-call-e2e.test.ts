@@ -24,11 +24,17 @@ const { env } = vi.hoisted(() => {
   Object.assign(process.env, e);
   return { env: e };
 });
+// A real meter, installed before the metric modules create their instruments.
+const { reader } = await vi.hoisted(async () => {
+  const { installMetricReader } = await import('../../helpers/otel-metric-reader.js');
+  return { reader: installMetricReader() };
+});
 
 import { newId, signRequest } from '@magick-comms/gossip-sdk/testing';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { config } from '../../../src/config/index.js';
+import { collectMetric } from '../../helpers/otel-metric-reader.js';
 import { setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
 import { alawFrame, bits, isLoudAlaw, isLoudPcm16 } from '../../mocks/voicelink/audio-pattern.js';
 import {
@@ -105,6 +111,14 @@ const attemptEnded = (campaignId: string) => waitFor('the attempt closed', async
   return a?.outcome ? a : null;
 }, 25_000);
 
+/** The refused signatures counted while `act` ran, as `what reason: n`. */
+async function refusalsDuring(act: () => Promise<void>): Promise<string[]> {
+  const read = async () => new Map((await collectMetric(reader, 'gossip_signature_refusals_total')).map((p) => [`${p.attributes['what']} ${p.attributes['reason']}`, p.value]));
+  const before = await read();
+  await act();
+  return [...await read()].map(([k, v]) => [k, v - (before.get(k) ?? 0)] as const).filter(([, n]) => n > 0).map(([k, n]) => `${k}: ${n}`).sort();
+}
+
 /** The rest of a `hangup`'s fields. */
 const TIMES = { answered: true, ring_ms: 900, talk_ms: 5_000, timings: {}, recording_pending: false };
 
@@ -145,10 +159,12 @@ describe('a campaign call', () => {
 
   it('the customer hangs up: the stream stops, the hangup callback ends the call, nothing is hung up twice', async () => {
     const { edgeCallId, callId, campaignId, media } = await live();
-    media.send({ event: 'stop', stream_id: media.streamId, call_id: edgeCallId, reason: 'hangup' });
+    media.send({ event: 'stop', sequence: 900, timestamp: 18_000, reason: 'remote_hangup' });
     media.ws!.close(1000);
+    expect(await terminal(callId)).toMatchObject({ status: 'completed', outcome: 'remote_hangup' });
     await rig.edge.end(edgeCallId, { status: 'completed', reason: null, ended_by: 'remote' });
-    expect(await terminal(callId)).toMatchObject({ status: 'completed' });
+    // The edge's own words come after the row was closed, and are kept.
+    await waitFor('the cause on the row', async () => (await getTestPool().query('SELECT carrier_hangup_cause AS cause FROM agency_calls WHERE id = $1', [callId])).rows[0].cause);
     await attemptEnded(campaignId);
     expect(rig.answers.every((a) => a.status === 200)).toBe(true);
   }, 60_000);
@@ -271,10 +287,13 @@ describe('the media upgrade is verified before it is answered (GS13)', () => {
     const call = await ringing();
     const media = mediaOf(rig, call);
     await rig.edge.answer(call.edgeCallId);
-    expect(await refused(media.open({}))).toBe(401);
-    expect(await refused(media.open(media.sign({ secrets: ['another-secret-that-is-long-enough-0'] })))).toBe(401);
-    expect(await refused(media.open(media.sign({ timestamp: Math.floor(Date.now() / 1000) - 3_600 })))).toBe(401);
-    expect(await refused(media.open(media.sign({ url: `${call.dial.stream_url}x` })))).toBe(401);
+    expect(await refusalsDuring(async () => {
+      expect(await refused(media.open({}))).toBe(401);
+      expect(await refused(media.open(media.sign({ secrets: ['another-secret-that-is-long-enough-0'] })))).toBe(401);
+      expect(await refused(media.open(media.sign({ timestamp: Math.floor(Date.now() / 1000) - 3_600 })))).toBe(401);
+      expect(await refused(media.open(media.sign({ url: `${call.dial.stream_url}x` })))).toBe(401);
+      expect(await refused(media.open(media.sign({ consumer: 'agency-other' })))).toBe(401);
+    })).toEqual(['upgrade clock: 1', 'upgrade consumer: 1', 'upgrade signature: 2', 'upgrade unsigned: 1']);
     const good = media.sign();
     await media.open(good);
     media.start();
@@ -328,11 +347,16 @@ describe('callbacks are verified, then handled once', () => {
   it('forged, stale, altered, unsigned or with a wrong call token: refused, and nothing changes', async () => {
     const call = await ringing();
     const hangup = { status: 'completed', reason: null, q850: 16, sip_status: null, ended_by: 'remote', duration_s: 5, ...TIMES };
-    expect(await rig.post(callback(call, 'hangup', hangup, { secrets: ['another-secret-that-is-long-enough-0'] }))).toBe(401);
-    expect(await rig.post(callback(call, 'hangup', hangup, { timestamp: Math.floor(Date.now() / 1000) - 3_600 }))).toBe(401);
-    const altered = callback(call, 'hangup', hangup);
-    expect(await rig.post({ ...altered, body: altered.body.replace('"completed"', '"failed"') })).toBe(401);
-    expect(await rig.post({ ...altered, headers: { 'content-type': 'application/json' } })).toBe(401);
+    expect(await refusalsDuring(async () => {
+      expect(await rig.post(callback(call, 'hangup', hangup, { secrets: ['another-secret-that-is-long-enough-0'] }))).toBe(401);
+      expect(await rig.post(callback(call, 'hangup', hangup, { timestamp: Math.floor(Date.now() / 1000) - 3_600 }))).toBe(401);
+      const altered = callback(call, 'hangup', hangup);
+      expect(await rig.post({ ...altered, body: altered.body.replace('"completed"', '"failed"') })).toBe(401);
+      expect(await rig.post({ ...altered, headers: { 'content-type': 'application/json' } })).toBe(401);
+      const twice = callback(call, 'ringing');
+      expect(await rig.post(twice)).toBe(200);
+      expect(await rig.post(twice)).toBe(401);
+    })).toEqual(['callback clock: 1', 'callback replayed: 1', 'callback signature: 2', 'callback unsigned: 1']);
     const url = call.dial.callback_urls.default.replace(/token=[^&]+/, 'token=5b0a7f04-7a0d-4c0e-9f7e-000000000000');
     expect(await rig.post(callback(call, 'hangup', hangup, { url }))).toBe(403);
     expect(await rig.post(callback(call, 'hangup', { ...hangup, client_ref: '5b0a7f04-7a0d-4c0e-9f7e-000000000002' }))).toBe(403);
@@ -349,6 +373,20 @@ describe('callbacks are verified, then handled once', () => {
     expect(await rig.post(first)).toBe(401);
     expect(await rig.post(callback(call, 'ringing', { event_id: eventId }))).toBe(200);
     expect(handled).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it('the same event sent again while the first is still being handled is a 503: it is handled if that one fails', async () => {
+    const call = await ringing();
+    let fail!: (err: Error) => void;
+    const handled = vi.spyOn(rig.bridge, 'handleCarrierStatus').mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const eventId = newId('evt');
+    const first = rig.post(callback(call, 'ringing', { event_id: eventId }));
+    await waitFor('the first at the bridge', () => handled.mock.calls.length === 1);
+    expect(await rig.post(callback(call, 'ringing', { event_id: eventId }))).toBe(503);
+    fail(new Error('db down'));
+    expect(await first).toBe(503);
+    expect(await rig.post(callback(call, 'ringing', { event_id: eventId }))).toBe(200);
+    expect((await callRow(call.callId))!.status).toBe('ringing');
   }, 60_000);
 
   it('a callback that could not be handled is a 503 and is handled when it is sent again', async () => {
@@ -411,6 +449,17 @@ describe('the account`s own URL, /events', () => {
     await terminal(call.callId);
     // One for a call we never made is answered and dropped.
     expect(await rig.post(callback({ ...call, callId: '5b0a7f04-7a0d-4c0e-9f7e-000000000003' }, 'hangup', ended, { url }))).toBe(200);
+  }, 60_000);
+
+  it('a call`s other events there change nothing', async () => {
+    const call = await ringing();
+    const url = `${config.telephony.gossip.webhookBaseUrl}/events`;
+    const handled = vi.spyOn(rig.bridge, 'handleCarrierStatus');
+    expect(await rig.post(callback(call, 'ringing', {}, { url }))).toBe(200);
+    expect(await rig.post(callback(call, 'answer', { answered_at: new Date().toISOString(), ring_ms: 900, codec: 'pcma', timings: {} }, { url }))).toBe(200);
+    expect(handled).not.toHaveBeenCalled();
+    expect(handleCallback).not.toHaveBeenCalled();
+    expect(rig.bridge.getSession(call.callId)).toMatchObject({ answeredAt: null });
   }, 60_000);
 
   it('while the edge is not configured, both routes are 404', async () => {
