@@ -76,7 +76,7 @@ export interface CarrierDescriptor {
    */
   readonly unknownDialSpendsAttempt?: true;
   /**
-   * True: people in a row that the trunk could not dial pause a campaign, on the SERVICE account too
+   * True: people, or dials, that the trunk did not take pause a campaign, on the SERVICE account too
    * (docs/gossip.md §5; `agency/trunk-trouble-breaker.ts`).
    * Absent: refusals are counted for a tenant's own account only (PL11).
    */

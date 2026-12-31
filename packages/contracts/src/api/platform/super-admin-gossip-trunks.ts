@@ -131,7 +131,7 @@ export interface UpdateGossipTrunkBody {
   enabled: boolean;
   settings: GossipTrunkSettings;
   /**
-   * Left out: the stored one is kept, unless the server or the username changes
+   * Left out: the stored one is kept, unless the server, port, transport, username or realm changes
    * (`password_required`). `auth.mode: 'ip'` drops it.
    */
   password?: string;
@@ -161,8 +161,8 @@ export interface MoveNumberToTrunkResponse {
  * Why a trunk write, or adding or moving a number on this carrier, was refused.
  * - `gossip_not_configured` (409): the server has no account on the edge.
  * - `credential_store_unavailable` (503): no credential key, so a password cannot be saved.
- * - `password_required` (400): `digest` without a password, or an edit that changes the server or
- *   the username and keeps the password: it would be used at a server it was not entered for.
+ * - `password_required` (400): `digest` without a password, or an edit that changes the server, port,
+ *   transport, username or realm and keeps the password: it would be used at a server it was not entered for.
  * - `trunk_changed` (409): edited since the form was opened.
  * - `trunk_in_use` (409): numbers that are not deleted are on it.
  * - `trunk_required` (400): a number on this carrier needs a trunk.

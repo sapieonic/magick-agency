@@ -59,7 +59,7 @@ export class SharedCallerIdHolds implements CallerIdHolds {
     try {
       shared = await this.redis?.mget(keys.map((k) => `caller_id_hold:${k}`)) ?? [];
     } catch (err) {
-      log.warn({ err, provider }, 'Caller-ID holds not read from Redis, using this process`s own');
+      log.warn({ err, provider }, 'Caller-ID holds not read from Redis, using this process’s own');
     }
     const now = this.now();
     return callerIds.filter((_id, i) => {

@@ -251,6 +251,7 @@ describe('GossipAdapter: refusals counted by cause (GS15)', () => {
   it.each([
     ['auth_rejected', ['trunk_login']], ['transport_error', ['trunk_unreachable']], ['media_not_acceptable', ['trunk_refused']],
     ['carrier_congestion', ['busy']], ['refused', ['trunk_refused']], ['invalid_number', ['trunk_refused']], ['internal_error', ['edge_error']], ['declined', [], 'canceled'],
+    ['edge_restart', []], ['system_shutdown', []],
   ])('%s, as the answer to the dial', async (reason, causes, status = 'failed') => {
     edge.fail(answer(502, 'refused', { call_id: 'call_01ARZ3NDEKTSV4RRFFQ69G5FAV', call_status: status, call_reason: reason, q850: null }));
     await adapter().initiateCall(dial());

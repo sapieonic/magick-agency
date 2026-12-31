@@ -236,7 +236,7 @@ const GOSSIP_SECRET = /^[\x21-\x7e]{32,}$/;
  * own consumer id, token and secrets. Errors name the setting, never its value.
  */
 const gossipSchema = z.object({
-  /** `GOSSIP_BASE_URL`: the edge's private control address, e.g. `http://10.0.1.20:8080`. */
+  /** `GOSSIP_BASE_URL`: the edge's private control address, e.g. `http://<private address>:8080`. */
   baseUrl: z.string().optional().default('').superRefine((value, ctx) => {
     if (value === '') return;
     let url: URL | null = null;

@@ -172,9 +172,9 @@ export class GossipAdapter implements TelephonyProvider {
       const holdMs = holdFor(err) ?? (settled?.settled.fault === 'busy' ? HOLD_DEFAULT_MS : null);
       if (holdMs !== null) await getCallerIdHolds().hold(GOSSIP_PROVIDER, from, holdMs);
       if (settled) {
-        // A dead number is no fault to fix.
-        const { status, outcome } = settled.settled;
-        if (status === 'failed' && outcome !== 'invalid_number') trackGossipDialRefusal(trunkFaultCause(outcome));
+        // A dead number is no fault to fix, nor is an edge that restarted (`gossipLifecycle.noteFault`).
+        const { status, outcome, fault } = settled.settled;
+        if (status === 'failed' && outcome !== 'invalid_number' && fault !== 'edge') trackGossipDialRefusal(trunkFaultCause(outcome));
         return settled;
       }
       throw dialError(err, holdMs);

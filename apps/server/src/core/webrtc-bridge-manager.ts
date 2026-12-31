@@ -2393,7 +2393,7 @@ export class WebRtcBridgeManager {
     if (session.carrier.mediaUpgrade) {
       // Such a carrier's sockets are checked before the upgrade ({@link checkPstnUpgrade}), so one
       // that reaches here came another way (the path-token route) with its signature unread.
-      log.warn({ callId }, 'PSTN leg connect without the carrier`s signature checked, rejecting');
+      log.warn({ callId }, 'PSTN leg connect without the carrier’s signature checked, rejecting');
       closeQuietly(ws);
       return false;
     }

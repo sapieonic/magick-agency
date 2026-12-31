@@ -1,6 +1,6 @@
+import type Redis from 'ioredis';
 import { carrierHoldsBusyCallerIds } from '../telephony/carrier-catalog.js';
 import { getCallerIdHolds } from '../telephony/caller-id-hold.js';
-import type Redis from 'ioredis';
 import { createChildLogger } from '@magick-agency/observability';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import {
