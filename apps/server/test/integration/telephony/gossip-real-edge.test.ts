@@ -258,7 +258,9 @@ describe.skipIf(!present)('calls on the real edge', () => {
       await waitFor('the edge hung up on them', async () => (await atTrunk(ECHO))?.ended_by === 'peer', 20_000, tail);
       expect(server.bridge.getSession(callId)).toMatchObject({ answeredAt: null, endHandled: false });
       // Nothing the edge says is taken, so it is learnt at the ring deadline.
-      expect(await ended(callId, 90_000)).toMatchObject({ status: 'completed', outcome: 'edge_lost', carrier_hangup_cause: expect.stringContaining('stream_unavailable') });
+      expect(await ended(callId, 90_000)).toMatchObject({ status: 'completed', outcome: 'edge_lost' });
+      const { rows: [row] } = await getTestPool().query('SELECT carrier_hangup_cause AS cause FROM agency_calls WHERE id = $1', [callId]);
+      expect(row.cause).toContain('stream_unavailable');
       expect(await outcome(campaignId)).toBe('abandoned');
     } finally {
       config.telephony.gossip.callbackSecrets = callbackSecrets;
