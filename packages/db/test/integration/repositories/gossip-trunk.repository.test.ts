@@ -125,6 +125,18 @@ describe('gossipTrunkRepository: trunks', () => {
     query.mockRestore();
   });
 
+  it('leaves out a trunk reserved for a deleted tenant, and says so of it', async () => {
+    const theirs = await newTrunk({ tenant_id: tenant });
+    const shared = await newTrunk();
+    expect(await gossipTrunkRepository.findById(theirs.id)).toMatchObject({ tenant_deleted: false });
+    await getTestPool().query(`UPDATE tenants SET status = 'suspended' WHERE id = $1`, [tenant]);
+    expect(await gossipTrunkRepository.listForSync()).toHaveLength(2);
+    await getTestPool().query(`UPDATE tenants SET status = 'deleted' WHERE id = $1`, [tenant]);
+    expect((await gossipTrunkRepository.listForSync()).map((r) => r.id)).toEqual([shared.id]);
+    expect(await gossipTrunkRepository.findById(theirs.id)).toMatchObject({ enabled: true, tenant_deleted: true });
+    expect(await gossipTrunkRepository.findById(shared.id)).toMatchObject({ tenant_deleted: false });
+  });
+
   it('names each key id once, disabled trunks included', async () => {
     await newTrunk({ password: sealed('env:v2') });
     await newTrunk({ password: sealed('env:v1'), enabled: false });

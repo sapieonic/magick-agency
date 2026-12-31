@@ -26,18 +26,19 @@ function refusedHint(code: string | null, field: string | null): string {
   return `${name ? `The SIP edge does not accept the ${name}.` : 'The SIP edge does not accept these settings.'} Edit the trunk.${code ? ` (${code})` : ''} ${OLD_SETTINGS}`;
 }
 
+const TENANT_DELETED = 'Its tenant is deleted, so nobody can call on it. Move or delete its numbers, then delete the trunk.';
 const NOT_ANSWERING = 'Check the server and port, and that our address is allowed through the firewalls on both sides.';
 
-export function trunkStatusText({ enabled, settings, status }: Pick<GossipTrunk, 'enabled' | 'settings' | 'status'>): TrunkStatusText {
+export function trunkStatusText({ enabled, tenant_deleted, settings, status }: Pick<GossipTrunk, 'enabled' | 'settings' | 'status'> & Partial<Pick<GossipTrunk, 'tenant_deleted'>>): TrunkStatusText {
   // The server says `off` once the edge no longer has it.
-  if (!enabled && status.sync !== 'off') {
+  if ((!enabled || tenant_deleted) && status.sync !== 'off') {
     const hint = 'The SIP edge may still have this trunk. It is taken off as soon as the SIP edge can be reached.';
     return status.sync === 'failed'
       ? { label: 'Turning off, trying again', tone: 'waiting', hint: status.code ? `${hint} The last try failed (${status.code}).` : hint }
       : { label: 'Turning off', tone: 'waiting', hint };
   }
   switch (status.sync) {
-    case 'off': return { label: 'Off', tone: 'off', hint: null };
+    case 'off': return { label: 'Off', tone: 'off', hint: tenant_deleted ? TENANT_DELETED : null };
     case 'pending': return { label: 'Not sent yet', tone: 'waiting', hint: 'It is sent as soon as the SIP edge can be reached.' };
     case 'failed': return { label: 'Not sent, trying again', tone: 'waiting', hint: status.code ? `The last try failed (${status.code}).` : null };
     case 'refused': return { label: 'Refused', tone: 'bad', hint: refusedHint(status.code, status.field) };

@@ -52,7 +52,7 @@ export interface GossipTrunkSettings {
 
 /**
  * How the last push of one trunk went (GS8), from this server's memory:
- * `off` (the trunk is off and the edge does not have it), `pending` (not pushed yet since the start,
+ * `off` (the trunk is off, or its tenant is deleted, and the edge does not have it), `pending` (not pushed yet since the start,
  * the edge's restart or the last edit; a trunk that is off: the edge may still have it), `synced`, `refused` (the edge will not take it: `code`),
  * `failed` (did not work this time; tried again soon), `password_unreadable` (the stored password
  * does not open, so the trunk is not sent).
@@ -76,6 +76,8 @@ export interface GossipTrunk {
   /** Null: shared. Set: reserved for that tenant; never changes (GS3). */
   tenant_id: string | null;
   tenant_name: string | null;
+  /** The tenant it is reserved for is deleted: it is taken off the edge as if it were off, whatever `enabled` says. */
+  tenant_deleted: boolean;
   label: string;
   enabled: boolean;
   settings: GossipTrunkSettings;

@@ -58,6 +58,8 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
   main process over IPC, which syncs.
 - Because a failed read always throws, an empty list is believed (`allowEmpty`): disabling the last
   trunk takes it off the edge.
+- A trunk reserved for a deleted tenant is left out, whether it is on or not, so the edge drops it at the
+  next check. The page says so, and offers no "Turn on": move or delete its numbers, then delete it.
 - **Status per trunk** is read when the super admin opens or refreshes the page: the last sync
   result for the trunk (pushed, refused and why) and the edge's own state (up, down, unknown;
   registered or not). Nothing is stored. An edit the edge refuses leaves the trunk there with its old

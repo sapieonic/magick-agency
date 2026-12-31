@@ -34,7 +34,7 @@ import type {
 export const GOSSIP_TRUNK_LABEL_UNIQUE = 'uq_gossip_trunks_label';
 
 const SELECT = `
-  SELECT t.id, t.tenant_id, tn.name AS tenant_name, t.label, t.enabled, t.config,
+  SELECT t.id, t.tenant_id, tn.name AS tenant_name, COALESCE(tn.status = 'deleted', false) AS tenant_deleted, t.label, t.enabled, t.config,
          t.password_ciphertext IS NOT NULL AS password_set, t.password_version,
          (SELECT count(*)::int FROM phone_numbers pn WHERE pn.gossip_trunk_id = t.id AND pn.status <> 'deleted') AS number_count,
          t.created_by, t.updated_by, t.created_at, t.updated_at
@@ -52,7 +52,8 @@ export class GossipTrunkRepository {
   }
 
   /**
-   * The enabled trunks with their sealed passwords: what the edge should have. A failed read
+   * The enabled trunks with their sealed passwords: what the edge should have. Not one reserved for
+   * a deleted tenant: nobody can call on it, and it need not stay logged in. A failed read
    * throws; the sync must never take a partial list for the whole (GS8).
    */
   async listForSync(): Promise<GossipTrunkSyncRecord[]> {
@@ -60,8 +61,9 @@ export class GossipTrunkRepository {
       id: string; tenant_id: string | null; config: Record<string, unknown>; password_version: number;
       password_ciphertext: Buffer | null; password_wrapped_dek: Buffer | null; password_kek_id: string | null;
     }>(
-      `SELECT id, tenant_id, config, password_version, password_ciphertext, password_wrapped_dek, password_kek_id
-         FROM gossip_trunks WHERE enabled ORDER BY id`,
+      `SELECT t.id, t.tenant_id, t.config, t.password_version, t.password_ciphertext, t.password_wrapped_dek, t.password_kek_id
+         FROM gossip_trunks t LEFT JOIN tenants tn ON tn.id = t.tenant_id
+        WHERE t.enabled AND tn.status IS DISTINCT FROM 'deleted' ORDER BY t.id`,
     );
     return result.rows.map((r) => ({
       id: r.id,

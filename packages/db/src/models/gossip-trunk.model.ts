@@ -9,6 +9,8 @@ export interface GossipTrunkRecord {
   /** NULL: shared. Set: reserved for that tenant; never changes (GS3). */
   tenant_id: string | null;
   tenant_name: string | null;
+  /** That tenant is deleted: the sync leaves the trunk out, enabled or not. */
+  tenant_deleted: boolean;
   label: string;
   enabled: boolean;
   /** The settings as the edge names them, without the password. */
@@ -31,7 +33,7 @@ export interface SealedTrunkPassword {
   kekId: string;
 }
 
-/** An enabled trunk as the sync reads it. */
+/** An enabled trunk as the sync reads it; none of a deleted tenant's. */
 export interface GossipTrunkSyncRecord {
   id: string;
   tenant_id: string | null;

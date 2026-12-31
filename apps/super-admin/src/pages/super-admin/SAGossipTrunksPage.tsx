@@ -129,7 +129,7 @@ export default function SAGossipTrunksPage() {
                   <tr key={t.id}>
                     <td className={styles.name}>{t.label}</td>
                     <td className={`${styles.mono} ${styles.server}`}>{`${t.settings.host}:${t.settings.port}`}</td>
-                    <td>{t.tenant_id ? `Only ${t.tenant_name ?? t.tenant_id}` : 'All tenants'}</td>
+                    <td>{t.tenant_id ? `Only ${t.tenant_name ?? t.tenant_id}${t.tenant_deleted ? ', deleted' : ''}` : 'All tenants'}</td>
                     <td>{t.number_count}</td>
                     <td className={styles.status}>
                       {configured
@@ -142,14 +142,16 @@ export default function SAGossipTrunksPage() {
                       {configured && (
                         <div className={styles.actions}>
                           <button className="btn-secondary" disabled={busy} onClick={() => setForm({ trunk: t })} aria-label={`Edit ${t.label}`}><Pencil size={14} /> Edit</button>
-                          <button
-                            className="btn-secondary"
-                            disabled={busy}
-                            aria-label={`Turn ${t.enabled ? 'off' : 'on'} ${t.label}`}
-                            onClick={() => { if (t.enabled) setConfirm({ kind: 'off', trunk: t }); else void turn(t, true); }}
-                          >
-                            <Power size={14} /> {t.enabled ? 'Turn off' : 'Turn on'}
-                          </button>
+                          {!t.tenant_deleted && (
+                            <button
+                              className="btn-secondary"
+                              disabled={busy}
+                              aria-label={`Turn ${t.enabled ? 'off' : 'on'} ${t.label}`}
+                              onClick={() => { if (t.enabled) setConfirm({ kind: 'off', trunk: t }); else void turn(t, true); }}
+                            >
+                              <Power size={14} /> {t.enabled ? 'Turn off' : 'Turn on'}
+                            </button>
+                          )}
                           <button
                             className={`btn-secondary ${styles.dangerBtn}`}
                             disabled={busy || t.number_count > 0}

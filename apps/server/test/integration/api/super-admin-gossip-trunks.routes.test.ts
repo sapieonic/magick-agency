@@ -297,6 +297,19 @@ describe('trunks', () => {
   });
 });
 
+it('a trunk reserved for a tenant that is deleted comes off the edge, and is listed as off', async () => {
+  const t = await create({ tenant_id: tenant });
+  await vi.waitFor(async () => expect((await statusOf(t.id)).sync).toBe('synced'));
+  await pool().query(`UPDATE tenants SET status = 'deleted' WHERE id = $1`, [tenant]);
+  // Until the next run it is still there, and calls could still be on it.
+  expect((await list()).trunks[0]).toMatchObject({ enabled: true, tenant_deleted: true, status: { sync: 'pending' } });
+  await call('POST', '/gossip/trunks/sync');
+  expect(edge.trunkConfig(t.id)).toBeUndefined();
+  expect((await list()).trunks[0]).toMatchObject({ enabled: true, tenant_deleted: true, status: { sync: 'off' } });
+  expect((await list()).edge).toMatchObject({ sync: 'synced', contested: false });
+  expect(await call('DELETE', `/gossip/trunks/${t.id}`)).toMatchObject({ status: 204 });
+});
+
 describe('numbers on a trunk', () => {
   it('the provider list has the carrier and says it needs a trunk, and no other does', async () => {
     const rows = (await call('GET', '/telephony-providers')).body.providers;
