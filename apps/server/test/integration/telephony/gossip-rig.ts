@@ -67,6 +67,8 @@ export interface GossipRig {
   edge: FakeEdge;
   /** What each callback was answered, oldest first. */
   answers: Array<{ url: string; event: string; status: number }>;
+  /** Awaited before each callback is sent: a callback still on its way. */
+  onDeliver: ((event: string) => Promise<void> | void) | null;
   /** Send a signed request (the public URL) to the server; its status. */
   post(request: SignedRequest): Promise<number>;
   stop(): Promise<void>;
@@ -126,8 +128,10 @@ export async function startGossipRig(opts: { carrierRouteHint?: string } = {}): 
     consumer: gossip.consumer, token: gossip.token, secrets: [...gossip.callbackSecrets],
     callbackUrl: `${gossip.webhookBaseUrl}/events`,
     deliver: async (request) => {
+      const { event } = JSON.parse(request.body) as { event: string };
+      await rig.onDeliver?.(event);
       const status = await post(request);
-      answers.push({ url: request.url, event: (JSON.parse(request.body) as { event: string }).event, status });
+      answers.push({ url: request.url, event, status });
       return status;
     },
   });
@@ -137,14 +141,15 @@ export async function startGossipRig(opts: { carrierRouteHint?: string } = {}): 
   }), gossip);
   const server = await startServer(opts);
   origin = server.origin;
-  return {
-    ...server, edge, answers, post,
+  const rig: GossipRig = {
+    ...server, edge, answers, post, onDeliver: null,
     async stop() {
       await server.stop();
       await edge.close();
       setGossipClientForTests(null);
     },
   };
+  return rig;
 }
 
 /** The app and its engines, listening on loopback; the carrier's client is the caller's to set. */

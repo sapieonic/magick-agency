@@ -115,6 +115,20 @@ async function setPredictiveFlag(world: World, label: string, on: boolean): Prom
   world.clock.advance(PREDICTIVE_FLAG_TTL_MS + 1);
 }
 
+/** The campaign's caller IDs as numbers on a trunk, which GosSIP dials from alone (docs/gossip.md GS2). */
+async function numbersOnTrunk(world: World, label: string): Promise<void> {
+  const c = world.campaign(label);
+  const trunk = randomUUID();
+  await db().query(`INSERT INTO telephony_providers (name, display_name, status) VALUES ('gossip', 'GosSIP', 'active') ON CONFLICT (name) DO NOTHING`);
+  await db().query(`INSERT INTO gossip_trunks (id, label, enabled, config, created_by, updated_by) VALUES ($1, 'Floor', true, '{}', $1, $1)`, [trunk]);
+  await db().query(
+    `WITH n AS (
+       INSERT INTO phone_numbers (phone_number, provider_id, status, gossip_trunk_id)
+       SELECT unnest(g.caller_ids), p.id, 'active', $2 FROM agency_campaigns g, telephony_providers p WHERE g.id = $1 AND p.name = 'gossip'
+       RETURNING id)
+     INSERT INTO tenant_phone_assignments (tenant_id, phone_number_id) SELECT $3, id FROM n`, [c.id, trunk, c.tenantId]);
+}
+
 /** One round of the floor, its invariants, then one brake cadence (15 s of engine time). */
 async function predictiveRound(world: World, violations: string[]): Promise<RoundReport> {
   const r = await world.round();
@@ -225,13 +239,14 @@ describe('predictive dialling on the floor (load)', () => {
   });
 
   // ── 1 ────────────────────────────────────────────────────────────────────
-  it('rings first at scale: the ratio climbs above 1, every answer is bound once or abandoned with a reason, under the target', async () => {
+  it.each(['plivo', 'gossip'])('rings first at scale on %s: the ratio climbs above 1, every answer is bound once or abandoned with a reason, under the target', async (carrier) => {
     world = await createFloorWorld({
       campaigns: [{
         label: 'P', tenant: 't1', account: 'a1', agents: 14, contacts: 500, maxConcurrentCalls: 60,
-        campaign: predictive(), mix: LOW_ANSWER,
+        campaign: predictive({ telephony_provider: carrier }), mix: LOW_ANSWER,
       }],
     });
+    if (carrier === 'gossip') await numbersOnTrunk(world, 'P');
     await setPredictiveFlag(world, 'P', true);
     const seed = world.seed;
     const p = world.campaign('P');
@@ -280,7 +295,7 @@ describe('predictive dialling on the floor (load)', () => {
     }
     expect(await world.status('P')).toBe('completed');
     expect((await contactStateCounts(p.id))['pending'] ?? 0).toBe(0);
-    note(`[floor-predictive 1] seed=${seed} rounds=${rounds} attempts=${rows.length} answered=${answered} `
+    note(`[floor-predictive 1] ${carrier} seed=${seed} rounds=${rounds} attempts=${rows.length} answered=${answered} `
       + `bound=${bound.length} abandoned=${day.abandoned} maxRatio=${maxRatio} maxOverFree=${maxOverFree}`);
   }, 300_000);
 
