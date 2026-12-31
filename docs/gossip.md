@@ -259,7 +259,7 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
   call id resumes the relay; nothing is relayed before that `start`. A `stop`, the hangup callback, the agent's hang-up or the
   end of the wait ends the call; the last one also hangs up at the edge. A socket that was replaced
   is no longer heard, its `stop` included. The apology to a caller nobody took waits up to
-  5 s for the new socket, then the call is hung up without it.
+  5 s for the new socket, and is played once more from the start if the drop cut it off; without a new socket the call is hung up.
 - **A `stop` says why the call ended**, by the reason the `hangup` callback will give, so the call is settled by the same table
   whichever comes first; the callback then adds its cause and SIP status to the row. A reason we do not know ends
   nothing: the callback does, or the wait for a new socket.
@@ -279,15 +279,16 @@ agent when a condition is not met. It has no answering-machine detection, so tha
 
 - **Small batches.** The edge answers a dial once the trunk has said something, up to 4 s later, and
   makes a dial wait for the trunk's calls-per-second. So a ring-first tick places ten at most
-  (`ringFirstBatchMax`), one after another, and the next tick counts the free agents afresh. No limiter
+  (`ringFirstBatchMax`), one after another, for two seconds at most, and the next tick counts the free agents afresh. No limiter
   of ours is needed.
 - **A trunk that fills up in the middle of a batch** ends the batch: the rest go back undialled, uncharged, their
   agents free. Power dialling does the same.
 - **While every number rests** (§5) nothing is dialled, but the campaign is still planned: agents who leave have
-  their surplus ringing cancelled, the brake goes on, and answers find their agents.
+  their surplus ringing cancelled, and answers find their agents. The brake may fall meanwhile, never climb.
 - **A surplus call is asked about before it is cancelled** (`asksBeforeSurplusCancel`). The edge knows of
   an answer before its callback reaches us, so a person who has just picked up is kept, and an agent
-  takes them. The edge gets one second to say; if it cannot, the call is cancelled on what we know. What is left is
+  takes them; the next ringing call is cancelled in its place. A call that turns out busy or refused meanwhile has that as
+  its result. The edge gets one second to say; if it cannot, the call is cancelled on what we know. What is left is
   an answer in the moment between its word and our hang-up: that person is hung up on, uncharged
   and due again, as on every carrier, and a warning is logged.
 - **Size the trunk for it.** Its channels must cover the calls ringing and the calls being talked on: agents ×
