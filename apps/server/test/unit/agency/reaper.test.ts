@@ -85,6 +85,8 @@ const { repos } = vi.hoisted(() => ({
       setState: vi.fn().mockResolvedValue(undefined),
       findById: vi.fn().mockResolvedValue(null),
     },
+    // The unknown-dial charge reads the attempt's campaign.
+    campaign: { findById: vi.fn().mockResolvedValue(null) },
     // The pacing history's single-row write: an our-fault retirement is counted there too (IN2).
     insightsPacing: { addToMinute: vi.fn().mockResolvedValue(undefined) },
   },
@@ -93,7 +95,7 @@ vi.mock('../../../src/db/repositories/agency.repository.js', () => ({
   agencyAttemptRepository: repos.attempt,
   agencyContactRepository: repos.contact,
   agencyAgentSessionRepository: repos.session,
-  agencyCampaignRepository: {},
+  agencyCampaignRepository: repos.campaign,
   agencyInsightsPacingRepository: repos.insightsPacing,
 }));
 
@@ -217,6 +219,17 @@ beforeEach(() => {
 // ═══ PART A — startup, and the leak sweep's decision ════════════════════════
 
 describe('AgencyReaper startup', () => {
+  it('reads each campaign once, however many of its dials died, and one that failed to read again', async () => {
+    const dial = (id: string, campaign_id: string) => ({ id, contact_id: `c-${id}`, campaign_id, dialed_at: new Date(), answered_at: null, bridged_at: null });
+    repos.attempt.reapNonTerminal.mockResolvedValue([dial('a1', 'k1'), dial('a2', 'k1'), dial('a3', 'k2'), dial('a4', 'k2'), dial('a5', 'k2')]);
+    const campaign = { telephony_provider: 'gossip', retry_policy: null };
+    repos.campaign.findById.mockResolvedValueOnce(campaign).mockRejectedValueOnce(new Error('away')).mockResolvedValueOnce(campaign);
+    await new AgencyReaper(noDeps()).reapOnStartup();
+    expect(repos.campaign.findById.mock.calls).toEqual([['k1'], ['k2'], ['k2']]);
+    // Every contact goes back to the roster, the one whose campaign was not read too.
+    expect(repos.contact.requeueOrphaned).toHaveBeenCalledTimes(5);
+  });
+
   it('reaps EVERY non-terminal attempt regardless of age', async () => {
     repos.attempt.reapNonTerminal.mockResolvedValue([
       { id: 'a1', contact_id: 'c1' }, { id: 'a2', contact_id: 'c2' },
