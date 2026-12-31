@@ -422,9 +422,8 @@ describe('a trunk that refuses everybody', () => {
     expect((await paused(campaignId)).pause_reason).toBe('carrier_refusing_calls');
     await quiet(1_000);
     expect(dials(rig.edge)).toHaveLength(10);
-    const { rows: [{ n }] } = await getTestPool().query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM agency_contacts WHERE campaign_id = $1 AND suppressed_reason = 'invalid'`, [campaignId]) as never;
-    expect(n).toBe(10);
+    const { rows } = await getTestPool().query(`SELECT 1 FROM agency_contacts WHERE campaign_id = $1 AND suppressed_reason = 'invalid'`, [campaignId]);
+    expect(rows).toHaveLength(10);
   }, 60_000);
 
   it('a working end among them starts the ten again', async () => {

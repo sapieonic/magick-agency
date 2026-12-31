@@ -128,6 +128,21 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
   }
 }
 
+/** The reasons of a media `stop` that are the call's own ending, by who ended it (`hangup`'s `ended_by`). */
+const STOP_ENDED_BY: ReadonlyMap<string, string> = new Map([
+  ['remote_hangup', 'remote'], ['consumer_hangup', 'local'],
+  ...['max_duration', 'media_timeout', 'system_shutdown', 'ring_timeout', 'session_expired', 'stream_lost', 'stream_unavailable',
+    'transport_error', 'media_not_acceptable', 'internal_error'].map((reason) => [reason, 'system'] as const),
+]);
+
+/** A media `stop` read as the `hangup` that follows it, or null for a reason we do not know. A stream is only ever an answered call's. */
+export function classifyGossipStop(frame: unknown): CarrierTerminalOutcome | null {
+  const reason = text((frame as { reason?: unknown } | null)?.reason);
+  const endedBy = STOP_ENDED_BY.get(reason);
+  if (endedBy === undefined) return null;
+  return classifyGossipEnding(readGossipEnding({ status: 'completed', reason: endedBy === 'system' ? reason : null, ended_by: endedBy, answered: true }), true);
+}
+
 /** The lifecycle event a verified callback drives, or null when it drives none. */
 export function gossipCallEvent(callback: ParsedCallback, callId: string): CallEvent | null {
   if (callback.event !== 'ringing' && callback.event !== 'answer' && callback.event !== 'hangup') return null;

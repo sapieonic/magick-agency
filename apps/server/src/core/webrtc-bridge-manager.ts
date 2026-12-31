@@ -2818,6 +2818,19 @@ export class WebRtcBridgeManager {
       const listen = session.listenTap;
       if (listen !== null) listen.feedCustomer(wire);
     } else if (data?.event === 'stop') {
+      const classifyStop = session.carrier?.lifecycle?.classifyStop;
+      if (classifyStop) {
+        const verdict = classifyStop(data);
+        log.info({ callId: session.callId, reason: String(data.reason ?? '').slice(0, 64), outcome: verdict?.outcome ?? null }, 'The carrier stopped the media stream');
+        // The row's cause and SIP status are left to the terminal callback that follows.
+        if (verdict) this.inBackground(this.endCall(session.callId, {
+          status: verdict.status,
+          outcome: verdict.outcome,
+          ...answeredWithoutMedia(session, verdict),
+          hangupProvider: false,
+        }), session.callId, 'Error ending call on PSTN stop');
+        return;
+      }
       this.inBackground(this.endCall(session.callId, {
         status: session.remoteEndStatus(),
         outcome: 'pstn_stream_stopped',
@@ -3848,6 +3861,22 @@ export class WebRtcBridgeManager {
     }
   }
 
+  /** {@link hangupProviderLeg}, waited for no longer than the carrier allows (`CarrierModule.hangupWaitMs`): it goes on behind. */
+  private async hangupProviderLegInTime(session: WebRtcBridgeSession): Promise<void> {
+    const hangup = this.hangupProviderLeg(session);
+    const waitMs = session.carrier?.hangupWaitMs;
+    if (waitMs === undefined) return hangup;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        log.warn({ callId: session.callId, provider: session.provider, waitMs }, 'The carrier is slow to take the hang-up; the call ends here, and it goes on behind');
+        resolve();
+      }, waitMs);
+    });
+    await Promise.race([hangup, late]);
+    clearTimeout(timer);
+  }
+
   /**
    * The pre-answer deadline, for a carrier that limits how long its dials ring
    * (`ProviderCapabilities.ringTimeoutSeconds`; none for one that does not, whose call keeps
@@ -3980,7 +4009,7 @@ export class WebRtcBridgeManager {
     const duration = session.getDurationSeconds();
 
     // Hang up the carrier leg if it's still up (best effort, never throws).
-    if (opts.hangupProvider) await this.hangupProviderLeg(session);
+    if (opts.hangupProvider) await this.hangupProviderLegInTime(session);
 
     // The terminal write's one door for a recording (RC1): whatever brought the URL here.
     const recordingUrl = this.recordingUrlFor(session, opts.recordingUrl ?? session.recordingUrl ?? undefined, 'terminal');
@@ -4267,7 +4296,7 @@ export class WebRtcBridgeManager {
   /**
    * May one more browser → carrier media frame be written? Past the carrier's soft limit
    * the frame is dropped and counted. There is no hard cap: closing the carrier's media
-   * stream would hang the call up.
+   * stream would hang the call up (on GosSIP it would not, but would only be opened again).
    */
   private mayRelayToPstn(session: WebRtcBridgeSession): boolean {
     const ws = session.pstnWs;

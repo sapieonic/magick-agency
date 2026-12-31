@@ -8,7 +8,7 @@ import { getCallerIdHolds, HOLD_DEFAULT_MS, HOLD_UNKNOWN_DIAL_MS } from '../call
 import { carrierStreamUrl } from '../../core/bridge/carrier-urls.js';
 import { voicelinkMedia } from '../voicelink/voicelink.media.js';
 import { trackGossipDialRefusal, trackGossipSignatureRefusal } from '@magick-agency/observability/metrics/voice';
-import { readGossipEvent, trunkFaultCause } from './gossip.ending.js';
+import { classifyGossipStop, readGossipEvent, trunkFaultCause } from './gossip.ending.js';
 import { gossipCapabilities } from './gossip.capabilities.js';
 import { GOSSIP_CALL_ID } from './gossip-ids.js';
 
@@ -54,6 +54,7 @@ export const gossipLifecycle: CarrierLifecycle = {
   readEvent: readGossipEvent,
   // The adapter has classified it already, by the callback's own table.
   classifyEndedState: (state) => state.ended ?? null,
+  classifyStop: classifyGossipStop,
   noteFault: (outcome, fault, callerId) => {
     if (fault !== 'edge') trackGossipDialRefusal(trunkFaultCause(outcome));
     if (fault === 'busy') void getCallerIdHolds().hold('gossip', callerId, HOLD_DEFAULT_MS);
@@ -78,6 +79,8 @@ export const gossipCarrier: CarrierModule = {
   media: gossipMedia,
   // `DELETE` of the call ends it, ringing or answered.
   answeredHangup: 'rest',
+  // A first try the edge does not answer takes as long; the adapter's next ones go on behind.
+  hangupWaitMs: 2_000,
   mediaUrlInDialRequest: true,
   streamTokenIn: 'query',
   cancelsRinging: gossipCapabilities.cancelsRinging,

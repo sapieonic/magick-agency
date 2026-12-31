@@ -85,7 +85,8 @@ export const STATION_ALAW8_LIMITS: BackpressureLimits = {
 /**
  * The carrier's media stream (VoiceLink, A-law 8 kHz as Twilio-shaped JSON): 40 KiB, about
  * 3 s. A 20 ms frame is 216 base64 characters plus ~40 of envelope and the header, ~260 bytes,
- * 50 a second: ~13 KB/s. No hard cap: closing the stream hangs up the call.
+ * 50 a second: ~13 KB/s. No hard cap: closing the stream hangs up the call, or on
+ * GosSIP, which opens it again, only interrupts it.
  */
 export const CARRIER_MEDIA_LIMITS: BackpressureLimits = {
   mediaSoftLimitBytes: 40 * 1024,

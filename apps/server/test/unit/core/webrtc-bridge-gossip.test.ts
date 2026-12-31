@@ -312,6 +312,93 @@ describe('an answer the edge tells of, and our media', () => {
   });
 });
 
+describe('the edge`s last frame on the media socket', () => {
+  const stop = (ws: ReturnType<typeof fakeWs>, reason?: string): void => { ws.emit('message', JSON.stringify({ event: 'stop', sequence: 9, timestamp: 180, ...(reason ? { reason } : {}) })); };
+
+  it.each([
+    ['remote_hangup', 'remote_hangup'], ['consumer_hangup', 'remote_hangup'], ['max_duration', 'max_duration_reached'], ['media_timeout', 'media_timeout'],
+    ['system_shutdown', 'edge_lost'], ['session_expired', 'session_expired'], ['transport_error', 'transport_error'], ['internal_error', 'internal_error'],
+  ])('%s ends the call as its hangup would: %s', async (reason, outcome) => {
+    const ws = await talking();
+    stop(ws, reason);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome, carrierMedia: 'came' });
+    expect(mockRepo.update).toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ status: 'completed', outcome }));
+    // The edge's words and SIP status come with its callback, which fills them in when they are not there.
+    expect(mockRepo.update).not.toHaveBeenCalledWith(CALL_ID, expect.objectContaining({ carrier_hangup_cause: expect.anything() }));
+    expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it('before our audio ever started, it is a person who got none', async () => {
+    await dial();
+    await callback('answer');
+    stop(open(), 'media_timeout');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lastEnded()).toMatchObject({ outcome: 'edge_lost', answered: true, carrierMedia: 'never' });
+  });
+
+  it.each([['handoff'], ['a_newer_reason'], [undefined]])('a reason we do not know (%s): the hangup callback says how it ended', async (reason) => {
+    const ws = await talking();
+    stop(ws, reason);
+    drop(ws, 1000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ended()).toBe(false);
+    await callback('hangup', { status: 'completed', reason: 'media_timeout', sip_status: 200, q850: null, ended_by: 'system', answered: true });
+    expect(lastEnded()).toMatchObject({ outcome: 'media_timeout' });
+  });
+
+  it('one whose callback is lost too ends with the wait', async () => {
+    const ws = await talking();
+    stop(ws, 'a_newer_reason');
+    drop(ws, 1000);
+    await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_MS);
+    expect(ended()).toBe(true);
+  });
+});
+
+describe('a hang-up the edge is slow to take', () => {
+  it('holds the agent two seconds, and goes on behind them', async () => {
+    await talking();
+    let done!: () => void;
+    adapter.endCall.mockImplementation(() => new Promise<void>((resolve) => { done = resolve; }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(1);
+    await end;
+    done();
+  });
+
+  it('one taken at once is not waited for, and one that fails behind them is only logged', async () => {
+    await talking();
+    await mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+    await talking();
+    adapter.endCall.mockImplementation(() => new Promise<void>((_resolve, reject) => { setTimeout(() => reject(new Error('away')), 7_000); }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await end;
+    logSpy.warn.mockClear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(logSpy.warn).toHaveBeenCalledWith(expect.objectContaining({ callId: CALL_ID }), expect.stringContaining('hanging up'));
+  });
+
+  it('on another carrier it is waited for, as before', async () => {
+    await talking();
+    vi.spyOn(gossipCarrier, 'hangupWaitMs' as never, 'get').mockReturnValue(undefined as never);
+    adapter.endCall.mockImplementation(() => new Promise<void>((resolve) => { setTimeout(resolve, 7_000); }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    await end;
+    expect(lifecycle.filter((e) => e.phase === 'ended')).toHaveLength(1);
+    vi.restoreAllMocks();
+  });
+});
+
 describe('the edge restarted', () => {
   it('ends the calls it no longer knows, ringing or answered, and leaves the others', async () => {
     await dial();
