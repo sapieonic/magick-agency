@@ -28,6 +28,20 @@ export function gossipConfigured(telephony: Partial<AppConfig['telephony']>): bo
   return (telephony.gossip?.baseUrl ?? '') !== '' && (telephony.gossip?.token ?? '') !== '';
 }
 
+/** A name only an internal network resolves: one label (`gossip`), or under a suffix kept for such names. */
+const INTERNAL_NAME = /^[^.]+$|\.(internal|local|localdomain|lan|private|intranet|corp|home\.arpa)$/;
+const PRIVATE_V4 = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/;
+const PRIVATE_V6 = /^\[(::1\]|f[cd]|fe[89ab])/;
+
+/** Whether the control address is plain `http` to a host that does not look private: the token would cross in the clear. */
+export function sendsTokenInTheClear(baseUrl: string): boolean {
+  const { protocol, hostname } = new URL(baseUrl);
+  if (protocol !== 'http:') return false;
+  const host = hostname.replace(/\.$/, '');
+  if (host.startsWith('[')) return !PRIVATE_V6.test(host);
+  return /^[\d.]+$/.test(host) ? !PRIVATE_V4.test(host) : !INTERNAL_NAME.test(host);
+}
+
 let client: { key: string; client: GossipClient } | null = null;
 
 /** The process's client for the configured edge. Throws when none is configured. */

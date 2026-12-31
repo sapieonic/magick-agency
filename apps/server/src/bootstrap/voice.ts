@@ -32,7 +32,7 @@ import { RedisDialRateLimiter, setDialRateLimiter } from '../telephony/dial-rate
 import { SharedCallerIdHolds, setCallerIdHolds } from '../telephony/caller-id-hold.js';
 import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
 import { buildSealerFromConfig } from '../telephony/credentials/configured-sealer.js';
-import { gossipClient, gossipConfigured } from '../telephony/gossip/gossip-edge.js';
+import { gossipClient, gossipConfigured, sendsTokenInTheClear } from '../telephony/gossip/gossip-edge.js';
 import { startGossipTrunkSync } from '../telephony/gossip/gossip-trunk-sync.js';
 
 /**
@@ -196,6 +196,10 @@ export function startGossipSync(ctx: { config: Pick<AppContext['config'], 'telep
   const { telephony, telephonyCredentials } = ctx.config;
   if (!gossipConfigured(telephony)) return async () => {};
   if (!ctx.redis) throw new Error('GosSIP is configured (GOSSIP_BASE_URL) but Redis is not: its callbacks cannot be checked without it');
+  if (sendsTokenInTheClear(telephony.gossip.baseUrl)) {
+    logger.warn({ host: new URL(telephony.gossip.baseUrl).hostname },
+      'GOSSIP_BASE_URL is plain http to a host that does not look private: our token and the trunk passwords cross the network unencrypted. Use the edge`s private address, or https');
+  }
   return startGossipTrunkSync({
     client: gossipClient(telephony.gossip),
     consumer: telephony.gossip.consumer,
