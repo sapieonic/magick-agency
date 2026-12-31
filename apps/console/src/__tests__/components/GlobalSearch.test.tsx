@@ -296,6 +296,15 @@ describe('the keyboard', () => {
     }
   });
 
+  it('keeps focus on the input for the Tab of an IME composition', async () => {
+    renderShell();
+    fireEvent.click(trigger());
+    await waitFor(() => expect(document.activeElement).toBe(input()));
+    fireEvent.keyDown(input(), { key: 'Tab', isComposing: true });
+    fireEvent.keyDown(input(), { key: 'Tab', keyCode: 229 });
+    expect(document.activeElement).toBe(input());
+  });
+
   it('leaves Enter and Space on the close button to the button: no result opens', () => {
     renderShell();
     fireEvent.click(trigger());

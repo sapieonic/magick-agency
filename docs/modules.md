@@ -2617,7 +2617,7 @@ Files: `ExportReportButton.tsx`, `ExportReportDialog.tsx`, `ReportDownloads.tsx`
 | `apps/console/src/__tests__/components/ExportReportDialog.test.tsx` | 22 |
 | `apps/console/src/__tests__/components/reportEntryPoints.test.tsx` | 24 |
 | `apps/console/src/__tests__/components/SubscriptionsPanel.test.tsx` | 18 |
-| `apps/console/src/__tests__/components/GlobalSearch.test.tsx` | 36 |
+| `apps/console/src/__tests__/components/GlobalSearch.test.tsx` | 37 |
 | `apps/console/src/__tests__/components/homeNavBadge.test.tsx` | 13 |
 | `apps/console/src/__tests__/components/consoleTopBarAttention.test.tsx` (the phone menu button's dot for the Live floor and Callbacks badges) | 6 |
 | `apps/console/src/__tests__/components/missedNavBadge.test.tsx` | 2 |

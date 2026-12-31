@@ -162,10 +162,13 @@ function Palette({ onClose }: DialogProps) {
         onClose(true);
         return;
       }
+      // A key pressed during an IME composition (Hindi, Japanese…) belongs to the word being typed.
+      // Safari reports the Enter that ends one as keyCode 229 without `isComposing`.
+      const composing = e.nativeEvent.isComposing || e.keyCode === 229;
       // Two stops, the input and the close button: the results are reached with the arrow keys.
       if (e.key === 'Tab') {
         e.preventDefault();
-        (e.target === closeRef.current ? inputRef : closeRef).current?.focus();
+        if (!composing) (e.target === closeRef.current ? inputRef : closeRef).current?.focus();
         return;
       }
       // Enter and Space there press the button; they do not open the highlighted result.
@@ -181,9 +184,7 @@ function Palette({ onClose }: DialogProps) {
         return;
       }
       if (e.key === 'Enter') {
-        // An Enter that ends an IME composition (Hindi, Japanese…) commits the word typed; it
-        // is not a choice. Safari reports it as keyCode 229 without `isComposing`.
-        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (composing) return;
         e.preventDefault();
         choose(flat[selectedIndex]);
       }

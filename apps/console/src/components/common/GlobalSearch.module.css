@@ -260,6 +260,11 @@
     padding: 0;
   }
 
+  /* As tall as its row, so the ring goes inside: the panel clips what is outside it. */
+  .closeBtn:focus-visible {
+    outline-offset: -2px;
+  }
+
   .closeIcon {
     display: block;
   }
