@@ -837,6 +837,8 @@ describe('the account\'s split with a power campaign (MC1–MC2)', () => {
 
 describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
   const GOSSIP = { ...PREDICTIVE, telephony_provider: 'gossip', caller_ids: [...ROTATION] } as any;
+  /** The campaign blamed for having no caller ID: never for a trunk that is only full. */
+  const misconfigured = (r: Rig) => vi.spyOn(r.e as any, 'noteMisconfigured');
   /** The caller IDs held now, as another process sees them too. */
   const held = new Set<string>();
   beforeEach(() => {
@@ -865,6 +867,7 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
 
   it('the trunk fills up in the middle of a batch: the rest is handed back undialled', async () => {
     const r = rig([{ row: GOSSIP, agents: 6 }]);
+    misconfigured(r);
     r.pooled.dialPooled.mockImplementation(async () => {
       if (r.pooled.dialPooled.mock.calls.length === 2) for (const id of ROTATION) held.add(id);
       return undefined;
@@ -873,6 +876,7 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
     expect(r.pooled.dialPooled).toHaveBeenCalledTimes(2);
     expect(repos.attempt.createPooled).toHaveBeenCalledTimes(2);
     expect(repos.contact.unclaimMany.mock.calls.flatMap(([ids]) => ids)).toHaveLength(4);
+    expect(misconfigured(r)).not.toHaveBeenCalled();
   });
 
   it('one of its numbers fills up: the batch goes on with the other', async () => {
@@ -885,10 +889,12 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
 
   it('power, the same: the agents not dialled for are free again', async () => {
     const r = rig([{ row: { ...GOSSIP, id: 'camp-w', dialling_mode: 'power' }, agents: 4 }]);
+    misconfigured(r);
     r.dispatch.mockImplementation(async () => { for (const id of ROTATION) held.add(id); });
     await r.e.tickOnce('camp-w');
     expect(r.dispatch).toHaveBeenCalledTimes(1);
     expect(Object.values(r.states).sort()).toEqual(['available', 'available', 'available', 'reserved']);
+    expect(misconfigured(r)).not.toHaveBeenCalled();
   });
 
   it('every number at rest: nothing is dialled, and the surplus still ringing is cancelled all the same', async () => {
@@ -906,8 +912,12 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
     // The answers still to come have their agents to pick from.
     expect(r.candidates('camp-p').sessionIds.length).toBeGreaterThan(0);
     r.ringing.set('camp-p', 0);
+    repos.contact.claimDialable.mockClear();
     await r.e.tickOnce('camp-p');
     expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+    expect(repos.contact.claimDialable).not.toHaveBeenCalled();
+    // It asks for no share of the account's calls either.
+    expect(r.lastPlan('camp-p')).toMatchObject({ toDial: 0, idle: 'caller_ids_held' });
     held.clear();
     await r.e.tickOnce('camp-p');
     expect(r.pooled.dialPooled).toHaveBeenCalled();
