@@ -918,21 +918,22 @@ locals {
       {
         uid  = "agy-gossip-dials-refused"
         name = "Dials on our SIP edge are being refused"
-        # docs/gossip.md GS15: the refusal breaker does not watch service accounts, so a broken edge
-        # token, trunk login or missing trunk only holds contacts, one failed dial at a time, and
-        # nothing pauses. By cause; `busy` is back-pressure, `bad_number` the contact's own number,
-        # `trunk_refused` a carrier's answer to one call: none of them ours to fix. 5+ of one cause
-        # in 15m (threshold 4.5, N-0.5) is past one edge restart. Sparse: the new-series guard.
+        # docs/gossip.md GS15: a campaign is paused for a trunk that does not take its calls (§5), but
+        # not for a trunk that is down or missing or an edge that is away, nor while a healthy trunk
+        # beside it answers. By cause; `bad_number` is the contact's own number, `trunk_refused` a
+        # carrier's answer to one call: neither is ours to fix. 5+ of one cause in 15m (threshold
+        # 4.5, N-0.5) is past one edge restart. `busy` is back-pressure, so it is divided by 4: 19+
+        # in 15m, a trunk that stays full, just under what pauses a campaign. Sparse: the new-series guard.
         # Silent while the carrier is off: nothing dials on it, so the series does not exist.
         # Warns (Slack): campaigns keep their contacts, and other carriers are untouched.
-        expr          = "sum by (service_name, cause) (((gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} unless gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}}[15m]))"
+        expr          = "sum by (service_name, cause) (((gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} unless gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}}[15m])) or sum by (service_name, cause) (((gossip_dial_refusals_total{cause=\"busy\",${local.agency}} unless gossip_dial_refusals_total{cause=\"busy\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_dial_refusals_total{cause=\"busy\",${local.agency}}[15m])) / 4"
         op            = "gt"
         threshold     = 4.5
         for           = "0s"
         severity      = "warning"
         no_data_state = "OK"
         summary       = "Dials on our SIP edge keep failing (cause {{ $labels.cause }})"
-        description   = "gossip_dial_refusals_total{cause=\"{{ $labels.cause }}\"} advanced by 5+ in 15m on {{ $labels.service_name }}: dials on GosSIP, our own SIP edge, place no call for a reason that is ours to fix (docs/gossip.md §5, GS15). No contact is charged and no campaign is paused, so agents on those campaigns just get no calls. edge_login: the edge refuses our token. edge_unreachable, edge_error: the edge is down or failing. trunk_login: the SIP provider refuses the trunk's username or password. trunk_down, trunk_unreachable: the provider's address does not answer. trunk_missing: the edge does not hold the trunk and the sync has not put it back. trunk_unreadable: the trunk's row could not be read here. no_trunk: a number dialled from has no enabled trunk. policy: the trunk or the edge does not allow the destination, the caller ID or our stream URL. not_configured: this server's own settings for the edge are not complete. outcome_unknown: dials get no clear answer. Runbook: docs/operations.md, 'Alert runbooks'."
+        description   = "gossip_dial_refusals_total{cause=\"{{ $labels.cause }}\"} advanced by 5+ (busy: 19+) in 15m on {{ $labels.service_name }}: dials on GosSIP, our own SIP edge, reach nobody for a reason that is ours to fix (docs/gossip.md §5, GS15). A campaign whose trunk keeps refusing, failing or being full is paused carrier_refusing_calls (its agency_campaign.auto_paused audit row carries cause trunk_fault, trunk_refused or trunk_busy) and a supervisor resumes it once the cause is fixed; for trunk_down, trunk_missing, edge_unreachable and an edge that is full or draining nothing is paused, and its agents just get no calls. edge_login: the edge refuses our token. edge_unreachable, edge_error: the edge is down or failing. trunk_login: the SIP provider refuses the trunk's username or password. trunk_down, trunk_unreachable: the provider's address does not answer. trunk_missing: the edge does not hold the trunk and the sync has not put it back. trunk_unreadable: the trunk's row could not be read here. no_trunk: a number dialled from has no enabled trunk. policy: the trunk or the edge does not allow the destination, the caller ID or our stream URL. not_configured: this server's own settings for the edge are not complete. outcome_unknown: dials get no clear answer. busy: the trunk stays full, or the edge is at a limit or draining. Runbook: docs/operations.md, 'Alert runbooks'."
       },
     ]
 
