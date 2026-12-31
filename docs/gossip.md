@@ -40,7 +40,7 @@ and again by the edge.
   the key move (`rewrap-telephony-credentials`, SEC128) cover these rows too.
 - **GS7.** Only super-admin routes read or write trunks (`/super-admin/gossip/trunks`), each write
   audited. Deleting is refused while a number that is not deleted points to the trunk, and a deleted
-  number lets go of its trunk. Disabling stops new dials at once and takes the trunk off the edge;
+  number lets go of its trunk. It comes back only on a trunk ("Restore" on the Phone numbers page, under Deleted). Disabling stops new dials at once and takes the trunk off the edge;
   calls already up go on.
 
 ## 3. Keeping the edge equal to the database

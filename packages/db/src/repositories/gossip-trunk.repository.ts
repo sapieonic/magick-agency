@@ -157,8 +157,11 @@ export class GossipTrunkRepository {
     }, { pool: getPool() });
   }
 
-  /** Put a number of this carrier on another trunk (GS2). Calls already up stay on the old one. */
-  async moveNumber(phoneNumberId: string, trunkId: string): Promise<MoveNumberToTrunkResult> {
+  /**
+   * Put a number of this carrier on another trunk (GS2). Calls already up stay on the old one. With
+   * `restore`, a deleted number too, which is then active again: it has no trunk to come back on.
+   */
+  async moveNumber(phoneNumberId: string, trunkId: string, opts: { restore?: boolean } = {}): Promise<MoveNumberToTrunkResult> {
     return withTransaction<MoveNumberToTrunkResult>(async (client, tx) => {
       const refuse = async (reason: Extract<MoveNumberToTrunkResult, { ok: false }>['reason']): Promise<MoveNumberToTrunkResult> => {
         await tx.rollback();
@@ -177,7 +180,8 @@ export class GossipTrunkRepository {
       )).rows[0];
       if (!number) return refuse('phone_number_not_found');
       if (number.provider_name !== 'gossip') return refuse('trunk_not_allowed');
-      if (number.status === 'deleted') return refuse('phone_number_deleted');
+      const restored = number.status === 'deleted';
+      if (restored && !opts.restore) return refuse('phone_number_deleted');
       if (!trunk) return refuse('trunk_not_found');
       if (trunk.tenant_id !== null) {
         const others = await client.query(
@@ -187,12 +191,12 @@ export class GossipTrunkRepository {
         if (others.rows.length > 0) return refuse('trunk_reserved');
       }
       const moved = await client.query<PhoneNumberRecord>(
-        `WITH moved AS (UPDATE phone_numbers SET gossip_trunk_id = $2::uuid WHERE id = $1::uuid RETURNING *)
+        `WITH moved AS (UPDATE phone_numbers SET gossip_trunk_id = $2::uuid, status = CASE WHEN $3::boolean THEN 'active' ELSE status END WHERE id = $1::uuid RETURNING *)
          SELECT moved.*, tp.name AS provider_name, tp.display_name AS provider_display_name
            FROM moved JOIN telephony_providers tp ON tp.id = moved.provider_id`,
-        [phoneNumberId, trunkId],
+        [phoneNumberId, trunkId, restored],
       );
-      return { ok: true, phoneNumber: moved.rows[0]!, previousTrunkId: number.gossip_trunk_id };
+      return { ok: true, phoneNumber: moved.rows[0]!, previousTrunkId: number.gossip_trunk_id, restored };
     }, { pool: getPool() });
   }
 }

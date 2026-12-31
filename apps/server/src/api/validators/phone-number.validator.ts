@@ -42,6 +42,7 @@ export const pinPhoneNumberSchema = z.object({
 // docs/gossip.md GS2: put a number on another SIP trunk (`POST /phone-numbers/:id/trunk`).
 export const moveNumberToTrunkSchema = z.object({
   gossip_trunk_id: z.string().uuid(),
+  restore: z.boolean().optional(),
 }).strict();
 
 export const assignPhoneNumberSchema = z.object({

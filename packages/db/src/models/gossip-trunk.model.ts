@@ -75,7 +75,7 @@ export type DeleteGossipTrunkResult =
   | { ok: false; reason: 'trunk_in_use'; numberCount: number };
 
 export type MoveNumberToTrunkResult =
-  | { ok: true; phoneNumber: PhoneNumberRecord; previousTrunkId: string | null }
+  | { ok: true; phoneNumber: PhoneNumberRecord; previousTrunkId: string | null; /** It was deleted, and is active again. */ restored: boolean }
   | { ok: false; reason: 'phone_number_not_found' | 'phone_number_deleted' | 'trunk_not_found' | 'trunk_not_allowed' }
   /** Reserved for another tenant than one the number is assigned to. */
   | { ok: false; reason: 'trunk_reserved' };

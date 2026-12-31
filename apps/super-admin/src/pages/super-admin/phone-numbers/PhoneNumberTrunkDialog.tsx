@@ -11,7 +11,7 @@ export function trunkChoiceName(t: GossipTrunk): string {
   return `${t.label}${t.tenant_id ? ` (only ${t.tenant_name ?? t.tenant_id})` : ''}${t.enabled ? '' : ', off'}`;
 }
 
-/** "Move to another trunk", or "Choose a trunk" for a number on none (docs/gossip.md GS2): new calls from the number go out on the chosen trunk. */
+/** "Move to another trunk", "Choose a trunk" for a number on none, or "Restore number" for a deleted one (docs/gossip.md GS2): new calls from the number go out on the chosen trunk. */
 export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
   phone: PhoneNumber;
   /** Null: not readable. */
@@ -22,17 +22,19 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
   const [trunkId, setTrunkId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const others = (trunks ?? []).filter((t) => t.id !== phone.gossip_trunk_id);
+  const restore = phone.status === 'deleted';
+  // Nobody can call on a trunk whose tenant is deleted.
+  const others = (trunks ?? []).filter((t) => t.id !== phone.gossip_trunk_id && !t.tenant_deleted);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError(null);
     try {
-      await moveNumberToTrunk(phone.id, { gossip_trunk_id: trunkId });
+      await moveNumberToTrunk(phone.id, { gossip_trunk_id: trunkId, ...(restore ? { restore } : {}) });
       onMoved();
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Failed to move the number');
+      setError(err instanceof Error && err.message ? err.message : restore ? 'Failed to restore the number' : 'Failed to move the number');
     } finally {
       setSaving(false);
     }
@@ -42,12 +44,12 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
     <Modal
       open
       onClose={onClose}
-      title={phone.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
+      title={restore ? 'Restore number' : phone.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
       subtitle={phone.phone_number}
       footer={
         <>
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-          <button type="submit" form="move-trunk-form" className="btn-primary" disabled={saving || trunkId === ''}>{saving ? 'Moving…' : 'Move number'}</button>
+          <button type="submit" form="move-trunk-form" className="btn-primary" disabled={saving || trunkId === ''}>{restore ? (saving ? 'Restoring…' : 'Restore number') : saving ? 'Moving…' : 'Move number'}</button>
         </>
       }
     >
@@ -61,6 +63,7 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
           <p className={styles.fieldHint}>
             {trunks === null
               ? 'The trunks could not be loaded. Close this and open it again to retry.'
+              : restore ? 'The number is active again and its calls go out on this trunk. The provider must allow it as a caller ID.'
               : 'New calls go out on this trunk. Calls already in progress stay on the old one. The provider must allow this number as a caller ID.'}
           </p>
         </div>

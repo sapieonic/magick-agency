@@ -354,12 +354,19 @@ describe('numbers on a trunk', () => {
     expect(await call('POST', `/phone-numbers/${n.id}/assign`, { tenant_id: tenant })).toMatchObject({ status: 201 });
   });
 
-  it('a pin is refused, and a deleted number cannot come back', async () => {
+  it('a pin is refused, and a deleted number comes back only with a trunk', async () => {
     const t = await create();
     const n = (await addNumber({ gossip_trunk_id: t.id })).body.phone_number;
     expect(await call('POST', `/phone-numbers/${n.id}/pin`, { telephony_credential_id: randomUUID() })).toMatchObject({ status: 409, body: { code: 'carrier_numbers_not_pinned_by_hand' } });
     expect(await call('PUT', `/phone-numbers/${n.id}`, { status: 'deleted' })).toMatchObject({ status: 200, body: { phone_number: { gossip_trunk_id: null } } });
-    expect(await call('PUT', `/phone-numbers/${n.id}`, { status: 'active' })).toMatchObject({ status: 409, body: { code: 'trunk_required' } });
-    expect(await call('POST', `/phone-numbers/${n.id}/trunk`, { gossip_trunk_id: t.id })).toMatchObject({ status: 409, body: { code: 'phone_number_deleted' } });
+    expect(await call('PUT', `/phone-numbers/${n.id}`, { status: 'active' })).toMatchObject({ status: 409, body: { code: 'trunk_required', message: expect.stringMatching(/Choose a trunk/) } });
+    const move = (body: Record<string, unknown>) => call('POST', `/phone-numbers/${n.id}/trunk`, { gossip_trunk_id: t.id, ...body });
+    expect(await move({})).toMatchObject({ status: 409, body: { code: 'phone_number_deleted' } });
+    expect(await move({ restore: 'yes' })).toMatchObject({ status: 400 });
+    expect(await addNumber({ gossip_trunk_id: t.id })).toMatchObject({ status: 409 });
+    expect(await move({ restore: true })).toMatchObject({ status: 200, body: { phone_number: { status: 'active', gossip_trunk_id: t.id } } });
+    expect((await audits()).at(-1)).toMatchObject({ action: 'move_phone_number_trunk', resource_id: n.id, details: { gossip_trunk_id: t.id, previous_gossip_trunk_id: null, restored: true } });
+    expect(await move({ restore: true })).toMatchObject({ status: 200 });
+    expect((await audits()).at(-1)!.details).not.toHaveProperty('restored');
   });
 });

@@ -559,12 +559,12 @@ export default function SAPhoneNumbersPage() {
                             <KeyRound size={14} /> Move to a tenant’s account
                           </button>
                         )}
-                        {pn.status !== 'deleted' && providerOf(pn)?.needs_trunk && (
+                        {providerOf(pn)?.needs_trunk && (
                           <button
                             className="btn-secondary"
                             onClick={e => { e.stopPropagation(); setTrunkPhone(pn); void loadTrunks(); }}
                           >
-                            <Cable size={14} /> {pn.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
+                            <Cable size={14} /> {pn.status === 'deleted' ? 'Restore' : pn.gossip_trunk_id ? 'Move to another trunk' : 'Choose a trunk'}
                           </button>
                         )}
                         {pn.status === 'active' && (
@@ -643,7 +643,12 @@ export default function SAPhoneNumbersPage() {
           phone={trunkPhone}
           trunks={trunks}
           onClose={() => setTrunkPhone(null)}
-          onMoved={() => { setTrunkPhone(null); void refreshRows(); void loadTrunks(); }}
+          onMoved={() => {
+            if (trunkPhone.status === 'deleted') setDeletedNumbers(rows => rows.filter(r => r.id !== trunkPhone.id));
+            setTrunkPhone(null);
+            void refreshRows();
+            void loadTrunks();
+          }}
         />
       )}
 
