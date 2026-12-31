@@ -40,11 +40,12 @@ export interface CarrierDescriptor {
   /** Whether a tenant account on it takes inbound calls (docs/inbound.md; CR11). */
   readonly inbound: boolean;
   /**
-   * False: a campaign on it never dials predictively, although a hang-up stops it ringing
-   * (docs/gossip.md GS9). An opt-out only: absent, `cancelsRinging` decides (PD3), and it can
-   * never grant what `cancelsRinging` does not.
+   * The most dials one ring-first (predictive) tick places on it (docs/gossip.md GS9). They go out
+   * one after another at the trunk's own rate, so a large batch would still be dialling for
+   * agents who are no longer free; the next tick, a moment later, counts them afresh. Absent: as
+   * many as the brake allows.
    */
-  readonly predictive?: false;
+  readonly ringFirstBatchMax?: number;
   /**
    * False: no call on it is ever recorded, whatever the campaign or the soft phone asks
    * (docs/gossip.md GS11), so its calls have no playback, transcript or AI summary. Absent: a
@@ -171,19 +172,15 @@ export function carrierDetectsMachines(provider: string | null | undefined): boo
  * Whether a campaign on this carrier may dial predictively (PD3, docs/predictive.md §4): it rings
  * more customers than there are free agents, so the surplus must be cancellable while it rings.
  * Read from the declaration, never from the carrier's name: a new carrier gets predictive by
- * declaring `cancelsRinging` and passing the conformance test, unless it opts out (`predictive:
- * false`, GS9). Read by the conditions check and by pacing's 1:1 fallback (`carrier_not_capable`).
+ * declaring `cancelsRinging` and passing the conformance test. Read by the conditions check and by pacing's 1:1 fallback (`carrier_not_capable`).
  */
 export function carrierSupportsPredictive(provider: string | null | undefined): boolean {
-  return carrierCancelsRinging(provider) && findCarrier(provider)?.predictive !== false;
+  return carrierCancelsRinging(provider);
 }
 
-/**
- * Whether predictive dialling is off on this carrier by its own opt-out (GS9), and not because a
- * hang-up cannot stop it ringing: what a refusal must say instead of "cannot cancel".
- */
-export function carrierOptsOutOfPredictive(provider: string | null | undefined): boolean {
-  return carrierCancelsRinging(provider) && findCarrier(provider)?.predictive === false;
+/** The most dials one ring-first tick places on this carrier ({@link CarrierDescriptor.ringFirstBatchMax}). */
+export function carrierRingFirstBatchMax(provider: string | null | undefined): number {
+  return findCarrier(provider)?.ringFirstBatchMax ?? Infinity;
 }
 
 /**

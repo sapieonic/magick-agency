@@ -7,8 +7,8 @@ export const gossipCapabilities: CarrierDescriptor = {
   name: 'gossip',
   // A hang-up cancels a call that is still ringing.
   cancelsRinging: true,
-  // The opt-out of PD3's rule (GS9): predictive dialling on it is unproved.
-  predictive: false,
+  // Predictive (GS9): each dial waits for the trunk's first answer, up to 4 s, so in small batches.
+  ringFirstBatchMax: 10,
   machineDetection: false,
   // The service's own account only (GS1): a trunk belongs to a number, not to an account.
   accounts: { service: true, tenant: false },

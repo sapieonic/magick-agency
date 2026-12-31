@@ -170,11 +170,9 @@ describe('what the carrier refusal says', () => {
     expect(template('voicelink')).toBe('Predictive needs a carrier that can cancel a call while it rings. This carrier cannot.');
   });
 
-  it('a carrier that can, and has predictive off (docs/gossip.md GS9): never "cannot cancel"', () => {
-    expect(refusalOn('gossip')).toMatchObject({
-      code: 'predictive_carrier_not_capable', message: 'Predictive is not available on this campaign\'s carrier.',
-    });
-    expect(template('gossip')).toBe('Predictive is not available on this carrier.');
+  it('GosSIP can (docs/gossip.md GS9): no refusal', () => {
+    expect(refusalOn('gossip')).toBeNull();
+    expect(template('gossip')).toBeUndefined();
   });
 });
 

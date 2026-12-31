@@ -1,5 +1,5 @@
 import type Redis from 'ioredis';
-import { carrierHoldsBusyCallerIds } from '../telephony/carrier-catalog.js';
+import { carrierHoldsBusyCallerIds, carrierRingFirstBatchMax } from '../telephony/carrier-catalog.js';
 import { getCallerIdHolds } from '../telephony/caller-id-hold.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
@@ -1814,9 +1814,13 @@ export class PacingEngine {
 
       // A number its trunk cannot take a dial from for now is left out until it can
       // (docs/gossip.md §5). None left: nothing is claimed, and the next tick looks again.
-      if (dialPool.length > 0 && carrierHoldsBusyCallerIds(campaign.telephony_provider)) {
-        dialPool = await getCallerIdHolds().withoutHeld(campaign.telephony_provider, dialPool);
-        if (dialPool.length === 0) {
+      // A predictive campaign is still planned: calls placed before go on ringing, and their
+      // surplus is cancelled as agents fill up (GS9).
+      let held = false;
+      if (dialPool.length > 0) {
+        dialPool = await this.withoutHeldCallerIds(campaign, dialPool);
+        held = dialPool.length === 0;
+        if (held && !(this.pooled && campaign.dialling_mode === 'predictive' && !this.drainOnly.has(campaignId))) {
           this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
           return;
         }
@@ -1837,7 +1841,7 @@ export class PacingEngine {
         // of owners no longer staffed, to the pool. Started here, never awaited: the sweep
         // runs beside the dialing, and a move wakes the campaign for the next round.
         this.maybeStartOwnerSweeps(campaign);
-        const plan = await this.planTick(campaign, round, hold);
+        const plan = await this.planTick(campaign, round, hold, held);
         // Reported, or returned before it could (`no_agents`, `nothing_due`, `no_contacts`, `strategy_held`):
         // out of the split.
         round.withdraw(campaignId);
@@ -1847,6 +1851,7 @@ export class PacingEngine {
         // (MC7); `planTick` sets it there.
         if (!plan.contended) this.clearSlots(campaignId);
         if (plan.idle) this.recordIdle(campaign.id, campaign.tenant_id, plan.idle);
+        if (held) return; // not quiescent: the hold ends by itself
         if (plan.toDial > 0) {
           willBeQuiescent = false;
           // `planTick` awaited on Redis and the DB; leadership may have been given
@@ -1941,7 +1946,8 @@ export class PacingEngine {
     }
   }
 
-  private async planTick(campaign: AgencyCampaignRecord, round: PacingRound, hold: DialHold): Promise<TickPlan> {
+  /** `held`: every caller ID rests (docs/gossip.md §5), so the plan is what rings already, never a dial. */
+  private async planTick(campaign: AgencyCampaignRecord, round: PacingRound, hold: DialHold, held: boolean): Promise<TickPlan> {
     // Availability is read from Redis, not the DB: presence is the heartbeat, and
     // a DB row saying `available` for an agent whose socket died would put a real
     // customer through to nobody.
@@ -2028,6 +2034,7 @@ export class PacingEngine {
     // campaign whose agents all went away still drops them). Every mode sends them (BE-5).
     const mode = ownerModeOf(campaign);
     this.pruneQueueSent(campaign.id, sessions.map((s) => s.id));
+    if (held) return { toDial: 0, candidates: [], idle: 'caller_ids_held' };
     if (candidates.length === 0) return { toDial: 0, candidates: [], idle: 'no_agents' };
 
     // ── Inbound callers first (docs/inbound.md §5.2, IQ2) ─────────────────────
@@ -2176,7 +2183,8 @@ export class PacingEngine {
     const contended = round.contended(accountKey);
     // PR4's upper clamp (`pickable.length`) holds on the power path, where each dial reserves one
     // of `pickable`; ring-first reserves nobody at the dial, so the clamp is lifted there alone.
-    let demand = ring ? Math.max(0, asked) : Math.max(0, Math.min(asked, pickable.length));
+    // Some carriers take a batch slowly, and take small ones (GS9).
+    let demand = ring ? Math.max(0, Math.min(asked, carrierRingFirstBatchMax(campaign.telephony_provider))) : Math.max(0, Math.min(asked, pickable.length));
     let ownLive: number | null = null;
     if (!contended) {
       // Uncontended: nobody to hold back, so no cap (and none carried into a later contention).
@@ -2973,6 +2981,15 @@ export class PacingEngine {
         continue;
       }
 
+      // A dial of this batch may have found the trunk full (docs/gossip.md §5): the rest are not
+      // sent after it, one refused call after another.
+      const usable = await this.withoutHeldCallerIds(campaign, dialPool);
+      if (usable.length === 0) {
+        await this.abortRemainder(contacts.slice(index), sessions.slice(index));
+        this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
+        return dialed;
+      }
+
       // Leadership can be given up at ANY await in this loop — the gates, the
       // ownership lookup and the attempt insert all yield. Checked per contact
       // rather than once, because a 5-contact batch spans several round trips and
@@ -2990,7 +3007,7 @@ export class PacingEngine {
       // pool cannot be answered for this contact and cannot be answered for the ones
       // claimed alongside it either, so the whole remainder is returned rather than
       // half of it being carried out by a throw.
-      const callerId = resolveCallerId({ usable: dialPool, dedicated, ownerUserId: contact.assigned_user_id, offset: dialed });
+      const callerId = resolveCallerId({ usable, dedicated, ownerUserId: contact.assigned_user_id, offset: dialed });
       if (!callerId) {
         await this.abortRemainder(contacts.slice(index), sessions.slice(index));
         // Latched, like the top-of-tick guard: this branch is only reachable if the
@@ -3086,6 +3103,12 @@ export class PacingEngine {
     return dialed;
   }
 
+  /** `pool` less the caller IDs whose trunk cannot take a dial for now, on a carrier that says so (docs/gossip.md §5). */
+  private withoutHeldCallerIds(campaign: AgencyCampaignRecord, pool: readonly string[]): Promise<readonly string[]> | readonly string[] {
+    if (!carrierHoldsBusyCallerIds(campaign.telephony_provider)) return pool;
+    return getCallerIdHolds().withoutHeld(campaign.telephony_provider, pool);
+  }
+
   /**
    * Claim → gates → attempt → pooled dispatch: the ring-first dial (predictive, docs/predictive.md
    * stage 5). {@link dialUpTo} without the reservation: no agent is reserved at the dial (the
@@ -3150,13 +3173,20 @@ export class PacingEngine {
           await agencyContactRepository.unclaim(contact.id, gate.deferUntil);
           continue;
         }
+        // A dial of this batch may have found the trunk full: the rest are not sent after it.
+        const usable = await this.withoutHeldCallerIds(campaign, dialPool);
+        if (usable.length === 0) {
+          await returnRest(index);
+          this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
+          return dialed;
+        }
         if (!this.mayDial(campaign.id)) {
           await returnRest(index);
           log.warn({ campaignId: campaign.id, abandoned: contacts.length - index },
             'Agency campaign leadership was given up mid-tick — returning the remainder undialed');
           return dialed;
         }
-        const callerId = resolveCallerId({ usable: dialPool, dedicated, ownerUserId: null, offset: dialed });
+        const callerId = resolveCallerId({ usable, dedicated, ownerUserId: null, offset: dialed });
         if (!callerId) {
           await returnRest(index);
           this.noteMisconfigured(campaign, 'lost its caller IDs mid-tick — returning the claimed contacts');

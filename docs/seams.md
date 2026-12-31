@@ -286,7 +286,7 @@ class WebRtcBridgeManager {
   bindBorrowedBrowserLeg(correlationId: string, ws: WebSocket): boolean;
   isCallEnding(correlationId: string): boolean;
   reattachBorrowedBrowserLeg(correlationId: string, ws: WebSocket): boolean;
-  forceEndWithOutcome(correlationId: string, outcome: string): Promise<boolean>;
+  forceEndWithOutcome(correlationId: string, outcome: string, opts?: { onlyWhileRinging?: true }): Promise<boolean>;
   playClipToCarrierThenHangUp(correlationId: string,
     opts: { clipHash: string; outcome: string; status?: WebRtcCallStatus }): Promise<boolean>;
   getActiveCallIds(): string[];

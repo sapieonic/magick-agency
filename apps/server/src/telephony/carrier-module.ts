@@ -254,6 +254,13 @@ export interface CarrierModule {
    */
   readonly namedMeansPlaced?: boolean;
   /**
+   * True for a carrier that can say at once whether a ringing call has just been answered
+   * (docs/gossip.md GS9): it is asked before pacing cancels a surplus ringing call, so a person who
+   * picked up a moment ago, whose answer is still on its way here, is not hung up on. Absent: the
+   * call is cancelled on what this server knows.
+   */
+  readonly asksBeforeSurplusCancel?: true;
+  /**
    * True for a carrier that opens a call's media only once somebody has picked up (docs/gossip.md
    * §5): a call whose media never validly started was answered unheard, and settles so
    * (`edge_lost`), and the call's `ended` says whether its media came.

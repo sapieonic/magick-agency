@@ -184,14 +184,14 @@ describe('GET /proxy/agency/carriers', () => {
     delete carriers['plivo'];
   });
 
-  it('says a carrier whose calls are never recorded is so, and that it is not predictive (docs/gossip.md GS9, GS11)', async () => {
+  it('says a carrier whose calls are never recorded is so, and that it can be predictive (docs/gossip.md GS9, GS11)', async () => {
     mocks.numbers.mockResolvedValue([{ provider_name: 'gossip' }]);
     mocks.providers.mockResolvedValue([{ name: 'gossip', status: 'active' }]);
     mocks.credentials.mockResolvedValue([]);
     const body = (await app.inject({ method: 'GET', url: '/proxy/agency/carriers' })).json();
     expect(body.carriers).toEqual([{
       telephony_provider: 'gossip', telephony_credential_id: null, label: null, status: 'active',
-      supports_predictive: false, supports_machine_detection: false, supports_recording: false,
+      supports_predictive: true, supports_machine_detection: false, supports_recording: false,
     }]);
   });
 

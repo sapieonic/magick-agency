@@ -604,3 +604,52 @@ describe('the check of a media upgrade', () => {
     verify.mockRestore();
   });
 });
+
+describe('a surplus cancel asks the edge first (GS9)', () => {
+  const cancel = () => mgr.forceEndWithOutcome('att-1', 'canceled', { onlyWhileRinging: true });
+
+  it.each(['dialing', 'ringing', 'unknown'])('it says `%s`: cancelled', async (status) => {
+    await dial();
+    adapter.getCallStatus.mockResolvedValue({ status });
+    expect(await cancel()).toBe(true);
+    expect(adapter.endCall).toHaveBeenCalledWith(EDGE_CALL);
+    expect(ended()).toBe(true);
+  });
+
+  it.each(['answered', 'offering', 'ending', 'completed', 'no_answer'])('it says `%s`: left alone, nothing sent', async (status) => {
+    await dial();
+    adapter.getCallStatus.mockResolvedValue({ status });
+    expect(await cancel()).toBe(false);
+    expect(adapter.endCall).not.toHaveBeenCalled();
+    expect(ended()).toBe(false);
+  });
+
+  it('it cannot say, or not in a second: cancelled on what we know', async () => {
+    await dial();
+    adapter.getCallStatus.mockRejectedValueOnce(new Error('away'));
+    expect(await cancel()).toBe(true);
+    await dial();
+    adapter.getCallStatus.mockReturnValueOnce(new Promise(() => undefined));
+    const going = cancel();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await going).toBe(true);
+  });
+
+  it('it ends, or is answered, while we ask: not cancelled', async () => {
+    await dial();
+    adapter.getCallStatus.mockImplementationOnce(async () => { mgr.getSession(CALL_ID)!.answeredAt = new Date(); return { status: 'ringing' }; });
+    expect(await cancel()).toBe(false);
+    expect(adapter.endCall).not.toHaveBeenCalled();
+  });
+
+  it('any other forced end does not ask, nor does another carrier', async () => {
+    await dial();
+    adapter.getCallStatus.mockResolvedValue({ status: 'answered' });
+    expect(await mgr.forceEndWithOutcome('att-1', 'agent_hangup')).toBe(true);
+    await dial();
+    const { findCarrierModule } = await import('../../../src/telephony/carrier-modules.js');
+    (mgr.getSession(CALL_ID) as unknown as { carrier: unknown }).carrier = findCarrierModule('plivo');
+    expect(await cancel()).toBe(true);
+    expect(adapter.getCallStatus).not.toHaveBeenCalled();
+  });
+});

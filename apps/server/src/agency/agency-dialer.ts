@@ -1052,10 +1052,11 @@ export class AgencyDialer implements PooledDialer {
     const sent = await Promise.all(ringing.map(async (live) => {
       const { attemptId, tenantId } = live.cmd;
       try {
-        const ended = await this.bridge.forceEndWithOutcome(attemptId, 'canceled');
+        const ended = await this.bridge.forceEndWithOutcome(attemptId, 'canceled', { onlyWhileRinging: true });
         if (!ended) {
-          // No live call by that id: nothing will end it here. The mark goes, so whatever does
-          // end it settles as it would have.
+          // No live call by that id, or its carrier says it no longer rings (it was just picked up,
+          // or is over): nothing ends it here. The mark goes, so whatever does end it settles as
+          // it would have.
           delete live.surplusCancel;
           return false;
         }

@@ -274,15 +274,10 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
-  it('predictive is offered exactly on the carriers that can cancel a ringing call (PD3, §4), less those that opt out (GS9)', () => {
+  it('predictive is offered exactly on the carriers that can cancel a ringing call (PD3, §4)', () => {
     for (const name of carrierNames()) {
-      const { cancelsRinging, predictive } = findCarrier(name)!;
-      // An opt-out only: it says no for a carrier the rule would offer, and can say nothing else.
-      expect([undefined, false], name).toContain(predictive);
-      if (predictive === false) expect(cancelsRinging, `${name}: an opt-out the rule already gives`).toBe(true);
-      expect(carrierSupportsPredictive(name), name).toBe(cancelsRinging && predictive !== false);
+      expect(carrierSupportsPredictive(name), name).toBe(findCarrier(name)!.cancelsRinging);
     }
-    expect(names.filter((n) => findCarrier(n)!.predictive === false)).toEqual(['gossip']);
   });
 
   it('a carrier that records nothing says so, gives its adapter no way to, and has every fetch refused (GS11)', async () => {
@@ -486,10 +481,10 @@ describe('carrier conformance: the modes today', () => {
     expect(findCarrier('twilio')!.tenantAccountsReady).toBeUndefined();
   });
 
-  it('GosSIP is the service’s account only (GS1), outbound only (GS2), with no recording and no predictive', () => {
+  it('GosSIP is the service’s account only (GS1), outbound only (GS2), with no recording, and predictive in small batches (GS9)', () => {
     expect(findCarrier('gossip')).toMatchObject({
       accounts: { service: true, tenant: false }, inbound: false, recordingsArePublic: false, cancelsRinging: true,
-      machineDetection: false, predictive: false, recording: false, callerIdsFromInventoryOnly: true, numbersNeedTrunk: true,
+      machineDetection: false, ringFirstBatchMax: 10, recording: false, callerIdsFromInventoryOnly: true, numbersNeedTrunk: true,
     });
     const ready = findCarrier('gossip')!.serviceAccountReady!;
     expect(ready(CONFIG.telephony as TelephonyConfig)).toBe(true);
@@ -498,9 +493,9 @@ describe('carrier conformance: the modes today', () => {
   it('the other three declare none of the opt-outs', () => {
     for (const name of ['voicelink', 'plivo', 'twilio']) {
       const c = findCarrier(name)!;
-      expect([c.predictive, c.recording, c.callerIdsFromInventoryOnly, c.numbersNeedTrunk], name).toEqual([undefined, undefined, undefined, undefined]);
+      expect([c.ringFirstBatchMax, c.recording, c.callerIdsFromInventoryOnly, c.numbersNeedTrunk], name).toEqual([undefined, undefined, undefined, undefined]);
       const m = findCarrierModule(name)!;
-      expect([m.mediaUpgrade, m.tellsUnheardAnswers, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined, undefined]);
+      expect([m.mediaUpgrade, m.tellsUnheardAnswers, m.asksBeforeSurplusCancel, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined, undefined, undefined]);
     }
   });
 });
@@ -511,8 +506,8 @@ describe('carrier catalogue: the mode helpers', () => {
     ['plivo', { service: false, tenant: true, inbound: true, predictive: true, machines: true }],
     // Twilio can cancel a ringing call (TW10), so the capability rule offers it predictive too (PR2).
     ['twilio', { service: true, tenant: true, inbound: true, predictive: true, machines: true }],
-    // GosSIP can cancel one too, and opts out of predictive (GS9).
-    ['gossip', { service: true, tenant: false, inbound: false, predictive: false, machines: false }],
+    // GosSIP can cancel one too (GS9).
+    ['gossip', { service: true, tenant: false, inbound: false, predictive: true, machines: false }],
   ] as const)('%s reads its own entry', (name, want) => {
     expect(carrierHasServiceAccount(name)).toBe(want.service);
     expect(carrierTakesTenantAccounts(name)).toBe(want.tenant);

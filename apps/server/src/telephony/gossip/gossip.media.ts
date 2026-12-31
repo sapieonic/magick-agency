@@ -86,6 +86,7 @@ export const gossipCarrier: CarrierModule = {
   cancelsRinging: gossipCapabilities.cancelsRinging,
   namedMeansPlaced: true,
   tellsUnheardAnswers: true,
+  asksBeforeSurplusCancel: true,
   lifecycle: gossipLifecycle,
 
   mediaUpgrade: {

@@ -293,6 +293,10 @@ const CLIP_STREAM_GRACE_MS = 2000;
  * rather than an open line. A stream normally opens within a second of the answer XML.
  */
 export const CLIP_MEDIA_WAIT_MS = 5000;
+/** How long a surplus cancel waits for the carrier to say whether the call still rings. */
+const SURPLUS_CANCEL_ASK_MS = 1_000;
+/** The call states that read as "not answered, not over" there; `unknown`: it could not say. */
+const STILL_RINGING: ReadonlySet<string> = new Set(['dialing', 'ringing', 'unknown']);
 /**
  * Max duration of a bridged human call (30 min hard cap) when the account's
  * `account_settings.webrtc_max_duration_seconds` is NULL or cannot be read.
@@ -1506,12 +1510,38 @@ export class WebRtcBridgeManager {
    * clip can be played — and, like it, keyed on the correlation id because a
    * caller that needs to end a call during the dial does not yet know its call id.
    * Returns false when there is no live call by that id.
+   *
+   * `onlyWhileRinging` (pacing's surplus cancel, PR21): also false, with nothing sent, for a call
+   * its carrier says is no longer ringing, where the carrier can be asked
+   * (`CarrierModule.asksBeforeSurplusCancel`). Its answer, or its end, is on its way here.
    */
-  async forceEndWithOutcome(correlationId: string, outcome: string): Promise<boolean> {
+  async forceEndWithOutcome(correlationId: string, outcome: string, opts: { onlyWhileRinging?: true } = {}): Promise<boolean> {
     const session = this.findByCorrelationId(correlationId);
     if (!session || session.endHandled) return false;
+    if (opts.onlyWhileRinging && session.carrier?.asksBeforeSurplusCancel) {
+      const ringing = await this.carrierSaysRinging(session);
+      if (!ringing || session.answeredAt !== null || session.isTearingDown) return false;
+    }
     await this.localHangup(session.callId, { status: session.localEndStatus(), outcome });
     return true;
+  }
+
+  /**
+   * Whether the carrier has the unanswered call still ringing. True too when it does not say in
+   * time: the cancel then goes on what this server knows, as on a carrier that cannot be asked.
+   */
+  private async carrierSaysRinging(session: WebRtcBridgeSession): Promise<boolean> {
+    const carrierCallId = session.carrierCallId || session.providerCallId;
+    if (!carrierCallId) return true;
+    try {
+      const adapter = await this.carrierCallbackAdapter(session.callId, session.provider);
+      if (!adapter) return true;
+      const read = await withTimeoutOr(adapter.getCallStatus(carrierCallId), SURPLUS_CANCEL_ASK_MS, null);
+      return read === null || STILL_RINGING.has(read.status);
+    } catch (err) {
+      log.warn({ err, callId: session.callId }, 'Could not ask the carrier whether a surplus call still rings, cancelling it');
+      return true;
+    }
   }
 
   /**
