@@ -35,6 +35,7 @@ import {
   type WebrtcCallEndedBy,
 } from '../analytics/posthog.js';
 import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from '../telephony/types.js';
+import { withTimeoutOr } from '../utils/with-timeout.js';
 import { findCarrierModule, signsMediaUpgrade } from '../telephony/carrier-modules.js';
 import { carrierDetectsMachines, carrierHasServiceAccount, carrierRecordsCalls } from '../telephony/carrier-catalog.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
@@ -404,7 +405,7 @@ function answeredWithoutMedia(
  * opens one only once somebody has picked up (GosSIP): as {@link answeredWithoutMedia}. {} on any other.
  */
 function streamNeverStarted(session: WebRtcBridgeSession): Partial<CallSettlement> {
-  if (!session.carrier?.mediaUpgrade || session.carrierMediaCame) return {};
+  if (!session.carrier?.tellsUnheardAnswers || session.carrierMediaCame) return {};
   return { status: 'completed', outcome: 'edge_lost', errorCode: undefined, answered: true, carrierMedia: 'never' };
 }
 
@@ -3108,13 +3109,10 @@ export class WebRtcBridgeManager {
         const { status, outcome, rawCause } = verdict;
         const recordingUrl = this.recordingUrlFor(session, facts.recordingUrl, 'terminal');
         if (recordingUrl) session.recordingUrl = recordingUrl;
-        const { fault, trunkRefusal } = faultOf(session, verdict);
-        // A full trunk is told whether or not the phone rang: its number rests either way.
-        const told = fault ?? trunkRefusal;
-        if (told) this.noteCarrierFault(session, outcome, told);
+        const blame = faultOf(session, verdict);
+        this.noteCarrierFault(session, outcome, blame);
         await this.endCall(callId, {
-          ...(fault ? { fault } : {}),
-          ...(trunkRefusal ? { trunkRefusal } : {}),
+          ...blame,
           status,
           outcome,
           ...(status === 'failed' && !answered
@@ -3153,9 +3151,14 @@ export class WebRtcBridgeManager {
     await this.persistLateCarrierData(callId, provider, facts, 'terminal');
   }
 
-  /** Tell the carrier's module of a fault learned after the dial ({@link CarrierLifecycle.noteFault}). */
-  private noteCarrierFault(session: WebRtcBridgeSession, outcome: string, fault: CarrierFault | 'refused'): void {
-    findCarrierModule(session.provider)?.lifecycle?.noteFault?.(outcome, fault, session.callerId);
+  /**
+   * Tell the carrier's module of a fault learned after the dial, if there is one
+   * ({@link CarrierLifecycle.noteFault}). A full trunk is told whether or not the phone rang: its
+   * number rests either way.
+   */
+  private noteCarrierFault(session: WebRtcBridgeSession, outcome: string, blame: Pick<CallSettlement, 'fault' | 'trunkRefusal'>): void {
+    const fault = blame.fault ?? blame.trunkRefusal;
+    if (fault) findCarrierModule(session.provider)?.lifecycle?.noteFault?.(outcome, fault, session.callerId);
   }
 
   /**
@@ -3179,9 +3182,9 @@ export class WebRtcBridgeManager {
         log.warn({ callId, provider, carrierCallId, answered: session.answeredAt !== null }, 'The carrier restarted and lost this call, ending it');
         this.noteCarrierLegSettled(callId, 'terminal');
         await this.endCall(callId, {
-          ...unansweredSettlement(verdict),
-          ...faultOf(session, verdict),
-          ...(session.answeredAt !== null ? { status: session.remoteEndStatus(), outcome: 'edge_lost', errorCode: undefined, errorMessage: undefined } : {}),
+          ...(session.answeredAt !== null
+            ? { status: session.remoteEndStatus(), outcome: 'edge_lost', ...carrierEvidence(verdict) }
+            : { ...unansweredSettlement(verdict), ...faultOf(session, verdict) }),
           hangupProvider: false,
         });
       } catch (err) {
@@ -3879,17 +3882,10 @@ export class WebRtcBridgeManager {
     const hangup = this.hangupProviderLeg(session);
     const waitMs = session.carrier?.hangupWaitMs;
     if (waitMs === undefined) return hangup;
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        this.hangupsBehind.add(hangup);
-        void hangup.finally(() => this.hangupsBehind.delete(hangup));
-        log.warn({ callId: session.callId, provider: session.provider, waitMs }, 'The carrier is slow to take the hang-up; the call ends here, and it goes on behind');
-        resolve();
-      }, waitMs);
-    });
-    await Promise.race([hangup, late]);
-    clearTimeout(timer);
+    if (await withTimeoutOr(hangup.then(() => true), waitMs, false)) return;
+    this.hangupsBehind.add(hangup);
+    void hangup.finally(() => this.hangupsBehind.delete(hangup));
+    log.warn({ callId: session.callId, provider: session.provider, waitMs }, 'The carrier is slow to take the hang-up; the call ends here, and it goes on behind');
   }
 
   /**
@@ -3942,8 +3938,7 @@ export class WebRtcBridgeManager {
         ? 'No answer or terminal callback by the ring deadline; the carrier says the call ended — settling it'
         : 'No answer or terminal callback by the ring deadline — ending the call and its carrier leg',
     );
-    const told = ended?.fault ?? ended?.trunkRefusal;
-    if (ended && told) this.noteCarrierFault(session, ended.outcome, told);
+    if (ended) this.noteCarrierFault(session, ended.outcome, ended);
     await this.endCall(callId, ended
       ? { ...ended, hangupProvider: false }
       : { status: 'no_answer', outcome: 'ring_deadline_passed', hangupProvider: true });
@@ -4116,7 +4111,7 @@ export class WebRtcBridgeManager {
       ...(opts.trunkRefusal ? { trunkRefusal: opts.trunkRefusal } : {}),
       ...(answeredUnheard ? { answeredUnheard: true as const } : {}),
       ...(opts.carrierMedia ? { carrierMedia: opts.carrierMedia }
-        : session.carrier?.mediaUpgrade && session.carrierMediaCame ? { carrierMedia: 'came' as const } : {}),
+        : session.carrier?.tellsUnheardAnswers && session.carrierMediaCame ? { carrierMedia: 'came' as const } : {}),
     });
 
     // Notify the browser then tear down both legs.

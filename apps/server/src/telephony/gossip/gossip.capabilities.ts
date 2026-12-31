@@ -18,6 +18,7 @@ export const gossipCapabilities: CarrierDescriptor = {
   recordingsArePublic: false,
   // The caller ID decides the trunk, so it must be a number of ours (GS5).
   callerIdsFromInventoryOnly: true,
+  numbersNeedTrunk: true,
   campaignsNeedReadyServiceAccount: true,
   // §5: what a busy, broken or silent trunk does to the dialling.
   holdsBusyCallerIds: true,

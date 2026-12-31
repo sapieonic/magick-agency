@@ -85,6 +85,7 @@ export const gossipCarrier: CarrierModule = {
   streamTokenIn: 'query',
   cancelsRinging: gossipCapabilities.cancelsRinging,
   namedMeansPlaced: true,
+  tellsUnheardAnswers: true,
   lifecycle: gossipLifecycle,
 
   mediaUpgrade: {

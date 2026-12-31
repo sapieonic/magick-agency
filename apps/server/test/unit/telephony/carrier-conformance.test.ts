@@ -489,7 +489,7 @@ describe('carrier conformance: the modes today', () => {
   it('GosSIP is the service’s account only (GS1), outbound only (GS2), with no recording and no predictive', () => {
     expect(findCarrier('gossip')).toMatchObject({
       accounts: { service: true, tenant: false }, inbound: false, recordingsArePublic: false, cancelsRinging: true,
-      machineDetection: false, predictive: false, recording: false, callerIdsFromInventoryOnly: true,
+      machineDetection: false, predictive: false, recording: false, callerIdsFromInventoryOnly: true, numbersNeedTrunk: true,
     });
     const ready = findCarrier('gossip')!.serviceAccountReady!;
     expect(ready(CONFIG.telephony as TelephonyConfig)).toBe(true);
@@ -498,9 +498,9 @@ describe('carrier conformance: the modes today', () => {
   it('the other three declare none of the opt-outs', () => {
     for (const name of ['voicelink', 'plivo', 'twilio']) {
       const c = findCarrier(name)!;
-      expect([c.predictive, c.recording, c.callerIdsFromInventoryOnly], name).toEqual([undefined, undefined, undefined]);
+      expect([c.predictive, c.recording, c.callerIdsFromInventoryOnly, c.numbersNeedTrunk], name).toEqual([undefined, undefined, undefined, undefined]);
       const m = findCarrierModule(name)!;
-      expect([m.mediaUpgrade, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined]);
+      expect([m.mediaUpgrade, m.tellsUnheardAnswers, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined, undefined]);
     }
   });
 });

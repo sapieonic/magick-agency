@@ -58,6 +58,8 @@ export interface CarrierDescriptor {
    * GS5): the number decides which trunk the call goes out on. Absent: the setting decides.
    */
   readonly callerIdsFromInventoryOnly?: true;
+  /** True: a number on it goes out on one SIP trunk, chosen when the number is added (docs/gossip.md GS2). */
+  readonly numbersNeedTrunk?: true;
   /**
    * True: no campaign may be put on its service account while this server is not configured for it
    * (docs/gossip.md GS1). Absent: such a campaign is saved, and refused when it is started, as on
@@ -206,6 +208,11 @@ export function carrierChargesUnknownDials(provider: string | null | undefined):
 /** Whether this carrier's trunk faults and refusals pause a campaign on the service's own account. */
 export function carrierTrunkFaultsPause(provider: string | null | undefined): boolean {
   return findCarrier(provider)?.trunkFaultsPauseCampaign === true;
+}
+
+/** Whether a number on this carrier must name a SIP trunk (GS2). */
+export function carrierNumbersNeedTrunk(provider: string | null | undefined): boolean {
+  return findCarrier(provider)?.numbersNeedTrunk === true;
 }
 
 /** Whether a service-account call on this carrier may only present a number of our inventory (GS5). */

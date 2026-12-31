@@ -17,8 +17,7 @@ import type { WebRtcBridgeManager } from '../../core/webrtc-bridge-manager.js';
 import { trackWebsocketConnection } from '@magick-agency/observability/metrics/voice';
 import { createChildLogger } from '@magick-agency/observability';
 import { letThroughWhenLimiterIsDown } from '../middleware/rate-limit.middleware.js';
-import { signsMediaUpgrade } from '../../telephony/carrier-modules.js';
-import { gossipConfigured } from '../../telephony/gossip/gossip-edge.js';
+import { signsMediaUpgradeWhenReady } from '../../telephony/carrier-modules.js';
 import { config } from '../../config/index.js';
 
 const log = createChildLogger({ component: 'webrtc-call-routes' });
@@ -98,7 +97,7 @@ export async function webrtcCallRoutes(
   // before, and all of them share one `carrier_media` count: no `rateLimit` option here.
   app.get<{ Params: { id: string }; Querystring: { token?: string } }>(PSTN_STREAM_ROUTES.query, {
     websocket: true, preValidation: checkSignedUpgrade,
-    config: { wsOwner: { by: 'carrier_hint', param: 'id' }, limiterDown: (request) => gossipConfigured(config.telephony) && signsMediaUpgrade(request.headers) },
+    config: { wsOwner: { by: 'carrier_hint', param: 'id' }, limiterDown: (request) => signsMediaUpgradeWhenReady(request.headers, config.telephony) },
   }, (socket: WebSocket, request) => {
     attach(socket, request.params.id, request.query?.token, verifiedUpgrades.has(request));
   });

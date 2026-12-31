@@ -83,6 +83,8 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
 | `callerIdsFromInventoryOnly` (new, optional) | true | GS5. |
 | `holdsBusyCallerIds`, `unknownDialSpendsAttempt`, `trunkFaultsPauseCampaign` (new, optional) | true | §5. |
 | `namedMeansPlaced` (new, optional; module) | true | §5, "No clear answer". |
+| `tellsUnheardAnswers` (new, optional; module) | true | §5: its media opens only once somebody has picked up. |
+| `numbersNeedTrunk` (new, optional) | true | GS2. |
 | `recordingsArePublic` | false | GS11: there are none. |
 | `answeredHangup` | `rest` | `DELETE` of the call. |
 | `mediaUrlInDialRequest`, `streamTokenIn` | true, `query` | |
@@ -103,6 +105,7 @@ silence and we cannot say why.
   7. A terminal verdict that says the person had `answered`: a call whose audio never came (§5).
   8. `lifecycle.classifyStop`: what the last media frame says of the end (§7).
   9. `hangupWaitMs`: how long a teardown waits for the hang-up (§5).
+  10. `tellsUnheardAnswers`: media that never started means an answer nobody heard (§5).
 - **GS11. No recordings in this build.** The edge can write a call's recording to a bucket, but
   that is a second bucket which playback, retention and erasure (docs/security.md §6) would each have to
   cover. Until that is decided, a call on this carrier is not recorded whatever the campaign asks.

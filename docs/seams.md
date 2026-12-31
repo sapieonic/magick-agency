@@ -347,7 +347,7 @@ optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
   toward the campaign's pause.
 - `CarrierTerminalOutcome.answered`: the person had picked up, by the carrier's word. If no media ever came, the
   bridge settles the call as answered and `edge_lost`, and `ended` carries `carrierMedia: 'never'` (`'came'` otherwise,
-  on a carrier with `mediaUpgrade`) and `answeredUnheard` when no `answered` was emitted. The dialler clears a campaign's
+  on a carrier with `tellsUnheardAnswers`) and `answeredUnheard` when no `answered` was emitted. The dialler clears a campaign's
   rows on `bridged`, not on `answered`, for such a carrier.
 - `lifecycle.classifyStop(frame)`: why the media stream's `stop` ended the call; null leaves the end to the terminal
   callback. Absent, a `stop` ends the call `pstn_stream_stopped`.

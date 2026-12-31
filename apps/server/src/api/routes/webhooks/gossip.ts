@@ -30,11 +30,10 @@ import { carrierCallbackUrl } from '../../../core/bridge/carrier-urls.js';
 import { GOSSIP_PROVIDER, gossipConfigured, type GossipCallbackStores } from '../../../telephony/gossip/gossip-edge.js';
 import { getGossipSync } from '../../../telephony/gossip/gossip-sync-seam.js';
 import { gossipCallEvent } from '../../../telephony/gossip/gossip.ending.js';
+import { isUuid } from '../../../utils/uuid.js';
 import { normalizeWebhookBase } from '../../../utils/webhook-base.js';
 
 const log = createChildLogger({ component: 'gossip-webhooks' });
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Far above the largest callback the edge sends (a few hundred bytes). */
 export const GOSSIP_CALLBACK_MAX_BYTES = 64 * 1024;
@@ -108,6 +107,9 @@ export interface GossipWebhookOptions {
   createStores: () => GossipCallbackStores;
 }
 
+/** The public URL the edge signed, for a callback of `callId` ('' on `/events`). */
+type SignedUrl = (settings: GossipSettings, callId: string, query: string) => string;
+
 type CallbackRequest = FastifyRequest<{ Params: { callId?: string }; Querystring: { token?: string; w?: string } }>;
 
 export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: GossipWebhookOptions): Promise<void> {
@@ -115,10 +117,11 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
   app.addHook('onClose', async () => { await stores?.close(); });
 
   /** Verify, parse, tell the trunk sync, and hand a call's event on once. */
-  const handle = async (request: CallbackRequest, signedUrl: (settings: GossipSettings, query: string) => string, urlCallId: string | null): Promise<GossipCallbackAnswer> => {
+  const handle = async (request: CallbackRequest, signedUrl: SignedUrl): Promise<GossipCallbackAnswer> => {
+    const urlCallId = request.params.callId ?? null;
     const settings = opts.settings();
     if (!gossipConfigured({ gossip: settings }) || settings.callbackSecrets.length === 0) return answer(404);
-    if (urlCallId !== null && !UUID.test(urlCallId)) return answer(404);
+    if (urlCallId !== null && !isUuid(urlCallId)) return answer(404);
     const bridge = opts.webrtcBridge;
     if (!bridge) return GOSSIP_CALLBACK_UNAVAILABLE;
     const raw = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
@@ -126,7 +129,7 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
     stores ??= opts.createStores();
     const check = await verifyRequest({
       method: 'POST',
-      url: signedUrl(settings, queryAt < 0 ? '' : request.url.slice(queryAt)),
+      url: signedUrl(settings, urlCallId ?? '', queryAt < 0 ? '' : request.url.slice(queryAt)),
       headers: request.headers,
       rawBody: raw,
       consumer: settings.consumer,
@@ -154,11 +157,11 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
     if (event.event === 'edge-started') {
       void bridge.endCallsLostByCarrier(GOSSIP_PROVIDER);
       opts.announceRestart();
+      // Not claimed: the sync only looks at the edge, so a repeat does no harm. One no running sync
+      // took (it is starting or stopping) is a 503, and the edge delivers it again. The answer is read
+      // for this event alone: the sync gives false for every other.
+      return getGossipSync()?.handleCallback(event) ? answer(200) : GOSSIP_CALLBACK_UNAVAILABLE;
     }
-    // Not claimed: the sync only looks at the edge, so a repeat does no harm. One no running sync
-    // took (it is starting or stopping) is a 503, and the edge delivers it again. The answer is read
-    // for this event alone: the sync gives false for every other.
-    if (event.event === 'edge-started') return getGossipSync()?.handleCallback(event) ? answer(200) : GOSSIP_CALLBACK_UNAVAILABLE;
 
     const clientRef = 'client_ref' in event && typeof event.client_ref === 'string' ? event.client_ref : null;
     if (urlCallId !== null && clientRef !== urlCallId) {
@@ -167,7 +170,7 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
     }
     // On `/events` a call is known by our reference alone, and only its end is of use: whatever came
     // before it went to the call's own URL.
-    const callId = urlCallId ?? (clientRef !== null && UUID.test(clientRef) && event.event === 'hangup' ? clientRef : null);
+    const callId = urlCallId ?? (isUuid(clientRef) && event.event === 'hangup' ? clientRef : null);
     if (callId === null) return answer(200);
 
     const input: GossipCallbackInput = {
@@ -185,19 +188,15 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
     return once === 'busy' ? GOSSIP_CALLBACK_UNAVAILABLE : answer(200);
   };
 
-  const route = (
-    path: string,
-    signedUrl: (settings: GossipSettings, callId: string, query: string) => string,
-  ): void => {
+  const route = (path: string, signedUrl: SignedUrl): void => {
     app.post(path, { bodyLimit: GOSSIP_CALLBACK_MAX_BYTES }, async (request: CallbackRequest, reply: FastifyReply) => {
-      const callId = request.params.callId ?? null;
       let result: GossipCallbackAnswer;
       try {
-        result = await handle(request, (settings, query) => signedUrl(settings, callId ?? '', query), callId);
+        result = await handle(request, signedUrl);
       } catch (err) {
         if (err instanceof NotHandled) result = err.result;
         else {
-          log.error({ err, callId }, 'GosSIP callback failed');
+          log.error({ err, callId: request.params.callId ?? null }, 'GosSIP callback failed');
           result = GOSSIP_CALLBACK_UNAVAILABLE;
         }
       }

@@ -6,6 +6,7 @@ import { Redis } from 'ioredis';
 import { GossipClient, RedisEventStore, RedisNonceStore, type EventStore, type NonceStore } from '@magick-comms/gossip-sdk';
 import { createChildLogger } from '@magick-agency/observability';
 import type { AppConfig } from '../../config/index.js';
+import { gossipCapabilities } from './gossip.capabilities.js';
 
 const log = createChildLogger({ component: 'gossip-edge' });
 
@@ -25,7 +26,7 @@ type GossipConfig = AppConfig['telephony']['gossip'];
 
 /** Whether this deployment has an account on the edge (GS1). Config refuses a part of one. */
 export function gossipConfigured(telephony: Partial<AppConfig['telephony']>): boolean {
-  return (telephony.gossip?.baseUrl ?? '') !== '' && (telephony.gossip?.token ?? '') !== '';
+  return gossipCapabilities.serviceAccountReady!(telephony as AppConfig['telephony']);
 }
 
 /** A name only an internal network resolves: one label (`gossip`), or under a suffix kept for such names. */

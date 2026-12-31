@@ -253,6 +253,12 @@ export interface CarrierModule {
    * is a placed call and carries on. Absent: a dial with no clear answer ends the call.
    */
   readonly namedMeansPlaced?: boolean;
+  /**
+   * True for a carrier that opens a call's media only once somebody has picked up (docs/gossip.md
+   * §5): a call whose media never validly started was answered unheard, and settles so
+   * (`edge_lost`), and the call's `ended` says whether its media came.
+   */
+  readonly tellsUnheardAnswers?: true;
   /** Set by a carrier that signs its media socket's upgrade request (docs/gossip.md GS13). */
   readonly mediaUpgrade?: CarrierMediaUpgrade;
 }

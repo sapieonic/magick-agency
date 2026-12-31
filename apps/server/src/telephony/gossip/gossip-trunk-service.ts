@@ -12,9 +12,11 @@ import type {
 } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import type { GossipTrunkRecord, SealedTrunkPassword } from '@magick-agency/db/models/gossip-trunk.model';
 import { GOSSIP_TRUNK_LABEL_UNIQUE, gossipTrunkRepository, type GossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
+import { isUniqueViolation } from '@magick-agency/db/pg-errors';
 import { createChildLogger } from '@magick-agency/observability';
 import type { GossipClient, Health } from '@magick-comms/gossip-sdk';
 import { config } from '../../config/index.js';
+import { withTimeoutOr } from '../../utils/with-timeout.js';
 import { buildSealerFromConfig } from '../credentials/configured-sealer.js';
 import type { CredentialSealer } from '../credentials/credential-sealer.js';
 import { gossipClient, gossipConfigured } from './gossip-edge.js';
@@ -31,7 +33,7 @@ const SEND_AGAIN_WAIT_MS = 10_000;
 export type TrunkResult<T> = { ok: true; value: T } | { ok: false; code: GossipTrunkErrorCode; message: string; path?: string };
 
 export interface GossipTrunkServiceDeps {
-  repo: Pick<GossipTrunkRepository, 'list' | 'findById' | 'create' | 'update' | 'delete'>;
+  repo: Pick<GossipTrunkRepository, 'list' | 'create' | 'update' | 'delete'>;
   sealer: () => CredentialSealer | null;
   /** The edge's client, or null while the carrier is not configured. */
   client: () => GossipClient | null;
@@ -153,10 +155,7 @@ export class GossipTrunkService {
     if (off) return off;
     const sync = this.deps.sync();
     if (!sync) return { ok: true, value: { outcome: 'stopped', pushed: 0, problems: 0 } };
-    let timer: NodeJS.Timeout | undefined;
-    const waited = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.deps.timing?.sendAgainMs ?? SEND_AGAIN_WAIT_MS); });
-    const report = await Promise.race([sync.sendAgain(), waited]);
-    clearTimeout(timer);
+    const report = await withTimeoutOr(sync.sendAgain(), this.deps.timing?.sendAgainMs ?? SEND_AGAIN_WAIT_MS, null);
     return {
       ok: true,
       value: report
@@ -171,9 +170,8 @@ export class GossipTrunkService {
   }
 
   private refusedWrite(err: unknown): Extract<TrunkResult<never>, { ok: false }> {
-    const { constraint } = err as { constraint?: string };
-    if (constraint === GOSSIP_TRUNK_LABEL_UNIQUE) return refusal('duplicate_label', 'Another trunk has this name', 'label');
-    if (constraint === 'gossip_trunks_tenant_id_fkey') return refusal('tenant_not_found', 'This organisation is not there any more', 'tenant_id');
+    if (isUniqueViolation(err, GOSSIP_TRUNK_LABEL_UNIQUE)) return refusal('duplicate_label', 'Another trunk has this name', 'label');
+    if ((err as { constraint?: string }).constraint === 'gossip_trunks_tenant_id_fkey') return refusal('tenant_not_found', 'This organisation is not there any more', 'tenant_id');
     throw err;
   }
 

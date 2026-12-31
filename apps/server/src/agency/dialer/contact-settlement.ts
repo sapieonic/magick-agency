@@ -147,7 +147,7 @@ export async function settleContact(
   } else if (ourFaultBeforeBridge) {
     // The campaign's rule for `failed` is the customer's allowance, so a carrier fault, which is
     // recorded under it, takes the ledger's own delay and bound.
-    await settleOnOurFaultLedger(cmd, outcome, fault ? null : cmd.campaign.retry_policy, fault ? CARRIER_FAULT_RETIREMENT_LABEL : outcome);
+    await settleOnOurFaultLedger(cmd, outcome, Boolean(fault));
   } else {
     // ── The campaign's automatic outcome for an unanswered call (OD1–OD8) ────────
     // On this branch only: the customer's own outcome, charged to their allowance. A
@@ -221,15 +221,14 @@ export async function settleContact(
 }
 
 /**
- * Charge an attempt that was our doing to the our-fault ledger: `policy`'s delay and bound for the
- * outcome (null: the ledger's own), and retired at the bound. `retirementLabel`: the cause a
- * retirement is counted under.
+ * Charge an attempt that was our doing to the our-fault ledger, and retire the contact at the bound:
+ * the campaign's delay and bound for the outcome, or, for a carrier's fault, the ledger's own, and
+ * the retirement counted as {@link CARRIER_FAULT_RETIREMENT_LABEL}.
  */
 async function settleOnOurFaultLedger(
   cmd: DialCommand,
   outcome: AgencyAttemptOutcome,
-  policy: DialCommand['campaign']['retry_policy'] | null,
-  retirementLabel: string,
+  carrierFault: boolean,
 ): Promise<void> {
   // Charged to the SEPARATE ledger. `attempt_count` is untouched, and the
   // bound below is what keeps that safe rather than free: without it, one
@@ -238,7 +237,7 @@ async function settleOnOurFaultLedger(
   const ourFaultUsed = await agencyContactRepository
     .chargeOurFaultAttempt(cmd.contactId, outcome);
   const decision = resolveOurFaultRedial(
-    policy, outcome, new Date(), ourFaultUsed,
+    carrierFault ? null : cmd.campaign.retry_policy, outcome, new Date(), ourFaultUsed,
   );
   const retirementLanded = await agencyContactRepository.markState(
     cmd.contactId, decision.contactState, {
@@ -284,7 +283,7 @@ async function settleOnOurFaultLedger(
   if (decision.reason === 'our_fault_bound_reached' && retirementLanded) {
     // The counter and the campaign's pacing history (`our_fault_retired`), together.
     await countOurFaultRetirement({
-      tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome: retirementLabel,
+      tenant_id: cmd.tenantId, campaign_id: cmd.campaignId, outcome: carrierFault ? CARRIER_FAULT_RETIREMENT_LABEL : outcome,
     });
     // WARN rather than INFO, and deliberately thin: the `log.info` below
     // already carries the full decision. What this adds is a severity an alert
@@ -334,7 +333,7 @@ async function requeueAfterFullTrunk(cmd: DialCommand, outcome: AgencyAttemptOut
  */
 export async function chargeRefusedNumber(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
   try {
-    await settleOnOurFaultLedger(cmd, outcome, null, CARRIER_FAULT_RETIREMENT_LABEL);
+    await settleOnOurFaultLedger(cmd, outcome, true);
   } catch (err) {
     log.error({ err, contactId: cmd.contactId, attemptId: cmd.attemptId },
       'Could not settle a contact its trunk may not dial — the stranded-contact sweep requeues it');
@@ -443,7 +442,7 @@ export async function parkRedialContact(cmd: DialCommand, outcome: AgencyAttempt
 export const DIAL_OUTCOME_UNKNOWN_RETIREMENT_LABEL = 'dial_outcome_unknown';
 
 /** The label of a retirement whose dials kept failing by the trunk's or the edge's fault. */
-export const CARRIER_FAULT_RETIREMENT_LABEL = 'carrier_fault';
+const CARRIER_FAULT_RETIREMENT_LABEL = 'carrier_fault';
 
 /** The our-fault outcomes a campaign's `retry_policy` may cap (`ourFaultBeforeBridge` above). */
 const OUR_FAULT_OUTCOMES: ReadonlySet<AgencyAttemptOutcome> = new Set(['agent_disconnected', 'canceled']);

@@ -21,10 +21,9 @@ import {
 import { isUuid } from '../../utils/uuid.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { invalidateDialableCallerIds } from '../../agency/campaign-dialability.js';
-import { carrierHasServiceAccount, carrierSupportsInbound, carrierTakesTenantAccounts } from '../../telephony/carrier-catalog.js';
+import { carrierHasServiceAccount, carrierNumbersNeedTrunk, carrierSupportsInbound, carrierTakesTenantAccounts } from '../../telephony/carrier-catalog.js';
 import { carrierNumberSource } from '../../telephony/carrier-number-source.js';
 import { getTelephonyInboundService } from '../../telephony/credentials/index.js';
-import { GOSSIP_PROVIDER } from '../../telephony/gossip/gossip-edge.js';
 import { getGossipTrunkService, type GossipTrunkService } from '../../telephony/gossip/gossip-trunk-service.js';
 import { GOSSIP_TRUNK_ERROR_STATUS } from './super-admin-gossip-trunks.routes.js';
 import type { InboundReleaseCause, TelephonyInboundService } from '../../telephony/credentials/inbound-service.js';
@@ -169,7 +168,7 @@ export async function superAdminPhoneRoutes(
     const query = request.query as Record<string, string>;
     const status = query['status'] || undefined;
     const rows = (await telephonyProviderRepository.findAll(status))
-      .filter((p) => p.name !== GOSSIP_PROVIDER || trunks().unconfigured() === null);
+      .filter((p) => !carrierNumbersNeedTrunk(p.name) || trunks().unconfigured() === null);
     const providers = rows.map((p) => ({
       ...p,
       takes_tenant_credentials: carrierTakesTenantAccounts(p.name),
@@ -177,7 +176,7 @@ export async function superAdminPhoneRoutes(
       tenant_accounts: carrierTakesTenantAccounts(p.name),
       number_source: carrierNumberSource(p.name),
       supports_inbound: carrierSupportsInbound(p.name),
-      ...(p.name === GOSSIP_PROVIDER ? { needs_trunk: true as const } : {}),
+      ...(carrierNumbersNeedTrunk(p.name) ? { needs_trunk: true as const } : {}),
     }));
     return reply.send({ providers });
   });
@@ -200,7 +199,7 @@ export async function superAdminPhoneRoutes(
     if (provider.status === 'inactive') {
       return reply.code(400).send({ error: 'Bad Request', message: 'Telephony provider is not active' });
     }
-    const onTrunks = provider.name === GOSSIP_PROVIDER;
+    const onTrunks = carrierNumbersNeedTrunk(provider.name);
     const off = onTrunks ? trunks().unconfigured() : null;
     if (off) return refuseTrunk(reply, off.code, off.message);
     // The account mode (CR1, CR6), from the catalogue, never the carrier's name.
