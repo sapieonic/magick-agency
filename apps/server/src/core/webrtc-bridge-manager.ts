@@ -38,7 +38,7 @@ import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from 
 import { findCarrierModule, signsMediaUpgrade } from '../telephony/carrier-modules.js';
 import { carrierDetectsMachines, carrierHasServiceAccount, carrierRecordsCalls } from '../telephony/carrier-catalog.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
-import type { CarrierEventFacts, CarrierFault, CarrierTerminalOutcome } from '../telephony/carrier-module.js';
+import type { CarrierEventFacts, CarrierFault, CarrierTerminalOutcome, TrunkRefusal } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
 import type { CallEvent, ProviderCallStatus, TelephonyProvider } from '../telephony/types.js';
 import type { WebRtcCallRecord, WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
@@ -374,16 +374,22 @@ interface CallSettlement {
   carrierSipCode?: string;
   /** Told to the `ended` listeners, never written ({@link faultOf}). */
   fault?: CarrierFault;
+  trunkRefusal?: TrunkRefusal;
 }
 
 /**
  * The fault a carrier's verdict puts on the trunk or on our edge, as far as this call bears it out:
  * none once the call was answered, and none of the trunk's, broken or full, once it was reported
  * ringing (the person's phone rang, so the attempt was one). An edge that lost the call is at fault either way.
+ * With it, what the end says of the trunk, rung or not (`CarrierTerminalOutcome.trunkRefusal`).
  */
-function faultOf(session: WebRtcBridgeSession, verdict: CarrierTerminalOutcome): { fault?: CarrierFault } {
-  if (!verdict.fault || session.answeredAt !== null) return {};
-  return verdict.fault !== 'edge' && session.status === 'ringing' ? {} : { fault: verdict.fault };
+function faultOf(session: WebRtcBridgeSession, verdict: CarrierTerminalOutcome): Pick<CallSettlement, 'fault' | 'trunkRefusal'> {
+  if (session.answeredAt !== null) return {};
+  const borneOut = verdict.fault === 'edge' || session.status !== 'ringing';
+  return {
+    ...(verdict.fault && borneOut ? { fault: verdict.fault } : {}),
+    ...(verdict.trunkRefusal ? { trunkRefusal: verdict.trunkRefusal } : {}),
+  };
 }
 
 /**
@@ -3051,12 +3057,13 @@ export class WebRtcBridgeManager {
         const { status, outcome, rawCause } = verdict;
         const recordingUrl = this.recordingUrlFor(session, facts.recordingUrl, 'terminal');
         if (recordingUrl) session.recordingUrl = recordingUrl;
-        const { fault } = faultOf(session, verdict);
+        const { fault, trunkRefusal } = faultOf(session, verdict);
         // A full trunk is told whether or not the phone rang: its number rests either way.
-        const told = verdict.fault === 'busy' && !answered ? verdict.fault : fault;
+        const told = fault ?? trunkRefusal;
         if (told) this.noteCarrierFault(session, outcome, told);
         await this.endCall(callId, {
           ...(fault ? { fault } : {}),
+          ...(trunkRefusal ? { trunkRefusal } : {}),
           status,
           outcome,
           ...(status === 'failed' && !answered
@@ -3095,7 +3102,7 @@ export class WebRtcBridgeManager {
   }
 
   /** Tell the carrier's module of a fault learned after the dial ({@link CarrierLifecycle.noteFault}). */
-  private noteCarrierFault(session: WebRtcBridgeSession, outcome: string, fault: CarrierFault): void {
+  private noteCarrierFault(session: WebRtcBridgeSession, outcome: string, fault: CarrierFault | 'refused'): void {
     findCarrierModule(session.provider)?.lifecycle?.noteFault?.(outcome, fault, session.callerId);
   }
 
@@ -3865,7 +3872,8 @@ export class WebRtcBridgeManager {
         ? 'No answer or terminal callback by the ring deadline; the carrier says the call ended — settling it'
         : 'No answer or terminal callback by the ring deadline — ending the call and its carrier leg',
     );
-    if (ended?.fault) this.noteCarrierFault(session, ended.outcome, ended.fault);
+    const told = ended?.fault ?? ended?.trunkRefusal;
+    if (ended && told) this.noteCarrierFault(session, ended.outcome, told);
     await this.endCall(callId, ended
       ? { ...ended, hangupProvider: false }
       : { status: 'no_answer', outcome: 'ring_deadline_passed', hangupProvider: true });
@@ -4032,6 +4040,7 @@ export class WebRtcBridgeManager {
       answeredAt: session.answeredAt ?? undefined,
       talkTimeSeconds: talkTime,
       ...(opts.fault ? { fault: opts.fault } : {}),
+      ...(opts.trunkRefusal ? { trunkRefusal: opts.trunkRefusal } : {}),
     });
 
     // Notify the browser then tear down both legs.

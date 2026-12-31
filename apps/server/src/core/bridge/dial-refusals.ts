@@ -23,6 +23,7 @@ import {
   isCarrierAuthRejected,
   isCarrierRateLimited,
   isDialOutcomeUnknown,
+  isTrunkRateLimited,
   type CarrierDialNotSentAbout,
   type CarrierDialNotSentReason,
 } from '../../telephony/carrier-errors.js';
@@ -70,7 +71,8 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  * What a dial's rejection means to the callers of the bridge:
  *  - `station_unavailable`: the agent's socket was not open at dial time;
  *  - `capacity`: an admission refusal ({@link CAPACITY_REFUSAL_CODES}), with how long the carrier
- *    wants no dial for when it says so (`CarrierRateLimitedError.retryAfterMs`);
+ *    wants no dial for when it says so (`CarrierRateLimitedError.retryAfterMs`), and whether it was
+ *    the trunk's own answer (`about`);
  *  - `carrier_account`: the carrier account cannot dial, with the pause it writes
  *    ({@link CARRIER_ACCOUNT_PAUSES});
  *  - `not_sent`: the adapter would not send the dial, and why (`about`: `CarrierDialNotSentAbout`);
@@ -94,7 +96,7 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  */
 export type DialRefusal =
   | { kind: 'station_unavailable' }
-  | { kind: 'capacity'; retryAfterMs?: number }
+  | { kind: 'capacity'; retryAfterMs?: number; about?: 'trunk' }
   | { kind: 'carrier_account'; pause: CarrierAccountPauseReason }
   | { kind: 'not_sent'; reason: CarrierDialNotSentReason; about?: CarrierDialNotSentAbout }
   | { kind: 'carrier_api_refused' }
@@ -111,7 +113,11 @@ export function classifyDialRefusal(err: unknown): DialRefusal {
   if (err.code === 'destination_not_allowed' || err.code === 'outside_calling_ceiling') return { kind: 'dial_policy', code: err.code };
   if (CAPACITY_REFUSAL_CODES.has(err.code)) {
     const retryAfterMs = carrierRetryAfterMs(err);
-    return retryAfterMs === null ? { kind: 'capacity' } : { kind: 'capacity', retryAfterMs };
+    return {
+      kind: 'capacity',
+      ...(retryAfterMs === null ? {} : { retryAfterMs }),
+      ...(isTrunkRateLimited(err) ? { about: 'trunk' as const } : {}),
+    };
   }
   const pause = CARRIER_ACCOUNT_PAUSES.get(err.code);
   if (pause) return { kind: 'carrier_account', pause };

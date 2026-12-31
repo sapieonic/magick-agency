@@ -174,7 +174,7 @@ export class GossipAdapter implements TelephonyProvider {
       if (settled) {
         // A dead number is no fault to fix.
         const { status, outcome } = settled.settled;
-        if (status === 'failed' && !CONTACT_ENDINGS.has(outcome)) trackGossipDialRefusal(trunkFaultCause(outcome));
+        if (status === 'failed' && outcome !== 'invalid_number') trackGossipDialRefusal(trunkFaultCause(outcome));
         return settled;
       }
       throw dialError(err, holdMs);
@@ -265,8 +265,6 @@ function callIdOf(providerCallId: string): string {
   return providerCallId;
 }
 
-/** The `failed` endings that are the number's or the person's own ({@link classifyGossipEnding}). */
-const CONTACT_ENDINGS: ReadonlySet<string> = new Set(['invalid_number', 'number_refused']);
 
 /** A dial with nothing placed. Counted by cause (GS15), and with every carrier's refusals. */
 function notSent(
@@ -332,7 +330,8 @@ function dialError(err: unknown, holdMs: number | null): Error {
     case 'draining':
       trackGossipDialRefusal('busy');
       trackCarrierDialRefusal(GOSSIP_PROVIDER, 'rate_limited');
-      return new CarrierRateLimitedError(GOSSIP_PROVIDER, 'carrier', 0, holdMs ?? HOLD_DEFAULT_MS);
+      // `rate_limited` alone is the trunk's answer; the others are limits of the edge's own.
+      return new CarrierRateLimitedError(GOSSIP_PROVIDER, 'carrier', 0, holdMs ?? HOLD_DEFAULT_MS, code === 'rate_limited' ? 'trunk' : undefined);
     case 'trunk_down':
       return notSent('trunk_down', 'network', 'the trunk is down');
     case 'not_found':

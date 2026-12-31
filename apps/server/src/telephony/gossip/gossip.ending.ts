@@ -69,9 +69,9 @@ const TRUNK_FAULTS: ReadonlyMap<string, GossipDialRefusalCause> = new Map<string
   ['carrier_congestion', 'busy'],
 ]);
 
-/** The cause an unanswered `outcome` that is the trunk's fault is counted under. */
+/** The cause an unanswered `failed` end is counted under, by its outcome. */
 export function trunkFaultCause(outcome: string): GossipDialRefusalCause {
-  return TRUNK_FAULTS.get(outcome) ?? 'trunk_refused';
+  return outcome === 'internal_error' ? 'edge_error' : TRUNK_FAULTS.get(outcome) ?? 'trunk_refused';
 }
 
 /** A call the edge does not know: it restarted under it, and nothing else will be said of it. */
@@ -117,7 +117,9 @@ export function classifyGossipEnding(e: GossipEnding, answered: boolean): Carrie
     default: {
       const failed = out('failed', reason || 'telephony_error');
       const cause = TRUNK_FAULTS.get(reason);
-      return cause ? { ...failed, fault: cause === 'busy' ? 'busy' : 'trunk' } : failed;
+      if (dead) return failed;
+      if (!cause) return { ...failed, trunkRefusal: 'refused' };
+      return cause === 'busy' ? { ...failed, fault: 'busy', trunkRefusal: 'busy' } : { ...failed, fault: 'trunk', trunkRefusal: 'refused' };
     }
   }
 }

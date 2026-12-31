@@ -241,12 +241,25 @@ describe('whose fault an end was, as this call bears it out', () => {
   it('the trunk`s before it rang; the contact`s attempt once it did', async () => {
     await dial();
     await callback('hangup', FAULT);
-    expect(lastEnded()).toMatchObject({ status: 'failed', fault: 'busy' });
+    expect(lastEnded()).toMatchObject({ status: 'failed', fault: 'busy', trunkRefusal: 'busy' });
     await dial();
     await callback('ringing');
     await callback('hangup', FAULT);
-    expect(lastEnded()).toMatchObject({ status: 'failed' });
+    expect(lastEnded()).toMatchObject({ status: 'failed', trunkRefusal: 'busy' });
     expect(lastEnded()).not.toHaveProperty('fault');
+  });
+
+  it.each([['internal_error', 'internal_error'], [null, 'telephony_error']])('a failed end of reason %s is nobody`s fault, and the carrier is told of it', async (reason, outcome) => {
+    const noteFault = vi.spyOn(gossipCarrier.lifecycle!, 'noteFault');
+    try {
+      await dial();
+      await callback('hangup', { ...FAULT, reason });
+      expect(lastEnded()).toMatchObject({ status: 'failed', trunkRefusal: 'refused' });
+      expect(lastEnded()).not.toHaveProperty('fault');
+      expect(noteFault.mock.calls).toEqual([[outcome, 'refused', expect.any(String)]]);
+    } finally {
+      noteFault.mockRestore();
+    }
   });
 
   it('a call the edge does not know at the ring deadline is the edge`s, though it rang', async () => {

@@ -97,7 +97,15 @@ export interface CarrierTerminalOutcome {
    * outcome, or a carrier that does not say.
    */
   fault?: CarrierFault;
+  /**
+   * An unanswered call the trunk did not take, for a carrier that says (docs/gossip.md §5): it is
+   * full (`busy`), or it `refused` the call or gave no better reason. Said whether or not the phone
+   * rang, unlike {@link fault}, and never charged by: it is what the dialler counts toward a pause.
+   */
+  trunkRefusal?: TrunkRefusal;
 }
+
+export type TrunkRefusal = 'busy' | 'refused';
 
 /** `trunk`: it is broken, or refuses us. `busy`: it is full for now. `edge`: our own edge lost the call. */
 export type CarrierFault = 'trunk' | 'busy' | 'edge';
@@ -147,11 +155,12 @@ export interface CarrierLifecycle {
    */
   classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
   /**
-   * An unanswered call from `callerId` has ended by a {@link CarrierFault}, learned from a callback or
-   * a state read (the adapter sees to a dial's own answer). For the carrier's own metric, and to hold
-   * the caller ID of a full trunk. Must not throw.
+   * An unanswered call from `callerId` has ended by a {@link CarrierFault}, or was `refused`
+   * ({@link CarrierTerminalOutcome.trunkRefusal}), learned from a callback or a state read (the adapter
+   * sees to a dial's own answer). For the carrier's own metric, and to hold the caller ID of a full
+   * trunk. Must not throw.
    */
-  noteFault?(outcome: string, fault: CarrierFault, callerId: string): void;
+  noteFault?(outcome: string, fault: CarrierFault | 'refused', callerId: string): void;
   /**
    * A dial from `callerId` had no clear answer and nothing has named its call, so it is given up.
    * Must not throw.

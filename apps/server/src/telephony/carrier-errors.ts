@@ -267,6 +267,8 @@ export class CarrierRateLimitedError extends Error {
      * at least that long. Absent: back-pressure that clears by itself, tried again at once.
      */
     readonly retryAfterMs?: number,
+    /** `trunk`: the SIP provider's own answer, not a limit of our edge (docs/gossip.md §5). */
+    readonly about?: 'trunk',
   ) {
     super(source === 'local_gate'
       ? `${provider} dial not sent: the account's calls-per-second limit gave no slot within ${waitedMs} ms`
@@ -317,6 +319,11 @@ export function carrierRetryAfterMs(err: unknown): number | null {
   const limited = findInCauseChain(err, (link) => link['carrierRateLimited'] === true);
   const ms = limited?.['retryAfterMs'];
   return typeof ms === 'number' && ms > 0 ? ms : null;
+}
+
+/** Whether a {@link CarrierRateLimitedError} in `err`'s `cause` chain is the trunk's own answer. */
+export function isTrunkRateLimited(err: unknown): boolean {
+  return findInCauseChain(err, (link) => link['carrierRateLimited'] === true)?.['about'] === 'trunk';
 }
 
 /** Whether `err`, or an error in its `cause` chain, is a {@link CarrierRateLimitedError}. */

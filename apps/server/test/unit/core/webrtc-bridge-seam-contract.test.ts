@@ -112,6 +112,7 @@ interface CoreLifecycleEvent {
   answeredAt?: Date;
   talkTimeSeconds?: number;
   fault?: 'trunk' | 'busy' | 'edge';
+  trunkRefusal?: 'busy' | 'refused';
 }
 interface CoreInboundCallParams {
   callId: string;
