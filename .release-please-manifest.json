@@ -1,6 +1,6 @@
 {
   "apps/server": "0.51.1",
-  "apps/console": "0.50.0",
+  "apps/console": "0.50.1",
   "apps/super-admin": "0.15.1",
   "apps/report-renderer": "0.9.4",
   "apps/e2e": "0.7.1",
