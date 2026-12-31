@@ -215,8 +215,6 @@ export class GossipAdapter implements TelephonyProvider {
     const ending = readGossipEnding(call);
     return {
       status: ending.status || 'unknown',
-      ...(call.duration_s !== null ? { duration: call.duration_s } : {}),
-      ...(ending.reason !== '' ? { errorCode: ending.reason } : {}),
       ended: classifyGossipEnding(ending, ending.answered),
     };
   }

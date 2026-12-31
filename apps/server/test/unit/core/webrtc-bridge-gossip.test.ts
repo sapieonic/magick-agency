@@ -262,6 +262,20 @@ describe('whose fault an end was, as this call bears it out', () => {
     }
   });
 
+  it.each([['carrier_congestion', 'busy'], ['auth_rejected', 'trunk'], ['refused', 'refused']])(
+    'learnt only at the ring deadline (%s), the carrier is told: the count, and the number`s rest', async (reason, told) => {
+      const noteFault = vi.spyOn(gossipCarrier.lifecycle!, 'noteFault');
+      try {
+        await dial();
+        adapter.getCallStatus.mockResolvedValue({ status: 'failed', ended: classifyGossipEnding(readGossipEnding({ ...FAULT, reason }), false) });
+        await vi.advanceTimersByTimeAsync(80_000);
+        expect(ended()).toBe(true);
+        expect(noteFault.mock.calls).toEqual([[reason, told, '+918035550100']]);
+      } finally {
+        noteFault.mockRestore();
+      }
+    });
+
   it('a call the edge does not know at the ring deadline is the edge`s, though it rang', async () => {
     await dial();
     await callback('ringing');

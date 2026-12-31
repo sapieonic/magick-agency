@@ -28,7 +28,7 @@
 //    otherwise hold it, and its buffer, for its own 30 s close timeout).
 //
 // The carrier's socket has a soft limit and no hard cap: closing VoiceLink's media stream is
-// its hang-up, so a slow carrier loses stale audio, never the call.
+// its hang-up (GosSIP opens it again, with a gap), so a slow carrier loses stale audio, never the call.
 //
 // A supervisor's listener socket (docs/listening.md, LS8) has both, {@link LISTENER_LIMITS}: past
 // the soft limit a frame is dropped for that listener and counted; past the hard cap, or after

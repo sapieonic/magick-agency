@@ -159,10 +159,12 @@ describe('a campaign call', () => {
 
   it('the customer hangs up: the stream stops, the hangup callback ends the call, nothing is hung up twice', async () => {
     const { edgeCallId, callId, campaignId, media } = await live();
-    media.send({ event: 'stop', stream_id: media.streamId, call_id: edgeCallId, reason: 'hangup' });
+    media.send({ event: 'stop', sequence: 900, timestamp: 18_000, reason: 'remote_hangup' });
     media.ws!.close(1000);
+    expect(await terminal(callId)).toMatchObject({ status: 'completed', outcome: 'remote_hangup' });
     await rig.edge.end(edgeCallId, { status: 'completed', reason: null, ended_by: 'remote' });
-    expect(await terminal(callId)).toMatchObject({ status: 'completed' });
+    // The edge's own words come after the row was closed, and are kept.
+    await waitFor('the cause on the row', async () => (await getTestPool().query('SELECT carrier_hangup_cause AS cause FROM agency_calls WHERE id = $1', [callId])).rows[0].cause);
     await attemptEnded(campaignId);
     expect(rig.answers.every((a) => a.status === 200)).toBe(true);
   }, 60_000);
@@ -373,6 +375,20 @@ describe('callbacks are verified, then handled once', () => {
     expect(handled).toHaveBeenCalledTimes(1);
   }, 60_000);
 
+  it('the same event sent again while the first is still being handled is a 503: it is handled if that one fails', async () => {
+    const call = await ringing();
+    let fail!: (err: Error) => void;
+    const handled = vi.spyOn(rig.bridge, 'handleCarrierStatus').mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const eventId = newId('evt');
+    const first = rig.post(callback(call, 'ringing', { event_id: eventId }));
+    await waitFor('the first at the bridge', () => handled.mock.calls.length === 1);
+    expect(await rig.post(callback(call, 'ringing', { event_id: eventId }))).toBe(503);
+    fail(new Error('db down'));
+    expect(await first).toBe(503);
+    expect(await rig.post(callback(call, 'ringing', { event_id: eventId }))).toBe(200);
+    expect((await callRow(call.callId))!.status).toBe('ringing');
+  }, 60_000);
+
   it('a callback that could not be handled is a 503 and is handled when it is sent again', async () => {
     const call = await ringing();
     const handled = vi.spyOn(rig.bridge, 'handleCarrierStatus').mockRejectedValueOnce(new Error('db down'));
@@ -433,6 +449,17 @@ describe('the account`s own URL, /events', () => {
     await terminal(call.callId);
     // One for a call we never made is answered and dropped.
     expect(await rig.post(callback({ ...call, callId: '5b0a7f04-7a0d-4c0e-9f7e-000000000003' }, 'hangup', ended, { url }))).toBe(200);
+  }, 60_000);
+
+  it('a call`s other events there change nothing', async () => {
+    const call = await ringing();
+    const url = `${config.telephony.gossip.webhookBaseUrl}/events`;
+    const handled = vi.spyOn(rig.bridge, 'handleCarrierStatus');
+    expect(await rig.post(callback(call, 'ringing', {}, { url }))).toBe(200);
+    expect(await rig.post(callback(call, 'answer', { answered_at: new Date().toISOString(), ring_ms: 900, codec: 'pcma', timings: {} }, { url }))).toBe(200);
+    expect(handled).not.toHaveBeenCalled();
+    expect(handleCallback).not.toHaveBeenCalled();
+    expect(rig.bridge.getSession(call.callId)).toMatchObject({ answeredAt: null });
   }, 60_000);
 
   it('while the edge is not configured, both routes are 404', async () => {
