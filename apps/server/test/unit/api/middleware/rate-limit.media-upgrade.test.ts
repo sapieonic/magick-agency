@@ -4,7 +4,7 @@
  * and a limiter whose store is down answers every carrier 500 as it always has, except an upgrade
  * GosSIP signed, which goes on to the bridge's own checks.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import WebSocket from 'ws';
@@ -12,13 +12,20 @@ import type { AddressInfo } from 'node:net';
 import type Redis from 'ioredis';
 import { registerRateLimit } from '../../../../src/api/middleware/rate-limit.middleware.js';
 import { webrtcCallRoutes } from '../../../../src/api/routes/webrtc-call.routes.js';
+import { config } from '../../../../src/config/index.js';
 import type { WebRtcBridgeManager } from '../../../../src/core/webrtc-bridge-manager.js';
 
 const CALL = '11111111-1111-4111-8111-111111111111';
 const SIGNED = { 'x-gossip-signature': 'v1=00' };
 
 let app: FastifyInstance | null = null;
-afterEach(async () => { await app?.close(); app = null; });
+const saved = { ...config.telephony.gossip };
+beforeEach(() => { Object.assign(config.telephony.gossip, { baseUrl: 'http://edge.test', token: 't'.repeat(32) }); });
+afterEach(async () => {
+  Object.assign(config.telephony.gossip, saved);
+  await app?.close();
+  app = null;
+});
 
 /** What the limiter's Redis store calls: a counter per key, or an outage. */
 function fakeRedis(up: () => boolean): Redis {
@@ -77,5 +84,11 @@ describe('the media upgrade and the rate limiter', () => {
     expect(await upgrade('/pstn-stream?token=tok', SIGNED)).toBe(101);
     // Its URL has only the query form, so the path form makes no exception.
     expect(await upgrade('/pstn-stream/tok', SIGNED)).toBe(500);
+  });
+
+  it('makes no exception for its header on a server without GosSIP', async () => {
+    Object.assign(config.telephony.gossip, { baseUrl: '', token: '' });
+    const { upgrade } = await start({ up: () => false });
+    expect(await upgrade('/pstn-stream?token=tok', SIGNED)).toBe(500);
   });
 });
