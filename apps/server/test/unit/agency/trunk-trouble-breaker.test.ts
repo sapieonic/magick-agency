@@ -44,6 +44,14 @@ describe.each([['no Redis', null], ['Redis failing', failing]])('TrunkTroubleBre
     await fill();
   });
 
+  it('a retry rule`s wait, over a weekend too, does not end a row', async () => {
+    let now = 0;
+    const b = breaker(() => now);
+    expect(await noteAll(b, 'refused', people(7))).not.toContain(true);
+    now = 2.5 * 24 * 60 * 60 * 1000;
+    expect((await noteAll(b, 'refused', people(9))).indexOf(true)).toBe(7);
+  });
+
   it('forgets an old row', async () => {
     let now = 0;
     const b = breaker(() => now);
