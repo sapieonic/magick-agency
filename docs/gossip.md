@@ -3,13 +3,13 @@
 **Status: built, 2026-12-30, off until its account is set (GS1). Nothing here is live, and no real
 carrier call has been made through it.** GosSIP is our own SIP edge: a separate service that turns a SIP trunk into signed
 HTTP callbacks and a media WebSocket. Here it is one more carrier (`docs/carriers.md`), named
-`gossip`, for outbound calls by human agents. The super admin enters the trunks.
+`gossip`, for outbound calls by human agents, by power or predictive dialling. The super admin enters the trunks.
 
 It may be named as the dependency it is, with its SDK `@magick-comms/gossip-sdk` (B17, amended by Manas
 2026-12-31). Its repository, docs and paths are never cited; the guard
 `test/unit/branding/no-external-references.test.ts` holds that.
 
-Out of scope: inbound calls, predictive dialling, transfer, recordings (GS11), and tenants
+Out of scope: inbound calls, transfer, recordings (GS11), and tenants
 entering trunks themselves (each trunk also needs a firewall change by a person).
 
 ## 1. The account and its trunks
@@ -75,7 +75,8 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
 | Descriptor / module | Value | Why |
 |---|---|---|
 | `cancelsRinging` | true | A hang-up cancels a ringing call. |
-| `predictive` (new, optional) | false | **GS9.** PD3 reads predictive from `cancelsRinging`. This adds an explicit opt-out, set by this carrier alone: predictive on it is unproved and out of scope. A refusal says it is not available, never that the carrier cannot cancel. Every other carrier reads as before. |
+| `ringFirstBatchMax` (new, optional) | 10 | GS9, §7a. |
+| `asksBeforeSurplusCancel` (new, optional; module) | true | GS9, §7a. |
 | `machineDetection` | false | It has none. |
 | `inbound` | false | Out of scope. |
 | `recording` (new, optional) | false | GS11. |
@@ -269,6 +270,32 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 - The edge holds at most 2 s of unplayed audio. The relay sends live audio only, and clips are
   already paced in real time.
 
+## 7a. Predictive dialling
+
+**GS9. Predictive is offered on it from the first day** (Manas, 2026-12-31), by PD3's own rule: it can
+cancel a ringing call. Everything of [`predictive.md`](predictive.md) holds as on the other carriers: the
+flag, the brake, the pick at the answer, the clip for a customer nobody could take, and one call for each free
+agent when a condition is not met. It has no answering-machine detection, so that option is refused. What is its own:
+
+- **Small batches.** The edge answers a dial once the trunk has said something, up to 4 s later, and
+  makes a dial wait for the trunk's calls-per-second. So a ring-first tick places ten at most
+  (`ringFirstBatchMax`), one after another, and the next tick counts the free agents afresh. No limiter
+  of ours is needed.
+- **A trunk that fills up in the middle of a batch** ends the batch: the rest go back undialled, uncharged, their
+  agents free. Power dialling does the same.
+- **While every number rests** (§5) nothing is dialled, but the campaign is still planned: agents who leave have
+  their surplus ringing cancelled, the brake goes on, and answers find their agents.
+- **A surplus call is asked about before it is cancelled** (`asksBeforeSurplusCancel`). The edge knows of
+  an answer before its callback reaches us, so a person who has just picked up is kept, and an agent
+  takes them. The edge gets one second to say; if it cannot, the call is cancelled on what we know. What is left is
+  an answer in the moment between its word and our hang-up: that person is hung up on, uncharged
+  and due again, as on every carrier, and a warning is logged.
+- **Size the trunk for it.** Its channels must cover the calls ringing and the calls being talked on: agents ×
+  the most calls per agent (2 by default) is safe. With fewer, the trunk fills, its numbers rest, and the
+  campaign goes on more slowly; it is not paused for that.
+- **One process only (PD5).** With `MEDIA_WORKERS` above 0 a predictive campaign dials one call for each free
+  agent, on every carrier.
+
 ## 8. Packaging, configuration and proof
 
 - The SDK is the npm package `@magick-comms/gossip-sdk`, pinned to an exact version in `apps/server/package.json`.
@@ -287,10 +314,12 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
   edge restart, a callback secret that does not match. Not provable here: a real carrier, real networks, real voice quality.
   That run is `test/integration/telephony/gossip-real-edge.test.ts` (from `apps/server`, with
   `vitest.config.integration.ts`). It is skipped, and says so, unless `GOSSIP_EDGE_BIN` and `GOSSIP_SIMTRUNK_BIN` name
-  the two built programs; it starts and stops them itself.
+  the two built programs; it starts and stops them itself. `gossip-real-edge-predictive.test.ts` is the same for predictive:
+  the clip as real audio, a surplus ring cancelled at the trunk, a trunk that fills up, and ten agents working through sixty people.
 
 ## 9. For Manas
 
 1. **Recordings (GS11):** calls on it have none, so no transcript or summary. The next thing to
    build if these calls should be coached or analysed.
-2. PD3 gains an opt-out (GS9); no existing carrier changes.
+2. Predictive needs media workers off (PD5), here as on every carrier: one server process then carries all the audio.
+   Lifting that is a project of its own.

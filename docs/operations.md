@@ -1082,6 +1082,10 @@ GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until it
    see `agy-gossip-signatures-refused`. Do the same after a change to the secret, the public host or
    a proxy in front of it.
 
+**For a predictive campaign** give the trunk enough channels, here and at the provider: agents × the
+most calls per agent (2 by default). With fewer the campaign dials more slowly. And the server must run with
+`MEDIA_WORKERS=0`, as for predictive on any carrier ([`gossip.md`](gossip.md) §7a).
+
 **A changed server, port, transport, username or realm needs the password again**, so a stored password is never sent to a
 new place. Turning a trunk off stops new calls and takes it off the edge (it reads "Turning off" until the edge no longer has it); calls in progress go on. A
 trunk can be deleted once no number is on it.

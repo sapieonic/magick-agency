@@ -71,7 +71,7 @@ interface CarrierDescriptor {
   webhookBaseUrl(telephony: TelephonyConfig): string; // env only, never tenant data
   tenantAccountsReady?(telephony: TelephonyConfig): boolean;  // more env a tenant account needs (VoiceLink)
   serviceAccountReady?(telephony: TelephonyConfig): boolean;  // an OPTIONAL service account is configured (Twilio, TW3)
-  predictive?: false;                            // never predictive, whatever cancelsRinging says (GosSIP, GS9)
+  ringFirstBatchMax?: number;                    // the most dials one predictive tick places (GosSIP, GS9)
   recording?: false;                             // its calls cannot be recorded: never asked for, and the console says so (GosSIP, GS11)
   callerIdsFromInventoryOnly?: true;             // the inventory half of AN2 is always on (GosSIP, GS5)
   campaignsNeedReadyServiceAccount?: true;       // no campaign on it until its service account is set (GosSIP, GS1)
@@ -95,7 +95,7 @@ These derive from the descriptor plus the credential spec, never from a name:
   Twilio), otherwise `manual` (VoiceLink, CR6).
 - **Inbound** controls: shown only when `inbound` is true (CR11).
 - **Predictive dialling** (`carrierSupportsPredictive`, docs/predictive.md PD3): offered where
-  `cancelsRinging` is true and `predictive` is not `false` (Plivo, Twilio; PR2, PR3; GosSIP opts out, GS9); the answering-machine option
+  `cancelsRinging` is true (Plivo, Twilio, GosSIP; PR2, PR3, GS9); the answering-machine option
   (`carrierDetectsMachines`) where `machineDetection` is (Plivo, Twilio; not VoiceLink), on a power
   or a predictive campaign alike (PR27).
 
