@@ -34,7 +34,7 @@ import {
   GOSSIP_E2E_ENV, NUMBER, callRow, campaignRow, closeGossipDb, dials, hangups, initGossipDb, mediaOf, startGossipRig, waitFor,
   type GossipRig, type Station,
 } from './gossip-rig.js';
-import { RETRY, apology, attemptsOf, away, predictiveCampaign, predictiveFloor, quiet, release, seat, stateOf } from './gossip-predictive-rig.js';
+import { RETRY, apology, attemptsOf, away, predictiveCampaign, predictiveFloor, quiet, release, seat, stateOf, trunkOf } from './gossip-predictive-rig.js';
 
 let rig: GossipRig;
 let stations: Station[] = [];
@@ -116,11 +116,12 @@ describe('ringing ahead', () => {
   }, 60_000);
 
   it('a batch of the busiest floor goes out in tens', async () => {
-    await floor(8, 30);
+    await trunkOf(40);
     let most = 0;
     let inTick = 0;
     const { pacing } = getAgencyRuntime()!;
     pacing.registerTickObserver((o) => { if (o.mode === 'full' && o.plan) inTick = Math.max(inTick, o.plan.toDial); });
+    await floor(8, 30);
     await waitFor('sixteen ringing', () => { most = Math.max(most, callsDialled()); return most >= 16; }, 20_000);
     await quiet(1_000);
     expect(callsDialled()).toBe(16);
@@ -147,6 +148,17 @@ describe('more answers than agents', () => {
     await pacing.tickOnce(campaignId);
     await pacing.runPredictiveCadence();
     expect(pacing.predictive!.ratioNow(campaignId)).toBeLessThan(2);
+  }, 60_000);
+
+  it('the customer hangs up during the clip: the call is over, abandoned, and no agent is taken', async () => {
+    const campaignId = await floor(1, 4, { abandon_announcement_id: await apology(2_000) });
+    const [first, second] = [await ringing(0), await ringing(1)];
+    await pickUp(first);
+    await waitFor('the first connected', async () => (await attemptFor(campaignId, first)).reserved_agent_id);
+    const media = await pickUp(second);
+    await waitFor('the clip begun', () => media.heard().length >= 10);
+    await rig.edge.end(second.edgeCallId, { status: 'completed' });
+    expect(await settled(campaignId, second)).toMatchObject({ outcome: 'abandoned', reserved_agent_id: null, attempt_count: 1 });
   }, 60_000);
 
   it('the media drops during the clip and comes back: it is played again from the start', async () => {

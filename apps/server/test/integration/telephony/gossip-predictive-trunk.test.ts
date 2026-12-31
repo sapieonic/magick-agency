@@ -27,6 +27,7 @@ const { env } = vi.hoisted(() => {
 
 import type { Fault } from '@magick-comms/gossip-sdk/testing';
 import { newId } from '@magick-comms/gossip-sdk/testing';
+import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { SharedCallerIdHolds, setCallerIdHolds } from '../../../src/telephony/caller-id-hold.js';
 import { setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
@@ -35,7 +36,7 @@ import {
   GOSSIP_E2E_ENV, NUMBER, campaignRow, closeGossipDb, dials, hangups, initGossipDb, startGossipRig, waitFor, type GossipRig, type Station,
 } from './gossip-rig.js';
 import {
-  RETRY, attemptsOf, away, climbTo, predictiveCampaign, predictiveFloor, quiet, release, seat, setPredictiveFlag, stateOf,
+  RETRY, attemptsOf, away, climbTo, predictiveCampaign, predictiveFloor, quiet, release, seat, setPredictiveFlag, stateOf, trunkOf,
 } from './gossip-predictive-rig.js';
 
 let rig: GossipRig;
@@ -91,6 +92,34 @@ describe('the trunk', () => {
     expect((await campaignRow(campaignId)).status).toBe('running');
     await waitFor('the rest rings', () => callsDialled() >= 8, 20_000);
     expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 60_000);
+
+  it('a trunk with fewer lines than the agents could use: they are kept busy, and no dial is refused', async () => {
+    await trunkOf(3);
+    await floor(4, 9);
+    const first = await ringing(0);
+    await ringing(2);
+    await quiet(2_500);
+    expect(callsDialled()).toBe(3);
+    await rig.edge.end(first.edgeCallId, { status: 'busy' });
+    await waitFor('the line used again', () => callsDialled() === 4, 4_000);
+    await quiet(1_500);
+    expect(callsDialled()).toBe(4);
+  }, 60_000);
+
+  it('a soft-phone call has one of the lines', async () => {
+    await trunkOf(3);
+    const campaignId = await predictiveCampaign(9, { retry_policy: RETRY });
+    stations = await seat(rig, campaignId, 4);
+    await climbTo(campaignId, 2);
+    const { rowCount } = await getTestPool().query(
+      `INSERT INTO agency_manual_calls (tenant_id, account_id, session_id, agent_user_id, destination_e164, caller_id, state)
+       SELECT s.tenant_id, s.account_id, s.id, s.agent_user_id, '+919990001111', $1, 'bridged' FROM agency_agent_sessions s LIMIT 1`, [NUMBER]);
+    expect(rowCount).toBe(1);
+    await release(campaignId);
+    await ringing(1);
+    await quiet(2_500);
+    expect(callsDialled()).toBe(2);
   }, 60_000);
 
   it('at rest, with calls ringing: the surplus is cancelled all the same, and answers still have agents', async () => {

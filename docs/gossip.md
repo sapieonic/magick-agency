@@ -137,6 +137,10 @@ new attempt is a new call row, so it always has a new key.
   request may take between processes.
 - The bridge's abort signal is checked before sending and not passed on: the edge would finish the
   dial anyway and we would lose the id to hang it up with.
+- **A trunk's lines are counted before a dial.** Pacing plans no more calls than the trunk has free:
+  its channels less the calls live on it, every tenant's, soft-phone calls included (CR15's rule and ledger).
+  None free, and its numbers rest, with no dial spent to find out. A campaign with numbers on several
+  trunks leaves out the full ones and is not bounded further.
 - **A busy trunk's number rests.** The adapter holds the caller ID for as long as the edge says
   (`Retry-After`: at least 5 s, at most 10 minutes, 15 s when it does not say). Pacing leaves a held
   number out of its pool, in every process (`telephony/caller-id-hold.ts`, on Redis), and with none left claims nobody
@@ -207,8 +211,8 @@ new attempt is a new call row, so it always has a new key.
 - **GS15.** Refusals, trunk faults and every other failed end are counted by cause, a dead number's as `bad_number`,
   except one the edge itself lost, and so are failed trunk syncs; each has an alert
   (`trunk_refused` and `bad_number` do not: a carrier's answer to one call, and the contact's own number; a trunk that says either of everybody pauses the campaign).
-  A trunk with fewer channels than the campaign has agents shows as back-pressure (CR15 does not
-  pace to it); that is accepted.
+  Pacing counts a trunk's lines first (above), so `busy` means limits it cannot see: the provider's own,
+  the edge's, or calls another deployment places.
 
 The state read for the ring deadline is `GET /v1/calls/{id}`, classified by the same table.
 
@@ -279,7 +283,7 @@ agent when a condition is not met. It has no answering-machine detection, so tha
 
 - **Small batches.** The edge answers a dial once the trunk has said something, up to 4 s later, and
   makes a dial wait for the trunk's calls-per-second. So a ring-first tick places ten at most
-  (`ringFirstBatchMax`), one after another, for two seconds at most, and the next tick counts the free agents afresh. No limiter
+  (`ringFirstBatchMax`), one after another, for one second at most, and the next tick counts the free agents afresh. No limiter
   of ours is needed.
 - **A trunk that fills up in the middle of a batch** ends the batch: the rest go back undialled, uncharged, their
   agents free. Power dialling does the same.
@@ -294,6 +298,8 @@ agent when a condition is not met. It has no answering-machine detection, so tha
 - **Size the trunk for it.** Its channels must cover the calls ringing and the calls being talked on: agents ×
   the most calls per agent (2 by default) is safe. With fewer, the trunk fills, its numbers rest, and the
   campaign goes on more slowly; it is not paused for that.
+- **An edge that is killed** takes its ringing calls with it. Someone who picks up in that moment hears nothing, and
+  we are never told: the call ends uncharged, due again, and is not in the abandoned share.
 - **One process only (PD5).** With `MEDIA_WORKERS` above 0 a predictive campaign dials one call for each free
   agent, on every carrier.
 

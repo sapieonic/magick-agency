@@ -1,5 +1,5 @@
 import type Redis from 'ioredis';
-import { carrierHoldsBusyCallerIds, carrierRingFirstBatchMax } from '../telephony/carrier-catalog.js';
+import { carrierHoldsBusyCallerIds, carrierNumbersNeedTrunk, carrierRingFirstBatchMax } from '../telephony/carrier-catalog.js';
 import { getCallerIdHolds } from '../telephony/caller-id-hold.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
@@ -105,6 +105,7 @@ import { GenerationTtlCache, PACING_CACHE_TTL_MS } from './pacing/read-cache.js'
 import { PACING_SHARE_WAIT_MS, PACING_SPLIT_DEADLINE_MS, PacingRound, ShareRotation, accountKeyOf } from './pacing/round.js';
 import {
   carrierShareScopeKey,
+  trunkScopeKey,
   credentialScopeKey,
   repositoryScopeSource,
   scopeRoom,
@@ -445,7 +446,7 @@ export interface PacingEngineOptions {
 }
 
 /** How long a ring-first batch goes on, on a carrier that takes its dials slowly (`ringFirstBatchMax`, GS9). */
-const RING_FIRST_BATCH_MS = 2_000;
+const RING_FIRST_BATCH_MS = 1_000;
 
 /** One tick, as the engine saw it. For tests and the measurement harness only. */
 export type PacingTickObservation =
@@ -1820,8 +1821,12 @@ export class PacingEngine {
       // A predictive campaign is still planned: calls placed before go on ringing, and their
       // surplus is cancelled as agents fill up (GS9).
       let held = false;
+      let trunk: ScopeReading | null = null;
       if (dialPool.length > 0 && carrierHoldsBusyCallerIds(campaign.telephony_provider)) {
         dialPool = await getCallerIdHolds().withoutHeld(campaign.telephony_provider, dialPool);
+        if (dialPool.length > 0 && carrierNumbersNeedTrunk(campaign.telephony_provider)) {
+          ({ pool: dialPool, trunk } = await this.onTrunksWithRoom(dialPool, round));
+        }
         held = dialPool.length === 0;
         if (held && !(this.pooled && campaign.dialling_mode === 'predictive' && !this.drainOnly.has(campaignId))) {
           this.recordIdle(campaign.id, campaign.tenant_id, 'caller_ids_held');
@@ -1844,7 +1849,7 @@ export class PacingEngine {
         // of owners no longer staffed, to the pool. Started here, never awaited: the sweep
         // runs beside the dialing, and a move wakes the campaign for the next round.
         this.maybeStartOwnerSweeps(campaign);
-        const plan = await this.planTick(campaign, round, hold, held);
+        const plan = await this.planTick(campaign, round, hold, held, trunk);
         // Reported, or returned before it could (`no_agents`, `nothing_due`, `no_contacts`, `strategy_held`):
         // out of the split.
         round.withdraw(campaignId);
@@ -1876,6 +1881,10 @@ export class PacingEngine {
           // The strategy held back with agents free: its inputs move with time (its brake, its
           // forecasts) and nothing publishes that, so not quiescent. Nothing was claimed, so
           // completion is evaluated as on any idle tick.
+          willBeQuiescent = false;
+        } else if (trunk && plan.idle === 'no_slots') {
+          // Another campaign took the trunk's last lines this round; when one frees up, perhaps on
+          // another account, nothing wakes this one.
           willBeQuiescent = false;
         } else if (plan.shareHeld) {
           // `no_slots` only because the account's split (MC1) gave this round's slots to
@@ -1950,7 +1959,7 @@ export class PacingEngine {
   }
 
   /** `held`: every caller ID rests (docs/gossip.md §5), so the plan is what rings already, never a dial. */
-  private async planTick(campaign: AgencyCampaignRecord, round: PacingRound, hold: DialHold, held: boolean): Promise<TickPlan> {
+  private async planTick(campaign: AgencyCampaignRecord, round: PacingRound, hold: DialHold, held: boolean, trunk: ScopeReading | null): Promise<TickPlan> {
     // Availability is read from Redis, not the DB: presence is the heartbeat, and
     // a DB row saying `available` for an agent whose socket died would put a real
     // customer through to nobody.
@@ -2113,7 +2122,7 @@ export class PacingEngine {
     // one transaction, so a dial past either is refused at the bridge, an attempt row and a
     // popup per refusal. `pacing/dial-scopes.ts`. A scope that cannot be read leaves no room
     // (admission refuses a capped call it cannot check): 0 dials for this campaign this tick.
-    const scopes = await this.dialScopes(campaign, round);
+    const scopes = await this.dialScopes(campaign, round, trunk);
     if (scopes === null) {
       return { toDial: 0, candidates: [], accountLimit, occupied, idle: 'no_slots', scopeBound: { credentialId: null } };
     }
@@ -2731,6 +2740,7 @@ export class PacingEngine {
    *    `provider_breakdown` (PL14). No share (no row, or 0) is no room: admission answers
    *    `provider_unallocated`.
    *  - The carrier account's own cap, when the campaign dials on one that has a cap (CR13).
+   *  - The lines of the one SIP trunk its numbers are on ({@link onTrunksWithRoom}).
    *
    * Limits through the engine's invalidated caches (read through on a forced round); each
    * scope's live count once per round, however many campaigns of however many accounts dial
@@ -2739,12 +2749,13 @@ export class PacingEngine {
   private async dialScopes(
     campaign: AgencyCampaignRecord,
     round: PacingRound,
+    trunk: ScopeReading | null,
   ): Promise<{ rooms: ScopeRoom[]; keys: string[]; fullCredentialId: string | null } | null> {
     const { tenant_id: tenantId, account_id: accountId } = campaign;
     const accountKey = accountKeyOf(tenantId, accountId);
     const provider = (campaign.telephony_provider ?? AGENCY_CAMPAIGN_COLUMN_DEFAULTS.telephony_provider).toLowerCase();
     const credentialId = campaign.telephony_credential_id ?? null;
-    const readings: ScopeReading[] = [];
+    const readings: ScopeReading[] = trunk ? [trunk] : [];
     try {
       const shares = await round.scopeRead(`shares:${accountKey}`, () => this.carrierShareCache.getOrLoad(
         accountKey, () => this.scopeSource.carrierShares(tenantId, accountId), { fresh: round.fresh }));
@@ -2775,6 +2786,32 @@ export class PacingEngine {
     }));
     const full = readings.find((r) => r.kind === 'carrier_account' && scopeRoom(r, this.scopeGranted.get(r.key) ?? 0) === 0);
     return { rooms, keys: readings.map((r) => r.key), fullCredentialId: full && credentialId ? credentialId : null };
+  }
+
+  /**
+   * `pool` less the numbers whose SIP trunk has no line free (docs/gossip.md §5), and the trunk's
+   * reading when all that are left are on one: what its dials are then planned within. Over several
+   * trunks the numbers take turns, so no one trunk bounds the campaign; a trunk that fills up in
+   * the batch refuses the dial, and its numbers rest.
+   */
+  private async onTrunksWithRoom(
+    pool: readonly string[],
+    round: PacingRound,
+  ): Promise<{ pool: readonly string[]; trunk: ScopeReading | null }> {
+    const { trunkLines, trunkLive } = this.scopeSource;
+    if (!trunkLines || !trunkLive) return { pool, trunk: null };
+    const lines = await trunkLines(pool);
+    const readings = await Promise.all(lines.map(({ trunkId, limit }) => {
+      const key = trunkScopeKey(trunkId);
+      return round.scopeRead(`live:${key}`, () => this.readScope(key, 'trunk', limit, () => trunkLive(trunkId)));
+    }));
+    const full = new Set<string>();
+    const free: ScopeReading[] = [];
+    readings.forEach((reading, i) => {
+      if (scopeRoom(reading, this.scopeGranted.get(reading.key) ?? 0) > 0) free.push(reading);
+      else for (const id of lines[i]!.callerIds) full.add(id);
+    });
+    return { pool: pool.filter((id) => !full.has(id)), trunk: free.length === 1 ? free[0]! : null };
   }
 
   /**

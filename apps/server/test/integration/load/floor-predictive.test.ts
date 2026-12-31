@@ -120,7 +120,7 @@ async function numbersOnTrunk(world: World, label: string): Promise<void> {
   const c = world.campaign(label);
   const trunk = randomUUID();
   await db().query(`INSERT INTO telephony_providers (name, display_name, status) VALUES ('gossip', 'GosSIP', 'active') ON CONFLICT (name) DO NOTHING`);
-  await db().query(`INSERT INTO gossip_trunks (id, label, enabled, config, created_by, updated_by) VALUES ($1, 'Floor', true, '{}', $1, $1)`, [trunk]);
+  await db().query(`INSERT INTO gossip_trunks (id, label, enabled, config, created_by, updated_by) VALUES ($1, 'Floor', true, '{"max_channels": 28}', $1, $1)`, [trunk]);
   await db().query(
     `WITH n AS (
        INSERT INTO phone_numbers (phone_number, provider_id, status, gossip_trunk_id)

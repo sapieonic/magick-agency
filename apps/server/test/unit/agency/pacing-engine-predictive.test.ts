@@ -75,6 +75,7 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn
 import { PacingEngine, PREDICTIVE_FLAG_TTL_MS, type PacingEngineOptions, type PacingTickObservation } from '../../../src/agency/pacing-engine.js';
 import { InProcessPacingInvalidationBus } from '../../../src/agency/pacing/invalidation-bus.js';
 import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialability.js';
+import { UNBOUNDED_SCOPES } from '../../helpers/pacing-scopes.js';
 import { setCallerIdHolds, type CallerIdHolds } from '../../../src/telephony/caller-id-hold.js';
 import { BRAKE_ADJUST_MS, BRAKE_CHECK_MS, SURPLUS_CANCEL_HOLD_MS } from '../../../src/agency/pacing/predictive-pacing-state.js';
 import type { PooledCandidates, PooledCandidateSource, PooledDialer } from '../../../src/agency/predictive/pooled-dialing.js';
@@ -923,9 +924,9 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
     expect(r.pooled.dialPooled).toHaveBeenCalled();
   });
 
-  it('a slow trunk: a batch stops after two seconds, and the next tick looks at the agents again', async () => {
+  it('a slow trunk: a batch stops after a second, and the next tick looks at the agents again', async () => {
     const r = rig([{ row: GOSSIP, agents: 6 }]);
-    r.pooled.dialPooled.mockImplementation(async () => { r.clock.t += 800; return undefined; });
+    r.pooled.dialPooled.mockImplementation(async () => { r.clock.t += 400; return undefined; });
     await r.e.tickOnce('camp-p');
     expect(r.pooled.dialPooled).toHaveBeenCalledTimes(3);
     expect(repos.contact.unclaimMany.mock.calls.flatMap(([ids]) => ids)).toHaveLength(3);
@@ -934,6 +935,36 @@ describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
     await r.e.tickOnce('camp-p');
     // Another carrier's batch goes on to its end, as before.
     expect(r.pooled.dialPooled).toHaveBeenCalledTimes(6);
+  });
+
+  describe('counts the lines of the trunk', () => {
+    const lines = (limit: number, live: number, trunks = 1) => ({
+      ...UNBOUNDED_SCOPES,
+      trunkLines: async () => Array.from({ length: trunks }, (_, i) => ({ trunkId: `t${i}`, limit, callerIds: trunks === 1 ? [...ROTATION] : [ROTATION[i]!] })),
+      trunkLive: async (id: string) => (id === 't0' ? live : 0),
+    });
+
+    it('plans no more than are free', async () => {
+      const r = rig([{ row: GOSSIP, agents: 6 }], { scopes: lines(8, 5) });
+      await r.e.tickOnce('camp-p');
+      expect(r.pooled.dialPooled).toHaveBeenCalledTimes(3);
+    });
+
+    it('none free: its numbers rest, nothing is dialled, and it looks again', async () => {
+      const r = rig([{ row: GOSSIP, agents: 6 }], { scopes: lines(8, 8) });
+      await r.e.tickOnce('camp-p');
+      expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+      expect(repos.contact.claimDialable).not.toHaveBeenCalled();
+      expect(r.lastPlan('camp-p')).toMatchObject({ idle: 'caller_ids_held' });
+    });
+
+    it('one of two trunks full: the numbers on the other are used', async () => {
+      const r = rig([{ row: GOSSIP, agents: 6 }], { scopes: lines(8, 8, 2) });
+      await r.e.tickOnce('camp-p');
+      const used = repos.attempt.createPooled.mock.calls.map(([p]) => p.callerId);
+      expect(used.length).toBe(6);
+      expect(new Set(used)).toEqual(new Set([ROTATION[1]]));
+    });
   });
 
   it('the brake does not climb while every number rests', async () => {

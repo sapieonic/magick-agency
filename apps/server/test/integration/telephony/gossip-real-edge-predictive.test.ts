@@ -39,7 +39,7 @@ const RINGS_8S = '+919990000003';
 
 const present = realEdgePresent('gossip-real-edge-predictive');
 
-interface TrunkCall { to: string; state: string; canceled: boolean; ended: boolean; ended_by?: string; rtp: { packets_recv: number } }
+interface TrunkCall { to: string; state: string; canceled: boolean; ended: boolean; ended_by?: string; rtp: { packets_recv: number; last_audio?: string } }
 
 const CHANNELS = 40;
 const real = new RealEdge({
@@ -93,16 +93,22 @@ describe.skipIf(!present)('predictive dialling on the real edge', () => {
   it('one agent, two people pick up: one is connected, the other is sent the clip and hung up on', async () => {
     await start({ max_channels: 20, cps: 10 });
     const campaignId = await floor(1, answering(2));
+    // Who was sent sound: the edge sends silence (one byte, over and over) whenever we send nothing.
+    const heard = new Set<string>();
+    const listen = setInterval(() => {
+      void ours().then((l) => { for (const c of l) if (new Set(c.rtp.last_audio?.match(/../g)).size > 1) heard.add(c.to.replace('+', '')); }, () => undefined);
+    }, 50);
     const rows = await waitFor('one connected, one told sorry', async () => {
       const list = await attemptsOf(campaignId);
       return list.some((a) => a.state === 'bridged') && list.some((a) => a.outcome === 'abandoned') ? list : null;
-    }, 30_000, tail);
+    }, 30_000, tail).finally(() => clearInterval(listen));
     const [bridged, sorry] = [rows.find((a) => a.state === 'bridged')!, rows.find((a) => a.outcome === 'abandoned')!];
     expect(bridged.reserved_agent_id).toBe(stations[0]!.sessionId);
     expect(sorry).toMatchObject({ answered: true, reserved_agent_id: null, attempt_count: 1 });
     const atTrunk = (phone: string) => ours().then((l) => l.find((c) => c.to.replace('+', '') === phone.replace('+', ''))!);
     // Hung up by us, after at least the clip's 400 ms of audio (20 ms packets).
     await waitFor('the line down', async () => (await atTrunk(sorry.phone)).ended_by === 'peer', 10_000, tail);
+    expect([...heard]).toEqual([sorry.phone.replace('+', '')]);
     expect((await atTrunk(sorry.phone)).rtp.packets_recv).toBeGreaterThanOrEqual(18);
     expect(await atTrunk(bridged.phone)).toMatchObject({ state: 'answered', ended: false });
     await hangUp(bridged);
@@ -121,17 +127,15 @@ describe.skipIf(!present)('predictive dialling on the real edge', () => {
     expect((await ours()).filter((c) => c.canceled)).toHaveLength(1);
   }, 90_000);
 
-  it('a trunk of three lines and four agents: it fills, rests and goes on; nobody is charged and nothing is paused', async () => {
+  it('a trunk of three lines and four agents: three are called at once, no dial is refused, and a free line is used at once', async () => {
     await start({ max_channels: 3, cps: 10 });
     const campaignId = await floor(4, answering(9));
     await waitFor('three connected', async () => (await attemptsOf(campaignId)).filter((a) => a.state === 'bridged').length === 3, 30_000, tail);
     await quiet(2_000);
     expect((await ours()).filter((c) => !c.ended)).toHaveLength(3);
-    const refused = (await attemptsOf(campaignId)).filter((a) => a.outcome && !a.answered);
-    expect(refused.length).toBeGreaterThan(0);
-    expect(refused.every((a) => a.attempt_count === 0)).toBe(true);
+    expect(await attemptsOf(campaignId)).toHaveLength(3);
     for (const a of (await attemptsOf(campaignId)).filter((x) => x.state === 'bridged')) await hangUp(a);
-    await waitFor('more connected', async () => (await attemptsOf(campaignId)).filter((a) => a.answered).length > 3, 60_000, tail);
+    await waitFor('more connected', async () => (await attemptsOf(campaignId)).filter((a) => a.answered).length > 3, 5_000, tail);
     expect((await campaignRow(campaignId)).status).toBe('running');
   }, 150_000);
 

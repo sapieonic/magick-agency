@@ -1,4 +1,5 @@
 import { getPool } from '../connection.js';
+import { digitsMatchSql, digitsSql } from './phone-digits.js';
 import { withTransaction } from '../utils/transaction.js';
 import type { PhoneNumberRecord } from '../models/phone-number.model.js';
 import type {
@@ -74,6 +75,33 @@ export class GossipTrunkRepository {
         ? { ciphertext: r.password_ciphertext, wrappedDek: r.password_wrapped_dek, kekId: r.password_kek_id }
         : null,
     }));
+  }
+
+  /** The trunks `callerIds` are on, each with how many calls it takes at once and which of them it has. */
+  async linesOf(callerIds: readonly string[]): Promise<Array<{ trunkId: string; limit: number; callerIds: string[] }>> {
+    const { rows } = await getPool().query<{ id: string; max_channels: number; caller_ids: string[] }>(
+      `SELECT t.id, (t.config->>'max_channels')::int AS max_channels, array_agg(DISTINCT given) AS caller_ids
+         FROM unnest($1::text[]) AS given
+         JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'given')} AND pn.status = 'active'
+         JOIN gossip_trunks t ON t.id = pn.gossip_trunk_id
+        WHERE t.config->>'max_channels' IS NOT NULL
+        GROUP BY t.id ORDER BY t.id`,
+      [callerIds],
+    );
+    return rows.map((row) => ({ trunkId: row.id, limit: row.max_channels, callerIds: row.caller_ids }));
+  }
+
+  /** The calls live on a trunk now, every tenant's: campaign dials and soft-phone calls, by the number each goes out on. */
+  async liveCalls(trunkId: string): Promise<number> {
+    const live = (table: string): string =>
+      `(SELECT count(*) FROM ${table} c WHERE c.state <> 'ended' AND ${digitsSql('c.caller_id')} IN (SELECT digits FROM numbers))`;
+    const { rows } = await getPool().query<{ n: number }>(
+      `WITH numbers AS (SELECT ${digitsSql('phone_number')} AS digits FROM phone_numbers
+                         WHERE gossip_trunk_id = $1::uuid AND status <> 'deleted')
+       SELECT (${live('agency_call_attempts')} + ${live('agency_manual_calls')})::int AS n`,
+      [trunkId],
+    );
+    return rows[0]!.n;
   }
 
   /** The master key ids trunk passwords are sealed under, for the boot keyring check. */

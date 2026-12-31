@@ -140,3 +140,8 @@ export function predictiveFloor(current: () => GossipRig) {
   const answered = (campaignId: string): Promise<number> => attemptsOf(campaignId).then((a) => a.filter((x) => x.answered).length);
   return { answered, attemptFor, callsDialled, floor, pickUp, ringing, settled };
 }
+
+/** How many calls the trunk takes at once. */
+export async function trunkOf(lines: number): Promise<void> {
+  await getTestPool().query(`UPDATE gossip_trunks SET config = jsonb_set(config, '{max_channels}', to_jsonb($1::int))`, [lines]);
+}
