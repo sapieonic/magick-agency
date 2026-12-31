@@ -169,7 +169,7 @@ Twilio (docs/twilio.md, TW-A to TW-E) adds keys inside existing top-level keys a
   client factory, settings, error reading and operator copy, read by the inbound operator service,
   its wiring (`telephony/credentials/index.ts`) and the inbound monitor, so none of them imports a
   carrier. Inside the voice area; not a seam.
-- The IPC request `carrier.gossip_callback` and event `gossip.request_sync` (`cluster/ipc-protocol.ts`;
+- The IPC request `carrier.gossip_callback` and the events `gossip.request_sync` (worker to main) and `gossip.edge_restarted` (main to workers) (`cluster/ipc-protocol.ts`;
   docs/scaling.md §3.2).
 - The IPC message `carrier.twilio_callback` (`cluster/ipc-protocol.ts`): Twilio's answer, status
   and recording callbacks forwarded by the primary to the media worker their URL's `w` names, the
@@ -199,7 +199,7 @@ GosSIP's trunks (docs/gossip.md §2, §3) add:
   sync when the settings are there, refuses to boot without Redis, and stops it on shutdown.
 - `telephony/gossip/gossip-sync-seam.ts` (`setGossipSync`, `getGossipSync`): a slot inside the voice
   area, filled by `startGossipSync`, through which the edge's callbacks and a dial that finds its
-  trunk missing reach the sync. Null in a media worker and while the carrier is off. Not a seam of §3.
+  trunk missing reach the sync. In a media worker it forwards to the main process over IPC (`installIpcGossipSync`); null in the main process while the carrier is off. Not a seam of §3.
 
 `api/routes/proxy-agency-integrations.routes.ts` (the account's MagickVoice link, docs/integrations.md
 §2) is the same kind: `GET`, `POST` and `DELETE /proxy/agency/integrations/magickvoice` and `POST

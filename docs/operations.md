@@ -1735,7 +1735,7 @@ by default: none followed). Whether `api.twilio.com` redirects a recording, and 
 
 ## Moving the credential key to KMS
 
-SEC128 (`docs/security.md` §7). Tenant carrier credentials, MagickVoice keys and super-admins'
+SEC128 (`docs/security.md` §7). Tenant carrier credentials, SIP trunk passwords (docs/gossip.md GS6), MagickVoice keys and super-admins'
 two-step sign-in secrets (SEC42, SEC53) are sealed under a master key. By default it is the env keyring (`TELEPHONY_CREDENTIAL_KEYS`), which sits in
 `docker/.env` beside `DATABASE_URL`: one file opens both. With a KMS key, the master key never
 leaves AWS, and each use is in CloudTrail. The move keeps every secret readable throughout:

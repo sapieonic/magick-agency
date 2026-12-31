@@ -16,7 +16,7 @@ entering trunks themselves (each trunk also needs a firewall change by a person)
 
 | # | Ruling |
 |---|---|
-| GS1 | **One account mode: the service's own.** `accounts: { service: true, tenant: false }`; a call's credential is always null (CR1). The "account" is this deployment's own GosSIP consumer: its base URL, token, callback secrets and public URL, from env. A consumer id is never shared between deployments or products. The account is optional in the sense of TW3: any part unset and `serviceAccountReady` is false, so nothing is offered, started or dialled, and no campaign may be put on it (`campaignsNeedReadyServiceAccount`, this carrier alone). That is the off switch, and the default. |
+| GS1 | **One account mode: the service's own.** `accounts: { service: true, tenant: false }`; a call's credential is always null (CR1). The "account" is this deployment's own GosSIP consumer: its base URL, token, callback secrets and public URL, from env. A consumer id is never shared between deployments or products. The account is optional in the sense of TW3: with none of it set `serviceAccountReady` is false (a part of it is refused at boot, §8), so nothing is offered, started or dialled, and no campaign may be put on it (`campaignsNeedReadyServiceAccount`, this carrier alone). That is the off switch, and the default. |
 | GS2 | **A trunk is not an account; it is a property of a number.** Trunks are rows of `gossip_trunks`; `phone_numbers.gossip_trunk_id` says which trunk a number goes out on. A campaign or a soft phone call picks a caller ID as today, and the caller ID decides the trunk. A number is given its trunk when a super admin adds it, and can be moved to another trunk later; calls already up stay on the old one. |
 | GS3 | **Shared or reserved.** `gossip_trunks.tenant_id` null is a shared trunk; set, it is reserved for that tenant and never changes. A reserved trunk's numbers may be assigned to its tenant only, and a number assigned to anyone else cannot be moved onto it: both refused in the repository, under a lock, for every caller. |
 | GS4 | **The trunk is chosen again at the dial, from the database.** The adapter looks up, by our call id, the call's tenant and caller ID, an active `gossip` number, its assignment to that tenant, and an enabled trunk that is shared or that tenant's (numbers matched by digits, sent as `+` E.164). No row: `CarrierDialNotSentError('configuration')`, nothing sent. So a stale cache or a wrong assignment cannot put one tenant's call on another's trunk. |
@@ -78,6 +78,10 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
 | `inbound` | false | Out of scope. |
 | `recording` (new, optional) | false | GS11. |
 | `campaignsNeedReadyServiceAccount` (new, optional) | true | GS1. |
+| `callerIdsFromInventoryOnly` (new, optional) | true | GS5. |
+| `holdsBusyCallerIds`, `unknownDialSpendsAttempt`, `trunkFaultsPauseCampaign` (new, optional) | true | §5. |
+| `namedMeansPlaced` (new, optional; module) | true | §5, "No clear answer". |
+| `recordingsArePublic` | false | GS11: there are none. |
 | `answeredHangup` | `rest` | `DELETE` of the call. |
 | `mediaUrlInDialRequest`, `streamTokenIn` | true, `query` | |
 | `wireFormat` | `alaw8` | A-law 8 kHz both ways; an A-law station leg passes through. |
@@ -92,6 +96,8 @@ silence and we cannot say why.
      Absent: `media.payload`, as today.
   3. `media.reconnectWindowMs`: see GS14.
   4. `mediaUpgrade`: see GS13.
+  5. `lifecycle.noteFault` and `noteUnknownDial`: the metric and the caller-ID hold (§5).
+  6. `namedMeansPlaced`: a call already named by a callback or its stream was placed (§5).
 - **GS11. No recordings in this build.** The edge can write a call's recording to a bucket, but
   that is a second bucket which playback, retention and erasure (docs/security.md §6) would each have to
   cover. Until that is decided, a call on this carrier is not recorded whatever the campaign asks.
@@ -176,7 +182,8 @@ new attempt is a new call row, so it always has a new key.
   deadline's check does the same for a lost event. One that somebody had answered, but no agent was on
   yet, is an abandoned call: charged, and due again by the campaign's `abandoned` rule (5 minutes by default).
 - A hang-up is tried three times in under two seconds, plus the time each request takes. "Not found" counts as done.
-- **GS15.** Refusals, trunk faults and every other failed end but a dead number's are counted by cause, and so are failed trunk syncs; each has an alert
+- **GS15.** Refusals, trunk faults and every other failed end are counted by cause, except a dead number's
+  and one the edge itself lost, and so are failed trunk syncs; each has an alert
   (`trunk_refused` and `bad_number` do not: a carrier's answer to one call, and the contact's own number).
   A trunk with fewer channels than the campaign has agents shows as back-pressure (CR15 does not
   pace to it); that is accepted.

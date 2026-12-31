@@ -74,6 +74,10 @@ interface CarrierDescriptor {
   predictive?: false;                            // never predictive, whatever cancelsRinging says (GosSIP, GS9)
   recording?: false;                             // its calls cannot be recorded: never asked for, and the console says so (GosSIP, GS11)
   callerIdsFromInventoryOnly?: true;             // the inventory half of AN2 is always on (GosSIP, GS5)
+  campaignsNeedReadyServiceAccount?: true;       // no campaign on it until its service account is set (GosSIP, GS1)
+  holdsBusyCallerIds?: true;                     // pacing leaves out a number whose trunk is full (GosSIP, gossip.md §5)
+  unknownDialSpendsAttempt?: true;               // a dial with no clear answer is charged (GosSIP, gossip.md §5)
+  trunkFaultsPauseCampaign?: true;               // a trunk that takes no calls pauses the campaign (GosSIP, gossip.md §5)
 }
 ```
 
@@ -91,7 +95,7 @@ These derive from the descriptor plus the credential spec, never from a name:
   Twilio), otherwise `manual` (VoiceLink, CR6).
 - **Inbound** controls: shown only when `inbound` is true (CR11).
 - **Predictive dialling** (`carrierSupportsPredictive`, docs/predictive.md PD3): offered where
-  `cancelsRinging` is true (Plivo, Twilio; PR2, PR3); the answering-machine option
+  `cancelsRinging` is true and `predictive` is not `false` (Plivo, Twilio; PR2, PR3; GosSIP opts out, GS9); the answering-machine option
   (`carrierDetectsMachines`) where `machineDetection` is (Plivo, Twilio; not VoiceLink), on a power
   or a predictive campaign alike (PR27).
 
