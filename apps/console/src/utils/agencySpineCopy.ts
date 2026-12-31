@@ -115,7 +115,7 @@ export const AUTO_DISPOSITION_HINT =
  * is true: nothing is claimed off a list that has not been read.
  */
 export function recordingDisabledNote(campaign: AgencyCampaign | null, carrierRecords = true): string | null {
-  if (campaign && campaign.record_calls !== false && !carrierRecords) {
+  if (campaign && !carrierRecords) {
     return 'Calls on this campaign’s carrier are not recorded, so the calls it places now keep no '
       + 'audio. Calls from before it moved to this carrier may still have a recording.';
   }

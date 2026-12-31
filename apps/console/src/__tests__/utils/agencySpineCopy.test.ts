@@ -127,8 +127,8 @@ describe('recordingDisabledNote', () => {
     const note = recordingDisabledNote(campaign({ record_calls: true }), false)!;
     expect(note).toMatch(/^Calls on this campaign’s carrier are not recorded/);
     expect(note).toMatch(/may still have a recording/);
-    // The campaign's own setting is the thing to change where it is off.
-    expect(recordingDisabledNote(campaign({ record_calls: false }), false)).toBe(recordingDisabledNote(campaign({ record_calls: false })));
+    // Not the campaign's own setting, even where it is off: turning it on would record nothing.
+    expect(recordingDisabledNote(campaign({ record_calls: false }), false)).toBe(note);
     expect(recordingDisabledNote(null, false)).toBeNull();
   });
 
