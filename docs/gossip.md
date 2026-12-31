@@ -5,8 +5,8 @@ carrier call has been made through it.** GosSIP is our own SIP edge: a separate 
 HTTP callbacks and a media WebSocket. Here it is one more carrier (`docs/carriers.md`), named
 `gossip`, for outbound calls by human agents. The super admin enters the trunks.
 
-Naming it and its SDK package awaits a ruling of Manas's (proposed in §9). Until then the package
-is named only where the code needs it, never in the docs; the guard
+It may be named as the dependency it is, with its SDK `@magick-comms/gossip-sdk` (B17, amended by Manas
+2026-12-31). Its repository, docs and paths are never cited; the guard
 `test/unit/branding/no-external-references.test.ts` holds that.
 
 Out of scope: inbound calls, predictive dialling, transfer, recordings (GS11), and tenants
@@ -271,7 +271,7 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 
 ## 8. Packaging, configuration and proof
 
-- The SDK is an npm package, pinned to an exact version.
+- The SDK is the npm package `@magick-comms/gossip-sdk`, pinned to an exact version in `apps/server/package.json`.
 - Env (`docs/operations.md`): `GOSSIP_BASE_URL`, `GOSSIP_CONSUMER`, `GOSSIP_TOKEN`,
   `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL`. All or none: a part of them is refused at boot.
   A `GOSSIP_BASE_URL` that is plain `http` to a host that does not look private is a warning at boot: our token
@@ -291,8 +291,6 @@ reconnect reach the worker that holds the call (docs/scaling.md §2.5). No new r
 
 ## 9. For Manas
 
-1. **Ruling to add to B17:** GosSIP may be named as the dependency it is, with its SDK
-   package; its repository, docs and paths are never cited.
-2. **Recordings (GS11):** calls on it have none, so no transcript or summary. The next thing to
+1. **Recordings (GS11):** calls on it have none, so no transcript or summary. The next thing to
    build if these calls should be coached or analysed.
-3. PD3 gains an opt-out (GS9); no existing carrier changes.
+2. PD3 gains an opt-out (GS9); no existing carrier changes.

@@ -199,7 +199,7 @@ has not been judged.
 | A real trunk | **Not done** | Needs a deployed edge, a trunk with its firewall change, and a small trial |
 
 Not built: inbound calls, predictive dialling, transfer, recordings (so no transcript or summary).
-Waiting for Manas: gossip.md §9.
+B17 amended by Manas (2026-12-31): GosSIP and its SDK may be named as a dependency. Waiting for Manas: gossip.md §9.
 
 ### Tidy-up 2026-10-16/17
 

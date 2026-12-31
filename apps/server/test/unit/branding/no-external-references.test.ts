@@ -17,21 +17,22 @@ import { gitIgnoredFilter } from '../../../../../tooling/git-ignored.mjs';
  * outside the repository. This scans every text file in the tree (comments included)
  * for the names and references that would break that.
  *
- * One exception, B17 as amended 2026-11-28 (Manas): MagickVoice is an integration and a
+ * Two exceptions. B17 as amended 2026-11-28 (Manas): MagickVoice is an integration and a
  * dependency, so it may be named as one, with its SDK package and its public v1 API host. The
  * product-name pattern masks exactly those forms first (`tooling/brand-allowance.mjs`, the one statement all three guards import); every
  * other spelling, host or link of that name, and every other pattern below, is refused as before.
+ * And as amended 2026-12-31: GosSIP, with its SDK package ({@link GOSSIP_SDK_FILES}); never its repository or docs.
  */
 
 /** What a pattern looks at: the line itself, or the line with the allowed forms masked. */
 const AS_WRITTEN = (line: string): string => line;
 
 /**
- * The GosSIP SDK (docs/gossip.md §8, §9): the carrier's dependency, so the server's code, its
- * manifest and the lockfile must name it. PROVISIONAL until Manas rules on naming it (B17): so
- * only there, only this package (and its `/testing`), and nowhere in the docs.
+ * The GosSIP SDK (docs/gossip.md §8): the carrier's dependency, so the server's code, its manifest,
+ * the lockfile and the docs may name it (B17, amended 2026-12-31): this package and its `/testing`
+ * alone, and nowhere in the UIs or the shared packages, which have no use for it.
  */
-const GOSSIP_SDK_FILES = /^(?:pnpm-lock\.yaml|apps\/server\/package\.json|apps\/server\/(?:src|test|scripts)\/.+)$/;
+const GOSSIP_SDK_FILES = /^(?:pnpm-lock\.yaml|apps\/server\/package\.json|apps\/server\/(?:src|test|scripts)\/.+|(?:docs|apps\/server)\/[\w-]+\.md|[\w-]+\.md)$/;
 const GOSSIP_SDK_FORMS = /@magick-comms\/gossip-sdk(?:\/testing)?(?![\w/-])/g;
 const maskGossipSdk = (line: string, file: string): string =>
   (GOSSIP_SDK_FILES.test(file.split(sep).join('/')) ? line.replace(GOSSIP_SDK_FORMS, '') : line);
@@ -41,6 +42,7 @@ const FORBIDDEN: Array<[label: string, pattern: RegExp, seen?: (line: string, fi
   ['the previous product name', /magick[\s_-]?voice|magic[\s_-]?voice/i, maskAllowedIntegrationNames],
   // MV171: the integration's SDK (and its `/testing`), and nothing else of its publisher's scope.
   ['another package of the SDK\'s scope', /magick-comms(?!\/sdk(?:\/testing)?(?![\w/-]))/i, maskGossipSdk],
+  ['the SIP edge\'s repository or docs', /\bsapieonic\/gossip\b|\bconsumer-guide\.md\b|\bsdk\/node\//i],
   ['a pinned source commit', /\b(4850d1d9|a1f0756a|ee5beb44)\b/],
   ['a porting ledger reference', /PORTING\.md|PORT NOTE|\bported from\b/i],
   ['an external design doc', /docs\/reference\/|docs\/history\/|\bservice-map\.md\b|(?<![\w/-])agency\.md\b/],
@@ -69,6 +71,10 @@ const SELF_TEST: Record<string, { hits: string[]; misses: string[] }> = {
     hits: ['Magick Voice', 'magic_voice', 'magic-voice', 'MagicVoice', 'see docs.magickvoice.com'],
     // The last two: allowed by the 2026-11-28 amendment (the integration, its SDK).
     misses: ['Magick Agency', 'voice engine', 'Connect MagickVoice', '@magick-comms/sdk'],
+  },
+  'the SIP edge\'s repository or docs': {
+    hits: ['github.com/sapieonic/GosSIP', 'see consumer-guide.md', 'sdk/node/README.md'],
+    misses: ['GosSIP', 'docs/gossip.md §5', '@magick-comms/gossip-sdk', 'sapieonic/magick-agency'],
   },
   'another package of the SDK\'s scope': {
     hits: ['@magick-comms/internal', '@magick-comms/sdk-internal', '@magick-comms/sdk/dist/index.js', 'the magick-comms org'],
@@ -282,11 +288,11 @@ describe('the repository is self-contained', () => {
       .toEqual(['the previous product name', 'another package of the SDK\'s scope']);
   });
 
-  it('lets the GosSIP SDK through only in the server\'s code, its manifest and the lockfile (self-test)', () => {
+  it('lets the GosSIP SDK through only in the server\'s code, its manifest, the lockfile and the docs (self-test)', () => {
     const [, scope, seen] = FORBIDDEN.find(([label]) => label === 'another package of the SDK\'s scope')!;
     const refused = (line: string, file: string) => scope.test(seen!(line, file));
     const PKG = '@magick-comms/gossip-sdk';
-    for (const file of ['apps/server/src/telephony/gossip/x.ts', 'apps/server/test/unit/x.test.ts', 'apps/server/package.json', 'pnpm-lock.yaml']) {
+    for (const file of ['apps/server/src/telephony/gossip/x.ts', 'apps/server/test/unit/x.test.ts', 'apps/server/package.json', 'pnpm-lock.yaml', 'docs/gossip.md', 'CLAUDE.md', 'apps/server/CLAUDE.md']) {
       for (const line of [`from '${PKG}'`, `from '${PKG}/testing'`, `"${PKG}": "0.1.0"`]) {
         expect(refused(line, file), `${file}: ${line}`).toBe(false);
       }
@@ -294,7 +300,7 @@ describe('the repository is self-contained', () => {
         expect(refused(line, file), `${file}: ${line}`).toBe(true);
       }
     }
-    for (const file of ['docs/gossip.md', 'apps/console/src/x.ts', 'packages/contracts/src/x.ts', 'package.json', 'apps/server/CLAUDE.md']) {
+    for (const file of ['apps/console/src/x.ts', 'apps/super-admin/src/x.tsx', 'packages/contracts/src/x.ts', 'package.json']) {
       expect(refused(`from '${PKG}'`, file), file).toBe(true);
     }
   });

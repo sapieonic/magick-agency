@@ -6,10 +6,11 @@ you work in that directory, so do not copy area detail up here.
 
 Magick Agency: an outbound power dialer for human agents, as one self-contained application.
 Start with `docs/README.md` (status, doc map, reading order). Docs and comments describe this repo
-only; never cite another system, repo or external design doc. One exception (B17, amended
-2026-11-28): MagickVoice may be named as the integration and dependency it is, with its SDK
-`@magickvoice/sdk` and its public v1 API (`docs/integrations.md`); never cite its repositories,
-their docs or their paths.
+only; never cite another system, repo or external design doc. Two exceptions (B17, amended
+2026-11-28 and 2026-12-31): MagickVoice may be named as the integration and dependency it is, with its SDK
+`@magickvoice/sdk` and its public v1 API (`docs/integrations.md`), and GosSIP as
+the dependency it is, with its SDK `@magick-comms/gossip-sdk` (`docs/gossip.md`); never cite their
+repositories, their docs or their paths.
 
 | Doc | Read it when |
 |---|---|
