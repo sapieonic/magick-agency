@@ -15,7 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * has logged in with it.
  */
 
-const { EDGE_BIN, TRUNK_BIN, PORTS, DIR } = vi.hoisted(() => {
+const PORTS = vi.hoisted(() => {
   // Not the ports of `gossip-real-edge.test.ts`: files run beside each other.
   const PORTS = { control: 28180, ops: 29190, sip: 25160, trunkSip: 25170, registrar: 25180, nobody: 25190, hook: 28199, tls: 28543, app: 28121 };
   Object.assign(process.env, {
@@ -34,18 +34,12 @@ const { EDGE_BIN, TRUNK_BIN, PORTS, DIR } = vi.hoisted(() => {
     RATE_LIMIT_WEBHOOK_MAX: '1000000',
     LOG_LEVEL: 'error',
   });
-  return { EDGE_BIN: process.env['GOSSIP_EDGE_BIN'] ?? '', TRUNK_BIN: process.env['GOSSIP_SIMTRUNK_BIN'] ?? '', PORTS, DIR: { path: '' } };
+  return PORTS;
 });
 
 import bcrypt from 'bcryptjs';
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import dgram from 'node:dgram';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import net from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import tls from 'node:tls';
 import { GossipClient } from '@magick-comms/gossip-sdk';
 import type { GossipTrunk, GossipTrunkSettings, GossipTrunksResponse } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import { config } from '../../../src/config/index.js';
@@ -56,9 +50,9 @@ import { superAdminSessionToken } from '../../helpers/super-admin-sign-in.js';
 import { trackSuperAdminAuditWrites } from '../../helpers/drain-super-admin-audit.js';
 import { digestSettings, ipSettings } from '../../helpers/gossip-trunks.js';
 import { closeGossipDb, initGossipDb, seedGossipTenant, startServer, waitFor, type GossipRig } from './gossip-rig.js';
+import { RealEdge, realEdgePresent } from './gossip-real-edge-rig.js';
 
-const present = [EDGE_BIN, TRUNK_BIN].every((bin) => bin !== '' && existsSync(bin));
-if (!present) console.warn('gossip-real-edge-trunks: skipped, GOSSIP_EDGE_BIN and GOSSIP_SIMTRUNK_BIN must both name a binary');
+const present = realEdgePresent('gossip-real-edge-trunks');
 
 const PASSWORD = 'pa55-word-one';
 const PASSWORD_2 = 'pa55-word-two';
@@ -109,10 +103,6 @@ class Registrar {
   }
 }
 
-let edge: ChildProcess;
-let trunk: ChildProcess;
-let front: tls.Server;
-const fronted = new Set<net.Socket>();
 /** Each callback that reached the server through the front, and the status it was answered. */
 let callbacks: Array<{ path: string; event: string }> = [];
 let answers: number[] = [];
@@ -121,48 +111,24 @@ let token = '';
 let registrar: Registrar | null = null;
 /** Every answer of our routes in the case: none may hold a password. */
 let said: string[] = [];
-const logs: string[] = [];
 const audits = trackSuperAdminAuditWrites();
 const pool = () => getTestPool();
 
-function run(name: string, bin: string, args: string[], env: Record<string, string>): ChildProcess {
-  const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  process.once('exit', () => { child.kill('SIGKILL'); });
-  for (const stream of [child.stdout, child.stderr]) stream!.on('data', (d: Buffer) => { logs.push(`${name}: ${d.toString()}`); });
-  return child;
-}
-async function stop(child: ChildProcess | undefined): Promise<void> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const gone = new Promise((r) => child.once('exit', r));
-  child.kill('SIGKILL');
-  await gone;
-}
-const answersOk = (url: string) => async (): Promise<boolean> => fetch(url).then((r) => r.ok, () => false);
-const tail = (): string => logs.slice(-20).join('');
-
-async function startEdge(over: Record<string, string> = {}): Promise<void> {
-  const consumer = 'GOSSIP_CONSUMER_AGENCY_TEST_';
-  const publicHost = `127.0.0.1:${PORTS.tls}`;
-  edge = run('edge', EDGE_BIN, [], {
-    GOSSIP_EXTERNAL_IP: '127.0.0.1', GOSSIP_BIND_IP: '127.0.0.1',
-    GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP: 'true', GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS: 'true', GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS: 'true',
-    GOSSIP_SIP_UDP_PORT: String(PORTS.sip), GOSSIP_SIP_TCP_PORT: String(PORTS.sip), GOSSIP_RTP_PORTS: '31100-31199',
-    GOSSIP_CONTROL_ADDR: `127.0.0.1:${PORTS.control}`, GOSSIP_OPS_ADDR: `127.0.0.1:${PORTS.ops}`,
-    GOSSIP_ADMIN_TOKEN: 'gossip-e2e-admin-token-0123456789abcdef', GOSSIP_GLOBAL_CHANNELS: '10',
-    GOSSIP_SPOOL_DIR: join(DIR.path, 'spool'), GOSSIP_CONSUMER_CA_FILE: join(DIR.path, 'cert.pem'), GOSSIP_CONSUMERS: 'agency-test',
-    [`${consumer}TOKENS`]: config.telephony.gossip.token,
-    [`${consumer}CALLBACK_SECRETS`]: config.telephony.gossip.callbackSecrets.join(','),
-    [`${consumer}CALLBACK_URL`]: `${config.telephony.gossip.webhookBaseUrl}/events`,
-    [`${consumer}ALLOWED_URL_PREFIXES`]: `https://${publicHost}/,wss://${publicHost}/`,
-    [`${consumer}RESERVED_CHANNELS`]: '0', [`${consumer}MAX_CHANNELS`]: '5', [`${consumer}CPS`]: '10',
-    AWS_EC2_METADATA_DISABLED: 'true',
-    ...over,
-  });
-  await waitFor('the edge ready', async () => {
-    if (edge.exitCode !== null) throw new Error(`the edge exited: ${tail()}`);
-    return answersOk(`http://127.0.0.1:${PORTS.ops}/readyz`)();
-  }, 20_000, tail);
-}
+const real = new RealEdge({
+  ports: PORTS, rtpPorts: '31100-31199',
+  allowedPrefixes: (host) => `https://${host}/,wss://${host}/`,
+  onSocket: (socket, back) => {
+    socket.on('data', (d) => {
+      const text = d.toString('latin1');
+      const path = /^POST (\S+) HTTP/.exec(text)?.[1];
+      const event = /"event":\s*"([^"]+)"/.exec(text)?.[1];
+      if (path) callbacks.push({ path, event: event ?? '' });
+      else if (event && callbacks.length > 0) callbacks.at(-1)!.event = event;
+    });
+    back.on('data', (d) => { const status = /^HTTP\/1\.1 (\d{3})/.exec(d.toString('latin1'))?.[1]; if (status) answers.push(Number(status)); });
+  },
+});
+const { tail } = real;
 
 /** The test's own view of the edge. */
 const atEdge = new GossipClient({ baseUrl: config.telephony.gossip.baseUrl, token: config.telephony.gossip.token });
@@ -232,29 +198,7 @@ const startedEvents = () => callbacks.filter((c) => c.event === 'edge-started').
 describe.skipIf(!present)('trunks on the real edge', () => {
   beforeAll(async () => {
     initGossipDb();
-    DIR.path = mkdtempSync(join(tmpdir(), 'gossip-real-edge-trunks-'));
-    mkdirSync(join(DIR.path, 'spool'), { mode: 0o700 });
-    const [key, cert] = [join(DIR.path, 'key.pem'), join(DIR.path, 'cert.pem')];
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
-      '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'pipe' });
-    front = tls.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (socket) => {
-      const back = net.connect(PORTS.app, '127.0.0.1');
-      socket.on('data', (d) => {
-        const text = d.toString('latin1');
-        const path = /^POST (\S+) HTTP/.exec(text)?.[1];
-        const event = /"event":\s*"([^"]+)"/.exec(text)?.[1];
-        if (path) callbacks.push({ path, event: event ?? '' });
-        else if (event && callbacks.length > 0) callbacks.at(-1)!.event = event;
-      });
-      back.on('data', (d) => { const status = /^HTTP\/1\.1 (\d{3})/.exec(d.toString('latin1'))?.[1]; if (status) answers.push(Number(status)); });
-      socket.pipe(back).pipe(socket);
-      fronted.add(back);
-      back.once('close', () => { fronted.delete(back); });
-      for (const [a, b] of [[socket, back], [back, socket]] as const) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); }
-    });
-    await new Promise<void>((resolve) => { front.listen(PORTS.tls, '127.0.0.1', resolve); });
-    trunk = run('trunk', TRUNK_BIN, ['-ip', '127.0.0.2', '-port', String(PORTS.trunkSip), '-hook', `127.0.0.1:${PORTS.hook}`, '-target', `127.0.0.1:${PORTS.sip}`], {});
-    await waitFor('the trunk ready', answersOk(`http://127.0.0.1:${PORTS.hook}/calls`), 10_000, tail);
+    await real.open();
   }, 60_000);
 
   const boot = async (): Promise<void> => {
@@ -263,10 +207,7 @@ describe.skipIf(!present)('trunks on the real edge', () => {
     await pool().query(`INSERT INTO super_admins (email, password_hash, name, status) VALUES ($1, $2, 'Root', 'active')`, [email, await bcrypt.hash('RootPassword123!', 4)]);
     token = await superAdminSessionToken(server.app, email, 'RootPassword123!');
   };
-  const halt = async (): Promise<void> => {
-    const timer = setInterval(() => { for (const s of fronted) s.destroy(); }, 1_000);
-    try { await server?.stop(); } finally { clearInterval(timer); }
-  };
+  const halt = (): Promise<void> => real.stopServer(server);
 
   beforeEach(async () => {
     await seedGossipTenant();
@@ -274,14 +215,14 @@ describe.skipIf(!present)('trunks on the real edge', () => {
     [callbacks, answers, said] = [[], [], []];
     registrar = new Registrar('agency');
     await registrar.listen();
-    await startEdge();
+    await real.startEdge();
     await boot();
     // The first edge's own message, so that a later one is a restart's.
     await waitFor('the first edge-started taken', () => startedEvents() >= 1 && answers.at(-1) === 200, 20_000, tail);
   }, 60_000);
   afterEach(async () => {
     try { await halt(); } finally {
-      await stop(edge);
+      await real.stopEdge();
       await registrar?.close();
       setGossipClientForTests(null);
       await audits.drain();
@@ -290,9 +231,7 @@ describe.skipIf(!present)('trunks on the real edge', () => {
   }, 60_000);
   afterAll(async () => {
     audits.restore();
-    await stop(trunk);
-    front?.close();
-    if (DIR.path) rmSync(DIR.path, { recursive: true, force: true });
+    await real.close();
     await closeGossipDb();
   }, 60_000);
 
@@ -378,8 +317,8 @@ describe.skipIf(!present)('trunks on the real edge', () => {
   }, 60_000);
 
   it('one trunk more than the edge allows us is refused; with another one gone it goes', async () => {
-    await stop(edge);
-    await startEdge({ GOSSIP_CONSUMER_AGENCY_TEST_MAX_TRUNKS: '1' });
+    await real.stopEdge();
+    await real.startEdge({ GOSSIP_CONSUMER_AGENCY_TEST_MAX_TRUNKS: '1' });
     const first = await create('First', onTrunk());
     await soon(async () => { expect(await edgeIds()).toEqual([first.id]); });
     const second = await create('Second', onTrunk());
@@ -399,9 +338,9 @@ describe.skipIf(!present)('trunks on the real edge', () => {
     await soon(async () => { expect((await list()).edge).toMatchObject({ sync: 'synced', problem: null }); });
     const [events, answered, logins, bootId] = [startedEvents(), answers.length, registrar!.logins.length, (await atEdge.health()).boot_id];
 
-    await stop(edge);
+    await real.stopEdge();
     const spawned = performance.now();
-    await startEdge();
+    await real.startEdge();
     const ready = performance.now();
     await soon(async () => { expect(await edgeEqualsDatabase()).toBe(5); });
     const back = performance.now();
@@ -427,14 +366,14 @@ describe.skipIf(!present)('trunks on the real edge', () => {
       // The real network; it only says when the 25th trunk is about to go, and the edge dies then.
       fetch: async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
         const put = init?.method === 'PUT';
-        if (put && ++puts === 25) edge.kill('SIGKILL');
+        if (put && ++puts === 25) real.edge?.kill('SIGKILL');
         const res = await fetch(input, init);
         if (put && res.ok) accepted++;
         return res;
       },
     }), gossip);
     await boot();
-    await waitFor('the edge gone', () => edge.signalCode === 'SIGKILL', 10_000, tail);
+    await waitFor('the edge gone', () => real.edge?.signalCode === 'SIGKILL', 10_000, tail);
     const cutAt = accepted;
     expect(cutAt).toBeGreaterThan(0);
     expect(cutAt).toBeLessThan(40);
@@ -449,7 +388,7 @@ describe.skipIf(!present)('trunks on the real edge', () => {
     await soon(async () => { expect((await list()).edge).toMatchObject({ reachable: false, sync: 'failing', problem: 'unreachable' }); });
     expect(await statusOf(added.id)).toMatchObject({ sync: 'pending', state: null });
 
-    await startEdge();
+    await real.startEdge();
     const ready = performance.now();
     await soon(async () => { expect(await edgeEqualsDatabase()).toBe(39); });
     console.info(`gossip-real-edge-trunks: ${cutAt} of 40 were in at the kill; 39 back ${Math.round(performance.now() - ready)} ms after ready`);
@@ -482,7 +421,7 @@ describe.skipIf(!present)('trunks on the real edge', () => {
       expect(of(login.id)).toMatchObject({ sync: 'synced', registration: 'failed' });
     });
 
-    await stop(edge);
+    await real.stopEdge();
     const asked = performance.now();
     const page = await list();
     expect(performance.now() - asked).toBeLessThan(3_000);
@@ -516,8 +455,8 @@ describe.skipIf(!present)('trunks on the real edge', () => {
     await soon(async () => { expect(await edgeIds()).toEqual([locked.id]); });
 
     // An edge that starts empty is not given it, until its password is entered again.
-    await stop(edge);
-    await startEdge();
+    await real.stopEdge();
+    await real.startEdge();
     const third = await create('Third', onTrunk());
     await soon(async () => { expect(await edgeIds()).toEqual([third.id]); });
     expect(await statusOf(locked.id)).toMatchObject({ sync: 'password_unreadable', state: null });

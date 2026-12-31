@@ -12,7 +12,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
  * What each called number does is the simulated trunk's own numbering plan.
  */
 
-const { EDGE_BIN, TRUNK_BIN, PORTS, DIR } = vi.hoisted(() => {
+const PORTS = vi.hoisted(() => {
   const PORTS = { control: 28080, ops: 29090, sip: 25060, trunkSip: 25070, hook: 28099, tls: 28443, app: 28021 };
   Object.assign(process.env, {
     FF_AGENCY_DIALER: 'true',
@@ -28,15 +28,9 @@ const { EDGE_BIN, TRUNK_BIN, PORTS, DIR } = vi.hoisted(() => {
     RATE_LIMIT_CARRIER_MEDIA_MAX: '1000000',
     LOG_LEVEL: 'warn',
   });
-  return { EDGE_BIN: process.env['GOSSIP_EDGE_BIN'] ?? '', TRUNK_BIN: process.env['GOSSIP_SIMTRUNK_BIN'] ?? '', PORTS, DIR: { path: '' } };
+  return PORTS;
 });
 
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import net from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import tls from 'node:tls';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { config } from '../../../src/config/index.js';
 import { gossipClient } from '../../../src/telephony/gossip/gossip-edge.js';
@@ -46,6 +40,7 @@ import {
   NUMBER, TRUNK, attemptOf, callRow, closeGossipDb, gossipCampaign, initGossipDb, joinAgent, seedGossip, startServer, waitFor,
   type GossipRig, type Station,
 } from './gossip-rig.js';
+import { RealEdge, realEdgePresent } from './gossip-real-edge-rig.js';
 
 /** The simulated trunk's numbers. */
 const ECHO = '+919990000001';
@@ -55,36 +50,18 @@ const RINGS_ON = '+919990000006';
 const FAR_END_HANGS_UP = '+919990000007';
 const NOT_A_NUMBER = '+919990000015';
 
-const present = [EDGE_BIN, TRUNK_BIN].every((bin) => bin !== '' && existsSync(bin));
-if (!present) console.warn('gossip-real-edge: skipped, GOSSIP_EDGE_BIN and GOSSIP_SIMTRUNK_BIN must both name a binary');
+const present = realEdgePresent('gossip-real-edge');
 
 interface TrunkCall { id: string; to: string; from: string; state: string; canceled: boolean; ended: boolean; ended_by?: string; rtp: { packets_recv: number } }
 
-let edge: ChildProcess;
-let trunk: ChildProcess;
-let front: tls.Server;
-/** What the front has open: closed before the server stops, which waits for a kept-alive one. */
-const fronted = new Set<net.Socket>();
+const real = new RealEdge({
+  ports: PORTS, rtpPorts: '31000-31099',
+  allowedPrefixes: (host) => `https://${host}/api/v1/webhooks/gossip/,wss://${host}/api/v1/webrtc-call/`,
+  env: { GOSSIP_STREAM_RECONNECT_WINDOW: `${config.telephony.gossip.reconnectWindowMs}ms` },
+});
+const { tail } = real;
 let server: Pick<GossipRig, 'app' | 'origin' | 'bridge' | 'stop'>;
 let station: Station | null = null;
-const logs: string[] = [];
-
-/** Start one of the two programs with only the env given, its output kept for a failure. */
-function run(name: string, bin: string, args: string[], env: Record<string, string>): ChildProcess {
-  const child = spawn(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  // A hook that times out must not leave it holding its ports.
-  process.once('exit', () => { child.kill('SIGKILL'); });
-  for (const stream of [child.stdout, child.stderr]) stream!.on('data', (d: Buffer) => { logs.push(`${name}: ${d.toString()}`); });
-  return child;
-}
-async function stop(child: ChildProcess | undefined): Promise<void> {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  const gone = new Promise((r) => child.once('exit', r));
-  child.kill('SIGKILL');
-  await gone;
-}
-const answers = (url: string) => async (): Promise<boolean> => fetch(url).then((r) => r.ok, () => false);
-const tail = (): string => logs.slice(-20).join('');
 
 /** The calls the trunk saw to `to`, newest last. */
 async function atTrunk(to: string): Promise<TrunkCall | undefined> {
@@ -92,48 +69,10 @@ async function atTrunk(to: string): Promise<TrunkCall | undefined> {
   return (Array.isArray(body) ? body : body.calls).filter((c) => c.to.replace('+', '') === to.replace('+', '')).at(-1);
 }
 
-async function startEdge(): Promise<void> {
-  const consumer = 'GOSSIP_CONSUMER_AGENCY_TEST_';
-  const publicHost = `127.0.0.1:${PORTS.tls}`;
-  edge = run('edge', EDGE_BIN, [], {
-    GOSSIP_EXTERNAL_IP: '127.0.0.1', GOSSIP_BIND_IP: '127.0.0.1',
-    GOSSIP_ALLOW_PRIVATE_EXTERNAL_IP: 'true', GOSSIP_ALLOW_PRIVATE_TRUNK_HOSTS: 'true', GOSSIP_ALLOW_LOOPBACK_CONSUMER_HOSTS: 'true',
-    GOSSIP_SIP_UDP_PORT: String(PORTS.sip), GOSSIP_SIP_TCP_PORT: String(PORTS.sip), GOSSIP_RTP_PORTS: '31000-31099',
-    GOSSIP_CONTROL_ADDR: `127.0.0.1:${PORTS.control}`, GOSSIP_OPS_ADDR: `127.0.0.1:${PORTS.ops}`,
-    GOSSIP_ADMIN_TOKEN: 'gossip-e2e-admin-token-0123456789abcdef', GOSSIP_GLOBAL_CHANNELS: '10',
-    GOSSIP_STREAM_RECONNECT_WINDOW: `${config.telephony.gossip.reconnectWindowMs}ms`,
-    GOSSIP_SPOOL_DIR: join(DIR.path, 'spool'), GOSSIP_CONSUMER_CA_FILE: join(DIR.path, 'cert.pem'), GOSSIP_CONSUMERS: 'agency-test',
-    [`${consumer}TOKENS`]: config.telephony.gossip.token,
-    [`${consumer}CALLBACK_SECRETS`]: config.telephony.gossip.callbackSecrets.join(','),
-    [`${consumer}CALLBACK_URL`]: `${config.telephony.gossip.webhookBaseUrl}/events`,
-    [`${consumer}ALLOWED_URL_PREFIXES`]: `https://${publicHost}/api/v1/webhooks/gossip/,wss://${publicHost}/api/v1/webrtc-call/`,
-    [`${consumer}RESERVED_CHANNELS`]: '0', [`${consumer}MAX_CHANNELS`]: '5', [`${consumer}CPS`]: '10',
-    AWS_EC2_METADATA_DISABLED: 'true',
-  });
-  await waitFor('the edge ready', async () => {
-    if (edge.exitCode !== null) throw new Error(`the edge exited: ${tail()}`);
-    return answers(`http://127.0.0.1:${PORTS.ops}/readyz`)();
-  }, 20_000, tail);
-}
-
 describe.skipIf(!present)('calls on the real edge', () => {
   beforeAll(async () => {
     initGossipDb();
-    DIR.path = mkdtempSync(join(tmpdir(), 'gossip-real-edge-'));
-    mkdirSync(join(DIR.path, 'spool'), { mode: 0o700 });
-    const [key, cert] = [join(DIR.path, 'key.pem'), join(DIR.path, 'cert.pem')];
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
-      '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'pipe' });
-    front = tls.createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (socket) => {
-      const back = net.connect(PORTS.app, '127.0.0.1');
-      socket.pipe(back).pipe(socket);
-      fronted.add(back);
-      back.once('close', () => { fronted.delete(back); });
-      for (const [a, b] of [[socket, back], [back, socket]] as const) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); }
-    });
-    await new Promise<void>((resolve) => { front.listen(PORTS.tls, '127.0.0.1', resolve); });
-    trunk = run('trunk', TRUNK_BIN, ['-ip', '127.0.0.2', '-port', String(PORTS.trunkSip), '-hook', `127.0.0.1:${PORTS.hook}`, '-target', `127.0.0.1:${PORTS.sip}`], {});
-    await waitFor('the trunk ready', answers(`http://127.0.0.1:${PORTS.hook}/calls`), 10_000, tail);
+    await real.open();
   }, 60_000);
   beforeEach(async () => {
     await seedGossip();
@@ -141,22 +80,17 @@ describe.skipIf(!present)('calls on the real edge', () => {
       host: '127.0.0.2', port: PORTS.trunkSip, transport: 'udp', auth: { mode: 'ip' }, number_format: 'e164_plus',
       caller_id_header: 'from', max_channels: 5, cps: 10,
     })]);
-    await startEdge();
+    await real.startEdge();
     server = await startServer({ port: PORTS.app });
     await trunkPushed();
   }, 60_000);
   afterEach(async () => {
     await station?.close();
     station = null;
-    // The edge's last callback may still be on its way: an answer sent once the server is closing
-    // leaves its connection open for the whole keep-alive time.
-    const timer = setInterval(() => { for (const s of fronted) s.destroy(); }, 1_000);
-    try { await server?.stop(); } finally { clearInterval(timer); await stop(edge); }
+    try { await real.stopServer(server); } finally { await real.stopEdge(); }
   }, 60_000);
   afterAll(async () => {
-    await stop(trunk);
-    front?.close();
-    if (DIR.path) rmSync(DIR.path, { recursive: true, force: true });
+    await real.close();
     await closeGossipDb();
   }, 60_000);
 
@@ -269,14 +203,14 @@ describe.skipIf(!present)('calls on the real edge', () => {
 
   it('the edge is killed in the middle: the call ends here once the wait is over, the agent is free, and the next one goes out once it is back', async () => {
     const { callId } = await live();
-    await stop(edge);
+    await real.stopEdge();
     const row = await ended(callId, 40_000);
     expect(row).toMatchObject({ status: 'completed' });
     await waitFor('the agent free', async () => (await getAgencyRuntime()!.agents.get(station!.sessionId))?.state !== 'on_call', 10_000);
     // Started again it knows no trunk; it says so on `/events` and is given them, and calls go out.
     await station!.close();
     station = null;
-    await startEdge();
+    await real.startEdge();
     await trunkPushed();
     const next = await live();
     await echoed();
