@@ -154,16 +154,14 @@ export function RecordingRows({
     <>
       <SwitchRow
         label="Record calls"
-        hint={rec.record
-          ? !carrierRecords
-            ? [CARRIER_NO_RECORDING_HINT, !recGate.canEnable ? recGate.notice : null].filter(Boolean).join(' ')
-            : [
-              'Agents and customers are both on the recording. Make sure agents tell customers, and that you may record in every region you call.',
-              !recGate.canEnable ? recGate.notice : null,
-            ].filter(Boolean).join(' ')
-          : !carrierRecords
+        hint={[
+          !carrierRecords
             ? CARRIER_NO_RECORDING_HINT
-            : 'Off by default. Recording a call between two people needs their consent.'}
+            : rec.record
+              ? 'Agents and customers are both on the recording. Make sure agents tell customers, and that you may record in every region you call.'
+              : 'Off by default. Recording a call between two people needs their consent.',
+          rec.record && !recGate.canEnable ? recGate.notice : null,
+        ].filter(Boolean).join(' ')}
         checked={rec.record}
         onChange={(record) => recording.onChange({ ...rec, record })}
         disabled={recLocked}
