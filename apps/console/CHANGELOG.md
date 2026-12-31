@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.50.1](https://github.com/sapieonic/magick-agency/compare/console-v0.50.0...console-v0.50.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **console:** make the search box's Esc marker a button that closes it ([#207](https://github.com/sapieonic/magick-agency/issues/207)) ([a2e8251](https://github.com/sapieonic/magick-agency/commit/a2e8251a378f6ae03785774c687999f178775267))
+
 ## [0.50.0](https://github.com/sapieonic/magick-agency/compare/console-v0.49.0...console-v0.50.0) (2026-12-26)
 
 

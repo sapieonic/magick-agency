@@ -92,6 +92,7 @@ function Palette({ onClose }: DialogProps) {
   */
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
   const store = useMemo(() => browserStorage(), []);
   const id = useId();
@@ -161,6 +162,17 @@ function Palette({ onClose }: DialogProps) {
         onClose(true);
         return;
       }
+      // A key pressed during an IME composition (Hindi, Japanese…) belongs to the word being typed.
+      // Safari reports the Enter that ends one as keyCode 229 without `isComposing`.
+      const composing = e.nativeEvent.isComposing || e.keyCode === 229;
+      // Two stops, the input and the close button: the results are reached with the arrow keys.
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        if (!composing) (e.target === closeRef.current ? inputRef : closeRef).current?.focus();
+        return;
+      }
+      // Enter and Space there press the button; they do not open the highlighted result.
+      if (e.target === closeRef.current) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         if (flat.length > 0) setSelectedKey(flat[selectedIndex < flat.length - 1 ? selectedIndex + 1 : 0]!.key);
@@ -172,18 +184,18 @@ function Palette({ onClose }: DialogProps) {
         return;
       }
       if (e.key === 'Enter') {
-        // An Enter that ends an IME composition (Hindi, Japanese…) commits the word typed; it
-        // is not a choice. Safari reports it as keyCode 229 without `isComposing`.
-        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (composing) return;
         e.preventDefault();
         choose(flat[selectedIndex]);
-        return;
       }
-      // Focus stays on the input: the results are reached with the arrow keys.
-      if (e.key === 'Tab') e.preventDefault();
     },
     [onClose, flat, selectedIndex, choose],
   );
+
+  // A press anywhere else in the panel leaves focus on the input: the keys are heard only from inside.
+  const handlePanelMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.target !== inputRef.current) e.preventDefault();
+  }, []);
 
   const handleOverlayClick = useCallback(
     (e: React.MouseEvent) => {
@@ -218,7 +230,7 @@ function Palette({ onClose }: DialogProps) {
       aria-label="Search"
       data-testid="global-search-dialog"
     >
-      <div className={styles.container} onKeyDown={handleKeyDown}>
+      <div className={styles.container} onKeyDown={handleKeyDown} onMouseDown={handlePanelMouseDown}>
         <div className={styles.inputWrapper}>
           <Search className={styles.searchIcon} aria-hidden="true" />
           <input
@@ -241,17 +253,11 @@ function Palette({ onClose }: DialogProps) {
               clearNumberError();
             }}
           />
-          <kbd className={styles.escKey} aria-hidden="true">Esc</kbd>
-          {/* A phone has no Escape key: its way out besides a tap on the dimmed page (CSS shows it
-              there alone). Out of the tab order, as everything but the input is. */}
-          <button
-            type="button"
-            className={styles.closeBtn}
-            onClick={() => onClose(true)}
-            aria-label="Close search"
-            tabIndex={-1}
-          >
-            <X size={18} aria-hidden="true" />
+          {/* One button, drawn as the Esc key or, on a phone (which has none), as an × (CSS). */}
+          <button ref={closeRef} type="button" className={styles.closeBtn} onClick={() => onClose(true)}>
+            <span className={styles.srOnly}>Close search</span>{' '}
+            <kbd className={styles.escKey}>Esc</kbd>
+            <X className={styles.closeIcon} size={18} aria-hidden="true" />
           </button>
         </div>
 
