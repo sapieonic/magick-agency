@@ -65,7 +65,7 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
           <p className={styles.fieldHint}>
             {trunks === null
               ? 'The trunks could not be loaded. Close this and open it again to retry.'
-              : restore ? 'The number is active again and its calls go out on this trunk. The provider must allow it as a caller ID.'
+              : restore ? 'The number is active again and its calls go out on this trunk. Any tenant it is still assigned to can call from it again. The provider must allow it as a caller ID.'
               : 'New calls go out on this trunk. Calls already in progress stay on the old one. The provider must allow this number as a caller ID.'}
           </p>
         </div>
