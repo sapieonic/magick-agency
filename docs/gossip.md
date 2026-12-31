@@ -199,7 +199,7 @@ new attempt is a new call row, so it always has a new key.
   deadline's check does the same for a lost event. One that somebody had answered, but no agent was on
   yet, is an abandoned call: charged, and due again by the campaign's `abandoned` rule (5 minutes by default).
 - A hang-up is tried three times in under two seconds, plus the time each request takes. "Not found" counts as done.
-  The call ends here, and the agent is free, after two seconds at most (`hangupWaitMs`); the tries go on behind.
+  The call ends here, and the agent is free, after two seconds at most (`hangupWaitMs`); the tries go on behind, and a shutdown waits for them.
 - **GS15.** Refusals, trunk faults and every other failed end are counted by cause, a dead number's as `bad_number`,
   except one the edge itself lost, and so are failed trunk syncs; each has an alert
   (`trunk_refused` and `bad_number` do not: a carrier's answer to one call, and the contact's own number; a trunk that says either of everybody pauses the campaign).

@@ -479,6 +479,8 @@ function ringDeadlineSettlement(
 
 export class WebRtcBridgeManager {
   private readonly sessions = new Map<string, WebRtcBridgeSession>();
+  /** Hang-ups still going on behind calls that have ended ({@link hangupProviderLegInTime}); a shutdown waits for them. */
+  private readonly hangupsBehind = new Set<Promise<void>>();
   /**
    * Calls whose carrier leg needs nothing more sent from this process: the carrier has
    * reported the call's terminal (`terminal`), or a hangup or cancel for it has gone out
@@ -717,8 +719,7 @@ export class WebRtcBridgeManager {
    */
   async gracefulShutdown(): Promise<void> {
     const ids = this.getActiveCallIds();
-    if (ids.length === 0) return;
-    log.info({ count: ids.length }, 'Ending active WebRTC bridge calls for shutdown');
+    if (ids.length > 0) log.info({ count: ids.length }, 'Ending active WebRTC bridge calls for shutdown');
     await Promise.allSettled(
       ids.map((id) => {
         const session = this.sessions.get(id);
@@ -729,6 +730,8 @@ export class WebRtcBridgeManager {
         });
       }),
     );
+    // A phone still ringing or in a call must not be left to its own timeout because we stopped.
+    await Promise.allSettled(this.hangupsBehind);
   }
 
   // ─── Creation ────────────────────────────────────────────────────────────
@@ -3879,6 +3882,8 @@ export class WebRtcBridgeManager {
     let timer: NodeJS.Timeout | undefined;
     const late = new Promise<void>((resolve) => {
       timer = setTimeout(() => {
+        this.hangupsBehind.add(hangup);
+        void hangup.finally(() => this.hangupsBehind.delete(hangup));
         log.warn({ callId: session.callId, provider: session.provider, waitMs }, 'The carrier is slow to take the hang-up; the call ends here, and it goes on behind');
         resolve();
       }, waitMs);

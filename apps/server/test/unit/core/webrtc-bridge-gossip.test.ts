@@ -402,6 +402,22 @@ describe('a hang-up the edge is slow to take', () => {
     expect(logSpy.warn).toHaveBeenCalledWith(expect.objectContaining({ callId: CALL_ID }), expect.stringContaining('hanging up'));
   });
 
+  it('a shutdown waits for the ones still going on behind, of calls already ended too', async () => {
+    await talking();
+    let done!: () => void;
+    adapter.endCall.mockImplementation(() => new Promise<void>((resolve) => { done = resolve; }));
+    const end = mgr.forceEndWithOutcome('att-1', 'agent_hangup');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await end;
+    let stopped = false;
+    const shutdown = mgr.gracefulShutdown().then(() => { stopped = true; });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(stopped).toBe(false);
+    done();
+    await shutdown;
+    expect(stopped).toBe(true);
+  });
+
   it('on another carrier it is waited for, as before', async () => {
     await talking();
     vi.spyOn(gossipCarrier, 'hangupWaitMs' as never, 'get').mockReturnValue(undefined as never);

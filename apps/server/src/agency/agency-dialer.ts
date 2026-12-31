@@ -1302,9 +1302,9 @@ export class AgencyDialer implements PooledDialer {
 
   /**
    * What a call says of the trunk, on a carrier that says (docs/gossip.md §5): a customer put
-   * through, and an end only a working trunk brings (busy, no answer, a decline, a dead number, an
-   * answer whose audio came though no agent was put on) start the rows again; an unanswered `failed`
-   * end counts in the row that fits it. An answer alone starts nothing: a person who picked up and
+   * through, and an end only a working trunk brings (busy, no answer, a decline, an answer
+   * whose audio came though no agent was put on) start the rows again; an unanswered `failed` end, a
+   * dead number's included, counts in the row that fits it. An answer alone starts nothing: a person who picked up and
    * whose audio never came here is a fault, with our set-up if not the trunk's. The end of a call
    * put through says nothing new: the trunk may have broken since. A placed dial does not start
    * them again, as it does for a tenant's own account: the trunk's refusal may come after it. Off
