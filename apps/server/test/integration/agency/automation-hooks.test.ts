@@ -310,6 +310,29 @@ describe('any call finishes (MV160): once per call, whichever way it ended', () 
     const attempt = await insertAgencyAttempt(w.campaignId, w.contactId, { state: 'ended', outcome: 'connected', attempt_number: 1, disposition_code: code });
     expect(await enqueueRunsForAttempt(attempt.id as string)).toEqual({ pending: 0, skipped: 0, duplicates: 0 });
   });
+
+  it('an outcome saved while the call is still live: call.finished waits for the end, then fires with the talk time', async () => {
+    const spokenTo: AgencyAutomationRule = {
+      ...finishedRule(),
+      conditions: [{ fact: 'talk_seconds', op: 'gte', value: 1 }],
+    };
+    const w = await campaignWith([spokenTo]);
+    const session = await insertAgentSession(w.campaignId);
+    const attempt = await insertAgencyAttempt(w.campaignId, w.contactId, {
+      state: 'bridged', outcome: null, attempt_number: 1, reserved_agent_id: session.id,
+      disposition_code: 'will_pay', bridged_at: new Date(Date.now() - 30_000),
+    });
+    expect(await enqueueRunsForAttempt(attempt.id as string)).toEqual({ pending: 0, skipped: 0, duplicates: 0 });
+    expect(await runs()).toEqual([]);
+    await q(`UPDATE agency_call_attempts SET state = 'ended', outcome = 'connected', ended_at = now(), talk_seconds = 30 WHERE id = $1`, [attempt.id]);
+    const cmd = await dialCommandFor({
+      campaignId: w.campaignId, contactId: w.contactId, attemptId: attempt.id as string, sessionId: session.id as string, attemptNumber: 1,
+    }, {});
+    await settleContact(cmd, 'connected', true, new Date());
+    expect(await runs()).toEqual([expect.objectContaining({
+      rule_id: 'done', trigger: 'call.finished', status: 'pending', attempt_id: attempt.id,
+    })]);
+  });
 });
 
 describe('Stop cancels the waiting runs (MV48)', () => {

@@ -225,8 +225,10 @@ async function enqueue(
  * The runs of the call `attemptId` (MV30): its campaign's rules judged against the call as it
  * stands, as the events the domain's `callEventKinds` says it is: `call.dispositioned` with an
  * outcome code (a person's, or `no_disposition`), `call.unanswered` ended with an unanswered
- * outcome, and beside either `call.finished` (MV160), except for a call our side ended or that went
- * on elsewhere. A call that is none of them (still live, connected with no code yet) fires nothing.
+ * outcome, and beside either, once the call has ended, `call.finished` (MV160), except for a call
+ * our side ended or that went on elsewhere. A call that is none of them (still live with no code,
+ * connected with no code yet) fires nothing; a live call whose outcome is already saved is
+ * `call.dispositioned` only, and `call.finished` waits for the settle of that end.
  * Unknown attempt: nothing. `attemptId` is a UUID (validated by the caller).
  */
 export async function enqueueRunsForAttempt(
