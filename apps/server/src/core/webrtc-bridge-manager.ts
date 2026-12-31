@@ -400,6 +400,15 @@ function answeredWithoutMedia(
 }
 
 /**
+ * How a call settles whose media socket opened and never gave a valid `start`, on a carrier that
+ * opens one only once somebody has picked up (GosSIP): as {@link answeredWithoutMedia}. {} on any other.
+ */
+function streamNeverStarted(session: WebRtcBridgeSession): Partial<CallSettlement> {
+  if (!session.carrier?.mediaUpgrade || session.carrierMediaCame) return {};
+  return { status: 'completed', outcome: 'edge_lost', errorCode: undefined, answered: true, carrierMedia: 'never' };
+}
+
+/**
  * The fault a carrier's verdict puts on the trunk or on our edge, as far as this call bears it out:
  * none once the call was answered, and none of the trunk's, broken or full, once it was reported
  * ringing (the person's phone rang, so the attempt was one). An edge that lost the call is at fault either way.
@@ -2557,7 +2566,7 @@ export class WebRtcBridgeManager {
         if (!session.providerMediaReady && !session.endHandled) {
           log.warn({ callId }, 'Carrier media WS never sent a valid start — ending');
           this.inBackground(
-            this.endCall(callId, { status: 'failed', outcome: 'provider_start_timeout', hangupProvider: reconnects }),
+            this.endCall(callId, { status: 'failed', outcome: 'provider_start_timeout', ...streamNeverStarted(session), hangupProvider: reconnects }),
             callId, 'Error ending call on start timeout',
           );
         }
@@ -2897,6 +2906,7 @@ export class WebRtcBridgeManager {
         status: 'failed',
         outcome: 'unsupported_media_format',
         errorCode: 'UNSUPPORTED_MEDIA_FORMAT',
+        ...streamNeverStarted(session),
         // Closing the socket is the hang-up, except on a carrier that would only open it again.
         hangupProvider: media.reconnectWindowMs !== undefined,
       }), session.callId, 'Error ending call on bad start');

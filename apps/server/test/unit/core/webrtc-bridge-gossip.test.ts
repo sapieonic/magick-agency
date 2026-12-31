@@ -201,6 +201,8 @@ describe('a media socket that does not start is a call to hang up, not one the e
     await vi.advanceTimersByTimeAsync(31_000);
     expect(ended()).toBe(true);
     expect(adapter.endCall).toHaveBeenCalledWith(EDGE_CALL);
+    // The edge opens a socket only once somebody has picked up.
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, answeredUnheard: true, carrierMedia: 'never' });
   });
 
   it('a `start` in a format that is not ours', async () => {
@@ -209,6 +211,7 @@ describe('a media socket that does not start is a call to hang up, not one the e
     await vi.advanceTimersByTimeAsync(0);
     expect(ended()).toBe(true);
     expect(adapter.endCall).toHaveBeenCalledWith(EDGE_CALL);
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, carrierMedia: 'never' });
   });
 });
 
