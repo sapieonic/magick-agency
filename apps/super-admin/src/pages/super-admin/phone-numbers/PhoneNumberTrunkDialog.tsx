@@ -22,6 +22,7 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
   const [trunkId, setTrunkId] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const now = (trunks ?? []).find((t) => t.id === phone.gossip_trunk_id);
   const others = (trunks ?? []).filter((t) => t.id !== phone.gossip_trunk_id);
 
   const submit = async (e: React.FormEvent) => {
@@ -52,8 +53,9 @@ export function PhoneNumberTrunkDialog({ phone, trunks, onClose, onMoved }: {
       }
     >
       <form id="move-trunk-form" onSubmit={submit} className={styles.form}>
+        {now && <p className={styles.fieldHint}>Now on: {trunkChoiceName(now)}</p>}
         <div className={styles.field}>
-          <label htmlFor="move-trunk">Trunk</label>
+          <label htmlFor="move-trunk">{now ? 'New trunk' : 'Trunk'}</label>
           <select id="move-trunk" value={trunkId} onChange={(e) => setTrunkId(e.target.value)} required>
             <option value="">Select a trunk…</option>
             {others.map((t) => <option key={t.id} value={t.id}>{trunkChoiceName(t)}</option>)}

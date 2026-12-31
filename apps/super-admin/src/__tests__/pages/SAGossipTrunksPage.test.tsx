@@ -144,6 +144,8 @@ describe('SAGossipTrunksPage', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('First problem.');
     expect(alert.textContent).toContain('Second problem.');
+    // Listed below a long form: focus goes to it, so it is seen and read out.
+    expect(document.activeElement).toBe(alert);
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 

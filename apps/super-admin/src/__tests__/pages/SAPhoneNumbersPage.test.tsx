@@ -1004,7 +1004,8 @@ describe('SAPhoneNumbersPage: SIP trunks', () => {
     fireEvent.click(screen.getByText('+910000000077'));
     fireEvent.click(await screen.findByRole('button', { name: /move to another trunk/i }));
     const scope = within(screen.getByRole('dialog'));
-    const picker = scope.getByLabelText('Trunk') as HTMLSelectElement;
+    expect(scope.getByText(/^Now on: /).textContent).toContain('Mumbai main');
+    const picker = scope.getByLabelText('New trunk') as HTMLSelectElement;
     expect([...picker.options].map(o => o.value)).toEqual(['', 't-2']);
     fireEvent.change(picker, { target: { value: 't-2' } });
     mocks.moveNumberToTrunk.mockRejectedValueOnce(new Error('This trunk is reserved for another tenant.'));

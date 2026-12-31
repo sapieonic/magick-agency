@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GossipTrunk, GossipTrunkError, GossipTrunkSettings } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
@@ -98,6 +98,13 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
   const [form, setForm] = useState<FormState>(() => (trunk ? formOf(trunk) : NEW_TRUNK));
   const [saving, setSaving] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
+  // They are listed below a long form: brought into view, or a refused save looks like nothing happened.
+  const problemsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (problems.length === 0) return;
+    problemsRef.current?.scrollIntoView?.({ block: 'nearest' });
+    problemsRef.current?.focus({ preventScroll: true });
+  }, [problems]);
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   const digest = form.mode === 'digest';
@@ -258,7 +265,7 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
         </AdvancedSection>
 
         {problems.length > 0 && (
-          <div className={styles.error} role="alert">
+          <div ref={problemsRef} tabIndex={-1} className={styles.error} role="alert">
             {problems.map((p) => <ErrorText key={p} message={p} />)}
           </div>
         )}
