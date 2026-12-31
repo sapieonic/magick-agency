@@ -5,8 +5,8 @@ import type { AgencyCampaignRecord, CarrierAccountPauseReason } from '../db/mode
 
 const log = createChildLogger({ component: 'agency-carrier-account-pause' });
 
-/** The API streak (CR4), or one of the two rows of a trunk's trouble (`trunk-trouble-breaker.ts`). */
-export type CarrierPauseCause = 'carrier_api_refused' | 'trunk_fault' | 'trunk_refused';
+/** The API streak (CR4), or one of the three rows of a trunk's trouble (`trunk-trouble-breaker.ts`). */
+export type CarrierPauseCause = 'carrier_api_refused' | 'trunk_fault' | 'trunk_refused' | 'trunk_busy';
 
 /** Per pause reason: the ERROR line it logs and the audit row's `actor`. */
 const PAUSES: Record<CarrierAccountPauseReason, { logLine: string; actor: string }> = {

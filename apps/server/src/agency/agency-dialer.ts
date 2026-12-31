@@ -10,6 +10,7 @@ import type { WebRtcBridgeManager, WebRtcLifecycleEvent } from '../core/webrtc-b
 import {
   agencyAgentSessionRepository,
   agencyAttemptRepository,
+  agencyCampaignRepository,
   agencyContactRepository,
 } from '../db/repositories/agency.repository.js';
 import type { StationRegistry } from './station-registry.js';
@@ -135,9 +136,6 @@ const log = createChildLogger({ component: 'agency-dialer' });
  * person's own decline: a dial that WE cancel is settled before its end is read for this.
  */
 const TRUNK_WORKED: ReadonlySet<string> = new Set(['busy', 'no_answer', 'unreachable', 'canceled', 'invalid_number']);
-
-/** The ends that may be the number's or the trunk's: they prove neither (docs/gossip.md §5). */
-const TRUNK_REFUSED: ReadonlySet<string> = new Set(['refused', 'number_refused']);
 
 /** What the `ended` arm decided (`AgencyDialer.settleEnded`), for the contact's settlement. */
 interface EndedSettlement {
@@ -1290,6 +1288,7 @@ export class AgencyDialer implements PooledDialer {
   private async noteCarrierRefusal(cmd: DialCommand, err: unknown, outcomeUnknown: boolean): Promise<boolean> {
     if (carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) {
       const refusal = classifyDialRefusal(err);
+      if (refusal.kind === 'capacity') return refusal.about === 'trunk' ? this.countTrunkTrouble(cmd, 'busy') : false;
       const counts = outcomeUnknown
         || (refusal.kind === 'not_sent' && (refusal.reason === 'configuration' || refusal.about === 'trunk'));
       return counts ? this.countTrunkTrouble(cmd, 'fault') : false;
@@ -1301,25 +1300,39 @@ export class AgencyDialer implements PooledDialer {
   }
 
   /**
-   * What a call's end says of the trunk, on a carrier that says (docs/gossip.md §5): its fault
-   * counts toward the pause as a refused dial does, a refused call or number counts in a row of its
-   * own, and an end only a working trunk brings (an answer, busy, no answer, a decline, a dead
-   * number) ends both. A full trunk says nothing. A placed dial does not end them, as it does for a
-   * tenant's own account: the trunk's refusal may come after it. Off the dial path; never throws.
+   * What a call says of the trunk, on a carrier that says (docs/gossip.md §5): an answer, when it
+   * comes, and an end only a working trunk brings (busy, no answer, a decline, a dead number) start
+   * the rows again; an unanswered `failed` end counts in the row that fits it. The end of an
+   * answered call says nothing new: the trunk may have broken since. A placed dial does not start
+   * them again, as it does for a tenant's own account: the trunk's refusal may come after it. Off
+   * the dial path; never throws.
    */
   private noteTrunkResult(live: LiveAttempt, ev: WebRtcLifecycleEvent): void {
     const cmd = live.cmd;
     if (!carrierTrunkFaultsPause(cmd.campaign.telephony_provider)) return;
-    const outcome = ev.outcome ?? '';
-    if (ev.fault === 'trunk') void this.countTrunkTrouble(cmd, 'fault');
-    else if (ev.answered || TRUNK_WORKED.has(outcome)) void this.trunkTrouble.noteWorked(cmd.campaignId);
-    else if (TRUNK_REFUSED.has(outcome)) void this.countTrunkTrouble(cmd, 'refused');
+    if (ev.phase === 'answered') void this.trunkTrouble.clear(cmd.campaignId);
+    else if (ev.answered || live.answeredAt !== null) return;
+    else if (ev.fault === 'trunk') void this.countTrunkTrouble(cmd, 'fault');
+    else if (ev.trunkRefusal) void this.countTrunkTrouble(cmd, ev.trunkRefusal);
+    else if (TRUNK_WORKED.has(ev.outcome ?? '')) void this.trunkTrouble.clear(cmd.campaignId);
   }
 
-  /** Count the contact as one the trunk could not take, and pause the campaign when it is one too many. Never throws. */
+  /** A supervisor resumed the campaign: what its trunk did before is no longer held against it. Never throws. */
+  async forgetTrunkTrouble(campaign: Pick<AgencyCampaignRecord, 'id' | 'telephony_provider'>): Promise<void> {
+    if (carrierTrunkFaultsPause(campaign.telephony_provider)) await this.trunkTrouble.clear(campaign.id);
+  }
+
+  /**
+   * Count the dial as one the trunk did not take, and pause the campaign when it is one too many.
+   * Not while the campaign is not running, by a fresh read: calls in flight at a pause end after it,
+   * and would pause it again once resumed. Never throws.
+   */
   private countTrunkTrouble(cmd: DialCommand, trouble: TrunkTrouble): Promise<boolean> {
     const cause = `trunk_${trouble}` as const;
-    return this.pauseWhen(cmd, cause, cause, () => this.trunkTrouble.note(cmd.campaignId, cmd.contactId, trouble));
+    return this.pauseWhen(cmd, cause, cause, async () => {
+      const campaign = await agencyCampaignRepository.findById(cmd.campaignId);
+      return campaign?.status === 'running' && this.trunkTrouble.note(cmd.campaignId, cmd, trouble);
+    });
   }
 
   /** Pause the campaign `carrier_refusing_calls` when `tripped` says this refusal is the one too many. Never throws. */

@@ -8,9 +8,10 @@ vi.mock('@magick-agency/observability', () => {
 import { TRUNK_TROUBLE_TTL_SECONDS, TrunkTroubleBreaker, type TrunkTrouble } from '../../../src/agency/trunk-trouble-breaker.js';
 
 /** The count while Redis is away; on Redis it is `integration/telephony/gossip-trunk-trouble.test.ts`. */
+let attempts = 0;
 const noteAll = async (b: TrunkTroubleBreaker, trouble: TrunkTrouble, ids: string[]): Promise<boolean[]> => {
   const out: boolean[] = [];
-  for (const id of ids) out.push(await b.note('camp', id, trouble));
+  for (const contactId of ids) out.push(await b.note('camp', { contactId, attemptId: `a${attempts++}` }, trouble));
   return out;
 };
 const people = (n: number, from = 0): string[] => Array.from({ length: n }, (_, i) => `c${from + i}`);
@@ -19,21 +20,28 @@ const failing = { multi: () => { throw new Error('away'); }, del: async () => { 
 describe.each([['no Redis', null], ['Redis failing', failing]])('TrunkTroubleBreaker with %s', (_what, redis) => {
   const breaker = (now?: () => number) => new TrunkTroubleBreaker(redis as never, '', now);
 
-  it('trips on the fifth person with a fault and the tenth refused, the same person counting once', async () => {
-    const b = breaker();
-    expect(await noteAll(b, 'fault', ['c0', 'c0', 'c0', 'c0', 'c0', 'c0'])).not.toContain(true);
-    expect(await noteAll(b, 'fault', people(4, 1))).toEqual([false, false, false, true]);
-    expect((await noteAll(b, 'refused', people(10))).indexOf(true)).toBe(9);
+  it.each([['fault', 5, 10], ['refused', 10, 15], ['busy', 20, 30]] as const)('%s: trips on person %i, or on dial %i in all', async (trouble, byPeople, byDials) => {
+    expect((await noteAll(breaker(), trouble, people(40))).indexOf(true)).toBe(byPeople - 1);
+    expect((await noteAll(breaker(), trouble, Array.from({ length: 40 }, (_, i) => `c${i % 3}`))).indexOf(true)).toBe(byDials - 1);
   });
 
-  it('the two rows are apart; a working call, or a pause, ends both', async () => {
+  it('the same dial told twice is one', async () => {
     const b = breaker();
-    await noteAll(b, 'fault', people(4));
-    await noteAll(b, 'refused', people(9));
-    await b.noteWorked('camp');
-    expect(await noteAll(b, 'refused', people(9))).not.toContain(true);
-    expect((await noteAll(b, 'fault', people(5))).at(-1)).toBe(true);
-    expect(await noteAll(b, 'refused', people(1, 9))).toEqual([false]);
+    for (let i = 0; i < 12; i++) expect(await b.note('camp', { contactId: 'c0', attemptId: 'once' }, 'fault')).toBe(false);
+  });
+
+  it('the rows are apart; a working call, a resume or a pause ends them all', async () => {
+    const b = breaker();
+    const fill = async (): Promise<void> => {
+      expect(await noteAll(b, 'fault', people(4))).not.toContain(true);
+      expect(await noteAll(b, 'refused', people(9))).not.toContain(true);
+      expect(await noteAll(b, 'busy', people(19))).not.toContain(true);
+    };
+    await fill();
+    await b.clear('camp');
+    await fill();
+    expect(await noteAll(b, 'fault', people(1, 4))).toEqual([true]);
+    await fill();
   });
 
   it('forgets an old row', async () => {

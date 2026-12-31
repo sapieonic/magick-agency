@@ -28,6 +28,7 @@ const { env } = vi.hoisted(() => {
 import type { FakeEdge, Fault } from '@magick-comms/gossip-sdk/testing';
 import { newId } from '@magick-comms/gossip-sdk/testing';
 import { GossipClient } from '@magick-comms/gossip-sdk';
+import { callCore } from '../../../src/api/core-dispatch.js';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { AgencyReaper } from '../../../src/agency/reaper.js';
@@ -360,17 +361,20 @@ describe('what pauses the campaign: five people in a row the trunk, the edge or 
     expect(callsDialled()).toBe(5);
   }, 60_000);
 
-  it('the same person again and again is one: nothing is paused', async () => {
+  it('the same person again and again is one, until the tenth dial', async () => {
     refuse(rig.edge, LOGIN);
     const { campaignId, contactId } = await campaign(1);
     await join(campaignId);
-    for (let n = 1; n <= 7; n++) {
+    for (let n = 1; n <= 9; n++) {
       await dialCount(n);
       await waitFor('the contact back', async () => (await contactRow(contactId)).state === 'pending');
-      if (n < 7) await dueNow(contactId, { ourFault: 0 });
+      if (n < 9) await dueNow(contactId, { ourFault: 0 });
     }
     await quiet(500);
     expect((await campaignRow(campaignId)).status).toBe('running');
+    await dueNow(contactId, { ourFault: 0 });
+    await paused(campaignId);
+    expect(dials(rig.edge)).toHaveLength(10);
   }, 60_000);
 
   it.each([
@@ -418,7 +422,7 @@ describe('a trunk that refuses everybody', () => {
   }, 90_000);
 });
 
-describe('a full trunk is waited for, never paused for', () => {
+describe('a full trunk is waited for', () => {
   it('told by a hangup after the trunk was trying: the number rests, and nobody else is dialled', async () => {
     const { campaignId, contactId } = await campaign(12);
     await join(campaignId);
@@ -554,5 +558,145 @@ describe('the edge loses a call somebody answered', () => {
     expect(c.wait_s).toBeGreaterThan(4 * 60);
     await quiet(4_000);
     expect(dials(rig.edge)).toHaveLength(1);
+  }, 60_000);
+});
+
+/** Every wait of the campaign's people and numbers is over at once, for as long as the test runs. */
+function keepDue(campaignId: string): void {
+  hurrying = true;
+  void (async () => {
+    while (hurrying) {
+      setCallerIdHolds(new SharedCallerIdHolds(getTestRedis()));
+      const held = await getTestRedis().keys('*caller_id_hold:*');
+      if (held.length > 0) await getTestRedis().del(...held);
+      await getTestPool().query(
+        `UPDATE agency_contacts SET next_attempt_at = now() WHERE campaign_id = $1 AND state = 'pending' AND next_attempt_at > now()`, [campaignId]);
+      await quiet(100);
+    }
+  })().catch(() => undefined);
+}
+let hurrying = false;
+afterEach(() => { hurrying = false; });
+/** The cause the audit row of the pause carries. */
+const pauseCause = (campaignId: string) => waitFor('the audit row', async () => (await getTestPool().query<{ cause: string | null }>(
+  `SELECT event_data->>'cause' AS cause FROM audit_logs WHERE event_type = 'agency_campaign.auto_paused' AND event_data->>'campaign_id' = $1`,
+  [campaignId])).rows[0]?.cause ?? null);
+/** A supervisor's Pause or Resume, by the route. */
+async function press(campaignId: string, what: 'pause' | 'resume'): Promise<void> {
+  const res = await callCore({ method: 'POST', path: `/agency-campaigns/${campaignId}/${what}`, tenantId: TENANT, accountId: ACCOUNT });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+const TOKEN: Partial<Fault> = { status: 401, code: 'unauthorized' as never };
+const FULL = ending({ reason: 'carrier_congestion' });
+
+describe('a list too short for the people runs into the dials', () => {
+  it.each([
+    ['its login refused, 4 people', 4, LOGIN, 10, 'trunk_fault'],
+    ['our token refused, 3 people', 3, TOKEN, 10, 'trunk_fault'],
+    ['403 to everybody, 9 people', 9, REFUSED, 15, 'trunk_refused'],
+    ['503 to everybody, 12 people', 12, FULL, 30, 'trunk_busy'],
+    ['503 to everybody, 25 people', 25, FULL, 20, 'trunk_busy'],
+    ['429 that names no call, 25 people', 25, { status: 429, code: 'rate_limited' as never } as Partial<Fault>, 20, 'trunk_busy'],
+  ])('%s: paused, with people left to call', async (_what, people, answer, count, cause) => {
+    refuse(rig.edge, answer);
+    const { campaignId } = await campaign(people);
+    await join(campaignId);
+    keepDue(campaignId);
+    expect((await paused(campaignId, 90_000)).pause_reason).toBe('carrier_refusing_calls');
+    await quiet(500);
+    expect(callsDialled()).toBe(count);
+    expect(await pauseCause(campaignId)).toBe(cause);
+    const { rows } = await getTestPool().query(`SELECT 1 FROM agency_contacts WHERE campaign_id = $1 AND state = 'pending'`, [campaignId]);
+    expect(rows.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it.each([['draining'], ['capacity_exceeded']])('the edge itself is %s: 32 dials and no pause', async (code) => {
+    refuse(rig.edge, { status: 503, code: code as never });
+    const { campaignId } = await campaign(25);
+    await join(campaignId);
+    keepDue(campaignId);
+    await dialCount(32, 90_000);
+    await quiet(500);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 120_000);
+});
+
+describe('a failed end that says no more', () => {
+  it.each([
+    ['internal_error', { status: 'failed', reason: 'internal_error', ended_by: 'system' }],
+    ['no reason', { status: 'failed', reason: null, sip_status: 488, ended_by: 'remote' }],
+  ])('%s, by a hangup: ten people, and the campaign is paused', async (_what, over) => {
+    const { campaignId } = await campaign(20);
+    await join(campaignId);
+    endEachDial(over as never);
+    await paused(campaignId);
+    expect(dials(rig.edge)).toHaveLength(10);
+    expect(await pauseCause(campaignId)).toBe('trunk_refused');
+  }, 60_000);
+
+  it('a busy trunk told after the phone rang counts as busy, not as refused', async () => {
+    const { campaignId } = await campaign(20);
+    await join(campaignId);
+    void (async () => {
+      for (let n = 0; ; n++) {
+        const { edgeCallId, callId } = await dialled(rig, n);
+        rig.bridge.getSession(callId)!.status = 'ringing';
+        await rig.edge.end(edgeCallId, { status: 'failed', reason: 'carrier_congestion', sip_status: 503, ended_by: 'remote' });
+      }
+    })().catch(() => undefined);
+    keepDue(campaignId);
+    await dialCount(12, 40_000);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+    await press(campaignId, 'pause');
+    await waitFor('the last call ended', () => rig.bridge.getActiveCount() === 0);
+  }, 60_000);
+});
+
+describe('a pause and a resume', () => {
+  it('calls that end while the campaign is paused are not counted', async () => {
+    const { campaignId } = await campaign(14);
+    await seat(campaignId, 4);
+    await waitFor('four calls out', () => rig.edge.callIds.length === 4);
+    for (let n = 0; n < 4; n++) await dialled(rig, n);
+    await press(campaignId, 'pause');
+    for (const id of [...rig.edge.callIds]) await rig.edge.end(id, { status: 'failed', reason: 'auth_rejected', sip_status: 401, ended_by: 'remote' });
+    await waitFor('all four settled', async () => (await contactsOf(campaignId)).filter((c) => c.our_fault_attempts === 1).length === 4);
+    await quiet(500);
+    expect(await getTestRedis().keys('*agency:trunk-*')).toEqual([]);
+  }, 60_000);
+
+  it('a resume starts with clear rows', async () => {
+    answersInOrder(rig.edge, [LOGIN, 4]);
+    const { campaignId } = await campaign(20);
+    await join(campaignId);
+    await waitFor('the fifth call out', () => rig.edge.callIds.length === 1, 20_000);
+    await press(campaignId, 'pause');
+    await rig.edge.end(rig.edge.callIds[0]!, { status: 'failed', reason: 'auth_rejected', sip_status: 401, ended_by: 'remote' });
+    await waitFor('it settled', async () => (await contactsOf(campaignId)).filter((c) => c.our_fault_attempts === 1).length === 5);
+    answersInOrder(rig.edge, [LOGIN, 4]);
+    await press(campaignId, 'resume');
+    await waitFor('the tenth call out', () => rig.edge.callIds.length === 2, 20_000);
+    expect((await campaignRow(campaignId)).status).toBe('running');
+  }, 60_000);
+});
+
+describe('a conversation from before the trunk broke', () => {
+  it('its end starts nothing again: the fifth person still pauses the campaign', async () => {
+    const { campaignId } = await campaign(20);
+    await join(campaignId);
+    const { edgeCallId, callId } = await dialled(rig);
+    await rig.edge.answer(edgeCallId);
+    await waitFor('the answer', () => rig.bridge.getSession(callId)?.answeredAt != null);
+    answersInOrder(rig.edge, [LOGIN, 4]);
+    await join(campaignId);
+    // Four are refused, and the next call is out.
+    await waitFor('the next call out', () => rig.edge.callIds.length === 2, 20_000);
+    refuse(rig.edge, { status: 503, code: 'draining' as never });
+    await rig.edge.end(edgeCallId, { status: 'completed', reason: null, ended_by: 'remote' });
+    await waitFor('it ended', () => rig.bridge.getSession(callId) === undefined);
+    await quiet(300);
+    await rig.edge.end(rig.edge.callIds[1]!, { status: 'failed', reason: 'auth_rejected', sip_status: 401, ended_by: 'remote' });
+    await paused(campaignId);
+    expect(await pauseCause(campaignId)).toBe('trunk_fault');
   }, 60_000);
 });

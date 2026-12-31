@@ -49,7 +49,7 @@ const { repos, audit } = vi.hoisted(() => ({
       chargeOurFaultAttempt: vi.fn().mockResolvedValue(1),
       requeueOrphaned: vi.fn().mockResolvedValue({ state: 'pending', our_fault_attempts: 1 }),
     },
-    campaign: { pauseForCarrierAccount: vi.fn() },
+    campaign: { pauseForCarrierAccount: vi.fn(), findById: vi.fn(async () => ({ status: 'running' })) },
     session: { setState: vi.fn().mockResolvedValue(undefined) },
     insightsPacing: { addToMinute: vi.fn().mockResolvedValue(undefined) },
   },
@@ -432,7 +432,7 @@ describe('what an unanswered end says of the trunk (docs/gossip.md §5)', () => 
     const agents = new AgentStateMachine(null, '');
     vi.spyOn(agents, 'transition').mockResolvedValue(true);
     const trunk = new TrunkTroubleBreaker(null, '');
-    const [note, worked] = [vi.spyOn(trunk, 'note'), vi.spyOn(trunk, 'noteWorked')];
+    const [note, worked] = [vi.spyOn(trunk, 'note'), vi.spyOn(trunk, 'clear')];
     const dialer = new AgencyDialer(
       { ...bridge, onLifecycle: (cb: typeof emit) => { emit = cb; return () => undefined; } } as any,
       stations, agents, fakeWrapup() as any, fakeBreaks() as any, undefined, undefined, trunk,
@@ -440,9 +440,9 @@ describe('what an unanswered end says of the trunk (docs/gossip.md §5)', () => 
     dialer.start();
     await stations.attach({ sessionId: 's1', campaignId: 'camp-1', tenantId: 't1', accountId: 'a1', agentUserId: 'user-1', ws: fakeWs() as any });
     const campaign = { ...CAMPAIGN, telephony_provider: provider, telephony_credential_id: credential };
-    for (const [status, outcome] of [['failed', 'refused'], ['busy', 'busy']]) {
+    for (const [status, outcome] of [['failed', 'refused'], ['busy', 'busy']] as const) {
       await dialer.executeDial({ ...makeCmd(), campaign });
-      emit({ phase: 'ended', correlationId: 'att-1', callId: 'call-1', status, outcome, answered: false });
+      emit({ phase: 'ended', correlationId: 'att-1', callId: 'call-1', status, outcome, answered: false, ...(outcome === 'refused' ? { trunkRefusal: 'refused' } : {}) });
       await vi.waitFor(() => expect(dialer.activeAttemptIds()).toEqual([]));
     }
     expect(note).toHaveBeenCalledTimes(times);

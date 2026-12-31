@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 import type { AccountConcurrencyGuard } from '../../core/account-concurrency-guard.js';
 import type { AgencyPredictiveHoldReason } from '@magick-agency/contracts/agency';
+import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
 import { registerCampaignCrudRoutes } from './agency-campaigns/crud.js';
 import { registerCampaignStatsRoutes } from './agency-campaigns/stats.js';
 import { registerCampaignSpineRoutes } from './agency-campaigns/spine.js';
@@ -88,6 +89,8 @@ export interface AgencyCampaignRouteDeps {
    * its context's config, so a test app's `configure` reaches it; absent, the loaded config's.
    */
   statsCacheMs?: number;
+  /** Told of a campaign started or resumed (`AgencyDialer.forgetTrunkTrouble`). Never throws. Optional: a test's stub. */
+  campaignRunning?(campaign: AgencyCampaignRecord): Promise<void>;
 }
 
 export async function agencyCampaignRoutes(
@@ -102,7 +105,7 @@ export async function agencyCampaignRoutes(
   await registerCampaignStatsRoutes(app, deps);
   await registerCampaignSpineRoutes(app);
   await registerCampaignRetryRoutes(app);
-  await registerCampaignLifecycleRoutes(app);
+  await registerCampaignLifecycleRoutes(app, deps);
   await registerCampaignArchiveRoutes(app);
   // The account's abandon clips (docs/predictive.md PR16): the recordings a campaign may name.
   await registerAbandonClipRoutes(app);
