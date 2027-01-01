@@ -209,6 +209,8 @@ new attempt is a new call row, so it always has a new key.
     entry: longer than the wait of a retry rule, so a short list's second round adds to its first.
   - Not counted at all: a trunk that is down or missing, an edge that cannot be reached, is draining
     or is itself full (its limits on the trunk and on us included). The number rests, and the dialling goes on by itself.
+  - The supervisor is told that the calls could not be completed and to contact support (the strip's `auto_paused_carrier` with
+    `platform_trunk`): the trunk is ours to put right. We are told by `agy-gossip-campaign-paused`.
   - The rows are per campaign, not per trunk. A campaign with numbers on a broken trunk and on a healthy
     one may never be paused, for the healthy one's calls start its rows again; that is accepted, and the
     refusals still show in the metric. So is a list that runs out before either number is reached

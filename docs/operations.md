@@ -1096,15 +1096,24 @@ GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until it
 
 To stop recording, unset both here. Recordings made earlier can then no longer be played, though they are still deleted with their calls.
 
+**The account's own limits apply too.** In super-admin › the tenant › Service, each account needs enough calls at once
+(5 when nobody has set it), and one whose limit is split by carrier needs a share for GosSIP, or its campaigns there cannot
+start. For recordings the account must allow recording, and their transcript and summary need the flag `agency_call_analysis`.
+A trunk starts at 1 new call a second: twenty free agents then take 20 seconds to get a call each, so set what the provider allows.
+
 **For a predictive campaign** give the trunk enough channels, here and at the provider: agents × the
 most calls per agent (2 by default). With fewer the campaign dials more slowly. And the server must run with
-`MEDIA_WORKERS=0`, as for predictive on any carrier ([`gossip.md`](gossip.md) §7a).
+`MEDIA_WORKERS=0`, as for predictive on any carrier ([`gossip.md`](gossip.md) §7a). Turn it on with
+`agency_predictive_enabled` ("Predictive dialling" below), and decide first what a customer who rings back reaches:
+calls to these numbers do not come to this server.
 
 **A changed server, port, transport, username or realm needs the password again**, so a stored password is never sent to a
 new place. Turning a trunk off stops new calls and takes it off the edge (it reads "Turning off" until the edge no longer has it); calls in progress go on. A
-trunk can be deleted once no number is on it.
+trunk can be deleted once no number is on it. A running campaign with no number on another trunk pauses after a few tries, and a
+supervisor must resume it once the trunk is on again; Start and Resume are refused while every trunk of its numbers is off.
 
-**Status.** "Not sent yet" and "Not sent, trying again" clear by themselves. "Refused" names the
+**Status.** "Answering, login not tested" means the trunk answers our checks, but only a call, or a registration, tries the
+username and password: make a test call. "Not sent yet" and "Not sent, trying again" clear by themselves. "Refused" names the
 setting the edge does not accept. "Password cannot be read" means the key that sealed it is missing
 (`agy-credential-keyring-missing-keys`): restore the key, or enter the password again. "Send again"
 sends every trunk once more; it is needed only when somebody changed the edge by hand.
@@ -1484,7 +1493,7 @@ off the request answers 409 `predictive_not_enabled` (`docs/predictive.md` §11,
 A predictive campaign rings first only when:
 
 - the server runs without media workers (`MEDIA_WORKERS=0`, PD5);
-- its carrier declares `cancelsRinging` (Plivo and Twilio today, not VoiceLink: PR2);
+- its carrier declares `cancelsRinging` (Plivo, Twilio and GosSIP today, not VoiceLink: PR2);
 - it has at least its minimum of agents on the campaign and not on a break (PD9, 10 by default).
 
 Otherwise it dials 1:1, like a power campaign, keeps its mode and is never paused for it; the
@@ -1536,8 +1545,8 @@ turned on:
    on the release candidate (`pnpm e2e --grep predictive`, `docs/e2e.md`).
 4. **The server.** The pilot's deployment runs `MEDIA_WORKERS=0` (PD5): with media workers every
    predictive campaign dials 1:1 and New campaign shows Predictive disabled with that reason.
-5. **The carrier.** The account dials on a carrier that declares `cancelsRinging` (Plivo or
-   Twilio, PR2; never VoiceLink); for the pilot, the tenant's own Plivo account already proven on
+5. **The carrier.** The account dials on a carrier that declares `cancelsRinging` (Plivo,
+   Twilio or GosSIP, PR2; never VoiceLink); for the pilot, the tenant's own Plivo account already proven on
    power campaigns. Answering-machine detection stays off for the pilot's first week unless it
    was tried on staging on that carrier (stage 8, `docs/carriers.md`).
 6. **The campaign.** A team of at least the minimum (10 agents ticked and on shift; under it the
@@ -1672,6 +1681,10 @@ made. Revoking a tenant's credential ends playback as for Plivo; while the servi
 set, its recordings are refused as unavailable for now (`credential_unavailable`, retried, not
 permanent).
 
+GosSIP recordings ([`gossip.md`](gossip.md) GS11) are files in the SIP edge's own bucket. They are read with this server's AWS
+identity, through a link that lasts 60 seconds, and only under `GOSSIP_RECORDING_PREFIX` of `GOSSIP_RECORDING_BUCKET`. With those
+unset, or naming another bucket, region or prefix than the call was recorded under, they are refused.
+
 ### Recordings a call did not ask for
 
 A call records only when it asked to (`agency_calls.recording_requested`, decided at the dial or
@@ -1751,6 +1764,9 @@ then the warn and error logs of component `recording-proxy` for the reason (`cal
 (`host_not_allowed`) goes on `VOICELINK_RECORDING_HOSTS` once VoiceLink confirms it is theirs;
 `network` or `timeout` to VoiceLink is our egress; `upstream_unauthorized` on Plivo is the
 tenant's credential (verify it in the super-admin console); `redirect_refused` on Plivo is below.
+
+On GosSIP, `host_not_allowed` means the stored file is not under the bucket, region and prefix set here; `upstream_unauthorized`
+that this server's AWS identity may not read it; `upstream_not_found` that the file has gone, most often by the bucket's own expiry.
 
 **Following a Plivo redirect (RC4, default, pending Manas).** A redirect from a Plivo media host to
 another one (`media.plivo.com` to `aps1.media.plivo.com`) is followed without listing anything:
@@ -1856,8 +1872,9 @@ it (docs/security.md SEC111–SEC117). The confirm asks whether to **also add th
 Call**, ticked by default: ticked, the number is blocked and that block cannot be removed later;
 unticked, only the data goes and the number can be called again if a later list has it (SEC113).
 Unticking does not unblock a number already on the list. A call with the number in progress or in
-wrap-up refuses it: try again once it has ended. What it does not reach (SEC116): recordings at the
-carrier, report files already rendered, and data at MagickVoice, which is erased there.
+wrap-up refuses it: try again once it has ended. GosSIP recordings are deleted from
+the SIP edge's bucket with their calls, within minutes (`agy-gossip-recordings-not-deleted`). What it does not reach (SEC116):
+recordings at another carrier, report files already rendered, and data at MagickVoice, which is erased there.
 
 ### Audit events kept in the log
 
@@ -2250,6 +2267,18 @@ so one with a healthy trunk beside the broken one may not be paused. Other carri
 
 **Do:** fix the cause, then the supervisors resume the paused campaigns; one not paused goes on by itself. If the edge will be away
 for long, move the campaigns to another carrier.
+
+### `agy-gossip-campaign-paused`
+
+**Means:** the dialler paused a campaign because its trunk on GosSIP did not take the calls (`gossip_campaign_pauses_total`,
+`docs/gossip.md` §5). Its agents get no calls until a supervisor resumes it.
+
+**Check:** the ERROR "Agency campaign auto-paused" names the campaign, and `cause` says which count was reached. `trunk_busy`: the trunk
+has too few lines for the campaigns on it. `trunk_fault`: the trunk, our edge or our settings; make the test call of
+"Enabling GosSIP". `trunk_refused`: the provider refuses the calls, or says every number is dead, which is the wrong number format.
+The causes of the single dials are in the table of `agy-gossip-dials-refused` above.
+
+**Do:** put it right, then ask the supervisor to resume the campaign. Nothing resumes it by itself.
 
 ### `agy-credential-keyring-missing-keys`
 
