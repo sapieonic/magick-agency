@@ -36,7 +36,8 @@ test('New campaign: a taken name is said under the name when the customers are a
   await page.getByRole('button', { name: 'Add 1 customer' }).click();
   await expect(page.getByText('What is this campaign for?')).toBeVisible({ timeout: 30_000 });
   const { campaigns } = await supervisorApi.req<{ campaigns: Array<{ name: string; contacts_total: number }> }>('GET', '/proxy/agency/campaigns');
-  expect(campaigns.map((c) => [c.name, c.contacts_total]).sort()).toEqual([['Diwali dues', 1], ['Diwali dues, second list', 1]]);
+  expect(Object.fromEntries(campaigns.map((c) => [c.name, c.contacts_total]))).toEqual({ 'Diwali dues': 1, 'Diwali dues, second list': 1 });
+  expect(campaigns).toHaveLength(2);
 });
 
 test('Settings: a rename to a taken name keeps the other edits, and both save under a free one', async ({ page, world, supervisorApi }) => {
