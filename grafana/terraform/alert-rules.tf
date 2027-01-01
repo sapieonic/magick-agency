@@ -944,6 +944,22 @@ locals {
     # while the carrier is off.
     "sip-trunks" = [
       {
+        uid  = "agy-gossip-campaign-paused"
+        name = "A campaign was paused because its SIP trunk did not take the calls"
+        # docs/gossip.md §5: each one is a campaign whose agents get no calls until a supervisor
+        # resumes it, and the trunk is ours to put right, so any one counts (threshold 0.5, N-0.5).
+        # `trunk_refused` has no other alert: agy-gossip-dials-refused leaves it out. Sparse: the
+        # new-series guard. Warns (Slack): one campaign, not the carrier.
+        expr          = "sum by (service_name, cause) (((gossip_campaign_pauses_total{${local.agency}} unless gossip_campaign_pauses_total{${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_campaign_pauses_total{${local.agency}}[15m]))"
+        op            = "gt"
+        threshold     = 0.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A campaign was paused: its SIP trunk did not take the calls ({{ $labels.cause }})"
+        description   = "gossip_campaign_pauses_total{cause=\"{{ $labels.cause }}\"} advanced in 15m on {{ $labels.service_name }}: the dialler paused a campaign on GosSIP, our own SIP edge, because its trunk did not take the calls (docs/gossip.md §5). Its agents get no calls until a supervisor resumes it. trunk_busy: too few lines for the campaigns on the trunk. trunk_fault: the trunk, the edge or our settings. trunk_refused: the provider refuses the calls, or says every number is dead (the wrong number format). The ERROR 'Agency campaign auto-paused' names the campaign. Put it right, then ask its supervisor to resume it. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
         uid  = "agy-gossip-signatures-refused"
         name = "Requests signed by the SIP edge are refused"
         # The edge signs its callbacks and its audio sockets (GS13). Refused, a person who answers

@@ -1,4 +1,5 @@
 import { createChildLogger } from '@magick-agency/observability';
+import { trackGossipCampaignPause } from '@magick-agency/observability/metrics/voice';
 import { agencyCampaignRepository } from '../db/repositories/agency.repository.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import type { AgencyCampaignRecord, CarrierAccountPauseReason } from '../db/models/agency.model.js';
@@ -68,6 +69,7 @@ export async function pauseCampaignForCarrierAccount(
   try {
     const paused = await agencyCampaignRepository.pauseForCarrierAccount(campaign.id, reason);
     if (!paused) return false;
+    if (opts.cause && opts.cause !== 'carrier_api_refused') trackGossipCampaignPause(opts.cause);
     log.error(
       {
         campaignId: campaign.id,

@@ -414,6 +414,15 @@ export function trackGossipDialRefusal(cause: GossipDialRefusalCause): void {
   safeEmit('gossip-dial-refusal', () => gossipDialRefusalsTotal.inc({ cause }));
 }
 
+// ── Campaigns paused for a trunk's trouble (docs/gossip.md §5) ────────────────
+const gossipCampaignPausesTotal = counter<'cause'>(meter, 'gossip_campaign_pauses_total', {
+  description: 'Campaigns paused by the dialler because their trunk did not take the calls, by cause (trunk_fault, trunk_refused, trunk_busy)',
+});
+
+export function trackGossipCampaignPause(cause: 'trunk_fault' | 'trunk_refused' | 'trunk_busy'): void {
+  safeEmit('gossip-campaign-pause', () => gossipCampaignPausesTotal.inc({ cause }));
+}
+
 // ── GosSIP recordings (docs/gossip.md GS11) ───────────────────────────────────
 const gossipRecordingsTotal = counter<'result'>(meter, 'gossip_recordings_total', {
   description: 'Recordings of GosSIP calls, by result: stored, partial (stored, but the edge lost the end of it), failed (the edge could not upload it), not_ours (a file outside our part of the bucket, not read), orphaned (its call is gone, to be deleted), deleted',
