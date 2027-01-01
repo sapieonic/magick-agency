@@ -91,6 +91,19 @@ export class GossipTrunkRepository {
     return rows.map((row) => ({ trunkId: row.id, limit: row.max_channels, callerIds: row.caller_ids }));
   }
 
+  /** Whether any of `callerIds` is an active number on a trunk that is on and that the tenant may use. */
+  async anyOnUsableTrunk(tenantId: string, callerIds: readonly string[]): Promise<boolean> {
+    const { rows } = await getPool().query<{ ok: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM unnest($2::text[]) AS given
+           JOIN phone_numbers pn ON ${digitsMatchSql('pn.phone_number', 'given')} AND pn.status = 'active'
+           JOIN gossip_trunks t ON t.id = pn.gossip_trunk_id
+          WHERE t.enabled AND (t.tenant_id IS NULL OR t.tenant_id = $1::uuid)) AS ok`,
+      [tenantId, callerIds],
+    );
+    return rows[0]!.ok;
+  }
+
   /** The calls live on a trunk now, every tenant's: campaign dials and soft-phone calls, by the number each goes out on. */
   async liveCalls(trunkId: string): Promise<number> {
     const live = (table: string): string =>

@@ -73,11 +73,12 @@
  *
  * Messages are British English and name no carrier brand (they reach the console).
  */
+import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
 import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
 import { providerConcurrencyRepository } from '@magick-agency/db/repositories/provider-concurrency.repository';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import type { AgencyCampaignRecord } from '../db/models/agency.model.js';
-import { carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
+import { carrierHasServiceAccount, carrierNumbersNeedTrunk } from '../telephony/carrier-catalog.js';
 import { carrierDialReady, serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { DEFAULT_CAMPAIGN_PROVIDER } from './campaign-carrier.js';
@@ -326,6 +327,14 @@ export function carrierNotReadyBlocker(
   return serviceAccountDialReady(campaign.telephony_provider) ? null : CARRIER_NOT_READY;
 }
 
+/** On a carrier whose numbers go out on trunks: every trunk of `numbers` is turned off (docs/gossip.md GS2). */
+async function everyTrunkIsOff(
+  campaign: Pick<AgencyCampaignRecord, 'tenant_id' | 'telephony_provider'>, numbers: readonly string[],
+): Promise<boolean> {
+  return carrierNumbersNeedTrunk(campaign.telephony_provider)
+    && !(await gossipTrunkRepository.anyOnUsableTrunk(campaign.tenant_id, numbers));
+}
+
 /**
  * What blocks the campaign from placing a call now, in the order start and resume answer
  * them (PL12, PL13 or CR9, PL14), or `[]`. Checked after `campaignCredentialStartRefusal` (an
@@ -342,7 +351,7 @@ export async function campaignDialBlockers(
     [CARRIER_NOT_READY, Promise.resolve(carrierNotReadyBlocker(campaign) !== null)],
     // An empty stored pool is not this one (the write refuses it; pacing names it apart).
     [CALLER_IDS_UNAVAILABLE, usableCallerIds(campaign as AgencyCampaignRecord).length > 0
-      ? dialableCallerIds(campaign).then((numbers) => numbers.length === 0)
+      ? dialableCallerIds(campaign).then((numbers) => numbers.length === 0 || everyTrunkIsOff(campaign, numbers))
       : Promise.resolve(false)],
     [CARRIER_CAPACITY_UNALLOCATED, carrierCapacityMissing(campaign)],
   ];

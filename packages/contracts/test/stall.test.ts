@@ -38,6 +38,7 @@ describe('stall vocabulary', () => {
       'no_carrier_capacity',
       'dnc_unavailable',
       'no_agents_available',
+      'caller_ids_waiting',
       'concurrency_saturated',
       'outside_calling_hours',
       'list_exhausted_retries_pending',

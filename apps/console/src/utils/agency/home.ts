@@ -216,6 +216,7 @@ const STALL_ROUTE: Record<AgencyStallCode, { tone: HomeTone; tab: CampaignTabId;
   dnc_unavailable: { tone: 'danger', tab: 'health', action: 'Open Health' },
   // The health strip's own link for this one.
   no_agents_available: { tone: 'warning', tab: 'agents', action: 'Open the floor' },
+  caller_ids_waiting: { tone: 'warning', tab: 'health', action: 'Open Health' },
   concurrency_saturated: { tone: 'warning', tab: 'health', action: 'Open Health' },
   elevated_failure_rate: { tone: 'warning', tab: 'health', action: 'Open Health' },
   outside_calling_hours: { tone: 'info', tab: 'overview', action: 'Open campaign' },

@@ -31,6 +31,9 @@ import { GossipClient } from '@magick-comms/gossip-sdk';
 import { callCore } from '../../../src/api/core-dispatch.js';
 import { getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
+import { allCallerIdsWaiting } from '../../../src/agency/caller-ids-held.js';
+import { campaignDialBlockers } from '../../../src/agency/campaign-dialability.js';
+import { agencyCampaignRepository } from '../../../src/db/repositories/agency.repository.js';
 import { AgencyReaper } from '../../../src/agency/reaper.js';
 import { config } from '../../../src/config/index.js';
 import { GOSSIP_DIAL_TIMEOUT_MS, setGossipClientForTests } from '../../../src/telephony/gossip/gossip-edge.js';
@@ -240,6 +243,38 @@ describe('a dial with no clear answer', () => {
     expect(await settled(contactId)).toMatchObject({ state: 'pending', attempt_count: 1, our_fault_attempts: 0 });
     expect(await extraAttempt(contactId)).toEqual({ left: 0, callback_source: null, applied: ['extra_attempts'] });
   }, 60_000);
+});
+
+describe('what the supervisor is told', () => {
+  it('its numbers wait for a line: held by the carrier, or on a trunk with all its calls up', async () => {
+    const { campaignId, contactId } = await campaign();
+    const row = (await agencyCampaignRepository.findById(campaignId))!;
+    setCallerIdHolds(new SharedCallerIdHolds(null));
+    const waiting = () => allCallerIdsWaiting(row, [NUMBER]);
+    expect(await waiting()).toBe(false);
+    await getTestPool().query(`UPDATE gossip_trunks SET config = jsonb_set(config, '{max_channels}', '1') WHERE id = $1`, [TRUNK]);
+    expect(await waiting()).toBe(false);
+    await getTestPool().query(
+      `INSERT INTO agency_call_attempts (campaign_id, contact_id, tenant_id, account_id, attempt_number, state, caller_id, dialed_at)
+       VALUES ($1, $2, $3, $4, 1, 'dialing', $5, now())`, [campaignId, contactId, TENANT, ACCOUNT, NUMBER]);
+    expect(await waiting()).toBe(true);
+    await getTestPool().query(`UPDATE gossip_trunks SET config = jsonb_set(config, '{max_channels}', '2') WHERE id = $1`, [TRUNK]);
+    expect(await waiting()).toBe(false);
+    const holds = new SharedCallerIdHolds(null);
+    setCallerIdHolds(holds);
+    await holds.hold('gossip', NUMBER, 60_000);
+    expect(await waiting()).toBe(true);
+    expect(await allCallerIdsWaiting({ telephony_provider: 'plivo' }, [NUMBER])).toBe(false);
+  });
+
+  it('start and resume are refused while every trunk of its numbers is off', async () => {
+    const row = (await agencyCampaignRepository.findById((await campaign()).campaignId))!;
+    expect(await campaignDialBlockers(row)).toEqual([]);
+    await getTestPool().query('UPDATE gossip_trunks SET enabled = false WHERE id = $1', [TRUNK]);
+    expect(await campaignDialBlockers(row)).toMatchObject([{ code: 'campaign_caller_ids_unavailable' }]);
+    await getTestPool().query('UPDATE gossip_trunks SET enabled = true WHERE id = $1', [TRUNK]);
+    expect(await campaignDialBlockers(row)).toEqual([]);
+  });
 });
 
 describe('the soft phone', () => {

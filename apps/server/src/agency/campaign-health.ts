@@ -1,3 +1,4 @@
+import { carrierTrunkFaultsPause } from '../telephony/carrier-catalog.js';
 import {
   AGENCY_STALL_PRIORITY,
   type AgencyStall,
@@ -100,6 +101,11 @@ export interface CampaignHealthInputs {
    */
   carrierCapacityMissing: boolean | null;
   /**
+   * Whether every caller ID it could dial from waits for a line (`allCallerIdsWaiting`), read for a
+   * running campaign; `null` when not read or the read failed. Optional: absent is null.
+   */
+  callerIdsWaiting?: boolean | null;
+  /**
    * Why a running predictive campaign dials 1:1 now (PD9, PD10), from the pacing tick's own rule
    * (`predictive/runtime-conditions.ts`, read for the strip by `readPredictiveOneToOne`); null when
    * it rings first, when the campaign is power, or when the read failed. Optional: absent is null.
@@ -188,6 +194,7 @@ export function diagnoseAll(input: CampaignHealthInputs): AgencyStall[] {
     found.set('auto_paused_carrier', {
       code: 'auto_paused_carrier',
       reason: carrierPause,
+      ...(carrierTrunkFaultsPause(campaign.telephony_provider) ? { platform_trunk: true as const } : {}),
       paused_at: (campaign.paused_at ?? new Date()).toISOString(),
     });
   }
@@ -223,6 +230,12 @@ export function diagnoseAll(input: CampaignHealthInputs): AgencyStall[] {
       on_call: byState.on_call,
       last_dial_at: input.lastDialAt?.toISOString() ?? null,
     });
+  }
+
+  // 3a — agents are free and the trunk is not: full, down or silent. Below staffing, since with
+  // nobody free a full trunk is only our own calls going on.
+  if (campaign.status === 'running' && input.callerIdsWaiting === true) {
+    found.set('caller_ids_waiting', { code: 'caller_ids_waiting' });
   }
 
   // 4 — capacity. Account-wide, shared with every campaign on the account.

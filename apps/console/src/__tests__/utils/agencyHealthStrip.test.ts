@@ -37,6 +37,7 @@ describe('stall priority', () => {
       'no_carrier_capacity',
       'dnc_unavailable',
       'no_agents_available',
+      'caller_ids_waiting',
       'concurrency_saturated',
       'outside_calling_hours',
       'list_exhausted_retries_pending',
@@ -137,6 +138,20 @@ describe('stallCopy — the carrier-account diagnoses', () => {
     expect(copy.evidence).toBe('3 caller IDs chosen, none still available.');
     expect(copy.advice).toMatch(/campaign’s settings.*contact support/);
     expect(`${copy.headline} ${copy.advice}`).not.toMatch(VENDOR);
+  });
+
+  it('a pause on the platform’s own trunks asks for support, never for the account’s destinations or balance', () => {
+    const copy = stallCopy(
+      { code: 'auto_paused_carrier', reason: 'carrier_refusing_calls', platform_trunk: true, paused_at: '2026-11-04T09:00:00.000Z' }, at, { onHold: false });
+    expect(copy.headline).toBe('Paused automatically — several calls in a row could not be completed on this campaign’s carrier.');
+    expect(copy.advice).toBe('Contact support and give them this campaign’s name. Resume it once they say the carrier is working.');
+  });
+
+  it('caller_ids_waiting says it clears by itself, and when to call support', () => {
+    const copy = stallCopy({ code: 'caller_ids_waiting' }, at, { onHold: false });
+    expect(copy.headline).toBe('Waiting for a free line on this campaign’s carrier.');
+    expect(copy.advice).toMatch(/^Calls start again by themselves.*contact support\.$/);
+    expect(`${copy.headline} ${copy.evidence} ${copy.advice}`).not.toMatch(VENDOR);
   });
 
   it('no_carrier_capacity names support as the fix', () => {

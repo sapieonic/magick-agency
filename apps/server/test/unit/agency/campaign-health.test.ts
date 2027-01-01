@@ -236,6 +236,24 @@ describe('the carrier-account diagnoses', () => {
   });
 });
 
+describe('waiting for a line of its trunk (docs/gossip.md §5)', () => {
+  it('a running campaign whose numbers all wait is named; unknown, and a paused one, are silence', () => {
+    expect(campaignHealth(healthy({ callerIdsWaiting: true })).stall).toEqual({ code: 'caller_ids_waiting' });
+    for (const callerIdsWaiting of [null, false, undefined]) expect(campaignHealth(healthy({ callerIdsWaiting })).stall).toBeNull();
+    expect(campaignHealth(healthy({ campaign: campaign({ status: 'paused', pause_reason: 'supervisor' }), callerIdsWaiting: true })).stall).toBeNull();
+  });
+
+  it('a carrier pause says whose trunk it was only where the trunk is ours', () => {
+    const stall = (telephony_provider: string) => campaignHealth(healthy({
+      campaign: campaign({ status: 'paused', pause_reason: 'carrier_refusing_calls', paused_at: new Date('2026-08-14T09:00:00Z'), telephony_provider }),
+    })).stall;
+    expect(stall('gossip')).toEqual({ code: 'auto_paused_carrier', reason: 'carrier_refusing_calls', platform_trunk: true, paused_at: '2026-08-14T09:00:00.000Z' });
+    for (const other of ['plivo', 'twilio', 'voicelink']) {
+      expect(stall(other)).toEqual({ code: 'auto_paused_carrier', reason: 'carrier_refusing_calls', paused_at: '2026-08-14T09:00:00.000Z' });
+    }
+  });
+});
+
 describe('evidence, and the refusals', () => {
   it('carries the FROZEN abandonment rate, not a live one', () => {
     const { stall } = campaignHealth(healthy({
