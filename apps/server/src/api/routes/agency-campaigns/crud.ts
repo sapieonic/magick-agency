@@ -35,6 +35,7 @@ import { sendRefusal } from '../helpers/refusal.js';
 // How many ids one `GET /summaries` may name; the staffing `my-*` routes split
 // longer lists into reads of at most this many.
 import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
+import { campaignNameIssue } from '../../../agency/campaign-name.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, orNameTaken, ownedCampaign, replyCarrierRefusal } from './guards.js';
 import { contextColumnsRejected, predictiveConditionsRejected, replyPredictiveRefusal } from './guards.js';
 import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
@@ -250,9 +251,10 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     const callerIdsError = callerIdsIssue(body?.caller_ids);
 
-    if (!name || callerIdsError) {
+    const nameError = campaignNameIssue(name);
+    if (nameError || callerIdsError) {
       return replyValidationFailed(reply, {
-        ...(name ? {} : { name: 'name is required' }),
+        ...(nameError ? { name: nameError } : {}),
         ...(callerIdsError ? { caller_ids: callerIdsError } : {}),
       });
     }
@@ -479,7 +481,8 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // A rename is stored trimmed, as a create is. A taken name is the write's to refuse (CN1).
     if ('name' in body) {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
-      if (!name) return replyValidationFailed(reply, { name: 'name is required' });
+      const nameError = campaignNameIssue(name);
+      if (nameError) return replyValidationFailed(reply, { name: nameError });
       body.name = name;
     }
     // Checked on the PATCH too, not just create — for the same reason as the

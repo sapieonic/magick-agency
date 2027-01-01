@@ -21,7 +21,7 @@ import { AGENCY_CALL_TONES_DEFAULT, type AgencyRetryPreview, type AgencyRetrySel
 // than restated, so the number the API publishes as `max_seed_rows` and the number
 // the transaction refuses on are the same token.
 import { RETRY_MAX_SEED_ROWS } from '@magick-agency/domain/retry-campaign-bounds';
-import { freeCampaignName } from './campaign-name.js';
+import { freeRetryName } from './campaign-name.js';
 import { CAMPAIGN_INSERT_COLUMNS_SQL } from './sql-fragments.js';
 import { neverSeededSuppressionSql, params, retrySelectionConditions } from './query-builders.js';
 
@@ -206,7 +206,7 @@ export async function previewRetry(parentId: string, selector: AgencyRetrySelect
     parent_contacts_total: Number(row.parent_contacts_total ?? 0),
     retry_generation: generation,
     max_seed_rows: RETRY_MAX_SEED_ROWS,
-    suggested_name: await freeCampaignName(row.tenant_id, row.account_id, defaultRetryName(row.name, generation)),
+    suggested_name: await freeRetryName(row, generation),
   };
 }
 
@@ -318,9 +318,14 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
   const prior = await spentBy();
   if (prior) return { status: 'replayed', campaign: prior };
 
-  const pickName = () => input.nameIsDefault
-    ? freeCampaignName(input.parent.tenant_id, input.parent.account_id, input.name)
-    : Promise.resolve(input.name);
+  // The free numbers run out only when many retries are created at the same moment and each takes the
+  // number the others picked; the last pick then takes a name nobody else can have picked.
+  const generation = (input.parent.retry_generation ?? 0) + 1;
+  const pickName = async (pick: number) => {
+    if (!input.nameIsDefault) return input.name;
+    if (pick < DEFAULT_NAME_PICKS) return freeRetryName(input.parent, generation);
+    return defaultRetryName(input.parent.name, generation, ` (${randomUUID().slice(0, 8)})`);
+  };
 
   try {
     const attempt = (name: string) => withTransaction<AgencyRetryCreateResult>(async (client, tx) => {
@@ -663,7 +668,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
     }, { pool, isolation: 'REPEATABLE READ' });
     let serializationRetried = false;
     let picks = 1;
-    let name = await pickName();
+    let name = await pickName(picks);
     for (;;) {
       try {
         return await attempt(name);
@@ -674,7 +679,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
         } else if (input.nameIsDefault && isCampaignNameTaken(err) && picks < DEFAULT_NAME_PICKS
           && !(await spentBy())) {
           picks += 1;
-          name = await pickName();
+          name = await pickName(picks);
         } else throw err;
       }
     }

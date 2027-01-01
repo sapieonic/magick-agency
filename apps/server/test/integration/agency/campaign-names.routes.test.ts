@@ -131,6 +131,25 @@ describe('campaign names (integration)', () => {
       expect(res.statusCode).toBe(400);
       expect(res.json().details).toEqual({ name: 'name is required' });
     });
+
+    it('refuses a name longer than the column, on a create too, and takes one that fills it', async () => {
+      const c = (await create('Diwali Offer')).json();
+      for (const res of [await create('x'.repeat(256)), await send('PATCH', `/${c.id}`, { name: 'x'.repeat(256) })]) {
+        expect(res.statusCode).toBe(400);
+        expect(res.json().details).toEqual({ name: 'name must be at most 255 characters' });
+      }
+      expect((await send('PATCH', `/${c.id}`, { name: '🪔'.repeat(255) })).statusCode).toBe(200);
+    });
+
+    it('answers two campaigns taking each other\'s name at once with refusals, never an error', async () => {
+      const [a, b] = [(await create('A')).json().id, (await create('B')).json().id];
+      for (let round = 0; round < 40; round += 1) {
+        const answers = await Promise.all([
+          send('PATCH', `/${a}`, { name: 'B', caller_ids: CALLER_IDS }), send('PATCH', `/${b}`, { name: 'A', caller_ids: CALLER_IDS }),
+        ]);
+        expect(answers.map((r) => r.statusCode)).toEqual([409, 409]);
+      }
+    });
   });
 
   describe('campaigns that already shared a name', () => {
@@ -173,10 +192,14 @@ describe('campaign names (integration)', () => {
       }
     });
 
-    it('numbers the default sent as a name, as a console loaded before the rule sends it', async () => {
-      const id = await parent();
+    it.each([
+      ['as it is', 'Diwali Offer', 'Diwali Offer — Retry 1'],
+      ['in another case', 'Diwali Offer', 'DIWALI offer — retry 1'],
+      ['of a parent stored with outer spaces', ' Diwali Offer ', 'Diwali Offer — Retry 1'],
+    ])('numbers the default sent as a name, %s, as a console loaded before the rule sends it', async (_what, parentName, name) => {
+      const id = await parent(parentName);
       await retry(id);
-      const res = await retry(id, { name: 'Diwali Offer — Retry 1' });
+      const res = await retry(id, { name });
       expect(res.statusCode).toBe(201);
       expect(res.json().campaign.name).toBe('Diwali Offer — Retry 1 (2)');
     });
@@ -202,14 +225,35 @@ describe('campaign names (integration)', () => {
       await retry(id);
       const name = (await retry(id)).json().campaign.name as string;
       expect(name).toHaveLength(255);
-      expect(name.endsWith(' (2)')).toBe(true);
+      expect(name.endsWith('x — Retry 1 (2)')).toBe(true);
     });
 
-    it('creates every one of several default retries sent at once', async () => {
+    it('never cuts an emoji of a long parent name in half', async () => {
+      const id = await parent(`${'x'.repeat(244)}${'🪔'.repeat(11)}`);
+      for (const ending of [' — Retry 1', ' — Retry 1 (2)']) {
+        const offered = await suggested(id);
+        const name = (await retry(id)).json().campaign.name as string;
+        expect(name).toBe(offered);
+        expect(name.endsWith(ending)).toBe(true);
+        expect(name).not.toContain('\uFFFD');
+        expect([...name]).toHaveLength(255);
+      }
+    });
+
+    it('leaves a name free that only an archived campaign or another account has', async () => {
       const id = await parent();
-      const answers = await Promise.all(Array.from({ length: 8 }, () => retry(id)));
-      expect(answers.map((a) => a.statusCode)).toEqual(Array(8).fill(201));
-      expect(new Set(answers.map((a) => a.json().campaign.name)).size).toBe(8);
+      const first = (await retry(id)).json().campaign;
+      await insertAgencyCampaign({ name: 'Diwali Offer — Retry 1 (2)', account_id: OTHER_ACCOUNT });
+      expect(await suggested(id)).toBe('Diwali Offer — Retry 1 (2)');
+      await send('POST', `/${first.id}/archive`);
+      expect(await suggested(id)).toBe('Diwali Offer — Retry 1');
+    });
+
+    it('creates every one of many default retries sent at once', async () => {
+      const id = await parent();
+      const answers = await Promise.all(Array.from({ length: 40 }, () => retry(id)));
+      expect(answers.map((a) => a.statusCode)).toEqual(Array(40).fill(201));
+      expect(new Set(answers.map((a) => a.json().campaign.name)).size).toBe(40);
     });
 
     it('replays one key sent twice at once, named or not, rather than refusing its own name', async () => {

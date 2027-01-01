@@ -33,6 +33,7 @@ import {
 import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { isCampaignNameTaken } from '../../../agency/campaign-name.js';
+import { isDeadlock } from '@magick-agency/db/pg-errors';
 import { AGENCY_CAMPAIGN_NAME_TAKEN_CODE } from '@magick-agency/contracts/errors';
 
 /**
@@ -198,7 +199,14 @@ export async function orNameTaken<T extends object>(
   reply: FastifyReply, name: string, write: () => Promise<T>,
 ): Promise<T | null> {
   try {
-    return await write();
+    try {
+      return await write();
+    } catch (err) {
+      // Two campaigns taking each other's name at once wait on each other, and Postgres ends one of
+      // the two with a deadlock. Nothing of it was written: once more, and the rule answers.
+      if (!isDeadlock(err)) throw err;
+      return await write();
+    }
   } catch (err) {
     if (!isCampaignNameTaken(err)) throw err;
     const message = `There is already a campaign called "${name}" in this account. Choose another name.`;

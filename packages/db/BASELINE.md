@@ -2708,7 +2708,9 @@ marks the campaigns that already shared a name, so the index builds whatever the
 campaign is renamed. **`trg_agency_campaigns_name`** (`agency_campaign_take_name()`) clears the mark
 when a campaign takes a name again and refuses, under the index's own name, a name a marked campaign
 holds. Takes ACCESS EXCLUSIVE on `agency_campaigns`, a small table, after `SET LOCAL lock_timeout =
-'10s'`. **Down** drops the four; no campaign changes. **Tests**:
+'10s'`. A data-only restore of this table needs `pg_restore --disable-triggers`: the trigger clears the
+mark of every row it inserts. A full dump restores as it is. **Down** drops the four; no campaign
+changes. **Tests**:
 `test/integration/db/campaign-names-unique-migration.test.ts` and the down → up suite in
 `baseline-down-up.test.ts`; the routes in
 `apps/server/test/integration/agency/campaign-names.routes.test.ts`.

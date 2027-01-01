@@ -29,7 +29,8 @@ import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.re
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, orNameTaken, ownedCampaign, predictiveConditionsRejected, replyCarrierRefusal } from './guards.js';
 import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
-import { CAMPAIGN_NAME_MAX, defaultRetryName } from '../../../agency/campaign-name.js';
+import { nameKey } from '../../../utils/name-key.js';
+import { clipName, defaultRetryName } from '../../../agency/campaign-name.js';
 import { serviceCallerIdsJudged, servicePinnedRefusalLocked } from '../../../agency/campaign-carrier.js';
 import { serviceCallerIdsRefused } from '../../../agency/service-caller-ids.js';
 import { ACTOR_NAME_MAX, ACTOR_USER_ID_MAX } from './lifecycle.js';
@@ -372,13 +373,11 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
 
     const generation = parent.retry_generation + 1;
     const requestedName = typeof body['name'] === 'string' ? body['name'].trim() : '';
-    // Truncated rather than refused, and rather than left to Postgres. `POST /`
-    // passes a name straight through, so a 256-character one raises `22001 value
-    // too long` and surfaces as a 500 on a request that is merely long — a small
+    // Truncated rather than refused (`POST /` refuses a name over the column's width) — a small
     // divergence, in the direction of the same rule `readTransitionActor` applies
     // to `actor_name`: a display string is read, so losing its tail is cosmetic.
     const defaultName = defaultRetryName(parent.name, generation);
-    const name = requestedName ? requestedName.slice(0, CAMPAIGN_NAME_MAX) : defaultName;
+    const name = requestedName ? clipName(requestedName) : defaultName;
 
     const inherited = Object.fromEntries(
       RETRY_CONFIG_KEYS.map((key) => [key, key === 'caller_ids' ? inheritedCallerIds : parent[key]]),
@@ -389,7 +388,7 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
       name,
       // CN5: a default is numbered until it is free; a name the caller chose is refused when taken.
       // The default sent as a name is the default: a console loaded before CN5 sends what it prefilled.
-      nameIsDefault: name === defaultName,
+      nameIsDefault: nameKey(name) === nameKey(defaultName),
       selector: parsed.filters,
       config: { ...inherited, ...overrides } as AgencyCampaignConfigColumns,
       // The originator header, exactly as `POST /` records it: the public layer
