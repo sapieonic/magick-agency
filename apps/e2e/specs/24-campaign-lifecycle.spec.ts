@@ -86,18 +86,21 @@ test('Settings: a change is saved, the history says who made it, and bad setting
   }
 });
 
-// Product bug: the campaign PATCH checks neither `name` nor `wrapup_seconds` (the create refuses a
-// blank name, and the column says "0 = no wrap-up"), so a campaign can be left with no name at all.
-for (const [what, bad] of [['a blank name', { name: '   ' }], ['a negative wrap-up', { wrapup_seconds: -4 }]] as const) {
-  test(`Settings: ${what} is refused`, async ({ world, supervisorApi }) => {
-    const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
-    const { status, text } = await supervisorApi.raw('PATCH', path(id), bad);
-    // Saved is the bug; any other answer is something else, and fails.
-    expect([200, 400], text).toContain(status);
-    test.fail(true, `PATCH /campaigns/:id stores ${what}`);
-    expect(status).toBe(400);
-  });
-}
+test('Settings: a blank name is refused', async ({ world, supervisorApi }) => {
+  const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
+  const { status, text } = await supervisorApi.raw('PATCH', path(id), { name: '   ' });
+  expect(status, text).toBe(400);
+});
+
+// Product bug: the campaign PATCH does not check `wrapup_seconds` (the column says "0 = no wrap-up").
+test('Settings: a negative wrap-up is refused', async ({ world, supervisorApi }) => {
+  const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
+  const { status, text } = await supervisorApi.raw('PATCH', path(id), { wrapup_seconds: -4 });
+  // Saved is the bug; any other answer is something else, and fails.
+  expect([200, 400], text).toContain(status);
+  test.fail(true, 'PATCH /campaigns/:id stores a negative wrap-up');
+  expect(status).toBe(400);
+});
 
 const ZONE = 'Asia/Kolkata';
 /** A running campaign open from `from` to `to` minutes from now in India: Anil there, Priya in Honolulu. */

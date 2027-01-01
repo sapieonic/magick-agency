@@ -377,9 +377,8 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
     // too long` and surfaces as a 500 on a request that is merely long — a small
     // divergence, in the direction of the same rule `readTransitionActor` applies
     // to `actor_name`: a display string is read, so losing its tail is cosmetic.
-    const name = requestedName
-      ? requestedName.slice(0, CAMPAIGN_NAME_MAX)
-      : defaultRetryName(parent.name, generation);
+    const defaultName = defaultRetryName(parent.name, generation);
+    const name = requestedName ? requestedName.slice(0, CAMPAIGN_NAME_MAX) : defaultName;
 
     const inherited = Object.fromEntries(
       RETRY_CONFIG_KEYS.map((key) => [key, key === 'caller_ids' ? inheritedCallerIds : parent[key]]),
@@ -389,7 +388,8 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
       parent,
       name,
       // CN5: a default is numbered until it is free; a name the caller chose is refused when taken.
-      nameIsDefault: !requestedName,
+      // The default sent as a name is the default: a console loaded before CN5 sends what it prefilled.
+      nameIsDefault: name === defaultName,
       selector: parsed.filters,
       config: { ...inherited, ...overrides } as AgencyCampaignConfigColumns,
       // The originator header, exactly as `POST /` records it: the public layer

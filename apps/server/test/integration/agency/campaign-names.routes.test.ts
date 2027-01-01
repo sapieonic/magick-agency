@@ -173,6 +173,14 @@ describe('campaign names (integration)', () => {
       }
     });
 
+    it('numbers the default sent as a name, as a console loaded before the rule sends it', async () => {
+      const id = await parent();
+      await retry(id);
+      const res = await retry(id, { name: 'Diwali Offer — Retry 1' });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().campaign.name).toBe('Diwali Offer — Retry 1 (2)');
+    });
+
     it('keeps the suggestion inside the column when the parent\'s name fills it', async () => {
       const id = await parent('x'.repeat(255));
       await retry(id);
@@ -183,9 +191,9 @@ describe('campaign names (integration)', () => {
 
     it('creates every one of several default retries sent at once', async () => {
       const id = await parent();
-      const answers = await Promise.all([1, 2, 3, 4].map(() => retry(id)));
-      expect(answers.map((a) => a.statusCode)).toEqual([201, 201, 201, 201]);
-      expect(new Set(answers.map((a) => a.json().campaign.name)).size).toBe(4);
+      const answers = await Promise.all(Array.from({ length: 8 }, () => retry(id)));
+      expect(answers.map((a) => a.statusCode)).toEqual(Array(8).fill(201));
+      expect(new Set(answers.map((a) => a.json().campaign.name)).size).toBe(8);
     });
 
     it('replays one key sent twice at once, named or not, rather than refusing its own name', async () => {

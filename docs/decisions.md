@@ -1088,16 +1088,16 @@ rest are defaults decided while building it:
 
 ## Campaign names (CN)
 
-No two campaigns of an account have the same name (ClickUp 14ygtkjjvhp, 2026-12-31). The ticket asks
+No two campaigns of an account have the same name (asked for on ClickUp, 2026-12-31). The ticket asks
 only for unique names; the rest are defaults decided while building it:
 
 | ID | Decision | Status |
 |---|---|---|
-| CN1 | A campaign's name is unique within its account, ignoring case and surrounding or repeated spaces (the comparison of account and template names, AA2 and CT13: `agency_campaign_name_key` in SQL, `nameKey` in TypeScript). Two accounts may use one name. Held by the unique index `uq_agency_campaigns_name` and its trigger (0128), so two creates at the same moment end as one campaign and one refusal. Refused 409 `campaign_name_taken`, with the sentence in `message` and under the field in `details.name`, by the create, the PATCH and the retry; the console shows it under the name and keeps everything else entered | **Default, pending Manas** |
+| CN1 | A campaign's name is unique within its account, ignoring case and surrounding or repeated spaces (the comparison of account and template names, AA2 and CT13: `agency_campaign_name_key` in SQL, `nameKey` in TypeScript; unlike those, a name holding an invisible character is not refused, and counts as another name). Two accounts may use one name. Held by the unique index `uq_agency_campaigns_name` and its trigger (0128), so two creates at the same moment end as one campaign and one refusal. Refused 409 `campaign_name_taken`, with the sentence in `message` and under the field in `details.name`, by the create, the PATCH and the retry; the console shows it under the name and keeps everything else entered | **Default, pending Manas** |
 | CN2 | Every campaign that is not archived counts, whatever its status: a finished or stopped campaign keeps its name, because reports, Insights and the pickers go on naming it | **Default, pending Manas** |
 | CN3 | An archived campaign gives its name up, as an archived template does (CT13). A restore takes it again: when another campaign has it by then, the restore is refused 409 `campaign_name_taken` and either one is renamed first (an archived campaign's settings still save, AR7) | **Default, pending Manas** |
 | CN4 | Campaigns that already shared a name when 0128 ran keep it: none is renamed, and every other setting of theirs still saves. They are marked `name_shared_before_rule`. No other campaign can take the name while one of them has it, and one that is renamed, or archived and restored, follows the rule from then on. The mark is never on the wire | **Default, pending Manas** |
-| CN5 | A retry nobody named is always created: `<parent> — Retry <n>`, then `<parent> — Retry <n> (2)`, `(3)` and so on, the first that is free. The preview serves it as `suggested_name`; an untouched name is not sent, so the server picks again if another campaign took it meanwhile. A name the supervisor typed is refused when taken. A replayed idempotency key answers with its campaign before the name is judged | **Default, pending Manas** |
+| CN5 | A retry nobody named is always created: `<parent> — Retry <n>`, then `<parent> — Retry <n> (2)`, `(3)` and so on, the first that is free. The preview serves it as `suggested_name`; an untouched name is not sent, so the server picks again if another campaign took it meanwhile. The plain default sent as a name is treated the same (a console loaded before this sends it). Any other name the supervisor typed is refused when taken. A replayed idempotency key answers with its campaign before the name is judged | **Default, pending Manas** |
 | CN6 | A rename is stored trimmed, and a name of only spaces is refused 400, as on a create | **Default, pending Manas** |
 
 ## Compare agents (CP)

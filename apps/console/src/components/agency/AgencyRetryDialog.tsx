@@ -221,6 +221,8 @@ export function AgencyRetryDialog({
   useEffect(() => {
     if (!open) return;
     setTypedName(null);
+    // The last opening's preview suggests a name that may be taken since.
+    setPreview(null);
     setNameError(null);
     setCallerIds([...(campaign.caller_ids ?? [])]);
     setWindowStart(trimSeconds(campaign.calling_window_start));

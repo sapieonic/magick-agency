@@ -101,7 +101,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/integration/agency/agency-campaign-stats-sharing.test.ts` | 9 |
 | `apps/server/test/integration/agency/agency-campaign-summaries.routes.test.ts` | ~9 |
 | `apps/server/test/integration/agency/agency-campaign-archive.routes.test.ts` (AR1–AR7: archive a draft or stopped campaign and who did it, every other status refused, archived twice refused, restore, Start refused on an archived draft by the route and by `transitionStatus`, Stop, Pause and Resume refused as before archiving, an archive landing between Start's read and write named, the archive losing to a Start, the list's `archived` filter and its 400, another account's campaign) | 16 |
-| `apps/server/test/integration/agency/campaign-names.routes.test.ts` (CN1–CN6: the create, the rename, the retry and a restore refused on a taken name, several creates at once, campaigns that already shared a name still saving, a default retry always free, a key sent twice at once replayed) | 19 |
+| `apps/server/test/integration/agency/campaign-names.routes.test.ts` (CN1–CN6: the create, the rename, the retry and a restore refused on a taken name, several creates at once, campaigns that already shared a name still saving, a default retry always free, a key sent twice at once replayed) | 20 |
 | `apps/server/test/integration/agency/agency-campaign-update.test.ts` | 4 |
 | `apps/server/test/integration/agency/agency-contact-claim-limit.test.ts` | 2 |
 | `apps/server/test/integration/agency/agency-contact-claim-one-per-number.test.ts` | ~11 |

@@ -29,7 +29,7 @@ import { neverSeededSuppressionSql, params, retrySelectionConditions } from './q
  * How often a default name is picked again after another campaign took the picked one before this
  * create could. Each miss means another create succeeded in between.
  */
-const DEFAULT_NAME_PICKS = 5;
+const DEFAULT_NAME_PICKS = 20;
 
 /** What {@link AgencyCampaignRepository.retryFromCampaign} answers. */
 export type AgencyRetryCreateResult =

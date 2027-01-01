@@ -2704,6 +2704,14 @@ a campaign that hides numbers unless the supervisor gives the column a type. The
 footer stays at the bottom of the window. Not built: More details on the side views (inbound, the
 soft phone). Not verified: nothing has run on a real phone or with real agents.
 
+### Campaign names 2026-12-31 (CN1–CN6, [`decisions.md`](decisions.md) "Campaign names (CN)")
+
+No two campaigns of an account share a name, ignoring case and spaces
+(`0128_campaign_names_unique.sql`). Finished campaigns count, archived ones do not. Campaigns that
+already shared a name keep it. New campaign, Settings and Retry contacts say a taken name under its
+field, and a retry's default name is always free. Built on the server, the contracts and the
+console; the agent app makes no campaigns. The test counts are in the PR.
+
 ### Archived campaigns 2026-11-21 (AR1–AR7, [`decisions.md`](decisions.md) "Archived campaigns (AR)")
 
 A supervisor archives a draft or a stopped campaign to take it off the Campaigns page; it is
@@ -3503,6 +3511,7 @@ The full list is [`decisions.md`](decisions.md), §5. In short, all with Manas:
 | Contact import (2026-11-15) | Ratify IM1–IM7: check before import (24 h), a failed or stopped import lets its check go ("Import again"), skipped rows, the formula guard on the downloads (`+91…` gains a leading `'`, read back on re-import), one live import per campaign. Decide how long uploads are kept (IM2) |
 | Promise to pay (2026-11-15) | PT2's split and PT4's 30 days are decided. Ratify the rest of PT1–PT14, and decide: the follow-up's 1–14 day range and Insights' counting (PT2), a currency setting (PT5), and PT13's refusal of a promise on a soft-phone call with no claimed contact (or record it without a follow-up) |
 | Live floor (2026-11-18) | Decide LF2 (a currency for Will pay), LF3 (customer names on the agent cards) and LF8 (Join call, whisper); ratify LF1, LF9 and LF10, and Phase 3's defaults LF11–LF35, LF37 and LF38 (LF21: no late callbacks to an agent on a break; LF27: Agents on every campaign's Settings). LF4–LF7 (Phase 3) decided 2026-11-19 and built; LF36 decided 2026-11-26 and built; LF39 decided 2026-11-24 and built (`decisions.md`, "Live floor (LF)") |
+| Campaign names (2026-12-31) | Ratify CN1–CN6: unique within the account; finished campaigns count, archived ones do not (a restore is refused while another campaign has the name); campaigns that already shared a name keep it until they are renamed, or archived and restored |
 | Archived campaigns (2026-11-21) | Ratify AR1–AR7: a flag beside the status; draft and stopped only, not completed; archived campaigns out of every list, picker and search (a picker keeps one it holds); `agency.campaigns.write`; only Start refused on an archived campaign, the console offering no new work on it |
 | Staging reports (2026-11-19) | Ratify AD1–AD2 (a summary reads "delayed" server-wide while the AI vendor's newest answer is a refusal) and TR1 (identical audio transcribed at most twice across attempts that end short, at worst 2 per attempt); run `terraform apply` in `grafana/` so `agy-analysis-vendor-refusing` exists; decide P3 soft-phone pickup, and a note on the agent app's Phone tab meanwhile |
 | Staging run (2026-12-05) | Ratify TR2 (a recording judged truncated by its file's own length, not its speech; a short file not transcribed; the same truncated bytes found again fail the job with no requeue, a file's only on the next attempt, so it is requeued at most once); decide whether to store the carrier's reported recording duration (`recording_duration_seconds` is never written, so the expected length is the talk time) |
