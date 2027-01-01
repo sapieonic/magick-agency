@@ -47,7 +47,9 @@ const mocks = vi.hoisted(() => ({
   flags: new Set<string>(),
   getAnalysisFailures: vi.fn(),
   retryFailedAnalyses: vi.fn(),
+  listAgencyCarriers: vi.fn(),
 }));
+vi.mock('../../api/agencyCarriers', () => ({ listAgencyCarriers: mocks.listAgencyCarriers }));
 
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('../../contexts/AuthContext', async (importOriginal) => ({
@@ -184,9 +186,33 @@ beforeEach(() => {
   mocks.getCampaignCallLog.mockResolvedValue(page([BRIDGED, ABANDONED, ORPHANED, CANCELED]));
   mocks.listCampaignAgents.mockResolvedValue({ agents: [] });
   mocks.getAnalysisFailures.mockResolvedValue({ campaign_id: 'camp-1', retryable: 0, days: 30 });
+  mocks.listAgencyCarriers.mockResolvedValue({ carriers: [] });
 });
 
 afterEach(cleanup);
+
+describe('the recording note', () => {
+  const onCarrier = (telephony_provider: string, record_calls: boolean) => mocks.getAgencyCampaign.mockResolvedValue({
+    id: 'camp-1', name: 'Q3 Renewals', status: 'stopped', telephony_provider, telephony_credential_id: null, record_calls,
+  });
+  const listed = (telephony_provider: string, supports_recording: boolean) => ({
+    telephony_provider, telephony_credential_id: null, label: null, status: 'active',
+    supports_predictive: false, supports_machine_detection: false, supports_recording,
+  });
+
+  it('says so on a carrier whose calls are never recorded, and nothing on one whose calls are (docs/gossip.md GS11)', async () => {
+    mocks.listAgencyCarriers.mockResolvedValue({ carriers: [listed('voicelink', true), listed('gossip', false)] });
+    onCarrier('gossip', true);
+    renderPage();
+    expect((await screen.findByTestId('attempts-recording-off')).textContent).toMatch(/carrier are not recorded/);
+    cleanup();
+    onCarrier('voicelink', true);
+    renderPage();
+    await screen.findByTestId(`attempt-row-${BRIDGED.id}`);
+    await waitFor(() => expect(mocks.listAgencyCarriers).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('attempts-recording-off')).toBeNull();
+  });
+});
 
 describe('the rows a call list cannot show', () => {
   it('shows an abandoned attempt beside a connected one', async () => {

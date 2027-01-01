@@ -169,6 +169,8 @@ Twilio (docs/twilio.md, TW-A to TW-E) adds keys inside existing top-level keys a
   client factory, settings, error reading and operator copy, read by the inbound operator service,
   its wiring (`telephony/credentials/index.ts`) and the inbound monitor, so none of them imports a
   carrier. Inside the voice area; not a seam.
+- The IPC request `carrier.gossip_callback` and the events `gossip.request_sync` (worker to main) and `gossip.edge_restarted` (main to workers) (`cluster/ipc-protocol.ts`;
+  docs/scaling.md §3.2).
 - The IPC message `carrier.twilio_callback` (`cluster/ipc-protocol.ts`): Twilio's answer, status
   and recording callbacks forwarded by the primary to the media worker their URL's `w` names, the
   same shape as `carrier.plivo_callback` with Twilio's one signature header
@@ -183,6 +185,21 @@ Twilio (docs/twilio.md, TW-A to TW-E) adds keys inside existing top-level keys a
 
 No bootstrap or seam is added: the calls-per-second gate moved to `telephony/dial-rate.ts` and is
 still set at voice bootstrap; Twilio's inbound routes call the same `InboundCallRouter` (§3.5).
+
+GosSIP's trunks (docs/gossip.md §2, §3) add:
+
+- `voice.ts` config: `telephony.gossip` (`baseUrl`, `consumer`, `token`, `callbackSecrets`,
+  `webhookBaseUrl`, `ringTimeoutSeconds`, `reconnectWindowMs`; the `GOSSIP_*` names in
+  `operations.md`), under the block's `telephony` key; the first five are set together or not at all.
+- `api/routes/super-admin-gossip-trunks.routes.ts`, registered by `api/platform.plugin.ts`:
+  `GET|POST /super-admin/gossip/trunks`, `PUT|DELETE /super-admin/gossip/trunks/:id` and
+  `POST /super-admin/gossip/trunks/sync`; and `POST /super-admin/phone-numbers/:id/trunk` in the phone routes.
+  They reach the voice area directly (§3.4).
+- Background work: `startGossipSync` in `bootstrap/voice.ts` (the main process only) starts the trunk
+  sync when the settings are there, refuses to boot without Redis, and stops it on shutdown.
+- `telephony/gossip/gossip-sync-seam.ts` (`setGossipSync`, `getGossipSync`): a slot inside the voice
+  area, filled by `startGossipSync`, through which the edge's callbacks and a dial that finds its
+  trunk missing reach the sync. In a media worker it forwards to the main process over IPC (`installIpcGossipSync`); null in the main process while the carrier is off. Not a seam of §3.
 
 `api/routes/proxy-agency-integrations.routes.ts` (the account's MagickVoice link, docs/integrations.md
 §2) is the same kind: `GET`, `POST` and `DELETE /proxy/agency/integrations/magickvoice` and `POST
@@ -269,7 +286,7 @@ class WebRtcBridgeManager {
   bindBorrowedBrowserLeg(correlationId: string, ws: WebSocket): boolean;
   isCallEnding(correlationId: string): boolean;
   reattachBorrowedBrowserLeg(correlationId: string, ws: WebSocket): boolean;
-  forceEndWithOutcome(correlationId: string, outcome: string): Promise<boolean>;
+  forceEndWithOutcome(correlationId: string, outcome: string, opts?: { onlyWhileRinging?: true }): Promise<boolean>;
   playClipToCarrierThenHangUp(correlationId: string,
     opts: { clipHash: string; outcome: string; status?: WebRtcCallStatus }): Promise<boolean>;
   getActiveCallIds(): string[];
@@ -315,6 +332,41 @@ honoured only where the carrier declares `machineDetection` (`carrierDetectsMach
 is synchronous: the carrier's answer callback carries its verdict. A machine's is ended at once,
 status `completed` and outcome `machine`, never answer-anchored, so the call emits no `answered`
 and no `bridged`, only its `ended` (`answered: false`); a person's is answered as any call.
+
+What a carrier may add to its `CarrierModule` (`telephony/carrier-module.ts`) and its adapter, all
+optional and absent on VoiceLink, Plivo and Twilio (docs/gossip.md GS10):
+
+- `InitiateCallResult.settled`: the far side refused before it rang and the dial's own answer says
+  how. `createBridgedCall` then returns with the call already over: its `ended` (`answered: false`)
+  is emitted before the promise resolves, no hang-up is sent and no ring deadline armed.
+- `CarrierTerminalOutcome.fault` (`'trunk'`, `'busy'` for a full one, or `'edge'`): nobody was reached and it was not the contact's
+  doing. The bridge puts it on the `ended` event of an unanswered call (a trunk's only while the phone
+  had not rung) and the settlement uses the our-fault ledger; `lifecycle.noteFault` counts it, and is
+  told the caller ID, which a full trunk's rests. `CarrierTerminalOutcome.trunkRefusal` (`'busy'` or `'refused'`)
+  goes on the same event, rung or not, and `noteFault` is told `'refused'` where there is no fault: the dialler counts it
+  toward the campaign's pause.
+- `CarrierTerminalOutcome.answered`: the person had picked up, by the carrier's word. If no media ever came, the
+  bridge settles the call as answered and `edge_lost`, and `ended` carries `carrierMedia: 'never'` (`'came'` otherwise,
+  on a carrier with `tellsUnheardAnswers`) and `answeredUnheard` when no `answered` was emitted. The dialler clears a campaign's
+  rows on `bridged`, not on `answered`, for such a carrier.
+- `lifecycle.classifyStop(frame)`: why the media stream's `stop` ended the call; null leaves the end to the terminal
+  callback. Absent, a `stop` ends the call `pstn_stream_stopped`.
+- `hangupWaitMs`: how long a teardown waits for its hang-up request before `ended`; absent, to its end.
+- `lifecycle.noteUnknownDial` is told the caller ID of a dial given up with no clear answer.
+- `CarrierDialNotSentError.about` (`'trunk'` or `'number'`): the trunk did not answer the call request, or may
+  not dial this one number. `CarrierRateLimitedError.about` (`'trunk'`): the limit is the trunk's own answer, not the edge's.
+- `namedMeansPlaced`: a dial of unknown outcome whose call a callback or the stream already named is
+  placed. Absent, such a dial is given up as before.
+- `WebRtcBridgeManager.endCallsLostByCarrier(provider)`: after the carrier restarted, reads the state of each
+  of this process's calls on it and ends those it no longer knows.
+- In the catalogue entry, for the dialler: `holdsBusyCallerIds`, `unknownDialSpendsAttempt` and
+  `trunkFaultsPauseCampaign` (docs/gossip.md §5).
+- `media.readInbound(frame)`: the audio of a media frame; absent, `media.payload`.
+- `media.reconnectWindowMs(telephony)`: the carrier opens a dropped socket again, so a close is not the
+  end. The relay stays shut until a `start` names the same carrier call; the end of the wait
+  ends the call (`pstn_stream_closed`) and hangs up, as does a stream that never starts (`edge_lost`, answered).
+- `mediaUpgrade`: the carrier signs the upgrade request. `WebRtcBridgeManager.checkPstnUpgrade`
+  checks it, the token and the call before the 101, in the process that completes the upgrade.
 
 `correlation` says what a leg belongs to: a campaign attempt (the dialer) or a soft-phone call
 (`agency_manual_calls`, `docs/softphone.md` §4.3). The `agency_calls` insert writes `campaign_id` +
@@ -471,6 +523,11 @@ does inbound on a credential (docs/inbound.md §8): the routes in
 the credential service, which opens the secrets; tests inject a fake through the plugin's `inbound`
 option). The super-admin phone routes call its §8.2 cascade (`reconcileNumber`) after an unassign,
 retire or delete, the same way.
+
+The super-admin SIP trunk routes and the phone routes call `GossipTrunkService`
+(`telephony/gossip/gossip-trunk-service.ts`) the same way. It does have a part that bootstrap starts,
+the trunk sync, and asks for it at each request: with none running an edit is saved and reads "not
+sent yet".
 
 The other readers of the credential store outside the voice area import it directly too, for the
 same reason (no bootstrap state), and none of them opens a secret except through the service:

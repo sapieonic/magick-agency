@@ -55,6 +55,9 @@ const EXPECTED_TABLES = [
   // agency campaign management
   'dnc_entries', 'agency_ingest_jobs', 'agency_campaign_agents',
   // settings / guard / flags
+  // 0128: the gossip carrier's trunks
+  'gossip_trunks',
+  'gossip_recording_deletions',
   'account_settings', 'account_provider_concurrency_allocations', 'feature_flag_overrides',
   // clips
   'audio_files', 'announcements',
@@ -147,6 +150,10 @@ const UPDATED_AT_TRIGGERS: Array<[trigger: string, table: string]> = [
 const ALL_TRIGGERS: Array<[trigger: string, table: string]> = [
   ...UPDATED_AT_TRIGGERS,
   ['trg_agency_contacts_root', 'agency_contacts'],
+  // a trunk's reserved tenant never changes (0128)
+  ['trg_gossip_trunks_tenant_immutable', 'gossip_trunks'],
+  ['trg_agency_calls_gossip_recording_gone', 'agency_calls'],
+  ['trg_agency_calls_gossip_recording_erased', 'agency_calls'],
   // dials_placed (0011)
   ['trg_agency_attempts_dial_placed_insert', 'agency_call_attempts'],
   ['trg_agency_attempts_dial_placed_update', 'agency_call_attempts'],

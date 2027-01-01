@@ -52,7 +52,7 @@ interface BridgeSeam {
   /** Whether a call is over or tearing down: asked after a refused bind (inbound, SWE-m4). */
   isCallEnding(correlationId: string): boolean;
   reattachBorrowedBrowserLeg(correlationId: string, ws: WebSocket): boolean;
-  forceEndWithOutcome(correlationId: string, outcome: string): Promise<boolean>;
+  forceEndWithOutcome(correlationId: string, outcome: string, opts?: { onlyWhileRinging?: true }): Promise<boolean>;
   playClipToCarrierThenHangUp(correlationId: string,
     opts: { clipHash: string; outcome: string; status?: WebRtcCallStatus }): Promise<boolean>;
   getActiveCallIds(): string[];
@@ -111,6 +111,10 @@ interface CoreLifecycleEvent {
   answered: boolean;
   answeredAt?: Date;
   talkTimeSeconds?: number;
+  fault?: 'trunk' | 'busy' | 'edge';
+  trunkRefusal?: 'busy' | 'refused';
+  carrierMedia?: 'came' | 'never';
+  answeredUnheard?: true;
 }
 interface CoreInboundCallParams {
   callId: string;

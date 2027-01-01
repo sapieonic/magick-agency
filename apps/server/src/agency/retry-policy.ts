@@ -294,6 +294,31 @@ export function resolveRetryDecision(
   };
 }
 
+/** What an unknown-outcome dial costs the contact when it spends one of their attempts. */
+export interface UnknownDialCharge {
+  /** The contact is retired once its attempts, this one included, reach this. */
+  bound: number;
+  retiredState: 'completed' | 'exhausted';
+  /** The campaign's own wait before the next attempt. */
+  delayMs: number;
+}
+
+/**
+ * The charge of a dial that may have rung the person, with no answer to say so, on a carrier that
+ * counts it as an attempt (`CarrierDescriptor.unknownDialSpendsAttempt`, docs/gossip.md §5): the
+ * campaign's rule for a `failed` call, as {@link resolveRetryDecision} reads it, in the form the
+ * one-statement requeue takes (`AgencyContactRepository.requeueOrphaned`).
+ */
+export function unknownDialCharge(policy: AgencyRetryPolicy | null): UnknownDialCharge {
+  const rule = policy?.failed ?? DEFAULT_RETRY_POLICY.failed!;
+  const bound = Number.isFinite(rule.max_attempts) ? Math.max(0, Math.trunc(rule.max_attempts)) : 0;
+  return {
+    bound,
+    retiredState: bound === 0 ? 'completed' : 'exhausted',
+    delayMs: Number.isFinite(rule.delay_minutes) ? Math.max(0, rule.delay_minutes as number) * 60_000 : 0,
+  };
+}
+
 /**
  * Where a contact retired by the our-fault bound lands ({@link resolveOurFaultRedial}).
  * Exported for the reaper's requeue, which decides in one SQL statement
@@ -318,6 +343,11 @@ export function ourFaultRedialBound(
   return Number.isFinite(configured)
     ? Math.min(Math.max(0, Math.trunc(configured as number)), OUR_FAULT_REDIAL_BOUND)
     : OUR_FAULT_REDIAL_BOUND;
+}
+
+/** The free redial of a contact whose dial a full trunk did not take: the ledger's delay, never retired. */
+export function fullTrunkRedial(outcome: AgencyAttemptOutcome | null, now: Date): RetryDecision {
+  return resolveOurFaultRedial(null, outcome, now, 0);
 }
 
 /**

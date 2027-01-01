@@ -26,6 +26,10 @@ import styles from './AgentsTimingStep.module.css';
 
 const SUMMARY_OFF_REASON = 'Call summaries are turned off for this account. Ask an administrator to turn them on.';
 
+/** Under "Record calls" and "Call summary" on a carrier whose calls are never recorded (GS11). */
+export const CARRIER_NO_RECORDING_HINT = 'Calls on this campaign’s carrier are not recorded, even with this on.';
+export const CARRIER_NO_SUMMARY_HINT = 'Calls on this campaign’s carrier are not recorded, so no summary is written for them.';
+
 /** Joins the row's own description with a finding's, for `aria-describedby`. */
 function describedByOf(...ids: (string | undefined)[]): string | undefined {
   return ids.filter(Boolean).join(' ') || undefined;
@@ -88,6 +92,8 @@ export interface RecordingControls {
   profilesError: string | null;
   /** The profile the server holds (`null` for none, and for one not yet saved). */
   savedProfileId: string | null;
+  /** The chosen carrier's calls can be recorded (`carrierRecordsCalls`); a template has no carrier to ask. Default true. */
+  carrierRecords?: boolean;
 }
 
 export interface RecordingRowsProps {
@@ -112,6 +118,7 @@ export function RecordingRows({
 }: RecordingRowsProps) {
   const rec = recording.state;
   const recGate = recordingGate({ enabled: recording.recordingEnabled, current: rec.record });
+  const carrierRecords = recording.carrierRecords ?? true;
   const recLocked = readOnly || (!recGate.canEnable && !rec.record);
   const storedProfileId = resolveProfileId(rec.profileId);
   const keptProfileId = storedProfileId ?? recording.savedProfileId;
@@ -147,12 +154,14 @@ export function RecordingRows({
     <>
       <SwitchRow
         label="Record calls"
-        hint={rec.record
-          ? [
-              'Agents and customers are both on the recording. Make sure agents tell customers, and that you may record in every region you call.',
-              !recGate.canEnable ? recGate.notice : null,
-            ].filter(Boolean).join(' ')
-          : 'Off by default. Recording a call between two people needs their consent.'}
+        hint={[
+          !carrierRecords
+            ? CARRIER_NO_RECORDING_HINT
+            : rec.record
+              ? 'Agents and customers are both on the recording. Make sure agents tell customers, and that you may record in every region you call.'
+              : 'Off by default. Recording a call between two people needs their consent.',
+          rec.record && !recGate.canEnable ? recGate.notice : null,
+        ].filter(Boolean).join(' ')}
         checked={rec.record}
         onChange={(record) => recording.onChange({ ...rec, record })}
         disabled={recLocked}
@@ -169,7 +178,9 @@ export function RecordingRows({
             hint={[
               storedProfileId === null
                 ? 'No summary is written for this campaign’s calls.'
-                : 'Each connected call is summarised once it ends. A summary needs a recording, so keep recording on.',
+                : !carrierRecords
+                  ? CARRIER_NO_SUMMARY_HINT
+                  : 'Each connected call is summarised once it ends. A summary needs a recording, so keep recording on.',
               summaryGate.notice,
               recording.profilesError
                 ? `Could not load your summary profiles (${recording.profilesError}). ${profilesErrorConsequence}`

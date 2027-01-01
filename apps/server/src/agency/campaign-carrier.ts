@@ -37,7 +37,8 @@ import { telephonyCredentialRepository } from '@magick-agency/db/repositories/te
 import { serviceCallerIdsRefused } from './service-caller-ids.js';
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import { telephonyProviderRepository } from '../db/repositories/telephony-provider.repository.js';
-import { carrierAccountModeAllowed, carrierHasServiceAccount, carrierTakesTenantAccounts } from '../telephony/carrier-catalog.js';
+import { carrierAccountModeAllowed, carrierHasServiceAccount, carrierTakesTenantAccounts, findCarrier } from '../telephony/carrier-catalog.js';
+import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import { UUID_RE } from '../utils/uuid.js';
 import { AGENCY_CAMPAIGN_COLUMN_DEFAULTS } from '@magick-agency/contracts/agency';
 
@@ -243,6 +244,9 @@ export async function campaignCarrierRefusal(
   if (stored === null || changed.provider || changed.credential) {
     const modeRefusal = accountModeRefusal(provider, credentialId);
     if (modeRefusal) return modeRefusal;
+    if (credentialId === null && findCarrier(provider)?.campaignsNeedReadyServiceAccount && !serviceAccountDialReady(provider)) {
+      return { kind: 'validation', details: { telephony_provider: 'is not set up on this service; choose another carrier' } };
+    }
   }
   if (credentialId !== null && (changed.provider || changed.credential)) {
     const credential = await telephonyCredentialRepository.findById(credentialId);

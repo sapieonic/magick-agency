@@ -19,6 +19,7 @@ import {
   type CredentialUnavailableKind,
   type ResolvedCredential,
 } from './credentials/credential-service.js';
+import { gossipRecordingStore, isGossipRecordingUrl, type GossipRecordingStore } from './gossip/gossip-recording-url.js';
 import { TWILIO_ACCOUNT_SID, TWILIO_API_HOST, isTwilioRecordingUrlOf } from './twilio/twilio-ids.js';
 
 /** The call-row fields that decide a recording's access. */
@@ -56,6 +57,12 @@ export interface RecordingAccess {
   exactHosts: boolean;
   redirectHosts?: readonly string[];
   urlAllowed?: (url: URL) => boolean;
+  /**
+   * For recordings in a private bucket (docs/gossip.md GS11): turns the stored address, once it has
+   * passed every check above, into the short-lived signed one the first request is sent to. Made
+   * for each fetch; never stored, logged or given to a client.
+   */
+  signUrl?: (url: string) => Promise<string>;
 }
 
 export type RecordingAccessResolver = (call: RecordingCallRef) => Promise<RecordingAccess>;
@@ -70,7 +77,9 @@ export type RecordingAccessResolver = (call: RecordingCallRef) => Promise<Record
  *    breach; refused rather than guessed at);
  *  - `credential_unavailable`: the credential cannot serve recordings (revoked,
  *    shredded, missing, no keyring, unopenable: `credentialKind` says which);
- *  - `credential_mismatch`: the credential belongs to another tenant or provider.
+ *  - `credential_mismatch`: the credential belongs to another tenant or provider;
+ *  - `not_recorded`: no call on the carrier is recorded on this deployment (docs/gossip.md GS11),
+ *    so whatever URL the row carries cannot be read.
  *
  * There is no fallback to another account (B20): every one of these ends the fetch.
  */
@@ -79,7 +88,8 @@ export type RecordingAccessRefusal =
   | 'credential_required'
   | 'credential_not_expected'
   | 'credential_unavailable'
-  | 'credential_mismatch';
+  | 'credential_mismatch'
+  | 'not_recorded';
 
 /** A recording fetch refused before any request. Carries no secret. */
 export class RecordingAccessRefusedError extends Error {
@@ -138,6 +148,11 @@ export interface RecordingAccessDeps {
   twilioService?: TwilioServiceRecordingAccount | null;
   /** Hosts a Twilio recording's redirect may go to (`config.twilioRecording.redirectHosts`). Absent: none. */
   twilioRedirectHosts?: readonly string[];
+  /**
+   * Where GosSIP writes our recordings and the AWS identity that reads them (docs/gossip.md GS11).
+   * Absent: it records nothing for us.
+   */
+  gossipRecordings?: { store: GossipRecordingStore; aws: RecordingAccessConfig['s3'] };
   /** The credential service; called only for a BYOC call. */
   credentials: () => RecordingCredentialSource | Promise<RecordingCredentialSource>;
 }
@@ -261,6 +276,22 @@ const RECORDING_ACCESS: ReadonlyMap<string, CarrierRecordingAccess> = new Map<st
       return twilioRecordingAccess(cred.accountRef, token, deps);
     },
   }],
+  ['gossip', {
+    // Our part of the edge's own bucket (GS11), and nothing else in S3: signed afresh for each fetch.
+    // With no bucket set nothing on it is recorded, whatever the row says.
+    service: async (call, deps) => {
+      const own = deps.gossipRecordings;
+      if (!own) throw new RecordingAccessRefusedError('not_recorded', call.provider, null);
+      const { signGossipRecordingUrl } = await import('./gossip/gossip-recordings.js');
+      return {
+        allowedHosts: [`${own.store.bucket}.s3.${own.store.region}.amazonaws.com`],
+        headers: {},
+        exactHosts: true,
+        urlAllowed: (url) => isGossipRecordingUrl(url.href, own.store),
+        signUrl: (url) => signGossipRecordingUrl(url, own.aws),
+      };
+    },
+  }],
 ]);
 
 /** The providers this module can fetch recordings for. */
@@ -318,7 +349,8 @@ export interface RecordingAccessConfig {
   voicelinkRecording: { allowedHosts: readonly string[] };
   plivoRecording: { redirectHosts: readonly string[] };
   twilioRecording: { redirectHosts: readonly string[] };
-  telephony: { twilio: { accountSid: string; authToken: string } };
+  telephony: { twilio: { accountSid: string; authToken: string }; gossip?: Parameters<typeof gossipRecordingStore>[0] };
+  s3?: { accessKeyId?: string | undefined; secretAccessKey?: string | undefined } | undefined;
 }
 
 /**
@@ -330,7 +362,9 @@ export function recordingAccessDepsFromConfig(
   config: RecordingAccessConfig,
   credentials: RecordingAccessDeps['credentials'],
 ): RecordingAccessDeps {
+  const recordings = gossipRecordingStore(config.telephony.gossip);
   return {
+    ...(recordings ? { gossipRecordings: { store: recordings, aws: config.s3 } } : {}),
     voicelinkHosts: config.voicelinkRecording.allowedHosts,
     plivoRedirectHosts: config.plivoRecording.redirectHosts,
     twilioService: twilioServiceRecordingAccount(config.telephony.twilio),

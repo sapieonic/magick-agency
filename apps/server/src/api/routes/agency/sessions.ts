@@ -44,6 +44,7 @@ import { publishCacheInvalidation } from '../../../cache/cache-invalidation.js';
 import { CAMPAIGN_STATS_CACHE } from '../../../agency/campaign-stats-reads.js';
 import { agentScriptForBootstrap } from '../../../agency/agent-script.js';
 import { callTonesOf, dispositionsWithKnownIcons, phoneDisplayOf } from '../../../agency/station-tiles.js';
+import { campaignRecordsCalls } from '../../../agency/campaign-recording.js';
 
 /**
  * `/available`, force-available and `/leave` while a wrap-up redial is in flight
@@ -355,7 +356,7 @@ export async function registerSessionRoutes(sub: FastifyInstance, runtime: Agenc
       assignment_mode: campaign.assignment_mode ?? 'pool',
       allow_agent_retry: campaign.allow_agent_retry === true,
       ...(queue ? { queue } : {}),
-      record_calls: campaign.record_calls,
+      record_calls: campaignRecordsCalls(campaign),
       break_reasons: resolveBreakReasons(campaign.break_reasons),
       context_display: campaign.context_display ?? {},
       // By the joining app (`client_kind`, from `X-Client` on the public layer): a mobile

@@ -35,6 +35,7 @@ import { platformAuditLogger } from '../../../audit/platform/audit-logger.js';
 import { sendRefusal } from '../helpers/refusal.js';
 import { readAccountMediaGrants } from '../helpers/account-media-grants.js';
 import { CLIENT_CLOSED_STATUS } from '../proxy-agency-compare/shared.js';
+import { campaignRecordsCalls } from '../../../agency/campaign-recording.js';
 
 const log = createChildLogger({ component: 'proxy-agency-coaching' });
 
@@ -123,7 +124,7 @@ export function defaultCoachingRouteDeps(): CoachingRouteDeps {
         id: row.id,
         name: row.name,
         codes: compareOutcomeCodes(effectiveCatalog(row.disposition_catalog)),
-        records_calls: row.record_calls === true,
+        records_calls: campaignRecordsCalls(row),
       };
     },
     names: (ids, tenantId) => agentNamesOrNone(ids, tenantId, 'coaching'),

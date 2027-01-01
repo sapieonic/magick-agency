@@ -35,7 +35,7 @@ Every carrier declares which **account modes** it supports:
 
 | Mode | Credential on the call, campaign and number | Configured by | Today |
 |---|---|---|---|
-| `service` | `NULL` | env (`config.telephony.<carrier>`) | VoiceLink, Twilio |
+| `service` | `NULL` | env (`config.telephony.<carrier>`) | VoiceLink, Twilio, GosSIP |
 | `tenant` | a `telephony_credentials` row of the call's tenant and carrier | super-admin, sealed in Postgres (B19) | Plivo, VoiceLink, Twilio |
 
 A carrier may support one mode or both. Every rule that used to ask "does it have a spec?" now
@@ -52,6 +52,7 @@ The carriers today, as their catalogue entries declare them:
 | VoiceLink | yes, required at load in production (no `serviceAccountReady`) | yes (CR2; needs `VOICELINK_BASE_URL`, `tenantAccountsReady`) | `manual` (CR6) | no | yes (CR12) | `query` |
 | Plivo | no | yes | `sync` | yes | no | `query` |
 | Twilio | yes, optional (`serviceAccountReady`: `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`, TW3) | yes (TW4) | `sync` (TW15); the service account's numbers by hand (TW16) | yes, tenant accounts only (TW19, TW21) | no (TW13) | `path` (TW8) |
+| GosSIP ([`gossip.md`](gossip.md)) | yes, optional (`serviceAccountReady`: the five `GOSSIP_*` settings, GS1) | no | none: a super admin adds each number with its trunk (GS2) | no | no: in the edge's private bucket, signed for each fetch (GS11) | `query` |
 
 ### 2.2 The carrier catalogue (one list, no codecs)
 
@@ -70,6 +71,13 @@ interface CarrierDescriptor {
   webhookBaseUrl(telephony: TelephonyConfig): string; // env only, never tenant data
   tenantAccountsReady?(telephony: TelephonyConfig): boolean;  // more env a tenant account needs (VoiceLink)
   serviceAccountReady?(telephony: TelephonyConfig): boolean;  // an OPTIONAL service account is configured (Twilio, TW3)
+  ringFirstBatchMax?: number;                    // the most dials one predictive tick places (GosSIP, GS9)
+  recordsCalls?(telephony): boolean;             // whether its calls can be recorded on this deployment; absent = yes (GosSIP needs its bucket set, GS11)
+  callerIdsFromInventoryOnly?: true;             // the inventory half of AN2 is always on (GosSIP, GS5)
+  campaignsNeedReadyServiceAccount?: true;       // no campaign on it until its service account is set (GosSIP, GS1)
+  holdsBusyCallerIds?: true;                     // pacing leaves out a number whose trunk is full (GosSIP, gossip.md §5)
+  unknownDialSpendsAttempt?: true;               // a dial with no clear answer is charged (GosSIP, gossip.md §5)
+  trunkFaultsPauseCampaign?: true;               // a trunk that takes no calls pauses the campaign (GosSIP, gossip.md §5)
 }
 ```
 
@@ -87,7 +95,7 @@ These derive from the descriptor plus the credential spec, never from a name:
   Twilio), otherwise `manual` (VoiceLink, CR6).
 - **Inbound** controls: shown only when `inbound` is true (CR11).
 - **Predictive dialling** (`carrierSupportsPredictive`, docs/predictive.md PD3): offered where
-  `cancelsRinging` is true (Plivo, Twilio; PR2, PR3); the answering-machine option
+  `cancelsRinging` is true (Plivo, Twilio, GosSIP; PR2, PR3, GS9); the answering-machine option
   (`carrierDetectsMachines`) where `machineDetection` is (Plivo, Twilio; not VoiceLink), on a power
   or a predictive campaign alike (PR27).
 

@@ -78,7 +78,7 @@ vi.mock('../../api/agencyCampaigns', () => ({
 
 const OWN_A: AgencyCarrier = {
   telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active',
-  supports_predictive: true, supports_machine_detection: false,
+  supports_predictive: true, supports_machine_detection: false, supports_recording: true,
 };
 const PREDICTIVE_KEYS = ['dialling_mode', 'predictive_ceiling', 'predictive_target_abandoned_pct', 'predictive_min_agents', 'no_agent_action', 'machine_detection'];
 const sent = () => mocks.updateAgencyCampaign.mock.calls[0]![1] as Record<string, unknown>;
@@ -168,6 +168,12 @@ describe('with the flag on', () => {
     await openAgents();
     expect(radio('Predictive').disabled).toBe(true);
     expect(screen.getByText('This campaign’s carrier account cannot stop a call while it rings. Choose another carrier account on Name & number.')).toBeTruthy();
+  });
+
+  it('says calls are not recorded on a carrier that records none (GS11), and nothing of it on another', async () => {
+    mocks.carriers = [{ ...OWN_A, supports_recording: false }];
+    await openAgents();
+    expect(screen.getByTestId('record-row').textContent).toContain('Calls on this campaign’s carrier are not recorded');
   });
 
   it('says a predictive save on such a carrier will be refused, never that it dials 1:1 (the carrier is chosen here)', async () => {

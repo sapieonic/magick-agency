@@ -2,16 +2,18 @@ import { createChildLogger } from '@magick-agency/observability';
 import {
   agencyAgentSessionRepository,
   agencyAttemptRepository,
+  agencyCampaignRepository,
   agencyContactRepository,
   agencyManualCallRepository,
 } from '../db/repositories/agency.repository.js';
-import type { AgencyCallAttemptRecord, AgencyManualCallRecord } from '../db/models/agency.model.js';
+import type { AgencyCallAttemptRecord, AgencyCampaignRecord, AgencyManualCallRecord } from '../db/models/agency.model.js';
 import { DIAL_OUTCOME_UNKNOWN_REDIAL_DELAY_MS, dialOutcomeUnknownNotBefore } from '../telephony/carrier-errors.js';
 import { auditLogger } from '../audit/audit-logger.js';
 import { AUTO_DISPOSITION_CODE } from './disposition.js';
 import { enqueueOutcomeRuns, readAutomationGate } from './integrations/outcome-hook.js';
 import { requiresDisposition } from './outcome-classifier.js';
-import { OUR_FAULT_RETIRED_STATE, ourFaultRedialBound, resolveRetryDecision } from './retry-policy.js';
+import { OUR_FAULT_RETIRED_STATE, ourFaultRedialBound, resolveRetryDecision, unknownDialCharge, type UnknownDialCharge } from './retry-policy.js';
+import { carrierChargesUnknownDials } from '../telephony/carrier-catalog.js';
 import {
   applyNoOutcomeSettlement,
   noOutcomeSettlementFor,
@@ -193,6 +195,9 @@ export function reapedRedialNotBefore(
   return dialOutcomeUnknownNotBefore(attempt, now);
 }
 
+/** The campaigns one pass has read, null for one that is gone. */
+type CampaignsRead = Map<string, AgencyCampaignRecord | null>;
+
 /**
  * Crash recovery.
  *
@@ -229,11 +234,7 @@ export class AgencyReaper {
     // that has not finished starting. This is the one caller for which
     // `reapNonTerminal`'s "dead by definition" is true.
     const attempts = await agencyAttemptRepository.reapNonTerminal(null);
-    for (const attempt of attempts) {
-      await this.requeueOrphanedContact(attempt.contact_id, attempt.id, 'startup', {
-        tenantId: attempt.tenant_id, campaignId: attempt.campaign_id,
-      }, reapedRedialNotBefore(attempt));
-    }
+    await this.requeueReaped(attempts, 'startup');
 
     // Every station socket died with the process, so no agent is really available.
     // They rehydrate into `break` on reconnect, never `available`.
@@ -265,11 +266,7 @@ export class AgencyReaper {
     const live = await agencyAttemptRepository.findNonTerminalOlderThan(new Date(Date.now() + 60_000));
     const ids = live.filter((a) => a.reserved_agent_id && isDead(a.reserved_agent_id)).map((a) => a.id);
     const reaped = ids.length > 0 ? await agencyAttemptRepository.reapByIds(ids) : [];
-    for (const attempt of reaped) {
-      await this.requeueOrphanedContact(attempt.contact_id, attempt.id, 'startup', {
-        tenantId: attempt.tenant_id, campaignId: attempt.campaign_id,
-      }, reapedRedialNotBefore(attempt));
-    }
+    await this.requeueReaped(reaped, 'startup');
     const sessionIds: string[] = [];
     for (const sessionId of (await agencyAgentSessionRepository.findLiveIds()).filter(isDead)) {
       // On `away_ring`: nothing of it was the dead worker's (no station, no media). Cleared and
@@ -391,11 +388,7 @@ export class AgencyReaper {
     // `ended` handler is the single writer of a terminal row, and this must never
     // be a second one).
     const reaped = await agencyAttemptRepository.reapByIds(leaked);
-    for (const attempt of reaped) {
-      await this.requeueOrphanedContact(attempt.contact_id, attempt.id, 'leak', {
-        tenantId: attempt.tenant_id, campaignId: attempt.campaign_id,
-      }, reapedRedialNotBefore(attempt));
-    }
+    await this.requeueReaped(reaped, 'leak');
     if (reaped.length > 0) {
       log.warn(
         { count: reaped.length, candidates: candidates.length, skippedAsLive: candidates.length - leaked.length },
@@ -426,11 +419,7 @@ export class AgencyReaper {
     const outcomeUnknown = new Set(ends.filter((e) => e.dialOutcomeUnknown).map((e) => e.attemptId));
     const reaped = await agencyAttemptRepository.reapByIds(ids);
     this.deps.unrecordedEnds?.forget(ids);
-    for (const attempt of reaped) {
-      await this.requeueOrphanedContact(attempt.contact_id, attempt.id, 'leak', {
-        tenantId: attempt.tenant_id, campaignId: attempt.campaign_id,
-      }, outcomeUnknown.has(attempt.id) ? reapedRedialNotBefore(attempt) : new Date());
-    }
+    await this.requeueReaped(reaped, 'leak', (id) => outcomeUnknown.has(id));
     if (reaped.length > 0) {
       log.warn({ count: reaped.length }, 'Agency reaper ended attempts the dialer could not record');
     }
@@ -735,6 +724,51 @@ export class AgencyReaper {
   }
 
   /**
+   * Return reaped attempts' contacts to the roster. Unless `endUnknown` says that an attempt's end
+   * is known, a dial that was never answered may still ring: it keeps its hold
+   * ({@link reapedRedialNotBefore}) and its charge ({@link unknownDialChargeOf}).
+   */
+  private async requeueReaped(
+    attempts: readonly AgencyCallAttemptRecord[],
+    source: 'startup' | 'leak',
+    endUnknown: (attemptId: string) => boolean = () => true,
+  ): Promise<void> {
+    // Read once for all of them: this is the crash recovery path, and they belong to few campaigns.
+    const campaigns: CampaignsRead = new Map();
+    for (const attempt of attempts) {
+      const unknown = endUnknown(attempt.id);
+      await this.requeueOrphanedContact(attempt.contact_id, attempt.id, source, {
+        tenantId: attempt.tenant_id, campaignId: attempt.campaign_id,
+      }, unknown ? reapedRedialNotBefore(attempt) : new Date(), null,
+      unknown ? await this.unknownDialChargeOf(attempt, campaigns) : null);
+    }
+  }
+
+  /**
+   * What a reaped attempt's dial costs the contact when it died with its outcome unknown on a
+   * carrier that counts such a dial as an attempt (docs/gossip.md §5: the process may have been
+   * killed with the person's phone ringing). Null for any other attempt or carrier, and when the
+   * campaign cannot be read: the our-fault ledger, with the same hold.
+   */
+  private async unknownDialChargeOf(
+    attempt: Pick<AgencyCallAttemptRecord, 'id' | 'campaign_id' | 'dialed_at' | 'answered_at' | 'bridged_at'>,
+    campaigns: CampaignsRead,
+  ): Promise<UnknownDialCharge | null> {
+    if (!attempt.dialed_at || attempt.answered_at || attempt.bridged_at) return null;
+    try {
+      let campaign = campaigns.get(attempt.campaign_id);
+      if (campaign === undefined) {
+        campaign = await agencyCampaignRepository.findById(attempt.campaign_id);
+        campaigns.set(attempt.campaign_id, campaign);
+      }
+      return campaign && carrierChargesUnknownDials(campaign.telephony_provider) ? unknownDialCharge(campaign.retry_policy) : null;
+    } catch (err) {
+      log.warn({ err, attemptId: attempt.id }, 'Could not read the campaign of a reaped dial, charging the our-fault ledger');
+      return null;
+    }
+  }
+
+  /**
    * Return a reaped attempt's contact to the roster, if it is still that attempt's.
    *
    * Shared by every reap path (and the stranded-contact sweep) so the
@@ -790,6 +824,8 @@ export class AgencyReaper {
      * this long after any that may still be placed (`requeueOrphaned`'s `holdUnknownDialsMs`).
      */
     holdUnknownDialsMs: number | null = null,
+    /** Set: the dial may have rung the person and spends one of their attempts ({@link unknownDialChargeOf}). */
+    charge: UnknownDialCharge | null = null,
   ): Promise<void> {
     // ── The our-fault ledger, and its bound ──────────────────────────────────
     //
@@ -825,10 +861,11 @@ export class AgencyReaper {
     const landed = await agencyContactRepository
       .requeueOrphaned(contactId, {
         reapedAttemptId,
-        notBefore,
+        notBefore: charge ? new Date(Math.max(notBefore.getTime(), Date.now() + charge.delayMs)) : notBefore,
         outcome: 'orphaned',
-        bound: ourFaultRedialBound(null, 'orphaned'),
-        retiredState: OUR_FAULT_RETIRED_STATE,
+        ...(charge
+          ? { bound: charge.bound, retiredState: charge.retiredState, spendsAttempt: true }
+          : { bound: ourFaultRedialBound(null, 'orphaned'), retiredState: OUR_FAULT_RETIRED_STATE }),
         holdUnknownDialsMs,
       })
       .catch((err) => {

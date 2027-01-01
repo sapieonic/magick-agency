@@ -75,6 +75,7 @@ vi.mock('@magick-agency/db/repositories/account-settings.repository', () => ({
 vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn() } }));
 
 import * as metrics from '@magick-agency/observability/metrics/agency';
+import { setCallerIdHolds } from '../../../src/telephony/caller-id-hold.js';
 import { PacingEngine, gateHistoryField, type PacingEngineOptions } from '../../../src/agency/pacing-engine.js';
 import { PacingHistoryAccumulator } from '../../../src/agency/pacing/pacing-history.js';
 import {
@@ -204,6 +205,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setCallerIdHolds(null);
   resetDiallingPolicyReader();
   idleInc.mockRestore();
   gateInc.mockRestore();
@@ -213,7 +215,7 @@ afterEach(() => {
 describe('every idle reason counts into its pacing history column, with its metric', () => {
   it('the engine\'s reasons are the insights page\'s, plus the metric\'s own, each in a column', () => {
     expect(TICK_IDLE_REASONS).toEqual([
-      ...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held', 'dialling_policy_unavailable',
+      ...AGENCY_PACING_IDLE_REASONS, 'dedications_unavailable', 'strategy_held', 'dialling_policy_unavailable', 'caller_ids_held',
     ]);
     // Written out: a DB fault reading the dedications is "Could not reserve an agent" on the page.
     expect(PACING_TICK_IDLE_FIELD.dedications_unavailable).toBe('idle_no_reservations');
@@ -222,6 +224,8 @@ describe('every idle reason counts into its pacing history column, with its metr
     expect(PACING_TICK_IDLE_FIELD.strategy_held).toBe('idle_no_agents');
     // The tenant's dialling policy unreadable (SEC12): like the dedications, a fault, not the campaign's.
     expect(PACING_TICK_IDLE_FIELD.dialling_policy_unavailable).toBe('idle_no_reservations');
+    // Every number held for its busy trunk (docs/gossip.md §5): the trunk's fault, not the campaign's.
+    expect(PACING_TICK_IDLE_FIELD.caller_ids_held).toBe('idle_no_reservations');
   });
 
   const scenarios: Record<TickIdleReason, () => ReturnType<typeof rig>> = {
@@ -254,6 +258,11 @@ describe('every idle reason counts into its pacing history column, with its metr
         forTenant: () => Promise.reject(new Error('connection reset')),
         noteDialledCode: () => Promise.resolve(false),
       });
+      return rig();
+    },
+    caller_ids_held: () => {
+      setCallerIdHolds({ hold: () => Promise.resolve(), withoutHeld: () => Promise.resolve([]) });
+      repos.campaign.findById.mockResolvedValue({ ...CAMPAIGN, telephony_provider: 'gossip' });
       return rig();
     },
     // Power never asks 0 with an agent free: a predictive-shaped stub that holds back.

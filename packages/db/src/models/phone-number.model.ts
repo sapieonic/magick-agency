@@ -21,6 +21,11 @@ export interface PhoneNumberRecord {
    */
   telephony_credential_id: string | null;
   /**
+   * The SIP trunk a `gossip` number goes out on (0128, docs/gossip.md GS2): set until the number is
+   * deleted. NULL on every other carrier.
+   */
+  gossip_trunk_id: string | null;
+  /**
    * When a super-admin linked the number to its credential's inbound Application (IB6; 0024).
    * NULL: not linked. Only a synced number (`telephony_credential_id` set) can be linked.
    */
@@ -48,6 +53,8 @@ export interface CreatePhoneNumberInput {
   notes?: string;
   created_by?: string;
   pool_eligible?: boolean;
+  /** The trunk of a `gossip` number: needed there, refused on every other carrier. */
+  gossip_trunk_id?: string | null;
 }
 
 /** What `createPinned` answers (CR6): the number and the tenant it was assigned to, or why nothing was written. */

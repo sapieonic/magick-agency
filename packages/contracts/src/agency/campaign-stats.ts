@@ -231,6 +231,11 @@ export type AgencyStallCode =
   | 'dnc_unavailable'
   /** 3. Nobody is available to take a call. */
   | 'no_agents_available'
+  /**
+   * 3a. Every caller ID it could dial from waits for a line (docs/gossip.md §5): the trunk is full,
+   * down or silent. It dials again by itself once one is free.
+   */
+  | 'caller_ids_waiting'
   /** 4. At the account concurrency ceiling (set by super-admins only). */
   | 'concurrency_saturated'
   /** 5. Everything left is outside its calling window. */
@@ -263,6 +268,7 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
   'no_carrier_capacity',
   'dnc_unavailable',
   'no_agents_available',
+  'caller_ids_waiting',
   'concurrency_saturated',
   'outside_calling_hours',
   'list_exhausted_retries_pending',
@@ -320,6 +326,11 @@ export type AgencyStall =
       code: 'auto_paused_carrier';
       /** Which carrier-account pause: the console's copy is keyed by it. */
       reason: CarrierAccountPauseReason;
+      /**
+       * True: its calls go out on the platform's own trunks, so a `carrier_refusing_calls` is the
+       * platform's to put right (docs/gossip.md §5), not the carrier account's. Absent otherwise.
+       */
+      platform_trunk?: true;
       paused_at: string;
     }
   | {
@@ -348,6 +359,9 @@ export type AgencyStall =
       on_call: number;
       /** ISO-8601, or null when this campaign has never dialed. */
       last_dial_at: string | null;
+    }
+  | {
+      code: 'caller_ids_waiting';
     }
   | {
       code: 'concurrency_saturated';

@@ -733,7 +733,8 @@ every account the caller belongs to (CH2) where every internal handler is single
     console's copy a table keyed by it, so a new pause reason needs only its sentence) and, for
     a running campaign, `no_dialable_caller_ids` (PL13) and `no_carrier_capacity` (PL14), ranked
     right after the abandonment pause; the advice says "contact support", since the service's
-    super-admins, not the tenant's, fix a carrier account.
+    super-admins, not the tenant's, fix a carrier account. `caller_ids_waiting` (`caller-ids-held.ts`), below staffing, is a
+    running campaign whose every caller ID waits for a line of its trunk (docs/gossip.md §5); it clears by itself.
     The console's carrier choice reads `GET /proxy/agency/carriers` (the service's carrier plus
     the tenant's active credentials on a carrier that can dial, PL12; floor `agency.campaigns.read`, so a read-only viewer of the
     settings is told "Carrier: …" when there is more than one). A soft-phone call takes its
@@ -1333,8 +1334,8 @@ and every rule: [`scaling.md`](scaling.md). In short (`apps/server/src/cluster/`
   completes the handshake (`ws-adopt.ts`, `worker-app.ts`). The station socket goes to its
   session's slot; the carrier's stream and status posts go to the slot written into the URLs
   the worker gave the carrier (`&w=<slot>`, or a path segment on Twilio's stream URL). Plivo's and
-  Twilio's answer, status and recording callbacks are forwarded the same way, as IPC requests the
-  worker answers (`carrier.plivo_callback`, `carrier.twilio_callback`; the answer XML or TwiML comes
+  Twilio's answer, status and recording callbacks, and GosSIP's call callbacks, are forwarded the same way, as IPC requests the
+  worker answers (`carrier.plivo_callback`, `carrier.twilio_callback`, `carrier.gossip_callback`; the answer XML or TwiML, where there is one, comes
   back with the reply).
 - **Dials** go from pacing to the owner over IPC (`IpcDialDispatcher`, `dial.execute`), with a
   leadership grant the worker checks synchronously.

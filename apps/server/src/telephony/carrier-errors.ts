@@ -68,8 +68,11 @@ export class CarrierRequestTimeoutError extends Error {
  */
 export class CarrierDialOutcomeUnknownError extends Error {
   readonly dialOutcomeUnknown = true;
-  constructor(message: string, options?: { cause?: unknown }) {
+  /** The carrier's id for the call it may have placed, when its answer gave one: hang it up by this. */
+  readonly carrierCallId?: string;
+  constructor(message: string, options?: { cause?: unknown; carrierCallId?: string | undefined }) {
     super(message, options);
+    if (options?.carrierCallId) this.carrierCallId = options.carrierCallId;
     this.name = 'CarrierDialOutcomeUnknownError';
   }
 }
@@ -107,6 +110,12 @@ function causeChainHas(err: unknown, flag: string): boolean {
  */
 export function isDialOutcomeUnknown(err: unknown): boolean {
   return causeChainHas(err, 'dialOutcomeUnknown');
+}
+
+/** The call id a {@link CarrierDialOutcomeUnknownError} in `err`'s `cause` chain names, or null. */
+export function unknownDialCallId(err: unknown): string | null {
+  const id = findInCauseChain(err, (link) => link['dialOutcomeUnknown'] === true && typeof link['carrierCallId'] === 'string');
+  return (id?.['carrierCallId'] as string | undefined) ?? null;
 }
 
 /**
@@ -213,6 +222,13 @@ export class CarrierDialAbortedError extends Error {
 export type CarrierDialNotSentReason = 'configuration' | 'destination' | 'network';
 
 /**
+ * What such a dial says beyond its reason, on a carrier that says (docs/gossip.md §5):
+ *  - `trunk`: the trunk did not answer the call request;
+ *  - `number`: the trunk may not dial this one number, though others it may.
+ */
+export type CarrierDialNotSentAbout = 'trunk' | 'number';
+
+/**
  * The adapter refused the dial before sending anything to the carrier (`reason` says why):
  * an unplaced leg, never the carrier refusing the call, so the dial path tears it down with
  * no `ended` and does not charge the contact (`core/bridge/dial-refusals.ts`).
@@ -224,6 +240,7 @@ export class CarrierDialNotSentError extends Error {
     readonly reason: CarrierDialNotSentReason,
     /** What was wrong, for logs and the call row (never shown to a tenant as is). */
     detail: string,
+    readonly about?: CarrierDialNotSentAbout,
   ) {
     super(`${provider} dial not sent: ${detail}`);
     this.name = 'CarrierDialNotSentError';
@@ -245,6 +262,13 @@ export class CarrierRateLimitedError extends Error {
     readonly source: 'local_gate' | 'carrier',
     /** How long the dial waited for a slot before giving up (0 for `carrier`). */
     readonly waitedMs: number,
+    /**
+     * How long the carrier wants no dial for, when it says (docs/gossip.md §5): the contact waits
+     * at least that long. Absent: back-pressure that clears by itself, tried again at once.
+     */
+    readonly retryAfterMs?: number,
+    /** `trunk`: the SIP provider's own answer, not a limit of our edge (docs/gossip.md §5). */
+    readonly about?: 'trunk',
   ) {
     super(source === 'local_gate'
       ? `${provider} dial not sent: the account's calls-per-second limit gave no slot within ${waitedMs} ms`
@@ -282,6 +306,24 @@ export function carrierDialNotSentReason(err: unknown): CarrierDialNotSentReason
   const notSent = findInCauseChain(err, (link) => link['carrierDialNotSent'] === true);
   if (!notSent) return null;
   return notSent['reason'] === 'destination' || notSent['reason'] === 'network' ? notSent['reason'] : 'configuration';
+}
+
+/** What a {@link CarrierDialNotSentError} in `err`'s `cause` chain is about, when it says. */
+export function carrierDialNotSentAbout(err: unknown): CarrierDialNotSentAbout | undefined {
+  const about = findInCauseChain(err, (link) => link['carrierDialNotSent'] === true)?.['about'];
+  return about === 'trunk' || about === 'number' ? about : undefined;
+}
+
+/** The wait a {@link CarrierRateLimitedError} in `err`'s `cause` chain asks for, or null. */
+export function carrierRetryAfterMs(err: unknown): number | null {
+  const limited = findInCauseChain(err, (link) => link['carrierRateLimited'] === true);
+  const ms = limited?.['retryAfterMs'];
+  return typeof ms === 'number' && ms > 0 ? ms : null;
+}
+
+/** Whether a {@link CarrierRateLimitedError} in `err`'s `cause` chain is the trunk's own answer. */
+export function isTrunkRateLimited(err: unknown): boolean {
+  return findInCauseChain(err, (link) => link['carrierRateLimited'] === true)?.['about'] === 'trunk';
 }
 
 /** Whether `err`, or an error in its `cause` chain, is a {@link CarrierRateLimitedError}. */

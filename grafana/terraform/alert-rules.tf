@@ -45,7 +45,8 @@
 #   * Carrier dial refusals: carrier_dial_refusals_total has a dashboard panel and
 #     no rule until it has a production baseline, except its kind="api_refused"
 #     (agy-carrier-api-refused): a tenant account that takes its login and refuses
-#     every dial, which nothing else reports to an operator.
+#     every dial, which nothing else reports to an operator. Our own SIP edge has
+#     its own counter and rule (agy-gossip-dials-refused).
 ###############################################################################
 
 locals {
@@ -858,7 +859,7 @@ locals {
     "carrier-credentials" = [
       {
         uid  = "agy-credential-keyring-missing-keys"
-        name = "Carrier credentials or MagickVoice keys sealed under a master key the keyring does not hold"
+        name = "Carrier credentials, MagickVoice keys or SIP trunk passwords sealed under a master key the keyring does not hold"
         # A gauge set at boot and after each hourly sweep, so no window and no guard; max BY
         # service_name (one main process per deployment). It changes only on a restart or a
         # pass, so a firing instance is a configuration fact, not a blip: for 0s. Pages: every
@@ -870,8 +871,8 @@ locals {
         for           = "0s"
         severity      = "critical"
         no_data_state = "OK"
-        summary       = "Stored carrier credentials or MagickVoice keys cannot be opened: their master key is missing from the keyring"
-        description   = "telephony_credential_missing_key_ids is {{ $value }} on {{ $labels.service_name }}: tenant carrier credential secrets (Plivo, Twilio, VoiceLink tenant accounts, B19) or accounts' MagickVoice integration keys (MV5) are sealed under master key ids that TELEPHONY_CREDENTIAL_KEYS does not hold, so they cannot be opened. Every call on an affected credential fails closed (no fallback to the service's VoiceLink account, B20): campaigns pinned to it place no calls, and the hangups and webhook signature checks of its calls already in flight fail too. An affected MagickVoice link cannot be checked (Re-check marks it failed, key_unreadable) and sends no automation (its runs are tried again with the backoff, then fail integration_key_unreadable, or integration_link_failed once a re-check has marked the link failed). The service's own VoiceLink calls are unaffected. The main-process ERROR 'Telephony credential secrets or MagickVoice keys are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS' (component telephony bootstrap) names the missing ids (kekIds). Almost always a deploy that dropped or renamed a keyring entry: restore the missing id:key pairs to TELEPHONY_CREDENTIAL_KEYS (from the keyring backup, kept apart from the database) and restart; the gauge reads 0 at the next boot. If a key is truly lost, its secrets never open again: a super-admin rotates each affected credential's secret (the Telephony Credentials screen), which reseals it under TELEPHONY_CREDENTIAL_ACTIVE_KEY, and an account admin pastes a key for each affected MagickVoice link with Replace key (Settings › Integrations), which seals it under the active key. No keyring configured at all (TELEPHONY_CREDENTIAL_KEYS unset) with credentials or links stored reads every stored key id as missing. Runbook: docs/operations.md, 'Alert runbooks'."
+        summary       = "Stored carrier credentials, MagickVoice keys or SIP trunk passwords cannot be opened: their master key is missing from the keyring"
+        description   = "telephony_credential_missing_key_ids is {{ $value }} on {{ $labels.service_name }}: tenant carrier credential secrets (Plivo, Twilio, VoiceLink tenant accounts, B19), accounts' MagickVoice integration keys (MV5) or SIP trunk passwords (docs/gossip.md GS6) are sealed under master key ids that TELEPHONY_CREDENTIAL_KEYS does not hold, so they cannot be opened. Every call on an affected credential fails closed (no fallback to the service's VoiceLink account, B20): campaigns pinned to it place no calls, and the hangups and webhook signature checks of its calls already in flight fail too. An affected MagickVoice link cannot be checked (Re-check marks it failed, key_unreadable) and sends no automation (its runs are tried again with the backoff, then fail integration_key_unreadable, or integration_link_failed once a re-check has marked the link failed). A trunk whose password does not open keeps what the SIP edge already has, and has nothing after the edge restarts. The service's own VoiceLink calls are unaffected. The main-process ERROR 'Telephony credential secrets, MagickVoice keys or SIP trunk passwords are sealed under keys missing from TELEPHONY_CREDENTIAL_KEYS' (component telephony bootstrap) names the missing ids (kekIds). Almost always a deploy that dropped or renamed a keyring entry: restore the missing id:key pairs to TELEPHONY_CREDENTIAL_KEYS (from the keyring backup, kept apart from the database) and restart; the gauge reads 0 at the next boot. If a key is truly lost, its secrets never open again: a super-admin rotates each affected credential's secret (the Telephony Credentials screen), which reseals it under TELEPHONY_CREDENTIAL_ACTIVE_KEY, and an account admin pastes a key for each affected MagickVoice link with Replace key (Settings › Integrations), which seals it under the active key; a trunk's password is entered again on the SIP Trunks screen. No keyring configured at all (TELEPHONY_CREDENTIAL_KEYS unset) with credentials or links stored reads every stored key id as missing. Runbook: docs/operations.md, 'Alert runbooks'."
       },
       {
         uid  = "agy-credential-sweep-failing"
@@ -913,6 +914,147 @@ locals {
         no_data_state = "OK"
         summary       = "A tenant's carrier account accepts its login but refuses every dial"
         description   = "carrier_dial_refusals_total{kind=\"api_refused\"} advanced by 5+ in 15m on {{ $labels.service_name }} (provider={{ $labels.provider }}): the carrier accepted a tenant credential's login, then refused the dial request itself with 401 on the fresh token. Its API access is withdrawn or restricted at the carrier while the login still works (docs/carriers.md CR4), so every dial on that account fails, and the credential is not marked (the login is the only verdict on it). Each campaign on it is paused carrier_refusing_calls after 10 such refusals in a row (its agency_campaign.auto_paused audit row carries cause carrier_api_refused); soft-phone calls on it keep failing with CARRIER_API_REFUSED. Find the account: agency_calls with error_code 'CARRIER_API_REFUSED' in the last 15m (telephony_credential_id, tenant_id), or the auto_paused audit rows with that cause. Ask the tenant to have API access restored on their carrier account, then have a supervisor resume the paused campaigns; to dial meanwhile, move the campaigns to another carrier account. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-dials-refused"
+        name = "Dials on our SIP edge are being refused"
+        # docs/gossip.md GS15: a campaign is paused for a trunk that does not take its calls (§5), but
+        # not for a trunk that is down or missing or an edge that is away, nor while a healthy trunk
+        # beside it answers. By cause; `bad_number` is the contact's own number, `trunk_refused` a
+        # carrier's answer to one call: neither is ours to fix. 5+ of one cause in 15m (threshold
+        # 4.5, N-0.5) is past one edge restart. `busy` is back-pressure, so it is divided by 4: 19+
+        # in 15m, a trunk that stays full, just under what pauses a campaign. Sparse: the new-series guard.
+        # Silent while the carrier is off: nothing dials on it, so the series does not exist.
+        # Warns (Slack): campaigns keep their contacts, and other carriers are untouched.
+        expr          = "sum by (service_name, cause) (((gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} unless gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_dial_refusals_total{cause!~\"busy|bad_number|trunk_refused\",${local.agency}}[15m])) or sum by (service_name, cause) (((gossip_dial_refusals_total{cause=\"busy\",${local.agency}} unless gossip_dial_refusals_total{cause=\"busy\",${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_dial_refusals_total{cause=\"busy\",${local.agency}}[15m])) / 4"
+        op            = "gt"
+        threshold     = 4.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Dials on our SIP edge keep failing (cause {{ $labels.cause }})"
+        description   = "gossip_dial_refusals_total{cause=\"{{ $labels.cause }}\"} advanced by 5+ (busy: 19+) in 15m on {{ $labels.service_name }}: dials on GosSIP, our own SIP edge, reach nobody for a reason that is ours to fix (docs/gossip.md §5, GS15). A campaign whose trunk keeps refusing, failing or being full is paused carrier_refusing_calls (its agency_campaign.auto_paused audit row carries cause trunk_fault, trunk_refused or trunk_busy) and a supervisor resumes it once the cause is fixed; for trunk_down, trunk_missing, edge_unreachable and an edge that is full or draining nothing is paused, and its agents just get no calls. edge_login: the edge refuses our token. edge_unreachable, edge_error: the edge is down or failing. trunk_login: the SIP provider refuses the trunk's username or password. trunk_down, trunk_unreachable: the provider's address does not answer. trunk_missing: the edge does not hold the trunk and the sync has not put it back. trunk_unreadable: the trunk's row could not be read here. no_trunk: a number dialled from has no enabled trunk. policy: the trunk or the edge does not allow the destination, the caller ID or our stream URL. not_configured: this server's own settings for the edge are not complete. outcome_unknown: dials get no clear answer. busy: the trunk stays full, or the edge is at a limit or draining. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+    ]
+
+    # ── The SIP edge's trunks and signatures (docs/gossip.md GS8, GS13) ───────────────────────
+    #
+    # The main process pushes our SIP trunks to the edge, which forgets them when it restarts. The
+    # gauge exists only where the carrier is configured (GOSSIP_*), so nothing here can fire
+    # while the carrier is off.
+    "sip-trunks" = [
+      {
+        uid  = "agy-gossip-campaign-paused"
+        name = "A campaign was paused because its SIP trunk did not take the calls"
+        # docs/gossip.md §5: each one is a campaign whose agents get no calls until a supervisor
+        # resumes it, and the trunk is ours to put right, so any one counts (threshold 0.5, N-0.5).
+        # `trunk_refused` has no other alert: agy-gossip-dials-refused leaves it out. Sparse: the
+        # new-series guard. Warns (Slack): one campaign, not the carrier.
+        expr          = "sum by (service_name, cause) (((gossip_campaign_pauses_total{${local.agency}} unless gossip_campaign_pauses_total{${local.agency}} offset 15m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 15m)) or increase(gossip_campaign_pauses_total{${local.agency}}[15m]))"
+        op            = "gt"
+        threshold     = 0.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A campaign was paused: its SIP trunk did not take the calls ({{ $labels.cause }})"
+        description   = "gossip_campaign_pauses_total{cause=\"{{ $labels.cause }}\"} advanced in 15m on {{ $labels.service_name }}: the dialler paused a campaign on GosSIP, our own SIP edge, because its trunk did not take the calls (docs/gossip.md §5). Its agents get no calls until a supervisor resumes it. trunk_busy: too few lines for the campaigns on the trunk. trunk_fault: the trunk, the edge or our settings. trunk_refused: the provider refuses the calls, or says every number is dead (the wrong number format). The ERROR 'Agency campaign auto-paused' names the campaign. Put it right, then ask its supervisor to resume it. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-signatures-refused"
+        name = "Requests signed by the SIP edge are refused"
+        # The edge signs its callbacks and its audio sockets (GS13). Refused, a person who answers
+        # hears silence and the edge hangs up, so any one counts (threshold 0.5, N-0.5): it is the
+        # secret, the public address or a clock. `not_ready` is Redis away, and the edge sends the
+        # callback again. Sparse: the new-series guard. Warns (Slack), as anybody on the internet
+        # can send an unsigned request; a campaign that loses people to it pauses by itself (§5).
+        expr          = "sum by (service_name, what, reason) (((gossip_signature_refusals_total{reason!=\"not_ready\",${local.agency}} unless gossip_signature_refusals_total{reason!=\"not_ready\",${local.agency}} offset 5m) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 5m)) or increase(gossip_signature_refusals_total{reason!=\"not_ready\",${local.agency}}[5m]))"
+        op            = "gt"
+        threshold     = 0.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Requests from our SIP edge are refused: check the secret, the public address and the clocks"
+        description   = "gossip_signature_refusals_total{what=\"{{ $labels.what }}\", reason=\"{{ $labels.reason }}\"} advanced in 5m on {{ $labels.service_name }}: a callback or an audio socket (upgrade) that says it is from GosSIP, our own SIP edge, does not pass its signature check (docs/gossip.md GS13). If it is the edge's own, every person who answers hears silence and is cut off: pause the GosSIP campaigns until it is fixed. Check, in this order: (1) the secret, GOSSIP_CALLBACK_SECRETS here against the one the edge signs with; (2) the public address, GOSSIP_WEBHOOK_BASE_URL exactly as the edge calls it, with no proxy rewriting the path, query, body or headers; (3) the clocks of both hosts, which may be at most 5 minutes apart. reason says which: signature = (1) or (2); clock = (3); consumer = GOSSIP_CONSUMER, or another account's edge; unsigned = not the edge at all, or a proxy that drops its headers; replayed = the same request twice. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-trunks-with-problems"
+        name = "A SIP trunk is not on the SIP edge as it is stored"
+        # Enabled trunks the edge refuses, failed on, or cannot be sent (a password that does not
+        # open). The run completes, so agy-gossip-trunk-sync-failing does not see them. 15m is past
+        # the sync's own retries and one check (5 min). Warns (Slack): one trunk, not the carrier.
+        expr          = "max by (service_name) (gossip_trunks_with_problems{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "15m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A SIP trunk has not been right on the SIP edge for 15 minutes"
+        description   = "gossip_trunks_with_problems has been above 0 for 15m on {{ $labels.service_name }}: the SIP edge does not have one or more enabled trunks as they are stored here (docs/gossip.md GS8), though the sync runs. Calls on such a trunk fail, or go out with its old settings; other trunks and carriers are not affected. The super-admin SIP Trunks screen names each one: Refused (the setting the edge does not accept), Password cannot be read (a missing master key, or enter the password again), Not sent, trying again (the edge fails on that trunk). Correct the trunk, or turn it off if it is not used. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-trunk-sync-failing"
+        name = "SIP trunks are not reaching the SIP edge"
+        # 1 while the last run failed as a whole (edge unreachable, token refused, another
+        # consumer's token, the trunks unreadable), 0 once a run completes; a single refused trunk
+        # is not a failed run (the SIP Trunks screen names it). The sync retries by itself within
+        # seconds to a few minutes, so 10m rides out an edge restart or a deploy. max BY
+        # service_name: one main process per deployment. Pages: an edge that cannot be reached
+        # takes no calls, and one that restarted without its trunks has none to dial on.
+        expr          = "max by (service_name) (gossip_trunk_sync_failing{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "10m"
+        severity      = "critical"
+        no_data_state = "OK"
+        summary       = "Our SIP trunks have not reached the SIP edge for 10 minutes"
+        description   = "gossip_trunk_sync_failing has been 1 for 10m on {{ $labels.service_name }}: every run of the SIP trunk sync (docs/gossip.md GS8) has failed. While the edge cannot be reached, every call on the gossip carrier fails; while only the sync fails, calls go on with the trunks the edge already has, but edits do not arrive and an edge restart leaves it with no trunks. Other carriers are unaffected. The banner on the super-admin SIP Trunks screen and gossip_trunk_sync_failures_total by phase say why: edge = not reachable or answering with an error (check the edge's own health and the network between them); auth = our token is refused (GOSSIP_TOKEN); consumer = the token belongs to another account on the edge, so nothing was written (GOSSIP_CONSUMER, GOSSIP_TOKEN); source = our Postgres read failed, or KMS could not be reached to open the passwords. Nothing needs replaying after the fix: the sync retries by itself, and Send again on the screen runs it at once. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-trunk-sync-contested"
+        name = "Somebody else keeps changing our SIP trunks at the SIP edge"
+        # 1 once four checks in a row (every 5 min) found trunks changed or deleted that this
+        # process had pushed, until 10 min after the last find. That is the hold already, so for
+        # 0s. The runs themselves complete, so agy-gossip-trunk-sync-failing never sees it. Pages:
+        # each side removes the other's trunks, and calls fail between two checks.
+        expr          = "max by (service_name) (gossip_trunk_sync_contested{${local.agency}})"
+        op            = "gt"
+        threshold     = 0
+        for           = "0s"
+        severity      = "critical"
+        no_data_state = "OK"
+        summary       = "Another deployment seems to use our account on the SIP edge"
+        description   = "gossip_trunk_sync_contested is 1 on {{ $labels.service_name }}: check after check, the SIP trunk sync (docs/gossip.md GS8) finds that somebody else changed or deleted the trunks it pushed. Almost always two deployments share one GOSSIP_CONSUMER (a staging copy, a restored VM, an old container): each removes the other's trunks, so calls on the gossip carrier fail for both, on and off. Other carriers are unaffected. Find the other server and stop it, or give it an account of its own on the edge (GOSSIP_CONSUMER, GOSSIP_TOKEN). The sync puts our trunks back by itself; the alert clears about 10 minutes after the last change is found. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-recordings-lost"
+        name = "Recordings of calls on our SIP edge are lost"
+        # docs/gossip.md GS11. `failed`: the edge could not upload the file. `not_ours`: it wrote it
+        # where we may not read. Either way the call has no recording, transcript or summary. Any one
+        # in 1h (threshold 0.5, N-0.5): the edge tries for a long time before it says failed. Sparse:
+        # the new-series guard. Warns (Slack): calls themselves are not affected.
+        expr          = "sum by (service_name, result) (((gossip_recordings_total{result=~\"failed|not_ours\",${local.agency}} unless gossip_recordings_total{result=~\"failed|not_ours\",${local.agency}} offset 1h) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1h)) or increase(gossip_recordings_total{result=~\"failed|not_ours\",${local.agency}}[1h]))"
+        op            = "gt"
+        threshold     = 0.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Recordings of calls on our SIP edge are not reaching us ({{ $labels.result }})"
+        description   = "gossip_recordings_total{result=\"{{ $labels.result }}\"} advanced in 1h on {{ $labels.service_name }}: calls on GosSIP, our own SIP edge, were recorded but the recording did not reach us (docs/gossip.md GS11), so they have no playback, transcript or summary. Calls themselves are not affected. failed: the edge could not upload the file; it keeps it on its own disk, so check the edge's disk and its access to the bucket. not_ours: the edge wrote it to another bucket, region or prefix than this server reads: compare GOSSIP_RECORDING_BUCKET, GOSSIP_RECORDING_REGION and GOSSIP_RECORDING_PREFIX with the edge's settings for our account. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-recordings-not-deleted"
+        name = "Recordings of deleted calls are still in the SIP edge's bucket"
+        # docs/gossip.md GS11, docs/security.md §6: a call deleted by the retention period or an erasure
+        # takes its file with it, tried again for ever. 6h is far past an S3
+        # outage: it is the permission. It runs with the carrier off too: old files still go. Warns (Slack).
+        expr          = "max by (service_name) (gossip_recording_deletion_oldest_seconds{${local.agency}})"
+        op            = "gt"
+        threshold     = 21600
+        for           = "10m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A deleted call's recording has waited more than 6 hours to be deleted"
+        description   = "gossip_recording_deletion_oldest_seconds is {{ $value }} on {{ $labels.service_name }}: recordings of calls that are gone here (the retention period, an erasure) are still in the SIP edge's bucket (docs/gossip.md GS11), past what an erasure promises (docs/security.md §6). Almost always this server may not delete there: its AWS identity needs s3:DeleteObject on our prefix of that bucket. The WARN 'Could not delete some GosSIP recordings' (component gossip-recordings) carries S3's answer. Nothing needs replaying: the files stay listed in gossip_recording_deletions and are tried again at least hourly. Runbook: docs/operations.md, 'Alert runbooks'."
       },
     ]
 

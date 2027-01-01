@@ -37,6 +37,8 @@ export interface FetchRecordingOptions {
   redirectHosts?: readonly string[];
   /** The first URL's own check beyond its host (`RecordingAccess.urlAllowed`, docs/twilio.md TW14). */
   urlAllowed?: (url: URL) => boolean;
+  /** The signed address of a recording in a private bucket (`RecordingAccess.signUrl`). */
+  signUrl?: (url: string) => Promise<string>;
   /**
    * The call's carrier, for `recording_fetch_failures_total{surface="analysis"}` (RC3). Absent:
    * a failure is not counted.
@@ -102,6 +104,7 @@ export async function fetchRecordingBytes(
         exactHosts: opts.exactHosts === true,
         ...(opts.redirectHosts ? { redirectHosts: opts.redirectHosts } : {}),
         ...(opts.urlAllowed ? { urlAllowed: opts.urlAllowed } : {}),
+        ...(opts.signUrl ? { signUrl: opts.signUrl } : {}),
       },
     );
   } catch (err) {

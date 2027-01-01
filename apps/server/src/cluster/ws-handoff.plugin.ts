@@ -125,6 +125,9 @@ export function registerWsHandoff(app: FastifyInstance, opts: WsHandoffOptions):
     if (!owner) {
       throw new Error(`WebSocket route ${route.url} has no config.wsOwner: say which media worker owns its upgrades (docs/scaling.md §2.1)`);
     }
+    // A route's own check of the upgrade request belongs to the worker that completes it: made here
+    // too, it would find no call and spend a signed request's nonce (docs/gossip.md GS13).
+    delete route.preValidation;
     route.handler = function handoffHandler(request: FastifyRequest, reply: FastifyReply) {
       const raw = request.raw as UpgradeRequest;
       const socket = raw[kSocket];

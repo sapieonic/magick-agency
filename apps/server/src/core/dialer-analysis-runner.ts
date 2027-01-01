@@ -230,6 +230,7 @@ export class DialerAnalysisRunner {
       ...(access.exactHosts ? { exactHosts: true } : {}),
       ...(access.redirectHosts ? { redirectHosts: access.redirectHosts } : {}),
       ...(access.urlAllowed ? { urlAllowed: access.urlAllowed } : {}),
+      ...(access.signUrl ? { signUrl: access.signUrl } : {}),
       provider: call.provider,
     });
   }

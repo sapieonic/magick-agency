@@ -76,6 +76,10 @@ export async function truncateAll(client: pg.Pool | pg.PoolClient = getTestPool(
       if (rows.some((r) => r.t === 'public.agency_insights_rollup_dirty')) {
         await client.query('DELETE FROM agency_insights_rollup_dirty');
       }
+      // The deleted GosSIP calls' recordings, listed by 0129's trigger.
+      if (rows.some((r) => r.t === 'public.gossip_recording_deletions')) {
+        await client.query('DELETE FROM gossip_recording_deletions');
+      }
       return;
     } catch (err) {
       const code = (err as { code?: string }).code;

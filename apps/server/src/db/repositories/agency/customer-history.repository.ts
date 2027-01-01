@@ -167,6 +167,8 @@ export interface CustomerHistoryAttemptRow {
   override_note: string | null;
   /** The campaign records its calls (`agency_campaigns.record_calls`): whether a purged leg had a recording. */
   record_calls: boolean;
+  /** The campaign's carrier: one that records nothing had none (docs/gossip.md GS11). */
+  telephony_provider: string | null;
   created_at: Date;
   /** `created_at`, microseconds. */
   at: string;
@@ -658,7 +660,7 @@ export const CUSTOMER_HISTORY_SQL = {
            a.notes, a.callback_at, a.promise_date::text AS promise_date, a.promise_amount,
            a.dialed_at, a.ended_at, a.talk_seconds, a.dispositioned_by_user_id, a.dispositioned_at,
            a.redial_of_attempt_id, ${CHAIN_SQL} AS chain_attempt_id, a.redial_number,
-           a.override_applied, a.override_note, g.record_calls, a.created_at,
+           a.override_applied, a.override_note, g.record_calls, g.telephony_provider, a.created_at,
            ${keysetAtSql('a.created_at')} AS at
       FROM heads
       JOIN agency_call_attempts a ON a.id = heads.id

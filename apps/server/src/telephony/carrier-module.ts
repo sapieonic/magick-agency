@@ -3,6 +3,7 @@
 // carrier, registered in `carrier-modules.ts`; the bridge asks the module instead of
 // branching on a provider name (decision B18).
 import type { CallEvent, ProviderCallStatus } from './types.js';
+import type { TelephonyConfig } from './carrier-catalog.js';
 
 /** A per-call, stateful codec between the carrier's wire audio and the browser's PCM16 16 kHz. */
 export interface CarrierMediaCodec {
@@ -50,8 +51,22 @@ export interface CarrierMediaProtocol {
   /** A fresh codec for one call (it carries resampler history across frames). */
   createCodec(): CarrierMediaCodec;
   /**
-   * Frame a base64 payload of carrier wire audio for sending to the carrier. (Inbound
-   * media is `{event:'media', media:{payload}}` on every carrier, so it needs no hook.)
+   * The base64 audio of a parsed inbound `media` frame, or null when it carries none. Absent:
+   * `media.payload`, the shape VoiceLink, Plivo and Twilio share; GosSIP's frames are flat
+   * (docs/gossip.md GS10). Must not throw.
+   */
+  readInbound?(frame: unknown): string | null;
+  /**
+   * Set for a carrier that opens its media socket again when it drops mid-call, for as long as
+   * this many ms (docs/gossip.md GS14). The bridge then keeps the call through a closed socket and
+   * relays nothing until a new socket's valid `start` names the same call; a `stop`, a terminal
+   * event, a local hang-up or the end of the wait ends it. Closing our socket is not a hang-up
+   * on such a carrier, so every end it did not itself report also sends one. Absent: a closed
+   * media socket is the end of the call.
+   */
+  reconnectWindowMs?(telephony: TelephonyConfig): number;
+  /**
+   * Frame a base64 payload of carrier wire audio for sending to the carrier.
    * Null: nothing can be sent yet (a carrier that takes a frame only with the stream's
    * id, before the stream named one); the bridge sends nothing.
    */
@@ -75,7 +90,31 @@ export interface CarrierTerminalOutcome {
   outcome: string;
   rawCause: string;
   sipCode: string;
+  /**
+   * Whose fault an unanswered end was, for a carrier that says (docs/gossip.md §5): `trunk`, the
+   * trunk or our set-up of it refused the call; `edge`, our own SIP edge lost it. Such an end says
+   * nothing about the contact, so it spends none of their attempts. Absent: the customer's own
+   * outcome, or a carrier that does not say.
+   */
+  fault?: CarrierFault;
+  /**
+   * An unanswered call the trunk did not take, for a carrier that says (docs/gossip.md §5): it is
+   * full (`busy`), or it `refused` the call or gave no better reason. Said whether or not the phone
+   * rang, unlike {@link fault}, and never charged by: it is what the dialler counts toward a pause.
+   */
+  trunkRefusal?: TrunkRefusal;
+  /**
+   * The person had picked up, by the carrier's own word, for a carrier that says (docs/gossip.md
+   * §5). The bridge then settles the call as answered, though no answer was heard here, and looks at
+   * whether its media ever came. Absent on every other carrier.
+   */
+  answered?: true;
 }
+
+export type TrunkRefusal = 'busy' | 'refused';
+
+/** `trunk`: it is broken, or refuses us. `busy`: it is full for now. `edge`: our own edge lost the call. */
+export type CarrierFault = 'trunk' | 'busy' | 'edge';
 
 /** What the bridge reads off one of a carrier's lifecycle events. */
 export interface CarrierEventFacts {
@@ -121,6 +160,25 @@ export interface CarrierLifecycle {
    * Plivo's CDR states are unconfirmed until its live check (docs/twilio.md §5 Q12).
    */
   classifyEndedState?(state: ProviderCallStatus): CarrierTerminalOutcome | null;
+  /**
+   * Classify an answered call by the frame that ends its media stream, for a carrier whose `stop`
+   * says why (docs/gossip.md §7): the verdict its terminal callback would give, whichever of the
+   * two comes first. Null when the frame gives no reason we know: the call is then left to that
+   * callback, or to the closed socket. Never throws. Absent: a `stop` ends the call with no reason.
+   */
+  classifyStop?(frame: unknown): CarrierTerminalOutcome | null;
+  /**
+   * An unanswered call from `callerId` has ended by a {@link CarrierFault}, or was `refused`
+   * ({@link CarrierTerminalOutcome.trunkRefusal}), learned from a callback or a state read (the adapter
+   * sees to a dial's own answer). For the carrier's own metric, and to hold the caller ID of a full
+   * trunk. Must not throw.
+   */
+  noteFault?(outcome: string, fault: CarrierFault | 'refused', callerId: string): void;
+  /**
+   * A dial from `callerId` had no clear answer and nothing has named its call, so it is given up.
+   * Must not throw.
+   */
+  noteUnknownDial?(callerId: string): void;
 }
 
 export interface CarrierModule {
@@ -136,6 +194,12 @@ export interface CarrierModule {
    *  - `rest`: the adapter's `endCall` hangs the call up; teardown finalizes at once.
    */
   readonly answeredHangup: 'close_media' | 'rest';
+  /**
+   * How long a teardown waits for its hang-up request, in ms, for a carrier whose adapter tries it
+   * again when it fails (docs/gossip.md §5): the agent is freed then, and the tries go on behind.
+   * Absent: waited for to its end.
+   */
+  readonly hangupWaitMs?: number;
   /**
    * True when the media-stream URL goes in the dial request itself (the carrier dials
    * out to it). False when the carrier fetches it later from our answer response.
@@ -169,12 +233,26 @@ export interface CarrierModule {
   readonly lifecycle?: CarrierLifecycle;
   /**
    * True for a carrier whose recording callback may never come (it does not retry one we
-   * answered 5xx): a recorded call that ends with no recording URL is noted, and the main
+   * answered 5xx, or gives it up after a while): a recorded call that ends with no recording URL is noted, and the main
    * process asks the adapter for it (`getRecordingUrl`) once the callback has had its time,
    * storing what it answers through the callback's own path (`core/bridge/recording-recovery.ts`,
    * docs/twilio.md TW31). Absent: the carrier's callback is the only way a recording arrives.
    */
   readonly recoversMissingRecordings?: boolean;
+
+  /**
+   * Its recording may come long after the analysis stopped waiting for it (docs/gossip.md GS11: its edge
+   * uploads for days): the analysis that gave up is then run after all.
+   */
+  readonly recordingsMayComeLate?: boolean;
+
+  /**
+   * For a carrier whose recordings are ours to delete (docs/gossip.md GS11): called once an arrived
+   * recording was offered to its ended call. Lists the file for deletion, and resolves true, when that
+   * call does not have it or may not keep it (deleted, erased, or none was asked for). Throws when it
+   * could not be told. Absent: the file stays with the carrier.
+   */
+  discardUnkeptRecording?(callId: string, recordingUrl: string): Promise<boolean>;
   /**
    * True for a carrier whose adapters bound a live call's length on the carrier's side
    * (`TelephonyProvider.limitCallDuration`: Twilio, whose inbound answer cannot carry a limit).
@@ -183,4 +261,47 @@ export interface CarrierModule {
    * timeout). Held equal to the adapters by `test/unit/telephony/carrier-conformance.test.ts`.
    */
   readonly limitsInboundCallDuration?: boolean;
+  /**
+   * True for a carrier whose callbacks and stream name a call only once it has placed it
+   * (docs/gossip.md §5): a dial whose own answer is lost, but which one of them has named already,
+   * is a placed call and carries on. Absent: a dial with no clear answer ends the call.
+   */
+  readonly namedMeansPlaced?: boolean;
+  /**
+   * True for a carrier that can say at once whether a ringing call has just been answered
+   * (docs/gossip.md GS9): it is asked before pacing cancels a surplus ringing call, so a person who
+   * picked up a moment ago, whose answer is still on its way here, is not hung up on. Absent: the
+   * call is cancelled on what this server knows.
+   */
+  readonly asksBeforeSurplusCancel?: true;
+  /**
+   * True for a carrier that opens a call's media only once somebody has picked up (docs/gossip.md
+   * §5): a call whose media never validly started was answered unheard, and settles so
+   * (`edge_lost`), and the call's `ended` says whether its media came.
+   */
+  readonly tellsUnheardAnswers?: true;
+  /** Set by a carrier that signs its media socket's upgrade request (docs/gossip.md GS13). */
+  readonly mediaUpgrade?: CarrierMediaUpgrade;
+}
+
+/**
+ * The check of a signed media upgrade, made before the request is answered: a refusal is an HTTP
+ * answer, never an accepted socket. A carrier without it is checked after the upgrade, by the
+ * stream URL's token alone.
+ */
+export interface CarrierMediaUpgrade {
+  /**
+   * Whether the request looks like this carrier's, by the headers it signs with. Asked only for a
+   * call this process does not hold, which names no carrier. Proves nothing.
+   */
+  claims(headers: Record<string, string | string[] | undefined>): boolean;
+  /**
+   * Whether the request is the carrier's own and new. It spends the request's nonce, so only the
+   * process that completes the upgrade may ask. `query` is the request's own, as received (`?…`,
+   * or ''): the URL the carrier signed is rebuilt from env (`carrierStreamUrl`).
+   */
+  verify(
+    req: { callId: string; query: string; headers: Record<string, string | string[] | undefined> },
+    telephony: TelephonyConfig,
+  ): Promise<{ ok: true } | { ok: false; reason: string; httpStatus: 401 | 503 }>;
 }

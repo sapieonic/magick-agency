@@ -37,6 +37,8 @@ import {
 import {
   TWILIO_HANGUP_ANSWER, twilioCallbackUnavailable, type TwilioCallbackForwarder,
 } from '../api/routes/webhooks/twilio.js';
+import { GOSSIP_CALLBACK_UNAVAILABLE, type GossipCallbackForwarder } from '../api/routes/webhooks/gossip.js';
+import { getGossipSync } from '../telephony/gossip/gossip-sync-seam.js';
 import { getDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.js';
 import { ChildSupervisor } from './child-supervisor.js';
 import { IpcRequestError, type IpcChannel } from './ipc-channel.js';
@@ -184,6 +186,8 @@ export class MediaCluster implements WsHandoffTarget {
     channel.onEvent('pacing.invalidate', (ev) => publishPacingInvalidation(ev));
     channel.onEvent('cache.invalidate', (ev) => deliverCacheInvalidation(ev));
     channel.onEvent('voice.wake_self_heal', () => this.wakeSelfHeal());
+    // The trunk sync runs here only; a worker's dial that missed its trunk asks for it (docs/gossip.md GS8).
+    channel.onEvent('gossip.request_sync', ({ reason }) => getGossipSync()?.requestSync(reason));
     channel.onEvent('analysis.wake', () => getDialerAnalysisWorker()?.wake());
     // A supersede decided in this worker (docs/listening.md, LS5): relayed to the other workers,
     // which end exactly the listens it names. The primary holds no listen while workers run.
@@ -382,6 +386,32 @@ export class MediaCluster implements WsHandoffTarget {
     }
   };
 
+  /**
+   * GosSIP's callbacks, verified by the primary (docs/gossip.md §6): to the worker the URL's `w`
+   * names, or for one with no hint (it came to `/events`) the worker holding a slot for the call.
+   * None, or the worker gone: null, run here off the call row. A forward that fails is a 503, and
+   * the edge sends the event again.
+   */
+  readonly gossipCallbackForwarder: GossipCallbackForwarder = async ({ hint, ...input }) => {
+    const slot = this.slotFromHint(hint) ?? this.slotHolding(input.callId);
+    const channel = slot === null ? undefined : this.supervisor.channel(slot);
+    if (!channel) return null;
+    try {
+      return await channel.request('carrier.gossip_callback', input);
+    } catch (err) {
+      log.warn({ err, slot, callId: input.callId }, 'Forwarded GosSIP callback failed, answering 503 so it is sent again');
+      return GOSSIP_CALLBACK_UNAVAILABLE;
+    }
+  };
+
+  /** The worker holding a telephony slot for this call, or null. */
+  private slotHolding(callId: string): number | null {
+    for (const [slot, held] of this.leases) {
+      for (const lease of held.values()) if (lease.callId === callId) return slot;
+    }
+    return null;
+  }
+
   // ─── the reaper and the guard ────────────────────────────────────────────
 
   /**
@@ -471,6 +501,11 @@ export class MediaCluster implements WsHandoffTarget {
   invalidateDialableCallerIds(): void {
     this.supervisor.broadcast('dialable.invalidate', {});
   }
+
+  /** The GosSIP edge restarted: every worker ends the calls of its own that the edge lost (docs/gossip.md §5). */
+  readonly announceGossipRestart = (): void => {
+    this.supervisor.broadcast('gossip.edge_restarted', {});
+  };
 
   /** Slot health for `/readyz`. */
   async health(): ReturnType<ChildSupervisor['health']> {

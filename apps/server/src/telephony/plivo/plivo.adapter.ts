@@ -54,6 +54,7 @@ import {
   isDialOutcomeUnknown,
   type CarrierDialNotSentReason,
 } from '../carrier-errors.js';
+import { dialNumber } from '../dial-number.js';
 import { redactUrlTail } from '../voicelink/voicelink.adapter.js';
 import { acquirePlivoDialSlot, getPlivoDialRateLimiter, type PlivoDialRateLimiter } from './plivo-dial-rate.js';
 import { verifyPlivoV3Signature } from './plivo-signature.js';
@@ -271,16 +272,15 @@ export function renderPlivoAnswerXml(streamUrl: string, options: AnswerResponseO
  * dial can never fan out to more than the one number it names.
  */
 export function plivoNumber(raw: string, field: 'to' | 'from'): string {
-  const cleaned = (raw ?? '').trim().replace(/[\s\-().]/g, '');
-  const digits = cleaned.startsWith('+') ? cleaned.slice(1) : cleaned;
-  if (!/^[1-9]\d{6,14}$/.test(digits)) {
+  const number = dialNumber(raw);
+  if (number === null) {
     // `to` is the contact's number; `from` is the campaign's caller ID, shared by its dials.
     throw notSent(
       field === 'to' ? 'destination' : 'configuration',
       `'${field}' is not a phone number with its country code`,
     );
   }
-  return digits;
+  return number.slice(1);
 }
 
 export class PlivoAdapter implements TelephonyProvider {

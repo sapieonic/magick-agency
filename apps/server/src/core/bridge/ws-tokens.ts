@@ -167,6 +167,16 @@ export class BridgeWsTokens {
     return crypto.timingSafeEqual(tokenDigest(presented), digest);
   }
 
+  /**
+   * Whether `token` is the one this process minted for a call it holds, read from memory alone: for
+   * the media upgrade of a carrier that signs it, which waits only seconds for its answer and must
+   * not spend them on a Redis that is away (docs/gossip.md GS13).
+   */
+  mintedHere(callId: string, token: string | undefined, purpose: WsTokenPurpose): boolean {
+    const minted = this.mintedEntry(callId, purpose);
+    return !!token && minted !== undefined && BridgeWsTokens.sameToken(token, minted.digest);
+  }
+
   async verifyWsToken(
     callId: string,
     token: string | undefined,

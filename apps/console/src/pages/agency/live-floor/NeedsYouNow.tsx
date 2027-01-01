@@ -74,7 +74,7 @@ function rowIcon(item: HomeAttentionItem): LucideIcon {
   if (kind.startsWith('stall:auto_paused')) return CirclePause;
   if (kind === 'stall:dnc_unavailable') return ShieldAlert;
   if (kind === 'stall:no_dialable_caller_ids') return PhoneOff;
-  if (kind === 'stall:no_carrier_capacity' || kind === 'stall:concurrency_saturated') return Gauge;
+  if (kind === 'stall:no_carrier_capacity' || kind === 'stall:caller_ids_waiting' || kind === 'stall:concurrency_saturated') return Gauge;
   if (kind === 'stall:no_agents_available' || kind === 'no-agents' || kind === 'held-by-absent') return Users;
   if (kind === 'stall:outside_calling_hours' || kind === 'callbacks-overdue') return Clock;
   if (kind.startsWith('break-overrun')) return Coffee;

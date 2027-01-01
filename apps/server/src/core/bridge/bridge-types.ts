@@ -6,6 +6,7 @@
 import type WebSocket from 'ws';
 import type { WebRtcCallStatus } from '@magick-agency/db/models/agency-call.model';
 import type { AgencyListenEndReason } from '@magick-agency/contracts/agency';
+import type { CarrierFault, TrunkRefusal } from '../../telephony/carrier-module.js';
 
 /** Reason a call was refused before any provider work — drives the HTTP status. */
 export type WebRtcRejectReason =
@@ -211,6 +212,20 @@ export interface WebRtcLifecycleEvent {
    */
   answeredAt?: Date;
   talkTimeSeconds?: number;
+  /**
+   * On an unanswered `ended`: the trunk or our own edge was at fault, not the contact
+   * (`CarrierTerminalOutcome.fault`, docs/gossip.md §5). Absent for every carrier that does not say.
+   */
+  fault?: CarrierFault;
+  /** On an unanswered `ended`: the trunk did not take the call (`CarrierTerminalOutcome.trunkRefusal`). */
+  trunkRefusal?: TrunkRefusal;
+  /**
+   * On `ended`, for a carrier that says whether the call was answered (`CarrierTerminalOutcome.answered`,
+   * docs/gossip.md §5): its audio `came` here, or the person picked up and it `never` did.
+   */
+  carrierMedia?: 'came' | 'never';
+  /** On `ended`: the call was answered, and only its end told us so. No `answered` came before it. */
+  answeredUnheard?: true;
 }
 
 export type WebRtcLifecycleListener = (event: WebRtcLifecycleEvent) => void;

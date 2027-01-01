@@ -16,6 +16,7 @@ import { parseCampaignSeriesQuery } from '../../../agency/campaign-series.js';
 import { accountSettingsRepository } from '@magick-agency/db/repositories/account-settings.repository';
 import { campaignHealth, RECENT_FAILURE_WINDOW_MINUTES } from '../../../agency/campaign-health.js';
 import { carrierCapacityMissing, dialableCallerIds } from '../../../agency/campaign-dialability.js';
+import { allCallerIdsWaiting } from '../../../agency/caller-ids-held.js';
 import { agentsOnCampaign, readPredictiveOneToOne } from '../../../agency/predictive/one-to-one-read.js';
 import { judgedFromAnswered, predictiveStats } from '../../../agency/predictive/predictive-stats.js';
 import { agencyPredictiveTodayRepository } from '../../../db/repositories/agency.repository.js';
@@ -158,7 +159,7 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
       log.warn({ err, dependency: 'agency.stations.inboundCapabilityBySession' }, 'Campaign stats dependency degraded — serving fallback');
     }
     const predictive = campaign.dialling_mode === 'predictive';
-    const [dncAppliedVersion, limitRead, concurrencyInUse, connected, accountCounts, dialable, capacityMissing, oneToOne, predictiveToday] = await Promise.all([
+    const [dncAppliedVersion, limitRead, concurrencyInUse, connected, accountCounts, callerIds, capacityMissing, oneToOne, predictiveToday] = await Promise.all([
       bestEffort<number | null>(
         'agency.dnc.appliedVersion',
         () => deps.runtime.dnc.appliedVersion(tenantId),
@@ -216,9 +217,16 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
       // What the dial itself would rotate, for a running campaign (PL13 on a tenant's own
       // carrier account, CR9 on the service's); cached by the dial path, so a poll costs
       // nothing extra.
-      bestEffort<number | null>(
+      // With it, whether every one of them waits for a line (docs/gossip.md §5): a separate read,
+      // whose failure is "not known" and leaves the count.
+      bestEffort<{ dialable: number; waiting: boolean | null } | null>(
         'agency.dialable_caller_ids',
-        async () => (running ? (await dialableCallerIds(campaign)).length : null),
+        async () => {
+          if (!running) return null;
+          const numbers = await dialableCallerIds(campaign);
+          const waiting = await bestEffort<boolean | null>('agency.caller_ids_waiting', () => allCallerIdsWaiting(campaign, numbers), null);
+          return { dialable: numbers.length, waiting };
+        },
         null,
       ),
       // Whether the account gives the campaign's carrier no lines (PL14), while running.
@@ -320,7 +328,8 @@ export async function registerCampaignStatsRoutes(app: FastifyInstance, deps: Ag
         lastDialAt: health.lastDialAt,
         recentFailures: { ...health.recent, windowMinutes: RECENT_FAILURE_WINDOW_MINUTES },
         onBreakByReason: health.onBreakByReason,
-        dialableCallerIds: dialable,
+        dialableCallerIds: callerIds?.dialable ?? null,
+        callerIdsWaiting: callerIds?.waiting ?? null,
         carrierCapacityMissing: capacityMissing,
         predictiveOneToOne: oneToOne,
         predictiveAgentsOnCampaign: agentsOnCampaign(stats.agents_by_state),

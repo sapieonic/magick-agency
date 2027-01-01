@@ -10,9 +10,10 @@
  * partitions, retention, the clip cache sweep, the credential shred, the analysis slots.
  *
  * Its IPC surface (`ipc-protocol.ts`): it serves `dial.execute`, `core.inject`,
- * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`, `agent.return_reserved`, `reaper.snapshot`,
+ * `carrier.webhook`, `carrier.plivo_callback`, `carrier.twilio_callback`,
+ * `carrier.gossip_callback`, `agent.return_reserved`, `reaper.snapshot`,
  * `softphone.closed_by_sweep`, `health.ping` and `shutdown`, applies `pacing.revoke`, `station.broadcast`, `station.send`,
- * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `reaper.forget_unrecorded`, `listen.revoke` and
+ * `concurrency.invalidate`, `concurrency.invalidate_credential`, `dialable.invalidate`, `gossip.edge_restarted`, `reaper.forget_unrecorded`, `listen.revoke` and
  * `tenant_access.changed` (applied to this process's `TenantAccessService`, docs/tenant-access.md TA15), and tells the primary
  * `ready`, `station.attached` / `.detached` / `.ended` / `.snapshot`, `pacing.invalidate`,
  * `cache.invalidate`, `voice.wake_self_heal`, `analysis.wake` and `listen.revoke` (a supersede).
@@ -32,6 +33,9 @@ import { injectLocal, type CoreInjectArgs } from '../api/core-dispatch.js';
 import { handleVoicelinkStatusWebhook } from '../api/routes/webhooks.routes.js';
 import { handlePlivoCallback } from '../api/routes/webhooks/plivo.js';
 import { handleTwilioCallback } from '../api/routes/webhooks/twilio.js';
+import { handleGossipCallback } from '../api/routes/webhooks/gossip.js';
+import { GOSSIP_PROVIDER } from '../telephony/gossip/gossip-edge.js';
+import { setGossipSync } from '../telephony/gossip/gossip-sync-seam.js';
 import type { IpcChannel } from './ipc-channel.js';
 import type { HealthBody } from './ipc-protocol.js';
 import { DialGrants } from './ipc-dial-dispatcher.js';
@@ -85,6 +89,17 @@ export function installIpcPacingBus(channel: IpcChannel): void {
  */
 export function installIpcCacheInvalidation(channel: IpcChannel): void {
   setCacheInvalidationForwarder((event) => { channel.emit('cache.invalidate', event); });
+}
+
+/**
+ * A dial in a worker that finds the GosSIP edge without our trunks asks the primary, where the
+ * trunk sync runs, to push them (docs/gossip.md GS8). Callbacks reach the sync in the primary.
+ */
+export function installIpcGossipSync(channel: IpcChannel): void {
+  setGossipSync({
+    handleCallback: () => false,
+    requestSync: (reason) => { channel.emit('gossip.request_sync', { reason: reason.slice(0, 128) }); },
+  });
 }
 
 export function startMediaChild(deps: MediaChildDeps): MediaChild {
@@ -168,6 +183,8 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // Twilio's, the same way (docs/twilio.md §2.7: token, then `X-Twilio-Signature`).
   channel.handle('carrier.twilio_callback', async ({ token, ...input }) =>
     handleTwilioCallback(bridge, { ...input, token: token ?? undefined }));
+  // GosSIP's, its signature and event id already checked by the primary (docs/gossip.md §6).
+  channel.handle('carrier.gossip_callback', async (input) => handleGossipCallback(bridge, input));
 
   // ── What the primary's sweeps need to know ───────────────────────────────
   // Synchronous on purpose: answered in the turn it is computed, so the primary's lease
@@ -219,6 +236,9 @@ export function startMediaChild(deps: MediaChildDeps): MediaChild {
   // agent's own call, the wrap-up redial, the tagged soft phone) must not use it from this
   // process's cache (PL13).
   channel.onEvent('dialable.invalidate', () => clearDialableCallerIdCache());
+
+  // The GosSIP edge restarted (its `edge-started` came to the primary): end this worker's calls it lost.
+  channel.onEvent('gossip.edge_restarted', () => { void bridge.endCallsLostByCarrier(GOSSIP_PROVIDER); });
 
   // A tenant's account went on hold, changed or was restored in the primary (TA15): applied here
   // at once, so this worker's bridge, station sockets and requests read it before the next

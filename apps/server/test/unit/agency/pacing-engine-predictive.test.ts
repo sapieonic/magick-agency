@@ -75,6 +75,8 @@ vi.mock('../../../src/audit/audit-logger.js', () => ({ auditLogger: { log: vi.fn
 import { PacingEngine, PREDICTIVE_FLAG_TTL_MS, type PacingEngineOptions, type PacingTickObservation } from '../../../src/agency/pacing-engine.js';
 import { InProcessPacingInvalidationBus } from '../../../src/agency/pacing/invalidation-bus.js';
 import { invalidateDialableCallerIds } from '../../../src/agency/campaign-dialability.js';
+import { UNBOUNDED_SCOPES } from '../../helpers/pacing-scopes.js';
+import { setCallerIdHolds, type CallerIdHolds } from '../../../src/telephony/caller-id-hold.js';
 import { BRAKE_ADJUST_MS, BRAKE_CHECK_MS, SURPLUS_CANCEL_HOLD_MS } from '../../../src/agency/pacing/predictive-pacing-state.js';
 import type { PooledCandidates, PooledCandidateSource, PooledDialer } from '../../../src/agency/predictive/pooled-dialing.js';
 import type { BrakeCounts } from '../../../src/db/repositories/agency.repository.js';
@@ -831,5 +833,147 @@ describe('the account\'s split with a power campaign (MC1–MC2)', () => {
     expect(r.lastPlan('camp-w')?.toDial).toBe(3);
     expect(r.pooled.dialPooled).toHaveBeenCalledTimes(3);
     expect(r.dispatch).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('a carrier whose trunk fills up (docs/gossip.md GS9)', () => {
+  const GOSSIP = { ...PREDICTIVE, telephony_provider: 'gossip', caller_ids: [...ROTATION] } as any;
+  /** The campaign blamed for having no caller ID: never for a trunk that is only full. */
+  const misconfigured = (r: Rig) => vi.spyOn(r.e as any, 'noteMisconfigured');
+  /** The caller IDs held now, as another process sees them too. */
+  const held = new Set<string>();
+  beforeEach(() => {
+    held.clear();
+    setCallerIdHolds({
+      hold: async (_p, id) => { held.add(id); },
+      withoutHeld: async (_p, ids) => ids.filter((id) => !held.has(id)),
+    } satisfies CallerIdHolds);
+  });
+  afterEach(() => setCallerIdHolds(null));
+
+  it('one ring-first tick places ten dials at most; the next tick places the rest', async () => {
+    const r = rig([{ row: GOSSIP, agents: 14 }]);
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(10);
+    r.ringing.set('camp-p', 10);
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(14);
+  });
+
+  it('no other carrier has that limit', async () => {
+    const r = rig([{ row: PREDICTIVE, agents: 14 }]);
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(14);
+  });
+
+  it('the trunk fills up in the middle of a batch: the rest is handed back undialled', async () => {
+    const r = rig([{ row: GOSSIP, agents: 6 }]);
+    misconfigured(r);
+    r.pooled.dialPooled.mockImplementation(async () => {
+      if (r.pooled.dialPooled.mock.calls.length === 2) for (const id of ROTATION) held.add(id);
+      return undefined;
+    });
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(2);
+    expect(repos.attempt.createPooled).toHaveBeenCalledTimes(2);
+    expect(repos.contact.unclaimMany.mock.calls.flatMap(([ids]) => ids)).toHaveLength(4);
+    expect(misconfigured(r)).not.toHaveBeenCalled();
+  });
+
+  it('one of its numbers fills up: the batch goes on with the other', async () => {
+    const r = rig([{ row: GOSSIP, agents: 6 }]);
+    r.pooled.dialPooled.mockImplementation(async () => { held.add(ROTATION[0]!); return undefined; });
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(6);
+    expect(repos.attempt.createPooled.mock.calls.slice(1).map(([p]) => p.callerId)).toEqual(Array(5).fill(ROTATION[1]));
+  });
+
+  it('power, the same: the agents not dialled for are free again', async () => {
+    const r = rig([{ row: { ...GOSSIP, id: 'camp-w', dialling_mode: 'power' }, agents: 4 }]);
+    misconfigured(r);
+    r.dispatch.mockImplementation(async () => { for (const id of ROTATION) held.add(id); });
+    await r.e.tickOnce('camp-w');
+    expect(r.dispatch).toHaveBeenCalledTimes(1);
+    expect(Object.values(r.states).sort()).toEqual(['available', 'available', 'available', 'reserved']);
+    expect(misconfigured(r)).not.toHaveBeenCalled();
+  });
+
+  it('every number at rest: nothing is dialled, and the surplus still ringing is cancelled all the same', async () => {
+    const r = rig([{ row: GOSSIP, agents: 6 }]);
+    await climb(r, 'camp-p', 10); // ratio 2
+    r.pooled.dialPooled.mockClear();
+    r.ringing.set('camp-p', 12);
+    for (const id of ROTATION) held.add(id);
+    for (const id of ['s2', 's3', 's4', 's5', 's6']) r.states[id] = 'on_call';
+    await r.e.tickOnce('camp-p');
+    r.clock.t += SURPLUS_CANCEL_HOLD_MS;
+    await r.e.tickOnce('camp-p');
+    await (r.e as any).drainCancels();
+    expect(r.pooled.cancelRingingPooled).toHaveBeenCalledWith('camp-p', 8);
+    // The answers still to come have their agents to pick from.
+    expect(r.candidates('camp-p').sessionIds.length).toBeGreaterThan(0);
+    r.ringing.set('camp-p', 0);
+    repos.contact.claimDialable.mockClear();
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+    expect(repos.contact.claimDialable).not.toHaveBeenCalled();
+    // It asks for no share of the account's calls either.
+    expect(r.lastPlan('camp-p')).toMatchObject({ toDial: 0, idle: 'caller_ids_held' });
+    held.clear();
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalled();
+  });
+
+  it('a slow trunk: a batch stops after a second, and the next tick looks at the agents again', async () => {
+    const r = rig([{ row: GOSSIP, agents: 6 }]);
+    r.pooled.dialPooled.mockImplementation(async () => { r.clock.t += 400; return undefined; });
+    await r.e.tickOnce('camp-p');
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(3);
+    expect(repos.contact.unclaimMany.mock.calls.flatMap(([ids]) => ids)).toHaveLength(3);
+    r.rows['camp-p'] = PREDICTIVE;
+    r.pooled.dialPooled.mockClear();
+    await r.e.tickOnce('camp-p');
+    // Another carrier's batch goes on to its end, as before.
+    expect(r.pooled.dialPooled).toHaveBeenCalledTimes(6);
+  });
+
+  describe('counts the lines of the trunk', () => {
+    const lines = (limit: number, live: number, trunks = 1) => ({
+      ...UNBOUNDED_SCOPES,
+      trunkLines: async () => Array.from({ length: trunks }, (_, i) => ({ trunkId: `t${i}`, limit, callerIds: trunks === 1 ? [...ROTATION] : [ROTATION[i]!] })),
+      trunkLive: async (id: string) => (id === 't0' ? live : 0),
+    });
+
+    it('plans no more than are free', async () => {
+      const r = rig([{ row: GOSSIP, agents: 6 }], { scopes: lines(8, 5) });
+      await r.e.tickOnce('camp-p');
+      expect(r.pooled.dialPooled).toHaveBeenCalledTimes(3);
+    });
+
+    it('none free: its numbers rest, nothing is dialled, and it looks again', async () => {
+      const r = rig([{ row: GOSSIP, agents: 6 }], { scopes: lines(8, 8) });
+      await r.e.tickOnce('camp-p');
+      expect(r.pooled.dialPooled).not.toHaveBeenCalled();
+      expect(repos.contact.claimDialable).not.toHaveBeenCalled();
+      expect(r.lastPlan('camp-p')).toMatchObject({ idle: 'caller_ids_held' });
+    });
+
+    it('one of two trunks full: the numbers on the other are used', async () => {
+      const r = rig([{ row: GOSSIP, agents: 6 }], { scopes: lines(8, 8, 2) });
+      await r.e.tickOnce('camp-p');
+      const used = repos.attempt.createPooled.mock.calls.map(([p]) => p.callerId);
+      expect(used.length).toBe(6);
+      expect(new Set(used)).toEqual(new Set([ROTATION[1]]));
+    });
+  });
+
+  it('the brake does not climb while every number rests', async () => {
+    const r = rig([{ row: GOSSIP, agents: 5 }]);
+    for (const id of ROTATION) held.add(id);
+    await climb(r, 'camp-p', 10);
+    expect(ratioOf(r, 'camp-p')!.ratio).toBe(1);
+    held.clear();
+    await climb(r, 'camp-p', 10);
+    expect(ratioOf(r, 'camp-p')!.ratio).toBe(2);
   });
 });

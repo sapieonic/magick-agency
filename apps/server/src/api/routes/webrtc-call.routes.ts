@@ -11,11 +11,14 @@
 // `GET /:id/pstn-stream/:token`, or `GET /:id/pstn-stream/:token/:w` with a media worker's
 // hint. Both run the same handler as the query form: only where the token and the hint are
 // read differs (`core/bridge/carrier-urls.ts` builds both forms).
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type WebSocket from 'ws';
 import type { WebRtcBridgeManager } from '../../core/webrtc-bridge-manager.js';
 import { trackWebsocketConnection } from '@magick-agency/observability/metrics/voice';
 import { createChildLogger } from '@magick-agency/observability';
+import { letThroughWhenLimiterIsDown } from '../middleware/rate-limit.middleware.js';
+import { signsMediaUpgradeWhenReady } from '../../telephony/carrier-modules.js';
+import { config } from '../../config/index.js';
 
 const log = createChildLogger({ component: 'webrtc-call-routes' });
 
@@ -44,12 +47,16 @@ export async function webrtcCallRoutes(
   // add_lead request, Plivo to the one our answer XML names. Either carries a
   // purpose-bound `token` — verify it so a leaked call id alone can't hijack the
   // provider socket.
-  const attach = (socket: WebSocket, id: string, token: string | undefined): void => {
+  const attach = (socket: WebSocket, id: string, token: string | undefined, verified = false): void => {
     log.info({ callId: id }, 'WebRTC PSTN leg WebSocket connected');
     trackWebsocketConnection('webrtc_pstn', 1);
     socket.on('close', () => trackWebsocketConnection('webrtc_pstn', -1));
     if (!bridge) {
       try { socket.close(); } catch { /* ignore */ }
+      return;
+    }
+    if (verified) {
+      bridge.attachPstnLeg(id, socket);
       return;
     }
     bridge.attachPstnLegVerified(id, socket, token).catch((err) => {
@@ -58,13 +65,41 @@ export async function webrtcCallRoutes(
     });
   };
 
+  // A carrier that signs its upgrade request is checked here, before the 101, and refused with an
+  // HTTP answer (docs/gossip.md GS13). Only where the upgrade is completed: the primary of a media
+  // worker cluster hands it over unread (`cluster/ws-handoff.plugin.ts` drops this hook), or the
+  // request's nonce would count as used by the time the worker checked it.
+  const verifiedUpgrades = new WeakSet<FastifyRequest>();
+  const checkSignedUpgrade = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+    // A plain GET is the route's own 404.
+    if (!bridge || request.headers.upgrade?.toLowerCase() !== 'websocket') return;
+    const { id } = request.params as { id: string };
+    const { token } = request.query as { token?: string };
+    const url = request.raw.url ?? '';
+    const queryAt = url.indexOf('?');
+    const check = await bridge.checkPstnUpgrade(id, {
+      token, query: queryAt < 0 ? '' : url.slice(queryAt), headers: request.headers,
+    });
+    if (check === 'verified') verifiedUpgrades.add(request);
+    else if (check !== 'unsigned') {
+      log.warn({ callId: id, reason: check.reason, status: check.refuse }, 'Refused a signed carrier media upgrade');
+      return reply.code(check.refuse).send();
+    }
+  };
+
+  letThroughWhenLimiterIsDown(app);
+
   // The query form (`?token=…[&w=…]`). With media workers, the primary hands this upgrade to the
   // slot its URL's `w` query names (`docs/scaling.md` §2.5); in one process it is unused.
-  app.get(PSTN_STREAM_ROUTES.query, { websocket: true, config: { wsOwner: { by: 'carrier_hint', param: 'id' } } }, (socket: WebSocket, request: FastifyRequest<{
-    Params: { id: string };
-    Querystring: { token?: string };
-  }>) => {
-    attach(socket, request.params.id, request.query?.token);
+  // `limiterDown`: with the limiter's Redis away, and GosSIP configured, an upgrade it signed goes on to the checks
+  // above, which hold without Redis. A 500 would end its live call, since a first socket that is
+  // refused is not tried again (docs/gossip.md GS13). Every other carrier's upgrade is answered as
+  // before, and all of them share one `carrier_media` count: no `rateLimit` option here.
+  app.get<{ Params: { id: string }; Querystring: { token?: string } }>(PSTN_STREAM_ROUTES.query, {
+    websocket: true, preValidation: checkSignedUpgrade,
+    config: { wsOwner: { by: 'carrier_hint', param: 'id' }, limiterDown: (request) => signsMediaUpgradeWhenReady(request.headers, config.telephony) },
+  }, (socket: WebSocket, request) => {
+    attach(socket, request.params.id, request.query?.token, verifiedUpgrades.has(request));
   });
 
   // The path forms (TW8): the token is the `:token` segment and the hint the `:w` segment; a

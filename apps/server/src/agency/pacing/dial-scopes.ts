@@ -50,6 +50,7 @@
  * set on an account with calls already live leaves no room until enough of them end.
  */
 import { providerConcurrencyRepository } from '@magick-agency/db/repositories/provider-concurrency.repository';
+import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
 import { telephonyCredentialRepository } from '@magick-agency/db/repositories/telephony-credential.repository';
 import { getConcurrencyControl } from '../../seams/concurrency-control.js';
 
@@ -73,6 +74,12 @@ export interface PacingScopeSource {
   carrierShareLive(tenantId: string, accountId: string, provider: string): Promise<number | null>;
   /** Live calls on the carrier account, from the guard's counter; null when unreadable. */
   credentialLive(credentialId: string): Promise<number | null>;
+  /**
+   * The SIP trunks these caller IDs are on, each with the calls it takes at once, and the calls live
+   * on one (docs/gossip.md §5): asked only for a carrier whose numbers need a trunk.
+   */
+  trunkLines?(callerIds: readonly string[]): Promise<Array<{ trunkId: string; limit: number; callerIds: string[] }>>;
+  trunkLive?(trunkId: string): Promise<number>;
 }
 
 /** A cap as the credential guard reads it: a positive integer, anything else none (`resolveCap`). */
@@ -106,7 +113,14 @@ export const repositoryScopeSource: PacingScopeSource = {
       return null;
     }
   },
+  trunkLines: (callerIds) => gossipTrunkRepository.linesOf(callerIds),
+  trunkLive: (trunkId) => gossipTrunkRepository.liveCalls(trunkId),
 };
+
+/** The ledger key of a SIP trunk. */
+export function trunkScopeKey(trunkId: string): string {
+  return `trunk:${trunkId}`;
+}
 
 /** The ledger key of an account's share of one carrier. */
 export function carrierShareScopeKey(accountKey: string, provider: string): string {
@@ -121,7 +135,7 @@ export function credentialScopeKey(credentialId: string): string {
 /** One scope as one round read it. */
 export interface ScopeReading {
   key: string;
-  kind: 'carrier_share' | 'carrier_account';
+  kind: 'carrier_share' | 'carrier_account' | 'trunk';
   limit: number;
   /** The guard's counter at the read. */
   live: number;

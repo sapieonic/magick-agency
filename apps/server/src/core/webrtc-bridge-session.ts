@@ -123,6 +123,8 @@ export class WebRtcBridgeSession {
    * for VoiceLink in the manager.
    */
   providerMediaReady: boolean = true;
+  /** The carrier's stream has started on this call at least once (never reset by a drop). */
+  carrierMediaCame = false;
 
   /**
    * Who waits for the carrier's media to be ready to play into ({@link whenCarrierMediaReady}):
@@ -388,6 +390,8 @@ export class WebRtcBridgeSession {
   private maxDurationTimer: NodeJS.Timeout | null = null;
   /** The ring deadline (`setRingDeadlineTimer`): cleared by the answer and by teardown. */
   private ringDeadlineTimer: NodeJS.Timeout | null = null;
+  /** The wait for a carrier that opens its dropped media socket again (`setMediaWaitTimer`). */
+  private mediaWaitTimer: NodeJS.Timeout | null = null;
   private readonly log;
 
   constructor(params: {
@@ -793,6 +797,31 @@ export class WebRtcBridgeSession {
   }
 
   /**
+   * Arm the wait for a carrier's dropped media socket to come back (docs/gossip.md GS14):
+   * `onTimeout` runs `ms` from now unless a valid `start` resumes the stream
+   * ({@link clearMediaWaitTimer}) or the call is torn down first. Arming again starts it afresh.
+   */
+  setMediaWaitTimer(ms: number, onTimeout: () => void): void {
+    this.clearMediaWaitTimer();
+    this.mediaWaitTimer = setTimeout(() => {
+      this.mediaWaitTimer = null;
+      onTimeout();
+    }, ms);
+  }
+
+  clearMediaWaitTimer(): void {
+    if (this.mediaWaitTimer) {
+      clearTimeout(this.mediaWaitTimer);
+      this.mediaWaitTimer = null;
+    }
+  }
+
+  /** Whether the call is waiting for its carrier's media socket to come back. */
+  get awaitingMedia(): boolean {
+    return this.mediaWaitTimer !== null;
+  }
+
+  /**
    * Close the WebSockets we own and clear timers. Safe to call more than once.
    *
    * A **borrowed** browser socket is detached rather than closed: it belongs
@@ -810,6 +839,7 @@ export class WebRtcBridgeSession {
     this.clearMaxDurationTimer();
     this.clearRingDeadlineTimer();
     this.clearEndConfirmationTimer();
+    this.clearMediaWaitTimer();
     // A call that ends for any other reason while a dropped socket is still
     // inside its window must not fire a hangup afterwards.
     this.clearBrowserLegGrace();

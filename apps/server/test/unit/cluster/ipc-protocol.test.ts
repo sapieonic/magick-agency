@@ -204,6 +204,23 @@ describe('body decoders', () => {
     }
   });
 
+  // docs/gossip.md §6: verified in the primary, so only the call, its token and the body cross.
+  it('carrier.gossip_callback and gossip.request_sync: exact shapes, bounded', () => {
+    const { req, res } = IPC_REQUEST_DECODERS['carrier.gossip_callback'];
+    const body = { callId: 'c1', token: 'tok', body: '{"event":"hangup"}' };
+    expect(req(roundTrip(body))).toEqual(body);
+    expect(req({ ...body, token: null })).toEqual({ ...body, token: null });
+    for (const bad of [{ ...body, callId: '' }, { ...body, token: 7 }, { callId: 'c1', body: 'x' }, { ...body, body: 1 }, { ...body, body: 'x'.repeat(64 * 1024 + 1) }]) {
+      expect(req(bad)).toBeNull();
+    }
+    expect(res(roundTrip({ statusCode: 200, body: { status: true } }))).toEqual({ statusCode: 200, body: { status: true } });
+    // Under the 5 s the edge waits.
+    expect(IPC_DEFAULT_DEADLINES_MS['carrier.gossip_callback']).toBeLessThan(5_000);
+    const sync = IPC_EVENT_DECODERS['gossip.request_sync'];
+    expect(sync(roundTrip({ reason: 'edge restarted' }))).toEqual({ reason: 'edge restarted' });
+    for (const bad of [{}, { reason: '' }, { reason: 'x'.repeat(200) }, null]) expect(sync(bad)).toBeNull();
+  });
+
   it('dialable.invalidate carries nothing, and refuses a body that is not an object', () => {
     const decode = IPC_EVENT_DECODERS['dialable.invalidate'];
     expect(decode(roundTrip({}))).toEqual({});
@@ -221,6 +238,8 @@ describe('body decoders', () => {
 
   it('every decoder survives the JSON round trip of what it accepts', () => {
     const samples: Record<string, unknown> = {
+      'gossip.request_sync': { reason: 'edge restarted' },
+      'gossip.edge_restarted': {},
       ready: { role: 'media', slot: 2, pid: 3 },
       'analysis.wake': {},
       'analysis.rate_paused': { untilMs: 5, consecutive: 1 },

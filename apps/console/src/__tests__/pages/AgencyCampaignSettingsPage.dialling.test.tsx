@@ -81,7 +81,7 @@ import { resetCampaignTabBadgesForTests } from '../../hooks/useCampaignTabBadges
 
 const PLIVO_OWN: AgencyCarrier = {
   telephony_provider: 'plivo', telephony_credential_id: 'cred-1', label: 'Acme main', status: 'active',
-  supports_predictive: true, supports_machine_detection: false,
+  supports_predictive: true, supports_machine_detection: false, supports_recording: true,
 };
 
 function campaign(over: Partial<AgencyCampaign> = {}): AgencyCampaign {
@@ -337,7 +337,7 @@ describe('the message for when no agent is free (CS28)', () => {
 
 describe('the answering-machine check (PR52)', () => {
   it('Predictive with the check on, then Power: sends it off and says so', async () => {
-    mocks.carriers = [{ ...PLIVO_OWN, supports_machine_detection: true }];
+    mocks.carriers = [{ ...PLIVO_OWN, supports_machine_detection: true, supports_recording: true }];
     const stored = { dialling_mode: 'predictive' as const, machine_detection: true };
     mocks.getAgencyCampaign.mockResolvedValue(campaign(stored));
     renderPage();

@@ -24,7 +24,7 @@ import { onDialableCallerIdsInvalidated } from '../agency/campaign-dialability.j
 import { configureAgencyRuntime, getAgencyRuntime } from '../bootstrap/agency.js';
 import { getVoiceEngine } from '../bootstrap/voice.js';
 import { setCoreInjector } from '../api/core-dispatch.js';
-import { setPlivoCallbackForwarder, setTwilioCallbackForwarder, setVoicelinkWebhookForwarder } from '../api/routes/webhooks.routes.js';
+import { setGossipCallbackForwarder, setGossipRestartAnnouncer, setPlivoCallbackForwarder, setTwilioCallbackForwarder, setVoicelinkWebhookForwarder } from '../api/routes/webhooks.routes.js';
 import { getConcurrencyControl, setConcurrencyControl, type ConcurrencyControl } from '../seams/concurrency-control.js';
 import { releaseTelephonyLease } from '../core/telephony-release.js';
 import { agencyCallRepository } from '@magick-agency/db/repositories/agency-call.repository';
@@ -111,6 +111,8 @@ export async function prepareMediaPrimary(ctx: AppContext, opts: PrepareMediaPri
   setVoicelinkWebhookForwarder(cluster.webhookForwarder);
   setPlivoCallbackForwarder(cluster.plivoCallbackForwarder);
   setTwilioCallbackForwarder(cluster.twilioCallbackForwarder);
+  setGossipCallbackForwarder(cluster.gossipCallbackForwarder);
+  setGossipRestartAnnouncer(cluster.announceGossipRestart);
   return cluster;
 }
 

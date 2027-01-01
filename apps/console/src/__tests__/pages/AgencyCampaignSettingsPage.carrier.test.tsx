@@ -95,8 +95,8 @@ vi.mock('../../api/agencyCampaigns', () => ({
 import SettingsPage from '../../pages/agency/AgencyCampaignSettingsPage';
 import { callerIdLocked, queryCallerIdBox, saveSettings } from '../helpers/settingsForm';
 
-const SERVICE: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false };
-const OWN_A: AgencyCarrier = { telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false };
+const SERVICE: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false, supports_recording: true };
+const OWN_A: AgencyCarrier = { telephony_provider: 'plivo', telephony_credential_id: CRED_A, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false, supports_recording: true };
 
 function campaign(over: Partial<AgencyCampaign> = {}): AgencyCampaign {
   return {
@@ -369,7 +369,7 @@ describe('campaign settings — carrier', () => {
 });
 
 describe('campaign settings — one carrier offered twice (docs/carriers.md CR9, CR10)', () => {
-  const OWN_VL: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: CRED_VL, label: 'Acme direct', status: 'active', supports_predictive: false, supports_machine_detection: false };
+  const OWN_VL: AgencyCarrier = { telephony_provider: 'voicelink', telephony_credential_id: CRED_VL, label: 'Acme direct', status: 'active', supports_predictive: false, supports_machine_detection: false, supports_recording: true };
 
   beforeEach(() => {
     mocks.useAgencyCarriers.mockReturnValue({ carriers: [SERVICE, OWN_A, OWN_VL], error: null });

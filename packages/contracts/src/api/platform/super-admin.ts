@@ -472,6 +472,8 @@ export interface TelephonyProvider {
   number_source: TelephonyNumberSource | null;
   /** Whether a tenant account on it takes inbound calls (CR11). */
   supports_inbound: boolean;
+  /** True on the one carrier whose numbers each go out on a SIP trunk (docs/gossip.md GS2): "Add number" asks which. Absent on the others. */
+  needs_trunk?: true;
   created_at: string;
   updated_at: string;
 }
@@ -508,6 +510,11 @@ export interface PhoneNumber {
    * changes after the number is created. Optional: older servers do not send it.
    */
   telephony_credential_id?: string | null;
+  /**
+   * The SIP trunk the number goes out on (docs/gossip.md GS2): set on every number of that carrier
+   * that is not deleted, null on every other. Optional: older servers do not send it.
+   */
+  gossip_trunk_id?: string | null;
   /**
    * When a super-admin linked the number to its credential's inbound Application
    * (`./super-admin-inbound`); null when not linked. Optional: older servers do not send it.
@@ -596,6 +603,11 @@ export interface CreatePhoneNumberBody {
    * tenant in the same write. Omitted or null: the service's own account.
    */
   telephony_credential_id?: string | null;
+  /**
+   * The trunk the number goes out on: needed on a carrier with `needs_trunk`, refused on every
+   * other (`GossipTrunkErrorCode` in `./super-admin-gossip-trunks`).
+   */
+  gossip_trunk_id?: string | null;
 }
 
 /**

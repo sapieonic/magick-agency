@@ -43,6 +43,7 @@ export const AGENCY_STALL_PRIORITY: readonly AgencyStallCode[] = [
   'no_carrier_capacity',
   'dnc_unavailable',
   'no_agents_available',
+  'caller_ids_waiting',
   'concurrency_saturated',
   'outside_calling_hours',
   'list_exhausted_retries_pending',
@@ -63,6 +64,7 @@ const AGENCY_STALL_LABELS: Record<Exclude<AgencyStallCode, 'auto_paused_account_
   no_carrier_capacity: 'No call capacity on this carrier',
   dnc_unavailable: 'Do Not Call check unavailable',
   no_agents_available: 'No agents available',
+  caller_ids_waiting: 'Waiting for a free line on the carrier',
   concurrency_saturated: 'All lines in use',
   outside_calling_hours: 'Outside calling hours',
   list_exhausted_retries_pending: 'Waiting on scheduled retries',
@@ -193,6 +195,15 @@ const CARRIER_PAUSE_FALLBACK: Pick<CarrierPauseCopy, 'cause' | 'action'> = {
   action: 'Contact support about the campaign’s carrier account, then resume the campaign.',
 };
 
+/**
+ * The same pause on the platform's own trunks (docs/gossip.md §5): the organisation has no account
+ * on that carrier to check, and the trunk may have been full, silent or broken, not refusing.
+ */
+const PLATFORM_TRUNK_PAUSE: Pick<CarrierPauseCopy, 'cause' | 'action'> = {
+  cause: 'several calls in a row could not be completed on this campaign’s carrier',
+  action: 'Contact support and give them this campaign’s name. Resume it once they say the carrier is working.',
+};
+
 /** What {@link stallCopy} needs beyond the stall itself. */
 export interface StallCopyOptions {
   /**
@@ -261,7 +272,9 @@ export function stallCopy(
 
     case 'auto_paused_carrier': {
       const pausedAt = formatInstant(stall.paused_at);
-      const copy = carrierPauseCopy(stall.reason) ?? CARRIER_PAUSE_FALLBACK;
+      const copy = stall.platform_trunk && stall.reason === 'carrier_refusing_calls'
+        ? PLATFORM_TRUNK_PAUSE
+        : carrierPauseCopy(stall.reason) ?? CARRIER_PAUSE_FALLBACK;
       return diagnosis({
         headline: `Paused automatically — ${copy.cause}.`,
         facts: [{ text: `Paused at ${pausedAt}. No calls are placed until it is resumed.`, emphasis: pausedAt }],
@@ -331,6 +344,13 @@ export function stallCopy(
       );
       return diagnosis({ headline: 'Nobody is free to take a call.', facts });
     }
+
+    case 'caller_ids_waiting':
+      return diagnosis({
+        headline: 'Waiting for a free line on this campaign’s carrier.',
+        facts: [{ text: 'Agents are free, but the carrier cannot take more calls from this campaign’s numbers right now.' }],
+        advice: 'Calls start again by themselves. If this goes on for more than a few minutes, contact support.',
+      });
 
     case 'concurrency_saturated':
       return diagnosis({

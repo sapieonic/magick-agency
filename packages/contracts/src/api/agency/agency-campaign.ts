@@ -1049,6 +1049,12 @@ export interface AgencyCarrier {
    * elsewhere (409 `machine_detection_not_supported`).
    */
   supports_machine_detection: boolean;
+  /**
+   * Calls on the carrier can be recorded. Where it is false a campaign's calls are never recorded,
+   * whatever `record_calls` says, so they get no summary either; New campaign and Settings say so
+   * (`docs/gossip.md` GS11). Nothing is refused.
+   */
+  supports_recording: boolean;
 }
 
 /** `GET /proxy/agency/carriers` (`agency.campaigns.read`): the service's carriers first, then the tenant's accounts by label. */

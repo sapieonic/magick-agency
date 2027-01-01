@@ -7,6 +7,7 @@ import type { AgencyInsightsSettings } from '@magick-agency/contracts/api/agency
 import type { AgencyCampaignRecord } from '../../db/models/agency.model.js';
 import { DEFAULT_RETRY_POLICY } from '../retry-policy.js';
 import { grantsOverride } from './shared.js';
+import { campaignRecordsCalls } from '../campaign-recording.js';
 
 /**
  * The calling-hours column defaults (`AGENCY_CAMPAIGN_COLUMN_DEFAULTS`: 09:00 to 20:00, Monday to
@@ -80,7 +81,7 @@ export function insightsSettings(
         retry_delay: d.override?.retry_delay === true,
         calling_hours: d.override?.calling_hours === true,
       })),
-    record_calls: campaign.record_calls,
+    record_calls: campaignRecordsCalls(campaign),
     analysis_profile: analysisProfile,
     abandonment_ceiling_pct: campaign.abandonment_ceiling_pct,
     assignment_mode: campaign.assignment_mode,

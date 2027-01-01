@@ -79,6 +79,7 @@ import {
   TELEPHONY_CREDENTIAL_MAX_CONCURRENT_CALLS,
   type TelephonyCredentialErrorCode,
 } from '../src/api/platform/super-admin-telephony-credentials';
+import { GOSSIP_TRUNK_ERROR_CODES, type GossipTrunkErrorCode } from '../src/api/platform/super-admin-gossip-trunks';
 import { PIN_PHONE_NUMBER_ERROR_CODES, type PinPhoneNumberErrorCode } from '../src/api/platform/super-admin';
 import type { Equals } from './type-equals';
 
@@ -87,6 +88,8 @@ const _credentialCodesExact: Equals<(typeof TELEPHONY_CREDENTIAL_ERROR_CODES)[nu
 void _credentialCodesExact;
 const _pinCodesExact: Equals<(typeof PIN_PHONE_NUMBER_ERROR_CODES)[number], PinPhoneNumberErrorCode> = true;
 void _pinCodesExact;
+const _gossipTrunkCodesExact: Equals<(typeof GOSSIP_TRUNK_ERROR_CODES)[number], GossipTrunkErrorCode> = true;
+void _gossipTrunkCodesExact;
 
 // The soft phone (docs/softphone.md). Its state and outcome vocabularies are the attempt's,
 // so the station and the soft phone cannot disagree about a word; the frame is in both
@@ -218,6 +221,26 @@ describe('package surface', () => {
       'inbound_not_supported',
     ]);
     expect(new Set(TELEPHONY_CREDENTIAL_ERROR_CODES).size).toBe(TELEPHONY_CREDENTIAL_ERROR_CODES.length);
+  });
+
+  it('declares the SIP trunk refusals, distinct (SNAPSHOT, written out by hand)', () => {
+    expect([...GOSSIP_TRUNK_ERROR_CODES]).toEqual([
+      'gossip_not_configured',
+      'credential_store_unavailable',
+      'invalid_input',
+      'tenant_not_found',
+      'trunk_not_found',
+      'duplicate_label',
+      'password_required',
+      'trunk_changed',
+      'trunk_in_use',
+      'trunk_required',
+      'trunk_not_allowed',
+      'trunk_reserved',
+      'phone_number_not_found',
+      'phone_number_deleted',
+    ]);
+    expect(new Set(GOSSIP_TRUNK_ERROR_CODES).size).toBe(GOSSIP_TRUNK_ERROR_CODES.length);
   });
 
   it('bounds a carrier account\'s own concurrency cap as the account limits are bounded (CR13)', () => {

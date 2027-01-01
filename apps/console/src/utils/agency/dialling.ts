@@ -240,6 +240,11 @@ export function machineDetectionOffered(carrier: Pick<AgencyCarrier, 'supports_m
   return carrier?.supports_machine_detection === true;
 }
 
+/** False only where the carrier says its calls are never recorded (GS11): unknown is not called incapable. */
+export function carrierRecordsCalls(carrier: Pick<AgencyCarrier, 'supports_recording'> | null | undefined): boolean {
+  return carrier?.supports_recording !== false;
+}
+
 /* ── The shared list (PD4), both ways ──────────────────────────────────── */
 
 /** Contacts assigned to agents: the modes predictive cannot be combined with. */

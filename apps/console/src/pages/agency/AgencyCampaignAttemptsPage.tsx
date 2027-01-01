@@ -19,6 +19,9 @@ import { INBOUND_FLAG } from '../../utils/inbound/inboundFlag';
 import { useMarkMissedHandled } from '../../hooks/useMarkMissedHandled';
 import { softphonePrefillState } from '../../utils/softphone/prefill';
 import { useCampaignCrumbs } from '../../hooks/useCampaignCrumbs';
+import { useAgencyCarriers } from '../../hooks/useAgencyCarriers';
+import { carrierOfCampaign, sameCarrier } from '../../utils/agencyCarriers';
+import { carrierRecordsCalls } from '../../utils/agency/dialling';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import { FailedSummariesNotice } from '../../components/agency/callLog/FailedSummariesNotice';
 import { listCampaignAgents } from '../../api/agency';
@@ -689,7 +692,10 @@ export function CallLogList({ scope }: { scope: CallLogListScope }) {
     if (chip) applyToUrl(chip.without);
   }, [chips, applyToUrl, filters, status]);
 
-  const recordingNote = account ? null : recordingDisabledNote(campaign);
+  // The carriers are read for the note alone: a list not read, or refused, claims nothing.
+  const { carriers } = useAgencyCarriers({ enabled: !account && campaign !== null });
+  const carrierListing = campaign ? carriers?.find((c) => sameCarrier(c, carrierOfCampaign(campaign))) : null;
+  const recordingNote = account ? null : recordingDisabledNote(campaign, carrierRecordsCalls(carrierListing));
 
   // How many independent filter groups are APPLIED (not merely drafted), for
   // the small badge on the filter panel — a supervisor scanning back to this

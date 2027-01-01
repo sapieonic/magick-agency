@@ -56,6 +56,7 @@ import type {
 import { callbackCodes, isOverrideUnspent, UUID_MAX, UUID_NIL } from '../../db/repositories/agency.repository.js';
 import { dncEntryScope } from '../dnc-registry.js';
 import { userIdOf } from '../insights/shared.js';
+import { campaignRecordsCalls } from '../campaign-recording.js';
 import { compareTimeline, encodeTimelineCursor, toWireInstant, type TimelinePosition } from './cursor.js';
 import {
   agentPolicyFor,
@@ -456,7 +457,7 @@ export function buildTimeline(page: TimelinePageData): CustomerTimelineEntry[] {
   for (const a of data.attempts) {
     const campaign = campaigns.get(a.campaign_id);
     if (!campaign) continue;
-    const recording = recordingState(a.webrtc_call_id, data.mediaLegs, a.record_calls);
+    const recording = recordingState(a.webrtc_call_id, data.mediaLegs, campaignRecordsCalls(a));
     const av = agentCallView(viewer, a.account_id, campaign, a.agent_user_id, recording);
     const showNotes = av.outcomes && canSeeCallNotes(viewer, a.account_id, a.agent_user_id);
     const hadNotes = (a.notes !== null && a.notes.length > 0) || (a.override_note !== null && a.override_note.length > 0);

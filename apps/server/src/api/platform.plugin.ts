@@ -19,6 +19,7 @@ import { superAdminFeatureFlagsRoutes } from './routes/super-admin-feature-flags
 import { superAdminUsageCountsRoutes } from './routes/super-admin-usage-counts.routes.js';
 import { superAdminAccountSettingsRoutes } from './routes/super-admin-account-settings.routes.js';
 import { superAdminTelephonyCredentialRoutes } from './routes/super-admin-telephony-credentials.routes.js';
+import { superAdminGossipTrunkRoutes } from './routes/super-admin-gossip-trunks.routes.js';
 import { SuperAdminLoginGuard, redisLoginGuardStore } from '../auth/super-admin-login-guard.js';
 
 /**
@@ -103,5 +104,6 @@ export const platformPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = as
     await app.register(superAdminUsageCountsRoutes, { prefix: P.superAdmin });
     await app.register(superAdminAccountSettingsRoutes, { prefix: P.superAdmin });
     await app.register(superAdminTelephonyCredentialRoutes, { prefix: P.superAdmin });
+    await app.register(superAdminGossipTrunkRoutes, { prefix: P.superAdmin });
   }
 };

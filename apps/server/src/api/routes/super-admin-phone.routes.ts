@@ -2,25 +2,30 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { superAdminMiddleware } from '../../auth/super-admin.middleware.js';
 import { writeSuperAdminAudit } from '../../audit/super-admin-audit.js';
 import { telephonyProviderRepository } from '../../db/repositories/telephony-provider.repository.js';
-import { phoneNumberRepository } from '@magick-agency/db/repositories/phone-number.repository';
-import { PhoneNumberOtherTenantError, tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
+import { phoneNumberRepository, PhoneNumberTrunkError } from '@magick-agency/db/repositories/phone-number.repository';
+import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
+import { PhoneNumberOtherTenantError, PhoneNumberTrunkReservedError, tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import { getPool } from '@magick-agency/db';
 import { createChildLogger } from '@magick-agency/observability';
 import type { PhoneNumberRecord } from '@magick-agency/db/models/phone-number.model';
 import type { CampaignHoldingCallerId } from '@magick-agency/db/models/phone-number.model';
 import type { PhoneNumber, PinPhoneNumberErrorCode } from '@magick-agency/contracts/api/platform/super-admin';
+import type { GossipTrunkErrorCode, MoveNumberToTrunkResponse } from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
 import {
   createPhoneNumberSchema,
   updatePhoneNumberSchema,
   assignPhoneNumberSchema,
   pinPhoneNumberSchema,
+  moveNumberToTrunkSchema,
 } from '../validators/phone-number.validator.js';
 import { isUuid } from '../../utils/uuid.js';
 import { parseOr400 } from './helpers/parse-or-400.js';
 import { invalidateDialableCallerIds } from '../../agency/campaign-dialability.js';
-import { carrierHasServiceAccount, carrierSupportsInbound, carrierTakesTenantAccounts } from '../../telephony/carrier-catalog.js';
+import { carrierHasServiceAccount, carrierNumbersNeedTrunk, carrierSupportsInbound, carrierTakesTenantAccounts } from '../../telephony/carrier-catalog.js';
 import { carrierNumberSource } from '../../telephony/carrier-number-source.js';
 import { getTelephonyInboundService } from '../../telephony/credentials/index.js';
+import { getGossipTrunkService, type GossipTrunkService } from '../../telephony/gossip/gossip-trunk-service.js';
+import { GOSSIP_TRUNK_ERROR_STATUS } from './super-admin-gossip-trunks.routes.js';
 import type { InboundReleaseCause, TelephonyInboundService } from '../../telephony/credentials/inbound-service.js';
 
 const log = createChildLogger({ component: 'super-admin-phone-routes' });
@@ -45,6 +50,11 @@ const log = createChildLogger({ component: 'super-admin-phone-routes' });
  * one way, onto a tenant's own account of the same carrier, on the same rules as a number added
  * by hand onto it, plus: assigned to no other tenant, and held as a caller ID by no
  * service-account campaign that is not finished (CR9). Nothing unpins a number.
+ * A number on the `gossip` carrier goes out on a SIP trunk (docs/gossip.md GS2, GS3): it is added
+ * with one and moved to another by `POST /phone-numbers/:id/trunk`. The repositories hold the rules
+ * (a trunk on every such number and on no other; a reserved trunk's numbers assigned to its tenant
+ * only) for every caller; these routes say them. While the carrier is not configured the provider
+ * list leaves it out and no number is added or moved on it.
  * Deliberately absent:
  *  - Telephony-provider writes: the migrations seed the provider rows (`voicelink`,
  *    and `plivo`, which 0019 activates). `provider_id` still references
@@ -98,6 +108,14 @@ function toWirePhoneNumber<T extends Partial<Pick<PhoneNumberRecord, 'pool_eligi
   return wire;
 }
 
+/** What a refusal about a number's SIP trunk says ({@link PhoneNumberTrunkError}, GS2). */
+const TRUNK_MESSAGES = {
+  trunk_required: 'Choose the trunk this number goes out on',
+  trunk_not_allowed: 'Numbers on this carrier have no trunk',
+  trunk_not_found: 'This trunk is not there any more. Choose another.',
+  trunk_reserved: 'This trunk is reserved for one organisation, and this number is assigned to another. Unassign it there first.',
+} as const;
+
 /** How many of the campaigns blocking a pin its refusal names (as a credential revoke's does). */
 export const PIN_REFUSAL_CAMPAIGNS_NAMED = 5;
 
@@ -123,9 +141,14 @@ function carrierTakesPinnedNumbersByHand(provider: string): boolean {
 
 export async function superAdminPhoneRoutes(
   app: FastifyInstance,
-  opts: { inbound?: () => TelephonyInboundService } = {},
+  opts: { inbound?: () => TelephonyInboundService; trunks?: () => Pick<GossipTrunkService, 'unconfigured'> } = {},
 ): Promise<void> {
   const inbound = opts.inbound ?? getTelephonyInboundService;
+  const trunks = opts.trunks ?? getGossipTrunkService;
+  const refuseTrunk = (reply: FastifyReply, code: GossipTrunkErrorCode, message: string) => {
+    const status = GOSSIP_TRUNK_ERROR_STATUS[code];
+    return reply.code(status).send({ error: status === 404 ? 'Not Found' : status === 409 ? 'Conflict' : 'Bad Request', code, message });
+  };
   /** The §8.2 cascade for one number after a write to it; never throws. */
   const cascade = (request: FastifyRequest, phoneNumberId: string, cause: Exclude<InboundReleaseCause, 'unlinked' | 'retired_by_sync'>) =>
     inbound().reconcileNumber(phoneNumberId, cause, { adminId: request.superAdmin!.id, adminEmail: request.superAdmin!.email });
@@ -138,18 +161,22 @@ export async function superAdminPhoneRoutes(
    * List all telephony providers. Optional ?status=active filter. Each carries what its
    * catalogue entry declares (contract `TelephonyProvider`): `service_account`,
    * `tenant_accounts` (and its older name `takes_tenant_credentials`), `number_source` and
-   * `supports_inbound`, so "Add number" offers exactly what `POST /phone-numbers` accepts.
+   * `supports_inbound`, so "Add number" offers exactly what `POST /phone-numbers` accepts: the
+   * `gossip` carrier is left out while it is not configured (docs/gossip.md GS1).
    */
   app.get('/telephony-providers', async (request: FastifyRequest, reply: FastifyReply) => {
     const query = request.query as Record<string, string>;
     const status = query['status'] || undefined;
-    const providers = (await telephonyProviderRepository.findAll(status)).map((p) => ({
+    const rows = (await telephonyProviderRepository.findAll(status))
+      .filter((p) => !carrierNumbersNeedTrunk(p.name) || trunks().unconfigured() === null);
+    const providers = rows.map((p) => ({
       ...p,
       takes_tenant_credentials: carrierTakesTenantAccounts(p.name),
       service_account: carrierHasServiceAccount(p.name),
       tenant_accounts: carrierTakesTenantAccounts(p.name),
       number_source: carrierNumberSource(p.name),
       supports_inbound: carrierSupportsInbound(p.name),
+      ...(carrierNumbersNeedTrunk(p.name) ? { needs_trunk: true as const } : {}),
     }));
     return reply.send({ providers });
   });
@@ -172,10 +199,19 @@ export async function superAdminPhoneRoutes(
     if (provider.status === 'inactive') {
       return reply.code(400).send({ error: 'Bad Request', message: 'Telephony provider is not active' });
     }
+    const onTrunks = carrierNumbersNeedTrunk(provider.name);
+    const off = onTrunks ? trunks().unconfigured() : null;
+    if (off) return refuseTrunk(reply, off.code, off.message);
     // The account mode (CR1, CR6), from the catalogue, never the carrier's name.
     const { telephony_credential_id: credentialId = null, ...fields } = input;
     const modeRefusal = numberModeRefusal(provider.name, credentialId);
     if (modeRefusal) return reply.code(400).send({ error: 'Bad Request', message: modeRefusal });
+    // GS2. The insert holds it too; judged here so a pinned number is told as well.
+    const trunkId = fields.gossip_trunk_id ?? null;
+    if (onTrunks !== (trunkId !== null)) {
+      const code = onTrunks ? 'trunk_required' : 'trunk_not_allowed';
+      return refuseTrunk(reply, code, TRUNK_MESSAGES[code]);
+    }
 
     // Check phone number uniqueness
     const existing = await phoneNumberRepository.findByPhoneNumber(input.phone_number);
@@ -186,7 +222,12 @@ export async function superAdminPhoneRoutes(
     let phoneNumber: PhoneNumberRecord;
     let tenantId: string | null = null;
     if (credentialId === null) {
-      phoneNumber = await phoneNumberRepository.create({ ...fields, created_by: request.superAdmin!.id });
+      try {
+        phoneNumber = await phoneNumberRepository.create({ ...fields, created_by: request.superAdmin!.id });
+      } catch (err) {
+        if (err instanceof PhoneNumberTrunkError) return refuseTrunk(reply, err.reason, TRUNK_MESSAGES[err.reason]);
+        throw err;
+      }
     } else {
       // The credential is locked, judged and the number assigned to its tenant in one
       // transaction (`createPinned`): a disable or revoke cannot land between the check and
@@ -227,6 +268,7 @@ export async function superAdminPhoneRoutes(
       details: {
         phone_number: input.phone_number, provider_id: input.provider_id, telephony_credential_id: credentialId,
         ...(tenantId ? { tenant_id: tenantId } : {}),
+        ...(trunkId ? { gossip_trunk_id: trunkId } : {}),
       },
     });
 
@@ -304,7 +346,16 @@ export async function superAdminPhoneRoutes(
     const parsed = parseOr400(updatePhoneNumberSchema, request.body, reply, 'platform');
     if (!parsed) return reply;
 
-    const phoneNumber = await phoneNumberRepository.update(id, parsed.data);
+    let phoneNumber: PhoneNumberRecord | null;
+    try {
+      phoneNumber = await phoneNumberRepository.update(id, parsed.data);
+    } catch (err) {
+      // GS2: a deleted number has let go of its trunk.
+      if (err instanceof PhoneNumberTrunkError) {
+        return reply.code(409).send({ error: 'Conflict', code: err.reason, message: 'A deleted number on this carrier has no trunk. Choose a trunk to bring it back on.' });
+      }
+      throw err;
+    }
     if (!phoneNumber) {
       return reply.code(404).send({ error: 'Not Found', message: 'Phone number not found' });
     }
@@ -514,6 +565,42 @@ export async function superAdminPhoneRoutes(
     return reply.send({ phone_number: toWirePhoneNumber(result.phoneNumber), tenant_id: result.tenantId });
   });
 
+  /**
+   * POST /super-admin/phone-numbers/:id/trunk
+   * Put a number on another SIP trunk (docs/gossip.md GS2). New calls go out on it at once; calls
+   * already up stay on the old one. A disabled trunk may be chosen: a number can wait on it.
+   * With `restore`, a deleted number comes back on the trunk, active.
+   */
+  app.post<{ Params: { id: string } }>('/phone-numbers/:id/trunk', async (request, reply) => {
+    const { id } = request.params;
+    const off = trunks().unconfigured();
+    if (off) return refuseTrunk(reply, off.code, off.message);
+    if (!isUuid(id)) return refuseTrunk(reply, 'phone_number_not_found', 'Phone number not found');
+    const parsed = parseOr400(moveNumberToTrunkSchema, request.body, reply, 'platform');
+    if (!parsed) return reply;
+    const trunkId = parsed.data.gossip_trunk_id;
+
+    const moved = await gossipTrunkRepository.moveNumber(id, trunkId, { restore: parsed.data.restore });
+    if (!moved.ok) {
+      switch (moved.reason) {
+        case 'phone_number_not_found': return refuseTrunk(reply, moved.reason, 'Phone number not found');
+        case 'phone_number_deleted': return refuseTrunk(reply, moved.reason, 'This number is deleted, so it cannot be moved. Restore it on a trunk instead.');
+        default: return refuseTrunk(reply, moved.reason, TRUNK_MESSAGES[moved.reason]);
+      }
+    }
+    invalidateDialableCallerIds();
+    log.info({ phoneNumberId: id, trunkId, restored: moved.restored }, 'Phone number moved to another SIP trunk');
+    await writeSuperAdminAudit({
+      admin_id: request.superAdmin!.id,
+      admin_email: request.superAdmin!.email,
+      action: 'move_phone_number_trunk',
+      resource_type: 'phone_number',
+      resource_id: id,
+      details: { phone_number: moved.phoneNumber.phone_number, gossip_trunk_id: trunkId, previous_gossip_trunk_id: moved.previousTrunkId, ...(moved.restored ? { restored: true } : {}) },
+    });
+    return reply.send({ phone_number: toWirePhoneNumber(moved.phoneNumber) as unknown as PhoneNumber } satisfies MoveNumberToTrunkResponse);
+  });
+
   // ── Assignments ─────────────────────────────────────────
 
   /**
@@ -576,6 +663,9 @@ export async function superAdminPhoneRoutes(
       // Handle FK violation (tenant doesn't exist)
       if (err.code === '23503') {
         return reply.code(400).send({ error: 'Bad Request', message: 'Tenant not found' });
+      }
+      if (err instanceof PhoneNumberTrunkReservedError) {
+        return refuseTrunk(reply, 'trunk_reserved', 'This number is on a trunk reserved for another organisation. Move it to another trunk first.');
       }
       throw err;
     }

@@ -73,6 +73,16 @@ import type {
   UpdateTelephonyCredentialBody,
 } from '@magick-agency/contracts/api/platform/super-admin-telephony-credentials';
 import type {
+  CreateGossipTrunkBody,
+  GossipTrunk,
+  GossipTrunkResponse,
+  GossipTrunksResponse,
+  GossipTrunkSyncResponse,
+  MoveNumberToTrunkBody,
+  MoveNumberToTrunkResponse,
+  UpdateGossipTrunkBody,
+} from '@magick-agency/contracts/api/platform/super-admin-gossip-trunks';
+import type {
   PhoneNumberInboundResponse,
   TelephonyCredentialInboundHealthResponse,
   TelephonyCredentialInboundRepointResponse,
@@ -680,6 +690,38 @@ export async function pinPhoneNumber(id: string, data: PinPhoneNumberBody): Prom
     method: 'POST',
     body: JSON.stringify(data),
   });
+}
+
+/** Put a number on another SIP trunk (docs/gossip.md GS2). Refusals carry a `GossipTrunkErrorCode` in `details.code`. */
+export async function moveNumberToTrunk(id: string, data: MoveNumberToTrunkBody): Promise<MoveNumberToTrunkResponse> {
+  return saFetch<MoveNumberToTrunkResponse>(`${SA_BASE}/phone-numbers/${id}/trunk`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+// ── SIP trunks (docs/gossip.md GS7) ───────────────────────
+// The password is only ever sent. Refusals carry a `GossipTrunkErrorCode` in `details.error`.
+
+export async function listGossipTrunks(): Promise<GossipTrunksResponse> {
+  return saFetch<GossipTrunksResponse>(`${SA_BASE}/gossip/trunks`);
+}
+
+export async function createGossipTrunk(data: CreateGossipTrunkBody): Promise<GossipTrunk> {
+  return (await saFetch<GossipTrunkResponse>(`${SA_BASE}/gossip/trunks`, { method: 'POST', body: JSON.stringify(data) })).trunk;
+}
+
+export async function updateGossipTrunk(id: string, data: UpdateGossipTrunkBody): Promise<GossipTrunk> {
+  return (await saFetch<GossipTrunkResponse>(`${SA_BASE}/gossip/trunks/${id}`, { method: 'PUT', body: JSON.stringify(data) })).trunk;
+}
+
+export async function deleteGossipTrunk(id: string): Promise<void> {
+  await saFetch(`${SA_BASE}/gossip/trunks/${id}`, { method: 'DELETE' });
+}
+
+/** Every trunk to the edge again, changed or not; answers within about ten seconds. */
+export async function sendGossipTrunksAgain(): Promise<GossipTrunkSyncResponse> {
+  return saFetch<GossipTrunkSyncResponse>(`${SA_BASE}/gossip/trunks/sync`, { method: 'POST' });
 }
 
 export async function assignPhoneNumber(phoneNumberId: string, data: AssignPhoneNumberBody): Promise<void> {

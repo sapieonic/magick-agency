@@ -51,6 +51,7 @@ const { mockJobRepo, mockProfileRepo } = vi.hoisted(() => ({
   mockJobRepo: {
     enqueueFromCall: vi.fn().mockResolvedValue({ id: 'job-1', status: 'queued' }),
     markRecordingReady: vi.fn(),
+    requeueExpiredForRecording: vi.fn(),
   },
   mockProfileRepo: { findById: vi.fn().mockResolvedValue(null), findDefault: vi.fn().mockResolvedValue(null) },
 }));
@@ -373,6 +374,16 @@ describe('bridge analysis hooks — onRecordingReady', () => {
     mockJobRepo.markRecordingReady.mockResolvedValue(null);
     await hooks.onRecordingReady('call-1');
     expect(mockWorker.wake).not.toHaveBeenCalled();
+  });
+
+  it('a job that gave up waiting is run after all only where the carrier`s recordings may be days late (GS11)', async () => {
+    mockJobRepo.markRecordingReady.mockResolvedValue(null);
+    mockJobRepo.requeueExpiredForRecording.mockResolvedValue({ id: 'job-1', status: 'queued' });
+    await hooks.onRecordingReady('call-1');
+    expect(mockJobRepo.requeueExpiredForRecording).not.toHaveBeenCalled();
+    await hooks.onRecordingReady('call-1', { late: true });
+    expect(mockJobRepo.requeueExpiredForRecording).toHaveBeenCalledWith('call-1', 15);
+    expect(mockWorker.wake).toHaveBeenCalledOnce();
   });
 
   it('swallows a repository failure (the bridge awaits this call)', async () => {

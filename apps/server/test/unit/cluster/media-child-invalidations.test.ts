@@ -26,7 +26,7 @@ function fakeChannel() {
   };
 }
 
-function start() {
+function start(bridge: Record<string, unknown> = {}) {
   const channel = fakeChannel();
   const guardHost = {
     accountConcurrencyGuard: { invalidateLimit: vi.fn(async () => {}) },
@@ -49,7 +49,7 @@ function start() {
     slot: 0,
     channel: channel as any,
     runtime: runtime as any,
-    bridge: { observeLeases: vi.fn(), getActiveCallIds: () => [], gracefulShutdown: vi.fn(async () => {}) } as any,
+    bridge: { observeLeases: vi.fn(), getActiveCallIds: () => [], gracefulShutdown: vi.fn(async () => {}), ...bridge } as any,
     guardHost: guardHost as any,
     app: app as any,
     core: { close: vi.fn(async () => {}) } as any,
@@ -63,6 +63,14 @@ describe('a media worker applies the primary\'s invalidations', () => {
     expect(dialability.clearDialableCallerIdCache).not.toHaveBeenCalled();
     channel.events.get('dialable.invalidate')!({});
     expect(dialability.clearDialableCallerIdCache).toHaveBeenCalledTimes(1);
+    await child.shutdown();
+  });
+
+  it('`gossip.edge_restarted` ends this worker`s calls that the edge lost (docs/gossip.md §5)', async () => {
+    const endCallsLostByCarrier = vi.fn(async () => {});
+    const { channel, child } = start({ endCallsLostByCarrier });
+    channel.events.get('gossip.edge_restarted')!({});
+    expect(endCallsLostByCarrier).toHaveBeenCalledExactlyOnceWith('gossip');
     await child.shutdown();
   });
 

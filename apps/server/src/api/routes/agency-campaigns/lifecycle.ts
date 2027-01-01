@@ -15,6 +15,7 @@ import type { AgencyCampaignLifecycleErrorCode } from '@magick-agency/contracts/
 // definition — see its header for why it is derived from the record rather than
 // an allow-list.
 import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.response.js';
+import type { AgencyCampaignRouteDeps } from '../agency-campaigns.routes.js';
 import { campaignOf, ownedCampaign } from './guards.js';
 import { campaignCredentialStartRefusal } from '../../../agency/campaign-carrier.js';
 import { campaignDialBlockers } from '../../../agency/campaign-dialability.js';
@@ -53,7 +54,10 @@ function replyStartArchived(
 }
 
 /** Registered by `agencyCampaignRoutes` on its own instance, after its `authMiddleware`. */
-export async function registerCampaignLifecycleRoutes(app: FastifyInstance): Promise<void> {
+export async function registerCampaignLifecycleRoutes(
+  app: FastifyInstance,
+  deps: Pick<AgencyCampaignRouteDeps, 'campaignRunning'>,
+): Promise<void> {
   // ── Lifecycle ────────────────────────────────────────────────────────────
   //
   // `start`/`resume`/`pause` are supervisor-owned. `stop` sets `stopping` and the
@@ -224,6 +228,7 @@ export async function registerCampaignLifecycleRoutes(app: FastifyInstance): Pro
         current_status: fresh?.status ?? null,
       });
     }
+    if (to === 'running') await deps.campaignRunning?.(updated);
     auditLogger.log({
       tenantId: campaign.tenant_id, accountId: campaign.account_id,
       eventType: `agency_campaign.${to}`, eventCategory: 'call', severity: 'info',

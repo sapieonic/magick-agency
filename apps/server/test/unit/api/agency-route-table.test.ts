@@ -87,6 +87,9 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /api/v1/webhooks/plivo/inbound-answer/:_', 'Plivo inbound answer callback, replies XML (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-status/:_', 'Plivo inbound hangup callback (carrier-facing)'],
   ['POST /api/v1/webhooks/plivo/inbound-fallback', 'Plivo inbound fallback answer URL: fixed XML, no state (carrier-facing)'],
+  // GosSIP's callbacks (docs/gossip.md §6): signature checked, and the call token on a call's own.
+  ['POST /api/v1/webhooks/gossip/webrtc-status/:_', 'GosSIP ringing, answer and hangup callback (carrier-facing)'],
+  ['POST /api/v1/webhooks/gossip/events', 'GosSIP account callback: edge started, and a hangup after an edge restart (carrier-facing)'],
   // Inbound calls on Twilio (docs/twilio.md §2.10): the credential's TwiML App posts these.
   ['POST /api/v1/webhooks/twilio/inbound-answer/:_', 'Twilio inbound answer callback, replies TwiML (carrier-facing)'],
   ['POST /api/v1/webhooks/twilio/inbound-status/:_', 'Twilio inbound status callback (carrier-facing)'],
@@ -117,6 +120,13 @@ const SERVER_ONLY: ReadonlyMap<string, string> = new Map([
   ['POST /super-admin/telephony-credentials/:_/revoke', 'carrier credential revoke (BYOC, B20)'],
   // The super-admin UI's "Sync numbers" action lands with the UI workstream (saRoutes.ts then lists it).
   ['POST /super-admin/telephony-credentials/:_/sync-numbers', 'carrier account number sync (BYOC, B18; audited)'],
+  // The SIP trunks of the gossip carrier (docs/gossip.md GS7; super-admin-gossip-trunks.routes.ts).
+  ['GET /super-admin/gossip/trunks', 'SIP trunks and how the edge has them'],
+  ['POST /super-admin/gossip/trunks', 'SIP trunk create (audited)'],
+  ['PUT /super-admin/gossip/trunks/:_', 'SIP trunk edit, on and off included (audited)'],
+  ['DELETE /super-admin/gossip/trunks/:_', 'SIP trunk delete, refused while a number is on it (audited)'],
+  ['POST /super-admin/gossip/trunks/sync', 'send every SIP trunk to the edge again (audited)'],
+  ['POST /super-admin/phone-numbers/:_/trunk', 'move a number to another SIP trunk (GS2; audited)'],
   // Read by the console's campaign builder once its carrier choice lands (B18).
   ['GET /proxy/agency/carriers', 'carrier accounts a campaign may dial on (BYOC, B18)'],
   // The console's old `/proxy/feature-flags` path is not served. The flag map stays at

@@ -8,6 +8,9 @@ const carriers = vi.hoisted(() => ({
   svc: { accounts: { service: true, tenant: false } },
   both: { accounts: { service: true, tenant: true } },
   own: { accounts: { service: false, tenant: true } },
+  // A service account this server is not configured for: saved as ever, and refused where the carrier asks for it.
+  unready: { accounts: { service: true, tenant: false }, serviceAccountReady: () => false },
+  strict: { accounts: { service: true, tenant: false }, serviceAccountReady: () => false, campaignsNeedReadyServiceAccount: true as const },
 }));
 const mocks = vi.hoisted(() => ({
   provider: vi.fn(),
@@ -37,6 +40,7 @@ vi.mock('@magick-agency/db/repositories/phone-number.repository', () => ({
   phoneNumberRepository: { findPinnedAmong: mocks.pinned },
 }));
 
+import { carrierNames, findCarrier } from '../../../src/telephony/carrier-catalog.js';
 import { campaignCarrierRefusal, serviceCallerIdsJudged } from '../../../src/agency/campaign-carrier.js';
 
 const SCOPE = { tenantId: 't1', accountId: 'a1' };
@@ -66,6 +70,19 @@ describe('the account mode (CR1, CR8)', () => {
     expect(await campaignCarrierRefusal(SCOPE, effective('own', null, [SERVICE_NUMBER]), ALL)).toEqual({
       kind: 'validation', details: { telephony_credential_id: expect.stringMatching(/^is required/) },
     });
+  });
+
+  it('a service account that is not set up here is refused only on a carrier that asks for it (docs/gossip.md GS1)', async () => {
+    expect(await campaignCarrierRefusal(SCOPE, effective('unready', null, [SERVICE_NUMBER]), ALL)).toBeNull();
+    expect(await campaignCarrierRefusal(SCOPE, effective('strict', null, [SERVICE_NUMBER]), ALL)).toEqual({
+      kind: 'validation', details: { telephony_provider: 'is not set up on this service; choose another carrier' },
+    });
+    // A campaign already on it is not refused a caller-ID edit.
+    expect(await campaignCarrierRefusal(SCOPE, effective('strict', null, [SERVICE_NUMBER]), CALLER_IDS_ONLY,
+      { telephony_provider: 'strict', telephony_credential_id: null, caller_ids: [] })).toBeNull();
+    expect(carrierNames().filter((c) => findCarrier(c)?.campaignsNeedReadyServiceAccount)).toEqual(expect.arrayContaining(['gossip']));
+    expect(findCarrier('twilio')?.campaignsNeedReadyServiceAccount).toBeUndefined();
+    expect(findCarrier('voicelink')?.campaignsNeedReadyServiceAccount).toBeUndefined();
   });
 
   it('a set credential needs tenant accounts: accepted on `both` and `own`, refused on `svc` naming the credential', async () => {

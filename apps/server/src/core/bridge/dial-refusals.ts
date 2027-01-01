@@ -14,13 +14,17 @@
  */
 import type { CarrierAccountPauseReason } from '@magick-agency/contracts/agency';
 import {
+  carrierDialNotSentAbout,
   carrierDialNotSentReason,
   carrierDialRefusalStatus,
+  carrierRetryAfterMs,
   DIAL_OUTCOME_UNKNOWN_ERROR_CODE,
   isCarrierApiRefused,
   isCarrierAuthRejected,
   isCarrierRateLimited,
   isDialOutcomeUnknown,
+  isTrunkRateLimited,
+  type CarrierDialNotSentAbout,
   type CarrierDialNotSentReason,
 } from '../../telephony/carrier-errors.js';
 import { WebRtcCallError, type WebRtcRejectReason } from './bridge-types.js';
@@ -66,10 +70,12 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
 /**
  * What a dial's rejection means to the callers of the bridge:
  *  - `station_unavailable`: the agent's socket was not open at dial time;
- *  - `capacity`: an admission refusal ({@link CAPACITY_REFUSAL_CODES});
+ *  - `capacity`: an admission refusal ({@link CAPACITY_REFUSAL_CODES}), with how long the carrier
+ *    wants no dial for when it says so (`CarrierRateLimitedError.retryAfterMs`), and whether it was
+ *    the trunk's own answer (`about`);
  *  - `carrier_account`: the carrier account cannot dial, with the pause it writes
  *    ({@link CARRIER_ACCOUNT_PAUSES});
- *  - `not_sent`: the adapter would not send the dial, and why;
+ *  - `not_sent`: the adapter would not send the dial, and why (`about`: `CarrierDialNotSentAbout`);
  *  - `carrier_api_refused`: the carrier took the account's login, then refused the dial
  *    request itself (`telephony_init_failed` whose adapter error is a `CarrierApiRefusedError`,
  *    {@link CARRIER_API_REFUSED_ERROR_CODE}): no verdict on the credential and no pause of its
@@ -90,9 +96,9 @@ export function dialNotSentReason(err: unknown): CarrierDialNotSentReason | null
  */
 export type DialRefusal =
   | { kind: 'station_unavailable' }
-  | { kind: 'capacity' }
+  | { kind: 'capacity'; retryAfterMs?: number; about?: 'trunk' }
   | { kind: 'carrier_account'; pause: CarrierAccountPauseReason }
-  | { kind: 'not_sent'; reason: CarrierDialNotSentReason }
+  | { kind: 'not_sent'; reason: CarrierDialNotSentReason; about?: CarrierDialNotSentAbout }
   | { kind: 'carrier_api_refused' }
   | { kind: 'carrier_refused'; outcomeUnknown: boolean; httpStatus: number | null }
   | { kind: 'tenant_read_only' }
@@ -105,7 +111,14 @@ export function classifyDialRefusal(err: unknown): DialRefusal {
   if (err.code === 'station_socket_unavailable') return { kind: 'station_unavailable' };
   if (err.code === 'tenant_read_only') return { kind: 'tenant_read_only' };
   if (err.code === 'destination_not_allowed' || err.code === 'outside_calling_ceiling') return { kind: 'dial_policy', code: err.code };
-  if (CAPACITY_REFUSAL_CODES.has(err.code)) return { kind: 'capacity' };
+  if (CAPACITY_REFUSAL_CODES.has(err.code)) {
+    const retryAfterMs = carrierRetryAfterMs(err);
+    return {
+      kind: 'capacity',
+      ...(retryAfterMs === null ? {} : { retryAfterMs }),
+      ...(isTrunkRateLimited(err) ? { about: 'trunk' as const } : {}),
+    };
+  }
   const pause = CARRIER_ACCOUNT_PAUSES.get(err.code);
   if (pause) return { kind: 'carrier_account', pause };
   if (err.code === 'telephony_init_failed') {
@@ -113,7 +126,10 @@ export function classifyDialRefusal(err: unknown): DialRefusal {
     return { kind: 'carrier_refused', outcomeUnknown: isDialOutcomeUnknown(err), httpStatus: carrierDialRefusalStatus(err) };
   }
   const notSent = dialNotSentReason(err);
-  if (notSent) return { kind: 'not_sent', reason: notSent };
+  if (notSent) {
+    const about = carrierDialNotSentAbout(err);
+    return about ? { kind: 'not_sent', reason: notSent, about } : { kind: 'not_sent', reason: notSent };
+  }
   return { kind: 'other' };
 }
 

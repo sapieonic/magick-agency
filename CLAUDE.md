@@ -6,10 +6,11 @@ you work in that directory, so do not copy area detail up here.
 
 Magick Agency: an outbound power dialer for human agents, as one self-contained application.
 Start with `docs/README.md` (status, doc map, reading order). Docs and comments describe this repo
-only; never cite another system, repo or external design doc. One exception (B17, amended
-2026-11-28): MagickVoice may be named as the integration and dependency it is, with its SDK
-`@magickvoice/sdk` and its public v1 API (`docs/integrations.md`); never cite its repositories,
-their docs or their paths.
+only; never cite another system, repo or external design doc. Two exceptions (B17, amended
+2026-11-28 and 2026-12-31): MagickVoice may be named as the integration and dependency it is, with its SDK
+`@magickvoice/sdk` and its public v1 API (`docs/integrations.md`), and GosSIP as
+the dependency it is, with its SDK `@magick-comms/gossip-sdk` (`docs/gossip.md`); never cite their
+repositories, their docs or their paths.
 
 | Doc | Read it when |
 |---|---|
@@ -33,6 +34,7 @@ their docs or their paths.
 | `docs/security.md` | you work on a security control from the 2026-12-19 audit (DNC override, calling-hours ceiling, destination limits, offboarding, session age, super-admin MFA, security headers, recordings access, upload limits, retention and erasure, audit durability, IAM, KMS); the findings F1–F35 and rulings SEC1–SEC159 |
 | `docs/carriers.md` | you add or change a carrier, or touch which carrier account a campaign, number or call is on (service account vs a tenant's own; rulings CR1–CR15) |
 | `docs/twilio.md` | you work on Twilio as a carrier (the service's account and tenants' own, outbound and inbound, the path-token stream, its callbacks, signatures and recordings); rulings TW1–TW33, the build plan as built, the staging check (TW30) that gates setting `TWILIO_WEBHOOK_BASE_URL` in production |
+| `docs/gossip.md` | you work on GosSIP as a carrier (its trunks and their sealed passwords, the trunk sync, the dial, its signed callbacks and media upgrades, a dropped media socket, predictive dialling on it); rulings GS1–GS15 |
 | `docs/inbound.md` | you work on inbound calls (Plivo and Twilio callbacks to agency numbers, sticky agent, queue, follow-ups); §12 is the build plan and status |
 | `docs/listening.md` | you work on live call listening (the live calls list, the listener tap and socket, listen sessions) |
 | `docs/agent-station.md` | you work on the agent station (console or app) or its data: the redesign's rulings AS1–AS22 (AS19: the card's chosen facts, with its review rulings R1–R13 and S1–S16; AS20: More details, the row's other columns under the card), the build plan and status; spec, backend plan and mock-ups in `docs/agent-station/` |

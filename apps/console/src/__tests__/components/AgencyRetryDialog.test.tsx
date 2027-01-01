@@ -684,7 +684,7 @@ describe('the parent’s carrier account in the caller-ID picker', () => {
   it('is named by its label from the carriers list', async () => {
     carrierMocks.listAgencyCarriers.mockResolvedValueOnce({
       carriers: [
-        { telephony_provider: 'plivo', telephony_credential_id: CRED, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false },
+        { telephony_provider: 'plivo', telephony_credential_id: CRED, label: 'Acme main', status: 'active', supports_predictive: true, supports_machine_detection: false, supports_recording: true },
       ],
       media_workers: false,
     });
@@ -695,7 +695,7 @@ describe('the parent’s carrier account in the caller-ID picker', () => {
   it('says the account is not active when the list no longer offers it', async () => {
     carrierMocks.listAgencyCarriers.mockResolvedValueOnce({
       carriers: [
-        { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false },
+        { telephony_provider: 'voicelink', telephony_credential_id: null, label: null, status: 'active', supports_predictive: false, supports_machine_detection: false, supports_recording: true },
       ],
       media_workers: false,
     });

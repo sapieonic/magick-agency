@@ -41,6 +41,7 @@ import { setTelephonyReleaseObserver } from '../core/telephony-release.js';
 import { trackTelephonyLeaseRelease } from '@magick-agency/observability/metrics/voice';
 import { ensureVoiceEngine } from '../bootstrap/voice.js';
 import { configureAgencyRuntime, ensureAgencyRuntime } from '../bootstrap/agency.js';
+import { primeGossipEdge } from '../telephony/gossip/gossip.adapter.js';
 import { createTranscriber } from '../transcription/index.js';
 import { createAnalysisService } from '../analysis/index.js';
 import { createBridgeAnalysisHooks } from '../analysis/bridge-analysis-hooks.js';
@@ -49,7 +50,7 @@ import { setDialerAnalysisWorker } from '../core/dialer-analysis-worker-handle.j
 import { buildCoreHandlers } from '../api/core-handlers.js';
 import { initAnalytics, shutdownAnalytics } from '../analytics/posthog.js';
 import { IpcChannel, parentTransport } from './ipc-channel.js';
-import { installIpcCacheInvalidation, installIpcPacingBus, startMediaChild, type MediaChild } from './media-child.js';
+import { installIpcCacheInvalidation, installIpcGossipSync, installIpcPacingBus, startMediaChild, type MediaChild } from './media-child.js';
 import { buildWorkerApp } from './worker-app.js';
 
 const log = createChildLogger({ component: 'media-child' });
@@ -73,6 +74,7 @@ export async function runMediaChildProcess(opts: MediaChildProcessOptions): Prom
   const channel = new IpcChannel(parentTransport(), { name: `media${slot}→primary` });
   installIpcPacingBus(channel);
   installIpcCacheInvalidation(channel);
+  installIpcGossipSync(channel);
 
   // ── Stopping, wired before anything awaits ───────────────────────────────
   // The primary may ask this worker to stop while it is still booting (the host is being
@@ -164,6 +166,8 @@ async function boot(
   setTelephonyReleaseObserver(trackTelephonyLeaseRelease);
 
   const { guardHost, bridge } = ensureVoiceEngine(redis, { carrierRouteHint: String(slot) });
+  // Its dials need the edge's boot id (docs/gossip.md §5). Never waited for, never throws.
+  void primeGossipEdge(config.telephony.gossip);
   // The self-heal (counters vs locks, stale rows) is the primary's: wake it there.
   guardHost.delegateSelfHeal(() => { channel.emit('voice.wake_self_heal', {}); });
   // D6: while Redis is down every worker admits from local leases, so each takes its share.

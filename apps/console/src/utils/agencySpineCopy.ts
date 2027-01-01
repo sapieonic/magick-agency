@@ -109,8 +109,16 @@ export const AUTO_DISPOSITION_HINT =
  * not send the flag, and the module's standing rule is that an absent field is
  * not a measurement — announcing "no calls are recorded" off a field that never
  * arrived would be a confident claim about a campaign we know nothing about.
+ *
+ * `carrierRecords`: false only where the campaign's carrier is listed as one that records nothing
+ * (`carrierRecordsCalls`, docs/gossip.md GS11), whatever the campaign's own setting says. Unknown
+ * is true: nothing is claimed off a list that has not been read.
  */
-export function recordingDisabledNote(campaign: AgencyCampaign | null): string | null {
+export function recordingDisabledNote(campaign: AgencyCampaign | null, carrierRecords = true): string | null {
+  if (campaign && !carrierRecords) {
+    return 'Calls on this campaign’s carrier are not recorded, so the calls it places now keep no '
+      + 'audio. Calls from before it moved to this carrier may still have a recording.';
+  }
   if (campaign?.record_calls !== false) return null;
   return 'Recording is off for this campaign, so the calls it places now keep no audio. '
     + 'Calls from before it was switched off may still have a recording. Recording is set '

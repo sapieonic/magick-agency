@@ -2698,6 +2698,26 @@ under SHARE UPDATE EXCLUSIVE, each after `SET LOCAL lock_timeout = '10s'`. **Dow
 columns. **Tests**: `test/integration/db/action-runs-steps-migration.test.ts` and the down → up suite
 in `baseline-down-up.test.ts`.
 
+### 0128 — `migrations/0128_gossip_trunks.sql`
+
+The SIP trunks of the `gossip` carrier (docs/gossip.md GS1–GS7). Seeds the active `gossip` provider
+row (the carrier stays off until its account is set in the server's env). New table
+**`gossip_trunks`**: `tenant_id` (NULL = shared, set = reserved; never changed,
+`trg_gossip_trunks_tenant_immutable`), `label` (unique ignoring case, `uq_gossip_trunks_label`),
+`enabled`, `config` (JSONB object, never holding the password), the sealed password (all three
+columns or none) and `password_version`. **`phone_numbers.gossip_trunk_id`** (NULL, `ON DELETE SET
+NULL`) says which trunk a number goes out on. ACCESS EXCLUSIVE on `phone_numbers` (small) after `SET
+LOCAL lock_timeout = '10s'`. **Down** drops both; the provider row stays while a number uses it.
+**Tests**: `test/integration/db/gossip-trunks-migration.test.ts` and the down → up suite.
+
+### 0129 — `migrations/0129_gossip_recording_deletions.sql`
+
+The recordings of `gossip` calls still to be deleted from the SIP edge's bucket (docs/gossip.md GS11). New table
+**`gossip_recording_deletions`**, filled by triggers on `agency_calls` when a call that has one is deleted or its recording is
+cleared, whoever does it (the purge, an erasure, a tenant's removal), and emptied by the server's sweep once the file is gone.
+**Down** drops the triggers and the table: files still listed then stay in the bucket until its own expiry.
+**Tests**: `test/integration/db/gossip-recording-deletions.test.ts` and the down → up suite.
+
 ## Tests
 
 `pnpm test:integration` in `packages/db` runs `test/integration/baseline.test.ts` and

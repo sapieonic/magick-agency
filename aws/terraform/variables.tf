@@ -163,6 +163,19 @@ variable "enable_ssm" {
 
 # ── Reports (reports.tf) ──────────────────────────────────────────────────────────────
 
+variable "gossip_recordings" {
+  type = object({
+    bucket = string
+    prefix = string
+  })
+  description = "Where our SIP edge (GosSIP) writes this deployment's call recordings: its bucket and our prefix in it, ending in / (docs/gossip.md GS11). The server's identity may then read and delete there, and nothing else. Null (the default) grants nothing. In another AWS account the bucket's own policy must allow it too."
+  default     = null
+  validation {
+    condition     = var.gossip_recordings == null ? true : can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.gossip_recordings.bucket)) && can(regex("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/$", var.gossip_recordings.prefix))
+    error_message = "gossip_recordings: a bucket name without dots, and a prefix that is not empty and ends in /."
+  }
+}
+
 variable "enable_reports" {
   type        = bool
   description = "Create the report-jobs queue (and its dead-letter queue), the report-renderer Lambda with its `live` alias, its Chromium layer, the callback secret in SSM, the bucket's lifecycle rules for report-datasets/ and reports/, and the server's sqs:SendMessage. Off by default: an environment plans no change until it is switched on (aws/README.md, \"Reports\")."

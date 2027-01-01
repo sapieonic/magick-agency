@@ -129,6 +129,7 @@ export const agencyPlugin: FastifyPluginAsync<{ ctx: AppContext | null }> = asyn
             getDistributedAccountCount: async () => ({ status: 'unavailable' as const }),
           },
         },
+    campaignRunning: async (campaign) => { await getAgencyRuntime()?.dialer.forgetTrunkTrouble(campaign); },
     // How long a campaign's stats read is shared (`AGENCY_CAMPAIGN_STATS_CACHE_MS`), from this
     // context's config; without a context the route reads the loaded config's.
     ...(ctx ? { statsCacheMs: ctx.config.agency.campaignStatsCacheMs } : {}),

@@ -19,7 +19,7 @@ describe('TELEPHONY_PROVIDER_ALIASES', () => {
   it('never uses a vendor brand as the alias', () => {
     const vendorBrands = [
       'twilio', 'plivo', 'exotel', 'vobiz', 'voicelink', 'telnyx', 'z99',
-      'generic sip', 'generic_sip',
+      'generic sip', 'generic_sip', 'gossip',
     ];
     const aliases = Object.values(TELEPHONY_PROVIDER_ALIASES).map((a) => a.toLowerCase());
     for (const brand of vendorBrands) {
