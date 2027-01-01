@@ -26,6 +26,7 @@ test('New campaign: a taken name is said under the name when the customers are a
 
   await expect(page.getByText(taken('diwali DUES'))).toHaveCount(1);
   await expect(name).toHaveValue(' diwali DUES ');
+  await expect(name).toBeFocused();
   await expect(number).toBeChecked();
   await page.screenshot({ path: test.info().outputPath('new-campaign-name-taken.png') });
 
@@ -47,14 +48,21 @@ test('Settings: a rename to a taken name keeps the other edits, and both save un
   await page.goto(scoped(world, `/agency/campaigns/${id}/settings`));
   const name = page.getByRole('textbox', { name: /Campaign name/ });
   await name.fill('DIWALI dues');
+  const number = page.getByTestId('caller-id-field').getByRole('checkbox').nth(1);
+  await expect(number).not.toBeChecked();
+  await number.check();
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText(taken('DIWALI dues'))).toBeVisible();
   await expect(name).toHaveValue('DIWALI dues');
+  await expect(number).toBeChecked();
   await page.screenshot({ path: test.info().outputPath('settings-name-taken.png') });
   await name.fill('Holi dues 2');
   await expect(page.getByText(taken('DIWALI dues'))).toHaveCount(0);
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Holi dues 2' })).toBeVisible();
+  const saved = await supervisorApi.req<{ name: string; caller_ids: string[] }>('GET', path(id));
+  expect(saved.name).toBe('Holi dues 2');
+  expect(saved.caller_ids).toHaveLength(2);
 });
 
 test('Retry contacts: the name offered is free each time, and a typed one that is taken is said under it', async ({ page, world, supervisorApi }) => {

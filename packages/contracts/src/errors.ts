@@ -458,7 +458,7 @@ void _allArchiveCodesListed;
 
 /**
  * 409. Another campaign of the account, finished ones included and archived ones not, has this name,
- * ignoring case and repeated or surrounding spaces (docs/decisions.md CN1). Answered by every route
+ * ignoring case, repeated or surrounding spaces and full-width or similar forms (docs/decisions.md CN1). Answered by every route
  * that gives a campaign a name: the create, the PATCH and the retry create, with the sentence for the
  * name field in `details.name`, and by a restore from the archive, which takes the name again.
  */

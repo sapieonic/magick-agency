@@ -469,8 +469,7 @@ export default function CampaignBuilderPage() {
   }, [campaignId, callerIds.length, defaultCallerId, presetNumbers]);
 
   /** Create the campaign on first need, so a draft exists to attach the roster to. */
-  const ensureCampaign = useCallback(async (): Promise<string> => {
-    if (campaignId) return campaignId;
+  const createDraft = useCallback(async (): Promise<string> => {
     let created;
     try {
       created = await createAgencyCampaign(
@@ -522,9 +521,24 @@ export default function CampaignBuilderPage() {
     };
     return created.id;
   }, [
-    campaignId, name, callerIds, carrier, chosenCarrier, ceilingForCreate, config.abandonmentGraceMs, template.createFields, template.draft,
+    name, callerIds, carrier, chosenCarrier, ceilingForCreate, config.abandonmentGraceMs, template.createFields, template.draft,
     breakReasons, agentScreen, tenantId, accountId,
   ]);
+
+  /*
+    The one create, shared: Save as draft pressed while Add customers is still creating the draft
+    waits for that draft. A second create would be refused for the first one's name (CN1). Kept once
+    it succeeds; a refused one is asked again.
+  */
+  const draftRef = useRef<Promise<string> | null>(null);
+  const ensureCampaign = useCallback((): Promise<string> => {
+    if (campaignId) return Promise.resolve(campaignId);
+    draftRef.current ??= createDraft().catch((err: unknown) => {
+      draftRef.current = null;
+      throw err;
+    });
+    return draftRef.current;
+  }, [campaignId, createDraft]);
 
   /**
    * The roster import's create. A refused name is said on its field, as Save as draft says it, and
@@ -537,6 +551,7 @@ export default function CampaignBuilderPage() {
       const nameRefusal = fieldErrorsFromResponse(err)['name'];
       if (nameRefusal === undefined) throw err;
       setNameError(nameRefusal);
+      focusFindingRef.current = true;
       goTo('basics');
       return undefined;
     }
@@ -783,6 +798,7 @@ export default function CampaignBuilderPage() {
         // The name and the numbers are on Name & number, under their own fields.
         setNameError(nameRefusal ?? null);
         setCallerIdsError(callerIdsRefusal ?? null);
+        focusFindingRef.current = true;
         goTo('basics');
       } else if (keys.length > 0) {
         goTo(findingsByStep(rest, config.automationRules).keys().next().value ?? 'agents');

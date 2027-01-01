@@ -389,7 +389,8 @@ describe('the name and the overrides', () => {
     expect((await screen.findByText(message)).id).toBe('retry-name-error');
     expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(field.getAttribute('aria-describedby')).toBe('retry-name-error');
-    expect(document.activeElement).toBe(field);
+    // The focus follows the render that shows the message.
+    await waitFor(() => expect(document.activeElement).toBe(field));
     expect(screen.queryByTestId('retry-submit-error')).toBeNull();
     expect(field.value).toBe(' Diwali ');
     expect((screen.getByLabelText('Calling starts') as HTMLInputElement).value).toBe('10:30');

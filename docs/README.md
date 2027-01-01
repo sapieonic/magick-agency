@@ -138,7 +138,7 @@ production data.
 now in the production compose file) and the 5 s wait for in-flight pacing ticks; the tidy-up
 defaults (including the `en-IN` display locale) and the 25 vs 20 rate floors; B15 roster supersede; vendor setup; the gated checks (real
 VoiceLink call, real recording analysed, Playwright happy path, parity check, dark pilot); launch
-decisions. Archived campaigns: AR1–AR7. For inbound: a Plivo account for P0, the fix pass's defaults (IQ25–IQ45), a listening
+decisions. Archived campaigns: AR1–AR7. Campaign names: CN1–CN6. For inbound: a Plivo account for P0, the fix pass's defaults (IQ25–IQ45), a listening
 and licence sign-off of the standard recordings, and the voicemail and call retention for a UK
 pilot.
 
