@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { closeTestPool, getTestPool, truncateAll } from '../setup/test-utils.js';
-import { DEFAULTS, OTHER_ACCOUNT } from '../setup/factories.js';
+import { DEFAULTS, OTHER_ACCOUNT, uuidFor } from '../setup/factories.js';
 import { insertAgencyCampaign } from './agency-factories.js';
 
 /**
@@ -179,6 +179,22 @@ describe('campaign names (integration)', () => {
       const res = await retry(id, { name: 'Diwali Offer — Retry 1' });
       expect(res.statusCode).toBe(201);
       expect(res.json().campaign.name).toBe('Diwali Offer — Retry 1 (2)');
+    });
+
+    it('answers one key sent three times at once with one campaign, also when the name is the index that refuses', async () => {
+      // Postgres checks a table's indexes oldest first: remade, the key's comes after the name's.
+      const pool = getTestPool();
+      const { rows: [{ def }] } = await pool.query(
+        `SELECT pg_get_indexdef('uq_agency_campaign_retry_idempotency'::regclass) AS def`);
+      await pool.query('DROP INDEX uq_agency_campaign_retry_idempotency');
+      await pool.query(def);
+      const id = await parent();
+      for (let round = 0; round < 5; round += 1) {
+        const body = { name: `Second list ${round}`, idempotency_key: uuidFor(`f${round}`) };
+        const answers = await Promise.all([1, 2, 3].map(() => retry(id, body)));
+        expect(answers.map((a) => a.statusCode).sort()).toEqual([200, 200, 201]);
+        expect(new Set(answers.map((a) => a.json().campaign.id)).size).toBe(1);
+      }
     });
 
     it('keeps the suggestion inside the column when the parent\'s name fills it', async () => {
