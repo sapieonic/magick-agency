@@ -290,6 +290,28 @@ describe('whose fault an end was, as this call bears it out', () => {
   });
 });
 
+describe('an answer with no stream and no hangup after it', () => {
+  it('ends by itself and hangs up, so its agent is not held for the maximum duration', async () => {
+    await dial();
+    await callback('answer');
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(ended()).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(ended()).toBe(true);
+    expect(adapter.endCall).toHaveBeenCalledExactlyOnceWith(EDGE_CALL);
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, carrierMedia: 'never' });
+  });
+
+  it('a stream that starts is all it waits for', async () => {
+    await dial();
+    await callback('answer');
+    await vi.advanceTimersByTimeAsync(5_000);
+    start(open());
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(ended()).toBe(false);
+  });
+});
+
 describe('an answer the edge tells of, and our media', () => {
   const NO_STREAM = { status: 'completed', reason: 'stream_unavailable', sip_status: 200, q850: null, ended_by: 'system', answered: true };
   const THEY_HUNG_UP = { ...NO_STREAM, reason: null, ended_by: 'remote' };

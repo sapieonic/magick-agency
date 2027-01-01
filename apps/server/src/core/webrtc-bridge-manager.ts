@@ -2605,15 +2605,7 @@ export class WebRtcBridgeManager {
       // answer here (an open-but-silent WS is not a connected call) — wait for a
       // valid `start` (handled in onPstnMessage). Arm a timeout so a WS that never
       // sends `start` is torn down instead of hanging as answered.
-      session.setEndConfirmationTimer(this.startTimeoutSeconds, () => {
-        if (!session.providerMediaReady && !session.endHandled) {
-          log.warn({ callId }, 'Carrier media WS never sent a valid start — ending');
-          this.inBackground(
-            this.endCall(callId, { status: 'failed', outcome: 'provider_start_timeout', ...streamNeverStarted(session), hangupProvider: reconnects }),
-            callId, 'Error ending call on start timeout',
-          );
-        }
-      });
+      this.armStartTimeout(session);
     }
     log.info({ callId, bothLegs: session.bothLegsConnected, mediaReady: session.providerMediaReady }, 'PSTN leg connected');
     this.emitBridgedIfLive(session);
@@ -2655,6 +2647,23 @@ export class WebRtcBridgeManager {
       }), callId, 'Error ending call (PSTN closed during attach)');
     }
     return true;
+  }
+
+  /** End the call unless its carrier's stream starts in time. */
+  private armStartTimeout(session: WebRtcBridgeSession): void {
+    const { callId } = session;
+    session.setEndConfirmationTimer(this.startTimeoutSeconds, () => {
+      if (!session.providerMediaReady && !session.endHandled) {
+        log.warn({ callId, socket: session.pstnWs !== null }, 'Carrier media stream never sent a valid start — ending');
+        this.inBackground(
+          this.endCall(callId, {
+            status: 'failed', outcome: 'provider_start_timeout', ...streamNeverStarted(session),
+            hangupProvider: session.carrier?.media.reconnectWindowMs !== undefined,
+          }),
+          callId, 'Error ending call on start timeout',
+        );
+      }
+    });
   }
 
   /**
@@ -3099,6 +3108,9 @@ export class WebRtcBridgeManager {
             webrtcCallRepository.update(callId, { status: 'in_progress', answered_at: session.answeredAt }),
           );
           this.notifyBrowser(session, { event: 'status', status: 'answered' });
+          // Such a carrier opens its socket only after this. If none comes, and the hangup is lost too,
+          // nothing else would end the call and free its agent before the maximum duration.
+          if (session.carrier?.media.reconnectWindowMs && !session.pstnWs && !session.isTearingDown) this.armStartTimeout(session);
         }
         return;
       case 'ringing':
