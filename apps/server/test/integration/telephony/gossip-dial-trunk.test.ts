@@ -91,6 +91,6 @@ it('a trunk`s lines are counted for its active numbers only', async () => {
   await sql(`UPDATE gossip_trunks SET config = config || '{"max_channels":5}'`);
   await insertNumber(NUMBER, TRUNK);
   expect(await gossipTrunkRepository.linesOf([NUMBER])).toEqual([{ trunkId: TRUNK, limit: 5, callerIds: [NUMBER] }]);
-  await sql(`UPDATE phone_numbers SET status = 'inactive'`);
+  await sql(`UPDATE phone_numbers SET status = 'retired'`);
   expect(await gossipTrunkRepository.linesOf([NUMBER])).toEqual([]);
 });
