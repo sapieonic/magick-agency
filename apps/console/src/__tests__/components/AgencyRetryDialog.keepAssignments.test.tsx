@@ -79,7 +79,7 @@ beforeEach(() => {
   mocks.useTenant.mockReturnValue({ tenantId: 'tenant-1', accountId: 'account-1', role: 'account_admin' });
   mocks.retryPreview.mockResolvedValue({
     matched: 10, by_last_outcome: {}, by_last_disposition: {}, excluded: { dnc: 0, invalid: 0 },
-    parent_contacts_total: 20, retry_generation: 0, max_seed_rows: 100_000,
+    parent_contacts_total: 20, retry_generation: 0, max_seed_rows: 100_000, suggested_name: 'Q3 Winback — Retry 1',
   });
   mocks.createRetry.mockResolvedValue({
     campaign: { id: 'camp-child', name: 'Q3 Winback — Retry 1', status: 'draft' },

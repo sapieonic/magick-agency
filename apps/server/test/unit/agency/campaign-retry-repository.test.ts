@@ -211,9 +211,12 @@ describe('the DNC/invalid exclusion is unconditional', () => {
         by_last_outcome: { no_answer: '40' },
         by_last_disposition: { __none__: '40' },
         parent_contacts_total: '4000', retry_generation: 0,
+        tenant_id: 't1', account_id: 'a1', name: 'Q3 Winback',
       }],
       rowCount: 1,
     });
+    // The free name, read second (`freeCampaignName`; real SQL in campaign-names.routes.test.ts).
+    pool.query.mockResolvedValueOnce({ rows: [{ name: 'Q3 Winback — Retry 1 (2)' }], rowCount: 1 });
 
     const preview = await new AgencyCampaignRepository()
       .retryPreview('camp-parent', { state: ['suppressed'] });
@@ -228,7 +231,9 @@ describe('the DNC/invalid exclusion is unconditional', () => {
       // parent's.
       retry_generation: 1,
       max_seed_rows: RETRY_MAX_SEED_ROWS,
+      suggested_name: 'Q3 Winback — Retry 1 (2)',
     });
+    expect(pool.query.mock.calls[1]![1]).toEqual(['t1', 'a1', 'Q3 Winback — Retry 1']);
     const [sql] = pool.query.mock.calls[0]!;
     // Same tripwire, on the preview's CTE. See the note on the seed above:
     // semantics live in the integration tier, not here.

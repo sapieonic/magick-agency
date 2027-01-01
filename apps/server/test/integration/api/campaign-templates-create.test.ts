@@ -112,7 +112,8 @@ const OUTCOMES = {
   outcome_dispositions: {},
 };
 const WRAPUP = { wrapup_seconds: 60, wrapup_auto_return: false, allow_wrapup_redial: true };
-const BASE = { name: 'Diwali dues', caller_ids: ['+919000000001'] };
+/** A create's basics, a new name each time it is spread: names are unique in an account (CN1). */
+const BASE = { get name() { return `Diwali dues ${randomUUID()}`; }, caller_ids: ['+919000000001'] };
 
 async function template(scope: 'organisation' | 'account', sections: Record<string, unknown>, extra: Record<string, unknown> = {}): Promise<AgencyCampaignTemplate> {
   const body = { scope, name: `T ${randomUUID().slice(0, 6)}`, sections, ...extra };

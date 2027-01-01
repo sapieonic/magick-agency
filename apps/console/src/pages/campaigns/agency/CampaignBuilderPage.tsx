@@ -526,9 +526,25 @@ export default function CampaignBuilderPage() {
     breakReasons, agentScreen, tenantId, accountId,
   ]);
 
+  /**
+   * The roster import's create. A refused name is said on its field, as Save as draft says it, and
+   * only there: no id, so the import stops without an error of its own.
+   */
+  const ensureCampaignForRoster = useCallback(async (): Promise<string | undefined> => {
+    try {
+      return await ensureCampaign();
+    } catch (err: unknown) {
+      const nameRefusal = fieldErrorsFromResponse(err)['name'];
+      if (nameRefusal === undefined) throw err;
+      setNameError(nameRefusal);
+      goTo('basics');
+      return undefined;
+    }
+  }, [ensureCampaign, goTo]);
+
   const rosterIngest = useRosterIngest(tenantId ?? undefined, accountId ?? undefined, {
     source: 'builder',
-    resolveCampaignId: ensureCampaign,
+    resolveCampaignId: ensureCampaignForRoster,
     // A check never creates the draft; once the draft exists (a second file), it is
     // compared with the draft's roster like any other campaign's.
     peekCampaignId: () => campaignId ?? undefined,

@@ -130,7 +130,7 @@ beforeEach(() => {
   campaigns.retryPreview.mockResolvedValue({
     matched: 812, by_last_outcome: { no_answer: 812 }, by_last_disposition: { __none__: 812 },
     excluded: { dnc: 14, invalid: 3 }, parent_contacts_total: 4000,
-    retry_generation: 1, max_seed_rows: RETRY_MAX_SEED_ROWS,
+    retry_generation: 1, max_seed_rows: RETRY_MAX_SEED_ROWS, suggested_name: 'Q3 Winback — Retry 1',
   });
   campaigns.campaignLineage.mockResolvedValue({
     root_campaign_id: 'camp-parent',
@@ -482,6 +482,25 @@ describe('naming, attribution and the trail', () => {
   it('defaults the name to `<parent> — Retry <n>`', async () => {
     await postRetry({ selector: { state: ['pending'] } });
     expect(campaigns.retryFromCampaign.mock.calls[0]![0].name).toBe('Q3 Winback — Retry 1');
+    expect(campaigns.retryFromCampaign.mock.calls[0]![0].nameIsDefault).toBe(true);
+  });
+
+  it('answers 409 campaign_name_taken on the name field when a chosen name is taken', async () => {
+    campaigns.retryFromCampaign.mockRejectedValue(
+      Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'uq_agency_campaigns_name' }),
+    );
+    const res = await postRetry({ selector: { state: ['pending'] }, name: ' Diwali ' });
+    expect(campaigns.retryFromCampaign.mock.calls[0]![0]).toMatchObject({ name: 'Diwali', nameIsDefault: false });
+    const message = 'There is already a campaign called "Diwali" in this account. Choose another name.';
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message } });
+  });
+
+  it('leaves any other unique violation to the error handler', async () => {
+    campaigns.retryFromCampaign.mockRejectedValue(
+      Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'uq_something_else' }),
+    );
+    expect((await postRetry({ selector: { state: ['pending'] }, name: 'Diwali' })).statusCode).toBe(500);
   });
 
   it('numbers the default name by the CHILD\'s generation', async () => {

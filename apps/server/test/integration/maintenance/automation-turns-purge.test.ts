@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closePool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL, closeTestPool, getTestPool, truncateAll } from '../../../../../packages/db/test/helpers/test-db.js';
@@ -37,7 +38,7 @@ describe('the run log\'s purge and the turns (MV163)', () => {
   /** A run finished `days` ago that holds its contact's turn, taken when it was written. */
   async function held(days: number, run: Record<string, unknown>) {
     const scope = { tenant_id: DEFAULTS.tenantId, account_id: DEFAULTS.accountId };
-    const campaign = await insertRow('agency_campaigns', { ...scope, name: 'C', caller_ids: ['+14155550100'] });
+    const campaign = await insertRow('agency_campaigns', { ...scope, name: `C ${randomUUID()}`, caller_ids: ['+14155550100'] });
     const contact = await insertRow('agency_contacts', { ...scope, campaign_id: campaign.id, phone_e164: '+919800000001', state: 'completed' });
     const at = new Date(Date.now() - days * 86_400_000);
     const row = await insertRow('agency_action_runs', {

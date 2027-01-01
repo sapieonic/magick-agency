@@ -35,7 +35,7 @@ import { sendRefusal } from '../helpers/refusal.js';
 // How many ids one `GET /summaries` may name; the staffing `my-*` routes split
 // longer lists into reads of at most this many.
 import { CAMPAIGN_SUMMARIES_MAX_IDS } from '../helpers/core-campaign.js';
-import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, ownedCampaign, replyCarrierRefusal } from './guards.js';
+import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, gate, orNameTaken, ownedCampaign, replyCarrierRefusal } from './guards.js';
 import { contextColumnsRejected, predictiveConditionsRejected, replyPredictiveRefusal } from './guards.js';
 import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
 import {
@@ -373,9 +373,10 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       // creates it (IN8), any other caller's label verbatim, NULL with none.
       created_by: getOriginator(request) ?? null,
     };
-    const created = lockedCallerIds.length === 0
+    const created = await orNameTaken(reply, name, async () => (lockedCallerIds.length === 0
       ? { row: await agencyCampaignRepository.create(input) }
-      : await agencyCampaignRepository.createLocked(input, (client) => servicePinnedRefusalLocked(client, lockedCallerIds));
+      : agencyCampaignRepository.createLocked(input, (client) => servicePinnedRefusalLocked(client, lockedCallerIds))));
+    if (created === null) return reply;
     if ('refused' in created) return replyCarrierRefusal(reply, created.refused);
     const campaign = created.row;
 
@@ -475,6 +476,12 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     if ('status' in body) {
       return replyValidationFailed(reply, { status: 'status is not editable — use /start, /pause, /resume or /stop' });
     }
+    // A rename is stored trimmed, as a create is. A taken name is the write's to refuse (CN1).
+    if ('name' in body) {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name) return replyValidationFailed(reply, { name: 'name is required' });
+      body.name = name;
+    }
     // Checked on the PATCH too, not just create — for the same reason as the
     // apology below: config is the thing an operator edits *after* the campaign
     // exists, so a create-only validator guards the least likely path.
@@ -547,7 +554,9 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
       : null;
     // DN6: never drop a dedicated caller ID. Checked at the write, under the campaign row's
     // lock (`writeCampaignPatch`), so after every other refusal.
-    const written = await writeCampaignPatch(campaign, body, applied, lockedCallerIds, predictiveFlag);
+    const written = await orNameTaken(reply, typeof body.name === 'string' ? body.name : campaign.name,
+      () => writeCampaignPatch(campaign, body, applied, lockedCallerIds, predictiveFlag));
+    if (written === null) return reply;
     if ('carrierRefused' in written) return replyCarrierRefusal(reply, written.carrierRefused);
     if ('predictiveInvalid' in written) return replyValidationFailed(reply, written.predictiveInvalid);
     if ('predictiveRefused' in written) return replyPredictiveRefusal(reply, written.predictiveRefused);

@@ -439,12 +439,15 @@ export type AgencyCampaignArchiveErrorCode =
   /** Archive of a campaign already archived. */
   | 'campaign_archived'
   /** Restore (`/unarchive`) of a campaign that is not archived. */
-  | 'campaign_not_archived';
+  | 'campaign_not_archived'
+  /** Restore of a campaign whose name another campaign of the account took since ({@link AGENCY_CAMPAIGN_NAME_TAKEN_CODE}). */
+  | 'campaign_name_taken';
 
 export const AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES = [
   'campaign_not_archivable',
   'campaign_archived',
   'campaign_not_archived',
+  'campaign_name_taken',
 ] as const satisfies readonly AgencyCampaignArchiveErrorCode[];
 
 const _allArchiveCodesListed: AllListed<
@@ -452,6 +455,14 @@ const _allArchiveCodesListed: AllListed<
   typeof AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES
 > = true;
 void _allArchiveCodesListed;
+
+/**
+ * 409. Another campaign of the account, finished ones included and archived ones not, has this name,
+ * ignoring case and repeated or surrounding spaces (docs/decisions.md CN1). Answered by every route
+ * that gives a campaign a name: the create, the PATCH and the retry create, with the sentence for the
+ * name field in `details.name`, and by a restore from the archive, which takes the name again.
+ */
+export const AGENCY_CAMPAIGN_NAME_TAKEN_CODE = 'campaign_name_taken' satisfies AgencyCampaignArchiveErrorCode;
 
 // ─── 4. Soft-phone refusals ─────────────────────────────────────────────────
 //

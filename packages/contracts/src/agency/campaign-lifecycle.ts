@@ -229,6 +229,11 @@ export interface AgencyRetryPreview {
   retry_generation: number;
   /** `RETRY_MAX_SEED_ROWS`, echoed so the console does not hardcode it. */
   max_seed_rows: number;
+  /**
+   * The name the retry gets when the create names none: `<parent> — Retry <n>`, numbered further
+   * when a campaign of the account has that name already (docs/decisions.md CN5).
+   */
+  suggested_name: string;
 }
 
 /**

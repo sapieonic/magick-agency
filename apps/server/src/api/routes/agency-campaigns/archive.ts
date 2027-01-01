@@ -16,6 +16,7 @@ import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.re
 import { campaignOf, ownedCampaign } from './guards.js';
 import { ACTOR_NAME_MAX } from './lifecycle.js';
 import { isUuid } from '../../../utils/uuid.js';
+import { isCampaignNameTaken } from '../../../agency/campaign-name.js';
 
 /**
  * Who archived it, from the optional body the public route builds from the session
@@ -98,7 +99,17 @@ export async function registerCampaignArchiveRoutes(app: FastifyInstance): Promi
       reply, { code: 'campaign_not_archived', message: 'This campaign is not archived.' }, campaign,
     );
     if (!campaign.archived_at) return notArchived();
-    const updated = await agencyCampaignRepository.unarchive(campaign.id);
+    let updated: AgencyCampaignRecord | null;
+    try {
+      updated = await agencyCampaignRepository.unarchive(campaign.id);
+    } catch (err) {
+      // CN3: its name was free while it was archived, and another campaign has it now.
+      if (!isCampaignNameTaken(err)) throw err;
+      return replyArchiveConflict(reply, {
+        code: 'campaign_name_taken',
+        message: `Another campaign in this account now has the name "${campaign.name}". Rename one of them, then restore this one.`,
+      }, campaign);
+    }
     if (!updated) return notArchived();
     return reply.send(formatAgencyCampaignResponse(updated));
   });

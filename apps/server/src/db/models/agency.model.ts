@@ -276,6 +276,11 @@ export interface AgencyCampaignRecord {
   /** Their display name when they archived it (a snapshot), or NULL. Served folded into `archived_by`. */
   archived_by_name: string | null;
   /**
+   * Whether it already shared its name with another campaign of the account when names became unique
+   * (0128, CN4). Read and cleared by the database alone; never on the wire.
+   */
+  name_shared_before_rule?: boolean;
+  /**
    * Campaign templates (0067, CT9): the template it was made from, as it was then, and where each
    * section came from (`AgencyCampaignTemplateSource`). NULL on a campaign made without the
    * feature and on a retry campaign, which copies its parent's settings, never a template (CT7):

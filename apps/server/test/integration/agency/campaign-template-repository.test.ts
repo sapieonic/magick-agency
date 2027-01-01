@@ -368,7 +368,7 @@ describe('the campaign side', () => {
     expect(c.template_source).toEqual(source);
     expect(c.break_reasons).toEqual([{ code: 'tea', label: 'Tea' }]);
     expect(formatAgencyCampaignResponse(c).template_source).toEqual(source);
-    expect((await agencyCampaignRepository.create(minimal)).template_source).toBeNull();
+    expect((await agencyCampaignRepository.create({ ...minimal, name: 'D' })).template_source).toBeNull();
   });
 
   it('the contract\'s column defaults are agency_campaigns\' DEFAULTs, and a create that omits a setting stores the same', async () => {

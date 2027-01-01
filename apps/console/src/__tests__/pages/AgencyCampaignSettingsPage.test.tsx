@@ -962,6 +962,27 @@ describe('campaign settings — the refusals reach the operator legibly', () => 
     expect(await screen.findByText(/no longer available on this account/i)).toBeTruthy();
   });
 
+  it('says a taken name under the name, keeps every other edit, and retires it once the name changes', async () => {
+    const message = 'There is already a campaign called "Diwali" in this account. Choose another name.';
+    mocks.updateAgencyCampaign.mockRejectedValueOnce(
+      apiError(409, { error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message } }),
+    );
+    renderPage();
+    const field = (await screen.findByLabelText(/campaign name/i)) as HTMLInputElement;
+    fireEvent.change(screen.getByLabelText(/call summary/i), { target: { value: 'prof-2' } });
+    fireEvent.change(field, { target: { value: 'Diwali' } });
+    saveSettings();
+
+    const said = await screen.findByText(message);
+    expect(field.getAttribute('aria-describedby')).toContain(said.id);
+    expect(field.value).toBe('Diwali');
+    expect((screen.getByLabelText(/call summary/i) as HTMLSelectElement).value).toBe('prof-2');
+
+    fireEvent.change(field, { target: { value: 'Diwali 2' } });
+    expect(screen.queryByText(message)).toBeNull();
+    expect((screen.getByLabelText(/call summary/i) as HTMLSelectElement).value).toBe('prof-2');
+  });
+
   it('lands the 400 on the field that caused it, not in a banner', async () => {
     mocks.updateAgencyCampaign.mockRejectedValue(
       apiError(400, {

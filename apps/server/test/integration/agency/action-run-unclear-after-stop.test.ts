@@ -51,7 +51,7 @@ let phones = 0;
 async function world(): Promise<{ campaignId: string; runId: string }> {
   phones += 1;
   const campaign = await insertAgencyCampaign({
-    status: 'running', name: 'Diwali dues',
+    status: 'running', name: `Diwali dues ${phones}`,
     disposition_catalog: JSON.stringify([{ code: 'will_pay', label: 'Will pay' }]), automation_rules: JSON.stringify([RULE]),
   });
   const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198100${String(phones).padStart(5, '0')}`, context: JSON.stringify({ name: 'Ravi' }) });

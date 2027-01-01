@@ -109,6 +109,9 @@ Archived campaigns (2026-11-21, AR1–AR7, defaults pending Manas): a draft or s
 be archived off the Campaigns page onto its own Archived campaigns screen and restored; archiving
 is a flag beside the status, so nothing that reads the status changes ([`status.md`](status.md)).
 
+Campaign names (2026-12-31, CN1–CN6, defaults pending Manas): no two campaigns of an account share a
+name; finished campaigns count, archived ones do not ([`decisions.md`](decisions.md)).
+
 Tenant access, phase 1 (2026-12-13, rulings TA1–TA51): a super admin can put an organisation's
 account on hold from the super-admin console. Its people can still sign in, read and finish what
 is in progress, but every other write is refused (423, by a fixed allow-list), no call starts,

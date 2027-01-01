@@ -243,6 +243,32 @@ describe('the check that starts by itself, and Add N customers (CS8, IM2)', () =
     expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1);
   });
 
+  it('a taken name, found when the customers are added, is said under the name; the checked file is kept and then added', async () => {
+    const message = 'There is already a campaign called "Collections" in this account. Choose another name.';
+    serveJobs(check(), imported());
+    mocks.createAgencyCampaign.mockRejectedValueOnce(Object.assign(new Error(message), {
+      statusCode: 409, details: { error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message } },
+    }));
+    await renderPage();
+    fillBasics();
+    goToStep('Customers');
+    dropCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 3 customers' }, { timeout: 4000 }));
+
+    await waitFor(() => expect(currentStep()).toBe('basics'));
+    const field = screen.getByLabelText(/Campaign name/) as HTMLInputElement;
+    expect(field.value).toBe('Collections');
+    expect(field.getAttribute('aria-describedby')).toContain(screen.getByText(message).id);
+    expect(mocks.importCheckedFile).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: 'Collections 2' } });
+    expect(screen.queryByText(message)).toBeNull();
+    goToStep('Customers');
+    await addChecked();
+    await waitFor(() => expect(mocks.importCheckedFile).toHaveBeenCalledTimes(1));
+    expect(mocks.createAgencyCampaign.mock.calls.map(([body]) => body.name)).toEqual(['Collections', 'Collections 2']);
+  });
+
   it('an import that failed after its check expired: no retry, and Change columns sets it aside for a new check', async () => {
     serveJobs(
       check({ check_expires_at: '2026-01-01T00:00:00.000Z' }),

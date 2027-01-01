@@ -69,7 +69,7 @@ const ROSTER_NAME = 'Insights plan roster';
 async function insertVacuumedRoster(): Promise<string> {
   const { rows } = await pool().query<{ id: string }>(
     `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids)
-     SELECT $1, $2, $3, ARRAY['+14155550100'] FROM generate_series(1, $4::int) RETURNING id`,
+     SELECT $1, $2, $3 || ' ' || n, ARRAY['+14155550100'] FROM generate_series(1, $4::int) n RETURNING id`,
     [TENANT, ACCOUNT, ROSTER_NAME, ROSTER_CAMPAIGNS]);
   const campaigns = rows.map((r) => r.id);
   await pool().query(
@@ -86,8 +86,8 @@ async function insertVacuumedRoster(): Promise<string> {
 /** The roster's rows gone, and their pages given back (a later file sizes the table by its pages). */
 async function removeVacuumedRoster(): Promise<void> {
   await pool().query(
-    `DELETE FROM agency_contacts WHERE campaign_id IN (SELECT id FROM agency_campaigns WHERE name = $1)`, [ROSTER_NAME]);
-  await pool().query('DELETE FROM agency_campaigns WHERE name = $1', [ROSTER_NAME]);
+    `DELETE FROM agency_contacts WHERE campaign_id IN (SELECT id FROM agency_campaigns WHERE name LIKE $1 || ' %')`, [ROSTER_NAME]);
+  await pool().query(`DELETE FROM agency_campaigns WHERE name LIKE $1 || ' %'`, [ROSTER_NAME]);
   await pool().query('VACUUM agency_contacts');
 }
 

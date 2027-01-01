@@ -48,11 +48,15 @@ export async function insertMembership(userId: string, tenantId: string, o: Over
   return insertRow('memberships', { user_id: userId, tenant_id: tenantId, ...o });
 }
 
+/** Campaign names are unique within an account (0128), so each fixture gets its own. */
+let campaigns = 0;
+
 export async function insertCampaign(o: Overrides = {}): Promise<Row> {
+  campaigns += 1;
   return insertRow('agency_campaigns', {
     tenant_id: TENANT,
     account_id: ACCOUNT,
-    name: 'Campaign',
+    name: `Campaign ${campaigns}`,
     caller_ids: ['+14155550100'],
     ...o,
   });

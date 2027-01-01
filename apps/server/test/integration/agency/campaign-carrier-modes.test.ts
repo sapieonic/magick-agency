@@ -79,7 +79,7 @@ async function pinByHand(credentialId: string, phone: string): Promise<void> {
 }
 
 const create = (payload: Record<string, unknown>) =>
-  app.inject({ method: 'POST', url: '/api/v1/agency-campaigns', headers: HEADERS, payload: { name: 'C', ...payload } });
+  app.inject({ method: 'POST', url: '/api/v1/agency-campaigns', headers: HEADERS, payload: { name: `C ${randomUUID()}`, ...payload } });
 const patch = (id: string, payload: Record<string, unknown>) =>
   app.inject({ method: 'PATCH', url: `/api/v1/agency-campaigns/${id}`, headers: HEADERS, payload });
 
