@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { roleAllowsPhoneOnly } from '@magick-agency/contracts/rbac';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { ErrorAlert } from '@magick-agency/web-ui/components/ErrorAlert';
@@ -23,7 +24,7 @@ import {
   type AccessDraft,
 } from './accountAccess';
 import { getRoleLabel } from './teamRoles';
-import { memberName } from './MemberActionsMenu';
+import { isPhoneOnly, memberName } from './MemberActionsMenu';
 import styles from './TeamPage.module.css';
 
 /**
@@ -53,7 +54,8 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
   const acting = accessActingSeat(memberships, tenantId, currentAccountId);
   const orgWide = acting.orgWide;
   const headerAccount = orgWide ? null : currentAccountId;
-  const roles = assignableAccessRoles(acting.role ?? currentRole);
+  const phoneOnly = isPhoneOnly(member);
+  const roles = assignableAccessRoles(acting.role ?? currentRole).filter((r) => !phoneOnly || roleAllowsPhoneOnly(r));
   const fallbackRole: AccessRole = roles.includes('viewer') ? 'viewer' : roles[roles.length - 1] ?? 'agent';
   const name = memberName(member);
 
@@ -190,6 +192,7 @@ export function MemberAccessModal({ member, currentRole, onClose, onSaved }: Mem
               />
             )
         )}
+        {phoneOnly && <p className={styles.accessNote}>{ACCESS_REFUSAL_WORDS.email_required}</p>}
         {access.other_accounts > 0 && (
           <p className={styles.accessNote} data-testid="access-other-accounts">
             {name} also works in {access.other_accounts === 1 ? 'another account' : `${access.other_accounts} other accounts`}.

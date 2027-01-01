@@ -9,6 +9,7 @@ import 'package:meta/meta.dart';
 
 import 'enums.dart';
 import 'equality.dart';
+import 'errors.dart';
 import 'json.dart';
 
 // ─── Identity and tenancy ───────────────────────────────────────────────────
@@ -19,7 +20,8 @@ final class User {
   User({
     required this.id,
     required this.firebaseUid,
-    required this.email,
+    this.email,
+    this.phoneE164,
     this.displayName,
     this.avatarUrl,
     required this.status,
@@ -33,7 +35,8 @@ final class User {
     return User(
       id: j.str('id'),
       firebaseUid: j.str('firebase_uid'),
-      email: j.str('email'),
+      email: j.strOrNull('email'),
+      phoneE164: j.strOrNull('phone_e164'),
       displayName: j.strOrNull('display_name'),
       avatarUrl: j.strOrNull('avatar_url'),
       status: UserStatus.fromWire(status),
@@ -45,7 +48,13 @@ final class User {
 
   final String id;
   final String firebaseUid;
-  final String email;
+
+  /// Null for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2).
+  final String? email;
+
+  /// The mobile number they sign in with, E.164; null for a person who signs in with an email
+  /// address, and from a server older than the field.
+  final String? phoneE164;
   final String? displayName;
   final String? avatarUrl;
   final UserStatus status;
@@ -59,6 +68,7 @@ final class User {
       other.id == id &&
       other.firebaseUid == firebaseUid &&
       other.email == email &&
+      other.phoneE164 == phoneE164 &&
       other.displayName == displayName &&
       other.avatarUrl == avatarUrl &&
       other.statusRaw == statusRaw &&
@@ -66,7 +76,8 @@ final class User {
       other.updatedAt == updatedAt;
 
   @override
-  int get hashCode => Object.hash(id, firebaseUid, email, displayName, avatarUrl, statusRaw, createdAt, updatedAt);
+  int get hashCode =>
+      Object.hash(id, firebaseUid, email, phoneE164, displayName, avatarUrl, statusRaw, createdAt, updatedAt);
 }
 
 /// Contract: `Tenant` (`api/platform/auth.ts`).
@@ -348,6 +359,7 @@ class MeResponse {
     required List<Membership> memberships,
     required Map<String, AccountSettings> settings,
     Map<String, TenantAccessView> access = const {},
+    this.accessPaused = false,
   }) : tenants = List.unmodifiable(tenants),
        memberships = List.unmodifiable(memberships),
        settings = Map.unmodifiable(settings),
@@ -359,6 +371,7 @@ class MeResponse {
     memberships: j.list('memberships', Membership.fromJson),
     settings: _settingsMap(j),
     access: _accessMap(j),
+    accessPaused: j.boolOrNull('access_paused') ?? false,
   );
 
   final User user;
@@ -373,6 +386,10 @@ class MeResponse {
   /// is active, or from a server that predates tenant access.
   final Map<String, TenantAccessView> access;
 
+  /// No active seat, and at least one paused because the person's mobile number was not used to
+  /// sign in for a long time (docs/mobile-number-sign-in.md MN12). False when absent.
+  final bool accessPaused;
+
   @override
   bool operator ==(Object other) =>
       other is MeResponse &&
@@ -381,10 +398,12 @@ class MeResponse {
       listEquals(other.tenants, tenants) &&
       listEquals(other.memberships, memberships) &&
       mapEquals(other.settings, settings) &&
-      mapEquals(other.access, access);
+      mapEquals(other.access, access) &&
+      other.accessPaused == accessPaused;
 
   @override
-  int get hashCode => Object.hash(user, listHash(tenants), listHash(memberships), mapHash(settings), mapHash(access));
+  int get hashCode =>
+      Object.hash(user, listHash(tenants), listHash(memberships), mapHash(settings), mapHash(access), accessPaused);
 }
 
 /// `POST /auth/session` and `POST /invites/:token/claim` (the same body).
@@ -397,6 +416,7 @@ final class SessionResponse extends MeResponse {
     required super.memberships,
     required super.settings,
     super.access,
+    super.accessPaused,
     this.isNew = false,
   });
 
@@ -408,6 +428,7 @@ final class SessionResponse extends MeResponse {
       memberships: me.memberships,
       settings: me.settings,
       access: me.access,
+      accessPaused: me.accessPaused,
       isNew: j.boolean('is_new'),
     );
   }
@@ -425,18 +446,102 @@ final class SessionResponse extends MeResponse {
 /// `POST /auth/session` request. Contract: `SessionRequest`.
 @immutable
 final class SessionRequest {
-  const SessionRequest({required this.idToken});
+  const SessionRequest({required this.idToken, this.acceptInvitations = false});
 
   /// A Firebase ID token.
   final String idToken;
 
-  Map<String, Object?> toJson() => <String, Object?>{'id_token': idToken};
+  /// The person accepted the invitations an `invite_pending` refusal named
+  /// (docs/mobile-number-sign-in.md MN6). Sent only when true.
+  final bool acceptInvitations;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id_token': idToken,
+    if (acceptInvitations) 'accept_invitations': true,
+  };
 
   @override
-  bool operator ==(Object other) => other is SessionRequest && other.idToken == idToken;
+  bool operator ==(Object other) =>
+      other is SessionRequest && other.idToken == idToken && other.acceptInvitations == acceptInvitations;
 
   @override
-  int get hashCode => idToken.hashCode;
+  int get hashCode => Object.hash(idToken, acceptInvitations);
+}
+
+/// The 403 body of `POST /auth/session`.
+///
+/// Contract: `SessionRefusal` (`api/platform/auth.ts`).
+@immutable
+final class SessionRefusal {
+  SessionRefusal({
+    required this.code,
+    String? codeRaw,
+    required this.message,
+    List<PendingPhoneInvitation> invitations = const [],
+  }) : codeRaw = codeRaw ?? code.wire,
+       invitations = List.unmodifiable(invitations);
+
+  factory SessionRefusal.fromJson(Map<String, Object?> j) {
+    final code = j.str('code');
+    return SessionRefusal(
+      code: SessionRefusalCode.fromWire(code),
+      codeRaw: code,
+      message: j.strOrNull('message') ?? '',
+      invitations: j.listOrNull('invitations', PendingPhoneInvitation.fromJson) ?? const [],
+    );
+  }
+
+  final SessionRefusalCode code;
+  final String codeRaw;
+  final String message;
+
+  /// On `invite_pending` only: the open invitations to the proved number, newest first.
+  final List<PendingPhoneInvitation> invitations;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionRefusal &&
+      other.codeRaw == codeRaw &&
+      other.message == message &&
+      listEquals(other.invitations, invitations);
+
+  @override
+  int get hashCode => Object.hash(codeRaw, message, listHash(invitations));
+}
+
+/// One open invitation to the mobile number a sign-in just proved (docs/mobile-number-sign-in.md MN6).
+///
+/// Contract: `PendingPhoneInvitation` (`api/platform/auth.ts`).
+@immutable
+final class PendingPhoneInvitation {
+  PendingPhoneInvitation({this.tenantName, this.inviterName, required this.role, String? roleRaw})
+    : roleRaw = roleRaw ?? role.wire;
+
+  factory PendingPhoneInvitation.fromJson(Map<String, Object?> j) {
+    final role = j.str('role');
+    return PendingPhoneInvitation(
+      tenantName: j.strOrNull('tenant_name'),
+      inviterName: j.strOrNull('inviter_name'),
+      role: Role.fromWire(role),
+      roleRaw: role,
+    );
+  }
+
+  /// Null when it cannot be named: drop the clause, never show a blank.
+  final String? tenantName;
+  final String? inviterName;
+  final Role role;
+  final String roleRaw;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PendingPhoneInvitation &&
+      other.tenantName == tenantName &&
+      other.inviterName == inviterName &&
+      other.roleRaw == roleRaw;
+
+  @override
+  int get hashCode => Object.hash(tenantName, inviterName, roleRaw);
 }
 
 /// An account as the account switcher knows it: the three fields an agent
@@ -487,7 +592,8 @@ final class MyAccountsResponse {
 @immutable
 final class AgencyInvite {
   AgencyInvite({
-    required this.email,
+    this.email,
+    this.phoneLast4,
     required this.role,
     String? roleRaw,
     this.tenantName,
@@ -500,7 +606,8 @@ final class AgencyInvite {
   factory AgencyInvite.fromJson(Map<String, Object?> j) {
     final role = j.str('role');
     return AgencyInvite(
-      email: j.str('email'),
+      email: j.strOrNull('email'),
+      phoneLast4: j.strOrNull('phone_last4'),
       role: Role.fromWire(role),
       roleRaw: role,
       tenantName: j.strOrNull('tenant_name'),
@@ -513,8 +620,12 @@ final class AgencyInvite {
     );
   }
 
-  /// The invited address; shown read-only.
-  final String email;
+  /// The invited address; shown read-only. Null on an invitation to a mobile number.
+  final String? email;
+
+  /// The last four digits of the invited mobile number, on an invitation to one; else null
+  /// (docs/mobile-number-sign-in.md MN5). Exactly one of this and [email] is set.
+  final String? phoneLast4;
   final Role role;
   final String roleRaw;
 
@@ -531,6 +642,7 @@ final class AgencyInvite {
   bool operator ==(Object other) =>
       other is AgencyInvite &&
       other.email == email &&
+      other.phoneLast4 == phoneLast4 &&
       other.roleRaw == roleRaw &&
       other.tenantName == tenantName &&
       other.inviterName == inviterName &&
@@ -540,7 +652,7 @@ final class AgencyInvite {
 
   @override
   int get hashCode =>
-      Object.hash(email, roleRaw, tenantName, inviterName, productName, expiresAt, requiresMatchingAddress);
+      Object.hash(email, phoneLast4, roleRaw, tenantName, inviterName, productName, expiresAt, requiresMatchingAddress);
 }
 
 /// The answer to `GET /invites/:token` (200, or 404 `{status:'not_found'}`).
@@ -601,15 +713,22 @@ final class ClaimInviteRequest {
   int get hashCode => idToken.hashCode;
 }
 
-/// A 404/409 from the claim: `{error, message, status, email?}`.
+/// A 404/409 from the claim: `{error, message, status, email?, phone_last4?}`.
 ///
 /// Contract: `InviteUnavailableStatus` / `InviteClaimRefusalStatus` on the
-/// body the claim route sends. `identity_in_use` and `address_required` leave
-/// the invitation usable: keep the page (and its sign-out) up.
+/// body the claim route sends. `identity_in_use`, `address_required` and
+/// `phone_required` leave the invitation usable: keep the page (and its
+/// sign-out) up.
 @immutable
 final class InviteClaimRefusal {
-  InviteClaimRefusal({required this.error, required this.message, required this.status, String? statusRaw, this.email})
-    : statusRaw = statusRaw ?? status.wire;
+  InviteClaimRefusal({
+    required this.error,
+    required this.message,
+    required this.status,
+    String? statusRaw,
+    this.email,
+    this.phoneLast4,
+  }) : statusRaw = statusRaw ?? status.wire;
 
   factory InviteClaimRefusal.fromJson(Map<String, Object?> j) {
     final status = j.str('status');
@@ -619,6 +738,7 @@ final class InviteClaimRefusal {
       status: InviteStatus.fromWire(status),
       statusRaw: status,
       email: j.strOrNull('email'),
+      phoneLast4: j.strOrNull('phone_last4'),
     );
   }
 
@@ -630,7 +750,13 @@ final class InviteClaimRefusal {
   /// The invited address, on `address_required`.
   final String? email;
 
-  bool get invitationStillUsable => status == InviteStatus.identityInUse || status == InviteStatus.addressRequired;
+  /// The invited mobile number's last four digits, on `phone_required`.
+  final String? phoneLast4;
+
+  bool get invitationStillUsable =>
+      status == InviteStatus.identityInUse ||
+      status == InviteStatus.addressRequired ||
+      status == InviteStatus.phoneRequired;
 
   @override
   bool operator ==(Object other) =>
@@ -638,10 +764,11 @@ final class InviteClaimRefusal {
       other.error == error &&
       other.message == message &&
       other.statusRaw == statusRaw &&
-      other.email == email;
+      other.email == email &&
+      other.phoneLast4 == phoneLast4;
 
   @override
-  int get hashCode => Object.hash(error, message, statusRaw, email);
+  int get hashCode => Object.hash(error, message, statusRaw, email, phoneLast4);
 }
 
 // ─── Feature flags ──────────────────────────────────────────────────────────
@@ -845,24 +972,64 @@ final class NotificationPreferenceUpdate {
 
 // ─── Client config ─────────────────────────────────────────────────────────
 
-/// `GET /client-config`: the app's update gate,
-/// `{ mobile: { min_supported, latest, store_urls?: {ios?, android?} } }`.
+/// `GET /client-config`: the app's update gate and whether a mobile number can sign in,
+/// `{ mobile: { min_supported, latest, store_urls?: {ios?, android?} }, phone_sign_in?: { enabled, calling_codes } }`.
 ///
 /// Contract: `ClientConfigResponse` (`api/platform/client-config.ts`).
 @immutable
 final class ClientConfig {
-  const ClientConfig({required this.mobile});
+  const ClientConfig({required this.mobile, this.phoneSignIn = PhoneSignInConfig.off});
 
-  factory ClientConfig.fromJson(Map<String, Object?> j) =>
-      ClientConfig(mobile: MobileClientConfig.fromJson(j.obj('mobile')));
+  factory ClientConfig.fromJson(Map<String, Object?> j) {
+    final phone = j.objOrNull('phone_sign_in');
+    return ClientConfig(
+      mobile: MobileClientConfig.fromJson(j.obj('mobile')),
+      phoneSignIn: phone == null ? PhoneSignInConfig.off : PhoneSignInConfig.fromJson(phone),
+    );
+  }
 
   final MobileClientConfig mobile;
 
-  @override
-  bool operator ==(Object other) => other is ClientConfig && other.mobile == mobile;
+  /// [PhoneSignInConfig.off] from a server older than mobile number sign-in.
+  final PhoneSignInConfig phoneSignIn;
 
   @override
-  int get hashCode => mobile.hashCode;
+  bool operator ==(Object other) => other is ClientConfig && other.mobile == mobile && other.phoneSignIn == phoneSignIn;
+
+  @override
+  int get hashCode => Object.hash(mobile, phoneSignIn);
+}
+
+/// Mobile number sign-in (docs/mobile-number-sign-in.md MN9).
+///
+/// Contract: `PhoneSignInConfig` (`api/platform/client-config.ts`).
+@immutable
+final class PhoneSignInConfig {
+  PhoneSignInConfig({required this.enabled, required List<String> callingCodes})
+    : callingCodes = List.unmodifiable(callingCodes);
+
+  const PhoneSignInConfig._off() : enabled = false, callingCodes = const [];
+
+  factory PhoneSignInConfig.fromJson(Map<String, Object?> j) =>
+      PhoneSignInConfig(enabled: j.boolean('enabled'), callingCodes: j.strings('calling_codes'));
+
+  static const off = PhoneSignInConfig._off();
+
+  final bool enabled;
+
+  /// The calling codes (digits, no `+`) a code may be sent to, in the picker's order; the first is
+  /// the default.
+  final List<String> callingCodes;
+
+  /// Whether to offer it: switched on, and at least one country to send a code to.
+  bool get offered => enabled && callingCodes.isNotEmpty;
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhoneSignInConfig && other.enabled == enabled && listEquals(other.callingCodes, callingCodes);
+
+  @override
+  int get hashCode => Object.hash(enabled, listHash(callingCodes));
 }
 
 @immutable

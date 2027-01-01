@@ -1,3 +1,4 @@
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import type { Role } from '../types/auth';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
@@ -47,7 +48,7 @@ function useRoleOrNone(): Role | undefined {
 function useUserOrNone(): { id: string; name: string | null } | null {
   try {
     const user = useAuth().user;
-    return user ? { id: user.id, name: user.display_name || user.email || null } : null;
+    return user ? { id: user.id, name: personLabel(user) } : null;
   } catch {
     return null;
   }

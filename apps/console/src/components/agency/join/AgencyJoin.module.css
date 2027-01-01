@@ -384,6 +384,14 @@
   width: 100%;
 }
 
+.wrongNumber {
+  margin-bottom: 16px;
+}
+
+.wrongNumber .mismatchBody {
+  margin: 0;
+}
+
 /* ── Errors, expiry, outcomes ─────────────────── */
 
 .errorText {

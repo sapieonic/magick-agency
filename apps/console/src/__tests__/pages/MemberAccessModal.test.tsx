@@ -57,7 +57,7 @@ function access(overrides: Partial<MemberAccessResponse> = {}): MemberAccessResp
   };
 }
 
-function setup({ role = 'tenant_admin' as Role, orgWide = true, res = access() } = {}) {
+function setup({ role = 'tenant_admin' as Role, orgWide = true, res = access(), member = ravi } = {}) {
   mocks.useAuth.mockReturnValue({
     memberships: [{ tenant_id: TENANT, account_id: orgWide ? null : 'north', status: 'active', role }],
   });
@@ -66,7 +66,7 @@ function setup({ role = 'tenant_admin' as Role, orgWide = true, res = access() }
   mocks.getMemberAccess.mockResolvedValue(res);
   const onSaved = vi.fn();
   const onClose = vi.fn();
-  render(<MemberAccessModal member={ravi} currentRole={role} onClose={onClose} onSaved={onSaved} />);
+  render(<MemberAccessModal member={member} currentRole={role} onClose={onClose} onSaved={onSaved} />);
   return { onSaved, onClose };
 }
 
@@ -261,5 +261,28 @@ describe('accessActingSeat — the seat the access routes are judged on', () => 
 
   it('an organisation-wide supervisor seat beside an admin seat in the account is judged as itself', () => {
     expect(accessActingSeat([seat(null, 'account_admin'), seat('north', 'tenant_admin')], TENANT, 'north')).toEqual({ orgWide: true, role: 'account_admin' });
+  });
+});
+
+describe('MemberAccessModal: somebody who signs in with a mobile number (MN3)', () => {
+  const sunita = {
+    ...ravi, user: { id: 'ravi', email: null, phone_e164: '+919876544821', display_name: 'Sunita Rao', avatar_url: null },
+  } as unknown as TenantMember;
+  const agentSeat = access({ accounts: [{ account_id: 'north', account_name: 'Collections North', role: 'agent' }] });
+
+  it('offers Agent alone in every account, and says why', async () => {
+    setup({ res: agentSeat, member: sunita });
+    fireEvent.click(await screen.findByLabelText('Collections South'));
+    const role = screen.getByLabelText('Role in Collections South') as HTMLSelectElement;
+    expect([...role.options].map((o) => o.value)).toEqual(['agent']);
+    expect(screen.getByText(/so they can only be an agent/)).toBeTruthy();
+  });
+
+  it('puts email_required in words', async () => {
+    mocks.updateMemberAccess.mockRejectedValue(new ApiError(409, { code: 'email_required', message: 'x' }));
+    setup();
+    fireEvent.click(await screen.findByLabelText('Collections South'));
+    fireEvent.click(screen.getByTestId('access-save'));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/so they can only be an agent/);
   });
 });

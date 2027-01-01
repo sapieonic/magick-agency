@@ -390,6 +390,7 @@ describe('MembershipRepository', () => {
       const client = fakeClient([
         { rows: [{ id: 'm-1' }, { id: 'm-2' }] },  // owners, FOR UPDATE
         { rows: [owner] },                          // target, FOR UPDATE
+        { rows: [{ has_email: true }] },            // may the person hold this role (MN3)
         { rows: [{ ...owner, role: 'tenant_admin' }] }, // the UPDATE
       ]);
       mocks.pool.connect.mockResolvedValue(client);
@@ -407,8 +408,9 @@ describe('MembershipRepository', () => {
       // 2nd: the target, locked and tenant-scoped.
       expect(sql[2]).toContain('WHERE id = $1 AND tenant_id = $2');
       expect(sql[2]).toContain('FOR UPDATE');
-      // 3rd: the write, inside the same transaction.
-      expect(sql[3]).toContain('UPDATE memberships SET role');
+      // 3rd: the person's address, under those locks. 4th: the write, in the same transaction.
+      expect(sql[3]).toContain('email IS NOT NULL');
+      expect(sql[4]).toContain('UPDATE memberships SET role');
       expect(client.calls.at(-1)).toBe('COMMIT');
       expect(client.release).toHaveBeenCalledTimes(1);
     });

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:agency_wire/agency_wire.dart' show FeatureFlags;
+import 'package:agency_wire/agency_wire.dart' show FeatureFlags, personLabel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 
@@ -88,6 +88,8 @@ final stationAgentNameProvider = Provider<String?>((ref) {
   final gate = ref.watch(appGateProvider);
   if (gate is! GateReady) return null;
   final name = gate.displayName.trim();
+  // "Namaste, Mobile" greets nobody (docs/mobile-number-sign-in.md MN7).
+  if (gate.phone != null && name == personLabel(phoneE164: gate.phone)) return null;
   return name.isEmpty ? null : name;
 });
 

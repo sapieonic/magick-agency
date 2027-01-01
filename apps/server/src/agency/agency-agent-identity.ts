@@ -2,6 +2,7 @@ import { userRepository } from '@magick-agency/db/repositories/user.repository';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { ROLE_HIERARCHY, type MembershipRole } from '@magick-agency/contracts/rbac';
 import type { AgencyCampaignAgentRecord } from '@magick-agency/db/repositories/agency-campaign-agent.repository';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { createChildLogger } from '@magick-agency/observability';
 import { pageRows } from './agency-spine.js';
 
@@ -34,9 +35,11 @@ export interface AgencyAssignedAgent {
    * Display name, or `null`. Distinct from `email` rather than folded into it
    * (which is what `userRepository.findDisplayNamesInTenant` does for the stats
    * poll): a supervisor choosing between two people called "Sam" disambiguates by
-   * address, so the two facts have to arrive separately.
+   * address, so the two facts have to arrive separately. `Mobile ending 4821` for
+   * somebody with neither (docs/mobile-number-sign-in.md MN7).
    */
   name: string | null;
+  /** Null as well for a person who signs in with a mobile number (MN2). */
   email: string | null;
   /** Their role in this tenant; see {@link foldHighestRole} for "which" role. */
   role: MembershipRole | null;
@@ -65,19 +68,20 @@ function isMembershipRole(value: string): value is MembershipRole {
  * against it is how an unknown role would silently win.
  */
 export function foldHighestRole(
-  rows: ReadonlyArray<{ id: string; display_name: string | null; email: string; role: string }>,
-): Map<string, { name: string | null; email: string; role: MembershipRole | null }> {
-  const folded = new Map<string, { name: string | null; email: string; role: MembershipRole | null }>();
+  rows: ReadonlyArray<{ id: string; display_name: string | null; email: string | null; phone_e164?: string | null; role: string }>,
+): Map<string, { name: string | null; email: string | null; role: MembershipRole | null }> {
+  const folded = new Map<string, { name: string | null; email: string | null; role: MembershipRole | null }>();
 
   for (const row of rows) {
     // An empty/whitespace display name is not a name. Normalised to null here so
-    // every consumer does not have to re-decide what `'   '` means.
-    const name = row.display_name?.trim();
+    // every consumer does not have to re-decide what `'   '` means. With no email
+    // address either, the row would name nobody: the number's ending does (MN7).
+    const name = row.display_name?.trim() || (row.email ? null : personLabel(row));
     const role = isMembershipRole(row.role) ? row.role : null;
 
     const current = folded.get(row.id);
     if (!current) {
-      folded.set(row.id, { name: name && name.length > 0 ? name : null, email: row.email, role });
+      folded.set(row.id, { name, email: row.email, role });
       continue;
     }
     if (role === null) continue;
@@ -107,7 +111,7 @@ export async function enrichAssignedAgents(
 ): Promise<AgencyAssignedAgent[]> {
   let identities = new Map<
     string,
-    { name: string | null; email: string; role: MembershipRole | null }
+    { name: string | null; email: string | null; role: MembershipRole | null }
   >();
 
   if (assignments.length > 0) {

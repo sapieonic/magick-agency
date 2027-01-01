@@ -29,6 +29,8 @@ import { DEFAULT_BRAND_ACCENT } from '../../notifications/templates/invite-email
  *    `firebase` is; the platform plugin refuses to boot in production without it, and outside
  *    production a fixed development key is used (`audit/number-hash.ts`). Never rotate it: a new
  *    key cannot match the hashes written under the old one.
+ *  - `phoneSignIn` (`PHONE_SIGN_IN_*`, docs/mobile-number-sign-in.md): agents who sign in with a
+ *    mobile number instead of an email address. Off by default.
  *  - There are no peer-service, encryption, service-token, webhook, LLM, scheduler, SQS or
  *    credit blocks (no peer service, no API keys, no credits).
  */
@@ -72,6 +74,57 @@ export const FIREBASE_EMULATOR_IN_PRODUCTION_MESSAGE =
   'FIREBASE_AUTH_EMULATOR_HOST is set with NODE_ENV=production: firebase-admin would then accept '
   + 'unsigned sign-in tokens, so anyone could sign in as anyone. It is for tests and the e2e stack '
   + 'only; unset it in production (SEC20)';
+
+/** A country calling code, as the lists of them in the environment hold one. */
+const CALLING_CODE = /^[1-9]\d{0,2}$/;
+/** `91, +971` as `['91', '971']`, each once. Not checked: each list words its own refusal. */
+const splitCallingCodes = (raw: string): string[] =>
+  [...new Set(raw.split(',').map((c) => c.trim().replace(/^\+/, '')))];
+
+/**
+ * `phoneSignIn`: agents invited by, and signing in with, a mobile number
+ * (docs/mobile-number-sign-in.md MN9, MN10, MN12). Firebase sends and checks the codes; this server
+ * sends no SMS.
+ *
+ *  - `enabled` (`PHONE_SIGN_IN_ENABLED`, default off): turn it on only after the Firebase project is
+ *    set up (DEPLOYMENT.md 8.10). Off, no new invitation goes to a number and clients hide the
+ *    option, so people who have only a number are locked out once their current sign-in ends.
+ *  - `callingCodes` (`PHONE_SIGN_IN_CALLING_CODES`, comma separated, default `91`): the countries a
+ *    number may belong to. Keep it the same as Firebase's SMS region policy.
+ *  - `invitesPerDay` (`PHONE_SIGN_IN_INVITES_PER_DAY`, default 200): one organisation's invitations
+ *    to mobile numbers in any 24 hours, resends included.
+ *  - `pauseAfterDays` (`PHONE_SIGN_IN_PAUSE_AFTER_DAYS`, default 60, at most 85): a seat whose person
+ *    has not proved their number for this long is paused. Under 90 because a mobile operator may give
+ *    a disconnected number to somebody else after 90 days. It must be longer than a sign-in lasts
+ *    (`sessions.maxAgeHours`), or somebody still working would be paused (checked below).
+ */
+const phoneSignInSchema = z.object({
+  enabled: envBoolean.default(false),
+  callingCodes: z.preprocess(
+    (v) => (typeof v === 'string' ? splitCallingCodes(v).filter(Boolean) : v),
+    z.array(z.string().regex(CALLING_CODE, 'PHONE_SIGN_IN_CALLING_CODES must be calling codes such as 91,971'))
+      .min(1)
+      .default(['91']),
+  ),
+  invitesPerDay: z.coerce.number().int().min(1).max(10_000).default(200),
+  pauseAfterDays: z.coerce.number().int().min(2).max(85).default(60),
+  /** `AUTH_SESSION_MAX_AGE_HOURS` again, only for the check below. */
+  sessionMaxAgeHours: z.coerce.number().default(SESSION_MAX_AGE_HOURS_DEFAULT),
+}).superRefine((data, ctx) => {
+  // Only while it is on: a server that has never used it must not be stopped by a long session age.
+  if (data.enabled && data.pauseAfterDays * 24 <= data.sessionMaxAgeHours) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['pauseAfterDays'],
+      message:
+        'PHONE_SIGN_IN_PAUSE_AFTER_DAYS must be longer than AUTH_SESSION_MAX_AGE_HOURS: an agent still '
+        + 'signed in would have their access paused while working (MN12)',
+    });
+  }
+});
+
+/** The block's defaults, for a process that never configures it (route tests). */
+export const PHONE_SIGN_IN_DEFAULTS = phoneSignInSchema.parse({});
 
 const superAdminSchema = z.object({
   jwtSecret: z.string().min(16, 'SUPER_ADMIN_JWT_SECRET must be at least 16 characters'),
@@ -289,12 +342,12 @@ const diallingSchema = z.object({
     }
     callingCodes = '*';
   } else {
-    const codes = raw.split(',').map((c) => c.trim().replace(/^\+/, ''));
-    if (codes.length === 0 || codes.some((c) => !/^[1-9]\d{0,2}$/.test(c))) {
+    const codes = splitCallingCodes(raw);
+    if (codes.length === 0 || codes.some((c) => !CALLING_CODE.test(c))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['callingCodes'], message: 'DIALLING_DEFAULT_CALLING_CODES must be country calling codes, comma separated (e.g. 91 or 91,44), or *' });
       return z.NEVER;
     }
-    callingCodes = [...new Set(codes)];
+    callingCodes = codes;
   }
   return { ceiling: { start: parts[1]!, end: parts[2]! }, callingCodes };
 });
@@ -314,6 +367,7 @@ export const platformConfigSchema = z.object({
   push: pushSchema.default({}),
   dialling: diallingSchema.default({}),
   sessions: sessionsSchema.default({}),
+  phoneSignIn: phoneSignInSchema.default({}),
   /** `AUDIT_NUMBER_HASH_SECRET`: at least 32 characters (SEC102). Required in production (platform plugin). */
   auditNumberHashSecret: z.string().min(32, 'AUDIT_NUMBER_HASH_SECRET must be at least 32 characters').optional(),
 });
@@ -381,6 +435,13 @@ export function readPlatformEnv(env: Env): Record<string, unknown> {
       firebaseAuthEmulatorHost: env['FIREBASE_AUTH_EMULATOR_HOST'],
       production: env['NODE_ENV'] === 'production',
     },
+    phoneSignIn: compact({
+      enabled: env['PHONE_SIGN_IN_ENABLED'],
+      callingCodes: env['PHONE_SIGN_IN_CALLING_CODES'],
+      invitesPerDay: env['PHONE_SIGN_IN_INVITES_PER_DAY'],
+      pauseAfterDays: env['PHONE_SIGN_IN_PAUSE_AFTER_DAYS'],
+      sessionMaxAgeHours: env['AUTH_SESSION_MAX_AGE_HOURS'],
+    }),
     push: {
       fcm: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64']
         ? { serviceAccountJsonB64: env['PUSH_FCM_SERVICE_ACCOUNT_JSON_B64'] }

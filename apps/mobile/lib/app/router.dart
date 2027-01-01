@@ -6,7 +6,10 @@ import '../core/auth/app_gate.dart';
 import '../core/softphone/softphone_view.dart' show softphoneAvailabilityProvider;
 import '../core/station/station_signals.dart';
 import '../features/accounts/account_picker_screen.dart';
+import '../features/auth/invite_pending_screen.dart';
 import '../features/auth/no_membership_screen.dart';
+import '../features/auth/phone_sign_in_screen.dart';
+import '../features/auth/phone_wait_screens.dart';
 import '../features/auth/sign_in_screen.dart';
 import '../features/auth/update_required_screen.dart';
 import '../features/auth/verify_email_screen.dart';
@@ -47,13 +50,20 @@ String? gateRedirect(AppGate gate, String location) {
       return location == Routes.splash || invite ? null : Routes.splash;
     case GateUpdateRequired():
       return location == Routes.updateRequired ? null : Routes.updateRequired;
-    case GateSignedOut():
-      return public && location != Routes.verifyEmail && location != Routes.noMembership ? null : Routes.signIn;
+    case GateSignedOut(:final opensPhoneSignIn):
+      if (Routes.isSignedOut(location)) return null;
+      return opensPhoneSignIn ? Routes.phoneSignIn : Routes.signIn;
     case GateEmailUnverified():
       return location == Routes.verifyEmail ? null : Routes.verifyEmail;
     case GateNoMembership():
       // Claiming an invite is exactly how someone without a membership gets one.
       return location == Routes.noMembership || invite ? null : Routes.noMembership;
+    case GateInvitePending():
+      return location == Routes.invitePending || invite ? null : Routes.invitePending;
+    case GateInviteExpired():
+      return location == Routes.inviteExpired || invite ? null : Routes.inviteExpired;
+    case GateAccessPaused():
+      return location == Routes.accessPaused || invite ? null : Routes.accessPaused;
     case GateNeedsAccount():
       // An invite can add the very account they are about to pick.
       return location == Routes.accounts || invite ? null : Routes.accounts;
@@ -159,9 +169,16 @@ final routerProvider = Provider<GoRouter>(
     routes: [
       GoRoute(path: Routes.splash, builder: (_, _) => const SplashScreen()),
       GoRoute(path: Routes.updateRequired, builder: (_, _) => const UpdateRequiredScreen()),
-      GoRoute(path: Routes.signIn, builder: (_, _) => const SignInScreen()),
+      GoRoute(
+        path: Routes.signIn,
+        builder: (_, _) => const SignInScreen(),
+        routes: [GoRoute(path: 'mobile', builder: (_, _) => const PhoneSignInScreen())],
+      ),
       GoRoute(path: Routes.verifyEmail, builder: (_, _) => const VerifyEmailScreen()),
       GoRoute(path: Routes.noMembership, builder: (_, _) => const NoMembershipScreen()),
+      GoRoute(path: Routes.invitePending, builder: (_, _) => const InvitePendingScreen()),
+      GoRoute(path: Routes.inviteExpired, builder: (_, _) => const InviteExpiredScreen()),
+      GoRoute(path: Routes.accessPaused, builder: (_, _) => const AccessPausedScreen()),
       GoRoute(path: Routes.accounts, builder: (_, _) => const AccountPickerScreen()),
       GoRoute(
         path: Routes.invitePattern,

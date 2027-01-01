@@ -31,7 +31,12 @@ export const FIREBASE_CONFIG = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID || '',
 };
 
+/** App Check's reCAPTCHA Enterprise site key; empty = App Check off (docs/mobile-number-sign-in.md §5). */
+export const FIREBASE_APPCHECK_SITE_KEY = import.meta.env.VITE_FIREBASE_APPCHECK_SITE_KEY || '';
+
 export const ENDPOINTS = {
+  /** Public: what a client must know before anybody is signed in (MN9). */
+  clientConfig: `${API_BASE}/client-config`,
   auth: {
     session: `${API_BASE}/auth/session`,
     me: `${API_BASE}/auth/me`,
@@ -99,6 +104,8 @@ export const ENDPOINTS = {
     signOutEverywhere: (id: string) => `${API_BASE}/users/${id}/sign-out-everywhere`,
     /** A member's account access, GET and PUT (docs/decisions.md AX4–AX9). */
     access: (id: string) => `${API_BASE}/users/${id}/access`,
+    /** Turn a paused person's seats back on (docs/mobile-number-sign-in.md MN13). */
+    resume: (id: string) => `${API_BASE}/users/${id}/resume`,
   },
   proxy: {
     // Only the two getters `api/calls.ts` needs (the shared call-detail

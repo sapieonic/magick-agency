@@ -19,6 +19,7 @@ describe('stationAgentLabel', () => {
 
   it('never returns a blank chip', () => {
     expect(stationAgentLabel(null)).toBe('Signed in');
+    expect(stationAgentLabel({ display_name: null, email: null, phone_e164: '+919876544821' })).toBe('Mobile ending 4821');
     expect(stationAgentLabel({ display_name: null, email: '' })).toBe('Signed in');
   });
 });

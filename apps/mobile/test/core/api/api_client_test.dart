@@ -108,6 +108,15 @@ void main() {
     expect(seen.headers['authorization'], startsWith('Bearer '));
   });
 
+  test('a held token is used, the retry included, until it is let go', () async {
+    final hold = IdTokenHold();
+    final held = HeldIdTokens(tokens, hold);
+    hold.token = 'old';
+    expect([await held.idToken(), await held.idToken(forceRefresh: true)], ['old', 'old']);
+    hold.token = null;
+    expect(await held.idToken(), 't1');
+  });
+
   test('a 401 is retried once with a forced token refresh', () async {
     var n = 0;
     final api = client((req) async {
@@ -127,6 +136,8 @@ void main() {
     for (final (body, code) in [
       ({'error': 'Unauthorized', 'code': 'session_revoked', 'message': 'x'}, SessionEndedCode.sessionRevoked),
       ({'error': 'Unauthorized', 'code': 'session_too_old', 'message': 'x'}, SessionEndedCode.sessionTooOld),
+      ({'error': 'Unauthorized', 'code': 'phone_sign_in_required', 'message': 'x'}, SessionEndedCode.phoneSignInRequired),
+      ({'error': 'Unauthorized', 'code': 'email_sign_in_required', 'message': 'x'}, SessionEndedCode.emailSignInRequired),
       ({'error': 'Unauthorized'}, SessionEndedCode.unknown),
       ({'error': 'Unauthorized', 'code': 42}, SessionEndedCode.unknown),
     ]) {

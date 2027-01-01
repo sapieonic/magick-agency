@@ -19,6 +19,9 @@ final idTokenSourceProvider = Provider<IdTokenSource>(
   (ref) => throw UnimplementedError('idTokenSourceProvider must be overridden'),
 );
 
+/// Whose token [idTokenSourceProvider] gives while one person's sign-in replaces another's.
+final idTokenHoldProvider = Provider<IdTokenHold>((ref) => IdTokenHold());
+
 /// One keep-alive HTTP client for the process: connection reuse matters on
 /// mobile networks (a TLS handshake per request costs 2–3 round trips).
 final httpClientProvider = Provider<http.Client>((ref) {

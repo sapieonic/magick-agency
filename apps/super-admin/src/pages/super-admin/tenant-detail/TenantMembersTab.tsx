@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Plus, UserPlus, UserCog, UserMinus } from 'lucide-react';
 import { addUserToTenant, changeMembershipRole, revokeMembership } from '../../../api/super-admin';
 import type { SuperAdminTenantMember } from '@magick-agency/contracts/api/platform/super-admin';
-import type { Role } from '@magick-agency/contracts/rbac';
+import { ROLE_NEEDS_EMAIL } from '@magick-agency/contracts/api/platform/team';
+import { roleAllowsPhoneOnly, type Role } from '@magick-agency/contracts/rbac';
+import { personLabel, personSignIn } from '@magick-agency/domain/sign-in-number';
 import { ErrorText } from '@magick-agency/web-ui/components/ErrorText';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import { StatusBadge } from '@magick-agency/web-ui/components/StatusBadge';
@@ -10,7 +12,8 @@ import { DataTable } from '@magick-agency/web-ui/components/DataTable';
 import type { Column } from '@magick-agency/web-ui/components/DataTable';
 import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
-import { saStatusColor, saStatusLabel, roleLabel } from '../../../utils/saStatus';
+import { isPausedSeat, saStatusColor, saStatusLabel, roleLabel } from '../../../utils/saStatus';
+import { refusalCopy } from '../../../utils/operatorCopy';
 import { inviteEmailNotice } from '../../../utils/inviteEmailNotice';
 import styles from '../SATenantDetailPage.module.css';
 
@@ -19,6 +22,12 @@ import styles from '../SATenantDetailPage.module.css';
  * (the Agency Dialer's agent members).
  */
 const ROLES: readonly Role[] = ['tenant_owner', 'tenant_admin', 'account_admin', 'operator', 'viewer', 'agent'];
+
+/** Why the roles stop at Agent for somebody with no email address (docs/mobile-number-sign-in.md MN3). */
+const PHONE_ONLY_ROLE = 'This person signs in with a mobile number, so they can only be an agent. For another role, add them by email.';
+
+/** How a member is named in a sentence: the way they sign in, which is exact where a name is not. */
+const memberName = (m: SuperAdminTenantMember): string => personSignIn(m) ?? personLabel(m) ?? 'this person';
 
 /**
  * The Members tab: the member table, adding a user (to the whole tenant or one
@@ -107,10 +116,10 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
       setRoleTarget(null);
       setMemberError(null);
       setMemberWarning(null);
-      setMemberNote(`${target.email} is now ${roleLabel(roleForm.role)}.`);
+      setMemberNote(`${memberName(target)} is now ${roleLabel(roleForm.role)}.`);
       await reload({ silent: true });
     } catch (err) {
-      setRoleError(err instanceof Error ? err.message : 'Failed to change role');
+      setRoleError(refusalCopy(err, { [ROLE_NEEDS_EMAIL]: PHONE_ONLY_ROLE }, 'Failed to change role'));
     } finally {
       setChangingRole(false);
     }
@@ -126,7 +135,7 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
       setRevokeTarget(null);
       setMemberWarning(null);
       setMemberNote(
-        `Revoked ${target.email}. ${res.staffing_closed} campaign assignment${res.staffing_closed === 1 ? '' : 's'} closed.`,
+        `Revoked ${memberName(target)}. ${res.staffing_closed} campaign assignment${res.staffing_closed === 1 ? '' : 's'} closed.`,
       );
       await reload({ silent: true });
     } catch (err) {
@@ -140,7 +149,7 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
   };
 
   const memberColumns: Column<SuperAdminTenantMember>[] = [
-    { key: 'email', label: 'Email', render: m => m.email },
+    { key: 'email', label: 'Email or mobile number', render: m => personSignIn(m) ?? '-' },
     {
       key: 'phone_number',
       label: 'Phone',
@@ -153,31 +162,39 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
     {
       key: 'user_status',
       label: 'Status',
-      render: m => (
-        <StatusBadge
-          label={saStatusLabel(m.user_status)}
-          color={saStatusColor(m.user_status)}
-          status={m.user_status}
-        />
-      ),
+      // The seat's pause before the person's own status: they may be active in another tenant.
+      render: m => {
+        const paused = isPausedSeat(m.status);
+        const status = paused ? 'paused' : m.user_status;
+        return (
+          <StatusBadge
+            label={saStatusLabel(status)}
+            color={saStatusColor(status)}
+            status={status}
+            tooltip={paused ? 'Their access to this tenant is paused' : undefined}
+          />
+        );
+      },
     },
     {
       key: 'actions',
       label: '',
       render: m => (
         <div className={styles.concurrencyActions}>
-          <button
-            className="btn-secondary"
-            onClick={() => openChangeRole(m)}
-            aria-label={`Change role for ${m.email}`}
-          >
-            <UserCog size={12} /> Change role
-          </button>
+          {!isPausedSeat(m.status) && (
+            <button
+              className="btn-secondary"
+              onClick={() => openChangeRole(m)}
+              aria-label={`Change role for ${memberName(m)}`}
+            >
+              <UserCog size={12} /> Change role
+            </button>
+          )}
           <button
             className={styles.iconBtn}
             onClick={() => setRevokeTarget(m)}
             title="Revoke"
-            aria-label={`Revoke ${m.email}`}
+            aria-label={`Revoke ${memberName(m)}`}
           >
             <UserMinus size={14} />
           </button>
@@ -290,11 +307,11 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
         open={!!roleTarget}
         onClose={() => setRoleTarget(null)}
         title="Change role"
-        subtitle={roleTarget ? `Change the role of ${roleTarget.email} in ${tenantName}.` : undefined}
+        subtitle={roleTarget ? `Change the role of ${memberName(roleTarget)} in ${tenantName}.` : undefined}
         footer={
           <>
             <button type="button" className="btn-secondary" onClick={() => setRoleTarget(null)}>Cancel</button>
-            <button type="submit" form="change-role-form" className="btn-primary" disabled={changingRole}>
+            <button type="submit" form="change-role-form" className="btn-primary" disabled={changingRole || (roleTarget?.email === null && roleTarget.role === 'agent')}>
               {changingRole ? 'Saving...' : 'Change role'}
             </button>
           </>
@@ -307,11 +324,13 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
               id="change-role-select"
               value={roleForm.role}
               onChange={e => setRoleForm(f => ({ ...f, role: e.target.value }))}
+              aria-describedby={roleTarget?.email === null ? 'change-role-phone-only' : undefined}
             >
-              {ROLES.map(r => (
+              {ROLES.filter(r => roleTarget?.email !== null || roleAllowsPhoneOnly(r)).map(r => (
                 <option key={r} value={r}>{roleLabel(r)}</option>
               ))}
             </select>
+            {roleTarget?.email === null && <p id="change-role-phone-only" className={styles.hint}>{PHONE_ONLY_ROLE}</p>}
           </div>
           <div className={styles.field}>
             <label htmlFor="change-role-reason">Reason (optional)</label>
@@ -331,7 +350,7 @@ export function TenantMembersTab({ tenantId, tenantName, members, accounts, refr
         open={!!revokeTarget}
         title="Revoke membership"
         message={revokeTarget
-          ? `Revoke ${revokeTarget.email}'s access to ${tenantName}? Their campaign assignments are closed too.`
+          ? `Revoke ${memberName(revokeTarget)}'s access to ${tenantName}? Their campaign assignments are closed too.`
           : ''}
         confirmLabel={revoking ? 'Revoking...' : 'Revoke'}
         danger

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Ban, Check, Coffee, Info, MicOff, Play, RefreshCw, TriangleAlert, WifiOff, X } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { useTenant } from '../../contexts/TenantContext';
 import { useAuth } from '../../contexts/AuthContext';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
@@ -589,7 +590,7 @@ function StationScreen({
   });
 
   // ── Screens the join decides, in the station's frame ────────────────────────
-  const agentName = user?.display_name?.trim() || user?.email || 'Agent';
+  const agentName = personLabel(user) ?? 'Agent';
   const who = { agentName, brandMark: brand.shortName };
   if (join.joinConflict) {
     return (

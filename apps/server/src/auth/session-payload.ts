@@ -40,6 +40,8 @@ export interface SessionPayload {
    */
   access: Record<string, TenantAccessView>;
   is_new: false;
+  /** Present when every seat left to the person is paused ({@link accessPaused}). */
+  access_paused?: true;
 }
 
 /**
@@ -74,6 +76,21 @@ export async function resolveSettingsSafe(
     log.warn({ err }, 'account settings resolve failed; sending empty map');
     return {};
   }
+}
+
+/**
+ * `{ access_paused: true }` for a person who has no active seat but a paused one
+ * (docs/mobile-number-sign-in.md MN12), else `{}`: the client then says so rather than "you are not
+ * in any organisation". Only a person without an email address can have a paused seat, so nobody else
+ * costs a query.
+ */
+async function accessPaused(
+  user: object | null,
+  userId: string,
+  memberships: readonly MembershipRecord[],
+): Promise<{ access_paused?: true }> {
+  if (memberships.length > 0 || (user as { email?: string | null } | null)?.email !== null) return {};
+  return await membershipRepository.hasPausedSeat(userId) ? { access_paused: true } : {};
 }
 
 /**
@@ -115,7 +132,21 @@ export async function buildSessionPayload(
   const memberships = await membershipRepository.findAllByUserId(userId);
   const tenants = await tenantRepository.listByUserId(userId);
   const settings = await resolveSettingsSafe(memberships);
-  return { user: user === null ? null : sessionUser(user), tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false };
+  const person = await sessionPerson(user, userId, memberships);
+  return { ...person, tenants, memberships, settings, access: buildAccessMap(memberships), is_new: false };
+}
+
+/**
+ * The person as every session body carries them (`POST /auth/session`, the invite claim,
+ * `GET /auth/me`): the row as {@link sessionUser} sends it, and whether every seat is paused.
+ */
+export async function sessionPerson(
+  user: object | null,
+  userId: string,
+  memberships: readonly MembershipRecord[],
+): Promise<{ user: object | null; access_paused?: true }> {
+  const paused = await accessPaused(user, userId, memberships);
+  return { user: user === null ? null : sessionUser(user, paused), ...paused };
 }
 
 /**
@@ -123,17 +154,24 @@ export async function buildSessionPayload(
  * client reads them and the contract's `User` does not carry them (docs/security.md SEC33).
  * `sessions_revoked_at` is when the person's sign-ins were last ended (SEC21): a session body
  * that echoed it would tell a client, and anything that logs its responses, when an admin
- * signed this person out.
+ * signed this person out. `phone_verified_at` and `phone_released_at` are the pause's and the
+ * release's own bookkeeping (docs/mobile-number-sign-in.md MN12, MN14); `phone_e164` is the person's
+ * sign-in and is sent.
  */
-const SERVER_ONLY_USER_COLUMNS = ['sessions_revoked_at'] as const;
+const SERVER_ONLY_USER_COLUMNS = ['sessions_revoked_at', 'phone_verified_at', 'phone_released_at'] as const;
 
 /**
- * The user row as the session bodies send it (`POST /auth/session`, the invite claim,
- * `GET /auth/me`): the row without {@link SERVER_ONLY_USER_COLUMNS}. A copy; the row passed in
+ * The user row as {@link sessionPerson} sends it: without {@link SERVER_ONLY_USER_COLUMNS}. A copy; the row passed in
  * is not changed (the middleware's `request.user` is read again later in the request).
+ *
+ * With every seat paused, the name and picture stay here too: whoever signed in may be the number's
+ * new owner, and they are the old one's (docs/mobile-number-sign-in.md MN12, MN14).
  */
-export function sessionUser<T extends object>(user: T): Omit<T, (typeof SERVER_ONLY_USER_COLUMNS)[number]> {
-  const copy = { ...user } as Record<string, unknown>;
+export function sessionUser<T extends object>(
+  user: T,
+  { access_paused: paused }: { access_paused?: true } = {},
+): Omit<T, (typeof SERVER_ONLY_USER_COLUMNS)[number]> {
+  const copy = { ...user, ...(paused ? { display_name: null, avatar_url: null } : {}) } as Record<string, unknown>;
   for (const column of SERVER_ONLY_USER_COLUMNS) delete copy[column];
   return copy as Omit<T, (typeof SERVER_ONLY_USER_COLUMNS)[number]>;
 }

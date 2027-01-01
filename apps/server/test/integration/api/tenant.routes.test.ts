@@ -434,6 +434,7 @@ describe('tenant routes (integration)', () => {
           'display_name',
           'email',
           'id',
+            'phone_e164',
         ]);
       });
 

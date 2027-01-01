@@ -2,6 +2,8 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sessionMiddleware } from '../../auth/session.middleware.js';
 import { tenantContextMiddleware } from '../middleware/tenant-context.middleware.js';
 import { requirePermission } from '../../rbac/rbac.middleware.js';
+import { hasPermission } from '@magick-agency/contracts/rbac';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { membershipRepository } from '@magick-agency/db/repositories/membership.repository';
 import { deriveMembershipInviteState } from '../../invites/membership-invite-state.js';
 
@@ -40,8 +42,13 @@ export async function tenantRoutes(app: FastifyInstance): Promise<void> {
    * `findByTenantIdWithUser`). A tenant-wide membership (`account_id` null)
    * still sees the whole roster. A caller with no membership at all never
    * reaches this handler — `requirePermission` 403s it first.
+   *
+   * ── Paused seats only when asked for ────────────────────────────────────
+   * `?include=paused` adds the seats paused because their person stopped using their mobile number
+   * (docs/mobile-number-sign-in.md MN12), for the Team page. Every other reader of this list picks
+   * people to work with, and a paused one cannot sign in.
    */
-  app.get<{ Params: { id: string } }>('/:id/members', {
+  app.get<{ Params: { id: string }; Querystring: { include?: unknown } }>('/:id/members', {
     preHandler: [tenantContextMiddleware, requirePermission('tenant.read')],
   }, async (request, reply) => {
     if (request.params.id !== request.tenantId) {
@@ -61,25 +68,34 @@ export async function tenantRoutes(app: FastifyInstance): Promise<void> {
     const rows = await membershipRepository.findByTenantIdWithUser(
       request.tenantId!,
       callerAccountId,
+      { includePaused: request.query.include === 'paused' },
     );
 
-    const members = rows.map((row) => ({
-      ...row.membership,
+    // MN11: the whole number is for those who manage the team. Others get what to call the person.
+    const managesPeople = request.membership !== undefined && hasPermission(request.membership.role, 'user.invite');
+
+    // `resumed_at` (MN13), `phone_invite_id` (MN6) and `invited_name` (MN19, already in the user's name
+    // below) are the server's own bookkeeping and stay here;
+    // `paused_at` is a paused seat's.
+    const members = rows.map(({ membership: { resumed_at: _resumedAt, phone_invite_id: _inviteId, invited_name: _invitedName, paused_at, ...membership }, user }) => ({
+      ...membership,
+      ...(membership.status === 'inactive' ? { paused_at } : {}),
       /**
-       * The four user fields this route serves, named one by one.
+       * The five user fields this route serves, named one by one.
        *
-       * NOT a spread of `row.user`, which also carries `firebase_uid` for the
+       * NOT a spread of `user`, which also carries `firebase_uid` for the
        * derivation below. That column holds `pending_<uuid>` for an invitee who
        * has never signed in, and neither it nor a real uid may reach the
        * browser — naming the fields is what makes that structural instead of a
        * rule somebody has to remember.
        */
-      user: row.user
+      user: user
         ? {
-          id: row.user.id,
-          email: row.user.email,
-          display_name: row.user.display_name,
-          avatar_url: row.user.avatar_url,
+          id: user.id,
+          email: user.email,
+          phone_e164: managesPeople ? user.phone_e164 : null,
+          display_name: managesPeople || user.email !== null ? user.display_name : personLabel(user),
+          avatar_url: user.avatar_url,
         }
         : null,
       /**
@@ -92,7 +108,7 @@ export async function tenantRoutes(app: FastifyInstance): Promise<void> {
        * argument for that rule is on `deriveMembershipInviteState`.
        */
       invite_state: deriveMembershipInviteState({
-        firebaseUid: row.user?.firebase_uid ?? null,
+        firebaseUid: user?.firebase_uid ?? null,
       }),
     }));
 

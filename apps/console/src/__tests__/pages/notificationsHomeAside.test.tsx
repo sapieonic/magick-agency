@@ -9,11 +9,13 @@ import { MemoryRouter } from 'react-router-dom';
  */
 
 const mocks = vi.hoisted(() => ({
+  user: { email: 'asha@acme.test' as string | null },
   role: 'account_admin' as string,
   flagsOn: true,
   capsOn: true,
 }));
 
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: mocks.user }) }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: () => ({ tenantId: 't-1', role: mocks.role }) }));
 vi.mock('../../contexts/FeatureFlagsContext', () => ({
   useFeatureFlags: () => ({ isEnabled: () => mocks.flagsOn, status: 'ready' }),

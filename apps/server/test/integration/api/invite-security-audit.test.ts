@@ -653,11 +653,12 @@ describe('(g) every authenticated invite/user route runs session → tenant cont
     .map((r) => `${r.method} ${r.url}`)
     .sort();
 
-  it('the authenticated route set is exactly the seven this audit covers (a new route fails here)', () => {
+  it('the authenticated route set is exactly the eight this audit covers (a new route fails here)', () => {
     expect([...new Set(authenticated())]).toEqual([
       'DELETE /users/:id/membership',
       'GET /users/:id/access',
       'POST /invites/resend',
+      'POST /users/:id/resume',
       'POST /users/:id/sign-out-everywhere',
       'POST /users/invite',
       'PUT /users/:id/access',
@@ -675,6 +676,8 @@ describe('(g) every authenticated invite/user route runs session → tenant cont
     // SEC22: an admin signs a member out of every device; the same permission and reach as Remove.
     { method: 'POST', url: `/users/${randomUUID()}/sign-out-everywhere`, permission: 'user.remove' },
     { method: 'POST', url: '/invites/resend', permission: 'user.invite', payload: { membership_id: randomUUID() } },
+    // Turning paused access back on (docs/mobile-number-sign-in.md MN13): whoever may invite the person.
+    { method: 'POST', url: `/users/${randomUUID()}/resume`, permission: 'user.invite', payload: {} },
   ];
 
   it.each(ROUTES)('$method $url: no token → 401 and neither the user nor the membership lookup runs', async (route) => {
@@ -794,6 +797,7 @@ describe('(h) the public routes disclose nothing beyond status, except for a pen
       status: 'pending',
       invite: {
         email,
+        phone_last4: null,
         role: 'agent',
         tenant_name: ws.tenant.name,
         inviter_name: ws.owner.display_name,

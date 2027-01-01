@@ -101,6 +101,18 @@ export function redactTokenQuery(value: string): string {
 }
 
 /**
+ * A WhatsApp share link, whole: the person's full mobile number in its path, and an invitation's
+ * token, percent-encoded, in its message (docs/mobile-number-sign-in.md MN8, MN11). The hand-off is
+ * `ph-no-capture`; this holds should the link reach a property anyway (an external click's URL).
+ */
+const WHATSAPP_LINK_RE = /(\/\/wa\.me\/)[^\s"'<>]+/gi;
+
+/** Redact the number and the message of every WhatsApp link in one string. */
+export function redactWhatsAppLink(value: string): string {
+  return value.replace(WHATSAPP_LINK_RE, '$1:number');
+}
+
+/**
  * What replaces a signed-in page's `/t/<tenantId>/a/<accountId>` prefix.
  *
  * ── Why the scope comes out of every URL ───────────────────────────────────
@@ -176,7 +188,7 @@ function cleanString(value: string): string {
       : normaliseUrlScope(value);
     scoped = normaliseEncodedUrlScope(scoped);
   }
-  return redactTokenQuery(redactInviteToken(scoped));
+  return redactTokenQuery(redactInviteToken(redactWhatsAppLink(scoped)));
 }
 
 /**

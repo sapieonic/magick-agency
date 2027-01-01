@@ -1,7 +1,9 @@
 import { useState, useCallback, useEffect, useId, useRef, useLayoutEffect, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Building2, ChevronDown, LogOut, MoreVertical, Send, Shield, Trash2 } from 'lucide-react';
-import { canManageRole } from '@magick-agency/contracts/rbac';
+import { canManageRole, roleAllowsPhoneOnly } from '@magick-agency/contracts/rbac';
+import { ROLE_NEEDS_EMAIL } from '@magick-agency/contracts/api/platform/team';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../contexts/TenantContext';
 import { updateUserRole } from '../../api/users';
@@ -9,11 +11,19 @@ import type { TenantMember, UpdateRoleInput } from '../../types/team';
 import type { Role } from '../../types/auth';
 import { CHANGE_ROLES, getRoleColor, getRoleDescription } from './teamRoles';
 import { invitationIsResendable } from './teamInvites';
+import { ACCESS_REFUSAL_WORDS } from './accountAccess';
+import { errorCode } from '../../utils/agencyErrors';
+import { isPaused } from '../../utils/pausedMember';
 import styles from './TeamPage.module.css';
 
-/** How a member is named in a sentence about them: their name, else their address. */
+/** How a member is named in a sentence about them: their name, else their address or number's ending. */
 export function memberName(member: TenantMember): string {
-  return member.user.display_name || member.user.email;
+  return personLabel(member.user) ?? 'This person';
+}
+
+/** Somebody with no email address: an agent, and nothing else (docs/mobile-number-sign-in.md MN3). */
+export function isPhoneOnly(member: TenantMember): boolean {
+  return member.user.email === null;
 }
 
 /** The thrown error's own message, or a fallback when it carries none. */
@@ -49,7 +59,10 @@ export function MemberActionsMenu({
   onSignOutClick,
 }: MemberActionsMenuProps) {
   const { tenantId } = useTenant();
-  const canUpdateRole = usePermission('user.update_role');
+  // A paused person is turned back on or removed; the rest waits until they are back (MN12).
+  const paused = isPaused(member);
+  const phoneOnly = isPhoneOnly(member);
+  const canUpdateRole = usePermission('user.update_role') && !paused;
   const canRemove = usePermission('user.remove');
   /* `user.invite` rather than a permission of its own: the server guards
      `POST /invites/resend` with exactly that, on the reasoning that re-issuing an
@@ -58,7 +71,7 @@ export function MemberActionsMenu({
   const canResend = usePermission('user.invite') && invitationIsResendable(member);
   /* `user.manage_access` floors at supervisor; a supervisor is offered it for agents only,
      as the server allows (AX5). The panel itself says when nothing can be changed. */
-  const canManageAccess = usePermission('user.manage_access')
+  const canManageAccess = usePermission('user.manage_access') && !paused
     && onAccessClick !== undefined
     && (currentRole !== 'account_admin' || member.membership.role === 'agent');
   const [open, setOpen] = useState(false);
@@ -73,7 +86,8 @@ export function MemberActionsMenu({
   // `ROLE_HIERARCHY` (`agent` sits below `viewer`). No resolved role acts on nobody.
   const canActOn = currentRole !== undefined && canManageRole(currentRole, member.membership.role);
   const assignable = currentRole
-    ? CHANGE_ROLES.filter((r) => canManageRole(currentRole, r.value) && r.value !== member.membership.role)
+    ? CHANGE_ROLES.filter((r) => canManageRole(currentRole, r.value) && r.value !== member.membership.role
+      && (!phoneOnly || roleAllowsPhoneOnly(r.value)))
     : [];
 
   const closeMenu = useCallback(() => {
@@ -158,7 +172,9 @@ export function MemberActionsMenu({
       /* Said, not swallowed: nothing reloads on this path, so a silent failure
          left the old badge on screen reading as a change still on its way. */
       onRoleChangeFailed(
-        `Could not change ${memberName(member)}’s role: ${errorMessage(err, 'the request failed')}`,
+        `Could not change ${memberName(member)}’s role: ${errorCode(err) === ROLE_NEEDS_EMAIL
+          ? ACCESS_REFUSAL_WORDS.email_required
+          : errorMessage(err, 'the request failed')}`,
       );
     } finally {
       setUpdating(false);
@@ -210,6 +226,7 @@ export function MemberActionsMenu({
                 </button>
                 {roleMenuOpen && (
                   <div className={styles.roleSubmenu}>
+                    {phoneOnly && <p className={styles.roleNote}>{ACCESS_REFUSAL_WORDS.email_required}</p>}
                     {assignable.map((r) => {
                       // Named by the role, described by what it can do.
                       const optionId = `${menuId}-${r.value}`;
@@ -263,10 +280,10 @@ export function MemberActionsMenu({
                 onClick={() => { onResendClick(member); closeMenu(); }}
               >
                 <Send size={14} />
-                Resend invite
+                {phoneOnly ? 'New invitation link' : 'Resend invite'}
               </button>
             )}
-            {canRemove && onSignOutClick && (
+            {canRemove && !paused && onSignOutClick && (
               <button
                 type="button"
                 className={styles.actionsItem}

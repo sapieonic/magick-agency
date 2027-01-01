@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client';
-import { SESSION_REFUSAL_CODES, type SessionRefusalCode } from '../types/auth';
+import { SESSION_REFUSAL_CODES, type PendingPhoneInvitation, type SessionRefusalCode } from '../types/auth';
 
 /*
  * Agency refuses session path 4 — a
@@ -25,4 +25,11 @@ export function sessionRefusalCode(err: unknown): SessionRefusalCode | null {
   return (SESSION_REFUSAL_CODES as readonly unknown[]).includes(code)
     ? (code as SessionRefusalCode)
     : null;
+}
+
+/** Who invited the number, off an `invite_pending` refusal (docs/mobile-number-sign-in.md MN6); else empty. */
+export function pendingInvitationsFrom(err: unknown): PendingPhoneInvitation[] {
+  if (sessionRefusalCode(err) !== 'invite_pending') return [];
+  const { invitations } = (err as ApiError).details as { invitations?: unknown };
+  return Array.isArray(invitations) ? (invitations as PendingPhoneInvitation[]) : [];
 }

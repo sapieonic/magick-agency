@@ -57,8 +57,7 @@ export interface TenantMember {
  * campaign creates one the ordinary way. See `TeamPage`'s pickers for why it is
  * offered now when it deliberately was not before.
  */
-export interface InviteUserInput {
-  email: string;
+export interface InviteSeatsInput {
   /** The role of the organisation-wide seat or the single account's seat. With
    * `accounts`, the first account's role (each seat carries its own). */
   role: 'account_admin' | 'operator' | 'viewer' | 'agent';
@@ -66,6 +65,59 @@ export interface InviteUserInput {
   /** Several accounts at once (AX10), each with its role. */
   accounts?: InviteAccountSeat[];
 }
+
+/** An invitation to an email address. */
+export interface InviteByEmailInput extends InviteSeatsInput {
+  email: string;
+}
+
+/**
+ * An invitation to a mobile number (docs/mobile-number-sign-in.md): agents only (MN3), so every
+ * role sent must be `agent`.
+ */
+export interface InviteByPhoneInput extends InviteSeatsInput {
+  /** E.164 (`+919876543210`), as `parseSignInNumber` (`@magick-agency/domain/sign-in-number`) writes it. */
+  phone: string;
+  /**
+   * The person's name, 1..{@link INVITE_NAME_MAX_LENGTH} characters after trimming. Required: a
+   * mobile sign-in carries no name, so without it every list would show a bare number (MN7). Kept
+   * only when the person is new here; somebody who already has a name keeps their own.
+   */
+  name: string;
+}
+
+/** `POST /users/invite`: an email address or a mobile number, exactly one of the two. */
+export type InviteUserInput = InviteByEmailInput | InviteByPhoneInput;
+
+export const INVITE_NAME_MAX_LENGTH = 100;
+
+/**
+ * The `code` of a refused invitation to a mobile number, in `{ error, code, message }`:
+ *  - `phone_sign_in_off` (409): mobile number sign-in is not switched on for this service (MN9);
+ *  - `phone_agents_only` (400): a role other than `agent` was asked for, or the number belongs to
+ *    somebody who holds another role here (MN3);
+ *  - `phone_country_not_allowed` (400): codes are not sent to this number's country (MN9);
+ *  - `phone_already_member` (409): the person holds one of these seats; `message` says whose it is;
+ *  - `phone_invite_limit` (429): the organisation reached its daily number of invitations to mobile
+ *    numbers (MN10);
+ *  - `phone_released` (409): on a new link or a resume, the number was taken off this person (MN14).
+ */
+export const PHONE_INVITE_ERROR_CODES = [
+  'phone_sign_in_off',
+  'phone_agents_only',
+  'phone_country_not_allowed',
+  'phone_already_member',
+  'phone_invite_limit',
+  'phone_released',
+] as const;
+export type PhoneInviteErrorCode = (typeof PHONE_INVITE_ERROR_CODES)[number];
+
+/**
+ * The `code` of a role change refused 409 because the person has no email address
+ * (docs/mobile-number-sign-in.md MN3): `PUT /users/:id/role` and the super-admin's role change.
+ * `PUT /users/:id/access` answers the same word as a {@link MemberAccessErrorCode}.
+ */
+export const ROLE_NEEDS_EMAIL = 'email_required' as const;
 
 export interface UpdateRoleInput {
   role: 'tenant_admin' | 'account_admin' | 'operator' | 'viewer' | 'agent';
@@ -111,7 +163,25 @@ export type InviteEmailResult =
  * in: it shows a hand-off nobody needed rather than hiding one somebody did.
  */
 export interface InviteUserResult {
-  user?: { id: string; email: string };
+  user?: {
+    id: string;
+    email: string | null;
+    phone_e164?: string | null;
+    /**
+     * On an invitation to a number: the name the person goes by in this organisation. Somebody it
+     * knew already keeps their name (docs/mobile-number-sign-in.md MN1), so it can differ from the name
+     * typed; somebody only another organisation knew is called what was typed until they accept (MN19).
+     */
+    display_name?: string | null;
+  };
+  /** The invitation to a number turned a paused seat of theirs back on (MN13). Absent otherwise. */
+  access_resumed?: true;
+  /**
+   * How the person was invited. `phone`: nothing was sent to them (there is no `invite_email`), and
+   * the caller passes on `sign_in_url` or simply tells them to sign in with their number
+   * (docs/mobile-number-sign-in.md MN8). Absent on an older server, which knows only `email`.
+   */
+  channel?: 'email' | 'phone';
   /*
     Every field optional, and the callers also tolerate the whole body being
     absent: `apiFetch` answers `undefined` for a 204, and a `.` into that inside a
@@ -156,7 +226,7 @@ export interface InviteUserResult {
  * a supervisor reading "we emailed them" after a resend and after a first invite
  * has to be reading the same fact.
  */
-export type ResendInviteResult = Pick<InviteUserResult, 'invite_email' | 'sign_in_url'>;
+export type ResendInviteResult = Pick<InviteUserResult, 'invite_email' | 'sign_in_url' | 'channel'>;
 
 /**
  * `GET /tenants/:id/members` — the WIRE shape, before the console's
@@ -167,14 +237,28 @@ export type ResendInviteResult = Pick<InviteUserResult, 'invite_email' | 'sign_i
  * `pending_<uuid>` stub), and `invite_state` derived from that stub. Floor
  * `tenant.read`. An account-scoped caller sees only their account's rows (and
  * not the tenant-wide ones); a tenant-wide caller sees the whole roster.
+ *
+ * `?include=paused` adds the paused seats (docs/mobile-number-sign-in.md MN12): `status` is
+ * `inactive` and `paused_at` is set. Without it they are left out, so a list that picks agents to
+ * work with never offers somebody who cannot sign in.
  */
 export interface TenantMembersResponse {
   members: Array<
     Membership & {
-      user: Pick<User, 'id' | 'email' | 'display_name' | 'avatar_url'> | null;
+      user: Pick<User, 'id' | 'email' | 'phone_e164' | 'display_name' | 'avatar_url'> | null;
       invite_state: 'active' | 'pending';
     }
   >;
+}
+
+/**
+ * `POST /users/:id/resume` (floor `user.invite`): turn a member's paused seats in the caller's reach
+ * back on (docs/mobile-number-sign-in.md MN13). 404 when none is paused there, 403 when a seat is
+ * not below the caller's role. The person signs in again with their mobile number.
+ */
+export interface ResumeMemberResponse {
+  /** How many seats were turned back on. */
+  resumed: number;
 }
 
 // ── Account access (docs/decisions.md AX4–AX12) ────────────────────────────────
@@ -254,7 +338,9 @@ export type UpdateMemberAccessResponse = MemberAccessResponse;
  *  - `account_not_found` (400): an account that is not this organisation's;
  *  - `no_accounts` (400): the change would leave the member with no account; Remove is
  *    the way to take someone out of the organisation (AX7);
- *  - `access_changed` (409): the member's access changed while the request was in flight.
+ *  - `access_changed` (409): the member's access changed while the request was in flight;
+ *  - `email_required` (409): a role other than `agent` for somebody with no email address
+ *    (docs/mobile-number-sign-in.md MN3).
  */
 export const MEMBER_ACCESS_ERROR_CODES = [
   'own_access',
@@ -265,6 +351,7 @@ export const MEMBER_ACCESS_ERROR_CODES = [
   'account_not_found',
   'no_accounts',
   'access_changed',
+  'email_required',
 ] as const;
 export type MemberAccessErrorCode = (typeof MEMBER_ACCESS_ERROR_CODES)[number];
 

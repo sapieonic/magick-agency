@@ -1,0 +1,95 @@
+/* The number and code steps. Colours and corners from the palette's tokens (docs/theming.md). */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.form label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+}
+
+.form input,
+.form select {
+  width: 100%;
+  /* 16px: iOS zooms the page into any smaller field. */
+  font-size: 16px;
+}
+
+.numberRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.prefix {
+  color: var(--text-secondary);
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+.numberRow input {
+  flex: 1;
+  min-width: 0;
+}
+
+.form .code {
+  font-size: 22px;
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+
+.help,
+.resend {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.resend {
+  margin: 0;
+}
+
+.sentTo {
+  margin: 0 0 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.sentTo strong {
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.link {
+  background: none;
+  border: none;
+  padding: 6px 0;
+  color: var(--accent);
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.link:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.error {
+  background: var(--danger-subtle);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  line-height: 1.45;
+}

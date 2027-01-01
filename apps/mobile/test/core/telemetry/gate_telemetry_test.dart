@@ -40,6 +40,20 @@ void main() {
     expect(everything, isNot(contains('example.com')));
   });
 
+  test('a person who signs in with a mobile number: the id only, never the number (MN11)', () {
+    gate.changed(const GateReady(
+      userId: 'u-9',
+      displayName: 'Mobile ending 4821',
+      email: null,
+      phone: '+919876544821',
+      tenantId: 't1',
+      accountId: 'a1',
+      accountName: 'Chennai',
+    ));
+    expect(sink.identified, ['u-9']);
+    expect('${sink.identified} ${sink.registered} ${sink.groups} ${sink.events}', isNot(contains('4821')));
+  });
+
   test('an account switch (through loading) re-tags the events; the person is the same', () {
     gate.changed(ready());
     gate.changed(const GateLoading());

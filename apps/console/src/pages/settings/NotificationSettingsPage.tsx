@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Mail, Save } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
 import { useNavGate } from '../../hooks/useNavGate';
 import { HOME_GATE, HOME_PATH, passesGate } from '../../utils/consoleNav';
@@ -110,6 +111,8 @@ function guideTips(events: readonly NotificationEventPreference[]): string[] {
 
 export default function NotificationSettingsPage() {
   const { tenantId } = useTenant();
+  /** Somebody who signs in with a mobile number has no address to write to (docs/mobile-number-sign-in.md MN15). */
+  const noAddress = useAuth().user?.email === null;
   /* Live floor lists what needs a supervisor now; point there only for a reader it is offered to. */
   const homeShown = passesGate(HOME_GATE, useNavGate());
   const { showToast, showErrorToast } = useToast();
@@ -154,7 +157,7 @@ export default function NotificationSettingsPage() {
   const loadTokenRef = useRef(0);
 
   const load = useCallback(async (silent = false) => {
-    if (!tenantId) return;
+    if (!tenantId || noAddress) return;
     const token = ++loadTokenRef.current;
     // `silent` exists for the post-save refetch: replacing the whole form with
     // a spinner after a successful save makes a slow follow-up GET look like
@@ -177,7 +180,7 @@ export default function NotificationSettingsPage() {
     } finally {
       if (token === loadTokenRef.current) setLoading(false);
     }
-  }, [tenantId]);
+  }, [tenantId, noAddress]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -240,6 +243,19 @@ export default function NotificationSettingsPage() {
       setSaving(false);
     }
   };
+
+  if (noAddress) {
+    return (
+      <div className={styles.page}>
+        <PageHeader title="Email notifications" />
+        <EmptyState
+          icon={<Mail size={22} />}
+          title="You do not get any emails"
+          description="You sign in with a mobile number, so we have no email address to write to. There is nothing to choose here."
+        />
+      </div>
+    );
+  }
 
   if (loading) {
     return <div className={styles.loadingWrap}><LoadingSpinner /></div>;

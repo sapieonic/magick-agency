@@ -5,7 +5,7 @@ import { redisCache } from '../cache/redis-cache.js';
 import { createChildLogger } from '@magick-agency/observability';
 import { authAttemptsTotal } from '@magick-agency/observability/metrics/platform';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
-import { sessionRefusal } from './session-rules.js';
+import { sessionRefusal, sessionRefusalBody } from './session-rules.js';
 
 const log = createChildLogger({ component: 'session-middleware' });
 
@@ -101,7 +101,7 @@ export async function sessionMiddleware(request: FastifyRequest, reply: FastifyR
     const refusal = sessionRefusal(decoded, user);
     if (refusal) {
       authAttemptsTotal.inc({ method: 'firebase', status: refusal.code });
-      return reply.code(401).send({ error: 'Unauthorized', code: refusal.code, message: refusal.message });
+      return reply.code(401).send(sessionRefusalBody(refusal));
     }
 
     request.user = user;

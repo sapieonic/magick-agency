@@ -40,4 +40,59 @@ void main() {
     expect(authErrorMessage(const AuthFailure('internal-error', 'Firebase: Error (auth/internal-error).')),
         'That did not work. Try again.');
   });
+
+  group('a mobile number (docs/mobile-number-sign-in.md): what happened and what to do next', () {
+    const again = 'That did not work. Try again.';
+    const notAvailable = 'We cannot send a code to this number right now. Tell your supervisor, or sign in another way.';
+    const notTheApp = 'A security check failed, so no code was sent. Try again. If it fails again, update the app or tell '
+        'your supervisor.';
+    // The console's sentences (phoneAuthErrors.ts), but for the region, the closed check, and
+    // "update the app" where it says "reload this page".
+    final said = {
+      'invalid-phone-number': 'This is not a valid mobile number. Check it and try again.',
+      'missing-phone-number': 'Enter a mobile number.',
+      'too-many-requests': 'Too many tries. Wait for some time, then try again.',
+      'quota-exceeded': 'We cannot send more codes right now. Try again later, or tell your supervisor.',
+      AuthFailure.smsUnavailable: notAvailable,
+      AuthFailure.regionNotEnabled: 'We cannot send a code to numbers in this country. Use another number.',
+      AuthFailure.notConfigured: notAvailable,
+      'operation-not-allowed': notAvailable,
+      'app-not-authorized': notAvailable,
+      'invalid-verification-code': 'This code is not right. Check the SMS and enter it again.',
+      'missing-verification-code': 'Enter the 6-digit code from the SMS.',
+      'session-expired': 'This code has expired. Send a new one.',
+      'invalid-verification-id': 'This code has expired. Send a new one.',
+      'missing-client-identifier': notTheApp,
+      'captcha-check-failed': notTheApp,
+      'web-context-cancelled': 'The check was closed before it finished. Try again.',
+      'network-request-failed': 'We could not connect. Check your internet and try again.',
+      'user-disabled': 'This number can no longer sign in. Ask your supervisor for help.',
+    };
+    said.forEach((code, words) => test(code, () {
+          for (final step in [AuthAction.phoneSend, AuthAction.phoneCode]) {
+            expect(msg(code, step), words);
+          }
+        }));
+
+    test('anything else says which step failed', () {
+      expect(msg('internal-error', AuthAction.phoneSend), 'We could not send the code. Check your internet and try again.');
+      expect(msg('internal-error', AuthAction.phoneCode), 'We could not check the code. Check your internet and try again.');
+    });
+
+    test('only a code that is no more use lets the agent send another at once', () {
+      expect([for (final c in said.keys) if (phoneCodeExpired(AuthFailure(c))) c], ['session-expired', 'invalid-verification-id']);
+    });
+
+    test('only a code that was refused has to be typed again', () {
+      expect(
+        [for (final c in said.keys) if (phoneCodeRefused(AuthFailure(c))) c],
+        ['invalid-verification-code', 'missing-verification-code', 'session-expired', 'invalid-verification-id'],
+      );
+    });
+
+    test('an email sign-in keeps its own words', () {
+      expect(msg('too-many-requests'), 'Too many attempts. Wait a minute and try again.');
+      expect(msg('operation-not-allowed'), again);
+    });
+  });
 }

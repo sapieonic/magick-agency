@@ -302,6 +302,7 @@ describe('an operator invited by an account admin: issue, mail, read, claim', ()
       status: 'pending',
       invite: {
         email: 'new.operator@corp.test',
+        phone_last4: null,
         role: 'operator',
         tenant_name: ws.tenant.name,
         inviter_name: 'Pat Inviter',

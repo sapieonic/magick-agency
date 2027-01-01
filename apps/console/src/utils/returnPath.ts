@@ -394,10 +394,11 @@ export function currentPath(location: {
 }
 
 /**
- * Why the sign-in page is shown after a 401: timed out, ended on purpose (SEC21), or a sign-in
- * older than the server's maximum age (`session_too_old`, SEC24, SEC33).
+ * Why the sign-in page is shown after a 401: timed out, ended on purpose (SEC21), a sign-in older
+ * than the server's maximum age (`session_too_old`, SEC24, SEC33), or one made the wrong way for this
+ * person (docs/mobile-number-sign-in.md MN18).
  */
-export type SessionEndReason = 'expired' | 'signed_out' | 'too_old';
+export type SessionEndReason = 'expired' | 'signed_out' | 'too_old' | 'use_phone' | 'use_email';
 
 /**
  * The `?session=expired` sign-in URL, carrying where the user was — at whichever

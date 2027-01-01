@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../app/routes.dart';
 import '../../app/theme/tokens.dart';
 import '../../core/api/api_error.dart';
 import '../../core/auth/app_gate.dart';
 import '../../core/auth/auth_copy.dart';
 import '../../core/auth/auth_service.dart';
+import '../../core/session/client_config.dart';
 import '../../ui/primitives.dart';
 import 'auth_widgets.dart';
+import 'phone_copy.dart';
 
-/// The agent's front door (mock 1): email + password, or Google. There is no
+/// The agent's front door (mock 1): email + password, Google, or a mobile
+/// number where the server offers it (docs/mobile-number-sign-in.md MN9). There is no
 /// sign-up: an agent gets in through their supervisor's invitation. A
 /// refused session (`no_membership`, `email_unverified`) moves the gate, and
 /// the router shows that screen.
@@ -180,6 +185,14 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
           leading: const GoogleMark(),
           onPressed: busy ? null : _google,
         ),
+        if (ref.watch(phoneSignInOfferProvider).offered) ...[
+          const SizedBox(height: Space.md),
+          OutlinedButton(
+            onPressed: busy ? null : () => context.go(Routes.phoneSignIn),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            child: const Text(PhoneCopy.title, textAlign: TextAlign.center),
+          ),
+        ],
         const SizedBox(height: Space.xl),
         Wrap(
           alignment: WrapAlignment.center,

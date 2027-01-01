@@ -138,6 +138,14 @@ enum SessionRefusalCode implements WireEnum {
 
   /// No user, stub or invite for this identity: there is no self sign-up.
   noMembership('no_membership'),
+
+  /// The sign-in proved an invited mobile number, but no invitation to it is still open
+  /// (docs/mobile-number-sign-in.md MN6).
+  inviteExpired('invite_expired'),
+
+  /// The sign-in proved a mobile number with an open invitation; the body's `invitations` say whose,
+  /// and the same request with `accept_invitations` takes them (MN6).
+  invitePending('invite_pending'),
   unknown('');
 
   const SessionRefusalCode(this.wire);
@@ -158,8 +166,17 @@ enum SessionEndedCode implements WireEnum {
   /// their last seat or deactivated after this sign-in began.
   sessionRevoked('session_revoked'),
 
-  /// The sign-in began longer ago than the server's maximum session age.
+  /// The sign-in began longer ago than the server's maximum session age, or its
+  /// code is too old to join with (docs/mobile-number-sign-in.md MN18).
   sessionTooOld('session_too_old'),
+
+  /// The person signs in with their mobile number only, and this sign-in was
+  /// made in another way (MN18).
+  phoneSignInRequired('phone_sign_in_required'),
+
+  /// The person has a proved email address, and this sign-in was made with a
+  /// mobile number (MN18).
+  emailSignInRequired('email_sign_in_required'),
   unknown('');
 
   const SessionEndedCode(this.wire);

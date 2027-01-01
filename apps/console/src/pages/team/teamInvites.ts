@@ -1,4 +1,5 @@
 import { AGENCY_JOIN_PATH, AGENCY_LOGIN_PATH, JOIN_PATH, LOGIN_PATH } from '../../utils/returnPath';
+import { personSignIn } from '@magick-agency/domain/sign-in-number';
 import type { InviteUserInput, TenantMember } from '../../types/team';
 
 /**
@@ -155,7 +156,7 @@ const INVITATION_PATH = new RegExp(`^(?:${AGENCY_JOIN_PATH}|${JOIN_PATH})/[^/]+/
  * membership), and this repo shipped no caller for it, which made the dead end
  * certain rather than possible.
  *
- * ── Two conditions, and the role is no longer one of them ──────────────────
+ * ── Three conditions, and the role is no longer one of them ────────────────
  * It used to require `role === 'agent'` as well, for a reason that was true when
  * it was written: the server minted a token for an agent and nobody else, so a
  * resend for any other role sent no claimable link and could not do anything an
@@ -165,8 +166,8 @@ const INVITATION_PATH = new RegExp(`^(?:${AGENCY_JOIN_PATH}|${JOIN_PATH})/[^/]+/
  * used to keep a useless button off the menu would now keep the only remedy off
  * it. Dropped, and asserted for every role in `TeamPage.resendInvite.test.tsx`.
  *
- * What remains are the two conditions that are about the INVITATION rather than
- * the role:
+ * What remains are the conditions that are about the INVITATION rather than the
+ * role:
  *
  *  - **`status === 'active'`.** A revoked or deactivated membership has nothing
  *    to join, and the server refuses to bind a claim to one (it answers
@@ -180,6 +181,10 @@ const INVITATION_PATH = new RegExp(`^(?:${AGENCY_JOIN_PATH}|${JOIN_PATH})/[^/]+/
  *    server's `POST /invites/resend` has no refusal for an already-joined
  *    membership, so this narrowing is the UI's own, and it is deliberately the
  *    only place the identity signal is allowed to REMOVE a control.
+ *
+ *  - **An address or a number.** An invited number that has since gone to
+ *    somebody else leaves a seat with neither (docs/mobile-number-sign-in.md
+ *    MN14), and the server refuses a new link for it (`phone_released`).
  *
  * Hence `inviteNotKnownJoined` rather than `invite_state === 'pending'`: the two
  * differ only on an absent field, and here that difference is the whole control.
@@ -209,5 +214,5 @@ const INVITATION_PATH = new RegExp(`^(?:${AGENCY_JOIN_PATH}|${JOIN_PATH})/[^/]+/
  * two ways to be wrong here.
  */
 export function invitationIsResendable(member: TenantMember): boolean {
-  return member.membership.status === 'active' && inviteNotKnownJoined(member);
+  return member.membership.status === 'active' && inviteNotKnownJoined(member) && personSignIn(member.user) !== null;
 }

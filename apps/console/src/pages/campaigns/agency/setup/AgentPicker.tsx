@@ -48,11 +48,13 @@ export function AgentPicker({
         title: agent.name,
         icon: <UserAvatar user={agent.avatar} size="md" />,
         aside: agent.persona ?? undefined,
-        description: agent.notSignedIn
-          ? 'Has not signed in yet'
-          : !agent.inTeam
-            ? 'Not in this account’s team'
-            : undefined,
+        description: agent.paused
+          ? 'Access paused'
+          : agent.notSignedIn
+            ? 'Has not signed in yet'
+            : !agent.inTeam
+              ? 'Not in this account’s team'
+              : undefined,
       })),
     [agents],
   );

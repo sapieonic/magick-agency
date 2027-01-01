@@ -11,6 +11,7 @@ import 'package:magick_agency_agent/core/auth/app_gate.dart';
 import 'package:magick_agency_agent/core/auth/auth_service.dart';
 import 'package:magick_agency_agent/core/auth/fake_auth_service.dart';
 import 'package:magick_agency_agent/core/session/account_choice.dart';
+import 'package:magick_agency_agent/core/session/client_config.dart';
 import 'package:magick_agency_agent/core/session/session_api.dart';
 import 'package:magick_agency_agent/core/session/session_store.dart';
 import 'package:magick_agency_agent/core/station/station_signals.dart';
@@ -64,13 +65,15 @@ void main() {
       });
     }
 
-    test('a version that could not be read is not judged: no update gate, straight in', () async {
-      h.server.standard(minSupported: '99.0.0');
+    test('a version that could not be read is not judged: no update gate, straight in, the rest of the config kept', () async {
+      h.server
+        ..standard()
+        ..json('GET', '/client-config', clientConfigJson(minSupported: '99.0.0', phone: phoneOn()));
       signedIn();
       h.identity = ClientIdentity.unknown;
       final c = h.container();
       expect(await startGate(c), isA<GateReady>());
-      expect(h.server.calls('GET', '/client-config'), isEmpty);
+      expect(c.read(clientConfigProvider)!.phoneSignIn.offered, isTrue);
     });
 
     test('restored user with one account → ready; scope set and remembered', () async {

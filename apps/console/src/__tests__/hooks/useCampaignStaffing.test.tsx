@@ -111,6 +111,35 @@ describe('useCampaignStaffing: who can be picked', () => {
     expect(result.current.agents.filter((a) => a.id === 'u-ravi')).toHaveLength(1);
   });
 
+  describe('a paused person (docs/mobile-number-sign-in.md MN12)', () => {
+    const PAUSED = { status: 'inactive', paused_at: '2026-12-20T00:00:00Z' } as const;
+    const withTeam = (...members: TenantMember[]) =>
+      mocks.useTeam.mockReturnValue({ members, loaded: true, loading: false, error: null, reload: vi.fn(async () => {}) });
+
+    it('is listed, marked paused, only while assigned here', async () => {
+      withTeam(member('u-ravi', 'Ravi Kumar', 'agent'), member('u-sunita', 'Sunita Rao', 'agent', PAUSED), member('u-tara', 'Tara', 'agent', PAUSED));
+      mocks.listCampaignAgents.mockResolvedValue({ agents: [assigned('u-sunita', 'Sunita Rao')] });
+      const { result } = renderHook(() => useCampaignStaffing('c1'));
+      await waitFor(() => expect(result.current.assignedIds).toEqual(['u-sunita']));
+      expect(result.current.agents.map((a) => a.id)).toEqual(['u-ravi', 'u-sunita']);
+      expect(result.current.agents[0]!.paused).toBeUndefined();
+      expect(result.current.agents[1]).toMatchObject({ name: 'Sunita Rao', persona: 'Agent', paused: true, inTeam: true });
+    });
+
+    it('is not marked when another seat of theirs reaches this account, or when only another account’s is paused', async () => {
+      withTeam(
+        member('u-ravi', 'Ravi Kumar', 'agent', PAUSED),
+        member('u-ravi', 'Ravi Kumar', 'agent', { account_id: null }),
+        member('u-other', 'Other Account', 'agent', { ...PAUSED, account_id: 'a2' }),
+      );
+      mocks.listCampaignAgents.mockResolvedValue({ agents: [assigned('u-ravi'), assigned('u-other', 'Other Account')] });
+      const { result } = renderHook(() => useCampaignStaffing('c1'));
+      await waitFor(() => expect(result.current.assignedIds).toHaveLength(2));
+      expect(result.current.agents.filter((a) => a.paused)).toEqual([]);
+      expect(result.current.agents.find((a) => a.id === 'u-other')!.inTeam).toBe(false);
+    });
+  });
+
   it('offers the invite link only to a reader who may invite', () => {
     const { result, rerender } = renderHook(() => useCampaignStaffing(null));
     expect(result.current.invitePath).toBe('/settings/team');
@@ -121,9 +150,9 @@ describe('useCampaignStaffing: who can be picked', () => {
 
   it('reads the team only when enabled: Settings turns it off for a reader below supervise', () => {
     renderHook(() => useCampaignStaffing(null));
-    expect(mocks.useTeam).toHaveBeenLastCalledWith({ enabled: true });
+    expect(mocks.useTeam).toHaveBeenLastCalledWith({ enabled: true, includePaused: true });
     renderHook(() => useCampaignStaffing(null, false));
-    expect(mocks.useTeam).toHaveBeenLastCalledWith({ enabled: false });
+    expect(mocks.useTeam).toHaveBeenLastCalledWith({ enabled: false, includePaused: true });
   });
 
   it('reads nobody’s assignment when disabled, even with a campaign', async () => {

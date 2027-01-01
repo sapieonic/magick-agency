@@ -69,6 +69,7 @@ function brandPlugin(b: Brand): Plugin {
  * `ws: true` on `/proxy` carries the station socket.
  */
 const API_PREFIXES = [
+  '/client-config',
   '/auth',
   '/accounts',
   '/tenants',

@@ -64,7 +64,7 @@ describe('tenant.routes — path id must match the proven tenant', () => {
       const res = await app.inject({ method: 'GET', url: `/tenants/${OURS}/members` });
 
       expect(res.statusCode).toBe(200);
-      expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, undefined);
+      expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, undefined, { includePaused: false });
       await app.close();
     });
 
@@ -188,7 +188,7 @@ describe('tenant.routes — path id must match the proven tenant', () => {
         const res = await app.inject({ method: 'GET', url: `/tenants/${OURS}/members` });
 
         expect(res.statusCode).toBe(200);
-        expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, ACCOUNT_A);
+        expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, ACCOUNT_A, { includePaused: false });
         await app.close();
       });
 
@@ -203,7 +203,7 @@ describe('tenant.routes — path id must match the proven tenant', () => {
         const app = await buildApp(OURS, { role: 'viewer', account_id: ACCOUNT_A }, ACCOUNT_B);
         await app.inject({ method: 'GET', url: `/tenants/${OURS}/members` });
 
-        expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, ACCOUNT_A);
+        expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, ACCOUNT_A, { includePaused: false });
         await app.close();
       });
 
@@ -213,7 +213,7 @@ describe('tenant.routes — path id must match the proven tenant', () => {
         const app = await buildApp(OURS, { role: 'tenant_owner', account_id: null }, ACCOUNT_B);
         await app.inject({ method: 'GET', url: `/tenants/${OURS}/members` });
 
-        expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, undefined);
+        expect(mocks.findByTenantIdWithUser).toHaveBeenCalledWith(OURS, undefined, { includePaused: false });
         await app.close();
       });
 

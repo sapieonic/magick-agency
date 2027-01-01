@@ -1,4 +1,5 @@
 import 'package:agency_wire/agency_wire.dart' show TenantAccessView;
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,9 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../telemetry/log.dart';
 
 /// The little the app keeps on the device: which account was last used, the
-/// agent's local preferences, and the last few numbers they searched in
+/// agent's local preferences, the last few numbers they searched in
 /// Customer history (as the console keeps them; cleared by "Clear" and on
-/// sign-out). Nothing else about contacts or calls, ever.
+/// sign-out), and for a few minutes the agent's own number while a sign-in
+/// code is on its way to it ([PendingPhoneCode]). Nothing else about contacts
+/// or calls, ever.
 abstract interface class KeyValueStore {
   Future<String?> getString(String key);
   Future<void> setString(String key, String value);
@@ -80,6 +83,25 @@ class LastAccount {
   int get hashCode => Object.hash(tenantId, accountId);
 }
 
+/// A sign-in code on its way to [e164]. Kept on the device because a low-end phone may stop the
+/// app while the agent reads the SMS, and asking for another code costs them a wait.
+@immutable
+class PendingPhoneCode {
+  const PendingPhoneCode({required this.e164, required this.verificationId, required this.sentAt});
+  final String e164;
+  final String verificationId;
+  final DateTime sentAt;
+
+  /// Past this the code is no use and the number is forgotten.
+  static const keptFor = Duration(minutes: 10);
+
+  @override
+  bool operator ==(Object other) =>
+      other is PendingPhoneCode && other.e164 == e164 && other.verificationId == verificationId && other.sentAt == sentAt;
+  @override
+  int get hashCode => Object.hash(e164, verificationId, sentAt);
+}
+
 class SessionStore {
   SessionStore(this._kv);
 
@@ -109,6 +131,38 @@ class SessionStore {
   static const recentSearchesKey = 'customer_history.recent_searches';
 
   Future<void> clearRecentSearches() => _kv.remove(recentSearchesKey);
+
+  static const _phoneKeys = (e164: 'sign_in.phone', verificationId: 'sign_in.verification_id', sentAt: 'sign_in.sent_at');
+
+  /// The code still worth typing, or null. One too old is removed.
+  Future<PendingPhoneCode?> readPhoneCode() async {
+    final values = await Future.wait([
+      _kv.getString(_phoneKeys.e164),
+      _kv.getString(_phoneKeys.verificationId),
+      _kv.getString(_phoneKeys.sentAt),
+    ]);
+    final [e164, verificationId, sent] = values;
+    final sentAt = DateTime.tryParse(sent ?? '');
+    if (e164 == null || verificationId == null || sentAt == null) return null;
+    final age = clock.now().difference(sentAt);
+    if (age.isNegative || age > PendingPhoneCode.keptFor) {
+      await clearPhoneCode();
+      return null;
+    }
+    return PendingPhoneCode(e164: e164, verificationId: verificationId, sentAt: sentAt);
+  }
+
+  Future<void> writePhoneCode(PendingPhoneCode code) async {
+    await Future.wait([
+      _kv.setString(_phoneKeys.e164, code.e164),
+      _kv.setString(_phoneKeys.verificationId, code.verificationId),
+      _kv.setString(_phoneKeys.sentAt, code.sentAt.toUtc().toIso8601String()),
+    ]);
+  }
+
+  Future<void> clearPhoneCode() async {
+    await Future.wait([_kv.remove(_phoneKeys.e164), _kv.remove(_phoneKeys.verificationId), _kv.remove(_phoneKeys.sentAt)]);
+  }
 }
 
 final sessionStoreProvider = Provider<SessionStore>((ref) => SessionStore(ref.watch(keyValueStoreProvider)));

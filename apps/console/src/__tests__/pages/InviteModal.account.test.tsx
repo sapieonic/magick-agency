@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   trackSetupEvent: vi.fn(),
 }));
 
+vi.mock('../../api/clientConfig', () => ({ getClientConfig: () => Promise.resolve({}) }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: mocks.useAuth }));
 vi.mock('../../contexts/TenantContext', () => ({ useTenant: mocks.useTenant }));
 vi.mock('../../hooks/useAccounts', () => ({ useAccounts: mocks.useAccounts }));

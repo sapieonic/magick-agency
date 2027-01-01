@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { getPool } from '../connection.js';
 import type { UserRecord, CreateUserInput } from '../models/user.model.js';
 
@@ -23,13 +24,20 @@ function isUuid(value: unknown): value is string {
 }
 
 export class UserRepository {
-  async create(input: CreateUserInput): Promise<UserRecord> {
-    const pool = getPool();
-    const result = await pool.query<UserRecord>(
-      `INSERT INTO users (firebase_uid, email, phone_number, display_name, avatar_url)
-       VALUES ($1, $2, $3, $4, $5)
+  /** `client` joins a caller's transaction. A number already on another row is a 23505 (MN1). */
+  async create(input: CreateUserInput, client?: Pick<PoolClient, 'query'>): Promise<UserRecord> {
+    const result = await (client ?? getPool()).query<UserRecord>(
+      `INSERT INTO users (firebase_uid, email, phone_number, display_name, avatar_url, phone_e164)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [input.firebase_uid, input.email, input.phone_number || '0000000000', input.display_name || null, input.avatar_url || null],
+      [
+        input.firebase_uid,
+        input.email ?? null,
+        input.phone_number || '0000000000',
+        input.display_name || null,
+        input.avatar_url || null,
+        input.phone_e164 ?? null,
+      ],
     );
     return result.rows[0]!;
   }
@@ -285,8 +293,9 @@ export class UserRepository {
     if (candidates.length === 0 || !isUuid(tenantId)) return resolved;
 
     const pool = getPool();
-    const result = await pool.query<{ id: string; display_name: string | null; email: string }>(
-      `SELECT DISTINCT u.id, u.display_name, u.email
+    // MN19: until the person accepts, the name this organisation typed, never the stored one.
+    const result = await pool.query<{ id: string; display_name: string | null; email: string | null; phone_e164: string | null }>(
+      `SELECT DISTINCT u.id, COALESCE(m.invited_name, u.display_name) AS display_name, u.email, u.phone_e164
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])
@@ -298,11 +307,11 @@ export class UserRepository {
     for (const row of result.rows) {
       // `display_name` is nullable and a user who never set one is still RESOLVED
       // — a different fact from "cannot identify this person", which is
-      // what a null answer means to the caller. Falling back to the email keeps
-      // those two apart; collapsing them would make a missing profile field read
-      // as a cross-tenant miss.
-      const name = row.display_name?.trim();
-      resolved.set(row.id, name && name.length > 0 ? name : row.email);
+      // what a null answer means to the caller. Falling back to the email, then to
+      // `Mobile ending 4821` (docs/mobile-number-sign-in.md MN7), keeps those two
+      // apart; collapsing them would make a missing profile field read as a
+      // cross-tenant miss.
+      resolved.set(row.id, personLabel(row));
     }
 
     return resolved;
@@ -336,11 +345,16 @@ export class UserRepository {
    * filtered — a revoked membership still means this person was legitimately in
    * this tenant, and a supervisor looking at a stale assignment needs to see who
    * it names.
+   *
+   * `email` is null for a person who signs in with a mobile number
+   * (docs/mobile-number-sign-in.md MN2). `phone_e164` is here for `personLabel`;
+   * never send it on whole (MN11). `display_name` is the name this organisation typed until the person
+   * accepts its invitation (MN19).
    */
   async findIdentitiesInTenant(
     userIds: readonly string[],
     tenantId: string,
-  ): Promise<Array<{ id: string; display_name: string | null; email: string; role: string }>> {
+  ): Promise<Array<{ id: string; display_name: string | null; email: string | null; phone_e164: string | null; role: string }>> {
     const candidates = [...new Set(userIds)].filter(isUuid);
     if (candidates.length === 0 || !isUuid(tenantId)) return [];
 
@@ -348,10 +362,11 @@ export class UserRepository {
     const result = await pool.query<{
       id: string;
       display_name: string | null;
-      email: string;
+      email: string | null;
+      phone_e164: string | null;
       role: string;
     }>(
-      `SELECT u.id, u.display_name, u.email, m.role
+      `SELECT u.id, COALESCE(m.invited_name, u.display_name) AS display_name, u.email, u.phone_e164, m.role
          FROM users u
          JOIN memberships m ON m.user_id = u.id
         WHERE u.id = ANY($1::uuid[])
@@ -401,6 +416,8 @@ export class UserRepository {
    * suspended accounts. The distinction this docstring already draws settles it:
    * "who should be told" is a question about a mailbox somebody is expected to be
    * reading, and `inactive` is the system's own record that they are not.
+   *
+   * A person with no email address has no mailbox and is left out (MN15).
    */
   async findAddressableMembersInAccount(
     tenantId: string,
@@ -417,6 +434,7 @@ export class UserRepository {
         WHERE m.tenant_id = $1::uuid
           AND m.status = 'active'
           AND u.status = 'active'
+          AND u.email <> ''
           AND (m.account_id IS NULL OR m.account_id = $2::uuid)`,
       [tenantId, scopedAccountId],
     );

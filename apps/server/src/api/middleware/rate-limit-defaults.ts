@@ -13,8 +13,9 @@
 //    the mobile app too: the coarse per-IP `ip_auth` bucket before auth, then the per-USER
 //    bucket once the session middleware has verified the caller. Nothing the floor does
 //    signed in touches the plain `ip` bucket.
-//  - Unauthenticated (`ip`, `RATE_LIMIT_MAX`): the mobile app's `GET /client-config` (the
-//    version gate at start-up, and twice in each pre-flight), invite pages (their own
+//  - Unauthenticated (`ip`, `RATE_LIMIT_MAX`): `GET /client-config` (the mobile app's
+//    version gate at start-up, and twice in each pre-flight; once as the console's sign-in, invite
+//    and Team pages open), invite pages (their own
 //    20/min per-route cap), sign-in refusals, 404s.
 //  - The station socket upgrade: its own `station` bucket per IP.
 //  - VoiceLink's status webhooks (`webhook`) and media stream (`carrier_media`), per carrier IP.

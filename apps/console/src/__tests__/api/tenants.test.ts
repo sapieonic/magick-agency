@@ -81,6 +81,24 @@ describe('listTenantMembers', () => {
     expect(tenantId).toBe('tenant-1');
   });
 
+  it('asks for paused people only when told to (MN12)', async () => {
+    respondWith([]);
+    await listTenantMembers('tenant-1', { includePaused: true });
+    expect(mocks.apiFetch.mock.calls[0]![0]).toMatch(/\/tenants\/tenant-1\/members\?include=paused$/);
+  });
+
+  it('is told to only where people are managed or named: a list that picks people to work with leaves them out', () => {
+    const files = import.meta.glob('../../{components,hooks,pages,utils,contexts}/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true });
+    const askers = Object.entries(files).filter(([, source]) => /includePaused: true/.test(source as string)).map(([path]) => path);
+    expect(askers.sort()).toEqual([
+      '../../components/agency/inbound/MissedCallsList.tsx',
+      '../../hooks/useCampaignStaffing.ts',
+      '../../pages/agency/DncPage.tsx',
+      '../../pages/agency/live/ListenHistoryPage.tsx',
+      '../../pages/team/TeamPage.tsx',
+    ]);
+  });
+
   it.each(['pending', 'active'] as const)(
     'carries invite_state=%s onto membership',
     async (state) => {

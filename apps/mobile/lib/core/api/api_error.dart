@@ -89,13 +89,23 @@ final class ApiUnauthorized extends ApiError {
   final SessionEndedCode code;
 
   @override
-  String get userMessage => code == SessionEndedCode.sessionRevoked ? signedOutMessage : expiredMessage;
+  String get userMessage => switch (code) {
+        SessionEndedCode.sessionRevoked => signedOutMessage,
+        SessionEndedCode.phoneSignInRequired => usePhoneMessage,
+        SessionEndedCode.emailSignInRequired => useEmailMessage,
+        SessionEndedCode.sessionTooOld || SessionEndedCode.unknown => expiredMessage,
+      };
 
   /// A sign-in that ran out (its age, a token that no longer verifies).
   static const expiredMessage = 'Your sign-in has expired. Please sign in again.';
 
   /// A sign-in the server ended on purpose (`session_revoked`): the console's words.
   static const signedOutMessage = 'You have been signed out. Please sign in again.';
+
+  /// This person signs in one way only and used the other
+  /// (docs/mobile-number-sign-in.md MN18): the console's words.
+  static const usePhoneMessage = 'Please sign in with your mobile number.';
+  static const useEmailMessage = 'Please sign in with your email address.';
 
   @override
   String toString() => 'ApiUnauthorized(${code.wire})';

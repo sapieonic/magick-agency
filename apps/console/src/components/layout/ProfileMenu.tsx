@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, LogOut, MonitorSmartphone, Moon, Sun } from 'lucide-react';
+import { personLabel, personSignIn } from '@magick-agency/domain/sign-in-number';
 import { ConfirmDialog } from '@magick-agency/web-ui/components/ConfirmDialog';
 import { signOutEverywhere } from '../../api/auth';
 import { useAuth } from '../../contexts/AuthContext';
@@ -105,7 +106,7 @@ export function ProfileMenu() {
     }
   }
 
-  const displayName = user?.display_name || user?.email || 'User';
+  const displayName = personLabel(user) ?? 'User';
   const nextTheme = theme === 'dark' ? 'light' : 'dark';
 
   return (
@@ -134,8 +135,8 @@ export function ProfileMenu() {
       {open && (
         <div className={styles.dropdown} id={panelId} data-testid="profile-menu">
           <div className={styles.dropdownHeader}>
-            <div className={styles.dropdownName}>{user?.display_name || 'User'}</div>
-            <div className={styles.dropdownEmail}>{user?.email}</div>
+            <div className={styles.dropdownName}>{displayName}</div>
+            {personSignIn(user) !== displayName && <div className={styles.dropdownEmail}>{personSignIn(user)}</div>}
           </div>
 
           {(tenantId || accountId) && (

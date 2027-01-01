@@ -48,7 +48,9 @@ const log = createChildLogger({ component: 'notification-routes' });
  * the filter lives in the handler. The catalog's one event,
  * `agency.campaign.completed`, floors at `agency.supervise`, so an `agent`
  * (level 5) is served an empty `events` list rather than a toggle that cannot
- * fire.
+ * fire. A person who signs in with a mobile number has no address to mail, so
+ * they are served an empty list too (docs/mobile-number-sign-in.md MN15); the
+ * client says why from the user's null `email`.
  */
 /**
  * The events this caller could actually RECEIVE, in catalog order, plus the
@@ -62,13 +64,14 @@ const log = createChildLogger({ component: 'notification-routes' });
  * reads it.
  */
 async function addressableEventsFor(
-  userId: string,
+  user: { id: string; email: string | null },
   tenantId: string,
 ): Promise<{ memberships: Awaited<ReturnType<typeof membershipRepository.findByUserAndTenant>>; visible: NotificationEventDefinition[] }> {
-  const memberships = await membershipRepository.findByUserAndTenant(userId, tenantId);
+  const memberships = await membershipRepository.findByUserAndTenant(user.id, tenantId);
   return {
     memberships,
-    visible: NOTIFICATION_EVENTS.filter((event) =>
+    // Every event is a mail, so a person with no address can receive none (MN15).
+    visible: !user.email ? [] : NOTIFICATION_EVENTS.filter((event) =>
       memberships.some((m) => isEventAddressableToRole(event, m.role)),
     ),
   };
@@ -116,7 +119,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     // accepting any catalog key, so a preference saved before a demotion
     // survives it and comes back when the role does). What it protects is the
     // page's honesty.
-    const { visible } = await addressableEventsFor(userId, tenantId);
+    const { visible } = await addressableEventsFor(request.user!, tenantId);
 
     const stored = await notificationPreferenceRepository.findForUser(userId, tenantId);
     const effective = resolveEffectivePreferences(stored, visible);
@@ -192,7 +195,7 @@ export async function notificationRoutes(app: FastifyInstance): Promise<void> {
     // comes back when the role does. The filter is about what this response
     // claims the caller is subscribed to, which is a statement about the page's
     // honesty, not an authorization boundary.
-    const { visible } = await addressableEventsFor(userId, tenantId);
+    const { visible } = await addressableEventsFor(request.user!, tenantId);
     const stored = await notificationPreferenceRepository.findForUser(userId, tenantId);
     const effective = resolveEffectivePreferences(stored, visible);
 

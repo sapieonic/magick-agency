@@ -49,6 +49,12 @@ describe('AgentPicker', () => {
     expect(screen.getByText('RK')).toBeTruthy();
   });
 
+  it('says that somebody’s access is paused, and still takes their tick off', () => {
+    const { onChange } = renderPicker({ agents: [agent('u-sunita', 'Sunita Rao', { paused: true })], selected: ['u-sunita'] });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sunita Rao', description: 'Agent Access paused' }));
+    expect(onChange).toHaveBeenLastCalledWith([]);
+  });
+
   it('adds and removes ticks, in list order', () => {
     const { onChange } = renderPicker({ selected: ['u-ravi'] });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Asha Rao' }));

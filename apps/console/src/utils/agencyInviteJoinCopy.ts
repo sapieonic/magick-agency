@@ -50,8 +50,8 @@ export function analyticsRole(role: Role): InvitedRole {
  *  equivalences are deliberately NOT normalised away: the server matches on the exact
  *  string, so treating `a.b@gmail.com` as the invited `ab@gmail.com` here would
  *  suppress a confirmation for a mismatch the backend still sees. */
-export function sameAddress(a: string | null, b: string): boolean {
-  return typeof a === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
+export function sameAddress(a: string | null, b: string | null): boolean {
+  return typeof a === 'string' && typeof b === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
 /** Firebase throws `FirebaseError`, whose `code` is the only stable part of it —
@@ -192,12 +192,12 @@ export const UNAVAILABLE_COPY: Record<
 > = {
   expired: {
     title: 'This invitation has expired',
-    body: 'Invitations are only good for a few days. Ask your supervisor to send a new one — it will arrive at the same address and work the same way.',
+    body: 'Invitations are only good for a few days. Ask your supervisor to send a new one — it will work the same way.',
     action: 'none',
   },
   claimed: {
     title: 'This invitation has already been used',
-    body: 'The organisation is set up and waiting for you. Sign in with the account you created and your station will open.',
+    body: 'The organisation is set up and waiting for you. Sign in the same way you joined. Your station will then open.',
     action: 'sign_in',
   },
   revoked: {
@@ -207,12 +207,12 @@ export const UNAVAILABLE_COPY: Record<
   },
   not_found: {
     title: 'We cannot find that invitation',
-    body: 'Links like this are long, and email programs often break them across two lines. Go back to the message and copy the whole link, or ask your supervisor to send it again.',
+    body: 'Links can get cut when they are copied. Go back to the message and copy the whole link, or ask your supervisor to send it again.',
     action: 'none',
   },
   identity_already_bound: {
     title: 'You are already set up',
-    body: 'This address already has an account, so there is nothing left to accept. Sign in and your station will open. If signing in does not work, ask your supervisor to send a new invitation.',
+    body: 'You already have an account, so there is nothing left to accept. Sign in and your station will open. If signing in does not work, ask your supervisor to send a new invitation.',
     action: 'sign_in',
   },
 };

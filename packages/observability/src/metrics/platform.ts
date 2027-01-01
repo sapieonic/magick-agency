@@ -58,10 +58,24 @@ export type InviteClaimResult =
   | 'cross_tenant_identity'
   // An `account_admin`-or-above invitation presented by a sign-in whose email is
   // not the invited address (decision B25). Refused before anything binds.
-  | 'address_required';
+  | 'address_required'
+  // An invitation to a mobile number presented by a sign-in that did not just prove that number
+  // (docs/mobile-number-sign-in.md MN4).
+  | 'phone_required';
 
 export const inviteClaimsTotal = counter<'result'>(meter, 'invite_claims_total', {
-  description: 'Invitation claim attempts, by outcome',
+  description: 'Invitation claim attempts, by outcome (invitations to a mobile number accepted at sign-in included)',
+});
+
+/** Why a seat was paused; the audit row's `details.cause` says the same (MN6, MN12, MN14). */
+export type SeatPauseCause = 'unused' | 'not_invited' | 'released';
+
+export const seatsPausedTotal = counter<'cause'>(meter, 'seats_paused_total', {
+  description: 'Seats of people who sign in with a mobile number, paused, by cause',
+});
+
+export const phoneInviteLimitRefusalsTotal = counter(meter, 'phone_invite_limit_refusals_total', {
+  description: 'Invitations to a mobile number refused because the organisation reached its daily limit (MN10)',
 });
 
 export const notificationSendsTotal = counter<'event_key' | 'result'>(meter, 'notification_sends_total', {

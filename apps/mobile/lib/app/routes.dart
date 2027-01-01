@@ -4,8 +4,18 @@ abstract final class Routes {
   static const splash = '/';
   static const updateRequired = '/update';
   static const signIn = '/sign-in';
+
+  /// Signing in with a mobile number, a child of [signIn] so back returns there. The number is
+  /// never in the path.
+  static const phoneSignIn = '/sign-in/mobile';
   static const verifyEmail = '/verify-email';
   static const noMembership = '/no-membership';
+
+  /// Signed in by mobile number, waiting for a yes or for a supervisor
+  /// (docs/mobile-number-sign-in.md MN6, MN12).
+  static const invitePending = '/invite-pending';
+  static const inviteExpired = '/invite-expired';
+  static const accessPaused = '/access-paused';
   static const accounts = '/accounts';
 
   /// The invite link path, identical to the console's (`/agency/join/:token`),
@@ -44,7 +54,13 @@ abstract final class Routes {
   static const myContactsPattern = '/home/contacts/:campaignId';
   static String myContacts(String campaignId) => '/home/contacts/$campaignId';
 
+  /// Screens of one gate state each: nobody signed out, nor anybody ready, belongs on one.
+  static const _ofOneState = {verifyEmail, noMembership, invitePending, inviteExpired, accessPaused};
+
   /// Paths reachable without a ready gate.
-  static bool isPublic(String path) =>
-      path == signIn || path == verifyEmail || path == noMembership || path == updateRequired || path.startsWith('/agency/join/');
+  static bool isPublic(String path) => isSignedOut(path) || _ofOneState.contains(path);
+
+  /// Paths reachable with nobody signed in.
+  static bool isSignedOut(String path) =>
+      path == signIn || path == phoneSignIn || path == updateRequired || path.startsWith('/agency/join/');
 }

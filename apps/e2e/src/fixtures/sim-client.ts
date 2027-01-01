@@ -42,6 +42,9 @@ export const sim = {
     if (!idToken) throw new Error(`sim: no ID token for ${email}: ${error ?? 'unknown'}`);
     return idToken;
   },
+  /** The code last texted to a mobile number (E.164) and not used yet; null when there is none. */
+  smsCode: async (number: string) =>
+    (await call<{ code: string | null }>('GET', `/_sim/firebase/sms?to=${encodeURIComponent(number)}`)).code,
   /** The run's seed (what `random` customers draw from) and the persona table. */
   health: () => call<{ seed: number; personas: Record<string, PersonaName> }>('GET', '/_sim/health'),
   /** The calls the carriers placed or took, to `number` only when given, placed at or after `since` (ms) when given. */

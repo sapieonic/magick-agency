@@ -182,6 +182,21 @@ describe('docker/web-headers.mjs writes each UI’s policy from its build (SEC61
     for (const sources of Object.values(p)) for (const s of sources) expect(s).not.toMatch(/^(\*|https:|wss:|http:|data:\*)$/);
   });
 
+  it('lets the console run what a sign-in code by SMS needs, and App Check only when the build has its key', () => {
+    const exchange = 'https://content-firebaseappcheck.googleapis.com';
+    const off = generate(html(SCRIPT), html(SCRIPT), PROD);
+    const on = generate(html(SCRIPT), html(SCRIPT), { ...PROD, VITE_FIREBASE_APPCHECK_SITE_KEY: 'site-key' });
+    if (!off.ok || !on.ok) throw new Error('no headers');
+    for (const p of [csp(off.console), csp(on.console)]) {
+      expect(p['script-src']).toEqual(expect.arrayContaining(['https://www.google.com/recaptcha/', 'https://www.gstatic.com/recaptcha/']));
+      expect(p['frame-src']).toEqual(expect.arrayContaining(['https://www.google.com/recaptcha/', 'https://recaptcha.google.com/recaptcha/']));
+      expect(p['connect-src']).toContain('https://www.google.com/recaptcha/');
+    }
+    expect(csp(off.console)['connect-src']).not.toContain(exchange);
+    expect(csp(on.console)['connect-src']).toContain(exchange);
+    expect(csp(on.superAdmin)['connect-src']).toEqual(["'self'"]);
+  });
+
   it.each([
     ['https://eu.i.posthog.com', ['https://eu.i.posthog.com', 'https://eu-assets.i.posthog.com']],
     ['https://us.i.posthog.com', ['https://us.i.posthog.com', 'https://us-assets.i.posthog.com']],

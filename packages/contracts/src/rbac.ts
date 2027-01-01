@@ -435,3 +435,17 @@ export function seatsRequireInvitedAddress(roles: Iterable<MembershipRole>): boo
   for (const role of roles) if (inviteRequiresMatchingAddress(role)) return true;
   return false;
 }
+
+/**
+ * Whether somebody who signs in with a mobile number and has no email address may hold `role`:
+ * `agent` alone (docs/mobile-number-sign-in.md MN3).
+ *
+ * A code sent by SMS proves less than an email account does: a SIM can be swapped, and a number left
+ * unused is given to a new customer. An agent sees only their own work at a station; from `viewer`
+ * up a seat reads the organisation's calls, contacts and reports. The same line as
+ * {@link inviteRequiresMatchingAddress} draws, for the same reason. Asked by the invite, the role
+ * change, the access save and their forms; the database holds the invitation to it too.
+ */
+export function roleAllowsPhoneOnly(role: MembershipRole): boolean {
+  return !inviteRequiresMatchingAddress(role);
+}

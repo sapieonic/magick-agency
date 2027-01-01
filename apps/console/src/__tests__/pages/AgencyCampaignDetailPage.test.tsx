@@ -1665,7 +1665,7 @@ describe('campaign detail — assigned agents', () => {
     await screen.findByRole('heading', { name: 'Assigned agents' });
     // A supervisor DOES read the member list — the gate is on the permission,
     // not on the panel being invisible.
-    await waitFor(() => expect(mocks.listTenantMembers).toHaveBeenCalledWith('tenant-1'));
+    await waitFor(() => expect(mocks.listTenantMembers).toHaveBeenCalledWith('tenant-1', { includePaused: false }));
 
     fireEvent.change(screen.getByLabelText('Add someone'), { target: { value: 'usr-2' } });
     fireEvent.click(screen.getByRole('button', { name: /^assign$/i }));

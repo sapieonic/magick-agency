@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { userRepository, type ProvenEmailResolution } from '@magick-agency/db/repositories/user.repository';
@@ -8,7 +7,7 @@ import type { MembershipRecord, MembershipRole } from '@magick-agency/db/models/
 import type { UserRecord } from '@magick-agency/db/models/user.model';
 import { createChildLogger } from '@magick-agency/observability';
 import {
-  PENDING_UID_PREFIX,
+  pendingStubUid,
   UNVERIFIED_ADDRESS_HOLDER,
 } from '../auth/firebase-identity.js';
 import { issueInvite, type IssueInviteInput } from './invite-issuer.js';
@@ -33,11 +32,6 @@ import type { InviteEmailResult } from '../notifications/invite-mailer.js';
  */
 
 const log = createChildLogger({ component: 'membership-provisioning' });
-
-/** A `users.firebase_uid` for a stub nobody has signed in as yet, from the SHARED prefix. */
-export function pendingStubUid(): string {
-  return `${PENDING_UID_PREFIX}${randomUUID()}`;
-}
 
 /**
  * The 409 for an address every `users` row of which is `email_unverified`: the identity
@@ -428,7 +422,7 @@ export async function addTenantMember(input: {
     const leftover = existingMemberships.rows.find((m) => m.account_id === contextAccountId);
     const membershipResult = leftover
       ? await client.query(
-        `UPDATE memberships SET status = 'active', role = $1 WHERE id = $2 RETURNING *`,
+        `UPDATE memberships SET status = 'active', role = $1, paused_at = NULL WHERE id = $2 RETURNING *`,
         [role, leftover.id],
       )
       : contextAccountId === null

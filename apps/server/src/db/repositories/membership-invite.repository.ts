@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg';
 import { getPool } from '@magick-agency/db';
 import { withTransaction } from '@magick-agency/db/utils/transaction';
 import { seatsRequireInvitedAddress, type MembershipRole } from '@magick-agency/contracts';
@@ -84,7 +85,9 @@ function isLiveInviteCollision(err: unknown): boolean {
  * defect the table exists to close: `users.email` carries only a non-unique
  * index, so an address is not an identity in this
  * schema. The token's hash is the only thing that resolves an invite, and the
- * membership id is the only thing that resolves a user from it.
+ * membership id is the only thing that resolves a user from it. An invitation to a mobile number is
+ * found by the number too, at a sign-in that proved it: that lookup is
+ * `phone-identity.repository.ts`'s, and so is claiming one (docs/mobile-number-sign-in.md MN6).
  *
  * ── The tenant boundary is IN the statement, not downstream of it ───────────
  * {@link MembershipInviteRepository.createSupersedingOutstanding} takes a
@@ -162,9 +165,13 @@ export class MembershipInviteRepository {
    * branched around: "one live token per membership" is a property of the write,
    * not of which route made it, and a second issuing path that skipped the
    * revoke is exactly how the invariant would come back apart.
+   *
+   * `client` joins the caller's transaction: an invitation to a mobile number is written with its
+   * seat and under its daily limit (docs/mobile-number-sign-in.md MN10, MN14).
    */
   async createSupersedingOutstanding(
     input: CreateMembershipInviteInput,
+    client?: PoolClient,
   ): Promise<MembershipInviteRecord> {
     // `withTransaction` destroys a client whose ROLLBACK failed instead of
     // returning it to the pool: it may still hold an open transaction.
@@ -182,22 +189,23 @@ export class MembershipInviteRepository {
 
         const result = await client.query<MembershipInviteRecord>(
           `INSERT INTO membership_invites
-             (membership_id, tenant_id, email, role, token_hash, expires_at, invited_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+             (membership_id, tenant_id, email, role, token_hash, expires_at, invited_by, phone_e164)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            RETURNING *`,
           [
             input.membership_id,
             input.tenant_id,
-            input.email,
+            input.email ?? null,
             input.role,
             input.token_hash,
             input.expires_at,
             input.invited_by ?? null,
+            input.phone_e164 ?? null,
           ],
         );
 
         return result.rows[0]!;
-      }, { pool: getPool() });
+      }, { pool: getPool(), client });
     } catch (err) {
       // Mapped AFTER the rollback, which `withTransaction` has already issued.
       if (isLiveInviteCollision(err)) throw new LiveInviteConflictError();

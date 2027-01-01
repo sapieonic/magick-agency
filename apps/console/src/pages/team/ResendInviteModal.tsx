@@ -4,7 +4,9 @@ import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { useTenant } from '../../contexts/TenantContext';
 import { resendInvite } from '../../api/invites';
 import { CopyableField } from '../../components/common/CopyableField';
+import { personSignIn } from '@magick-agency/domain/sign-in-number';
 import type { ResendInviteResult, TenantMember } from '../../types/team';
+import { PhoneHandoff, phoneRefusal } from './phoneInvite';
 import { isInvitationLink } from './teamInvites';
 import styles from './TeamPage.module.css';
 
@@ -49,36 +51,46 @@ export function ResendInviteModal({
       setResult(answer ?? {});
       onResent();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send that invitation');
+      setError(phoneRefusal(err) ?? (err instanceof Error ? err.message : 'Could not send that invitation'));
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Not while it is being made: the old link is dead already, and the new one is shown here only.
+  const close = () => {
+    if (!submitting) onClose();
+  };
+
   const emailed = result?.invite_email?.sent === true;
+  /** Their email address, or the number of somebody who has none: then nothing is sent (MN8). */
+  const signIn = personSignIn(member.user) ?? '';
+  const phone = member.user.email === null ? member.user.phone_e164 : null;
 
   return (
     <Modal
       open
       size="sm"
-      onClose={onClose}
-      title={result ? (emailed ? 'Invitation sent' : 'Now send them the link') : 'Resend invitation'}
+      onClose={close}
+      title={result ? (emailed ? 'Invitation sent' : 'Now send them the link') : phone ? 'New invitation link' : 'Resend invitation'}
     >
-      {result ? (
+      {result && phone ? (
+        <PhoneHandoff name={member.user.display_name} phone={phone} link={result.sign_in_url} />
+      ) : result ? (
         <>
           {emailed ? (
             <p className={styles.handoffLead} data-testid="resend-emailed">
-              We’ve emailed <strong>{member.user.email}</strong> a new link. Any
+              We’ve emailed <strong>{signIn}</strong> a new link. Any
               earlier one has stopped working.
             </p>
           ) : (
             <p className={styles.handoffLead} data-testid="resend-handoff">
-              <strong>{member.user.email}</strong> has a new invitation, but we didn’t
+              <strong>{signIn}</strong> has a new invitation, but we didn’t
               email them — send them the link yourself. Any earlier one has stopped
               working.
             </p>
           )}
-          <CopyableField label="Their email" value={member.user.email} mono />
+          <CopyableField label="Their email" value={signIn} mono />
           {/*
             The server's link, and only the server's. There is no client-side
             derivation for this one: the useful link carries the freshly
@@ -117,10 +129,12 @@ export function ResendInviteModal({
       ) : (
         <>
           <p className={styles.handoffLead}>
-            Send <strong>{member.user.email}</strong> a new invitation. Any earlier link
-            stops working straight away, so only do this if they still need one.
+            {phone
+              ? <>Make a new link for <strong>{member.user.display_name ?? signIn}</strong>, for you to send to them.</>
+              : <>Send <strong>{signIn}</strong> a new invitation.</>}{' '}
+            Any earlier link stops working straight away, so only do this if they still need one.
           </p>
-          {error && <p className="error-text">{error}</p>}
+          {error && <p className="error-text" role="alert">{error}</p>}
         </>
       )}
       <div className={styles.modalFooter}>
@@ -130,7 +144,7 @@ export function ResendInviteModal({
           </button>
         ) : (
           <>
-            <button type="button" className="btn-secondary" onClick={onClose}>
+            <button type="button" className="btn-secondary" onClick={close} disabled={submitting}>
               Cancel
             </button>
             <button
@@ -141,7 +155,7 @@ export function ResendInviteModal({
               data-autofocus="true"
             >
               <Send size={14} />
-              {submitting ? 'Sending...' : 'Send invitation'}
+              {phone ? (submitting ? 'Making…' : 'Make new link') : (submitting ? 'Sending...' : 'Send invitation')}
             </button>
           </>
         )}

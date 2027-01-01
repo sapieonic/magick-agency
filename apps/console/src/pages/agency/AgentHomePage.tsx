@@ -1,6 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarClock, CircleCheck, Clock, Ear, OctagonX, Pause, Phone, RefreshCw } from 'lucide-react';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { useTenant } from '../../contexts/TenantContext';
 import { useOptionalAuth } from '../../contexts/AuthContext';
 import { useTenantAccess } from '../../contexts/TenantAccessContext';
@@ -87,7 +88,7 @@ export function AgentHomePage() {
   const [params] = useSearchParams();
   const persona = agencyPersona(role);
   const user = useOptionalAuth()?.user ?? null;
-  const agentName = user?.display_name?.trim() || user?.email || 'Agent';
+  const agentName = personLabel(user) ?? 'Agent';
   const firstName = (user?.display_name ?? '').trim().split(/\s+/)[0] || null;
   // A paused list's line names the hold while the account is on hold (TA50).
   const { readOnly } = useTenantAccess();

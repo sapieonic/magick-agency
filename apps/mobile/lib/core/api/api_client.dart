@@ -19,6 +19,25 @@ abstract interface class IdTokenSource {
   Future<String?> idToken({bool forceRefresh = false});
 }
 
+/// The ID token requests go on using while somebody else is being signed in on this phone: Firebase
+/// has one user at a time, and the last requests of the old one (off duty, forget the push device)
+/// must not go out as the new one. Set and cleared by the app gate.
+class IdTokenHold {
+  String? token;
+}
+
+/// [_source], or the token held.
+class HeldIdTokens implements IdTokenSource {
+  const HeldIdTokens(this._source, this._hold);
+
+  final IdTokenSource _source;
+  final IdTokenHold _hold;
+
+  @override
+  Future<String?> idToken({bool forceRefresh = false}) async =>
+      _hold.token ?? await _source.idToken(forceRefresh: forceRefresh);
+}
+
 /// The tenant and account every agency request is scoped to. The server
 /// requires `X-Tenant-Id`; an agent always sends `X-Account-Id` too, so the
 /// server never has to guess which membership row applies.

@@ -375,6 +375,8 @@ describe('DNC — attribution', () => {
     render(<DncPage />);
 
     expect(await screen.findByText('Priya Menon')).toBeTruthy();
+    // Somebody whose access is paused still has a name.
+    expect(mocks.useTeam).toHaveBeenLastCalledWith({ includePaused: true });
   });
 
   it('says Unattributed rather than leaving a blank', async () => {

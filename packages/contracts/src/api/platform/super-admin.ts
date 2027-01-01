@@ -148,8 +148,12 @@ export interface SuperAdminTenantMember {
   user_id: string;
   tenant_id: string;
   role: string;
+  /** `active`, or `inactive` for a seat paused with its mobile number unused (MN12). */
   status: string;
-  email: string;
+  /** `null` for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2). */
+  email: string | null;
+  /** The mobile number they sign in with, E.164, or `null`. */
+  phone_e164: string | null;
   phone_number: string;
   display_name: string | null;
   avatar_url: string | null;
@@ -333,7 +337,10 @@ export interface CreateTenantResponse {
 
 export interface SuperAdminUser {
   id: string;
-  email: string;
+  /** `null` for a person who signs in with a mobile number only (docs/mobile-number-sign-in.md MN2). */
+  email: string | null;
+  /** The mobile number they sign in with, E.164, or `null`. */
+  phone_e164: string | null;
   phone_number: string;
   display_name: string | null;
   avatar_url: string | null;
@@ -346,6 +353,7 @@ export interface SuperAdminUser {
     tenant_id: string;
     tenant_name: string;
     role: string;
+    /** As {@link SuperAdminTenantMember.status}. */
     membership_status: string;
   }>;
 }

@@ -9,5 +9,6 @@
   "GOOGLE_IOS_CLIENT_ID": "",
   "GOOGLE_SERVER_CLIENT_ID": "",
   "POSTHOG_KEY": "",
-  "POSTHOG_HOST": ""
+  "POSTHOG_HOST": "",
+  "APP_CHECK": "false"
 }

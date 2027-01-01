@@ -19,6 +19,7 @@ class Env {
     required this.googleServerClientId,
     required this.posthogKey,
     required this.posthogHost,
+    this.appCheck = false,
   });
 
   factory Env.fromDefines() => const Env(
@@ -33,6 +34,7 @@ class Env {
         googleServerClientId: String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID'),
         posthogKey: String.fromEnvironment('POSTHOG_KEY'),
         posthogHost: String.fromEnvironment('POSTHOG_HOST'),
+        appCheck: bool.fromEnvironment('APP_CHECK'),
       );
 
   final String flavor;
@@ -54,6 +56,11 @@ class Env {
   final String posthogKey;
   final String posthogHost;
 
+  /// Whether Firebase App Check proves this app to Firebase (`APP_CHECK`). Off unless the build
+  /// says so: it needs its own set-up in the Firebase project (docs/mobile.md, "Mobile number
+  /// sign-in").
+  final bool appCheck;
+
   /// This platform's Firebase app id (iOS and Android each register their own).
   String get firebaseAppId => defaultTargetPlatform == TargetPlatform.iOS ? firebaseAppIdIos : firebaseAppIdAndroid;
 
@@ -61,6 +68,11 @@ class Env {
   /// id `Firebase.initializeApp` throws, so a build missing it runs signed
   /// out instead (`UnconfiguredAuthService`).
   bool get hasFirebase => firebaseApiKey.isNotEmpty && firebaseProjectId.isNotEmpty && firebaseAppId.isNotEmpty;
+
+  /// Whether this build can sign in with a mobile number. On iOS Firebase returns from its web check
+  /// through the reversed client id's URL scheme; with no client id it looks for one `Info.plist`
+  /// does not have and stops the app (`fatalError`), so it must never be asked.
+  bool get canPhoneSignIn => defaultTargetPlatform != TargetPlatform.iOS || googleIosClientId.isNotEmpty;
 
   /// This config with Firebase taken out: what the app runs on when
   /// initialising Firebase failed at start-up.

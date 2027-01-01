@@ -1,6 +1,7 @@
 import { auditRepository as platformAuditRepository } from '@magick-agency/db/repositories/platform/audit.repository';
 import { auditRepository } from '@magick-agency/db/repositories/audit.repository';
 import { userRepository } from '@magick-agency/db/repositories/user.repository';
+import { personLabel } from '@magick-agency/domain/sign-in-number';
 import { createChildLogger } from '@magick-agency/observability';
 import { getAuditRetentionHorizon } from '../audit/audit-retention.js';
 import {
@@ -253,8 +254,7 @@ async function resolveDisplayNames(
     const identities = await userRepository.findIdentitiesInTenant(userIds, tenantId);
     const names = new Map<string, string | null>();
     for (const identity of identities) {
-      const name = identity.display_name?.trim();
-      names.set(identity.id, name && name.length > 0 ? name : identity.email);
+      names.set(identity.id, personLabel(identity));
     }
     return names;
   } catch (err) {

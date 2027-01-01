@@ -166,6 +166,7 @@ const ALL_MIGRATIONS = [
   '0125_automation_turns',
   '0126_action_runs_steps',
   '0127_action_runs_steps_validate',
+  '0128_mobile_number_sign_in',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */

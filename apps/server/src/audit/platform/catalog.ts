@@ -339,6 +339,16 @@ export const PLATFORM_AUDIT_ACTIONS = [
   // seat's account (none for an organisation-wide seat); `resource_type` `membership`, `resource_id`
   // the person's user id; `details` carry `{ user_id, membership_id, from, to, account_id }`.
   'user.role_changed',
+  // Mobile number sign-in (docs/mobile-number-sign-in.md MN12, MN13), one row per seat, written with
+  // the change. Paused: the system actor; `details` carry `{ user_id, membership_id, account_id,
+  // cause }` (`unused`: the number went unproved too long; `not_invited`: the number was accepted
+  // but this seat's own invitation had closed, MN6; `released`: the number was invited again as
+  // somebody else's, MN14). Resumed: the supervisor. Neither carries the number (MN11). Released: the
+  // number was taken off the person (MN14), by the system, one row per seat they still had, paused or
+  // not; `{ user_id, membership_id, account_id, phone_last4 }`, never who invited the number.
+  'user.access_paused',
+  'user.access_resumed',
+  'user.phone_released',
   // Sign out everywhere by an admin for someone they manage (`POST /users/:id/sign-out-everywhere`,
   // SEC22). Filed with no account, in the caller's organisation, in the revocation's own
   // transaction (SEC34, a critical action); `resource_type` `membership`, `resource_id` the

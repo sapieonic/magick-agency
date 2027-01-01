@@ -96,6 +96,7 @@ export const DENIED_EXPECTED: ReadonlyMap<string, string> = new Map([
   ['POST /invites/resend', 'resend an invitation'],
   ['PUT /users/:id/role', 'change a member\'s role'],
   ['DELETE /users/:id/membership', 'remove a member'],
+  ['POST /users/:id/resume', 'turn a member\'s paused access back on'],
   ['POST /accounts', 'create an account'],
   // AN14: which accounts use a number is administration, frozen on hold like the rest of it.
   ['PUT /phone-numbers/organisation/:assignmentId/accounts', 'change which accounts use a number'],

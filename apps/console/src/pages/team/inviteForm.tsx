@@ -6,8 +6,9 @@ import { dialerOn } from '../../utils/consoleNav';
 import { inviteUser } from '../../api/users';
 import { CopyableField } from '../../components/common/CopyableField';
 import { trackSetupEvent } from '../../analytics/events';
-import type { InviteUserInput, InviteUserResult } from '../../types/team';
+import type { InviteByEmailInput, InviteByPhoneInput, InviteUserInput, InviteUserResult } from '../../types/team';
 import { INVITE_ROLES, getRoleDescription } from './teamRoles';
+import { PhoneHandoff, phoneRefusal } from './phoneInvite';
 import { inviteSignInUrl, isInvitationLink } from './teamInvites';
 import styles from './TeamPage.module.css';
 
@@ -28,9 +29,12 @@ function getInviteFailureReason(error: unknown): 'validation_error' | 'invite_er
   return 'unknown_error';
 }
 
+/** Who is invited: an email address, or a mobile number with a name (MN7). */
+export type Invitee = Pick<InviteByEmailInput, 'email'> | Pick<InviteByPhoneInput, 'phone' | 'name'>;
+
 /** A completed invite, and everything the hand-off needs to describe it. */
 export interface CreatedInvite {
-  email: string;
+  to: Invitee;
   role: InviteRole;
   /**
    * What the server said about it.
@@ -45,7 +49,7 @@ export interface CreatedInvite {
 }
 
 export interface InviteRequest {
-  email: string;
+  to: Invitee;
   role: InviteRole;
   /** The account to put them in; `undefined` for every account (a tenant-wide seat). */
   accountId: string | undefined;
@@ -85,9 +89,8 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
 
-  const submit = async ({ email, role, accountId, accounts }: InviteRequest): Promise<void> => {
-    const invitedEmail = email.trim();
-    if (!tenantId || !invitedEmail || submitting) return;
+  const submit = async ({ to, role, accountId, accounts }: InviteRequest): Promise<void> => {
+    if (!tenantId || submitting) return;
     setSubmitting(true);
     setError(null);
     const several = accounts && accounts.length > 0 ? accounts : null;
@@ -97,8 +100,8 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
       const result = await inviteUser(
         tenantId,
         several
-          ? { email: invitedEmail, role: askedRole, accounts: several }
-          : { email: invitedEmail, role, account_id: accountId },
+          ? { ...to, role: askedRole, accounts: several }
+          : { ...to, role, account_id: accountId },
       );
       trackSetupEvent('team_invite_sent', { role: askedRole, account_scoped: Boolean(accountId) || Boolean(accounts?.length) });
       onCreated?.();
@@ -110,20 +113,20 @@ export function useInviteSubmission(tenantId: string | null, onCreated?: () => v
         page down AFTER the membership had been written, which is the one moment
         the inviter most needs to be told what happened.
       */
-      setCreated({ email: invitedEmail, role: issuedRole(result, askedRole), result: result ?? {} });
+      setCreated({ to, role: issuedRole(result, askedRole), result: result ?? {} });
     } catch (err) {
       trackSetupEvent('team_invite_failed', {
         role: askedRole,
         account_scoped: Boolean(accountId) || Boolean(accounts?.length),
         reason: getInviteFailureReason(err),
       });
-      setError(err instanceof Error ? err.message : 'Failed to send invite');
+      setError(phoneRefusal(err) ?? (err instanceof Error ? err.message : 'Failed to send invite'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  return { submitting, error, created, submit };
+  return { submitting, error, created, submit, clearCreated: () => setCreated(null) };
 }
 
 /**
@@ -191,14 +194,18 @@ export function InviteRoleSelect({
  *
  * The loading window is treated as "not yet known" for the same reason. It
  * resolves in a moment and the supervisor is reading a modal they just opened.
+ *
+ * `onlyWhenGated`: an invitation to a number says where its link leads already, so it takes the
+ * warning alone.
  */
-function AgentLinkNote() {
+function AgentLinkNote({ onlyWhenGated = false }: { onlyWhenGated?: boolean }) {
   const { isEnabled: capabilityEnabled, loading: governanceLoading } = useGovernance();
   const { isEnabled: flagEnabled, status: flagStatus } = useFeatureFlags();
 
   const settled = !governanceLoading && flagStatus !== 'loading';
   const dialerReady = settled && dialerOn({ isFlagEnabled: flagEnabled, isCapabilityEnabled: capabilityEnabled });
 
+  if (dialerReady && onlyWhenGated) return null;
   if (dialerReady) {
     /* The agent's link is not the platform's front door, and the copy SAYS so
        rather than leaving the comment to explain it: a supervisor who sees an
@@ -237,6 +244,44 @@ export function inviteHandoffTitle(created: CreatedInvite): string {
  * The hand-off after an invite: who was told, and if nobody was, the link to pass on.
  */
 export function InviteHandoff({ created }: { created: CreatedInvite }) {
+  const { to } = created;
+  if ('phone' in to) {
+    const knownAs = created.result.user?.display_name ?? to.name;
+    return (
+      <>
+        <NumberAlreadyKnown typed={to.name} knownAs={knownAs} resumed={created.result.access_resumed === true} />
+        <PhoneHandoff name={knownAs} phone={to.phone} link={created.result.sign_in_url} />
+        <AgentLinkNote onlyWhenGated />
+      </>
+    );
+  }
+  return <EmailHandoff created={created} email={to.email} />;
+}
+
+/**
+ * A number belongs to one person (MN1), so one this organisation knows keeps its person and their name
+ * (one only another organisation knows goes by the name typed until they accept, MN19). Said
+ * here, because the list will not show the name just typed, and because a number whose access was
+ * paused may have a new owner by now (MN13, MN14).
+ */
+function NumberAlreadyKnown({ typed, knownAs, resumed }: { typed: string; knownAs: string; resumed: boolean }) {
+  if (!resumed && knownAs === typed) return null;
+  return (
+    <p className={styles.accessWarning} role="status" data-testid="number-already-known">
+      {resumed ? (
+        <>
+          This number is already on your team as <strong>{knownAs}</strong>. Their access was paused, and it
+          is on again now. If the number belongs to somebody else today, remove {knownAs} from the team and
+          invite the number again.
+        </>
+      ) : (
+        <>Your organisation already knows this number as <strong>{knownAs}</strong>, so your team sees that name.</>
+      )}
+    </p>
+  );
+}
+
+function EmailHandoff({ created, email }: { created: CreatedInvite; email: string }) {
   /**
    * Whether the server actually told them.
    *
@@ -297,11 +342,11 @@ export function InviteHandoff({ created }: { created: CreatedInvite }) {
     return (
       <>
         <p className={styles.handoffLead} data-testid="invite-emailed">
-          We’ve emailed <strong>{created.email}</strong> a link to join. It works
+          We’ve emailed <strong>{email}</strong> a link to join. It works
           once, and they set up their own sign-in from it.
           {exactAddress && ' They have to accept it signed in as this exact address.'}
         </p>
-        <CopyableField label="Their email" value={created.email} mono />
+        <CopyableField label="Their email" value={email} mono />
       </>
     );
   }
@@ -311,14 +356,14 @@ export function InviteHandoff({ created }: { created: CreatedInvite }) {
       {/* Stated first and without hedging. An inviter who reads nothing else here
           has to leave knowing the invite is sitting still until they act. */}
       <p className={styles.handoffLead} data-testid="invite-handoff">
-        <strong>{created.email}</strong> can now join, but we didn’t email them —
+        <strong>{email}</strong> can now join, but we didn’t email them —
         send them the link yourself.{' '}
         {tokenLink
           ? `It works once, so send it only to them.${
             exactAddress ? ' They have to accept it signed in as this exact address.' : ''}`
           : 'They have to sign in with this exact address for the invite to find them.'}
       </p>
-      <CopyableField label="Their email" value={created.email} mono />
+      <CopyableField label="Their email" value={email} mono />
       <CopyableField label={tokenLink ? 'Invitation link' : 'Sign-in link'} value={signInUrl} mono />
       {created.role === 'agent' && <AgentLinkNote />}
     </>

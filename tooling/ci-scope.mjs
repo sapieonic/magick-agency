@@ -123,6 +123,7 @@ export const MOBILE_PREFIXES = [
   'packages/domain/src/fact-fields.ts',
   'packages/domain/src/fact-phone.ts',
   'packages/domain/src/fact-tiles.ts',
+  'packages/domain/src/sign-in-number.ts',
   '.github/workflows/mobile.yml',
 ];
 

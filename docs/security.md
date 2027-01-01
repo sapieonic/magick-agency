@@ -529,7 +529,9 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   removal's transaction, SEC25; a super-admin's removal and an access save too, SEC33) and by
   deactivating the user row (`userRepository.update`). The
   cached user row is dropped with retries (`invalidateUserCacheForRevocation`); the cache carries
-  the column, so a cached row is judged too. Where: `packages/db/src/repositories/user.repository.ts`,
+  the column, so a cached row is judged too. Joining with a mobile number sets it as well, to end
+  sign-ins a former holder of the number may still have (`mobile-number-sign-in.md` MN18). Where:
+  `packages/db/src/repositories/user.repository.ts`,
   `membership.repository.ts`, `apps/server/src/auth/session.middleware.ts`.
 - **SEC22. Sign out of all devices.** `POST /auth/sign-out-everywhere`: anyone signed in, for
   themselves (not tenant-scoped). `POST /users/:id/sign-out-everywhere`: an admin, for a person
@@ -576,7 +578,10 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   `AUTH_SESSION_MAX_AGE_HOURS` ago (default 720, 30 days; 1–8760) is refused 401
   `{ code: 'session_too_old' }`. 30 days because the agent app has no cap of its own: an agent
   signs in again about once a month, never mid-shift by surprise more than that, and the console's
-  six-hour cap (browser-side, `utils/session.ts`) still comes first there. Where: `session-rules.ts`,
+  six-hour cap (browser-side, `utils/session.ts`) still comes first there. The same code refuses a
+  mobile number's code that is over an hour old where it is used to join. A third rule reads how the
+  person signed in: `phone_sign_in_required` and `email_sign_in_required` (`mobile-number-sign-in.md`
+  MN18). Where: `session-rules.ts`,
   `config/blocks/platform.ts` (`sessions.maxAgeHours`).
 
 ### Remove, and what it takes away (F5, F32)
@@ -651,6 +656,11 @@ Findings F3, F5, F18, F20 and F32. Each ruling: the rule, why, where.
   re-check under the user's lock (AX13), `GET /invites/:token`'s `requires_matching_address` and
   the console's invite panel ("They have to accept it signed in as this exact address"); the join
   pages already show "Use the address this invitation was sent to" whenever that flag is set.
+  An agent's invitation to a mobile number is stricter: only a sign-in that just proved that very
+  number claims it, and a person without an email address can be given no other role; and an
+  emailed invitation is never accepted by a sign-in made with a mobile number (MN18)
+  (`docs/mobile-number-sign-in.md` MN3–MN5; the pause of unused numbers is MN12, a number that
+  changed hands MN14).
   Amends B25. Where: `packages/contracts/src/rbac.ts` (`inviteRequiresMatchingAddress`),
   `apps/server/src/api/routes/invites.routes.ts`, `apps/console/src/pages/team/inviteForm.tsx`.
 - **SEC32. The sender of an agent's invitation is told when it is accepted on another address.**
@@ -908,11 +918,13 @@ F31's nginx part (the web image's base).
   `base-uri 'self'`, `frame-ancestors 'none'`, `form-action 'self'` (both UIs). Scripts: `'self'`,
   the inline-script hashes, `blob:` (the soft phone's audio worklet is built in the page,
   `utils/audio-worklet-processor.ts`), `https://apis.google.com` (Firebase's Google sign-in
-  pop-up), Google's reCAPTCHA paths (Firebase Auth loads them if the project turns on
-  email/password protection) and PostHog's assets host when a key is set. Connections: `'self'`,
+  pop-up), Google's reCAPTCHA paths (Firebase Auth runs it before it sends a sign-in code by SMS,
+  `docs/mobile-number-sign-in.md`, and if the project turns on email/password protection) and PostHog's assets host when a key is set. Connections: `'self'`,
   `wss://` and the request's own host (nginx's `$csp_socket_self`, a plain hostname only, for
   browsers whose `'self'` does not cover WebSockets), `CONSOLE_API_BASE_URL` as https and wss,
-  `identitytoolkit` and `securetoken.googleapis.com`, PostHog's API and assets hosts (cloud
+  `identitytoolkit` and `securetoken.googleapis.com`, reCAPTCHA's path on `www.google.com`,
+  `content-firebaseappcheck.googleapis.com` only when the build has `VITE_FIREBASE_APPCHECK_SITE_KEY`,
+  PostHog's API and assets hosts (cloud
   regions split into the two; any other host is both), `blob:` and the recording hosts (the
   waveform reads the audio it plays). Frames: `VITE_FIREBASE_AUTH_DOMAIN` and reCAPTCHA. Images:
   `'self'`, `data:`, `blob:` and Google's photo hosts (SEC68). Styles: `'self'`,

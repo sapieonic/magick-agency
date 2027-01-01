@@ -6,6 +6,7 @@ import {
   ROLE_HIERARCHY,
   canManageRole,
   inviteRequiresMatchingAddress,
+  roleAllowsPhoneOnly,
   seatsRequireInvitedAddress,
   hasPermission,
   type Permission,
@@ -239,5 +240,11 @@ describe('inviteRequiresMatchingAddress', () => {
       if (hasPermission(role, 'user.invite')) expect(inviteRequiresMatchingAddress(role)).toBe(true);
     }
     expect(ROLES.filter((role) => !inviteRequiresMatchingAddress(role))).toEqual(['agent']);
+  });
+});
+
+describe('roleAllowsPhoneOnly (docs/mobile-number-sign-in.md MN3)', () => {
+  it('is true for the agent alone', () => {
+    expect(ROLES.filter(roleAllowsPhoneOnly)).toEqual(['agent']);
   });
 });

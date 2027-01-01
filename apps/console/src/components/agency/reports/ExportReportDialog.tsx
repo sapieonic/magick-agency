@@ -4,6 +4,7 @@ import { Modal } from '@magick-agency/web-ui/components/Modal';
 import { useToast } from '@magick-agency/web-ui/contexts/ToastContext';
 import type { AgencyCreateReportRequest, ReportFormat, ReportKind } from '@magick-agency/contracts/api/agency/reports';
 import { REPORT_FORMATS, reportWindowDays } from '@magick-agency/contracts/api/agency/reports';
+import { useAuth } from '../../../contexts/AuthContext';
 import { useTenant } from '../../../contexts/TenantContext';
 import { createReport, reportErrorCode, reportErrorMessage } from '../../../api/reports';
 import { reportRunPath } from '../../../hooks/useReportsAccess';
@@ -95,6 +96,8 @@ export function ExportReportDialog(props: ExportReportDialogProps) {
 
 function OpenExportReportDialog({ onClose, target, entry, now, initial }: ExportReportDialogProps) {
   const { tenantId, accountId, role } = useTenant();
+  /** Nobody to email: they sign in with a mobile number (docs/mobile-number-sign-in.md MN15). */
+  const noAddress = useAuth().user?.email === null;
   const navigate = useNavigate();
   const { showToast } = useToast();
   const ids = useId();
@@ -285,10 +288,12 @@ function OpenExportReportDialog({ onClose, target, entry, now, initial }: Export
           errorTestId="report-format-error"
         />
 
-        <label className={styles.checkOption}>
-          <input type="checkbox" checked={emailMe} onChange={(e) => setEmailMe(e.target.checked)} />
-          Email me when it’s ready
-        </label>
+        {noAddress ? null : (
+          <label className={styles.checkOption}>
+            <input type="checkbox" checked={emailMe} onChange={(e) => setEmailMe(e.target.checked)} />
+            Email me when it’s ready
+          </label>
+        )}
 
         {submitError ? (
           <p id={submitErrorId} className={styles.inlineError} role="alert" data-testid="report-submit-error">

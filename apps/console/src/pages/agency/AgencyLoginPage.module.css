@@ -209,6 +209,11 @@
   line-height: 1.45;
 }
 
+/* Above the number's form, which has no notice of its own. */
+.error + form {
+  margin-top: 16px;
+}
+
 .forgotLink {
   background: none;
   border: none;
@@ -260,6 +265,10 @@
 .googleBtn:hover:not(:disabled) {
   background: var(--bg-tertiary);
   border-color: var(--border-strong);
+}
+
+.phoneBtn {
+  margin-top: 10px;
 }
 
 .googleBtn:disabled {

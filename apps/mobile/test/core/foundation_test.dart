@@ -59,6 +59,15 @@ void main() {
       expect(await startFirebase(() async => throw Exception('ApplicationId must be set')), isFalse);
     });
 
+    test('App Check starts after Firebase, only when the build has it, and never stops the app', () async {
+      final order = <String>[];
+      Future<void> step(String s) async => order.add(s);
+      expect(await startFirebase(() => step('firebase'), appCheck: () => step('app check')), isTrue);
+      expect(order, ['firebase', 'app check']);
+      expect(await startFirebase(() async {}, appCheck: () async => throw Exception('no Play services')), isTrue);
+      expect(Env.fromDefines().appCheck, isFalse, reason: 'off unless the build sets APP_CHECK');
+    });
+
     test('the device reads failing give a generic identity the update gate does not judge', () async {
       final identity = await loadIdentity(() async => throw Exception('platform channel'));
       expect(identity.versionKnown, isFalse);
@@ -159,6 +168,33 @@ void main() {
     test('no membership may still claim an invite', () {
       expect(gateRedirect(const GateNoMembership(email: null), Routes.home), Routes.noMembership);
       expect(gateRedirect(const GateNoMembership(email: null), Routes.invite('tok')), isNull);
+    });
+
+    test('signed out may sign in with a mobile number; a code on its way opens there', () {
+      expect(gateRedirect(const GateSignedOut(), Routes.phoneSignIn), isNull);
+      expect(gateRedirect(const GateSignedOut(), Routes.splash), Routes.signIn);
+      expect(gateRedirect(const GateSignedOut(opensPhoneSignIn: true), Routes.splash), Routes.phoneSignIn);
+      expect(gateRedirect(const GateSignedOut(opensPhoneSignIn: true), Routes.signIn), isNull);
+      expect(gateRedirect(const GateSignedOut(opensPhoneSignIn: true), Routes.home), Routes.phoneSignIn);
+      expect(gateRedirect(const GateSignedOut(opensPhoneSignIn: true), Routes.signIn), isNull, reason: '"Back to sign in" works');
+      expect(gateRedirect(ready, Routes.phoneSignIn), Routes.home);
+    });
+
+    test('a proved number waiting for a yes or a supervisor stays on its own screen, invites aside (MN6, MN12)', () {
+      final screens = <AppGate, String>{
+        const GateInvitePending(phone: null, invitations: []): Routes.invitePending,
+        const GateInviteExpired(phone: null): Routes.inviteExpired,
+        const GateAccessPaused(phone: null): Routes.accessPaused,
+        const GateNoMembership(email: null): Routes.noMembership,
+      };
+      for (final MapEntry(key: gate, value: screen) in screens.entries) {
+        expect(gateRedirect(gate, Routes.phoneSignIn), screen);
+        expect(gateRedirect(gate, Routes.home), screen);
+        expect(gateRedirect(gate, screen), isNull);
+        expect(gateRedirect(gate, Routes.invite('tok')), isNull);
+        expect(gateRedirect(const GateSignedOut(), screen), Routes.signIn);
+        expect(gateRedirect(ready, screen), Routes.home);
+      }
     });
 
     test('update required wins everywhere', () {

@@ -4,6 +4,7 @@ import {
   formatSearchNumber,
   parseSearchNumber,
   resolveSearchCountry,
+  searchCountryLabel,
   searchCountryOptions,
   type SearchCountry,
 } from '@magick-agency/domain/customer-search-number';
@@ -181,9 +182,7 @@ export function CustomerSearchBox({ resultsPath, onSearched, autoFocus = false, 
             }}
           >
             {countries.map((c) => (
-              <option key={c.iso} value={c.iso}>
-                {c.unlisted ? c.name : `${c.name} (+${c.callingCode})`}
-              </option>
+              <option key={c.iso} value={c.iso}>{searchCountryLabel(c)}</option>
             ))}
           </select>
         </div>

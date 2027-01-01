@@ -4,6 +4,7 @@ import { Lock } from 'lucide-react';
 import { EmptyState } from '@magick-agency/web-ui/components/EmptyState';
 import { LoadingSpinner } from '@magick-agency/web-ui/components/LoadingSpinner';
 import { useAuth } from '../../contexts/AuthContext';
+import { AccessPaused } from '../auth/AccessPaused';
 import { useTenant } from '../../contexts/TenantContext';
 import { useUrlScope } from '../../contexts/UrlScopeContext';
 import { loadPage } from '../../utils/pageLoad';
@@ -22,6 +23,7 @@ import { loadPage } from '../../utils/pageLoad';
  *    (`ScopeUnavailable`). Silently opening another account instead would show
  *    the wrong data under a link that promised something else — the one failure a
  *    shareable link must not have.
+ *  - **Every seat paused**: say so, on every page (`AccessPaused`, MN12).
  *
  * And what it deliberately leaves alone, rendering the page as before:
  *
@@ -34,7 +36,7 @@ import { loadPage } from '../../utils/pageLoad';
  *    those into a spinner with no way out.
  */
 export function ScopeGate() {
-  const { user, loading, tenants, pendingEmailVerification } = useAuth();
+  const { user, loading, tenants, pendingEmailVerification, accessPaused } = useAuth();
   const { tenantId, accountId, accountResolution } = useTenant();
   const { scope, go } = useUrlScope();
 
@@ -49,6 +51,8 @@ export function ScopeGate() {
   switch (decision.kind) {
     case 'render':
       return <Outlet />;
+    case 'paused':
+      return <AccessPaused />;
     case 'denied':
       return <ScopeUnavailable what={decision.what} />;
     case 'enter':
@@ -64,8 +68,10 @@ export function ScopeGate() {
     | { kind: 'render' }
     | { kind: 'wait' }
     | { kind: 'enter' }
+    | { kind: 'paused' }
     | { kind: 'denied'; what: 'tenant' | 'account' } {
     if (loading || !user || pendingEmailVerification) return { kind: 'render' };
+    if (accessPaused) return { kind: 'paused' };
     // `tenants` is written in the same update as `user`, so empty here is final.
     if (tenants.length === 0) return { kind: 'render' };
 

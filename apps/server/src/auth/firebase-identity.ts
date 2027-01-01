@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { DecodedFirebaseToken } from './firebase.js';
 import type { UserRecord } from '@magick-agency/db/models/user.model';
 import { allowedAvatarUrl } from '@magick-agency/domain/avatar-url';
@@ -25,6 +26,11 @@ export interface Queryable {
  * real Firebase account behind it and nobody can currently sign in as it.
  */
 export const PENDING_UID_PREFIX = 'pending_';
+
+/** A `users.firebase_uid` for a stub nobody has signed in as yet. */
+export function pendingStubUid(): string {
+  return `${PENDING_UID_PREFIX}${randomUUID()}`;
+}
 
 /**
  * Which kind of adoption the caller is performing.
@@ -188,6 +194,8 @@ export interface AdoptIdentityOptions {
    * by-address reuse paths permanently. That is the correct answer to
    * "who is this row?" and the wrong one for onboarding convenience; the
    * remedy is a support-side merge, not a weaker predicate.
+   * (An invitation to a mobile number binds without this option, `phone-sign-in.ts`: its row
+   * has no address, and none is ever written to it.)
    *
    * ── It adopts a VERIFIED address only, and the unverified case is FLAGGED ─
    * The claim accepts an unverified Firebase email on purpose (see the route),
