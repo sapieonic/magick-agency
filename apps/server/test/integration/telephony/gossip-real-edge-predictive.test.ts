@@ -100,7 +100,8 @@ describe.skipIf(!present)('predictive dialling on the real edge', () => {
     }, 50);
     const rows = await waitFor('one connected, one told sorry', async () => {
       const list = await attemptsOf(campaignId);
-      return list.some((a) => a.state === 'bridged') && list.some((a) => a.outcome === 'abandoned') ? list : null;
+      // The contact is charged just after the attempt's row is closed.
+      return list.some((a) => a.state === 'bridged') && list.some((a) => a.outcome === 'abandoned' && a.attempt_count > 0) ? list : null;
     }, 30_000, tail).finally(() => clearInterval(listen));
     const [bridged, sorry] = [rows.find((a) => a.state === 'bridged')!, rows.find((a) => a.outcome === 'abandoned')!];
     expect(bridged.reserved_agent_id).toBe(stations[0]!.sessionId);
