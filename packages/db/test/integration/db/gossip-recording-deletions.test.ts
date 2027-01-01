@@ -92,6 +92,12 @@ describe('the list', () => {
       await repo.failed(URL_);
       waits.push(Math.round((await q('SELECT EXTRACT(EPOCH FROM next_attempt_at - now())::float8 AS s FROM gossip_recording_deletions')).rows[0].s as number));
     }
+    const fresh = URL_.replace('ABC', 'XYZ');
+    await repo.claimOrphan(randomUUID(), fresh);
+    await q(`UPDATE gossip_recording_deletions SET next_attempt_at = now() - interval '1 day' WHERE recording_url = $1`, [URL_]);
+    expect(await repo.due(1)).toEqual([fresh]);
+    await repo.done(fresh);
+    await repo.failed(URL_);
     expect(waits.map((w) => Math.round(w / 60))).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
     expect(await repo.due(10)).toEqual([]);
     expect(await repo.oldestWaitSeconds()).toBeGreaterThanOrEqual(7_200);

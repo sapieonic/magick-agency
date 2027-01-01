@@ -15,8 +15,8 @@ const noteWait = async (): Promise<void> => setGossipRecordingDeletionWait(await
 
 /**
  * One pass: every file that is due, a few at a time. A file that cannot be deleted stays on the list
- * and is tried again later, for as long as it takes. It ends early after a minute, or when a whole
- * batch fails (S3 is away or refuses us), and the next pass goes on. Resolves how many were deleted.
+ * and is tried again later, for as long as it takes; however many cannot be, the rest go in the same
+ * pass. It ends after a minute at the latest, and the next goes on. Resolves how many were deleted.
  */
 export async function sweepGossipRecordings(aws: AppConfig['s3'], opts: { signal?: AbortSignal } = {}): Promise<number> {
   const stopAt = Date.now() + GOSSIP_RECORDING_SWEEP_INTERVAL_MS;
@@ -27,24 +27,23 @@ export async function sweepGossipRecordings(aws: AppConfig['s3'], opts: { signal
   while (!opts.signal?.aborted && Date.now() < stopAt) {
     // A failed one is no longer due, so each round reads on.
     const due = await gossipRecordingDeletionRepository.due(BATCH);
-    const done = await Promise.all(due.map(async (url) => {
+    await Promise.all(due.map(async (url) => {
       try {
         await deleteGossipRecording(url, aws, opts.signal);
       } catch (err) {
-        if (opts.signal?.aborted) return false; // Ours to stop, not a failure: due at the next start.
+        if (opts.signal?.aborted) return; // Ours to stop, not a failure: due at the next start.
         failed += 1;
         lastError = err;
         await gossipRecordingDeletionRepository.failed(url);
-        return false;
+        return;
       }
       await gossipRecordingDeletionRepository.done(url);
       deleted += 1;
       trackGossipRecording('deleted');
-      return true;
     }));
-    if (due.length > 0) await noteWait();
-    if (due.length < BATCH || !done.includes(true)) break;
+    if (due.length < BATCH) break;
   }
+  if (deleted + failed > 0) await noteWait();
   if (failed > 0) log.warn({ err: lastError, failed }, 'Could not delete some GosSIP recordings, trying again later');
   if (deleted > 0) log.info({ deleted }, 'GosSIP recordings of calls that are gone deleted');
   return deleted;

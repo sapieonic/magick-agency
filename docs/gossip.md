@@ -130,7 +130,8 @@ silence and we cannot say why.
   - **Limits.** A file the edge lost the end of is played, but is not analysed: it is too short for the talk time. A recording the edge could not upload stays on the edge's own disk, where neither playback nor an erasure reaches
     it (`agy-gossip-recordings-lost`; its clean-up is the edge's, planned by Manas). A callback lost for good leaves a file
     nobody here knows of: the bucket's own expiry, a little longer than our longest retention period, is what removes it. The bucket must not keep
-    versions, or a deleted file lives on. After a change of bucket, older recordings cannot be played here; they are still deleted.
+    versions, or a deleted file lives on. After a change of bucket, older recordings cannot be played here; they are still deleted, as long as
+    this server's AWS identity keeps its permission on the old one (`gossip_recordings` in `aws/` names one: give the old one a policy of its own until the list is empty).
     A call of more than about 50 minutes is over `DIALER_MAX_RECORDING_BYTES`: it plays, but is not analysed.
 
 ## 5. A dial

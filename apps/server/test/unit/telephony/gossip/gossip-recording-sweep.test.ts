@@ -25,13 +25,24 @@ it('reads on past a full batch, and one file that fails holds up no other', asyn
   expect(repo.done).not.toHaveBeenCalledWith('u3');
 });
 
-it('ends the pass when nothing in a batch could be deleted, the wait told before and after it', async () => {
-  repo.due.mockResolvedValue(Array.from({ length: 20 }, (_, i) => `u${i}`));
-  repo.oldestWaitSeconds.mockResolvedValue(90_000);
-  remove.mockRejectedValue(new Error('timed out'));
-  expect(await sweepGossipRecordings(undefined)).toBe(0);
-  expect(repo.due).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(setGossipRecordingDeletionWait).mock.calls).toEqual([[90_000], [90_000]]);
+it('files that can never be deleted hold up no other: whole batches of them, and the good one goes in the same pass', async () => {
+  const bad = Array.from({ length: 400 }, (_, i) => `bad${i}`);
+  for (let i = 0; i < 400; i += 20) repo.due.mockResolvedValueOnce(bad.slice(i, i + 20));
+  repo.due.mockResolvedValueOnce(['good']);
+  repo.oldestWaitSeconds.mockResolvedValueOnce(90_000).mockResolvedValueOnce(80_000);
+  remove.mockImplementation(async (url) => { if (url !== 'good') throw new Error('AccessDenied'); });
+  expect(await sweepGossipRecordings(undefined)).toBe(1);
+  expect(repo.failed).toHaveBeenCalledTimes(400);
+  expect(repo.done.mock.calls).toEqual([['good']]);
+  // The wait is told before and after.
+  expect(vi.mocked(setGossipRecordingDeletionWait).mock.calls).toEqual([[90_000], [80_000]]);
+});
+
+it('a pass ends after a minute, however much is left', async () => {
+  repo.due.mockImplementation(async () => Array.from({ length: 20 }, (_, i) => `u${i}`));
+  remove.mockImplementation(async () => { vi.setSystemTime(Date.now() + 1_000); });
+  await sweepGossipRecordings(undefined);
+  expect(repo.due).toHaveBeenCalledTimes(3);
 });
 
 it('a stop ends a delete under way, which is not a failure of the file', async () => {

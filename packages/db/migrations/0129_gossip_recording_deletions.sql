@@ -26,7 +26,7 @@ CREATE TABLE gossip_recording_deletions (
   next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_gossip_recording_deletions_due ON gossip_recording_deletions (next_attempt_at);
+CREATE INDEX idx_gossip_recording_deletions_due ON gossip_recording_deletions ((attempts > 0), next_attempt_at);
 
 COMMENT ON TABLE gossip_recording_deletions IS
   'Recordings in GosSIP''s bucket whose call is gone: each file is deleted, then its row (docs/gossip.md GS11).';

@@ -28,11 +28,11 @@ export class GossipRecordingDeletionRepository {
     return (rowCount ?? 0) > 0;
   }
 
-  /** The next files to delete, the longest-waiting first. */
+  /** The next files to delete: those never tried first, so files that cannot be deleted hold up no new one. */
   async due(limit: number): Promise<string[]> {
     const { rows } = await getPool().query<{ recording_url: string }>(
       `SELECT recording_url FROM gossip_recording_deletions
-        WHERE next_attempt_at <= now() ORDER BY next_attempt_at LIMIT $1`, [limit]);
+        WHERE next_attempt_at <= now() ORDER BY (attempts > 0), next_attempt_at LIMIT $1`, [limit]);
     return rows.map((r) => r.recording_url);
   }
 
