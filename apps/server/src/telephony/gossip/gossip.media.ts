@@ -2,6 +2,7 @@
 // call is answered, A-law 8 kHz both ways, 20 ms a frame. Unlike the other carriers' its media
 // frames are flat (`{event:'media', payload}`), it opens the socket again when it drops, and it
 // signs the upgrade request.
+import { gossipRecordingDeletionRepository } from '@magick-agency/db/repositories/gossip-recording-deletion.repository';
 import { MemoryNonceStore, verifyRequest } from '@magick-comms/gossip-sdk';
 import type { CarrierLifecycle, CarrierMediaProtocol, CarrierModule, CarrierStartResult } from '../carrier-module.js';
 import { getCallerIdHolds, HOLD_DEFAULT_MS, HOLD_UNKNOWN_DIAL_MS } from '../caller-id-hold.js';
@@ -90,6 +91,8 @@ export const gossipCarrier: CarrierModule = {
   // The edge gives a callback up after some minutes, and our server may be away for longer: ask it
   // for the recording then (GS11).
   recoversMissingRecordings: true,
+  recordingsMayComeLate: true,
+  discardUnkeptRecording: (callId, recordingUrl) => gossipRecordingDeletionRepository.claimOrphan(callId, recordingUrl),
   lifecycle: gossipLifecycle,
 
   mediaUpgrade: {

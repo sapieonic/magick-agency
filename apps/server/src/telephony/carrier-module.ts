@@ -239,6 +239,20 @@ export interface CarrierModule {
    * docs/twilio.md TW31). Absent: the carrier's callback is the only way a recording arrives.
    */
   readonly recoversMissingRecordings?: boolean;
+
+  /**
+   * Its recording may come long after the analysis stopped waiting for it (docs/gossip.md GS11: its edge
+   * uploads for days): the analysis that gave up is then run after all.
+   */
+  readonly recordingsMayComeLate?: boolean;
+
+  /**
+   * For a carrier whose recordings are ours to delete (docs/gossip.md GS11): called once an arrived
+   * recording was offered to its ended call. Lists the file for deletion, and resolves true, when that
+   * call does not have it or may not keep it (deleted, erased, or none was asked for). Throws when it
+   * could not be told. Absent: the file stays with the carrier.
+   */
+  discardUnkeptRecording?(callId: string, recordingUrl: string): Promise<boolean>;
   /**
    * True for a carrier whose adapters bound a live call's length on the carrier's side
    * (`TelephonyProvider.limitCallDuration`: Twilio, whose inbound answer cannot carry a limit).

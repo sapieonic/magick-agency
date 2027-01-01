@@ -3392,8 +3392,7 @@ export class WebRtcBridgeManager {
   private async persistLateCarrierData(
     callId: string,
     provider: string,
-    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered' | 'classify'>>
-      & { recordingSeconds?: number | undefined },
+    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered' | 'classify'>>,
     what: 'terminal' | 'recording',
   ): Promise<'written' | 'unchanged' | 'failed'> {
     let patch: Record<string, unknown>;
@@ -3414,10 +3413,7 @@ export class WebRtcBridgeManager {
         recordingUrl = undefined;
       }
       patch = {};
-      if (recordingUrl && !existing.recording_url) {
-        patch.recording_url = recordingUrl;
-        if (facts.recordingSeconds !== undefined) patch.recording_duration_seconds = facts.recordingSeconds;
-      }
+      if (recordingUrl && !existing.recording_url) patch.recording_url = recordingUrl;
       if (facts.carrierCallId && facts.carrierCallId !== existing.provider_call_id) {
         patch.provider_call_id = facts.carrierCallId;
       }
@@ -3440,7 +3436,8 @@ export class WebRtcBridgeManager {
     // A late recording_url may satisfy a dialer-analysis job still awaiting one. The URL is
     // written whatever the hook does.
     try {
-      await getBridgeAnalysisHooks().onRecordingReady(callId);
+      if (findCarrierModule(provider)?.recordingsMayComeLate) await getBridgeAnalysisHooks().onRecordingReady(callId, { late: true });
+      else await getBridgeAnalysisHooks().onRecordingReady(callId);
     } catch (err) {
       log.error({ err, callId, provider }, 'Recording-ready hook failed for a late carrier recording');
     }
@@ -3459,24 +3456,34 @@ export class WebRtcBridgeManager {
    * for the sweep to retry.
    *
    * Resolves what became of the URL: `live` (kept on the live session for the terminal write),
-   * or the late write's `written`, `unchanged` or `failed` ({@link persistLateCarrierData}).
+   * the late write's `written`, `unchanged` or `failed` ({@link persistLateCarrierData}), or
+   * `discarded` where the carrier's module lists for deletion a file its call may not keep.
    * Never throws.
    */
   async handleCarrierRecording(
     callId: string,
     provider: string,
-    recording: { recordingUrl: string; carrierCallId?: string; durationSeconds?: number },
-  ): Promise<'live' | 'written' | 'unchanged' | 'failed'> {
+    recording: { recordingUrl: string; carrierCallId?: string },
+  ): Promise<'live' | 'written' | 'unchanged' | 'failed' | 'discarded'> {
     if (!recording.recordingUrl) return 'unchanged';
     const session = this.sessions.get(callId);
     if (session && session.provider === provider && !session.endHandled) {
       session.recordingUrl = this.recordingUrlFor(session, recording.recordingUrl, 'live') ?? null;
       return 'live';
     }
-    const result = await this.persistLateCarrierData(
-      callId, provider, { carrierCallId: recording.carrierCallId ?? '', recordingUrl: recording.recordingUrl, recordingSeconds: recording.durationSeconds }, 'recording',
+    let result: 'written' | 'unchanged' | 'failed' | 'discarded' = await this.persistLateCarrierData(
+      callId, provider, { carrierCallId: recording.carrierCallId ?? '', recordingUrl: recording.recordingUrl }, 'recording',
     );
-    if (result !== 'failed' && findCarrierModule(provider)?.recoversMissingRecordings) {
+    const module = findCarrierModule(provider);
+    if (result !== 'failed' && module?.discardUnkeptRecording) {
+      try {
+        if (await module.discardUnkeptRecording(callId, recording.recordingUrl)) result = 'discarded';
+      } catch (err) {
+        log.error({ err, callId, provider }, 'Could not tell whether a call may keep its recording');
+        result = 'failed';
+      }
+    }
+    if (result !== 'failed' && module?.recoversMissingRecordings) {
       await this.recordingRecovery.remove(callId);
     }
     return result;
@@ -3571,7 +3578,7 @@ export class WebRtcBridgeManager {
         log.warn({ callId, provider: row.provider }, 'Recording callback never came — fetched the recording from the carrier and stored it');
         return 'stored';
       }
-      if (result === 'unchanged') return 'dropped';
+      if (result === 'unchanged' || result === 'discarded') return 'dropped';
       log.warn({ callId, provider: row.provider, result }, 'Fetched a missing recording from the carrier but could not store it — kept for the next pass');
       return 'kept';
     } catch (err) {

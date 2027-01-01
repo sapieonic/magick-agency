@@ -108,11 +108,10 @@ describe.skipIf(!present)('a recorded call on the real edge', () => {
       }
       await getAgencyRuntime()!.dialer.hangupAttempt((await attemptOf(campaignId))!.id);
       const row = await waitFor('the recording on the call', async () => {
-        const r = (await getTestPool().query('SELECT recording_url, recording_duration_seconds AS s, provider_call_id FROM agency_calls WHERE id = $1', [callId])).rows[0];
+        const r = (await getTestPool().query('SELECT recording_url, provider_call_id FROM agency_calls WHERE id = $1', [callId])).rows[0];
         return r?.recording_url ? r : null;
       }, 30_000, tail);
       expect(row.recording_url).toMatch(new RegExp(`^https://edge-recordings\\.s3\\.ap-south-1\\.amazonaws\\.com/agency-test/\\d{4}/\\d\\d/\\d\\d/${row.provider_call_id}\\.wav$`));
-      expect(row.s).toBeGreaterThanOrEqual(2);
 
       const played = await fetch(`${server.origin}${signRecordingUrl({ callId, tenantId: TENANT, accountId: ACCOUNT }).path}`);
       expect(played.status).toBe(200);

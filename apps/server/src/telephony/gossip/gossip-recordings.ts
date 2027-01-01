@@ -3,8 +3,11 @@
 // opens nothing by itself: each fetch signs it afresh, for a minute.
 import { DeleteObjectCommand, GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createChildLogger } from '@magick-agency/observability';
 import { staticAwsCredentials } from '../../storage/s3.js';
 import { readAddress } from './gossip-recording-url.js';
+
+const log = createChildLogger({ component: 'gossip-recordings' });
 
 /** Long enough to start a download; one under way is not cut off when it ends. */
 const SIGNED_FOR_SECONDS = 60;
@@ -32,11 +35,18 @@ export async function signGossipRecordingUrl(url: string, aws: AwsConfig): Promi
 }
 
 /**
- * Delete the file. One already gone is done. The address was checked when it was stored, so it is
+ * Delete the file. One already gone is done, as is one whose whole bucket is. The address was checked when it was stored, so it is
  * deleted where it is, whatever the settings say now.
  */
-export async function deleteGossipRecording(url: string, aws: AwsConfig): Promise<void> {
+export async function deleteGossipRecording(url: string, aws: AwsConfig, signal?: AbortSignal): Promise<void> {
   const o = readAddress(url);
   if (!o) throw new Error('not the address of a GosSIP recording');
-  await s3(o.region, aws).send(new DeleteObjectCommand({ Bucket: o.bucket, Key: o.key }), { abortSignal: AbortSignal.timeout(20_000) });
+  const timeout = AbortSignal.timeout(20_000);
+  try {
+    await s3(o.region, aws).send(new DeleteObjectCommand({ Bucket: o.bucket, Key: o.key }),
+      { abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  } catch (err) {
+    if ((err as { name?: string } | null)?.name !== 'NoSuchBucket') throw err;
+    log.warn({ bucket: o.bucket, region: o.region }, 'The bucket of a GosSIP recording to delete no longer exists, so neither does the recording');
+  }
 }

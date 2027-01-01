@@ -37,8 +37,10 @@ import { eraseCustomerNumber } from '../../../src/agency/customer-erasure.js';
 import { runRetentionPurge } from '../../../src/maintenance/retention-purge.js';
 import { getAgencyRuntime } from '../../../src/bootstrap/agency.js';
 import { config } from '../../../src/config/index.js';
-import { getBridgeAnalysisHooks } from '../../../src/seams/bridge-analysis-hooks.js';
+import { createBridgeAnalysisHooks } from '../../../src/analysis/bridge-analysis-hooks.js';
+import { getBridgeAnalysisHooks, setBridgeAnalysisHooks } from '../../../src/seams/bridge-analysis-hooks.js';
 import { getRecordingAccessResolver } from '../../../src/telephony/recording-access.js';
+import { GossipAdapter } from '../../../src/telephony/gossip/gossip.adapter.js';
 import { sweepGossipRecordings } from '../../../src/telephony/gossip/gossip-recording-sweep.js';
 import { setGossipSync } from '../../../src/telephony/gossip/gossip-sync-seam.js';
 import { fetchRecordingBytes } from '../../../src/transcription/recording-fetcher.js';
@@ -68,7 +70,7 @@ afterEach(async () => {
 });
 afterAll(async () => { await s3.close(); await closeGossipDb(); });
 
-type Call = Awaited<ReturnType<typeof ended>>;
+type Call = Awaited<ReturnType<typeof dialled>>;
 
 /** A campaign call answered and hung up by the agent, its `hangup` in. */
 async function ended(over: Record<string, unknown> = { record_calls: true }) {
@@ -114,7 +116,7 @@ describe('a recorded call', () => {
     expect(await row(call.callId)).toMatchObject({ recording_requested: true, recording_url: null });
     const eventId = newId('evt');
     expect([await uploaded(call, {}, { eventId }), await uploaded(call, {}, { eventId })]).toEqual([200, 200]);
-    expect(await row(call.callId)).toEqual({ recording_requested: true, recording_url: addressOf(call), recording_duration_seconds: 12 });
+    expect(await row(call.callId)).toEqual({ recording_requested: true, recording_url: addressOf(call), recording_duration_seconds: null });
 
     const whole = await play(call);
     expect([whole.status, whole.headers.get('content-type'), Buffer.from(await whole.arrayBuffer()).equals(WAV)]).toEqual([200, 'audio/wav', true]);
@@ -133,14 +135,57 @@ describe('a recorded call', () => {
     expect(inBucket(call)).toBe(true);
   }, 60_000);
 
-  it('a recording that comes days later, its call token long expired, is still taken, and wakes the analysis waiting for it', async () => {
+  it('a recording that comes days later, its call token long expired, is still taken, and runs the analysis that gave up waiting', async () => {
     const call = await ended();
-    const ready = vi.spyOn(getBridgeAnalysisHooks(), 'onRecordingReady').mockResolvedValue();
+    await getTestPool().query(`DELETE FROM dialer_analysis_jobs WHERE call_id = $1`, [call.callId]);
+    await getTestPool().query(
+      `INSERT INTO dialer_analysis_jobs (call_id, tenant_id, account_id, status, error_code)
+       VALUES ($1, $2, $3, 'expired', 'RECORDING_NEVER_ARRIVED')`, [call.callId, TENANT, ACCOUNT]);
+    const hooks = getBridgeAnalysisHooks();
+    setBridgeAnalysisHooks(createBridgeAnalysisHooks());
+    const analysis = config.dialerAnalysis;
+    Object.assign(config, { dialerAnalysis: { ...analysis, enabled: true, settleSeconds: 0 } });
     const url = call.dial.callback_urls.default.replace(/token=[^&]+/, 'token=expired');
     expect(await uploaded(call, {}, { url })).toBe(200);
     expect((await row(call.callId)).recording_url).toBe(addressOf(call));
-    expect(ready).toHaveBeenCalledWith(call.callId);
-    ready.mockRestore();
+    Object.assign(config, { dialerAnalysis: analysis });
+    setBridgeAnalysisHooks(hooks);
+    const { rows } = await getTestPool().query('SELECT status FROM dialer_analysis_jobs WHERE call_id = $1', [call.callId]);
+    expect(rows).toEqual([{ status: 'queued' }]);
+  }, 60_000);
+
+  it.each([[true], [false]])('one that comes while the call is still up is asked for again, and taken or deleted after the end (records: %s)', async (records) => {
+    const { campaignId } = await gossipCampaign({ record_calls: records });
+    station = await joinAgent(rig, campaignId);
+    const live = { ...(await dialled(rig)), campaignId };
+    const media = mediaOf(rig, live);
+    await rig.edge.answer(live.edgeCallId);
+    await media.connect();
+    await waitFor('the relay open', () => rig.bridge.getSession(live.callId)?.providerMediaReady);
+    const eventId = newId('evt');
+    expect(await uploaded(live, {}, { eventId })).toBe(503);
+    await getAgencyRuntime()!.dialer.hangupAttempt((await attemptOf(campaignId))!.id);
+    await waitFor('the call ended', async () => (await callRow(live.callId))?.ended_at, 25_000);
+    expect(await uploaded(live, {}, { eventId })).toBe(200);
+    expect((await row(live.callId)).recording_url).toBe(records ? addressOf(live) : null);
+    expect(await waiting()).toHaveLength(records ? 0 : 1);
+  }, 60_000);
+
+  it.each([
+    ['deleted', 'DELETE FROM agency_calls WHERE id = $1'],
+    ['erased in place', `UPDATE agency_calls SET analysis_status = 'deleted' WHERE id = $1`],
+  ])('a call %s while its missing recording is looked up at the edge: the file is deleted', async (_how, erase) => {
+    const call = await ended();
+    s3.files.set(`/edge-recordings/${keyOf(call)}`, WAV);
+    const lookup = vi.spyOn(GossipAdapter.prototype, 'getRecordingUrl').mockImplementation(async () => {
+      await getTestPool().query(erase, [call.callId]);
+      return addressOf(call);
+    });
+    await rig.bridge.recoverMissingRecordings({ now: Date.now() + 5 * 60_000 });
+    expect(lookup).toHaveBeenCalled();
+    lookup.mockRestore();
+    expect(await sweepGossipRecordings(undefined)).toBe(1);
+    expect(inBucket(call)).toBe(false);
   }, 60_000);
 
   it('one sent to the account`s own URL, as after an edge restart', async () => {
@@ -193,16 +238,19 @@ describe('a recording goes with its call', () => {
     expect(inBucket(call)).toBe(false);
   }, 60_000);
 
-  it('one left waiting by a server that stopped is deleted when the next one starts', async () => {
+  it('one left waiting by a server that stopped is deleted when the next one starts, with the carrier switched off too', async () => {
     const address = addressOf({ edgeCallId: 'call_01JZ8Q4W7N2M5K9T3V6X0Y1ABC' });
     await rig.stop();
     s3.files.set(new URL(address).pathname.replace(/^/, '/edge-recordings'), WAV);
     await getTestPool().query('INSERT INTO gossip_recording_deletions (recording_url) VALUES ($1)', [address]);
+    const { baseUrl } = config.telephony.gossip;
+    Object.assign(config.telephony.gossip, { baseUrl: '' });
     const next = await startServer();
     try {
       await waitFor('the file deleted', async () => s3.files.size === 0 && (await waiting()).length === 0, 10_000);
     } finally {
       await next.stop();
+      Object.assign(config.telephony.gossip, { baseUrl });
       rig = await startGossipRig();
     }
   }, 60_000);

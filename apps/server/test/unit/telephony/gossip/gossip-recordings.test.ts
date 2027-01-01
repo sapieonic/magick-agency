@@ -1,7 +1,8 @@
+import { S3Client } from '@aws-sdk/client-s3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRecordingAccessResolver, recordingAccessDepsFromConfig } from '../../../../src/telephony/recording-access.js';
 import { gossipRecordingStore, gossipRecordingUrl, isGossipRecordingUrl } from '../../../../src/telephony/gossip/gossip-recording-url.js';
-import { signGossipRecordingUrl } from '../../../../src/telephony/gossip/gossip-recordings.js';
+import { deleteGossipRecording, signGossipRecordingUrl } from '../../../../src/telephony/gossip/gossip-recordings.js';
 import { fetchRecordingBytes } from '../../../../src/transcription/recording-fetcher.js';
 import { fetchWithAllowedRedirects, RecordingHostRefusedError } from '../../../../src/utils/recording-proxy.js';
 
@@ -77,4 +78,14 @@ describe('reading one', () => {
     await expect(read(URL_)).rejects.toMatchObject({ reason: 'off_list', hop: 1 });
     expect(fetched).toHaveBeenCalledTimes(1);
   });
+});
+
+it('a file whose whole bucket is gone is done with; any other refusal is not', async () => {
+  const send = vi.spyOn(S3Client.prototype, 'send');
+  const url = 'https://old-recordings.s3.ap-south-1.amazonaws.com/agency/2027/01/01/call_01JZ8Q4W7N2M5K9T3V6X0Y1ABC.wav';
+  send.mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'NoSuchBucket' }) as never);
+  await expect(deleteGossipRecording(url, undefined)).resolves.toBeUndefined();
+  send.mockRejectedValueOnce(Object.assign(new Error('no'), { name: 'AccessDenied' }) as never);
+  await expect(deleteGossipRecording(url, undefined)).rejects.toThrow('no');
+  send.mockRestore();
 });

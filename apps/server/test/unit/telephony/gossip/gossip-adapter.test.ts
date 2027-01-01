@@ -85,6 +85,15 @@ describe('GossipAdapter: what a dial sends', () => {
     expect(err).toMatchObject({ reason: 'configuration', message: expect.stringContaining('no recording bucket') });
   });
 
+  it('asks an edge that does not answer for one recording, and rests before the next (the sweep is shared with other carriers)', async () => {
+    const id = 'call_01JZ8Q4W7N2M5K9T3V6X0Y1ABC';
+    const a = adapter({ settings: { ...settings, recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1' } });
+    const get = vi.spyOn(client.calls, 'get').mockRejectedValue(new Error('timed out'));
+    await expect(a.getRecordingUrl(id)).rejects.toThrow('timed out');
+    for (let i = 0; i < 20; i++) expect(await a.getRecordingUrl(id)).toBeNull();
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it('finds the recording whose callback never came, once it is uploaded (GS11)', async () => {
     const id = 'call_01JZ8Q4W7N2M5K9T3V6X0Y1ABC';
     const on = { ...settings, recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1' };

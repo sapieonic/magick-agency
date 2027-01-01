@@ -222,10 +222,12 @@ const giveUnenqueuedStylePlaceBack = (callId: string): Promise<void> =>
  * promote a waiting dialer-analysis job → queued and wake the worker. Guarded so
  * a duplicate is a no-op. No-op when dialer analysis is unconfigured.
  */
-async function notifyDialerAnalysisRecordingReady(callId: string): Promise<void> {
+async function notifyDialerAnalysisRecordingReady(callId: string, late: boolean): Promise<void> {
   if (!config.dialerAnalysis?.enabled) return;
   try {
-    const promoted = await dialerAnalysisJobRepository.markRecordingReady(callId, config.dialerAnalysis.settleSeconds);
+    const settle = config.dialerAnalysis.settleSeconds;
+    const promoted = await dialerAnalysisJobRepository.markRecordingReady(callId, settle)
+      ?? (late ? await dialerAnalysisJobRepository.requeueExpiredForRecording(callId, settle) : null);
     if (promoted) getDialerAnalysisWorker()?.wake();
   } catch (err) {
     log.warn({ err, callId }, 'Failed to notify dialer analysis of VoiceLink recording readiness');
@@ -241,8 +243,8 @@ export function createBridgeAnalysisHooks(): BridgeAnalysisHooks {
         log.error({ err, callId: facts.callId }, 'Dialer analysis enqueue failed');
       }
     },
-    async onRecordingReady(callId) {
-      await notifyDialerAnalysisRecordingReady(callId);
+    async onRecordingReady(callId, opts) {
+      await notifyDialerAnalysisRecordingReady(callId, opts?.late === true);
     },
   };
 }

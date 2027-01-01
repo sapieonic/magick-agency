@@ -113,7 +113,11 @@ export function createGossipAdapter(config: AppConfig): GossipAdapter {
   return new GossipAdapter({ settings: config.telephony.gossip });
 }
 
+/** How long no recording is asked for after the edge failed to answer: past one pass of the sweep. */
+const LOOKUPS_REST_MS = 120_000;
+
 export class GossipAdapter implements TelephonyProvider {
+  private lookupsRestUntil = 0;
   readonly name = GOSSIP_PROVIDER;
   readonly capabilities: ProviderCapabilities;
   private readonly settings: GossipConfig;
@@ -229,16 +233,19 @@ export class GossipAdapter implements TelephonyProvider {
 
   /**
    * The recording of a call whose `recording` callback never reached us (TW31's sweep), while the edge
-   * still knows the call. Null: not uploaded yet, or there is none.
+   * still knows the call. Null: not uploaded yet, there is none, or the edge just failed to answer.
    */
   async getRecordingUrl(providerCallId: string): Promise<string | null> {
     const store = gossipRecordingStore(this.settings);
-    if (!store) return null;
+    if (!store || Date.now() < this.lookupsRestUntil) return null;
     let call: Call;
     try {
       call = await edgeClient(this.settings).calls.get(callIdOf(providerCallId), { timeoutMs: CONTROL_TIMEOUT_MS });
     } catch (err) {
       if (isGossipError(err) && err.code === 'not_found') return null;
+      // The sweep asks one call at a time, other carriers' too: an edge that does not answer must not
+      // cost it every call's timeout.
+      this.lookupsRestUntil = Date.now() + LOOKUPS_REST_MS;
       throw err;
     }
     const { recording } = call;

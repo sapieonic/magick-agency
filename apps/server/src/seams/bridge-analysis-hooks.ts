@@ -31,8 +31,11 @@ export interface BridgeCallFinalizedFacts {
 export interface BridgeAnalysisHooks {
   /** Called once at finalize, fire-and-forget: enqueue post-call analysis if it applies. */
   onCallFinalized(facts: BridgeCallFinalizedFacts): Promise<void>;
-  /** Called when a recording URL lands on the call. */
-  onRecordingReady(callId: string): Promise<void>;
+  /**
+   * Called when a recording URL lands on the call. `late`: on a carrier whose recordings may come days
+   * later, an analysis that gave up waiting is run after all.
+   */
+  onRecordingReady(callId: string, opts?: { late?: boolean }): Promise<void>;
 }
 
 const NOOP_HOOKS: BridgeAnalysisHooks = {

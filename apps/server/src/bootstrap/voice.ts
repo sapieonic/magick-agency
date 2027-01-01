@@ -295,8 +295,8 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     fallbackOf: inboundFallbackOf(config.telephony),
   });
   const stopRecordingRecovery = startRecordingRecovery(bridge);
-  // Whether or not recording is on now: a call recorded earlier still takes its file with it (GS11).
-  const stopRecordingSweep = gossipConfigured(config.telephony) ? startGossipRecordingSweep(config.s3) : async () => {};
+  // Whether or not the carrier or its recording is on now: a call recorded earlier still takes its file with it (GS11).
+  const stopRecordingSweep = startGossipRecordingSweep(config.s3);
 
   return async () => {
     if (ttsCacheSweepTimer) clearInterval(ttsCacheSweepTimer);

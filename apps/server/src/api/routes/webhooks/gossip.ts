@@ -26,7 +26,6 @@ import {
 } from '@magick-comms/gossip-sdk';
 import { createChildLogger } from '@magick-agency/observability';
 import { trackGossipRecording, trackGossipSignatureRefusal } from '@magick-agency/observability/metrics/voice';
-import { gossipRecordingDeletionRepository } from '@magick-agency/db/repositories/gossip-recording-deletion.repository';
 import { config, type AppConfig } from '../../../config/index.js';
 import type { WebRtcBridgeManager } from '../../../core/webrtc-bridge-manager.js';
 import { carrierCallbackUrl } from '../../../core/bridge/carrier-urls.js';
@@ -121,14 +120,14 @@ async function handleRecording(
       'A GosSIP recording is not where GOSSIP_RECORDING_BUCKET, _REGION and _PREFIX say, so it cannot be played or deleted');
     return answer(200);
   }
-  const durationMs = recording.duration_ms;
   const kept = await bridge.handleCarrierRecording(callId, GOSSIP_PROVIDER, {
+    // Not its `duration_ms`: the analysis tells a partial file by the talk time, which that would replace.
     recordingUrl, carrierCallId: edgeCallId,
-    ...(typeof durationMs === 'number' ? { durationSeconds: Math.round(durationMs / 1_000) } : {}),
   });
-  if (kept === 'failed') return GOSSIP_CALLBACK_UNAVAILABLE;
-  // `live`: the call's own end, a moment away, writes it.
-  if (kept !== 'live' && await gossipRecordingDeletionRepository.claimOrphan(callId, recordingUrl)) {
+  // `live`: the call's own end, a moment away, writes it. The edge sends this again, so that an end
+  // whose write fails does not lose it.
+  if (kept === 'failed' || kept === 'live') return GOSSIP_CALLBACK_UNAVAILABLE;
+  if (kept === 'discarded') {
     trackGossipRecording('orphaned');
     log.info({ callId, edgeCallId }, 'A GosSIP recording arrived for a call that may not keep it, to be deleted');
   } else if (kept !== 'unchanged') {
