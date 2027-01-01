@@ -553,7 +553,8 @@ describe('a media socket that is no longer the call`s, and the waits around it (
     await dial();
     mgr.attachPstnLeg(CALL_ID, ws as never);
     await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_LOST_MS);
-    expect(lastEnded()).toMatchObject({ outcome: 'pstn_stream_closed' });
+    // The edge opens the socket for an answered call only: nobody was heard, and it is not `no_answer`.
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, answeredUnheard: true, carrierMedia: 'never' });
   });
 
   it('a socket that drops before its `start` has the wait alone, not the start timeout too', async () => {
@@ -565,7 +566,8 @@ describe('a media socket that is no longer the call`s, and the waits around it (
     await vi.advanceTimersByTimeAsync(WINDOW_MS + MEDIA_RETURN_MARGIN_LOST_MS - 1);
     expect(ended()).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
-    expect(lastEnded()).toMatchObject({ outcome: 'pstn_stream_closed' });
+    // The edge opens the socket for an answered call only: nobody was heard, and it is not `no_answer`.
+    expect(lastEnded()).toMatchObject({ status: 'completed', outcome: 'edge_lost', answered: true, answeredUnheard: true, carrierMedia: 'never' });
   });
 });
 

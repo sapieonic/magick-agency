@@ -68,6 +68,11 @@ const refuse = (edge: FakeEdge, over: Partial<Fault>): void => edge.fail({ ...DI
 const EAGER = JSON.stringify(Object.fromEntries(['busy', 'no_answer', 'failed', 'unreachable', 'orphaned', 'canceled', 'agent_disconnected']
   .map((o) => [o, { max_attempts: 50, delay_minutes: 0 }])));
 
+const grantExtraAttempt = (contactId: string) => getTestPool().query(
+  `UPDATE agency_contacts SET override_extra_attempts = 1, callback_source = 'inbound', callback_due_at = now() WHERE id = $1`, [contactId]);
+const extraAttempt = async (contactId: string) => (await getTestPool().query(
+  `SELECT c.override_extra_attempts AS left, c.callback_source, a.override_applied AS applied
+     FROM agency_contacts c JOIN agency_call_attempts a ON a.contact_id = c.id WHERE c.id = $1`, [contactId])).rows[0];
 interface ContactRow { state: string; attempt_count: number; our_fault_attempts: number; wait_s: number | null; last_outcome: string | null }
 async function contactRow(id: string): Promise<ContactRow> {
   const { rows: [row] } = await getTestPool().query<ContactRow>(
@@ -226,6 +231,15 @@ describe('a dial with no clear answer', () => {
     // Its answer named the call, so it is hung up by that.
     await waitFor('the hang-up at the edge', () => hangups(rig.edge).length === 1);
   }, 60_000);
+
+  it('a person at that bound with an extra attempt and a callback booked: the extra one is spent, the callback used up, and they stay due', async () => {
+    rig.edge.fail({ ...DIAL, kind: 'invite_maybe_sent', times: Infinity });
+    const { campaignId, contactId } = await campaign(1, { retry_policy: JSON.stringify({ failed: { max_attempts: 1, delay_minutes: 0 } }) });
+    await grantExtraAttempt(contactId);
+    await join(campaignId);
+    expect(await settled(contactId)).toMatchObject({ state: 'pending', attempt_count: 1, our_fault_attempts: 0 });
+    expect(await extraAttempt(contactId)).toEqual({ left: 0, callback_source: null, applied: ['extra_attempts'] });
+  }, 60_000);
 });
 
 describe('the soft phone', () => {
@@ -259,6 +273,18 @@ describe('the server dies with a dial in flight', () => {
     await join(campaignId);
     await quiet(2_000);
     expect(dials(rig.edge)).toEqual([]);
+  }, 60_000);
+
+  it('its restart spends an extra attempt too, when the campaign`s rule is used up', async () => {
+    const { campaignId, contactId } = await campaign(1, { retry_policy: JSON.stringify({ failed: { max_attempts: 1, delay_minutes: 0 } }) });
+    await grantExtraAttempt(contactId);
+    await getTestPool().query(
+      `INSERT INTO agency_call_attempts (campaign_id, contact_id, tenant_id, account_id, attempt_number, state, caller_id, dialed_at)
+       VALUES ($1, $2, $3, $4, 1, 'dialing', '+918035550100', now())`, [campaignId, contactId, TENANT, ACCOUNT]);
+    await getTestPool().query(`UPDATE agency_contacts SET state = 'in_flight' WHERE id = $1`, [contactId]);
+    await new AgencyReaper({} as never).reapOnStartup();
+    expect(await contactRow(contactId)).toMatchObject({ state: 'pending', attempt_count: 1, our_fault_attempts: 0 });
+    expect(await extraAttempt(contactId)).toEqual({ left: 0, callback_source: null, applied: ['extra_attempts'] });
   }, 60_000);
 
   it('another carrier`s contact is charged as before: the our-fault ledger', async () => {

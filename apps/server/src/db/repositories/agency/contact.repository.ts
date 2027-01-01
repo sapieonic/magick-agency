@@ -1558,7 +1558,10 @@ export class AgencyContactRepository {
    * hold and its our-fault charge land together and the bound ends a run of such dials.
    *
    * `spendsAttempt` (a carrier that counts such a dial as one, docs/gossip.md §5): the charge and
-   * the bound are `attempt_count`'s instead, and `our_fault_attempts` is left alone.
+   * the bound are `attempt_count`'s instead, and `our_fault_attempts` is left alone. It settles as
+   * any counted attempt does: a booked callback is used up ({@link chargeAttempt}), and a contact
+   * the bound would exhaust spends an unspent extra attempt and stays `pending` (CA8,
+   * {@link markExhaustedOrSpendExtraAttempt}), with the spend on the attempt's row.
    */
   async requeueOrphaned(
     contactId: string,
@@ -1574,18 +1577,22 @@ export class AgencyContactRepository {
   ): Promise<{ state: AgencyContactState; our_fault_attempts: number } | null> {
     // A code-owned column name, never input.
     const ledger = opts.spendsAttempt ? 'attempt_count' : 'our_fault_attempts';
+    const spent = `c.${ledger} + 1 >= $5`;
+    const extra = `$6 = 'exhausted' AND c.override_extra_attempts > 0`;
+    const retires = opts.spendsAttempt ? `(${spent} AND NOT (${extra}))` : spent;
     // GREATEST ignores the NULL the subquery gives when no dial qualifies.
     const { rows } = await getPool().query<{ state: AgencyContactState; our_fault_attempts: number }>(
-      `UPDATE agency_contacts c
+      `WITH requeued AS (
+       UPDATE agency_contacts c
           SET ${ledger} = c.${ledger} + 1,
               last_outcome = $3,
               state = CASE
                         WHEN c.suppressed_reason = 'dnc' THEN 'suppressed'
-                        WHEN c.${ledger} + 1 >= $5 THEN $6
+                        WHEN ${retires} THEN $6
                         ELSE 'pending'
                       END,
               next_attempt_at = CASE
-                                  WHEN c.suppressed_reason = 'dnc' OR c.${ledger} + 1 >= $5 THEN c.next_attempt_at
+                                  WHEN c.suppressed_reason = 'dnc' OR ${retires} THEN c.next_attempt_at
                                   WHEN $7::bigint IS NULL THEN $4
                                   ELSE GREATEST($4, (
                                     SELECT max(d.dialed_at) + make_interval(secs => $7::bigint / 1000.0)
@@ -1604,6 +1611,13 @@ export class AgencyContactRepository {
                                        AND d.outcome IS DISTINCT FROM 'unreachable'
                                        AND d.outcome IS DISTINCT FROM 'invalid'))
                                 END,
+              ${opts.spendsAttempt ? `
+              override_extra_attempts = c.override_extra_attempts
+                - CASE WHEN ${spent} AND ${extra} AND c.suppressed_reason IS DISTINCT FROM 'dnc' THEN 1 ELSE 0 END,
+              callback_source = NULL,
+              callback_due_at = NULL,
+              callback_booked_by_user_id = NULL,
+              callback_booked_at = NULL,` : ''}
               updated_at = now()
         WHERE c.id = $1
           AND CASE
@@ -1626,7 +1640,15 @@ export class AgencyContactRepository {
           AND NOT EXISTS (
                 SELECT 1 FROM agency_manual_calls m
                  WHERE m.contact_id = c.id AND m.settled_at IS NULL AND m.contact_claimed)
-      RETURNING c.state, c.our_fault_attempts`,
+      RETURNING c.state, c.our_fault_attempts, c.${ledger} AS used
+       ), noted AS (
+       -- At its bound and still pending: an extra attempt was spent, and the attempt says so.
+       UPDATE agency_call_attempts a
+          SET override_applied = array_append(a.override_applied, 'extra_attempts')
+         FROM requeued q
+        WHERE ${opts.spendsAttempt === true} AND a.id = $2::uuid AND q.state = 'pending' AND q.used >= $5
+       )
+       SELECT state, our_fault_attempts FROM requeued`,
       [
         contactId, opts.reapedAttemptId, opts.outcome, opts.notBefore, opts.bound, opts.retiredState,
         opts.holdUnknownDialsMs ?? null,

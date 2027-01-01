@@ -2677,6 +2677,7 @@ export class WebRtcBridgeManager {
       this.inBackground(this.endCall(session.callId, {
         status: session.remoteEndStatus(),
         outcome: 'pstn_stream_closed',
+        ...streamNeverStarted(session),
         hangupProvider: true,
       }), session.callId, 'Error ending call whose media stream did not come back');
     });
