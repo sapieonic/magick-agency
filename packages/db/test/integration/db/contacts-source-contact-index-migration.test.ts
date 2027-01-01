@@ -41,8 +41,8 @@ async function withRoster(run: (client: PoolClient, sources: string[]) => Promis
     const [first, retry] = [randomUUID(), randomUUID()];
     for (const id of [first, retry]) {
       await client.query(
-        `INSERT INTO agency_campaigns (id, tenant_id, account_id, name, caller_ids) VALUES ($1, $2, $3, 'C', ARRAY['+912200000000'])`,
-        [id, tenant, account]);
+        `INSERT INTO agency_campaigns (id, tenant_id, account_id, name, caller_ids) VALUES ($1, $2, $3, $4, ARRAY['+912200000000'])`,
+        [id, tenant, account, `C ${id}`]);
     }
     await client.query(
       `INSERT INTO agency_contacts (campaign_id, tenant_id, account_id, phone_e164)

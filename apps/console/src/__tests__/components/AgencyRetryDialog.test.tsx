@@ -92,6 +92,7 @@ function preview(over: Partial<AgencyRetryPreview> = {}): AgencyRetryPreview {
     parent_contacts_total: 4000,
     retry_generation: 0,
     max_seed_rows: 100_000,
+    suggested_name: 'Q3 Winback — Retry 1',
     ...over,
   };
 }
@@ -358,8 +359,63 @@ describe('the name and the overrides', () => {
     await waitFor(() => expect(mocks.createRetry).toHaveBeenCalled());
     const body = mocks.createRetry.mock.calls[0]![1];
     expect(body.selector).toEqual(SELECTOR);
-    expect(body.name).toBe('Q3 Winback — Retry 1');
+    // CN5: an untouched name is the server's to give, so it is never refused as taken.
+    expect(body).not.toHaveProperty('name');
     expect(body).not.toHaveProperty('config_overrides');
+  });
+
+  it('offers the free name the server suggests', async () => {
+    mocks.retryPreview.mockResolvedValue(preview({ suggested_name: 'Q3 Winback — Retry 1 (2)' }));
+    renderDialog();
+    await screen.findByTestId('retry-matched');
+    expect((screen.getByLabelText('Campaign name') as HTMLInputElement).value).toBe('Q3 Winback — Retry 1 (2)');
+  });
+
+  it('says a name the server refuses as written under its field too', async () => {
+    const message = 'Campaign name cannot contain control or invisible characters';
+    mocks.createRetry.mockRejectedValueOnce(new ApiError(400, { error: 'Validation Error', details: { name: message } }));
+    renderDialog();
+    await screen.findByTestId('retry-matched');
+    const field = screen.getByLabelText('Campaign name') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'Diwali\u200B' } });
+    await confirmCreate();
+    expect((await screen.findByText(message)).id).toBe('retry-name-error');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('says a taken name under its field, keeps the rest as entered, and sends the corrected one', async () => {
+    const message = 'There is already a campaign called "Diwali" in this account. Choose another name.';
+    mocks.createRetry.mockRejectedValueOnce(new ApiError(409, {
+      error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message },
+    }));
+    mocks.createRetry.mockResolvedValueOnce({
+      campaign: { id: 'camp-child', name: 'Diwali 2', status: 'draft' }, contacts_seeded: 812, excluded: { dnc: 0, invalid: 0 },
+    });
+    const { onCreated } = renderDialog();
+    await screen.findByTestId('retry-matched');
+    const field = screen.getByLabelText('Campaign name') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: ' Diwali ' } });
+    fireEvent.change(screen.getByLabelText('Calling starts'), { target: { value: '10:30' } });
+    await confirmCreate();
+
+    expect((await screen.findByText(message)).id).toBe('retry-name-error');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(field.getAttribute('aria-describedby')).toBe('retry-name-error');
+    // The focus follows the render that shows the message.
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(screen.queryByTestId('retry-submit-error')).toBeNull();
+    expect(field.value).toBe(' Diwali ');
+    expect((screen.getByLabelText('Calling starts') as HTMLInputElement).value).toBe('10:30');
+    expect(onCreated).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: 'Diwali 2' } });
+    expect(screen.queryByText(message)).toBeNull();
+    await confirmCreate();
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    const [first, second] = mocks.createRetry.mock.calls.map((call) => call[1]);
+    expect(first).toMatchObject({ name: 'Diwali', config_overrides: { calling_window_start: '10:30' } });
+    // One opening, one key: a lost success is still replayed.
+    expect(second).toEqual({ ...first, name: 'Diwali 2' });
   });
 
   it('sends a changed calling window as an override', async () => {

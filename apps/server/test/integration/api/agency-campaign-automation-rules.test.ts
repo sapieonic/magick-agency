@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 
@@ -108,7 +109,7 @@ function rule(over: Partial<AgencyAutomationRule> = {}): AgencyAutomationRule {
 }
 
 function create(payload: Record<string, unknown>) {
-  return call('POST', '/campaigns', { name: 'Diwali dues', caller_ids: ['+919000000001'], disposition_catalog: CATALOG, ...payload });
+  return call('POST', '/campaigns', { name: `Diwali dues ${randomUUID()}`, caller_ids: ['+919000000001'], disposition_catalog: CATALOG, ...payload });
 }
 
 async function stored(id: string): Promise<{ rules: unknown; catalog: unknown }> {
@@ -263,7 +264,7 @@ describe('an automation\'s name on a rule (MV174)', () => {
 
     // New campaign in a console that does not send the name, then in one that sends a newer one.
     for (const [sent, name] of [[undefined, 'Send details'], ['Send policy', 'Send policy']] as const) {
-      const created = await call('POST', '/campaigns', { name: 'From the template', caller_ids: ['+919000000001'], automation_rules: [starting('auto_1', sent)] });
+      const created = await call('POST', '/campaigns', { name: `From the template ${name}`, caller_ids: ['+919000000001'], automation_rules: [starting('auto_1', sent)] });
       expect(created.statusCode, created.body).toBe(201);
       expect(created.json().automation_rules).toEqual([starting('auto_1', name)]);
       expect(created.json().template_source.sections.automations).toBe('account');

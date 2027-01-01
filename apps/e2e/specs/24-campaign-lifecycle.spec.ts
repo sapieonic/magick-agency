@@ -64,10 +64,13 @@ test('Settings: a change is saved, the history says who made it, and bad setting
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect.poll(async () => (await read(supervisorApi, id)).name).toBe('After');
   await expect(page.getByRole('heading', { level: 1, name: 'After' })).toBeVisible();
-  await page.goto(scoped(world, `/agency/campaigns/${id}/activity`));
   // Its own entry, with both names: the supervisor made the campaign too, which is another one.
   const entry = page.locator('[data-testid^="activity-row-"]').filter({ hasText: 'Before' }).filter({ hasText: 'After' });
-  await expect(entry).toHaveCount(1);
+  // The history is written in batches, a few seconds behind the save, and the page reads it once.
+  await expect(async () => {
+    await page.goto(scoped(world, `/agency/campaigns/${id}/activity`));
+    await expect(entry).toHaveCount(1, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
   await expect(entry).toContainText(world.supervisor.name);
 
   const refused: Array<[string, Record<string, unknown>]> = [
@@ -86,18 +89,21 @@ test('Settings: a change is saved, the history says who made it, and bad setting
   }
 });
 
-// Product bug: the campaign PATCH checks neither `name` nor `wrapup_seconds` (the create refuses a
-// blank name, and the column says "0 = no wrap-up"), so a campaign can be left with no name at all.
-for (const [what, bad] of [['a blank name', { name: '   ' }], ['a negative wrap-up', { wrapup_seconds: -4 }]] as const) {
-  test(`Settings: ${what} is refused`, async ({ world, supervisorApi }) => {
-    const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
-    const { status, text } = await supervisorApi.raw('PATCH', path(id), bad);
-    // Saved is the bug; any other answer is something else, and fails.
-    expect([200, 400], text).toContain(status);
-    test.fail(true, `PATCH /campaigns/:id stores ${what}`);
-    expect(status).toBe(400);
-  });
-}
+test('Settings: a blank name is refused', async ({ world, supervisorApi }) => {
+  const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
+  const { status, text } = await supervisorApi.raw('PATCH', path(id), { name: '   ' });
+  expect(status, text).toBe(400);
+});
+
+// Product bug: the campaign PATCH does not check `wrapup_seconds` (the column says "0 = no wrap-up").
+test('Settings: a negative wrap-up is refused', async ({ world, supervisorApi }) => {
+  const { id } = await supervisorApi.createCampaign(world, { name: 'Named', contacts: [{ name: 'Anil Kumar', phone: phoneWithPersona('01') }], start: false });
+  const { status, text } = await supervisorApi.raw('PATCH', path(id), { wrapup_seconds: -4 });
+  // Saved is the bug; any other answer is something else, and fails.
+  expect([200, 400], text).toContain(status);
+  test.fail(true, 'PATCH /campaigns/:id stores a negative wrap-up');
+  expect(status).toBe(400);
+});
 
 const ZONE = 'Asia/Kolkata';
 /** A running campaign open from `from` to `to` minutes from now in India: Anil there, Priya in Honolulu. */

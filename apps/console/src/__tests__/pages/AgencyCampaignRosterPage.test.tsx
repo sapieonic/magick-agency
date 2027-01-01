@@ -139,6 +139,7 @@ beforeEach(() => {
     parent_contacts_total: 4000,
     retry_generation: 0,
     max_seed_rows: 100_000,
+    suggested_name: 'Q3 Winback — Retry 1',
   });
 });
 

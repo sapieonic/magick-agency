@@ -1067,7 +1067,7 @@ export interface AgencyCarriersResponse {
 /** `POST /proxy/agency/campaigns/:id/retry`. */
 export interface AgencyRetryCreateRequest {
   selector: AgencyRetrySelector;
-  /** Optional; the dialer runtime defaults to `<parent name> — Retry <n>`. */
+  /** Optional; defaults to `<parent name> — Retry <n>`, numbered ` (2)`, ` (3)`, … while that is taken (CN5). */
   name?: string;
   /**
    * Any create-route config key. Applied ON TOP of the parent's config, which

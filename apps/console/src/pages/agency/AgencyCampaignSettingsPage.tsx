@@ -1079,7 +1079,11 @@ export function AgencyCampaignSettingsPage() {
             <NameNumberStep
               mode="edit"
               name={name}
-              onName={setName}
+              onName={(next) => {
+                setName(next);
+                // The server's refusal was of the old name.
+                setFieldErrors(({ name: _refused, ...rest }) => rest);
+              }}
               nameError={nameError ?? null}
               carrierChoices={carrierChoices}
               carrier={carrier}

@@ -67,8 +67,10 @@ async function world(
   rules: AgencyAutomationRule[] = [rule()], account?: { tenant_id: string; account_id: string }, context: Record<string, unknown> = { name: 'Ravi' },
 ) {
   phones += 1;
+  // Names are unique in an account (CN1): the first is 'Diwali dues', as the assertions below read it.
+  const { rows: [{ n }] } = await q('SELECT count(*)::int AS n FROM agency_campaigns');
   const campaign = await insertAgencyCampaign({
-    status: 'running', name: 'Diwali dues', ...(account ?? {}),
+    status: 'running', name: n === 0 ? 'Diwali dues' : `Diwali dues ${n + 1}`, ...(account ?? {}),
     disposition_catalog: JSON.stringify([{ code: 'will_pay', label: 'Will pay' }]), automation_rules: JSON.stringify(rules),
   });
   const contact = await insertAgencyContact(campaign.id as string, { phone_e164: `+9198000${String(phones).padStart(5, '0')}`, context: JSON.stringify(context), ...(account ?? {}) });

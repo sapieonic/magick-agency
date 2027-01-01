@@ -65,8 +65,10 @@ const ONCE = { mode: 'once_per_contact' } as const;
 
 interface Owner { tenant_id: string; account_id: string }
 async function world(rules: AgencyAutomationRule[], o: { owner?: Owner; phone?: string; context?: Record<string, unknown>; campaign?: Record<string, unknown> } = {}) {
+  // Names are unique in an account (CN1): the first is 'Diwali dues', as the assertions below read it.
+  const { rows: [{ n: others }] } = await q('SELECT count(*)::int AS n FROM agency_campaigns');
   const campaign = await insertAgencyCampaign({
-    status: 'running', name: 'Diwali dues', automation_rules: JSON.stringify(rules), ...ALWAYS,
+    status: 'running', name: others === 0 ? 'Diwali dues' : `Diwali dues ${others + 1}`, automation_rules: JSON.stringify(rules), ...ALWAYS,
     disposition_catalog: JSON.stringify([{ code: 'will_pay', label: 'Will pay', is_success: true }]), ...o.owner, ...o.campaign,
   });
   const owner = { tenant_id: campaign.tenant_id as string, account_id: campaign.account_id as string };

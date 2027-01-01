@@ -300,6 +300,8 @@ export function useRosterIngest(
         const id = dryRun
           ? optionsRef.current.peekCampaignId?.()
           : await optionsRef.current.resolveCampaignId();
+        // No campaign to import into, and the host has said why.
+        if (!dryRun && !id) return;
         const request = buildIngestRequest(mapping, {
           s3Key: upload.s3_key,
           fileName: upload.file_name,

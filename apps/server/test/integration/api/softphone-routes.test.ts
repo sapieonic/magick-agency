@@ -443,7 +443,7 @@ describe('soft-phone HTTP routes — real app, real runtime, fake carrier (integ
   it('PT13: a promise outcome on a tagged call with no claimed contact (none on the roster, or one only linked) is refused `promise_needs_contact`, nothing written', async () => {
     const agent = await user(tenant, account, 'agent');
     const campaign = await insertAgencyCampaign({
-      status: 'paused', tenant_id: tenant, account_id: account, name: 'Collections',
+      status: 'paused', tenant_id: tenant, account_id: account, name: 'Collections, no roster',
       disposition_catalog: JSON.stringify([
         { code: 'ptp', label: 'Promised to pay', requires_promise: true, promise_follow_up_days: 2 },
         { code: 'interested', label: 'Interested', terminal: true },

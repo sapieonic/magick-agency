@@ -241,6 +241,7 @@ beforeEach(() => {
     parent_contacts_total: 1000,
     retry_generation: 0,
     max_seed_rows: 100_000,
+    suggested_name: 'Q3 Winback — Retry 1',
   });
   mocks.transitionAgencyCampaign.mockImplementation(async (_id, action) =>
     campaign({ status: action === 'stop' ? 'stopping' : action === 'pause' ? 'paused' : 'running' }),

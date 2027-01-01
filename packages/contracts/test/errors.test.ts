@@ -199,6 +199,7 @@ describe('campaign archive codes (AR1–AR7)', () => {
       'campaign_not_archivable',
       'campaign_archived',
       'campaign_not_archived',
+      'campaign_name_taken',
     ]);
     expectUnique(AGENCY_CAMPAIGN_ARCHIVE_ERROR_CODES);
   });

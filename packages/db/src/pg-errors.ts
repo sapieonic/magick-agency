@@ -44,3 +44,11 @@ export const SERIALIZATION_FAILURE = '40001';
 export function isSerializationFailure(err: unknown): boolean {
   return (err as { code?: string } | null)?.code === SERIALIZATION_FAILURE;
 }
+
+/** `deadlock_detected` — https://www.postgresql.org/docs/16/errcodes-appendix.html */
+export const DEADLOCK_DETECTED = '40P01';
+
+/** Was this transaction ended to break a deadlock? Safe to answer by running all of it again. */
+export function isDeadlock(err: unknown): boolean {
+  return (err as { code?: string } | null)?.code === DEADLOCK_DETECTED;
+}

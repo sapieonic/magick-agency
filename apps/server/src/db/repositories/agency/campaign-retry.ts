@@ -15,13 +15,21 @@ import { withTransaction } from '@magick-agency/db/utils/transaction';
 import type { PoolClient } from 'pg';
 import type { AgencyCampaignConfigColumns, AgencyCampaignRecord } from '../../models/agency.model.js';
 import type { CampaignCarrierRefusal } from '../../../agency/campaign-carrier.js';
+import { defaultRetryName, isCampaignNameTaken } from '../../../agency/campaign-name.js';
 import { AGENCY_CALL_TONES_DEFAULT, type AgencyRetryPreview, type AgencyRetrySelector } from '@magick-agency/contracts/agency';
 // The shared retry bounds. A leaf module, imported rather
 // than restated, so the number the API publishes as `max_seed_rows` and the number
 // the transaction refuses on are the same token.
 import { RETRY_MAX_SEED_ROWS } from '@magick-agency/domain/retry-campaign-bounds';
+import { freeRetryName } from './campaign-name.js';
 import { CAMPAIGN_INSERT_COLUMNS_SQL } from './sql-fragments.js';
 import { neverSeededSuppressionSql, params, retrySelectionConditions } from './query-builders.js';
+
+/**
+ * How often a default name is picked again after another campaign took the picked one before this
+ * create could. Each miss means another create succeeded in between.
+ */
+const DEFAULT_NAME_PICKS = 20;
 
 /** What {@link AgencyCampaignRepository.retryFromCampaign} answers. */
 export type AgencyRetryCreateResult =
@@ -140,6 +148,9 @@ export async function previewRetry(parentId: string, selector: AgencyRetrySelect
     by_last_disposition: Record<string, string> | null;
     parent_contacts_total: string | null;
     retry_generation: number | null;
+    tenant_id: string;
+    account_id: string;
+    name: string;
   }>(
     `
       WITH selected AS (
@@ -167,7 +178,8 @@ export async function previewRetry(parentId: string, selector: AgencyRetrySelect
            SELECT COALESCE(last_disposition, '__none__') AS k, COUNT(*)::text AS n
              FROM seedable GROUP BY 1) d)                                          AS by_last_disposition,
         cam.contacts_total::text AS parent_contacts_total,
-        cam.retry_generation     AS retry_generation
+        cam.retry_generation     AS retry_generation,
+        cam.tenant_id, cam.account_id, cam.name
         FROM agency_campaigns cam
        WHERE cam.id = ${parent}
       `,
@@ -184,15 +196,17 @@ export async function previewRetry(parentId: string, selector: AgencyRetrySelect
   const counts = (raw: Record<string, string> | null): Record<string, number> =>
     Object.fromEntries(Object.entries(raw ?? {}).map(([k, v]) => [k, Number(v)]));
 
+  // The CHILD's generation, which is what the console is about to create.
+  const generation = (row.retry_generation ?? 0) + 1;
   return {
     matched: Number(row.matched),
     by_last_outcome: counts(row.by_last_outcome),
     by_last_disposition: counts(row.by_last_disposition),
     excluded: { dnc: Number(row.dnc), invalid: Number(row.invalid) },
     parent_contacts_total: Number(row.parent_contacts_total ?? 0),
-    // The CHILD's generation, which is what the console is about to create.
-    retry_generation: (row.retry_generation ?? 0) + 1,
+    retry_generation: generation,
     max_seed_rows: RETRY_MAX_SEED_ROWS,
+    suggested_name: await freeRetryName(row, generation),
   };
 }
 
@@ -239,6 +253,12 @@ export async function previewRetry(parentId: string, selector: AgencyRetrySelect
 export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
   parent: AgencyCampaignRecord;
   name: string;
+  /**
+   * `name` is the default nobody typed: numbered further while another campaign of the account has
+   * it, so it is never refused as taken (CN5). Off, a taken `name` throws the `23505` of
+   * `uq_agency_campaigns_name`, which the route answers as a 409.
+   */
+  nameIsDefault?: boolean;
   selector: AgencyRetrySelector;
   /**
    * The MERGED, already-validated config columns: the parent's values with the
@@ -292,15 +312,23 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
   // costs one indexed SELECT rather than a connection, a BEGIN, a scan of the
   // parent's roster and a rolled-back INSERT. It is NOT the guarantee — two
   // requests racing both miss it — which is what the 23505 arm below is for.
-  if (input.idempotencyKey) {
-    const prior = await repo.findByRetryIdempotencyKey(
-      input.parent.tenant_id, input.parent.account_id, input.idempotencyKey,
-    );
-    if (prior) return { status: 'replayed', campaign: prior };
-  }
+  const spentBy = () => input.idempotencyKey
+    ? repo.findByRetryIdempotencyKey(input.parent.tenant_id, input.parent.account_id, input.idempotencyKey)
+    : Promise.resolve(null);
+  const prior = await spentBy();
+  if (prior) return { status: 'replayed', campaign: prior };
+
+  // The free numbers run out only when many retries are created at the same moment and each takes the
+  // number the others picked; the last pick then takes a name nobody else can have picked.
+  const generation = (input.parent.retry_generation ?? 0) + 1;
+  const pickName = async (pick: number) => {
+    if (!input.nameIsDefault) return input.name;
+    if (pick < DEFAULT_NAME_PICKS) return freeRetryName(input.parent, generation);
+    return defaultRetryName(input.parent.name, generation, ` (${randomUUID().slice(0, 8)})`);
+  };
 
   try {
-    const attempt = () => withTransaction<AgencyRetryCreateResult>(async (client, tx) => {
+    const attempt = (name: string) => withTransaction<AgencyRetryCreateResult>(async (client, tx) => {
       // First, so its lock is taken before anything is read (`refuse` above).
       if (input.refuse) {
         const refusal = await input.refuse(client);
@@ -417,7 +445,7 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
                    $47::jsonb, $48::boolean, $49::jsonb)
            RETURNING *`,
         [
-          input.parent.tenant_id, input.parent.account_id, input.name,
+          input.parent.tenant_id, input.parent.account_id, name,
           input.config.caller_ids, input.config.telephony_provider,
           input.config.calling_window_start, input.config.calling_window_end,
           input.config.calling_days, input.config.default_timezone,
@@ -638,12 +666,22 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
         assignment_batch_id: assignmentBatchId,
       };
     }, { pool, isolation: 'REPEATABLE READ' });
-    try {
-      return await attempt();
-    } catch (err) {
-      // Only `refuse`'s lock can meet a concurrent update here (the module note above): once more.
-      if (input.refuse && isSerializationFailure(err)) return await attempt();
-      throw err;
+    let serializationRetried = false;
+    let picks = 1;
+    let name = await pickName(picks);
+    for (;;) {
+      try {
+        return await attempt(name);
+      } catch (err) {
+        // Only `refuse`'s lock can meet a concurrent update here (the module note above): once more.
+        if (input.refuse && isSerializationFailure(err) && !serializationRetried) {
+          serializationRetried = true;
+        } else if (input.nameIsDefault && isCampaignNameTaken(err) && picks < DEFAULT_NAME_PICKS
+          && !(await spentBy())) {
+          picks += 1;
+          name = await pickName(picks);
+        } else throw err;
+      }
     }
   } catch (err) {
     // ── The race the fast path cannot close ─────────────────────────────────
@@ -658,13 +696,16 @@ export async function createRetryCampaign(repo: RetryIdempotencyLookup, input: {
     // index on this table (a future one, or one this statement starts to touch
     // if its shape ever changes) must not be silently reported as a successful
     // replay of somebody else's campaign.
-    if (input.idempotencyKey && isUniqueViolation(err, 'uq_agency_campaign_retry_idempotency')) {
-      const winner = await repo.findByRetryIdempotencyKey(
-        input.parent.tenant_id, input.parent.account_id, input.idempotencyKey,
-      );
-      // The row must exist — we just collided with it — but a `null` here would
-      // mean the winner was deleted between the collision and this read, and
-      // inventing a campaign to return would be worse than surfacing the error.
+    //
+    // The name's index (0128) is checked by the same INSERT, so the loser of two requests with one
+    // key may be told of the name first: it is the winner's own name, and still a replay.
+    if (input.idempotencyKey
+      && (isUniqueViolation(err, 'uq_agency_campaign_retry_idempotency') || isCampaignNameTaken(err))) {
+      const winner = await spentBy();
+      // After a collision on the key the row must exist, but a `null` would mean the
+      // winner was deleted between the collision and this read, and inventing a campaign
+      // to return would be worse than surfacing the error. After one on the name, `null`
+      // is the ordinary case: another campaign has the name.
       if (winner) return { status: 'replayed', campaign: winner };
     }
     throw err;

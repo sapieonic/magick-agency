@@ -38,12 +38,12 @@ export function archivedLine(campaign: Pick<AgencyCampaign, 'archived_at' | 'arc
   return name ? `${on} by ${name}` : on;
 }
 
-/** The confirm before archiving: what moves, and that nothing is lost. */
+/** The confirm before archiving: what moves, that nothing is lost, and that the name is free meanwhile (CN3). */
 export const ARCHIVE_CONFIRM = {
   title: 'Archive this campaign?',
   message:
     'It moves off the Campaigns page to Archived campaigns. Its contacts, calls and reports are kept, '
-    + 'and you can restore it at any time.',
+    + 'and you can restore it later. While it is archived, another campaign can take its name.',
   draftNote: 'An archived draft cannot be started until it is restored.',
 } as const;
 

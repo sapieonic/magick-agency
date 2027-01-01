@@ -64,7 +64,7 @@ export type AgencyCampaignResponse =
   Omit<
     AgencyCampaignRecord,
     | 'last_transition_by_user_id' | 'last_transition_by_name' | 'retry_idempotency_key'
-    | 'archived_by_user_id' | 'archived_by_name'
+    | 'archived_by_user_id' | 'archived_by_name' | 'name_shared_before_rule'
   >
   // `archived_by` is folded the same way and for the same reason (0063, AR5): who archived it.
   & { last_transition_by: AgencyCampaignActor | null; archived_by: AgencyCampaignActor | null };
@@ -89,6 +89,8 @@ export function formatAgencyCampaignResponse(row: AgencyCampaignRecord): AgencyC
     retry_idempotency_key: _retryIdempotencyKey,
     archived_by_user_id: archivedById,
     archived_by_name: archivedByName,
+    // The database's own mark (0128, CN4), dropped as the replay token is.
+    name_shared_before_rule: _nameSharedBeforeRule,
     ...rest
   } = row;
   return {

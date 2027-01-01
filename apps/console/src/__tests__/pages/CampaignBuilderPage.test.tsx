@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import type { AgencyIngestJob } from '../../types/agency-campaign';
 import { ApiError } from '../../api/client';
 import { BUSY_REFUSALS, WORKBOOK_UNSUPPORTED } from '../helpers/uploadRefusals';
@@ -241,6 +241,76 @@ describe('the check that starts by itself, and Add N customers (CS8, IM2)', () =
     await waitFor(() => expect(mocks.importCheckedFile).toHaveBeenCalledTimes(2));
     expect(mocks.importCheckedFile.mock.calls[1]).toEqual(['check-1', 'camp-1', 't1', 'a1']);
     expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1);
+  });
+
+  it('a taken name, found when the customers are added, is said under the name; the checked file is kept and then added', async () => {
+    const message = 'There is already a campaign called "Collections" in this account. Choose another name.';
+    serveJobs(check(), imported());
+    mocks.createAgencyCampaign.mockRejectedValueOnce(Object.assign(new Error(message), {
+      statusCode: 409, details: { error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message } },
+    }));
+    await renderPage();
+    fillBasics();
+    goToStep('Customers');
+    dropCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 3 customers' }, { timeout: 4000 }));
+
+    await waitFor(() => expect(currentStep()).toBe('basics'));
+    const field = screen.getByLabelText(/Campaign name/) as HTMLInputElement;
+    expect(field.value).toBe('Collections');
+    expect(field.getAttribute('aria-describedby')).toContain(screen.getByText(message).id);
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(mocks.importCheckedFile).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: 'Collections 2' } });
+    expect(screen.queryByText(message)).toBeNull();
+    goToStep('Customers');
+    await addChecked();
+    await waitFor(() => expect(mocks.importCheckedFile).toHaveBeenCalledTimes(1));
+    expect(mocks.createAgencyCampaign.mock.calls.map(([body]) => body.name)).toEqual(['Collections', 'Collections 2']);
+  });
+
+  it('Save as draft pressed while Add customers is still creating the draft uses that draft, not a second one', async () => {
+    serveJobs(check(), imported());
+    let created: (campaign: { id: string }) => void = () => undefined;
+    mocks.createAgencyCampaign.mockImplementationOnce(() => new Promise((resolve) => { created = resolve; }));
+    await renderPage();
+    fillBasics();
+    goToStep('Customers');
+    dropCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 3 customers' }, { timeout: 4000 }));
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1));
+    fireEvent.click(footerButton('Save as draft'));
+    await act(async () => { created({ id: 'camp-1' }); });
+
+    await waitFor(() => expect(mocks.importCheckedFile).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.updateAgencyCampaign.mock.calls.some(([id, body]) => id === 'camp-1' && 'wrapup_seconds' in body)).toBe(true));
+    expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1);
+  });
+
+  it('Save as draft that waited for a refused draft asks again with the name as it is now', async () => {
+    serveJobs(check(), imported());
+    const message = 'There is already a campaign called "Collections" in this account. Choose another name.';
+    let refuse: (err: Error) => void = () => undefined;
+    mocks.createAgencyCampaign.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    await renderPage();
+    fillBasics();
+    goToStep('Customers');
+    dropCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 3 customers' }, { timeout: 4000 }));
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1));
+    goToStep('Name & number');
+    fireEvent.change(screen.getByLabelText(/Campaign name/), { target: { value: 'Fresh name' } });
+    fireEvent.click(footerButton('Save as draft'));
+    await act(async () => {
+      refuse(Object.assign(new Error(message), {
+        statusCode: 409, details: { error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message } },
+      }));
+    });
+
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls.map(([body]) => body.name)).toEqual(['Collections', 'Fresh name']);
+    expect(screen.queryByText(message)).toBeNull();
   });
 
   it('an import that failed after its check expired: no retry, and Change columns sets it aside for a new check', async () => {

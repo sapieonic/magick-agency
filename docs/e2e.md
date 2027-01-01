@@ -310,7 +310,7 @@ and without them each upload is refused as "could not be read as audio", which f
 | `21-roles` | what each role may read and change, through the API: operator and viewer read the account's campaigns and change nothing; a supervisor runs campaigns but not the organisation; an organisation admin and the owner; no sign-in, a made-up token and a super-admin path are refused |
 | `22-inbound` | (Plivo and Twilio) a customer who rings back reaches the agent who spoke to them, with their card; nobody at work: told so, and the follow-up handled; every agent busy: the queue, one caller hanging up, one waiting too long, one taken after the call; out of hours: the closed words and a voicemail; a forged ring; Settings › Inbound |
 | `23-team` | an invitation resent (the link before it is dead) and withdrawn; who may be invited; a role changed and a second account given; signed out everywhere, then removed; the owner stays. Expected failure: a supervisor is offered a role they may not invite |
-| `24-campaign-lifecycle` | a draft with no customers; stop, archive, restore; Settings saved, its history and refusals; calling hours judged on each customer's time zone; retries until the attempts are used. Expected failures: a blank name and a negative wrap-up are stored; customers put off by old calling hours stay put off when the hours are widened |
+| `24-campaign-lifecycle` | a draft with no customers; stop, archive, restore; Settings saved, its history and refusals; calling hours judged on each customer's time zone; retries until the attempts are used. A blank name is refused. Expected failures: a negative wrap-up is stored; customers put off by old calling hours stay put off when the hours are widened |
 | `25-station` | outcomes that need a time, a date or a note; breaks; the wrap-up running out; mute; call again; a reload in the middle of a call; a second device; a blocked microphone; finish work |
 | `26-roster-and-templates` | a list with bad rows, duplicates and Do Not Call numbers; lists that cannot be read; a campaign from the account's default template; what templates refuse, and for whom |
 | `27-soft-phone-and-dnc` | a listed number refused to an agent and called by a supervisor with a note, five times a day; numbers that cannot be dialled; a call saved to a campaign; an entry for one campaign blocks that campaign alone |
@@ -332,11 +332,11 @@ and without them each upload is refused as "could not be read as audio", which f
 | `51-settings` | the theme; the report-ready mail off for one person; calls settings; a call summary setup; who sees Phone numbers |
 | `52-capacity-and-customers` | the account's call limit holding the second customer back while an agent waits; a supervisor ending a stuck wrap-up; customers added on the page: checked, the rejected rows downloaded, imported, read on their own page and exported; storage down at an upload; the recording's host and the transcription down, and the summary made on trying again |
 | `53-everyday-pages` | a forgotten password; an agent's own performance and calls; a campaign's Calls, Health, live calls and Callbacks tabs and its activity file; the inbound summary; an organisation's template used by an account that may not change it; an account renamed; Settings › Listening, Talking style and Soft phone; floor assist off |
+| `54-campaign-names` | one of a name in an account (CN1–CN6): a taken name said under its field in New campaign (the checked file kept), Settings and Retry contacts; the retry's free default; an archived campaign's name free, and its restore refused while another has it |
 
 **Product bugs the suite found.** Four are expected failures (`test.fail`, its line right before the
 one check that shows the bug, so a spec that breaks earlier is a real failure): `23` (a supervisor is
-offered a role they may not invite), `24` twice over for bad settings (a blank name, a negative wrap-up)
-and once for widened calling hours, `40` (a stale total). Two have no spec:
+offered a role they may not invite), `24` twice (a negative wrap-up; widened calling hours), `40` (a stale total). Two have no spec:
 
 - **A summary that waits for ever.** When a call's end and its recording's address arrive together,
   the analysis job can be written as "awaiting recording" just after the address was saved, and

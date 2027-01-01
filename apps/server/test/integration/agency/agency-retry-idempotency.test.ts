@@ -77,7 +77,9 @@ async function retry(opts: {
   return agencyCampaignRepository.retryFromCampaign({
     parent: (await agencyCampaignRepository.findById(parentId))!,
     selector: { ...SELECTOR },
+    // As the route: a name nobody chose is the default, numbered while it is taken (CN5).
     name: opts.name ?? 'Q3 Winback — Retry 1',
+    nameIsDefault: opts.name === undefined,
     config: (await inheritedConfig(parentId)) as never,
     createdBy: null,
     idempotencyKey: opts.idempotencyKey,

@@ -27,8 +27,10 @@ import type { AgencyCampaignActor } from '@magick-agency/contracts/agency';
 // an allow-list.
 import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.response.js';
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
-import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, ownedCampaign, predictiveConditionsRejected, replyCarrierRefusal } from './guards.js';
+import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, orNameTaken, ownedCampaign, predictiveConditionsRejected, replyCarrierRefusal } from './guards.js';
 import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
+import { nameKey, withoutInvisibleCharacters } from '../../../utils/name-key.js';
+import { campaignNameIssue, clipName, defaultRetryName } from '../../../agency/campaign-name.js';
 import { serviceCallerIdsJudged, servicePinnedRefusalLocked } from '../../../agency/campaign-carrier.js';
 import { serviceCallerIdsRefused } from '../../../agency/service-caller-ids.js';
 import { ACTOR_NAME_MAX, ACTOR_USER_ID_MAX } from './lifecycle.js';
@@ -36,17 +38,6 @@ import { UUID_RE } from '../../../utils/uuid.js';
 import { storedAutomationRules, trimCallerIds } from '../../../agency/campaign-stored-values.js';
 
 const log = createChildLogger({ component: 'agency-campaign-routes' });
-
-/**
- * `agency_campaigns.name`'s column width.
- *
- * Its own constant rather than a reuse of {@link ACTOR_NAME_MAX}, which happens to
- * be the same number for an unrelated reason: that one mirrors `audit_logs.actor`,
- * and the two would have to be changed independently. The retry create is the only
- * route that generates a name rather than receiving one, so it is the only one that
- * can overflow the column without a caller having typed anything that long.
- */
-const CAMPAIGN_NAME_MAX = 255;
 
 /*
  * SIP is not supported, and there is no `sip_connection_id` column (not in the
@@ -174,22 +165,6 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
       };
     }
     return { ok: true, key };
-  }
-
-  /**
-   * `<parent> — Retry <n>`, clipped to the column.
-   *
-   * `agency_campaigns.name` is `VARCHAR(255)` and a parent name can already be
-   * 255 characters, so the suffix has to come out of the parent's share rather
-   * than being appended to it — `22001 value too long` here would fail the create
-   * on a name the operator never typed. The suffix is kept whole and the parent's
-   * name is what gives way, because the suffix is the part that says which pass
-   * this is.
-   */
-  function defaultRetryName(parentName: string, generation: number): string {
-    const suffix = ` — Retry ${generation}`;
-    const room = CAMPAIGN_NAME_MAX - suffix.length;
-    return `${parentName.slice(0, room)}${suffix}`;
   }
 
   // ── GET /api/v1/agency-campaigns/:id/retry/preview ────────────────────────
@@ -398,22 +373,27 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
 
     const generation = parent.retry_generation + 1;
     const requestedName = typeof body['name'] === 'string' ? body['name'].trim() : '';
-    // Truncated rather than refused, and rather than left to Postgres. `POST /`
-    // passes a name straight through, so a 256-character one raises `22001 value
-    // too long` and surfaces as a 500 on a request that is merely long — a small
+    // Truncated rather than refused (`POST /` refuses a name over the column's width) — a small
     // divergence, in the direction of the same rule `readTransitionActor` applies
     // to `actor_name`: a display string is read, so losing its tail is cosmetic.
-    const name = requestedName
-      ? requestedName.slice(0, CAMPAIGN_NAME_MAX)
-      : defaultRetryName(parent.name, generation);
+    const defaultName = defaultRetryName(parent.name, generation);
+    // CN5: a default is numbered until it is free; a name the caller chose is refused when taken.
+    // The default sent as a name is the default: a console loaded before CN5 sends what it prefilled,
+    // with any invisible character its parent's name has.
+    const nameIsDefault = !requestedName
+      || nameKey(withoutInvisibleCharacters(clipName(requestedName))) === nameKey(defaultName);
+    const name = nameIsDefault ? defaultName : clipName(requestedName);
+    const nameError = campaignNameIssue(name);
+    if (nameError) return replyValidationFailed(reply, { name: nameError });
 
     const inherited = Object.fromEntries(
       RETRY_CONFIG_KEYS.map((key) => [key, key === 'caller_ids' ? inheritedCallerIds : parent[key]]),
     ) as AgencyCampaignConfigColumns;
 
-    const result = await agencyCampaignRepository.retryFromCampaign({
+    const result = await orNameTaken(reply, name, () => agencyCampaignRepository.retryFromCampaign({
       parent,
       name,
+      nameIsDefault,
       selector: parsed.filters,
       config: { ...inherited, ...overrides } as AgencyCampaignConfigColumns,
       // The originator header, exactly as `POST /` records it: the public layer
@@ -427,7 +407,8 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
       // `uuid` cast; anything else is recorded as the system rather than a 22P02.
       actorUserId: retryActor && UUID_RE.test(retryActor.user_id) ? retryActor.user_id : null,
       ...(lockedCallerIds.length > 0 ? { refuse: (client) => servicePinnedRefusalLocked(client, lockedCallerIds) } : {}),
-    });
+    }));
+    if (result === null) return reply;
     if (result.status === 'refused') return replyCarrierRefusal(reply, result.refusal);
 
     // Nothing was created in either refusal — the transaction rolled back before

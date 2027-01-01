@@ -68,7 +68,7 @@ async function followUp(id: string) {
 /** A campaign attempt to the caller, put through to `agent`, ended and owing its outcome. */
 async function conversation(agent: string): Promise<string> {
   const campaign = (await pool().query<{ id: string }>(
-    `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids) VALUES ($1, $2, 'C', ARRAY['+14155550100']) RETURNING id`, [T, A])).rows[0]!.id;
+    `INSERT INTO agency_campaigns (tenant_id, account_id, name, caller_ids) VALUES ($1, $2, 'C ' || gen_random_uuid(), ARRAY['+14155550100']) RETURNING id`, [T, A])).rows[0]!.id;
   const contact = (await pool().query<{ id: string }>(
     'INSERT INTO agency_contacts (campaign_id, tenant_id, account_id, phone_e164) VALUES ($1, $2, $3, $4) RETURNING id', [campaign, T, A, CALLER])).rows[0]!.id;
   const session = (await pool().query<{ id: string }>(

@@ -3,7 +3,9 @@ import { ShieldOff, X } from 'lucide-react';
 import { createRetry, retryPreview } from '../../api/agencyCampaigns';
 import { useTenant } from '../../contexts/TenantContext';
 import { getErrorMessage } from '@magick-agency/web-ui/errors';
+import { AGENCY_CAMPAIGN_NAME_TAKEN_CODE } from '@magick-agency/contracts/errors';
 import { errorCode } from '../../utils/agencyErrors';
+import { fieldErrorsFromResponse } from '../../utils/agency/config/configValidate';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import { CONTACT_ASSIGNMENT_FLAG } from '../../utils/agencyAssignmentCopy';
@@ -152,7 +154,14 @@ export function AgencyRetryDialog({
   const [preview, setPreview] = useState<AgencyRetryPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
-  const [name, setName] = useState('');
+  /**
+   * The name as typed; `null` while nobody has typed one. Untouched, the field shows the server's
+   * free name for it and the create sends none, so the server numbers it again should another
+   * campaign take it first: the default is never refused as taken (decisions CN5).
+   */
+  const [typedName, setTypedName] = useState<string | null>(null);
+  /** The server's refusal of the typed name, under its field until it is changed. */
+  const [nameError, setNameError] = useState<string | null>(null);
   const [callerIds, setCallerIds] = useState<string[]>([]);
   const [windowStart, setWindowStart] = useState('');
   const [windowEnd, setWindowEnd] = useState('');
@@ -197,8 +206,10 @@ export function AgencyRetryDialog({
   const idempotencyKey = useRef<string | undefined>(undefined);
   /** The dialog PANEL, not the overlay — see `useModalFocus`. */
   const dialogRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   const generation = campaign.retry_generation ?? 0;
+  const name = typedName ?? preview?.suggested_name ?? defaultRetryName(campaign.name, generation);
 
   /*
     Seeded ONCE per opening, not on every render and not from a `useMemo`
@@ -210,7 +221,10 @@ export function AgencyRetryDialog({
   */
   useEffect(() => {
     if (!open) return;
-    setName(defaultRetryName(campaign.name, generation));
+    setTypedName(null);
+    // The last opening's preview suggests a name that may be taken since.
+    setPreview(null);
+    setNameError(null);
     setCallerIds([...(campaign.caller_ids ?? [])]);
     setWindowStart(trimSeconds(campaign.calling_window_start));
     setWindowEnd(trimSeconds(campaign.calling_window_end));
@@ -222,6 +236,11 @@ export function AgencyRetryDialog({
     // previous key over would replay the last one and silently do nothing.
     idempotencyKey.current = mintRetryIdempotencyKey();
   }, [open]);
+
+  // After the render that enables the field again (it is disabled while the create runs).
+  useEffect(() => {
+    if (nameError !== null) nameRef.current?.focus();
+  }, [nameError]);
 
   const selectorKey = JSON.stringify(selector);
 
@@ -318,8 +337,9 @@ export function AgencyRetryDialog({
     if (!tenantId || !accountId || submitting) return;
     setSubmitting(true);
     setSubmitError(null);
+    setNameError(null);
     const body: AgencyRetryCreateRequest = { selector };
-    const trimmed = name.trim();
+    const trimmed = typedName?.trim();
     if (trimmed) body.name = trimmed;
     if (Object.keys(overrides).length > 0) body.config_overrides = overrides;
     // Absent on a non-secure origin, which the API reads as an unkeyed create —
@@ -338,6 +358,15 @@ export function AgencyRetryDialog({
         // campaign that was never created.
         setAttemptToken((n) => n + 1);
         const code = errorCode(err);
+        // Taken, or not a name a campaign may have: both are keyed by the field.
+        const nameRefusal = fieldErrorsFromResponse(err)['name']
+          ?? (code === AGENCY_CAMPAIGN_NAME_TAKEN_CODE
+            ? getErrorMessage(err, 'Another campaign in this account has this name. Choose another name.')
+            : undefined);
+        if (nameRefusal !== undefined) {
+          setNameError(nameRefusal);
+          return;
+        }
         const stated =
           code !== null
             ? retryRefusalCopy(code, {
@@ -352,7 +381,7 @@ export function AgencyRetryDialog({
     accountId,
     submitting,
     selector,
-    name,
+    typedName,
     overrides,
     campaign.id,
     preview,
@@ -553,13 +582,24 @@ export function AgencyRetryDialog({
               Campaign name
             </label>
             <input
+              ref={nameRef}
               id="retry-name"
               className={styles.input}
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => {
+                setTypedName(event.target.value);
+                setNameError(null);
+              }}
               disabled={submitting}
               maxLength={255}
+              aria-invalid={nameError !== null}
+              aria-describedby={nameError !== null ? 'retry-name-error' : undefined}
             />
+            {nameError !== null && (
+              <p className={styles.submitError} id="retry-name-error" role="alert">
+                {nameError}
+              </p>
+            )}
           </div>
 
           {/*

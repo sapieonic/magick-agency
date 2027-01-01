@@ -32,6 +32,9 @@ import {
 } from '../../../agency/predictive/conditions.js';
 import { predictiveFlagOn } from '../../../agency/predictive/flag.js';
 import { sendRefusal } from '../helpers/refusal.js';
+import { isCampaignNameTaken } from '../../../agency/campaign-name.js';
+import { isDeadlock } from '@magick-agency/db/pg-errors';
+import { AGENCY_CAMPAIGN_NAME_TAKEN_CODE } from '@magick-agency/contracts/errors';
 
 /**
  * Every route is behind the flag — **except the two that reduce activity**.
@@ -185,6 +188,31 @@ async function abandonmentCapFor(
   }
   const policy = await getDiallingPolicyReader().forTenant(getTenantId(request));
   return { maxAbandonmentCeilingPct: policy.maxAbandonmentCeilingPct };
+}
+
+/**
+ * Run a write that gives a campaign `name`. When another campaign of the account has it (CN1, the
+ * database's unique index, so two creates at once are judged as one after the other), answers 409
+ * with the sentence on the name field too and returns null: the caller returns the reply.
+ */
+export async function orNameTaken<T extends object>(
+  reply: FastifyReply, name: string, write: () => Promise<T>,
+): Promise<T | null> {
+  try {
+    try {
+      return await write();
+    } catch (err) {
+      // Two campaigns taking each other's name at once wait on each other, and Postgres ends one of
+      // the two with a deadlock. Nothing of it was written: once more, and the rule answers.
+      if (!isDeadlock(err)) throw err;
+      return await write();
+    }
+  } catch (err) {
+    if (!isCampaignNameTaken(err)) throw err;
+    const message = `There is already a campaign called "${name}" in this account. Choose another name.`;
+    sendRefusal(reply, 409, AGENCY_CAMPAIGN_NAME_TAKEN_CODE, message, { details: { name: message } });
+    return null;
+  }
 }
 
 /** Which of the three carrier fields `body` carries: what `campaignCarrierRefusal` judges. */

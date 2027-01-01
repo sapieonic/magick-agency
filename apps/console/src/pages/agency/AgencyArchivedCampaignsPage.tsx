@@ -52,7 +52,8 @@ export function AgencyArchivedCampaignsPage() {
       headingRef.current?.focus();
     } catch (err: unknown) {
       showErrorToast(err, ARCHIVE_TOASTS.restoreFailed);
-      // A 409 means it is not archived any more (restored from elsewhere): re-read the list.
+      // A 409 means it is not archived any more (restored from elsewhere), or its name was taken
+      // since (CN3): re-read the list.
       void load(true);
     } finally {
       busyRef.current = false;

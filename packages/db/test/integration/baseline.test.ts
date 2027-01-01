@@ -167,6 +167,8 @@ const ALL_TRIGGERS: Array<[trigger: string, table: string]> = [
   ['trg_agency_inbound_calls_inbound_reached', 'agency_inbound_calls'],
   // a data-subject erasure takes the call's talking style reading with it (0093, docs/talking-style.md §10.8)
   ['trg_agency_calls_style_erasure', 'agency_calls'],
+  // a campaign's name is unique within its account (0128)
+  ['trg_agency_campaigns_name', 'agency_campaigns'],
 ];
 
 async function indexDef(name: string): Promise<string | undefined> {

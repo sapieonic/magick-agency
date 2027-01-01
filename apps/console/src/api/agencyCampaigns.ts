@@ -461,8 +461,8 @@ export async function transitionAgencyCampaign(
  * Archive a draft or stopped campaign, or restore an archived one (decisions AR1–AR7). Answers
  * the campaign as it now is. Archiving keeps its status; an archived campaign is off the
  * Campaigns page and every picker, and an archived draft cannot be started until restored.
- * `agency.campaigns.write`. A 409 carries `campaign_not_archivable`, `campaign_archived` or
- * `campaign_not_archived` with the campaign's `current_status`.
+ * `agency.campaigns.write`. A 409 carries `campaign_not_archivable`, `campaign_archived`,
+ * `campaign_not_archived` or, on a restore, `campaign_name_taken` (CN3), with the campaign's `current_status`.
  */
 export async function setAgencyCampaignArchived(
   id: string,
@@ -524,7 +524,9 @@ export async function retryPreview(
  * `retry_selection_too_large` and `retry_generation_exceeded` each carry a
  * `code` the server allow-lists through its error mask, and each has a remedy the
  * caller must show (`retryRefusalCopy`). On all three, **nothing was created**;
- * re-sending the same body would refuse identically.
+ * re-sending the same body would refuse identically. So would a fourth, `campaign_name_taken`, for a
+ * `name` another campaign has (CN1); its sentence belongs under the name field. Left out, `name` is
+ * never refused (CN5).
  *
  * The actor is **not** in the body. The server fills `agent_user_id` from the
  * authenticated session and `actor_name` from its own user directory, exactly as

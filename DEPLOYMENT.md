@@ -1202,6 +1202,14 @@ this lapses, and all of it comes back with the newer image unless a line says ot
   handful of unanalysed rows the planner may now take 0073's `idx_agency_inbound_calls_from`
   instead. The read itself is correct on either index.
 
+**Going back past unique campaign names** (`0128_campaign_names_unique.sql`, docs/decisions.md CN1–CN6).
+Stop the server, or roll it back, first; then run `migrate:down` for 0128 from a checkout of this
+release (an older one has no file for it). It drops the rule only, and no campaign changes. Run while
+this release still serves, it makes every retry a 500. Without it an older
+image still works, but answers a campaign created, renamed, retried or restored with a taken name as
+a plain 500, a second retry of one campaign included. The same holds for an old process still
+serving after the migration has run.
+
 **Going back past live call listening** (`0047_listen_sessions.sql`,
 `0048_listen_sessions_unverified.sql`, `0049_listen_history_index.sql`). No `migrate:down` is
 needed, and none should be run: an image from before them has no listen routes and never reads or

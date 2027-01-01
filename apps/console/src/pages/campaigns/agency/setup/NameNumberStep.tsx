@@ -94,6 +94,7 @@ export function NameNumberStep({
         </label>
         <input
           id={nameId}
+          maxLength={255}
           value={name}
           onChange={(event) => onName(event.target.value)}
           placeholder="e.g. Collections, November"

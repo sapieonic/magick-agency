@@ -109,6 +109,9 @@ Archived campaigns (2026-11-21, AR1–AR7, defaults pending Manas): a draft or s
 be archived off the Campaigns page onto its own Archived campaigns screen and restored; archiving
 is a flag beside the status, so nothing that reads the status changes ([`status.md`](status.md)).
 
+Campaign names (2026-12-31, CN1–CN6, defaults pending Manas): no two campaigns of an account share a
+name; finished campaigns count, archived ones do not ([`decisions.md`](decisions.md)).
+
 Tenant access, phase 1 (2026-12-13, rulings TA1–TA51): a super admin can put an organisation's
 account on hold from the super-admin console. Its people can still sign in, read and finish what
 is in progress, but every other write is refused (423, by a fixed allow-list), no call starts,
@@ -135,7 +138,7 @@ production data.
 now in the production compose file) and the 5 s wait for in-flight pacing ticks; the tidy-up
 defaults (including the `en-IN` display locale) and the 25 vs 20 rate floors; B15 roster supersede; vendor setup; the gated checks (real
 VoiceLink call, real recording analysed, Playwright happy path, parity check, dark pilot); launch
-decisions. Archived campaigns: AR1–AR7. For inbound: a Plivo account for P0, the fix pass's defaults (IQ25–IQ45), a listening
+decisions. Archived campaigns: AR1–AR7. Campaign names: CN1–CN6. For inbound: a Plivo account for P0, the fix pass's defaults (IQ25–IQ45), a listening
 and licence sign-off of the standard recordings, and the voicemail and call retention for a UK
 pilot.
 
