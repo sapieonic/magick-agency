@@ -33,6 +33,14 @@ describe('trunk settings', () => {
     expect(issues(body({ settings: { ...digestSettings(), [field]: value } }))).toEqual([`settings.${field}`]);
   });
 
+  it.each([['a NUL', 'a\u0000b'], ['a line break', 'a\nb'], ['text turned round', 'a\u202eb'], ['nothing', '  '], ['too much', 'x'.repeat(101)]])(
+    'refuses a name with %s, new and edited', (_what, label) => {
+      expect(issues(body({ label }))).toEqual(['label']);
+      expect(updateGossipTrunkSchema.safeParse({ label, enabled: true, settings: digestSettings() }).success).toBe(false);
+    });
+
+  it('takes a name in any script', () => { expect(issues(body({ label: 'मुख्य लाइन – 2' }))).toEqual([]); });
+
   it('refuses bad prefixes, probe times, registration times and unknown fields', () => {
     expect(issues(body({ settings: digestSettings({ allowed_prefixes: ['91'] }) }))).toEqual(['settings.allowed_prefixes.0']);
     expect(issues(body({ settings: digestSettings({ allowed_prefixes: Array(65).fill('+91') }) }))).toEqual(['settings.allowed_prefixes']);

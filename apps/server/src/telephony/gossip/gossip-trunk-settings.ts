@@ -65,7 +65,9 @@ const passwordSchema = z.string().min(1, 'Enter the password').max(256, 'The pas
   // eslint-disable-next-line no-control-regex
   .refine((v) => !/[\x00-\x1f\x7f]/.test(v), 'The password has characters that cannot be used');
 
-const label = z.string().trim().min(1, 'Enter a name').max(100, 'The name is too long');
+const label = z.string().trim().min(1, 'Enter a name').max(100, 'The name is too long')
+  // Control characters, line breaks and the marks that turn text round: the name could read as another.
+  .refine((v) => !/[\p{Cc}\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(v), 'The name has characters that cannot be used');
 
 const passwordRules = (b: { settings: { auth: { mode: 'ip' | 'digest' } }; password?: string | undefined }, ctx: z.RefinementCtx): void => {
   if (b.settings.auth.mode === 'ip' && b.password !== undefined) {
