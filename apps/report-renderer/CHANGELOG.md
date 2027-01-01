@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.5](https://github.com/sapieonic/magick-agency/compare/report-renderer-v0.9.4...report-renderer-v0.9.5) (2027-01-01)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.47.0
+
 ## [0.9.4](https://github.com/sapieonic/magick-agency/compare/report-renderer-v0.9.3...report-renderer-v0.9.4) (2026-12-26)
 
 

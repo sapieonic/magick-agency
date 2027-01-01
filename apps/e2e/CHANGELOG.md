@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/sapieonic/magick-agency/compare/e2e-v0.7.1...e2e-v0.8.0) (2027-01-01)
+
+
+### Features
+
+* **server,console,db,contracts:** refuse a campaign name already used in the account ([#209](https://github.com/sapieonic/magick-agency/issues/209)) ([bab9371](https://github.com/sapieonic/magick-agency/commit/bab937126c09dc18b0a60399e708eeeea28d9bed))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @magick-agency/server bumped to 0.52.0
+
 ## [0.7.1](https://github.com/sapieonic/magick-agency/compare/e2e-v0.7.0...e2e-v0.7.1) (2026-12-26)
 
 
