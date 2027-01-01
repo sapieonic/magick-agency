@@ -155,6 +155,7 @@ The inline policy allows exactly what `apps/server/src/storage/s3.ts` calls:
 | `s3:ListBucket` | `<bucket>` | A missing object answers 404 instead of 403 |
 | `s3:ListBucketVersions` | `<bucket>` | `deleteAllVersions` lists the versions of the key it erases |
 | `sqs:SendMessage` | the `report-jobs` queue (only with `enable_reports`) | Sending render jobs |
+| `s3:GetObject`, `s3:DeleteObject` | `<the SIP edge's bucket>/<our prefix>*` (only with `gossip_recordings`) | The recordings of calls on GosSIP, played, analysed and deleted where the edge wrote them (`docs/gossip.md` GS11) |
 
 Reports add no S3 grant: `PutObject` covers the datasets the server writes under
 `report-datasets/`, and `GetObject` covers the presigned downloads of `reports/` and the

@@ -34,6 +34,11 @@ locals {
   # The same actions on the role, the unbound key and each bound statement.
   server_object_actions = ["s3:PutObject", "s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion"]
   server_list_actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+
+  # The recordings of calls on our SIP edge (docs/gossip.md GS11): the edge's own bucket, where the
+  # server reads each file and deletes it with its call. Only our part of it, and never a write.
+  gossip_recording_actions   = ["s3:GetObject", "s3:DeleteObject"]
+  gossip_recording_resources = var.gossip_recordings == null ? [] : ["arn:aws:s3:::${var.gossip_recordings.bucket}/${var.gossip_recordings.prefix}*"]
 }
 
 data "aws_iam_policy_document" "server_s3" {
@@ -57,6 +62,16 @@ data "aws_iam_policy_document" "server_s3" {
       sid       = "SendReportJobs"
       effect    = "Allow"
       actions   = ["sqs:SendMessage"]
+      resources = [statement.value]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.gossip_recording_resources
+    content {
+      sid       = "GossipRecordings"
+      effect    = "Allow"
+      actions   = local.gossip_recording_actions
       resources = [statement.value]
     }
   }
@@ -117,6 +132,22 @@ data "aws_iam_policy_document" "server_key" {
       effect    = "Allow"
       actions   = ["sqs:SendMessage"]
       resources = [aws_sqs_queue.report_jobs[0].arn]
+      condition {
+        test     = "IpAddress"
+        variable = statement.value.key
+        values   = [statement.value.value]
+      }
+    }
+  }
+
+  # Fetched by the server itself, so bound like the rest.
+  dynamic "statement" {
+    for_each = var.gossip_recordings == null ? {} : local.server_key_origins
+    content {
+      sid       = "GossipRecordings${statement.key}"
+      effect    = "Allow"
+      actions   = local.gossip_recording_actions
+      resources = local.gossip_recording_resources
       condition {
         test     = "IpAddress"
         variable = statement.value.key

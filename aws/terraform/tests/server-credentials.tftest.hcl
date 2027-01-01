@@ -240,3 +240,47 @@ run "credential_kms_key" {
     error_message = "the server may only wrap and unwrap, and only with its encryption context"
   }
 }
+
+# The SIP edge's recordings (docs/gossip.md GS11): nothing unless asked for; then our part of its bucket
+# alone, to read and delete, on the role's document and, bound, on the key's.
+run "no_recordings_grant_by_default" {
+  command = plan
+  assert {
+    condition     = length([for s in data.aws_iam_policy_document.server_s3.statement : s if s.sid == "GossipRecordings"]) == 0
+    error_message = "no grant on the edge's bucket unless asked for"
+  }
+}
+
+run "recordings_are_read_and_deleted_in_our_part_only" {
+  command = apply
+  variables {
+    create_server             = true
+    bind_access_key_to_server = true
+    gossip_recordings         = { bucket = "edge-recordings", prefix = "agency/" }
+  }
+  assert {
+    condition = alltrue([
+      for s in concat(
+        [for s in data.aws_iam_policy_document.server_s3.statement : s if s.sid == "GossipRecordings"],
+        [for s in data.aws_iam_policy_document.server_key.statement : s if startswith(s.sid, "GossipRecordings")],
+      ) :
+      s.actions == toset(["s3:GetObject", "s3:DeleteObject"]) && s.resources == toset(["arn:aws:s3:::edge-recordings/agency/*"])
+    ]) && length([for s in data.aws_iam_policy_document.server_s3.statement : s if s.sid == "GossipRecordings"]) == 1
+    error_message = "read and delete, in our prefix only"
+  }
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.server_key.statement :
+      startswith(s.sid, "GossipRecordings") ? one(s.condition).test == "IpAddress" : true
+    ]) && length([for s in data.aws_iam_policy_document.server_key.statement : s if startswith(s.sid, "GossipRecordings")]) == 2
+    error_message = "bound to the VM's addresses"
+  }
+}
+
+run "a_recordings_prefix_may_not_be_the_whole_bucket" {
+  command = plan
+  variables {
+    gossip_recordings = { bucket = "edge-recordings", prefix = "" }
+  }
+  expect_failures = [var.gossip_recordings]
+}
