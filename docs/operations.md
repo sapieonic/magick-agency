@@ -233,6 +233,7 @@ production.
 | `PLIVO_WEBHOOK_BASE_URL` (+ the keyring above) | Calls on tenants' own Plivo accounts (B18) | This server's public https origin plus `/api/v1/webhooks/plivo`: Plivo fetches the answer XML and posts status and recording callbacks under it, and opens the media socket on its host. Env only, never tenant data. Unset: every Plivo dial is refused before anything is sent. No Plivo account is configured in env; super-admins add each tenant's as a credential ("Enabling Plivo for a tenant") |
 | `TWILIO_WEBHOOK_BASE_URL` (+ the keyring above for tenants' accounts), and optionally `TWILIO_ACCOUNT_SID` + `TWILIO_AUTH_TOKEN` | Calls on Twilio ([`twilio.md`](twilio.md)): on tenants' own Twilio accounts, and on the service's own when the pair is set (TW3) | The base is this server's public https origin plus `/api/v1/webhooks/twilio`, no query or fragment: Twilio fetches the call's TwiML and posts status and recording callbacks under it, opens the media socket on its host, and signs each callback over the URL exactly as written. Unset: every Twilio dial is refused before anything is sent. The service's account is optional: the SID (`AC` + 32 lowercase hex) and the Auth Token (32 lowercase hex) are both set or both unset, or the server does not start; unset, the service's Twilio account is not offered on campaigns and a campaign on it is not started (409 `carrier_not_ready`). With `TELEPHONY_ENABLED_PROVIDERS` naming `twilio` all three are required. Tenants' accounts are credentials ("Enabling Twilio"). Not set in production before the staging check has passed (TW30, "Twilio: the staging check") |
 | `GOSSIP_BASE_URL`, `GOSSIP_CONSUMER`, `GOSSIP_TOKEN`, `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL` | Calls on GosSIP, our own SIP edge ([`gossip.md`](gossip.md)) | All five or none: a part of them stops the boot. The edge's private address; our account id on it; our token (32+ characters); one secret it signs its callbacks with, or two (comma list) while it is rotated; and this server's public https origin plus `/api/v1/webhooks/gossip`. Redis is required once they are set (boot refuses). Each deployment needs an account of its own: two sharing one would remove each other's trunks. Unset: the carrier is not offered, and nothing runs. The trunks themselves are not env: a super-admin adds them ("Enabling GosSIP") |
+| `GOSSIP_RECORDING_BUCKET` + `GOSSIP_RECORDING_REGION`, and optionally `GOSSIP_RECORDING_PREFIX` (default: the consumer id and a `/`) | Recordings of calls on GosSIP ([`gossip.md`](gossip.md) GS11), so their playback, transcript and summary | Exactly what the edge is set to for our account. Both or neither, and only with the five above: boot refuses anything else. This server's AWS identity needs `s3:GetObject` and `s3:DeleteObject` on `<bucket>/<prefix>*`. Unset: those calls are not recorded |
 | `S3_AUDIO_BUCKET` + `AWS_REGION` (default `ap-south-1`), `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Abandon clips, customer file uploads (CSV and Excel) | Unset: every upload fails ("S3 client not initialized"). Bucket and IAM user per environment: `aws/README.md` |
 | `DIALER_ANALYSIS_ENABLED=true` + a transcriber key (`DIALER_TRANSCRIBE_API_KEY` / `GEMINI_API_KEY`, or Sarvam) + an LLM key (`POST_CALL_ANALYSIS_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`, or Azure's) | Post-call analysis worker | `DIALER_TRANSCRIBER` default `gemini`, model `gemini-3.5-flash`, `DIALER_TRANSCRIBE_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`, `model_default`; unset = `low`; Gemini 3.x only, 2.x keeps thinking off, with a warning; some models refuse `minimal`), `DIALER_TRANSCRIBE_SERVICE_TIER` and `POST_CALL_ANALYSIS_SERVICE_TIER` (unset = `flex`, with 15 min request timeouts; "Cheaper Gemini defaults and the way back" and "Gemini service tier" below); calls under `DIALER_ANALYSIS_MIN_TALK_TIME_SECONDS` (10) are not transcribed, and calls under `DIALER_ANALYSIS_MIN_ANALYSIS_TALK_TIME_SECONDS` (unset: 30; `0`: none) are transcribed but not analysed (job `skipped`, `ANALYSIS_TOO_SHORT`; no summary, no talking style reading; the transcript shows on the call; the transcribed seconds still count in the super-admin usage `analysis_audio_seconds`; a call enqueued for a talking style reading before the threshold was set or raised gives its daily-cap place back, see docs/talking-style.md); 8 analysis slots (`DIALER_ANALYSIS_CONCURRENCY`; sizing below), a 512 MiB recording memory budget, a sweep every 60 s. `POST_CALL_ANALYSIS_PROVIDER`: `openai_compatible` (default; `openai` also accepted; any Chat Completions endpoint via `POST_CALL_ANALYSIS_BASE_URL`, `_HEADERS`, `_STRUCTURED_OUTPUT`), `azure_openai`, `gemini` or `anthropic`; model default `gpt-4o-mini` (`anthropic` has none: `POST_CALL_ANALYSIS_MODEL` is required, refused at boot otherwise); `POST_CALL_ANALYSIS_TEMPERATURE` default 0.3, `none` sends none, for models that reject a non-default temperature (`anthropic`: this server sends Anthropic no temperature, so it must be unset or none; a number is refused at boot). `anthropic` reads transcripts only and makes Anthropic a processor of them; `POST_CALL_ANALYSIS_MAX_OUTPUT_TOKENS` (default 16000), `POST_CALL_ANALYSIS_ANTHROPIC_THINKING` `off` (default) or `adaptive`, `POST_CALL_ANALYSIS_ANTHROPIC_EFFORT` `low` (default), `medium` or `high`: Anthropic settings, refused at boot unless the primary or the fallback is `anthropic`. This server offers thinking only as these two settings (disabled or adaptive) and always sends an effort; a model that rejects what is sent refuses every request (400, `unsupported_input`): try the model and the settings on staging first. The server sends to `api.anthropic.com` only and ignores the SDK's `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_LOG` and `ANTHROPIC_OPEN_TELEMETRY_*`. A refusal or an answer cut off at the output cap fails the job at once (not retried). `POST_CALL_ANALYSIS_INPUT`: `transcript` (default) or `audio` (the recording is sent with the transcript; `gemini` only, refused at boot otherwise; timeout default 180 s instead of 30 s, 15 min either way on `flex`). `POST_CALL_ANALYSIS_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high`, `model_default`; unset = `low`; `model_default` sends none, the model's default): `gemini` only, refused at boot otherwise; not sent to a pre-3 model (a warning at boot). `POST_CALL_ANALYSIS_FALLBACK_PROVIDER` (`gemini`, `anthropic` or `openai_compatible`, i.e. OpenAI; `_FALLBACK_MODEL`, `_FALLBACK_API_KEY`, `_FALLBACK_TEMPERATURE`; transcript input only) is asked when the primary refuses, fails with an error a retry cannot fix, or fails all three requests (not on a rate limit: "Rate limits" below); it must name another provider or model and have a key, else boot is refused (a blank `_FALLBACK_API_KEY` is unset and takes the shared key; a blank `POST_CALL_ANALYSIS_API_KEY`, by contrast, is an empty key, which disables analysis with a warning at boot, as before); `_meta` then records `fallback_used` and the primary's failure. `POST_CALL_ANALYSIS_THINKING_LEVEL` and `POST_CALL_ANALYSIS_SERVICE_TIER` also apply to a `gemini` fallback (and are then accepted behind another primary). Unset: no fallback. Per tenant it also needs the `agency_call_analysis` flag (default off; `FF_AGENCY_CALL_ANALYSIS` sets the default). Every key: `apps/server/.env.example` |
 | `RECORDING_URL_SIGNING_SECRET` (16+ chars) | Stable signed playback URLs | Unset: a random per-process key, so signed URLs break on restart |
@@ -1081,6 +1082,19 @@ GosSIP is our own SIP edge as a carrier ([`gossip.md`](gossip.md)). Off until it
    Silence, or a call that drops the moment it is answered, means our audio or callbacks are refused:
    see `agy-gossip-signatures-refused`. Do the same after a change to the secret, the public host or
    a proxy in front of it.
+
+**Recordings.** The files stay in the edge's own bucket; this server reads and deletes them there, and keeps no copy.
+
+1. **At the edge, its operator:** a recording bucket for our account, with our account id and a `/` as its prefix. Versioning
+   off. An expiry on the bucket a little longer than our longest retention period: it is the last resort for a file this server never heard of.
+2. **AWS:** this server's identity (`aws/`, `gossip_recordings = { bucket, prefix }`) may read and delete under our prefix. If the bucket is in
+   another AWS account, its bucket policy must allow that identity too.
+3. **Here:** `GOSSIP_RECORDING_BUCKET` and `GOSSIP_RECORDING_REGION`, the same as at the edge, **after** step 1: an edge with no bucket
+   refuses every recorded call. Recreate the server.
+4. **Check:** a test call on a campaign or soft phone that records; a minute after it ends, play it back: both sides are there.
+   Deleting is checked by `agy-gossip-recordings-not-deleted`.
+
+To stop recording, unset both here. Recordings made earlier can then no longer be played, though they are still deleted with their calls.
 
 **For a predictive campaign** give the trunk enough channels, here and at the provider: agents × the
 most calls per agent (2 by default). With fewer the campaign dials more slowly. And the server must run with
@@ -2230,6 +2244,7 @@ so one with a healthy trunk beside the broken one may not be paused. Other carri
 | `trunk_missing` | the trunk sync: the edge lost the trunk and it has not been put back |
 | `no_trunk` | the caller ID: is it an active number with a trunk, is the trunk on, is it shared or the tenant's own |
 | `policy` | what the trunk may dial (its allowed prefixes) and the stream host the edge allows for us |
+| `no_recording_bucket` | the edge has no recording bucket for our account, while `GOSSIP_RECORDING_BUCKET` is set here: set it at the edge, or unset both here to dial without recording |
 | `trunk_unreadable` | Postgres; the dial's WARN and ERROR lines (component `gossip-adapter`) |
 
 **Do:** fix the cause, then the supervisors resume the paused campaigns; one not paused goes on by itself. If the edge will be away
@@ -2341,6 +2356,28 @@ container still running). The main-process WARN names the trunks that were chang
 
 **Do:** stop the other one, or give it an account of its own (`GOSSIP_CONSUMER`, `GOSSIP_TOKEN`). The
 sync puts our trunks back by itself; the alert clears about 10 minutes after the last change is found.
+
+### `agy-gossip-recordings-lost`
+
+**Means:** a call on GosSIP was recorded, but its recording did not reach us (`gossip_recordings_total`,
+[`gossip.md`](gossip.md) GS11): no playback, transcript or summary for it. Calls go on.
+
+**Check, by `result`:** `failed`: the edge could not upload it, and keeps the file on its own disk; look at its disk space and its
+access to the bucket. `not_ours`: it was written somewhere this server does not read; compare the three `GOSSIP_RECORDING_*` settings with
+the edge's for our account.
+
+**Do:** fix that. A `not_ours` recording is not taken in later, and neither kind is deleted by this server: its operator must
+remove it once it is no longer wanted, and at once if its customer is erased.
+
+### `agy-gossip-recordings-not-deleted`
+
+**Means:** the recording of a call that is gone here (retention, an erasure, a removed tenant) has been in the edge's bucket for
+more than 6 hours since (`gossip_recording_deletion_oldest_seconds`). For an erasure this is a promise not kept yet.
+
+**Check:** the WARN "Could not delete some GosSIP recordings" (component `gossip-recordings`) has S3's answer. `AccessDenied`: this
+server's identity has no `s3:DeleteObject` on our prefix, or the bucket's policy refuses it.
+
+**Do:** grant it. The files are listed in `gossip_recording_deletions` and are tried again at least every hour; nothing is replayed by hand.
 
 ### The inbound rules (`agy-inbound-*`)
 

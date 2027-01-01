@@ -197,9 +197,10 @@ has not been judged.
 | Calls | Done | The carrier module and adapter, signed callbacks and media upgrades, a media socket that drops and returns, with media workers on and off: the conformance suite, `gossip-call-e2e`, `gossip-media-workers`, and `gossip-real-edge` on the real edge with its simulated trunk |
 | A trunk in trouble | Done | What rests a number, charges a contact or pauses a campaign (gossip.md §5): `gossip-trunk-trouble` on the real pacing loop |
 | Predictive | Done | On from the first day (GS9, gossip.md §7a), with media workers off as on every carrier: `gossip-predictive-e2e`, `gossip-predictive-trunk`, `floor-predictive`, and `gossip-real-edge-predictive` on the real edge |
+| Recordings | Done | Kept in the edge's own bucket, played, analysed and deleted there (GS11); migration `0129_gossip_recording_deletions.sql`: `gossip-recording`, and `gossip-real-edge-recording` on the real edge with a stand-in for S3 |
 | A real trunk | **Not done** | Needs a deployed edge, a trunk with its firewall change, and a small trial |
 
-Not built: inbound calls, transfer, answering-machine detection, recordings (so no transcript or summary).
+Not built: inbound calls, transfer, answering-machine detection.
 B17 amended by Manas (2026-12-31): GosSIP and its SDK may be named as a dependency. Waiting for Manas: gossip.md §9.
 
 ### Tidy-up 2026-10-16/17

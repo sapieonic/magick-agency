@@ -52,7 +52,7 @@ The carriers today, as their catalogue entries declare them:
 | VoiceLink | yes, required at load in production (no `serviceAccountReady`) | yes (CR2; needs `VOICELINK_BASE_URL`, `tenantAccountsReady`) | `manual` (CR6) | no | yes (CR12) | `query` |
 | Plivo | no | yes | `sync` | yes | no | `query` |
 | Twilio | yes, optional (`serviceAccountReady`: `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`, TW3) | yes (TW4) | `sync` (TW15); the service account's numbers by hand (TW16) | yes, tenant accounts only (TW19, TW21) | no (TW13) | `path` (TW8) |
-| GosSIP ([`gossip.md`](gossip.md)) | yes, optional (`serviceAccountReady`: the five `GOSSIP_*` settings, GS1) | no | none: a super admin adds each number with its trunk (GS2) | no | no: it records nothing (GS11) | `query` |
+| GosSIP ([`gossip.md`](gossip.md)) | yes, optional (`serviceAccountReady`: the five `GOSSIP_*` settings, GS1) | no | none: a super admin adds each number with its trunk (GS2) | no | no: in the edge's private bucket, signed for each fetch (GS11) | `query` |
 
 ### 2.2 The carrier catalogue (one list, no codecs)
 
@@ -72,7 +72,7 @@ interface CarrierDescriptor {
   tenantAccountsReady?(telephony: TelephonyConfig): boolean;  // more env a tenant account needs (VoiceLink)
   serviceAccountReady?(telephony: TelephonyConfig): boolean;  // an OPTIONAL service account is configured (Twilio, TW3)
   ringFirstBatchMax?: number;                    // the most dials one predictive tick places (GosSIP, GS9)
-  recording?: false;                             // its calls cannot be recorded: never asked for, and the console says so (GosSIP, GS11)
+  recordsCalls?(telephony): boolean;             // whether its calls can be recorded on this deployment; absent = yes (GosSIP needs its bucket set, GS11)
   callerIdsFromInventoryOnly?: true;             // the inventory half of AN2 is always on (GosSIP, GS5)
   campaignsNeedReadyServiceAccount?: true;       // no campaign on it until its service account is set (GosSIP, GS1)
   holdsBusyCallerIds?: true;                     // pacing leaves out a number whose trunk is full (GosSIP, gossip.md §5)

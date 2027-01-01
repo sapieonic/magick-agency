@@ -9,7 +9,7 @@ It may be named as the dependency it is, with its SDK `@magick-comms/gossip-sdk`
 2026-12-31). Its repository, docs and paths are never cited; the guard
 `test/unit/branding/no-external-references.test.ts` holds that.
 
-Out of scope: inbound calls, transfer, recordings (GS11), and tenants
+Out of scope: inbound calls, transfer, and tenants
 entering trunks themselves (each trunk also needs a firewall change by a person).
 
 ## 1. The account and its trunks
@@ -79,14 +79,15 @@ The edge forgets its trunks when it restarts, so the database is the truth and w
 | `asksBeforeSurplusCancel` (new, optional; module) | true | GS9, §7a. |
 | `machineDetection` | false | It has none. |
 | `inbound` | false | Out of scope. |
-| `recording` (new, optional) | false | GS11. |
+| `recordsCalls` (new, optional) | only with `GOSSIP_RECORDING_BUCKET` set | GS11. |
 | `campaignsNeedReadyServiceAccount` (new, optional) | true | GS1. |
 | `callerIdsFromInventoryOnly` (new, optional) | true | GS5. |
 | `holdsBusyCallerIds`, `unknownDialSpendsAttempt`, `trunkFaultsPauseCampaign` (new, optional) | true | §5. |
 | `namedMeansPlaced` (new, optional; module) | true | §5, "No clear answer". |
 | `tellsUnheardAnswers` (new, optional; module) | true | §5: its media opens only once somebody has picked up. |
 | `numbersNeedTrunk` (new, optional) | true | GS2. |
-| `recordingsArePublic` | false | GS11: there are none. |
+| `recordingsArePublic` | false | GS11. |
+| `recoversMissingRecordings` (module) | true | GS11: a recording whose callback never came is asked for, as TW31. |
 | `answeredHangup` | `rest` | `DELETE` of the call. |
 | `mediaUrlInDialRequest`, `streamTokenIn` | true, `query` | |
 | `wireFormat` | `alaw8` | A-law 8 kHz both ways; an A-law station leg passes through. |
@@ -107,13 +108,29 @@ silence and we cannot say why.
   8. `lifecycle.classifyStop`: what the last media frame says of the end (§7).
   9. `hangupWaitMs`: how long a teardown waits for the hang-up (§5).
   10. `tellsUnheardAnswers`: media that never started means an answer nobody heard (§5).
-- **GS11. No recordings in this build.** The edge can write a call's recording to a bucket, but
-  that is a second bucket which playback, retention and erasure (docs/security.md §6) would each have to
-  cover. Until that is decided, a call on this carrier is not recorded whatever the campaign asks.
-  That is decided where the flag is first set (the paced dial and the soft phone, so no agent sees
-  "recording" on it), again in the bridge, and the recording access entry refuses. **So these calls
-  get no playback, transcript or AI summary.** The carrier list the campaign form reads carries it
-  (`supports_recording`), and the form says so.
+- **GS11. Recordings stay in the edge's own bucket** (Manas, 2027-01-01: one place, no second copy). The
+  edge records the call (WAV, customer and agent on a channel each) and uploads it to its bucket; we keep only the
+  address, read the file there for playback and analysis, and delete it there.
+  - **On with two settings**, `GOSSIP_RECORDING_BUCKET` and `GOSSIP_RECORDING_REGION` (and `GOSSIP_RECORDING_PREFIX`,
+    by default our consumer id and a `/`). Unset, no call on this carrier is recorded, whatever the campaign asks: no agent sees
+    "recording", the campaign form says so (`supports_recording`), and there is no transcript or summary.
+  - **The address opens nothing by itself.** `agency_calls.recording_url` holds the file's plain address. Each fetch is
+    signed afresh for 60 seconds, after the address is checked to be our bucket, region, prefix and a recording's
+    name. A signed address is never stored, logged or given to a browser.
+  - **The `recording` callback may come days after the call**, so the call's own URL token, long expired, is not asked for:
+    the edge's signature, and our call id in it, are. The file's name must carry the same edge call id. A callback that
+    never came is made up for by asking the edge, 2 to 30 minutes after the call (TW31's sweep).
+  - **A file goes with its call.** Triggers on `agency_calls` (0129) list the address in
+    `gossip_recording_deletions` in the same transaction, whatever deletes or erases the call: the retention period, an
+    erasure, a removed tenant. The main process deletes the files every minute and tries again until each is gone. A
+    recording that arrives for a call already gone, or that never asked for one, is listed too.
+  - **The edge has no bucket for us** while ours is set: it refuses each recorded dial. Nobody is called, and the cause is
+    `no_recording_bucket` (§5, a fault of ours).
+  - **Limits.** A recording the edge could not upload stays on the edge's own disk, where neither playback nor an erasure reaches
+    it (`agy-gossip-recordings-lost`; its clean-up is the edge's, planned by Manas). A callback lost for good leaves a file
+    nobody here knows of: the bucket's own expiry, a little longer than our longest retention period, is what removes it. The bucket must not keep
+    versions, or a deleted file lives on. After a change of bucket, older recordings cannot be played here; they are still deleted.
+    A call of more than about 50 minutes is over `DIALER_MAX_RECORDING_BYTES`: it plays, but is not analysed.
 
 ## 5. A dial
 
@@ -127,7 +144,7 @@ new attempt is a new call row, so it always has a new key.
 | Refused by the trunk before ringing, with the call's own ending (busy, invalid number, a fault of the trunk's own, ...), whatever the error's code | **GS12** a settled result with that ending and the call id | No callback follows. The bridge ends the call at once with the hangup callback's table, sends no hang-up and arms no ring deadline |
 | Edge full, trunk channels or rate reached, draining | `CarrierRateLimitedError` with the wait | back-pressure: the contact is not charged and is not due for that wait, 60 s at least; the caller ID is held (below) |
 | Trunk down or missing; edge unreachable before sending; the edge says the INVITE was not sent | `CarrierDialNotSentError('network')` | not charged, due again in 60 s at least; the caller ID is held; a missing trunk asks for a sync |
-| Trunk policy: caller ID or stream URL not allowed | `CarrierDialNotSentError('configuration')` | not charged |
+| Trunk policy: caller ID or stream URL not allowed; no bucket for a recorded call (GS11) | `CarrierDialNotSentError('configuration')` | not charged |
 | Trunk policy on the number dialled: destination not allowed, number not dialable on this trunk | the same, marked as about the number | not charged. On the our-fault ledger: due again in 5 minutes, three times at most, whatever the other calls do. Never `destination`, which would suppress the contact as an invalid number for a narrow trunk |
 | The number itself is malformed | `CarrierDialNotSentError('destination')` | as on every carrier |
 | Our token refused, or too many dials with a wrong one (a 429 that is no back-pressure); the trunk's login refused, with no call named | `CarrierDialNotSentError('configuration')` | **not** `CarrierAuthRejectedError`: that pauses campaigns with a message about the tenant's own account, and here it is ours to fix |
@@ -310,6 +327,8 @@ agent when a condition is not met. It has no answering-machine detection, so tha
   `GOSSIP_CALLBACK_SECRETS`, `GOSSIP_WEBHOOK_BASE_URL`. All or none: a part of them is refused at boot.
   A `GOSSIP_BASE_URL` that is plain `http` to a host that does not look private is a warning at boot: our token
   and the trunk passwords would cross the network unencrypted.
+- Optional, for recordings (GS11): `GOSSIP_RECORDING_BUCKET` with `GOSSIP_RECORDING_REGION`, and `GOSSIP_RECORDING_PREFIX`. They are
+  the edge's settings for our consumer, and this server's AWS identity may read and delete under that prefix.
 - The migration adds the provider row, `gossip_trunks` and `phone_numbers.gossip_trunk_id`. While the
   account is not configured the super-admin provider list leaves it out.
 - **At the edge, by its operator:** a consumer of our own; its default callback URL
@@ -323,10 +342,11 @@ agent when a condition is not met. It has no answering-machine detection, so tha
   `vitest.config.integration.ts`). It is skipped, and says so, unless `GOSSIP_EDGE_BIN` and `GOSSIP_SIMTRUNK_BIN` name
   the two built programs; it starts and stops them itself. `gossip-real-edge-predictive.test.ts` is the same for predictive:
   the clip as real audio, a surplus ring cancelled at the trunk, a trunk that fills up, and ten agents working through sixty people.
+  `gossip-real-edge-recording.test.ts` is the same for a recorded call, with a stand-in for the bucket; real S3 is not proven.
 
 ## 9. For Manas
 
-1. **Recordings (GS11):** calls on it have none, so no transcript or summary. The next thing to
-   build if these calls should be coached or analysed.
+1. **Recordings (GS11):** the edge's bucket needs an expiry set, a little longer than our longest retention period,
+   and a clean-up of the files it could not upload.
 2. Predictive needs media workers off (PD5), here as on every carrier: one server process then carries all the audio.
    Lifting that is a project of its own.

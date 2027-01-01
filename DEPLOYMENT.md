@@ -966,6 +966,8 @@ GOSSIP_WEBHOOK_BASE_URL=https://agency.example.com/api/v1/webhooks/gossip
   with step 7.3). The edge posts its callbacks there and opens the call's audio on the same host.
 - Both hosts' clocks synchronised (`timedatectl` says `System clock synchronized: yes`).
 - Trunk passwords are sealed with the keyring set in 6.3 (`TELEPHONY_CREDENTIAL_KEYS`).
+- For recordings, also `GOSSIP_RECORDING_BUCKET` and `GOSSIP_RECORDING_REGION`, once the edge has a bucket for us and this server may
+  read and delete in it: `docs/operations.md`, "Enabling GosSIP", Recordings. Unset, those calls are not recorded.
 
 Recreate the server, then follow `docs/operations.md`, "Enabling GosSIP": the prefixes the edge must
 allow, the trunk, the number, and one test call with sound both ways before any campaign.
