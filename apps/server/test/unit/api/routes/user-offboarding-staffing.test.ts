@@ -38,7 +38,7 @@ const CAMPAIGN_A = '44444444-4444-4444-8444-444444444444';
 const CAMPAIGN_B = '55555555-5555-4555-8555-555555555555';
 const ASSIGNMENT_A = '66666666-6666-4666-8666-666666666666';
 const ASSIGNMENT_B = '77777777-7777-4777-8777-777777777777';
-const CONSOLE_BASE_URL = 'https://app.example.com';
+const CONSOLE_BASE_URL = vi.hoisted(() => 'https://app.example.com');
 
 const mocks = vi.hoisted(() => ({
   membershipRepository: {
