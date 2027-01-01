@@ -306,6 +306,29 @@ export class DialerAnalysisJobRepository {
   }
 
   /**
+   * The recording of a call whose job gave up waiting for it ({@link expireAwaitingRecording}) has come
+   * after all: queue the job. Only for a carrier whose recordings may be days late (docs/gossip.md GS11).
+   * Null when the call has no such job, or was erased.
+   */
+  async requeueExpiredForRecording(callId: string, settleSeconds = 0): Promise<DialerAnalysisJobRecord | null> {
+    const result = await getPool().query<DialerAnalysisJobRecord>(
+      `WITH requeued AS (
+         UPDATE dialer_analysis_jobs j
+         SET status = 'queued', error_code = NULL, error_message = NULL,
+             next_attempt_at = now() + ($2::int * INTERVAL '1 second')
+         FROM agency_calls c
+         WHERE j.call_id = $1 AND c.id = j.call_id
+           AND j.status = 'expired' AND j.error_code = 'RECORDING_NEVER_ARRIVED'
+           AND ${hasRecordingSql('c')} AND c.analysis_status IS DISTINCT FROM 'deleted'
+         RETURNING j.*
+       ), ${MIRROR_REQUEUED_SQL}
+       SELECT * FROM requeued`,
+      [callId, settleSeconds],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  /**
    * Sweep promotion (B1): any `awaiting_recording` job whose call row now carries a
    * recording it asked for (`hasRecordingSql`, RC1) is queued — this self-heals every lost-wake cause. MUST run
    * before {@link expireAwaitingRecording}. Returns the number promoted.

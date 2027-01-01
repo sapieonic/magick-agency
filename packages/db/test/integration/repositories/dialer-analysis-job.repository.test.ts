@@ -92,6 +92,21 @@ describe('dialerAnalysisJobRepository (integration)', () => {
     expect(await callStatus(erased.id)).toBe('deleted');
   });
 
+  it('a recording that comes after the job gave up queues it, once, and never for an erased call or one with no recording', async () => {
+    const late = await insertWebrtcCall({ recording_requested: true, recording_url: null });
+    const erased = await insertWebrtcCall({ recording_requested: true, recording_url: null });
+    for (const call of [late, erased]) await enqueue(call);
+    await getTestPool().query(`UPDATE dialer_analysis_jobs SET created_at = now() - interval '2 hours'`);
+    expect(await repo.expireAwaitingRecording(new Date(Date.now() - 30 * 60_000))).toHaveLength(2);
+    expect(await repo.requeueExpiredForRecording(late.id)).toBeNull();
+    await getTestPool().query(`UPDATE agency_calls SET recording_url = 'https://recording.example/late.wav'`);
+    await getTestPool().query(`UPDATE agency_calls SET analysis_status = 'deleted' WHERE id = $1`, [erased.id]);
+    expect(await repo.requeueExpiredForRecording(erased.id)).toBeNull();
+    expect(await repo.requeueExpiredForRecording(late.id)).toMatchObject({ status: 'queued', error_code: null });
+    expect(await callStatus(late.id)).toBe('pending');
+    expect(await repo.requeueExpiredForRecording(late.id)).toBeNull();
+  });
+
   it('claims runnable work once across concurrent workers and fences stale writes', async () => {
     const calls = await Promise.all([callWithRecording(), callWithRecording()]);
     await Promise.all(calls.map(enqueue));
