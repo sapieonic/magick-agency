@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.51.0](https://github.com/sapieonic/magick-agency/compare/console-v0.50.1...console-v0.51.0) (2027-01-01)
+
+
+### Features
+
+* **server,console,db,contracts:** refuse a campaign name already used in the account ([#209](https://github.com/sapieonic/magick-agency/issues/209)) ([bab9371](https://github.com/sapieonic/magick-agency/commit/bab937126c09dc18b0a60399e708eeeea28d9bed))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @magick-agency/contracts bumped to 0.47.0
+    * @magick-agency/domain bumped to 0.26.1
+
 ## [0.50.1](https://github.com/sapieonic/magick-agency/compare/console-v0.50.0...console-v0.50.1) (2026-12-31)
 
 
