@@ -80,6 +80,8 @@ test('Retry contacts: the name offered is free each time, and a typed one that i
   const dialog = page.getByRole('dialog');
   const name = dialog.getByLabel('Campaign name');
   await expect(name).toHaveValue('Diwali dues — Retry 1 (2)');
+  // The dialog's own first focus comes a moment after it opens, and would take the keys below.
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
 
   const create = async () => {
     await dialog.getByRole('button', { name: 'Create retry campaign' }).focus();

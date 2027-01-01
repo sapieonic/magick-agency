@@ -470,7 +470,7 @@ export function describeSelector(
   return `Contacts ${clauses.join(', and ')}.`;
 }
 
-/** `<parent name> — Retry <n>`, the server's own default, offered pre-filled and editable. */
+/** `<parent name> — Retry <n>`: shown until the preview answers with the free name (`suggested_name`, CN5). */
 export function defaultRetryName(parentName: string, parentGeneration: number): string {
   return `${parentName} — Retry ${parentGeneration + 1}`;
 }

@@ -1203,7 +1203,9 @@ this lapses, and all of it comes back with the newer image unless a line says ot
   instead. The read itself is correct on either index.
 
 **Going back past unique campaign names** (`0128_campaign_names_unique.sql`, docs/decisions.md CN1–CN6).
-Run `migrate:down` for 0128: it drops the rule only, and no campaign changes. Without it an older
+Stop the server, or roll it back, first; then run `migrate:down` for 0128 from a checkout of this
+release (an older one has no file for it). It drops the rule only, and no campaign changes. Run while
+this release still serves, it makes every retry a 500. Without it an older
 image still works, but answers a campaign created, renamed, retried or restored with a taken name as
 a plain 500, a second retry of one campaign included. The same holds for an old process still
 serving after the migration has run.
