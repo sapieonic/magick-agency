@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closePool, initDbPool } from '@magick-agency/db';
 import { TEST_DB_URL, closeTestPool, getTestPool } from '../../../../../packages/db/test/helpers/test-db.js';
+import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
 import { findGossipDialTrunk } from '../../../src/telephony/gossip/gossip-dial-trunk.js';
 import { ACCOUNT, NUMBER, OTHER_TENANT, TENANT, TRUNK, insertNumber, insertTrunk, seedGossipTenant } from './gossip-rig.js';
 
@@ -84,4 +85,12 @@ describe('the trunk of a call`s caller ID', () => {
     await insertNumber(NUMBER, TRUNK);
     expect(await findGossipDialTrunk(await call({ provider: 'voicelink' }))).toBeNull();
   });
+});
+
+it('a trunk`s lines are counted for its active numbers only', async () => {
+  await sql(`UPDATE gossip_trunks SET config = config || '{"max_channels":5}'`);
+  await insertNumber(NUMBER, TRUNK);
+  expect(await gossipTrunkRepository.linesOf([NUMBER])).toEqual([{ trunkId: TRUNK, limit: 5, callerIds: [NUMBER] }]);
+  await sql(`UPDATE phone_numbers SET status = 'inactive'`);
+  expect(await gossipTrunkRepository.linesOf([NUMBER])).toEqual([]);
 });

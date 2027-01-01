@@ -128,6 +128,17 @@ describe('back-pressure is bounded', () => {
     expect(dials(rig.edge)).toHaveLength(1);
   }, 60_000);
 
+  it('an edge that is full and says for how long: the contact waits that long, not the minute', async () => {
+    refuse(rig.edge, { status: 503, code: 'capacity_exceeded' as never, retryAfterS: 180 });
+    const { campaignId, contactId } = await campaign();
+    await join(campaignId);
+    const c = await waitFor('the contact back', async () => {
+      const row = await contactRow(contactId);
+      return row.state === 'pending' && (row.wait_s ?? 0) > 0 ? row : null;
+    });
+    expect(c.wait_s).toBeGreaterThan(170);
+  }, 60_000);
+
   it('the hold ends: the next contact is dialled', async () => {
     rig.edge.fail({ ...DIAL, kind: 'answer', status: 503, code: 'draining' as never, retryAfterS: 1, times: 1 });
     const { campaignId } = await campaign(3);

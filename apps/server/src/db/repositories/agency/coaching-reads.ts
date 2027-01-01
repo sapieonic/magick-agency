@@ -843,7 +843,7 @@ export class AgencyCoachingReadRepository {
       [q.tenantId, q.accountId, q.from, q.to, q.rubricVersion],
     );
     return rows.map((r) => ({
-      campaign_id: String(r['campaign_id']), name: String(r['name']), 
+      campaign_id: String(r['campaign_id']), name: String(r['name']),
       records_calls: campaignRecordsCalls(r as { record_calls: boolean | null; telephony_provider: string | null }),
       conversations: n(r['conversations']), scored: n(r['scored']),
     }));
