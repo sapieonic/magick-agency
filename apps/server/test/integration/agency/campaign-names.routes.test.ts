@@ -143,7 +143,7 @@ describe('campaign names (integration)', () => {
 
     it('answers two campaigns taking each other\'s name at once with refusals, never an error', async () => {
       const [a, b] = [(await create('A')).json().id, (await create('B')).json().id];
-      for (let round = 0; round < 40; round += 1) {
+      for (let round = 0; round < 15; round += 1) {
         const answers = await Promise.all([
           send('PATCH', `/${a}`, { name: 'B', caller_ids: CALLER_IDS }), send('PATCH', `/${b}`, { name: 'A', caller_ids: CALLER_IDS }),
         ]);

@@ -288,6 +288,31 @@ describe('the check that starts by itself, and Add N customers (CS8, IM2)', () =
     expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1);
   });
 
+  it('Save as draft that waited for a refused draft asks again with the name as it is now', async () => {
+    serveJobs(check(), imported());
+    const message = 'There is already a campaign called "Collections" in this account. Choose another name.';
+    let refuse: (err: Error) => void = () => undefined;
+    mocks.createAgencyCampaign.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    await renderPage();
+    fillBasics();
+    goToStep('Customers');
+    dropCsv();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 3 customers' }, { timeout: 4000 }));
+    await waitFor(() => expect(mocks.createAgencyCampaign).toHaveBeenCalledTimes(1));
+    goToStep('Name & number');
+    fireEvent.change(screen.getByLabelText(/Campaign name/), { target: { value: 'Fresh name' } });
+    fireEvent.click(footerButton('Save as draft'));
+    await act(async () => {
+      refuse(Object.assign(new Error(message), {
+        statusCode: 409, details: { error: 'Conflict', code: 'campaign_name_taken', message, details: { name: message } },
+      }));
+    });
+
+    await waitFor(() => expect(mocks.updateAgencyCampaign).toHaveBeenCalled());
+    expect(mocks.createAgencyCampaign.mock.calls.map(([body]) => body.name)).toEqual(['Collections', 'Fresh name']);
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
   it('an import that failed after its check expired: no retry, and Change columns sets it aside for a new check', async () => {
     serveJobs(
       check({ check_expires_at: '2026-01-01T00:00:00.000Z' }),

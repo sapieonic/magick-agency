@@ -272,6 +272,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/unit/agency/campaign-lifecycle-route.test.ts` | 10 |
 | `apps/server/test/unit/agency/campaign-lifecycle-timestamps.test.ts` | 20 |
 | `apps/server/test/unit/agency/campaign-retry-repository.test.ts` | 23 |
+| `apps/server/test/unit/agency/campaign-name-guard.test.ts` (`orNameTaken`: a write ended by a deadlock run once more, a taken name's 409, any other error passed on) | 3 |
 | `apps/server/test/unit/agency/campaign-retry-route.test.ts` (with AS19 R4, S13: a `context_display` override that drops a key the parent's script uses is refused; CN1, CN5: a chosen name taken, the default name) | 65 |
 | `apps/server/test/unit/agency/campaign-series-parse.test.ts` | 13 |
 | `apps/server/test/unit/agency/campaign-stats-reads.test.ts` (the hard drops, `contacts_changed`'s join-but-not-kept and a burst never running two scans, the `fresh` read) | 17 |
@@ -2966,7 +2967,7 @@ Campaign setup (CS1–CS21, `docs/campaign-setup.md`): the four steps New campai
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.config.test.tsx` (the editors under Purpose & buttons and Agents & timing and what Save as draft sends: the outcome editor, wrap-up, the abandonment limit, the retry table, the hours, the agent screen and break limits, recording and the call summary with their refusals, and the Payment reminder starting point (the Collections set, AS4)) | 60 |
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.findings.test.tsx` (a setting that holds the save: on its field live, on its step card, beside Save with Show me or Go to, held back while Name & number is incomplete; a server refusal sent to the step with its field) | — |
 | `apps/console/src/__tests__/pages/CampaignBuilderPage.flow.test.tsx` (the header and Cancel, the four step cards and the Name & number gate, the footer from step to step and on a phone, focus and the step analytics, the double-drop lock, the leave guard) | — |
-| `apps/console/src/__tests__/pages/CampaignBuilderPage.test.tsx` (Customers and the draft: the check that starts itself, Add N customers and the draft it creates, a failed check or import and the retry, the card’s columns saved before the import, the mapper and the summary as composed, the draft notes and the leave dialog; staffing on save, the Ready line, and Start: its order, its refusals and a staffing failure) | 56 |
+| `apps/console/src/__tests__/pages/CampaignBuilderPage.test.tsx` (Customers and the draft: the check that starts itself, Add N customers and the draft it creates, a failed check or import and the retry, the card’s columns saved before the import, the mapper and the summary as composed, the draft notes and the leave dialog; staffing on save, the Ready line, and Start: its order, its refusals and a staffing failure) | 57 |
 | `apps/console/src/__tests__/pages/ColumnMapper.dedupe.test.tsx` (Check duplicates on; opened from the duplicates chip, CS49) | 18 |
 | `apps/console/src/__tests__/pages/ColumnMapper.card.test.tsx` (AS19: "On the card" on New campaign only, its picks as the first facts) | 3 |
 | `apps/console/src/__tests__/pages/DncPage.test.tsx` (the add's stated scope, the scope filter, what a removal un-blocks and what still blocks it where; DS1–DS7) | 42 |
