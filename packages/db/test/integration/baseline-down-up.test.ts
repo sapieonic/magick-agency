@@ -167,6 +167,7 @@ const ALL_MIGRATIONS = [
   '0126_action_runs_steps',
   '0127_action_runs_steps_validate',
   '0128_gossip_trunks',
+  '0129_gossip_recording_deletions',
 ];
 
 /** The CHECKs 0009 adds NOT VALID on the big tables and 0010 validates. */
