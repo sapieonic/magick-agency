@@ -46,6 +46,8 @@ export interface TrunkWrite {
   trunk: GossipTrunk;
   passwordChanged: boolean;
   passwordVersion: number;
+  /** What an edit replaced; absent on a new trunk. */
+  previous?: Pick<GossipTrunk, 'label' | 'enabled' | 'settings'>;
 }
 
 const settingsOf = (row: GossipTrunkRecord): GossipTrunkSettings => row.config as unknown as GossipTrunkSettings;
@@ -110,8 +112,10 @@ export class GossipTrunkService {
     const off = this.unconfigured();
     if (off) return off;
     type Refused = Extract<TrunkResult<never>, { ok: false }>;
+    let previous: TrunkWrite['previous'];
     try {
       const result = await this.deps.repo.update<Refused>(id, adminId, async (current) => {
+        previous = { label: current.label, enabled: current.enabled, settings: settingsOf(current) };
         if (current.updated_at.getTime() !== Date.parse(input.expected_updated_at)) {
           return { refuse: refusal('trunk_changed', 'This trunk was changed after you opened it. Refresh the page and make your change again.') };
         }
@@ -130,7 +134,7 @@ export class GossipTrunkService {
         }
         return { write };
       });
-      if (result.ok) return this.written(result.trunk, input.password !== undefined);
+      if (result.ok) return this.written(result.trunk, input.password !== undefined, previous);
       return result.reason === 'refused' ? result.refusal : NOT_FOUND;
     } catch (err) {
       return this.refusedWrite(err);
@@ -164,9 +168,9 @@ export class GossipTrunkService {
     };
   }
 
-  private async written(row: GossipTrunkRecord, passwordChanged: boolean): Promise<TrunkResult<TrunkWrite>> {
+  private async written(row: GossipTrunkRecord, passwordChanged: boolean, previous?: TrunkWrite['previous']): Promise<TrunkResult<TrunkWrite>> {
     this.deps.sync()?.trunkChanged(row.id);
-    return { ok: true, value: { trunk: this.toWire(row, null), passwordChanged, passwordVersion: row.password_version } };
+    return { ok: true, value: { trunk: this.toWire(row, null), passwordChanged, passwordVersion: row.password_version, ...(previous ? { previous } : {}) } };
   }
 
   private refusedWrite(err: unknown): Extract<TrunkResult<never>, { ok: false }> {

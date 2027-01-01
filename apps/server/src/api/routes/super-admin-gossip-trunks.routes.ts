@@ -74,10 +74,11 @@ export async function superAdminGossipTrunkRoutes(
       ...(id ? { resource_id: id } : {}),
       details,
     });
-  const auditWrite = (request: FastifyRequest, action: string, { trunk, passwordChanged, passwordVersion }: TrunkWrite) =>
+  const auditWrite = (request: FastifyRequest, action: string, { trunk, passwordChanged, passwordVersion, previous }: TrunkWrite) =>
     audit(request, action, trunk.id, {
       label: trunk.label, tenant_id: trunk.tenant_id, enabled: trunk.enabled, settings: trunk.settings,
       password_set: trunk.password_set, password_changed: passwordChanged, password_version: passwordVersion,
+      ...(previous ? { previous } : {}),
     });
 
   /** GET /super-admin/gossip/trunks — every trunk with its status, and how the edge is. */
@@ -123,7 +124,7 @@ export async function superAdminGossipTrunkRoutes(
     if (!id) return reply;
     const r = await service().delete(id);
     if (!r.ok) return sendFailure(reply, r);
-    await audit(request, 'delete_gossip_trunk', id, { label: r.value.label, tenant_id: r.value.tenant_id });
+    await audit(request, 'delete_gossip_trunk', id, { label: r.value.label, tenant_id: r.value.tenant_id, settings: r.value.config });
     return reply.code(204).send();
   });
 }

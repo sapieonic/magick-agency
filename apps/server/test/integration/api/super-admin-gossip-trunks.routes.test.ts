@@ -148,7 +148,7 @@ describe('trunks', () => {
     expect(r).toMatchObject({ status: 200, body: { trunk: { label: 'Renamed', password_set: true } } });
     expect(await stored(t.id)).toEqual({ version: 1, password: PASSWORD });
     await vi.waitFor(() => expect(edge.trunkConfig(t.id)).toMatchObject({ max_channels: 25, auth: { password: PASSWORD } }));
-    expect((await audits()).at(-1)).toMatchObject({ action: 'update_gossip_trunk', details: { password_changed: false, password_version: 1 } });
+    expect((await audits()).at(-1)).toMatchObject({ action: 'update_gossip_trunk', details: { password_changed: false, password_version: 1, previous: { label: t.label, enabled: true, settings: t.settings } } });
   });
 
   it('a new server, port, transport, username or realm needs the password again', async () => {
@@ -247,7 +247,7 @@ describe('trunks', () => {
     await call('POST', `/phone-numbers/${n.id}/delete`);
     expect(await call('DELETE', `/gossip/trunks/${t.id}`)).toMatchObject({ status: 204 });
     await vi.waitFor(() => expect(edge.trunkIds).toEqual([]));
-    expect((await audits()).at(-1)).toMatchObject({ action: 'delete_gossip_trunk', resource_id: t.id, details: { label: t.label } });
+    expect((await audits()).at(-1)).toMatchObject({ action: 'delete_gossip_trunk', resource_id: t.id, details: { label: t.label, settings: t.settings } });
     for (const id of [t.id, 'nope']) expect(await call('DELETE', `/gossip/trunks/${id}`)).toMatchObject({ status: 404, body: { error: 'trunk_not_found' } });
     expect(await edit({ ...t, id: randomUUID() })).toMatchObject({ status: 404, body: { error: 'trunk_not_found' } });
   });
