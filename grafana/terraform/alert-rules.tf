@@ -1009,6 +1009,37 @@ locals {
         summary       = "Another deployment seems to use our account on the SIP edge"
         description   = "gossip_trunk_sync_contested is 1 on {{ $labels.service_name }}: check after check, the SIP trunk sync (docs/gossip.md GS8) finds that somebody else changed or deleted the trunks it pushed. Almost always two deployments share one GOSSIP_CONSUMER (a staging copy, a restored VM, an old container): each removes the other's trunks, so calls on the gossip carrier fail for both, on and off. Other carriers are unaffected. Find the other server and stop it, or give it an account of its own on the edge (GOSSIP_CONSUMER, GOSSIP_TOKEN). The sync puts our trunks back by itself; the alert clears about 10 minutes after the last change is found. Runbook: docs/operations.md, 'Alert runbooks'."
       },
+      {
+        uid  = "agy-gossip-recordings-lost"
+        name = "Recordings of calls on our SIP edge are lost"
+        # docs/gossip.md GS11. `failed`: the edge could not upload the file. `not_ours`: it wrote it
+        # where we may not read. Either way the call has no recording, transcript or summary. Any one
+        # in 1h (threshold 0.5, N-0.5): the edge tries for a long time before it says failed. Sparse:
+        # the new-series guard. Warns (Slack): calls themselves are not affected.
+        expr          = "sum by (service_name, result) (((gossip_recordings_total{result=~\"failed|not_ours\",${local.agency}} unless gossip_recordings_total{result=~\"failed|not_ours\",${local.agency}} offset 1h) and on (service_name) group by (service_name) (nodejs_eventloop_utilization_ratio{${local.agency}} offset 1h)) or increase(gossip_recordings_total{result=~\"failed|not_ours\",${local.agency}}[1h]))"
+        op            = "gt"
+        threshold     = 0.5
+        for           = "0s"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "Recordings of calls on our SIP edge are not reaching us ({{ $labels.result }})"
+        description   = "gossip_recordings_total{result=\"{{ $labels.result }}\"} advanced in 1h on {{ $labels.service_name }}: calls on GosSIP, our own SIP edge, were recorded but the recording did not reach us (docs/gossip.md GS11), so they have no playback, transcript or summary. Calls themselves are not affected. failed: the edge could not upload the file; it keeps it on its own disk, so check the edge's disk and its access to the bucket. not_ours: the edge wrote it to another bucket, region or prefix than this server reads: compare GOSSIP_RECORDING_BUCKET, GOSSIP_RECORDING_REGION and GOSSIP_RECORDING_PREFIX with the edge's settings for our account. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
+      {
+        uid  = "agy-gossip-recordings-not-deleted"
+        name = "Recordings of deleted calls are still in the SIP edge's bucket"
+        # docs/gossip.md GS11, docs/security.md §6: a call deleted by the retention period, an erasure or
+        # its tenant's removal takes its file with it, tried again for ever. 6h is far past an S3
+        # outage: it is the permission. No series where the carrier is not configured. Warns (Slack).
+        expr          = "max by (service_name) (gossip_recording_deletion_oldest_seconds{${local.agency}})"
+        op            = "gt"
+        threshold     = 21600
+        for           = "10m"
+        severity      = "warning"
+        no_data_state = "OK"
+        summary       = "A deleted call's recording has waited more than 6 hours to be deleted"
+        description   = "gossip_recording_deletion_oldest_seconds is {{ $value }} on {{ $labels.service_name }}: recordings of calls that are gone here (the retention period, an erasure, a removed tenant) are still in the SIP edge's bucket (docs/gossip.md GS11), past what an erasure promises (docs/security.md §6). Almost always this server may not delete there: its AWS identity needs s3:DeleteObject on our prefix of that bucket. The WARN 'Could not delete some GosSIP recordings' (component gossip-recordings) carries S3's answer. Nothing needs replaying: the files stay listed in gossip_recording_deletions and are tried again at least hourly. Runbook: docs/operations.md, 'Alert runbooks'."
+      },
     ]
 
     # ── API edge / rate limiting ──────────────────────────────────────────

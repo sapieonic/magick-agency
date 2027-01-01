@@ -164,6 +164,8 @@ Every expression selects `${local.agency}` and nothing else.
 | `agy-gossip-trunks-with-problems` | `gossip_trunks_with_problems` above 0 for 15m: the edge does not have an enabled SIP trunk as it is stored here, though the sync runs. No series where the carrier is not configured |
 | `agy-gossip-trunk-sync-failing` | `gossip_trunk_sync_failing` at 1 for 10m: the SIP trunk sync (`docs/gossip.md` GS8) keeps failing as a whole. No series, so no alert, where the carrier is not configured; critical |
 | `agy-gossip-trunk-sync-contested` | `gossip_trunk_sync_contested` at 1: check after check, somebody else changed the SIP trunks we pushed, most likely another deployment with the same consumer id. The runs complete, so the failing rule does not see it; critical |
+| `agy-gossip-recordings-lost` | `gossip_recordings_total` by `result`, any `failed` or `not_ours` in 1h, with the new-series guard: recordings of calls on the SIP edge did not reach us (`docs/gossip.md` GS11) |
+| `agy-gossip-recordings-not-deleted` | `gossip_recording_deletion_oldest_seconds` above 6h for 10m: recordings of deleted calls are still in the SIP edge's bucket |
 | `agy-insights-rollup-failing` | `agency_insights_rollup_failures_total`, 10+ in 15m, with the new-series guard |
 | `agy-insights-rollup-behind` | `agency_insights_rollup_oldest_dirty_seconds` above 120s (8 rollup intervals) for 10m |
 | `agy-insights-rollup-stalled` | `agency_insights_rollup_recompute_seconds_count`, no committed batch for ~15m (a pass that never finishes freezes the backlog gauges) |
