@@ -1114,9 +1114,10 @@ sends every trunk once more; it is needed only when somebody changed the edge by
 old one removed. **Rotating the callback secret:** set `GOSSIP_CALLBACK_SECRETS=<new>,<old>` and recreate the
 server first; then have the edge sign with the new one; then drop the old one here.
 
-**Turning it off:** pause every GosSIP campaign first and let their calls end. Then unset all five
-and recreate the server. Trunks and numbers stay stored; the carrier is no longer offered. The edge keeps the trunks it was last sent until it restarts or its
-operator removes them: turn the trunks off on the screen first if they must go.
+**Turning it off:** pause every GosSIP campaign first and let their calls end. Then unset all five,
+and the `GOSSIP_RECORDING_*` settings (boot refuses them alone), and recreate the server. Trunks and numbers stay stored; the carrier is no longer offered. The edge keeps the trunks it was last sent until it restarts or its
+operator removes them: turn the trunks off on the screen first if they must go. Recordings already made can no longer be played, but are still
+deleted from the bucket with their calls: keep this server's AWS permission there until the last has gone.
 
 **Rolling the server back** to a version from before GosSIP: pause every GosSIP campaign first. The
 older server does not know the carrier, so it takes each contact of a running one, fails to set the
@@ -2371,13 +2372,15 @@ remove it once it is no longer wanted, and at once if its customer is erased.
 
 ### `agy-gossip-recordings-not-deleted`
 
-**Means:** the recording of a call that is gone here (retention, an erasure, a removed tenant) has been in the edge's bucket for
+**Means:** the recording of a call that is gone here (its retention period, an erasure) has been in the edge's bucket for
 more than 6 hours since (`gossip_recording_deletion_oldest_seconds`). For an erasure this is a promise not kept yet.
 
 **Check:** the WARN "Could not delete some GosSIP recordings" (component `gossip-recordings`) has S3's answer. `AccessDenied`: this
 server's identity has no `s3:DeleteObject` on our prefix, or the bucket's policy refuses it.
 
 **Do:** grant it. The files are listed in `gossip_recording_deletions` and are tried again at least every hour; nothing is replayed by hand.
+If this server will never have access to that bucket again, have its owner delete those files, then delete their rows: until then the alert
+stays on and hides newer failures. A bucket that no longer exists clears by itself.
 
 ### The inbound rules (`agy-inbound-*`)
 

@@ -1028,9 +1028,9 @@ locals {
       {
         uid  = "agy-gossip-recordings-not-deleted"
         name = "Recordings of deleted calls are still in the SIP edge's bucket"
-        # docs/gossip.md GS11, docs/security.md §6: a call deleted by the retention period, an erasure or
-        # its tenant's removal takes its file with it, tried again for ever. 6h is far past an S3
-        # outage: it is the permission. No series where the carrier is not configured. Warns (Slack).
+        # docs/gossip.md GS11, docs/security.md §6: a call deleted by the retention period or an erasure
+        # takes its file with it, tried again for ever. 6h is far past an S3
+        # outage: it is the permission. It runs with the carrier off too: old files still go. Warns (Slack).
         expr          = "max by (service_name) (gossip_recording_deletion_oldest_seconds{${local.agency}})"
         op            = "gt"
         threshold     = 21600
@@ -1038,7 +1038,7 @@ locals {
         severity      = "warning"
         no_data_state = "OK"
         summary       = "A deleted call's recording has waited more than 6 hours to be deleted"
-        description   = "gossip_recording_deletion_oldest_seconds is {{ $value }} on {{ $labels.service_name }}: recordings of calls that are gone here (the retention period, an erasure, a removed tenant) are still in the SIP edge's bucket (docs/gossip.md GS11), past what an erasure promises (docs/security.md §6). Almost always this server may not delete there: its AWS identity needs s3:DeleteObject on our prefix of that bucket. The WARN 'Could not delete some GosSIP recordings' (component gossip-recordings) carries S3's answer. Nothing needs replaying: the files stay listed in gossip_recording_deletions and are tried again at least hourly. Runbook: docs/operations.md, 'Alert runbooks'."
+        description   = "gossip_recording_deletion_oldest_seconds is {{ $value }} on {{ $labels.service_name }}: recordings of calls that are gone here (the retention period, an erasure) are still in the SIP edge's bucket (docs/gossip.md GS11), past what an erasure promises (docs/security.md §6). Almost always this server may not delete there: its AWS identity needs s3:DeleteObject on our prefix of that bucket. The WARN 'Could not delete some GosSIP recordings' (component gossip-recordings) carries S3's answer. Nothing needs replaying: the files stay listed in gossip_recording_deletions and are tried again at least hourly. Runbook: docs/operations.md, 'Alert runbooks'."
       },
     ]
 

@@ -118,15 +118,16 @@ silence and we cannot say why.
     signed afresh for 60 seconds, after the address is checked to be our bucket, region, prefix and a recording's
     name. A signed address is never stored, logged or given to a browser.
   - **The `recording` callback may come days after the call**, so the call's own URL token, long expired, is not asked for:
-    the edge's signature, and our call id in it, are. The file's name must carry the same edge call id. A callback that
+    the edge's signature, and our call id in it, are. An analysis that gave up waiting is run when it comes. The file's name must carry the same edge call id. A callback that
     never came is made up for by asking the edge, 2 to 30 minutes after the call (TW31's sweep).
   - **A file goes with its call.** Triggers on `agency_calls` (0129) list the address in
     `gossip_recording_deletions` in the same transaction, whatever deletes or erases the call: the retention period, an
-    erasure, a removed tenant. The main process deletes the files every minute and tries again until each is gone. A
+    erasure (a removed tenant's calls go at their retention period). The main process deletes the files every minute and tries
+    again until each is gone, with the carrier switched off too. A
     recording that arrives for a call already gone, or that never asked for one, is listed too.
   - **The edge has no bucket for us** while ours is set: it refuses each recorded dial. Nobody is called, and the cause is
     `no_recording_bucket` (§5, a fault of ours).
-  - **Limits.** A recording the edge could not upload stays on the edge's own disk, where neither playback nor an erasure reaches
+  - **Limits.** A file the edge lost the end of is played, but is not analysed: it is too short for the talk time. A recording the edge could not upload stays on the edge's own disk, where neither playback nor an erasure reaches
     it (`agy-gossip-recordings-lost`; its clean-up is the edge's, planned by Manas). A callback lost for good leaves a file
     nobody here knows of: the bucket's own expiry, a little longer than our longest retention period, is what removes it. The bucket must not keep
     versions, or a deleted file lives on. After a change of bucket, older recordings cannot be played here; they are still deleted.
