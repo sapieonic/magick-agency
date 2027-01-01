@@ -248,10 +248,12 @@ const SYSTEM_CODES: ReadonlySet<string> = new Set([AGENCY_REDIALED_DISPOSITION_C
 /**
  * The events a call is to its campaign's rules, as it stands (MV30, MV160): with an outcome code (a
  * person's, or `no_disposition`) it is `call.dispositioned`; ended with an unanswered outcome it is
- * `call.unanswered`. Beside either it is `call.finished`, once: an outcome a person saved, the
- * automatic close, or an unanswered call that settled. A call still live or connected with no code
- * yet is none, and never `call.finished`: a call the dialler redialled or an inbound call took over
- * ({@link SYSTEM_CODES}), nor one our side ended ({@link OUR_FAULT}) that nobody saved an outcome on.
+ * `call.unanswered`. Beside either, once the call has ended, it is `call.finished`: an outcome a
+ * person saved, the automatic close, or an unanswered call that settled. A call still live is never
+ * `call.finished`, even when the agent has already saved the outcome (the pad opens on the bridge):
+ * talk time and the end are not known yet, and the settle of that call enqueues again. A call the
+ * dialler redialled or an inbound call took over ({@link SYSTEM_CODES}), and one our side ended
+ * ({@link OUR_FAULT}) that nobody saved an outcome on, are never `call.finished`.
  */
 export function callEventKinds(
   call: Pick<AutomationCallFacts, 'outcome' | 'disposition_code'> & { ended: boolean },
@@ -261,7 +263,7 @@ export function callEventKinds(
   if (call.ended && call.outcome !== null && UNANSWERED.has(call.outcome)) kinds.push('call.unanswered');
   const code = call.disposition_code;
   const closedByUs = code === AGENCY_AUTOMATION_NO_DISPOSITION_CODE && call.outcome !== null && OUR_FAULT.has(call.outcome);
-  if (kinds.length > 0 && (code === null || (!SYSTEM_CODES.has(code) && !closedByUs))) kinds.push('call.finished');
+  if (call.ended && kinds.length > 0 && (code === null || (!SYSTEM_CODES.has(code) && !closedByUs))) kinds.push('call.finished');
   return kinds;
 }
 

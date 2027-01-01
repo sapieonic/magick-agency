@@ -210,6 +210,17 @@ describe('the agent\'s outcome (MV42)', () => {
 describe('any call finishes (MV160)', () => {
   const FINISHED = [{ ...RULES[0]!, id: 'done', trigger: { kind: 'call.finished' } }];
 
+  it('an outcome saved while the call is still live: no call.finished run yet', async () => {
+    await setFlag(true);
+    const c = await parked({
+      rules: FINISHED,
+      attempt: { state: 'bridged', outcome: null, ended_at: null, talk_seconds: null },
+    });
+    expect((await post(`/proxy/agency/attempts/${c.attempt}/disposition`, agent, { disposition_code: 'not_interested' })).statusCode).toBe(200);
+    expect(await codeOf(c.attempt)).toMatchObject({ disposition_code: 'not_interested' });
+    expect(await runs()).toEqual([]);
+  });
+
   it('an outcome the agent saves: one run whatever the outcome, and none more on a replay', async () => {
     await setFlag(true);
     const c = await parked({ rules: FINISHED });

@@ -1764,13 +1764,14 @@ export type ActionRunStatusMoveLabel = 'delivered' | 'read' | 'failed' | 'cancel
 export type ActionRunDeferReason = 'outside_calling_hours' | 'pace_limited';
 /** The outcome-save site whose enqueue failed and was rolled back to its savepoint (MV47). */
 /**
- * Where an automation enqueue ran under its savepoint: the outcome-save sites (MV42–MV45), and the
- * campaign's transitions by the trigger they fire (MV130): `campaign_paused` (every pause: a
+ * Where an automation enqueue ran under its savepoint: the outcome-save sites (MV42–MV45), the
+ * settle of a connected call whose outcome was saved while it was still live (`call_ended`, MV160),
+ * and the campaign's transitions by the trigger they fire (MV130): `campaign_paused` (every pause: a
  * supervisor's, the abandonment guardrail's, the carrier account's), `campaign_stopped`,
  * `campaign_completed`. A closed list, so the label stays bounded.
  */
 export type ActionRunHookSite =
-  | 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered'
+  | 'disposition' | 'dnc_mark' | 'lapsed_wrapup' | 'unanswered' | 'call_ended'
   | 'campaign_paused' | 'campaign_stopped' | 'campaign_completed';
 
 export const agencyActionRunsEnqueuedTotal = counter<'trigger' | 'result'>(meter, 'agency_action_runs_enqueued_total', {

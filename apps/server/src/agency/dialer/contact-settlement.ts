@@ -119,14 +119,18 @@ export async function settleContact(
    */
   const ourFaultBeforeBridge = (outcome === 'agent_disconnected' || outcome === 'canceled')
     && bridgedAt === null;
-  // The automation hook is on the customer's own unanswered branch only (the stamp's, below): a
-  // redial's own end, the our-fault branch and an outcome-unknown hold fire nothing (MV45, MV46).
+  // The automation hook is on the customer's own unanswered branch (the stamp's, below)
+  // and, when the agent already saved the outcome while the call was live, on the
+  // connected and wrap-up-redial ends: `call.finished` waits until the call has ended
+  // (MV160). A redial whose outcome is still owed, the our-fault branch and an
+  // outcome-unknown hold fire nothing (MV45, MV46).
   if (cmd.redial && needsDisposition) {
     // A wrap-up redial: the customer stays held for the outcome owed on the
     // conversation, whatever this dial's own outcome. Neither ledger is charged: the
     // redial continues one conversation (its first dial was charged when it ended),
     // and the redial limit, not the retry budget, bounds how often it is redialled.
     await parkRedialContact(cmd, outcome);
+    await enqueueFinishedCallIfDispositioned(cmd, outcome);
   } else if (outcome === 'connected' && needsDisposition) {
     // Held for the write-up only while the call still holds the contact: an agent who
     // saved the outcome mid-call has already had the contact released by the
@@ -135,6 +139,7 @@ export async function settleContact(
     await agencyContactRepository.parkForWriteUp({
       contactId: cmd.contactId, attemptId: cmd.attemptId, lastOutcome: outcome, bumpAttempt: true,
     });
+    await enqueueFinishedCallIfDispositioned(cmd, outcome);
   } else if (ourFaultBeforeBridge) {
     // Charged to the SEPARATE ledger. `attempt_count` is untouched, and the
     // bound below is what keeps that safe rather than free: without it, one
@@ -328,6 +333,32 @@ async function stampAutoDispositionAndEnqueue(cmd: DialCommand, outcome: AgencyA
   }
   if (code === null) return;
   await stampAutoDisposition(cmd, outcome, code);
+}
+
+/**
+ * `call.finished` for a conversation whose outcome was saved while it was still live (MV160).
+ * The pad opens on the bridge, so filling the form and then hanging up is an ordinary save:
+ * the disposition route enqueues `call.dispositioned` only, and this settle, after the
+ * dialer's `ended` row, enqueues `call.finished` with the talk time and the end. A call
+ * whose outcome is still owed writes nothing (`disposition_code` is null). Never throws:
+ * a failure is towards not messaging, as the unanswered hook's is (MV45).
+ */
+async function enqueueFinishedCallIfDispositioned(cmd: DialCommand, outcome: AgencyAttemptOutcome): Promise<void> {
+  try {
+    const attempt = await agencyAttemptRepository.findById(cmd.attemptId);
+    const code = attempt?.disposition_code ?? null;
+    if (code === null) return;
+    const gate = await automationGateFor(cmd.campaign, cmd.tenantId, cmd.accountId, { code, outcome });
+    if (!gate) return;
+    await withTransaction(async (client) => {
+      await enqueueOutcomeRuns(client, cmd.attemptId, 'call_ended');
+    }, { pool: getPool() });
+  } catch (err) {
+    log.error(
+      { err, attemptId: cmd.attemptId, outcome },
+      'Could not enqueue automations for a call whose outcome was saved before it ended',
+    );
+  }
 }
 
 function logStamp(cmd: DialCommand, outcome: AgencyAttemptOutcome, code: string, stamped: boolean): void {

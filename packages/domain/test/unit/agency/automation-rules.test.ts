@@ -695,8 +695,10 @@ describe('any call that finishes (MV160)', () => {
       expect(callEventKinds({ ended: true, outcome, disposition_code: null }), outcome).toEqual(['call.unanswered', 'call.finished']);
       expect(callEventKinds({ ended: false, outcome, disposition_code: null }), `${outcome}, not ended`).toEqual([]);
     }
-    // Still talking, or connected and the outcome not saved yet.
+    // Still talking, or connected and the outcome not saved yet. An outcome saved on the live
+    // call is `call.dispositioned` only: `call.finished` waits until the call has ended (MV160).
     expect(callEventKinds({ ended: false, outcome: null, disposition_code: null })).toEqual([]);
+    expect(callEventKinds({ ended: false, outcome: 'connected', disposition_code: 'will_pay' })).toEqual(['call.dispositioned']);
     expect(callEventKinds({ ended: true, outcome: 'connected', disposition_code: null })).toEqual([]);
     // Our side's: nobody saved an outcome, or the dialler closed it with a code of its own.
     for (const outcome of ['agent_disconnected', 'orphaned', 'canceled'] as const) {
