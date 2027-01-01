@@ -28,6 +28,7 @@ describe('telephony.gossip config', () => {
     const t = telephony({});
     expect(t.gossip).toEqual({
       baseUrl: '', consumer: '', token: '', callbackSecrets: [], webhookBaseUrl: '', ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+      recordingBucket: '', recordingRegion: '', recordingPrefix: '',
     });
     expect(gossipConfigured(t)).toBe(false);
     expect(() => gossipClient(t.gossip)).toThrow(/not configured/);
@@ -43,6 +44,20 @@ describe('telephony.gossip config', () => {
     const env: Record<string, string> = { ...whole };
     delete env[missing];
     expect(messages(env)).toEqual([expect.stringMatching(new RegExp(`^${missing} is required`))]);
+  });
+
+  it('reads the recording bucket with its region, and refuses half of it or one with no account (GS11)', () => {
+    const rec = { GOSSIP_RECORDING_BUCKET: 'edge-recordings', GOSSIP_RECORDING_REGION: 'ap-south-1' };
+    expect(telephony({ ...whole, ...rec, GOSSIP_RECORDING_PREFIX: 'calls/agency/' }).gossip)
+      .toMatchObject({ recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1', recordingPrefix: 'calls/agency/' });
+    for (const half of Object.keys(rec)) {
+      expect(messages({ ...whole, ...rec, [half]: '' }), half).toEqual([expect.stringContaining('set together')]);
+    }
+    expect(messages(rec)).toEqual([expect.stringContaining('needs the GosSIP account')]);
+    for (const [name, value] of [['GOSSIP_RECORDING_BUCKET', 'has.dots'], ['GOSSIP_RECORDING_REGION', 'mumbai'],
+      ['GOSSIP_RECORDING_PREFIX', 'no-slash'], ['GOSSIP_RECORDING_PREFIX', '../other/'], ['GOSSIP_RECORDING_PREFIX', '/']] as const) {
+      expect(messages({ ...whole, ...rec, [name]: value }), value).toEqual([expect.stringContaining(name)]);
+    }
   });
 
   it('refuses malformed values without echoing them', () => {

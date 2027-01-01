@@ -24,7 +24,6 @@ import {
   carrierSupportsPredictive,
   carrierHasServiceAccount,
   carrierNames,
-  carrierRecordsCalls,
   carrierSupportsInbound,
   carrierTakesTenantAccounts,
   findCarrier,
@@ -74,6 +73,7 @@ const CONFIG = {
     gossip: {
       webhookBaseUrl: baseFor('gossip'), baseUrl: 'http://edge.test:8080', consumer: 'agency-test', token: 'service-gossip-token',
       callbackSecrets: ['s'.repeat(32)], ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+      recordingBucket: '', recordingRegion: '', recordingPrefix: '',
     },
   },
 } as unknown as AppConfig;
@@ -280,20 +280,15 @@ describe('carrier conformance: every list equals the catalogue', () => {
     }
   });
 
-  it('a carrier that records nothing says so, gives its adapter no way to, and has every fetch refused (GS11)', async () => {
-    const silent = names.filter((n) => !carrierRecordsCalls(n));
-    expect(silent).toEqual(['gossip']);
-    for (const name of names) expect(carrierRecordsCalls(name), name).toBe(findCarrier(name)!.recording !== false);
+  it('GosSIP alone records only where its bucket is set; without it nothing is asked for and every fetch is refused (GS11)', async () => {
+    const on = { ...CONFIG.telephony, gossip: { ...(CONFIG.telephony as TelephonyConfig).gossip, recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1' } } as TelephonyConfig;
+    const silent = (telephony: TelephonyConfig) => names.filter((n) => findCarrier(n)!.recordsCalls?.(telephony) === false);
+    expect(silent(CONFIG.telephony as TelephonyConfig)).toEqual(['gossip']);
+    expect(silent(on)).toEqual([]);
+    expect(names.filter((n) => findCarrier(n)!.recordsCalls !== undefined)).toEqual(['gossip']);
     const access = createRecordingAccessResolver({ voicelinkHosts: [], credentials: () => { throw new Error('not asked'); } });
-    for (const name of silent) {
-      expect(findCarrier(name)!.recordingsArePublic, name).toBe(false);
-      expect(findCarrierModule(name)!.recoversMissingRecordings ?? false, name).toBe(false);
-      const adapter = findServiceAdapterFactory(name)!(CONFIG);
-      expect(recordsOnDemand(adapter), name).toBe(false);
-      expect(await adapter.getRecordingUrl('any'), name).toBeNull();
-      await expect(access({ provider: name, telephony_credential_id: null, tenant_id: 't1' }), name)
-        .rejects.toMatchObject({ reason: 'not_recorded' });
-    }
+    expect(await findServiceAdapterFactory('gossip')!(CONFIG).getRecordingUrl('any')).toBeNull();
+    await expect(access({ provider: 'gossip', telephony_credential_id: null, tenant_id: 't1' })).rejects.toMatchObject({ reason: 'not_recorded' });
   });
 
   it('only GosSIP holds a busy trunk`s numbers, charges an unknown dial and pauses on trunk faults (docs/gossip.md §5)', () => {
@@ -481,10 +476,10 @@ describe('carrier conformance: the modes today', () => {
     expect(findCarrier('twilio')!.tenantAccountsReady).toBeUndefined();
   });
 
-  it('GosSIP is the service’s account only (GS1), outbound only (GS2), with no recording, and predictive in small batches (GS9)', () => {
+  it('GosSIP is the service’s account only (GS1), outbound only (GS2), and predictive in small batches (GS9)', () => {
     expect(findCarrier('gossip')).toMatchObject({
       accounts: { service: true, tenant: false }, inbound: false, recordingsArePublic: false, cancelsRinging: true,
-      machineDetection: false, ringFirstBatchMax: 10, recording: false, callerIdsFromInventoryOnly: true, numbersNeedTrunk: true,
+      machineDetection: false, ringFirstBatchMax: 10, callerIdsFromInventoryOnly: true, numbersNeedTrunk: true,
     });
     const ready = findCarrier('gossip')!.serviceAccountReady!;
     expect(ready(CONFIG.telephony as TelephonyConfig)).toBe(true);
@@ -493,7 +488,7 @@ describe('carrier conformance: the modes today', () => {
   it('the other three declare none of the opt-outs', () => {
     for (const name of ['voicelink', 'plivo', 'twilio']) {
       const c = findCarrier(name)!;
-      expect([c.ringFirstBatchMax, c.recording, c.callerIdsFromInventoryOnly, c.numbersNeedTrunk], name).toEqual([undefined, undefined, undefined, undefined]);
+      expect([c.ringFirstBatchMax, c.recordsCalls, c.callerIdsFromInventoryOnly, c.numbersNeedTrunk], name).toEqual([undefined, undefined, undefined, undefined]);
       const m = findCarrierModule(name)!;
       expect([m.mediaUpgrade, m.tellsUnheardAnswers, m.asksBeforeSurplusCancel, m.media.readInbound, m.media.reconnectWindowMs], name).toEqual([undefined, undefined, undefined, undefined, undefined]);
     }

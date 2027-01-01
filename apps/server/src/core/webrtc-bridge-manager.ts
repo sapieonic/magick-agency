@@ -37,7 +37,8 @@ import {
 import { canCancelRinging, recordsOnDemand, RING_DEADLINE_MARGIN_SECONDS } from '../telephony/types.js';
 import { withTimeoutOr } from '../utils/with-timeout.js';
 import { findCarrierModule, signsMediaUpgrade } from '../telephony/carrier-modules.js';
-import { carrierDetectsMachines, carrierHasServiceAccount, carrierRecordsCalls } from '../telephony/carrier-catalog.js';
+import { carrierDetectsMachines, carrierHasServiceAccount } from '../telephony/carrier-catalog.js';
+import { carrierRecordsCalls } from '../telephony/carrier-recording.js';
 import { serviceAccountDialReady } from '../telephony/carrier-dial-readiness.js';
 import type { CarrierEventFacts, CarrierFault, CarrierTerminalOutcome, TrunkRefusal } from '../telephony/carrier-module.js';
 import type { TelephonyGuardHost } from './telephony-guard-host.js';
@@ -3391,7 +3392,8 @@ export class WebRtcBridgeManager {
   private async persistLateCarrierData(
     callId: string,
     provider: string,
-    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered' | 'classify'>>,
+    facts: Pick<CarrierEventFacts, 'carrierCallId' | 'recordingUrl'> & Partial<Pick<CarrierEventFacts, 'wasAnswered' | 'classify'>>
+      & { recordingSeconds?: number | undefined },
     what: 'terminal' | 'recording',
   ): Promise<'written' | 'unchanged' | 'failed'> {
     let patch: Record<string, unknown>;
@@ -3412,7 +3414,10 @@ export class WebRtcBridgeManager {
         recordingUrl = undefined;
       }
       patch = {};
-      if (recordingUrl && !existing.recording_url) patch.recording_url = recordingUrl;
+      if (recordingUrl && !existing.recording_url) {
+        patch.recording_url = recordingUrl;
+        if (facts.recordingSeconds !== undefined) patch.recording_duration_seconds = facts.recordingSeconds;
+      }
       if (facts.carrierCallId && facts.carrierCallId !== existing.provider_call_id) {
         patch.provider_call_id = facts.carrierCallId;
       }
@@ -3460,7 +3465,7 @@ export class WebRtcBridgeManager {
   async handleCarrierRecording(
     callId: string,
     provider: string,
-    recording: { recordingUrl: string; carrierCallId?: string },
+    recording: { recordingUrl: string; carrierCallId?: string; durationSeconds?: number },
   ): Promise<'live' | 'written' | 'unchanged' | 'failed'> {
     if (!recording.recordingUrl) return 'unchanged';
     const session = this.sessions.get(callId);
@@ -3469,7 +3474,7 @@ export class WebRtcBridgeManager {
       return 'live';
     }
     const result = await this.persistLateCarrierData(
-      callId, provider, { carrierCallId: recording.carrierCallId ?? '', recordingUrl: recording.recordingUrl }, 'recording',
+      callId, provider, { carrierCallId: recording.carrierCallId ?? '', recordingUrl: recording.recordingUrl, recordingSeconds: recording.durationSeconds }, 'recording',
     );
     if (result !== 'failed' && findCarrierModule(provider)?.recoversMissingRecordings) {
       await this.recordingRecovery.remove(callId);

@@ -81,7 +81,7 @@ import { ACCOUNT_CALLING_WINDOW_DEFAULTS } from '../../db/repositories/agency/ca
 import { destinationOf } from '../../dialling-policy/destinations.js';
 import { reportDestinationRefused } from '../../dialling-policy/events.js';
 import { DialLocks, type DialLockHandle } from '../dial-lock.js';
-import { carrierRecordsCalls } from '../../telephony/carrier-catalog.js';
+import { carrierRecordsCalls } from '../../telephony/carrier-recording.js';
 
 const log = createChildLogger({ component: 'agency-softphone' });
 

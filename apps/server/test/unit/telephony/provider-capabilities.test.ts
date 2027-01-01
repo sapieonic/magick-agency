@@ -80,6 +80,7 @@ const ADAPTERS: ReadonlyArray<{ name: string; provider: TelephonyProvider; cance
       settings: {
         baseUrl: 'http://edge.test:8080', consumer: 'agency-test', token: 'token', callbackSecrets: ['s'.repeat(32)],
         webhookBaseUrl: 'https://server.test/api/v1/webhooks/gossip', ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+        recordingBucket: '', recordingRegion: '', recordingPrefix: '',
       },
     }),
   },

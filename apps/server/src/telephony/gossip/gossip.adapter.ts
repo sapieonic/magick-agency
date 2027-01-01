@@ -41,6 +41,7 @@ import { dialNumber } from '../dial-number.js';
 import { GOSSIP_DIAL_RECOVER_MS, GOSSIP_PROVIDER, gossipClient, gossipConfigured } from './gossip-edge.js';
 import { classifyGossipEnding, LOST_BY_THE_EDGE, readGossipEnding, trunkFaultCause } from './gossip.ending.js';
 import { GOSSIP_CALL_ID } from './gossip-ids.js';
+import { gossipRecordingStore, gossipRecordingUrl } from './gossip-recording-url.js';
 import { getGossipSync } from './gossip-sync-seam.js';
 
 const log = createChildLogger({ component: 'gossip-adapter' });
@@ -164,6 +165,8 @@ export class GossipAdapter implements TelephonyProvider {
       client_ref: req.callId,
       ring_timeout_s: this.settings.ringTimeoutSeconds,
       max_duration_s: Math.min(MAX_DURATION_S, Math.max(MIN_DURATION_S, Math.floor(req.maxDuration) || MIN_DURATION_S)),
+      // Asked for only where the edge has a bucket for us (GS11), which refuses the dial otherwise.
+      ...(req.enableRecording === true && gossipRecordingStore(this.settings) ? { record: true } : {}),
     };
     try {
       const { call } = await client.calls.create(body, { idempotencyKey: req.callId, recoverMs: GOSSIP_DIAL_RECOVER_MS });
@@ -224,9 +227,23 @@ export class GossipAdapter implements TelephonyProvider {
     return { type: 'websocket', codec: 'pcma', sampleRate: 8000, direction: 'both' };
   }
 
-  /** Nothing on it is recorded (GS11). */
-  async getRecordingUrl(_providerCallId: string): Promise<string | null> {
-    return null;
+  /**
+   * The recording of a call whose `recording` callback never reached us (TW31's sweep), while the edge
+   * still knows the call. Null: not uploaded yet, or there is none.
+   */
+  async getRecordingUrl(providerCallId: string): Promise<string | null> {
+    const store = gossipRecordingStore(this.settings);
+    if (!store) return null;
+    let call: Call;
+    try {
+      call = await edgeClient(this.settings).calls.get(callIdOf(providerCallId), { timeoutMs: CONTROL_TIMEOUT_MS });
+    } catch (err) {
+      if (isGossipError(err) && err.code === 'not_found') return null;
+      throw err;
+    }
+    const { recording } = call;
+    if (recording?.status !== 'uploaded' || !recording.bucket || !recording.key) return null;
+    return gossipRecordingUrl({ bucket: recording.bucket, region: store.region, key: recording.key }, call.id, store);
   }
 
   /** Its callbacks are verified by their own route, over the raw body (`webhooks/gossip.ts`). */
@@ -342,6 +359,9 @@ function dialError(err: unknown, holdMs: number | null): Error {
     case 'internal_error':
       return notSent('edge_error', 'network', 'the edge failed before it placed the call');
     default:
+      if ((err as Partial<GossipApiError>).details?.['problem'] === 'no_recording_bucket') {
+        return notSent('no_recording_bucket', 'configuration', 'the edge has no recording bucket for us (GOSSIP_RECORDING_BUCKET is set here)');
+      }
       if (err.outcome === 'not_sent') return notSent('edge_unreachable', 'network', `the edge could not be reached (${code})`);
       // What this trunk may dial or present, or where we may stream: never the contact's fault.
       return notSent('policy', 'configuration', `the edge refused the dial (${code}${policyDetail(err)})`, aboutTheNumber(err) ? 'number' : undefined);

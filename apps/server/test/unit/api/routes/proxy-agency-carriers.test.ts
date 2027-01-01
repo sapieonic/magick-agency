@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 
 // Whether this server runs media workers (PD5): predictive dials 1:1 on it (docs/predictive.md §3).
 vi.mock('../../../../src/config/index.js', () => ({
-  config: { processes: { get mediaWorkers() { return mocks.mediaWorkers; } } },
+  config: { processes: { get mediaWorkers() { return mocks.mediaWorkers; } }, telephony: {} },
 }));
 
 // Whether a carrier can dial from this server (PL12) is its own module's question
@@ -184,7 +184,7 @@ describe('GET /proxy/agency/carriers', () => {
     delete carriers['plivo'];
   });
 
-  it('says a carrier whose calls are never recorded is so, and that it can be predictive (docs/gossip.md GS9, GS11)', async () => {
+  it('says GosSIP records none while it has no bucket, and that it can be predictive (docs/gossip.md GS9, GS11)', async () => {
     mocks.numbers.mockResolvedValue([{ provider_name: 'gossip' }]);
     mocks.providers.mockResolvedValue([{ name: 'gossip', status: 'active' }]);
     mocks.credentials.mockResolvedValue([]);

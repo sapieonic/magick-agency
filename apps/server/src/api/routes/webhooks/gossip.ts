@@ -1,9 +1,10 @@
 // GosSIP's callbacks, under `/api/v1/webhooks/gossip` (registered by `webhooks.routes.ts`;
 // docs/gossip.md §6):
 //
-//   POST /gossip/webrtc-status/:callId  a call's `ringing`, `answer` and `hangup`
+//   POST /gossip/webrtc-status/:callId  a call's `ringing`, `answer`, `hangup` and `recording`
 //   POST /gossip/events                 the account's own URL at the edge: `edge-started`, and a
-//                                       `hangup` that has no URL of its call's (after an edge restart)
+//                                       `hangup` or `recording` that has no URL of its call's (after
+//                                       an edge restart)
 //
 // Nothing is trusted unsigned (GS13). In this order: the signature over the raw body and the exact
 // public URL (rebuilt from env by the function that built it at the dial, never from a Host
@@ -20,14 +21,17 @@ import {
   handleOnce,
   parseCallback,
   verifyRequest,
+  type GossipCallback,
   type ParsedCallback,
 } from '@magick-comms/gossip-sdk';
 import { createChildLogger } from '@magick-agency/observability';
-import { trackGossipSignatureRefusal } from '@magick-agency/observability/metrics/voice';
-import type { AppConfig } from '../../../config/index.js';
+import { trackGossipRecording, trackGossipSignatureRefusal } from '@magick-agency/observability/metrics/voice';
+import { gossipRecordingDeletionRepository } from '@magick-agency/db/repositories/gossip-recording-deletion.repository';
+import { config, type AppConfig } from '../../../config/index.js';
 import type { WebRtcBridgeManager } from '../../../core/webrtc-bridge-manager.js';
 import { carrierCallbackUrl } from '../../../core/bridge/carrier-urls.js';
 import { GOSSIP_PROVIDER, gossipConfigured, type GossipCallbackStores } from '../../../telephony/gossip/gossip-edge.js';
+import { gossipRecordingStore, gossipRecordingUrl } from '../../../telephony/gossip/gossip-recording-url.js';
 import { getGossipSync } from '../../../telephony/gossip/gossip-sync-seam.js';
 import { gossipCallEvent } from '../../../telephony/gossip/gossip.ending.js';
 import { isUuid } from '../../../utils/uuid.js';
@@ -43,7 +47,10 @@ type GossipSettings = AppConfig['telephony']['gossip'];
 /** A verified callback of a call: plain data, so the process holding the call can run it. */
 export interface GossipCallbackInput {
   callId: string;
-  /** The call's webhook token off its URL; null for one that came to `/events`, whose URL has none. */
+  /**
+   * The call's webhook token off its URL. Null, not asked: one that came to `/events`, whose URL has
+   * none, and a `recording`, which may come days later, when the token has long expired.
+   */
   token: string | null;
   /** The body as received, already verified. */
   body: string;
@@ -72,20 +79,62 @@ export const GOSSIP_CALLBACK_UNAVAILABLE = answer(503);
 export async function handleGossipCallback(
   bridge: WebRtcBridgeManager,
   { callId, token, body }: GossipCallbackInput,
+  settings: GossipSettings = config.telephony.gossip,
 ): Promise<GossipCallbackAnswer> {
   try {
-    // One off `/events` has no token to check: its signature is all it can carry.
+    // With no token to check, its signature is all it can carry.
     if (token !== null && !await bridge.verifyWsToken(callId, token, 'webhook')) {
       log.warn({ callId }, 'GosSIP callback with an invalid call token, refusing');
       return answer(403);
     }
-    const event = gossipCallEvent(parseCallback(body), callId);
+    const callback = parseCallback(body);
+    if (callback.event === 'recording') return await handleRecording(bridge, callId, callback, settings);
+    const event = gossipCallEvent(callback, callId);
     if (event) await bridge.handleCarrierStatus(callId, event, GOSSIP_PROVIDER);
     return answer(200);
   } catch (err) {
     log.error({ err, callId }, 'GosSIP callback failed');
     return GOSSIP_CALLBACK_UNAVAILABLE;
   }
+}
+
+type RecordingCallback = Extract<GossipCallback, { event: 'recording' }>;
+
+/**
+ * A call's recording is in the edge's bucket, or never will be (GS11): its address goes on the call
+ * as every carrier's does. One whose call is gone, was erased or did not ask for it is listed for
+ * deletion instead, so a file that arrives after an erasure does not outlive it.
+ */
+async function handleRecording(
+  bridge: WebRtcBridgeManager, callId: string, { call_id: edgeCallId, recording }: RecordingCallback, settings: GossipSettings,
+): Promise<GossipCallbackAnswer> {
+  if (recording.status !== 'uploaded') {
+    trackGossipRecording('failed');
+    log.error({ callId, edgeCallId, reason: recording.failure_reason }, 'The GosSIP edge lost a call`s recording');
+    return answer(200);
+  }
+  const store = gossipRecordingStore(settings);
+  const recordingUrl = store && gossipRecordingUrl(recording, edgeCallId, store);
+  if (!recordingUrl) {
+    trackGossipRecording('not_ours');
+    log.error({ callId, edgeCallId, bucket: recording.bucket, region: recording.region },
+      'A GosSIP recording is not where GOSSIP_RECORDING_BUCKET, _REGION and _PREFIX say, so it cannot be played or deleted');
+    return answer(200);
+  }
+  const durationMs = recording.duration_ms;
+  const kept = await bridge.handleCarrierRecording(callId, GOSSIP_PROVIDER, {
+    recordingUrl, carrierCallId: edgeCallId,
+    ...(typeof durationMs === 'number' ? { durationSeconds: Math.round(durationMs / 1_000) } : {}),
+  });
+  if (kept === 'failed') return GOSSIP_CALLBACK_UNAVAILABLE;
+  // `live`: the call's own end, a moment away, writes it.
+  if (kept !== 'live' && await gossipRecordingDeletionRepository.claimOrphan(callId, recordingUrl)) {
+    trackGossipRecording('orphaned');
+    log.info({ callId, edgeCallId }, 'A GosSIP recording arrived for a call that may not keep it, to be deleted');
+  } else if (kept !== 'unchanged') {
+    trackGossipRecording(recording.truncated === true ? 'partial' : 'stored');
+  }
+  return answer(200);
 }
 
 /** A callback the handler refused or could not run: thrown inside `handleOnce`, so the event id is given back. */
@@ -168,20 +217,21 @@ export async function registerGossipWebhookRoutes(app: FastifyInstance, opts: Go
       log.warn({ callId: urlCallId }, 'GosSIP callback whose body names another call than its URL, refusing');
       return answer(403);
     }
-    // On `/events` a call is known by our reference alone, and only its end is of use: whatever came
-    // before it went to the call's own URL.
-    const callId = urlCallId ?? (isUuid(clientRef) && event.event === 'hangup' ? clientRef : null);
+    // On `/events` a call is known by our reference alone, and only its end and its recording are of
+    // use: whatever came before them went to the call's own URL.
+    const lasting = event.event === 'hangup' || event.event === 'recording';
+    const callId = urlCallId ?? (isUuid(clientRef) && lasting ? clientRef : null);
     if (callId === null) return answer(200);
 
     const input: GossipCallbackInput = {
       callId,
-      token: urlCallId === null ? null : (typeof request.query.token === 'string' ? request.query.token : ''),
+      token: urlCallId === null || event.event === 'recording' ? null : (typeof request.query.token === 'string' ? request.query.token : ''),
       body: raw.toString('utf8'),
     };
     const hint = typeof request.query.w === 'string' ? request.query.w : undefined;
     const once = await handleOnce(event.event_id, async () => {
       const forwarded = await opts.forwarder()?.({ ...input, hint }) ?? null;
-      const result = forwarded ?? await handleGossipCallback(bridge, input);
+      const result = forwarded ?? await handleGossipCallback(bridge, input, settings);
       if (result.statusCode >= 300) throw new NotHandled(result);
     }, { store: stores.events });
     // `busy`: the same event is being handled now; the edge must ask again in case that one fails.

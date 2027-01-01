@@ -266,6 +266,21 @@ const gossipSchema = z.object({
   ringTimeoutSeconds: z.preprocess(blankAsUnset, z.coerce.number().int().min(5).max(180).default(45)),
   /** `GOSSIP_RECONNECT_WINDOW_MS`: must equal the edge's own media reconnect window (GS14). */
   reconnectWindowMs: z.preprocess(blankAsUnset, z.coerce.number().int().min(1_000).max(60_000).default(10_000)),
+  /**
+   * `GOSSIP_RECORDING_BUCKET` and `GOSSIP_RECORDING_REGION`: the bucket the edge writes this
+   * consumer's recordings to (docs/gossip.md GS11). Both or neither; unset, no call on it is recorded.
+   * No dots: the address is `https://<bucket>.s3.<region>.amazonaws.com`, which a dot takes out of S3's certificate.
+   */
+  recordingBucket: z.string().optional().default('').refine((v) => v === '' || /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(v), {
+    message: 'GOSSIP_RECORDING_BUCKET must be empty or an S3 bucket name with no dots',
+  }),
+  recordingRegion: z.string().optional().default('').refine((v) => v === '' || /^[a-z]{2}(-[a-z]+)+-\d$/.test(v), {
+    message: 'GOSSIP_RECORDING_REGION must be empty or an AWS region, e.g. ap-south-1',
+  }),
+  /** `GOSSIP_RECORDING_PREFIX`: the edge's key prefix for this consumer. Unset: `<GOSSIP_CONSUMER>/`. */
+  recordingPrefix: z.string().optional().default('').refine((v) => v === '' || /^([A-Za-z0-9_-][A-Za-z0-9._-]*\/)+$/.test(v), {
+    message: 'GOSSIP_RECORDING_PREFIX must be empty or a key prefix that ends with /, e.g. agency/',
+  }),
 });
 
 /**
@@ -304,6 +319,19 @@ export const telephonySchema = z.object({
         });
       }
     }
+  }
+  // GS11: recordings are read and deleted where the edge wrote them, so the bucket and its region go together.
+  if ((g.recordingBucket !== '') !== (g.recordingRegion !== '')) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom, path: ['gossip', g.recordingBucket === '' ? 'recordingBucket' : 'recordingRegion'],
+      message: 'GOSSIP_RECORDING_BUCKET and GOSSIP_RECORDING_REGION are set together or not at all',
+    });
+  }
+  if (g.recordingBucket !== '' && g.baseUrl === '') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom, path: ['gossip', 'recordingBucket'],
+      message: 'GOSSIP_RECORDING_BUCKET needs the GosSIP account it belongs to (GOSSIP_BASE_URL and the others)',
+    });
   }
   // TW3: the service's Twilio account is both halves or neither, and both (with the webhook
   // base) when the deployment names Twilio as enabled.
@@ -574,6 +602,9 @@ export function readVoiceEnv(env: Env): Record<string, unknown> {
         webhookBaseUrl: env['GOSSIP_WEBHOOK_BASE_URL']?.trim(),
         ringTimeoutSeconds: env['GOSSIP_RING_TIMEOUT_SECONDS'],
         reconnectWindowMs: env['GOSSIP_RECONNECT_WINDOW_MS'],
+        recordingBucket: env['GOSSIP_RECORDING_BUCKET']?.trim(),
+        recordingRegion: env['GOSSIP_RECORDING_REGION']?.trim(),
+        recordingPrefix: env['GOSSIP_RECORDING_PREFIX']?.trim(),
       },
     },
     telephonyCredentials: {

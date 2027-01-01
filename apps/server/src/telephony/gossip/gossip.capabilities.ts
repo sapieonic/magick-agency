@@ -13,8 +13,8 @@ export const gossipCapabilities: CarrierDescriptor = {
   // The service's own account only (GS1): a trunk belongs to a number, not to an account.
   accounts: { service: true, tenant: false },
   inbound: false,
-  // Nothing on it is recorded (GS11), so nothing of it is ever fetched.
-  recording: false,
+  // Only where the edge has a bucket for us and we know which (GS11).
+  recordsCalls: (telephony) => (telephony.gossip?.recordingBucket ?? '') !== '',
   recordingsArePublic: false,
   // The caller ID decides the trunk, so it must be a number of ours (GS5).
   callerIdsFromInventoryOnly: true,

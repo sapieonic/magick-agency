@@ -40,8 +40,8 @@ describe('carrier-module registry', () => {
     }
   });
 
-  it('only Twilio has its missing recordings fetched (TW31): VoiceLink and Plivo deliver theirs by callback alone', () => {
-    expect(carrierModuleNames().filter((n) => findCarrierModule(n)!.recoversMissingRecordings === true)).toEqual(['twilio']);
+  it('Twilio and GosSIP have their missing recordings fetched (TW31, GS11): VoiceLink and Plivo deliver theirs by callback alone', () => {
+    expect(carrierModuleNames().filter((n) => findCarrierModule(n)!.recoversMissingRecordings === true)).toEqual(['twilio', 'gossip']);
   });
 
   it('carrierCancelsRinging reads the module and fails closed', () => {

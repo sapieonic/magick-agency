@@ -47,12 +47,12 @@ export interface CarrierDescriptor {
    */
   readonly ringFirstBatchMax?: number;
   /**
-   * False: no call on it is ever recorded, whatever the campaign or the soft phone asks
-   * (docs/gossip.md GS11), so its calls have no playback, transcript or AI summary. Absent: a
-   * call is recorded when it is asked for, as on every other carrier. Read through
-   * {@link carrierRecordsCalls}.
+   * Whether its calls can be recorded on this deployment (docs/gossip.md GS11), read from env
+   * only. False: none is, whatever the campaign or the soft phone asks, so its calls have no
+   * playback, transcript or AI summary. Absent: a call is recorded when it is asked for, as on
+   * every other carrier. Read through `carrierRecordsCalls` (`carrier-recording.ts`).
    */
-  readonly recording?: false;
+  recordsCalls?(telephony: TelephonyConfig): boolean;
   /**
    * True: a call on its service account may only present a number of our inventory
    * (`phone_numbers`), whatever `AGENCY_SERVICE_CALLER_ID_INVENTORY_CHECK` says (docs/gossip.md
@@ -181,15 +181,6 @@ export function carrierSupportsPredictive(provider: string | null | undefined): 
 /** The most dials one ring-first tick places on this carrier ({@link CarrierDescriptor.ringFirstBatchMax}). */
 export function carrierRingFirstBatchMax(provider: string | null | undefined): number {
   return findCarrier(provider)?.ringFirstBatchMax ?? Infinity;
-}
-
-/**
- * Whether a call on this carrier may be recorded at all (GS11). Only a carrier that declares it
- * records nothing says no: a name no carrier answers to is not one of those, and is refused
- * where it would be dialled.
- */
-export function carrierRecordsCalls(provider: string | null | undefined): boolean {
-  return findCarrier(provider)?.recording !== false;
 }
 
 /** Whether pacing leaves out a caller ID this carrier's adapter holds (`caller-id-hold.ts`). */

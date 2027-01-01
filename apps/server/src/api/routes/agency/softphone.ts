@@ -74,7 +74,7 @@ import {
 } from './softphone-answer.js';
 import { dispositionsWithKnownIcons, phoneDisplayOf } from '../../../agency/station-tiles.js';
 import { campaignRecordsCalls } from '../../../agency/campaign-recording.js';
-import { carrierRecordsCalls } from '../../../telephony/carrier-catalog.js';
+import { carrierRecordsCalls } from '../../../telephony/carrier-recording.js';
 
 const log = createChildLogger({ component: 'agency-softphone-routes' });
 

@@ -29,6 +29,7 @@ import { setGossipClientForTests } from '../../../src/telephony/gossip/gossip-ed
 const gossip = {
   baseUrl: 'http://edge.test', consumer: 'agency-test', token: 'edge-token-0123456789', callbackSecrets: ['s'.repeat(32)],
   webhookBaseUrl: 'https://srv.example.com/api/v1/webhooks/gossip', ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+  recordingBucket: '', recordingRegion: '', recordingPrefix: '',
 };
 const ctx = (over: Partial<typeof gossip>, redis: unknown) =>
   ({ config: { telephony: { gossip: { ...gossip, ...over } }, telephonyCredentials: { keyring: '', activeKeyId: '' } }, redis }) as never;

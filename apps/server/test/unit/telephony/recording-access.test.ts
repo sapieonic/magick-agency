@@ -257,7 +257,7 @@ describe('recording access: the table', () => {
     expect(recordingAccessProviders().sort()).toEqual(['gossip', 'plivo', 'twilio', 'voicelink']);
   });
 
-  it('refuses every GosSIP recording: nothing on it is recorded (docs/gossip.md GS11)', async () => {
+  it('refuses every GosSIP recording while it has no bucket: nothing on it is recorded (docs/gossip.md GS11)', async () => {
     const resolve = createRecordingAccessResolver({ voicelinkHosts: VL_HOSTS, credentials: () => source(cred()) });
     expect((await refusal(resolve({ provider: 'gossip', telephony_credential_id: null, tenant_id: TENANT }))).reason)
       .toBe('not_recorded');

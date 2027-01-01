@@ -14,7 +14,7 @@
 import type * as Catalog from '../../src/telephony/carrier-catalog.js';
 
 type CatalogModule = typeof Catalog;
-export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'machineDetection' | 'serviceAccountReady' | 'ringFirstBatchMax' | 'recording' | 'campaignsNeedReadyServiceAccount' | 'callerIdsFromInventoryOnly' | 'numbersNeedTrunk'>>;
+export type CarrierOverride = Partial<Pick<Catalog.CarrierDescriptor, 'accounts' | 'inbound' | 'cancelsRinging' | 'machineDetection' | 'serviceAccountReady' | 'ringFirstBatchMax' | 'recordsCalls' | 'campaignsNeedReadyServiceAccount' | 'callerIdsFromInventoryOnly' | 'numbersNeedTrunk'>>;
 
 /** Service account only. */
 export const SERVICE_ONLY: CarrierOverride = { accounts: { service: true, tenant: false } };
@@ -57,7 +57,6 @@ export function catalogDouble(actual: CatalogModule, overrides: Record<string, C
     carrierDetectsMachines: (p) => findCarrier(p)?.machineDetection === true,
     carrierSupportsPredictive: (p) => carrierCancelsRinging(p),
     carrierRingFirstBatchMax: (p) => findCarrier(p)?.ringFirstBatchMax ?? Infinity,
-    carrierRecordsCalls: (p) => findCarrier(p)?.recording !== false,
     carrierCallerIdsFromInventoryOnly: (p) => findCarrier(p)?.callerIdsFromInventoryOnly === true,
     carrierNumbersNeedTrunk: (p) => findCarrier(p)?.numbersNeedTrunk === true,
   };

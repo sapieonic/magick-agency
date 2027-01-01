@@ -25,6 +25,7 @@ let requestSync: ReturnType<typeof vi.fn>;
 const settings = {
   baseUrl: 'http://edge.test:8080', consumer: 'agency-test', token: 't'.repeat(32), callbackSecrets: ['s'.repeat(32)],
   webhookBaseUrl: BASE, ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+  recordingBucket: '', recordingRegion: '', recordingPrefix: '',
 };
 const adapter = (over: Partial<ConstructorParameters<typeof GossipAdapter>[0]> = {}) =>
   new GossipAdapter({ settings, findTrunk: async () => ({ trunkId: TRUNK, callerIdDigits: '918035550100' }), ...over });
@@ -66,6 +67,39 @@ describe('GossipAdapter: what a dial sends', () => {
       callback_urls: { default: `${BASE}/webrtc-status/${CALL}?token=t` },
       ring_timeout_s: 45, max_duration_s: 3600,
     });
+  });
+
+  it('asks for a recording only when the call wants one and the edge has a bucket for us (GS11)', async () => {
+    const withBucket = { ...settings, recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1' };
+    const sent = async (bucket: boolean, enableRecording: boolean | undefined, n: number) => {
+      await adapter(bucket ? { settings: withBucket } : {}).initiateCall(dial({ callId: CALL.replace(/1$/, String(n)), enableRecording }));
+      return (dials().at(-1)!.body as { record?: boolean }).record;
+    };
+    expect([await sent(true, true, 2), await sent(true, false, 3), await sent(true, undefined, 4), await sent(false, true, 5)])
+      .toEqual([true, undefined, undefined, undefined]);
+  });
+
+  it('a recording the edge refuses for want of a bucket is a fault of our set-up, by its own cause', async () => {
+    edge.fail(answer(400, 'invalid_request', { field: 'record', problem: 'no_recording_bucket' }));
+    const err = await failure(adapter({ settings: { ...settings, recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1' } }).initiateCall(dial({ enableRecording: true })));
+    expect(err).toMatchObject({ reason: 'configuration', message: expect.stringContaining('no recording bucket') });
+  });
+
+  it('finds the recording whose callback never came, once it is uploaded (GS11)', async () => {
+    const id = 'call_01JZ8Q4W7N2M5K9T3V6X0Y1ABC';
+    const on = { ...settings, recordingBucket: 'edge-recordings', recordingRegion: 'ap-south-1' };
+    const key = `agency-test/2027/01/01/${id}.wav`;
+    const get = vi.spyOn(client.calls, 'get');
+    const ask = (recording: unknown, over = on) => {
+      get.mockResolvedValueOnce({ id, state: 'ended', recording } as never);
+      return adapter({ settings: over }).getRecordingUrl(id);
+    };
+    const uploaded = { status: 'uploaded', bucket: 'edge-recordings', key };
+    expect(await ask(uploaded)).toBe(`https://edge-recordings.s3.ap-south-1.amazonaws.com/${key}`);
+    for (const none of [null, { ...uploaded, status: 'uploading' }, { ...uploaded, status: 'failed' }, { ...uploaded, bucket: 'another' }]) {
+      expect(await ask(none), JSON.stringify(none)).toBeNull();
+    }
+    expect(await ask(uploaded, settings as typeof on)).toBeNull();
   });
 
   it.each([[5, 10], [999_999, 14_400], [Number.NaN, 10], [90.7, 90]])('a max duration of %s is sent as %s', async (given, sent) => {

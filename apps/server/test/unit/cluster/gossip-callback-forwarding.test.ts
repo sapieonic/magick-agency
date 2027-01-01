@@ -20,6 +20,7 @@ const SETTINGS = {
   baseUrl: 'http://edge.test:8080', consumer: 'agency-test', token: 'control-token-0123456789-0123456789',
   callbackSecrets: ['callback-secret-0123456789-0123456789'], webhookBaseUrl: 'https://agency.example.com/api/v1/webhooks/gossip',
   ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+  recordingBucket: '', recordingRegion: '', recordingPrefix: '',
 };
 const CALL_ID = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
 

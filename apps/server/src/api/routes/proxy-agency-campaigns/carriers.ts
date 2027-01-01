@@ -30,8 +30,9 @@ import { telephonyCredentialRepository } from '@magick-agency/db/repositories/te
 import { tenantPhoneAssignmentRepository } from '@magick-agency/db/repositories/tenant-phone-assignment.repository';
 import { telephonyProviderRepository } from '../../../db/repositories/telephony-provider.repository.js';
 import {
-  carrierCallerIdsFromInventoryOnly, carrierDetectsMachines, carrierHasServiceAccount, carrierRecordsCalls, carrierSupportsPredictive, carrierTakesTenantAccounts,
+  carrierCallerIdsFromInventoryOnly, carrierDetectsMachines, carrierHasServiceAccount, carrierSupportsPredictive, carrierTakesTenantAccounts,
 } from '../../../telephony/carrier-catalog.js';
+import { carrierRecordsCalls } from '../../../telephony/carrier-recording.js';
 import { carrierDialReady, serviceAccountDialReady } from '../../../telephony/carrier-dial-readiness.js';
 import { config } from '../../../config/index.js';
 import type { AgencyCarrier, AgencyCarriersResponse } from '@magick-agency/contracts/api/agency/agency-campaign';

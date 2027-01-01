@@ -33,6 +33,7 @@ import { SharedCallerIdHolds, setCallerIdHolds } from '../telephony/caller-id-ho
 import { gossipTrunkRepository } from '@magick-agency/db/repositories/gossip-trunk.repository';
 import { buildSealerFromConfig } from '../telephony/credentials/configured-sealer.js';
 import { gossipClient, gossipConfigured, sendsTokenInTheClear } from '../telephony/gossip/gossip-edge.js';
+import { startGossipRecordingSweep } from '../telephony/gossip/gossip-recording-sweep.js';
 import { startGossipTrunkSync } from '../telephony/gossip/gossip-trunk-sync.js';
 
 /**
@@ -294,12 +295,15 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     fallbackOf: inboundFallbackOf(config.telephony),
   });
   const stopRecordingRecovery = startRecordingRecovery(bridge);
+  // Whether or not recording is on now: a call recorded earlier still takes its file with it (GS11).
+  const stopRecordingSweep = gossipConfigured(config.telephony) ? startGossipRecordingSweep(config.s3) : async () => {};
 
   return async () => {
     if (ttsCacheSweepTimer) clearInterval(ttsCacheSweepTimer);
     // A recovery pass still running ends after the call it is on; awaited below, beside the
     // bridge's own shutdown rather than ahead of it, and before the pool closes.
     const recoveryStopped = stopRecordingRecovery();
+    const recordingSweepStopped = stopRecordingSweep();
     const gossipSyncStopped = stopGossipSync();
     stopCredentialHousekeeping();
     stopInboundMonitor();
@@ -310,5 +314,6 @@ export async function startVoice(ctx: AppContext): Promise<() => Promise<void>> 
     await shutdownAnalytics().catch((err) => logger.error({ err }, 'analytics flush failed'));
     await recoveryStopped;
     await gossipSyncStopped;
+    await recordingSweepStopped;
   };
 }

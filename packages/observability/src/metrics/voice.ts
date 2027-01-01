@@ -388,7 +388,7 @@ export function trackCarrierDialRefusal(provider: string, kind: CarrierDialRefus
 // whether the edge said it in the dial's answer or in the call's `hangup`. `cause` is a closed, code-owned set; no
 // tenant, trunk or call ids. No series exists while the carrier is not configured.
 const gossipDialRefusalsTotal = counter<'cause'>(meter, 'gossip_dial_refusals_total', {
-  description: 'GosSIP dials that reached nobody through a fault on our side or at the trunk, by cause (edge_login, trunk_login, edge_unreachable, edge_error, trunk_down, trunk_missing, trunk_unreachable, trunk_refused, trunk_unreadable, no_trunk, policy, busy, bad_number, not_configured, outcome_unknown)',
+  description: 'GosSIP dials that reached nobody through a fault on our side or at the trunk, by cause (edge_login, trunk_login, edge_unreachable, edge_error, trunk_down, trunk_missing, trunk_unreachable, trunk_refused, trunk_unreadable, no_trunk, policy, no_recording_bucket, busy, bad_number, not_configured, outcome_unknown)',
 });
 
 /** The `cause` label of `gossip_dial_refusals_total`. */
@@ -403,6 +403,8 @@ export type GossipDialRefusalCause =
   | 'trunk_unreadable' | 'no_trunk'
   /** The trunk's or the edge's rules refuse the number, the caller ID or our URL. */
   | 'policy'
+  /** We asked for a recording and the edge has no bucket for us (GS11). */
+  | 'no_recording_bucket'
   /** Full: channels, calls per second, or the edge stopping. Back-pressure. */
   | 'busy'
   | 'bad_number' | 'not_configured' | 'outcome_unknown';
@@ -410,6 +412,29 @@ export type GossipDialRefusalCause =
 /** Record one GosSIP dial that placed no call. Guarded: it runs on the dial path. */
 export function trackGossipDialRefusal(cause: GossipDialRefusalCause): void {
   safeEmit('gossip-dial-refusal', () => gossipDialRefusalsTotal.inc({ cause }));
+}
+
+// ── GosSIP recordings (docs/gossip.md GS11) ───────────────────────────────────
+const gossipRecordingsTotal = counter<'result'>(meter, 'gossip_recordings_total', {
+  description: 'Recordings of GosSIP calls, by result: stored, partial (stored, but the edge lost the end of it), failed (the edge could not upload it), not_ours (a file outside our part of the bucket, not read), orphaned (its call is gone, to be deleted), deleted',
+});
+
+export type GossipRecordingResult = 'stored' | 'partial' | 'failed' | 'not_ours' | 'orphaned' | 'deleted';
+
+export function trackGossipRecording(result: GossipRecordingResult): void {
+  safeEmit('gossip-recording', () => gossipRecordingsTotal.inc({ result }));
+}
+
+let _gossipRecordingDeletionWait: number | null = null;
+observableGauge(meter, 'gossip_recording_deletion_oldest_seconds', {
+  description: 'How long the longest-waiting recording of a deleted call has waited to be deleted from the SIP edge`s bucket; 0 when none waits. No series until the first pass.',
+}, (observe) => {
+  if (_gossipRecordingDeletionWait !== null) observe(_gossipRecordingDeletionWait);
+});
+
+/** Set after each pass of the sweep. */
+export function setGossipRecordingDeletionWait(seconds: number): void {
+  _gossipRecordingDeletionWait = seconds;
 }
 
 // ── GosSIP requests whose signature does not check (docs/gossip.md GS13) ──────

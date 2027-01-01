@@ -87,6 +87,9 @@ export const gossipCarrier: CarrierModule = {
   namedMeansPlaced: true,
   tellsUnheardAnswers: true,
   asksBeforeSurplusCancel: true,
+  // The edge gives a callback up after some minutes, and our server may be away for longer: ask it
+  // for the recording then (GS11).
+  recoversMissingRecordings: true,
   lifecycle: gossipLifecycle,
 
   mediaUpgrade: {

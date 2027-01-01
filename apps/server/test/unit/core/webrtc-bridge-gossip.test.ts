@@ -19,6 +19,7 @@ vi.mock('../../../src/config/index.js', () => ({
         baseUrl: 'http://edge.test:8080', consumer: 'agency-test', token: 'control-token-0123456789-0123456789',
         callbackSecrets: ['callback-secret-0123456789-0123456789'], webhookBaseUrl: 'https://server.test/api/v1/webhooks/gossip',
         ringTimeoutSeconds: 45, reconnectWindowMs: 10_000,
+        recordingBucket: '', recordingRegion: '', recordingPrefix: '',
       },
     },
     telephonyCredentials: { keyring: '', activeKeyId: '' },

@@ -154,6 +154,8 @@ export interface FetchAllowedOptions {
    * asked (they never carry the credential).
    */
   urlAllowed?: (url: URL) => boolean;
+  /** The signed address the first request goes to, asked for once the stored one has passed (`RecordingAccess.signUrl`). */
+  signUrl?: (url: string) => Promise<string>;
 }
 
 /**
@@ -208,7 +210,7 @@ export async function fetchWithAllowedRedirects(
     const hopInit: RequestInit = hop === 0
       ? { ...init, redirect: 'manual' }
       : { ...init, headers: redirectSafeHeaders(init.headers), redirect: 'manual' };
-    const res = await fetch(current, hopInit);
+    const res = await fetch(hop === 0 && opts.signUrl ? await opts.signUrl(current) : current, hopInit);
     if (!REDIRECT_STATUSES.has(res.status)) return res;
     const location = res.headers.get('location');
     if (!location) return res;
@@ -408,6 +410,7 @@ export async function proxyCallRecording(
           exactHosts: access.exactHosts,
           ...(access.redirectHosts ? { redirectHosts: access.redirectHosts } : {}),
           ...(access.urlAllowed ? { urlAllowed: access.urlAllowed } : {}),
+          ...(access.signUrl ? { signUrl: access.signUrl } : {}),
         },
       );
     } finally {
