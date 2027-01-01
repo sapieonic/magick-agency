@@ -884,7 +884,7 @@ export class WebRtcBridgeManager {
     // the voice engine knows nothing of why it's false.
     const allowRecording =
       (await accountSettingsRepository.getAllowRecording(params.tenantId, params.accountId)) ?? false;
-    // The last word on a carrier that records nothing (docs/gossip.md GS11): the campaign and the
+    // The last word on a carrier that records nothing here (docs/gossip.md GS11): the campaign and the
     // soft phone have already asked for none, and no other caller can ask for one either.
     const recordEnabled = params.record === true && allowRecording && carrierRecordsCalls(provider);
     // Concurrency key — unique per call, used purely as the Redis lock id (the

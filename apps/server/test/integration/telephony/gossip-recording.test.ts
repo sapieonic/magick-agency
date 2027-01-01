@@ -45,7 +45,7 @@ import { fetchRecordingBytes } from '../../../src/transcription/recording-fetche
 import { signRecordingUrl } from '../../../src/utils/recording-url.js';
 import {
   ACCOUNT, NUMBER, TENANT, TRUNK, attemptOf, callRow, closeGossipDb, dialled, gossipCampaign, initGossipDb, joinAgent, mediaOf,
-  startGossipRig, waitFor, type GossipRig, type Station,
+  startGossipRig, startServer, waitFor, type GossipRig, type Station,
 } from './gossip-rig.js';
 import { startS3Double, type S3Double } from './s3-double.js';
 
@@ -191,6 +191,20 @@ describe('a recording goes with its call', () => {
     expect(await sweepGossipRecordings(undefined)).toBe(1);
     expect(await waiting()).toEqual([]);
     expect(inBucket(call)).toBe(false);
+  }, 60_000);
+
+  it('one left waiting by a server that stopped is deleted when the next one starts', async () => {
+    const address = addressOf({ edgeCallId: 'call_01JZ8Q4W7N2M5K9T3V6X0Y1ABC' });
+    await rig.stop();
+    s3.files.set(new URL(address).pathname.replace(/^/, '/edge-recordings'), WAV);
+    await getTestPool().query('INSERT INTO gossip_recording_deletions (recording_url) VALUES ($1)', [address]);
+    const next = await startServer();
+    try {
+      await waitFor('the file deleted', async () => s3.files.size === 0 && (await waiting()).length === 0, 10_000);
+    } finally {
+      await next.stop();
+      rig = await startGossipRig();
+    }
   }, 60_000);
 
   it('a customer erased while their recording was still at the edge: it is deleted when it arrives', async () => {
