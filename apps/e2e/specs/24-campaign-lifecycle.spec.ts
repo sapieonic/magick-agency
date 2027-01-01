@@ -64,10 +64,13 @@ test('Settings: a change is saved, the history says who made it, and bad setting
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect.poll(async () => (await read(supervisorApi, id)).name).toBe('After');
   await expect(page.getByRole('heading', { level: 1, name: 'After' })).toBeVisible();
-  await page.goto(scoped(world, `/agency/campaigns/${id}/activity`));
   // Its own entry, with both names: the supervisor made the campaign too, which is another one.
   const entry = page.locator('[data-testid^="activity-row-"]').filter({ hasText: 'Before' }).filter({ hasText: 'After' });
-  await expect(entry).toHaveCount(1);
+  // The history is written in batches, a few seconds behind the save, and the page reads it once.
+  await expect(async () => {
+    await page.goto(scoped(world, `/agency/campaigns/${id}/activity`));
+    await expect(entry).toHaveCount(1, { timeout: 2_000 });
+  }).toPass({ timeout: 20_000 });
   await expect(entry).toContainText(world.supervisor.name);
 
   const refused: Array<[string, Record<string, unknown>]> = [
