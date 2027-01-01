@@ -10,16 +10,16 @@ export interface CarrierAllocationGap {
 
 /**
  * The accounts whose per-carrier concurrency breakdown has no allocation (or zero) for a
- * carrier on which the tenant has an active carrier account (decision PL14). Such an
+ * carrier on which the tenant has an active carrier account or a number (decision PL14). Such an
  * account's campaigns on that carrier would run and place no calls: the server refuses
  * to start them, and this is the warning that tells a super-admin to add the allocation.
  * An account on a legacy total shares it across every carrier, so it never has a gap.
  */
 export function carrierAllocationGaps(
   accounts: readonly TenantAccountWithConcurrency[],
-  activeCredentialProviders: readonly string[],
+  tenantProviders: readonly string[],
 ): CarrierAllocationGap[] {
-  const carriers = [...new Set(activeCredentialProviders.map((p) => p.toLowerCase()))].sort();
+  const carriers = [...new Set(tenantProviders.map((p) => p.toLowerCase()))].sort();
   const gaps: CarrierAllocationGap[] = [];
   for (const account of accounts) {
     const allocation = account.concurrency;

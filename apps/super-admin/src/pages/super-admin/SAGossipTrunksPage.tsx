@@ -183,7 +183,7 @@ export default function SAGossipTrunksPage() {
           onClose={() => setForm(null)}
           onSaved={() => {
             setForm(null);
-            setNotice('Saved. If the server or port is new, ask for the firewalls to be changed too.');
+            setNotice('Saved. Refresh in a minute to see whether the trunk answers. If the server or port is new, ask for the firewalls to be changed too.');
             void load();
           }}
         />
@@ -193,7 +193,7 @@ export default function SAGossipTrunksPage() {
         title={confirm?.kind === 'delete' ? 'Delete trunk?' : 'Turn trunk off?'}
         message={confirm?.kind === 'delete'
           ? `“${confirm.trunk.label}” and its saved password are deleted. This cannot be undone.`
-          : `No new calls can go out from the numbers on “${confirm?.trunk.label ?? ''}” until it is turned on again. Calls already in progress go on.`}
+          : `No new calls can go out from the numbers on “${confirm?.trunk.label ?? ''}” until it is turned on again. Calls already in progress go on. Running campaigns with no other number pause after a few tries, and their supervisors must resume them after you turn it on.`}
         confirmLabel={confirm?.kind === 'delete' ? 'Delete' : 'Turn off'}
         danger
         disabled={busy}

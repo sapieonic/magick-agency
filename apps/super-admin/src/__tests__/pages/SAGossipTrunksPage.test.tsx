@@ -18,7 +18,7 @@ import SAGossipTrunksPage from '../../pages/super-admin/SAGossipTrunksPage';
 import { edgeProblemText, trunkStatusText } from '../../utils/trunkStatus';
 
 const EDGE: GossipEdgeStatus = { reachable: true, draining: false, contested: false, sync: 'synced', problem: null, last_synced_at: '2026-12-01T09:30:00Z' };
-const UP: GossipTrunk['status'] = { sync: 'synced', code: null, field: null, state: 'up', registration: null, active_calls: 3 };
+const UP: GossipTrunk['status'] = { sync: 'synced', code: null, field: null, state: 'up', registration: 'registered', active_calls: 3 };
 
 function makeTrunk(over: Partial<GossipTrunk> = {}): GossipTrunk {
   return {
@@ -216,7 +216,12 @@ describe('the status in words', () => {
     expect(of({ sync: 'password_unreadable' })).toBe('Password cannot be read');
     expect(of({ registration: 'failed', state: 'down' })).toBe('Login failed');
     expect(of({ state: 'down' })).toBe('Not answering');
-    expect(of({ state: 'unknown' })).toBe('Sent, not checked yet');
+    expect(of({ state: 'unknown', registration: null })).toBe('Sent, not checked yet');
+  });
+  it('a trunk that answers with a login nobody has tried is not called working', () => {
+    for (const registration of [null, 'disabled'] as const) expect(of({ registration })).toBe('Answering, login not tested');
+    const { settings } = makeTrunk();
+    expect(trunkStatusText({ enabled: true, settings: { ...settings, auth: { mode: 'ip' } }, status: { ...UP, registration: null } }).label).toBe('Working');
   });
   it('an edit the edge did not take leaves the old settings in use, and says so', () => {
     const hint = (status: Partial<GossipTrunk['status']>) => trunkStatusText({ ...makeTrunk(), status: { ...UP, ...status } }).hint;

@@ -49,6 +49,10 @@ export function trunkStatusText({ enabled, tenant_deleted, settings, status }: P
   if (status.registration === 'failed') return { label: 'Login failed', tone: 'bad', hint: 'The trunk did not accept our registration. Check the username and password.' };
   if (status.state === 'down') return { label: 'Not answering', tone: 'bad', hint: NOT_ANSWERING };
   if (status.registration === 'registering') return { label: 'Logging in', tone: 'waiting', hint: null };
+  // The trunk answers a check without asking who we are: only a registration, or a call, tries the login.
+  if (status.state === 'up' && settings.auth.mode === 'digest' && status.registration !== 'registered') {
+    return { label: 'Answering, login not tested', tone: 'waiting', hint: 'The username and password are checked only when a call is made. Make a test call before you give its numbers to a tenant.' };
+  }
   if (status.state === 'up' || status.registration === 'registered') return { label: 'Working', tone: 'good', hint: null };
   if (!settings.options.enabled) {
     return { label: 'Sent, checks are off', tone: 'off', hint: 'Nobody checks whether this trunk answers. The check is under Advanced settings.' };

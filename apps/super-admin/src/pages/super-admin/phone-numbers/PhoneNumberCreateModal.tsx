@@ -214,7 +214,7 @@ export function PhoneNumberCreateModal({ open, providers, credentials, trunks, t
             <label htmlFor="create-phone-trunk">Trunk</label>
             <select id="create-phone-trunk" value={form.trunk} onChange={e => setForm(f => ({ ...f, trunk: e.target.value }))} required>
               <option value="">Select a trunk…</option>
-              {(trunks ?? []).map(t => <option key={t.id} value={t.id}>{trunkChoiceName(t)}</option>)}
+              {(trunks ?? []).filter(t => !t.tenant_deleted).map(t => <option key={t.id} value={t.id}>{trunkChoiceName(t)}</option>)}
             </select>
             <p className={styles.fieldHint} data-testid="trunk-hint">
               {trunks === null

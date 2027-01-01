@@ -78,6 +78,8 @@ function settingsOf(f: FormState): GossipTrunkSettings {
   };
 }
 
+const AS_TOLD = 'Leave this as it is unless the provider tells you.';
+
 /** Every problem the server named, one a line; else its message. */
 function problemsOf(err: unknown): string[] {
   const body = (err as { details?: unknown } | null)?.details as Partial<GossipTrunkError> | undefined;
@@ -144,10 +146,11 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
       {help && <p className={styles.help}>{help}</p>}
     </div>
   );
-  const number = (key: 'port' | 'expires_s' | 'max_channels' | 'cps' | 'interval_s', label: string, min: number, max: number, step: number | 'any' = 1) => (
+  const number = (key: 'port' | 'expires_s' | 'max_channels' | 'cps' | 'interval_s', label: string, min: number, max: number, step: number | 'any' = 1, help?: string) => (
     <div className={styles.field}>
       <label htmlFor={`trunk-${key}`}>{label}</label>
       <input id={`trunk-${key}`} type="number" min={min} max={max} step={step} value={form[key]} onChange={(e) => set(key, e.target.value)} required />
+      {help && <p className={styles.help}>{help}</p>}
     </div>
   );
 
@@ -214,11 +217,12 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
               <input type="checkbox" checked={form.register} onChange={(e) => set('register', e.target.checked)} />
               Register with the trunk
             </label>
+            <p className={styles.help}>Tick this if the provider asks you to register. We then also see a wrong password here, before any call.</p>
           </>
         )}
         <div className={styles.pair}>
-          {number('max_channels', 'Calls at once', 1, 10_000)}
-          {number('cps', 'New calls a second', 0.01, 1000, 'any')}
+          {number('max_channels', 'Calls at once', 1, 10_000, 1, 'As many as the provider sold you. For predictive campaigns you need the agents times the most calls per agent.')}
+          {number('cps', 'New calls a second', 0.01, 1000, 'any', 'As the provider allows. At 1, twenty free agents take 20 seconds to get a call each.')}
         </div>
         {text('prefixes', 'Numbers it may call', { placeholder: '+91' }, 'Leading digits with +, separated by commas. Empty allows every number.')}
         <label className={styles.checkbox}>
@@ -243,6 +247,7 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
                 <option value="national_0">09812345678</option>
                 <option value="national">9812345678</option>
               </select>
+              <p className={styles.help}>Ask the provider which one they want. With the wrong one, every number looks as if it does not exist.</p>
             </div>
             {text('country_code', 'Country code', { required: true, inputMode: 'numeric' })}
             <div className={styles.field}>
@@ -252,10 +257,11 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
                 <option value="p_asserted_identity">P-Asserted-Identity</option>
                 <option value="p_preferred_identity">P-Preferred-Identity</option>
               </select>
+              <p className={styles.help}>{AS_TOLD}</p>
             </div>
-            {digest && text('realm', 'Realm (optional)')}
+            {digest && text('realm', 'Realm (optional)', {}, AS_TOLD)}
             {digest && form.register && number('expires_s', 'Register again after (seconds)', 60, 86_400)}
-            {digest && form.register && text('contact_user', 'Contact user (optional)')}
+            {digest && form.register && text('contact_user', 'Contact user (optional)', {}, AS_TOLD)}
             <label className={styles.checkbox}>
               <input type="checkbox" checked={form.probe} onChange={(e) => set('probe', e.target.checked)} />
               Check regularly that the trunk answers
@@ -266,7 +272,7 @@ export function TrunkFormModal({ trunk, tenants, tenantsLoading, storeAvailable,
 
         {problems.length > 0 && (
           <div ref={problemsRef} tabIndex={-1} className={styles.error} role="alert">
-            {problems.map((p) => <ErrorText key={p} message={p} />)}
+            {problems.map((p) => <p key={p}><ErrorText message={p} /></p>)}
           </div>
         )}
       </form>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Gauge, PhoneOff, Save, SlidersHorizontal } from 'lucide-react';
 import {
   updateAccountConcurrency, getAccountConcurrency, listTelephonyProviders, updateProviderConcurrency,
+  getTenantPhoneNumbers,
   listTelephonyCredentials,
 } from '../../../api/super-admin';
 import type {
@@ -68,7 +69,11 @@ export function TenantServiceTab({ tenantId, accounts, accountsLoading, onReload
   const credentialProviders = credentials.error
     ? []
     : credentials.data.filter((c) => c.status === 'active').map((c) => c.provider);
-  const allocationGaps = carrierAllocationGaps(accounts, credentialProviders);
+  // And those it has a number on: a carrier on the service's own account has no credential of the tenant's.
+  const fetchNumbers = useCallback(() => getTenantPhoneNumbers(tenantId), [tenantId]);
+  const numbers = useAsyncResource(fetchNumbers, { initialData: [] });
+  const numberProviders = numbers.error ? [] : numbers.data.map((n) => n.provider_name);
+  const allocationGaps = carrierAllocationGaps(accounts, [...credentialProviders, ...numberProviders]);
 
   // Re-seed the legacy-total inputs on every (re)load of the accounts, during
   // render rather than in an effect, so no edit can land between the new
@@ -253,7 +258,7 @@ export function TenantServiceTab({ tenantId, accounts, accountsLoading, onReload
         {allocationGaps.length > 0 && (
           <div className={styles.error} role="alert" data-testid="carrier-allocation-gaps">
             <p>
-              These accounts have no capacity on a carrier this tenant has an active carrier account on.
+              These accounts have no capacity on a carrier this tenant has an active carrier account or a number on.
               Their campaigns on that carrier cannot start, and the tenant is told to contact support.
               Add an allocation for the carrier, or move the account to a legacy total.
             </p>

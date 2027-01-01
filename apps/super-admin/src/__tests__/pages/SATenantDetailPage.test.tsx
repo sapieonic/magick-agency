@@ -544,6 +544,17 @@ describe('the Service tab warns of a carrier with no allocation (PL14)', () => {
     expect(items).toEqual([`Sales: no allocation for ${operatorCarrierName('plivo')}`]);
   });
 
+  it('names a carrier the tenant has only a number on: the service`s own account', async () => {
+    mocks.getAccounts.mockResolvedValue([breakdown('a-1', 'Sales', [{ provider: 'voicelink', max_concurrent_calls: 10 }])]);
+    mocks.listCredentials.mockResolvedValue([]);
+    mocks.getPhones.mockResolvedValue([{ id: 'as-1', phone_number: '+918035550100', phone_number_id: 'pn-1', provider_name: 'gossip', provider_display_name: 'GosSIP', label: null, is_default: false, max_concurrent_calls: 1, capabilities: [], region: null }]);
+    renderPage();
+    await waitFor(() => screen.getByRole('heading', { name: 'Acme' }));
+    fireEvent.click(screen.getByRole('tab', { name: /service/i }));
+    const items = within(await screen.findByTestId('carrier-allocation-gaps')).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual([`Sales: no allocation for ${operatorCarrierName('gossip')}`]);
+  });
+
   it('says nothing when the tenant has no active carrier account', async () => {
     mocks.getAccounts.mockResolvedValue([breakdown('a-1', 'Sales', [{ provider: 'voicelink', max_concurrent_calls: 10 }])]);
     mocks.listCredentials.mockResolvedValue([{ id: 'cred-2', provider: 'plivo', status: 'disabled' }]);
