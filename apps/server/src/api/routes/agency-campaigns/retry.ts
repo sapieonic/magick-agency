@@ -29,8 +29,8 @@ import { formatAgencyCampaignResponse } from '../../responses/agency-campaign.re
 import { replyValidationFailed } from '../helpers/parse-or-400.js';
 import { abandonAnnouncementRejected, analysisProfileRejected, callerIdsIssue, campaignOf, carrierFieldsChanged, carrierRejected, configRejected, contextColumnsRejected, orNameTaken, ownedCampaign, predictiveConditionsRejected, replyCarrierRefusal } from './guards.js';
 import { predictiveViewAfter } from '../../../agency/predictive/conditions.js';
-import { nameKey } from '../../../utils/name-key.js';
-import { clipName, defaultRetryName } from '../../../agency/campaign-name.js';
+import { nameKey, withoutInvisibleCharacters } from '../../../utils/name-key.js';
+import { campaignNameIssue, clipName, defaultRetryName } from '../../../agency/campaign-name.js';
 import { serviceCallerIdsJudged, servicePinnedRefusalLocked } from '../../../agency/campaign-carrier.js';
 import { serviceCallerIdsRefused } from '../../../agency/service-caller-ids.js';
 import { ACTOR_NAME_MAX, ACTOR_USER_ID_MAX } from './lifecycle.js';
@@ -377,7 +377,14 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
     // divergence, in the direction of the same rule `readTransitionActor` applies
     // to `actor_name`: a display string is read, so losing its tail is cosmetic.
     const defaultName = defaultRetryName(parent.name, generation);
-    const name = requestedName ? clipName(requestedName) : defaultName;
+    // CN5: a default is numbered until it is free; a name the caller chose is refused when taken.
+    // The default sent as a name is the default: a console loaded before CN5 sends what it prefilled,
+    // with any invisible character its parent's name has.
+    const nameIsDefault = !requestedName
+      || nameKey(withoutInvisibleCharacters(clipName(requestedName))) === nameKey(defaultName);
+    const name = nameIsDefault ? defaultName : clipName(requestedName);
+    const nameError = campaignNameIssue(name);
+    if (nameError) return replyValidationFailed(reply, { name: nameError });
 
     const inherited = Object.fromEntries(
       RETRY_CONFIG_KEYS.map((key) => [key, key === 'caller_ids' ? inheritedCallerIds : parent[key]]),
@@ -386,9 +393,7 @@ export async function registerCampaignRetryRoutes(app: FastifyInstance): Promise
     const result = await orNameTaken(reply, name, () => agencyCampaignRepository.retryFromCampaign({
       parent,
       name,
-      // CN5: a default is numbered until it is free; a name the caller chose is refused when taken.
-      // The default sent as a name is the default: a console loaded before CN5 sends what it prefilled.
-      nameIsDefault: nameKey(name) === nameKey(defaultName),
+      nameIsDefault,
       selector: parsed.filters,
       config: { ...inherited, ...overrides } as AgencyCampaignConfigColumns,
       // The originator header, exactly as `POST /` records it: the public layer

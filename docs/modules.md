@@ -101,7 +101,7 @@ Files: `abandon-clip.ts`, `abandonment-guardrail.ts`, `abandonment-metrics.ts`, 
 | `apps/server/test/integration/agency/agency-campaign-stats-sharing.test.ts` | 9 |
 | `apps/server/test/integration/agency/agency-campaign-summaries.routes.test.ts` | ~9 |
 | `apps/server/test/integration/agency/agency-campaign-archive.routes.test.ts` (AR1–AR7: archive a draft or stopped campaign and who did it, every other status refused, archived twice refused, restore, Start refused on an archived draft by the route and by `transitionStatus`, Stop, Pause and Resume refused as before archiving, an archive landing between Start's read and write named, the archive losing to a Start, the list's `archived` filter and its 400, another account's campaign) | 16 |
-| `apps/server/test/integration/agency/campaign-names.routes.test.ts` (CN1–CN6: the create, the rename, the retry and a restore refused on a taken name, several creates at once, campaigns that already shared a name still saving, a default retry always free, a key sent twice at once replayed) | 27 |
+| `apps/server/test/integration/agency/campaign-names.routes.test.ts` (CN1–CN6: the create, the rename, the retry and a restore refused on a taken name, a name with an invisible character, several creates at once, campaigns that already shared a name still saving, a default retry always free, a key sent twice at once replayed) | 34 |
 | `apps/server/test/integration/agency/agency-campaign-update.test.ts` | 4 |
 | `apps/server/test/integration/agency/agency-contact-claim-limit.test.ts` | 2 |
 | `apps/server/test/integration/agency/agency-contact-claim-one-per-number.test.ts` | ~11 |
@@ -2482,7 +2482,7 @@ Campaign setup's presentation pieces (CS, `docs/campaign-setup.md` §2), with no
 | `apps/console/src/__tests__/components/AccountSwitcher.test.tsx` | 7 |
 | `apps/console/src/__tests__/components/AgencyArea.test.tsx` | 6 |
 | `apps/console/src/__tests__/components/AgencyRetryDialog.keepAssignments.test.tsx` | 3 |
-| `apps/console/src/__tests__/components/AgencyRetryDialog.test.tsx` | 38 |
+| `apps/console/src/__tests__/components/AgencyRetryDialog.test.tsx` | 39 |
 | `apps/console/src/__tests__/components/AgentAccountMenu.test.tsx` | 8 |
 | `apps/console/src/__tests__/components/AgentAnalyticsSection.test.tsx` | 89 |
 | `apps/console/src/__tests__/components/AgentAttemptsPanel.test.tsx` (the attempts panel: the rows a call list cannot show, the three absences, keyset paging, the filters and the outcome-code filter) | 40 |
@@ -2879,6 +2879,7 @@ Agent station redesign, supervisor side: `useFloorAlerts.ts` (AS16: `GET /proxy/
 | `apps/console/src/__tests__/hooks/usePolledRead.test.tsx` (the overtaking read keeps its slot when the overtaken one answers; the midnight read only with `turnOfDay`; a failure after a refusal's Retry with nothing kept) | 3 |
 | `apps/console/src/__tests__/hooks/usePromisesToday.test.tsx` | 6 |
 | `apps/console/src/__tests__/hooks/useRepaintTick.test.ts` | 4 |
+| `apps/console/src/__tests__/hooks/useRulesRefusal.test.tsx` (MV92: a refusal stays with its rule when the page drops another field's error) | 3 |
 | `apps/console/src/__tests__/hooks/useServerClock.test.ts` | 16 |
 | `apps/console/src/__tests__/hooks/useStationMediaFormat.test.ts` | 4 |
 | `apps/console/src/__tests__/hooks/useTodaySoFar.test.tsx` | 6 |

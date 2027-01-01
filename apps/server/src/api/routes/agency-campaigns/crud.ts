@@ -481,7 +481,7 @@ export async function registerCampaignCrudRoutes(app: FastifyInstance): Promise<
     // A rename is stored trimmed, as a create is. A taken name is the write's to refuse (CN1).
     if ('name' in body) {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
-      const nameError = campaignNameIssue(name);
+      const nameError = campaignNameIssue(name, campaign.name);
       if (nameError) return replyValidationFailed(reply, { name: nameError });
       body.name = name;
     }

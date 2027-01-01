@@ -5,6 +5,7 @@ import { useTenant } from '../../contexts/TenantContext';
 import { getErrorMessage } from '@magick-agency/web-ui/errors';
 import { AGENCY_CAMPAIGN_NAME_TAKEN_CODE } from '@magick-agency/contracts/errors';
 import { errorCode } from '../../utils/agencyErrors';
+import { fieldErrorsFromResponse } from '../../utils/agency/config/configValidate';
 import { useModalFocus } from '../../hooks/useModalFocus';
 import { useFeatureFlagEnabled } from '../../hooks/useFeatureFlagEnabled';
 import { CONTACT_ASSIGNMENT_FLAG } from '../../utils/agencyAssignmentCopy';
@@ -357,8 +358,13 @@ export function AgencyRetryDialog({
         // campaign that was never created.
         setAttemptToken((n) => n + 1);
         const code = errorCode(err);
-        if (code === AGENCY_CAMPAIGN_NAME_TAKEN_CODE) {
-          setNameError(getErrorMessage(err, 'Another campaign in this account has this name. Choose another name.'));
+        // Taken, or not a name a campaign may have: both are keyed by the field.
+        const nameRefusal = fieldErrorsFromResponse(err)['name']
+          ?? (code === AGENCY_CAMPAIGN_NAME_TAKEN_CODE
+            ? getErrorMessage(err, 'Another campaign in this account has this name. Choose another name.')
+            : undefined);
+        if (nameRefusal !== undefined) {
+          setNameError(nameRefusal);
           return;
         }
         const stated =

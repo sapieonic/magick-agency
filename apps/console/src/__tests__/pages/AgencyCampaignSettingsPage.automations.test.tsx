@@ -669,6 +669,45 @@ describe('campaign settings — the rule editor', () => {
     expect(said(pickers()[0]!)).toContain('refused for On done');
   });
 
+  it('typing in the name moves no refusal to another rule, whether the name was refused too or not (MV92)', async () => {
+    mocks.flags = new Set([AUTOMATIONS]);
+    const onStop: AgencyAutomationRule = {
+      id: 'on_stop', name: 'On stop', enabled: true, call_types: ['campaign'], trigger: { kind: 'campaign.stopped' },
+      action: { kind: 'run_automation', automation_id: 'auto_1', variables: {} },
+    };
+    const onDone: AgencyAutomationRule = { ...onStop, id: 'on_done', name: 'On done', trigger: { kind: 'campaign.completed' } };
+    const pickers = () => within(tabPanel('agents')).getAllByLabelText('MagickVoice automation to start');
+    const said = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' | ');
+    for (const nameRefused of [false, true]) {
+      mocks.getAgencyCampaign.mockResolvedValue(campaign({ automation_rules: [THANK, onStop, onDone] }));
+      mocks.updateAgencyCampaign.mockRejectedValueOnce(apiError(400, {
+        error: 'Validation Error',
+        details: {
+          'automation_rules[1].action.automation_id': 'refused for On stop',
+          ...(nameRefused ? { name: 'refused name' } : {}),
+        },
+      }));
+      const { unmount } = renderPage();
+      const name = await screen.findByLabelText(/campaign name/i);
+      saveSettings();
+      await waitFor(() => expect(said(pickers()[0]!)).toContain('refused for On stop'));
+
+      // The outcome rule before them goes, so On stop is now automation_rules[0] and On done [1].
+      openTab('purpose');
+      fireEvent.click(purpose().getByTestId('button-edit-0'));
+      await act(async () => {});
+      fireEvent.click(purpose().getByRole('button', { name: 'Remove this message' }));
+      openTab('basics');
+      fireEvent.change(name, { target: { value: 'Another name' } });
+      openTab('agents');
+      await act(async () => {});
+      expect(screen.queryByText('refused name')).toBeNull();
+      expect(said(pickers()[0]!)).toContain('refused for On stop');
+      expect(said(pickers()[1]!)).not.toContain('refused for');
+      unmount();
+    }
+  });
+
   it('a stale refusal never marks a step: the steps needing a fix read the refusal as it stands for the rules now (MV92)', async () => {
     mocks.flags = new Set([AUTOMATIONS]);
     const onStop: AgencyAutomationRule = {

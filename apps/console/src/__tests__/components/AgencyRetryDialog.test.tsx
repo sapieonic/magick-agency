@@ -371,6 +371,18 @@ describe('the name and the overrides', () => {
     expect((screen.getByLabelText('Campaign name') as HTMLInputElement).value).toBe('Q3 Winback — Retry 1 (2)');
   });
 
+  it('says a name the server refuses as written under its field too', async () => {
+    const message = 'Campaign name cannot contain control or invisible characters';
+    mocks.createRetry.mockRejectedValueOnce(new ApiError(400, { error: 'Validation Error', details: { name: message } }));
+    renderDialog();
+    await screen.findByTestId('retry-matched');
+    const field = screen.getByLabelText('Campaign name') as HTMLInputElement;
+    fireEvent.change(field, { target: { value: 'Diwali\u200B' } });
+    await confirmCreate();
+    expect((await screen.findByText(message)).id).toBe('retry-name-error');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('says a taken name under its field, keeps the rest as entered, and sends the corrected one', async () => {
     const message = 'There is already a campaign called "Diwali" in this account. Choose another name.';
     mocks.createRetry.mockRejectedValueOnce(new ApiError(409, {

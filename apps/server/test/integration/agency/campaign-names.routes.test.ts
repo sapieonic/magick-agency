@@ -33,6 +33,7 @@ const BASE = '/api/v1/agency-campaigns';
 const OWNER = { 'x-mgkvc-tenant': DEFAULTS.tenantId, 'x-mgkvc-account': DEFAULTS.accountId };
 const CALLER_IDS = ['+14155550100'];
 const taken = (name: string) => `There is already a campaign called "${name}" in this account. Choose another name.`;
+const INVISIBLE = 'Campaign name cannot contain control or invisible characters';
 
 describe('campaign names (integration)', () => {
   let app: FastifyInstance;
@@ -141,6 +142,35 @@ describe('campaign names (integration)', () => {
       expect((await send('PATCH', `/${c.id}`, { name: '🪔'.repeat(255) })).statusCode).toBe(200);
     });
 
+    it.each([
+      ['a zero-width space', 'Diwali\u200B Offer'],
+      ['a text-direction mark', 'Diwali Offer\u202E'],
+      ['a line break', 'Diwali\nOffer'],
+      ['a line separator', 'Diwali\u2028Offer'],
+      ['a NUL', 'Diwali\u0000 Offer'],
+    ])('refuses %s in a name, on the create, the rename and the retry: it would look like its twin', async (_what, name) => {
+      const c = (await create('Diwali Offer')).json();
+      const answers = [
+        await create(name), await send('PATCH', `/${c.id}`, { name }),
+        await send('POST', `/${c.id}/retry`, { selector: { state: ['completed'] }, name }),
+      ];
+      for (const res of answers) {
+        expect(res.statusCode).toBe(400);
+        expect(res.json().details).toEqual({ name: INVISIBLE });
+      }
+      expect(await names()).toEqual(['Diwali Offer']);
+    });
+
+    it('lets a campaign that already has an invisible character in its name save, and be renamed', async () => {
+      const stored = 'Diwali\u200B Offer';
+      const id = (await insertAgencyCampaign({ name: stored, status: 'draft' })).id as string;
+      const same = await send('PATCH', `/${id}`, { name: stored, wrapup_seconds: 45 });
+      expect(same.statusCode).toBe(200);
+      expect(same.json()).toMatchObject({ name: stored, wrapup_seconds: 45 });
+      expect((await send('PATCH', `/${id}`, { name: 'Diwali\u200B Offer 2' })).statusCode).toBe(400);
+      expect((await send('PATCH', `/${id}`, { name: 'Diwali Offer' })).statusCode).toBe(200);
+    });
+
     it('answers two campaigns taking each other\'s name at once with refusals, never an error', async () => {
       const [a, b] = [(await create('A')).json().id, (await create('B')).json().id];
       for (let round = 0; round < 15; round += 1) {
@@ -218,6 +248,17 @@ describe('campaign names (integration)', () => {
         expect(answers.map((a) => a.statusCode).sort()).toEqual([200, 200, 201]);
         expect(new Set(answers.map((a) => a.json().campaign.id)).size).toBe(1);
       }
+    });
+
+    it('leaves the parent\'s invisible characters out of the default, and numbers it beside its twin\'s', async () => {
+      await retry(await parent());
+      const id = await parent('Diwali\u200B Offer');
+      expect(await suggested(id)).toBe('Diwali Offer — Retry 1 (2)');
+      expect((await retry(id)).json().campaign.name).toBe('Diwali Offer — Retry 1 (2)');
+      // As a console loaded before the rule sends it, with the parent's name as stored.
+      const res = await retry(id, { name: 'Diwali\u200B Offer — Retry 1' });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().campaign.name).toBe('Diwali Offer — Retry 1 (3)');
     });
 
     it('keeps the suggestion inside the column when the parent\'s name fills it', async () => {

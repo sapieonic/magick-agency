@@ -1,6 +1,7 @@
 /** A free name for a retry nobody named (docs/decisions.md CN5). */
 import { getPool } from '@magick-agency/db';
 import { CAMPAIGN_NAME_MAX, defaultRetryName, retryEnding } from '../../../agency/campaign-name.js';
+import { withoutInvisibleCharacters } from '../../../utils/name-key.js';
 
 interface RetryParent { tenant_id: string; account_id: string; name: string }
 
@@ -24,7 +25,7 @@ export async function freeRetryName(parent: RetryParent, generation: number): Pr
       WHERE agency_campaign_name_key(name) NOT IN (SELECT name_key FROM taken)
       ORDER BY n
       LIMIT 1`,
-    [parent.tenant_id, parent.account_id, parent.name.trim(), retryEnding(generation)],
+    [parent.tenant_id, parent.account_id, withoutInvisibleCharacters(parent.name), retryEnding(generation)],
   );
   return rows[0]?.name ?? defaultRetryName(parent.name, generation);
 }
